@@ -2,9 +2,9 @@
 //! menu key or by pushing the pointer on at the upper edge. osd.rs puts it into the page over the picture.
 
 use luneo_beam_home::{Bar, BarSpot};
-use luneo_beam_menu::{Pace, Push};
+use luneo_beam_menu::{Along, Pace, Push};
 use luneo_beam_proto::Mode;
-use luneo_beam_term::{Geometry, Strip};
+use luneo_beam_term::{Geometry, Strip, depth};
 use luneo_beam_usb::Way;
 
 /// The pointer goes when nobody moves it.
@@ -13,24 +13,28 @@ pub const POINTER_US: u64 = 4_000_000;
 pub struct Over {
     strip: Strip,
     of: (Mode, bool),
+    size: (i32, i32),
     bar: Option<Bar>,
     /// Tip of the pointer, also while nobody sees it.
     tip: (i32, i32),
+    along: Along,
     /// Until then it is seen.
     until: u64,
     /// As it is in the page that is being drawn.
     pointer: Option<(i32, i32)>,
     pace: Pace,
     push: Push,
+    /// The picture is pulled down so far, and the pointer isn't in the page.
+    pulled: Option<i32>,
 }
 
 impl Over {
     pub fn new(mode: Mode) -> Self {
-        Self { strip: Strip::new(Geometry::new(mode, false)), of: (mode, false), bar: None, tip: (0, 0), until: 0, pointer: None, pace: Pace::default(), push: Push::default() }
+        Self { strip: Strip::new(Geometry::new(mode, false)), of: (mode, false), size: (mode.width() as i32, mode.height() as i32), bar: None, tip: (0, 0), along: Along::default(), until: 0, pointer: None, pace: Pace::default(), push: Push::default(), pulled: None }
     }
 
     fn size(&self) -> (i32, i32) {
-        (self.of.0.width() as i32, self.of.0.height() as i32)
+        self.size
     }
 
     /// The mouse went this way. True: it was pushed on at the upper edge for so many lines.
@@ -45,6 +49,19 @@ impl Over {
         self.push.go(-y, far * height, now)
     }
 
+    /// With another mode the pointer stays in the same place of the picture.
+    pub fn go_along(&mut self, mode: Mode) {
+        let (from, to) = (self.size(), (mode.width() as i32, mode.height() as i32));
+        if from != to {
+            (self.tip, self.size) = (self.along.go(self.tip, from, to), to);
+        }
+    }
+
+    /// Down to these lines at least, up to those at most: a bar there still has it.
+    pub fn keep_within(&mut self, lines: (i32, i32)) {
+        self.tip.1 = self.tip.1.clamp(lines.0, lines.1);
+    }
+
     /// Somebody goes on with keys.
     pub fn hide(&mut self) {
         self.until = 0;
@@ -54,14 +71,37 @@ impl Over {
         now < self.until
     }
 
+    pub fn set_pulled(&mut self, lines: Option<i32>) {
+        self.pulled = lines;
+    }
+
+    fn line(&self) -> i32 {
+        self.tip.1 - self.pulled.unwrap_or(0)
+    }
+
+    /// Where the pointer is, if somebody sees it.
+    pub fn pointer(&self, now: u64) -> Option<(i32, i32)> {
+        self.is_seen(now).then_some(self.tip)
+    }
+
+    /// The picture took the pointer with it.
+    pub fn shift(&mut self, lines: i32) {
+        self.tip.1 = (self.tip.1 + lines).clamp(0, self.size().1 - 1);
+    }
+
     /// What is under the pointer, of what is on the screen.
     pub fn hit(&self) -> Option<BarSpot> {
-        self.strip.hit(self.tip.0, self.tip.1)
+        self.strip.hit(self.tip.0, self.line())
     }
 
     /// The pointer is well below the bar.
     pub fn is_low(&self) -> bool {
-        self.tip.1 > self.size().1 / 6
+        self.line() > self.size().1 / 6
+    }
+
+    /// Lines that the bar needs with the menu that hangs from it.
+    pub fn depth(&self, bar: &Bar) -> usize {
+        depth(bar, &Geometry::new(self.of.0, self.of.1))
     }
 
     /// What is to be there from now on. True: it has to be drawn.
@@ -74,11 +114,12 @@ impl Over {
     }
 
     fn seen(&self, now: u64) -> Option<(i32, i32)> {
-        self.is_seen(now).then_some(self.tip)
+        self.pointer(now).filter(|_| self.pulled.is_none())
     }
 
     /// Before a new page. False: there is nothing to draw.
     pub fn begin(&mut self, mode: Mode, large: bool, now: u64) -> bool {
+        self.go_along(mode);
         if self.of != (mode, large) {
             (self.strip, self.of) = (Strip::new(Geometry::new(mode, large)), (mode, large));
         }

@@ -28,9 +28,12 @@ impl Shelf {
     pub(super) fn poll_home(&mut self) {
         match &self.home {
             Home::Card => return,
+            #[cfg(feature = "bench")]
+            Home::Unknown => self.home = Home::Wanted(Mark { id: home::Id(1), name: "BENCH".into() }),
+            #[cfg(not(feature = "bench"))]
             Home::Unknown => {
                 let mut data = [0; home::LONGEST];
-                let Poll::Ready(read) = self.tree(User::Home, |t| t.read(home::FILE, 0, &mut data)) else { return };
+                let Poll::Ready(read) = self.tree(User::Home, |t| t.read(crate::seat::note(), 0, &mut data)) else { return };
                 self.home = match read {
                     Ok(n) => match Mark::read(&data[..n]) {
                         Some(mark) => {
@@ -38,7 +41,7 @@ impl Shelf {
                             Home::Wanted(mark)
                         }
                         None => {
-                            self.sticks.tell(format!("The note of where Beam's home is can't be read: it is the card. See {}", home::FILE));
+                            self.sticks.tell(format!("The note of where Beam's home is can't be read: it is the card. See {}", crate::seat::note()));
                             Home::Card
                         }
                     },
@@ -146,7 +149,7 @@ impl Shelf {
         let (mut step, mut at) = match self.making.take() {
             Some((p, step, at)) if p == path => (step, at),
             _ => {
-                let size = match ready!(self.at(User::Home, &path, |t, p| t.find(p))) {
+                let size = match ready!(self.find(User::Home, &path)) {
                     Ok(found) => found.entry.size,
                     Err(Fault::NotFound | Fault::NotAFolder) => 0,
                     Err(why) => return Poll::Ready(Err(why)),
@@ -188,9 +191,11 @@ impl Shelf {
         Poll::Ready(Ok(blocks))
     }
 
-    /// `write` for a home that is a disk. What is told to be written is stored.
-    pub(super) fn write_at_home(&mut self) -> Option<(Option<u8>, Result<(), Error>)> {
+    /// `write` for a home that is a disk, and for what is written beside an old one. What is told to be written is stored.
+    pub(super) fn write_beside(&mut self) -> Option<(Option<u8>, Result<(), Error>)> {
         let mut save = self.saves.pop_front()?;
+        // They keep others from the card, but not this one.
+        let rest = core::mem::take(&mut self.saves);
         let end = time::micros() + PIECE_US;
         let result = loop {
             match self.step_at_home(&mut save) {
@@ -201,6 +206,7 @@ impl Shelf {
                 Poll::Ready(Err(why)) => break Some(Err(why)),
             }
         };
+        self.saves = rest;
         let Some(result) = result else {
             self.saves.push_front(save);
             return None;
@@ -213,7 +219,7 @@ impl Shelf {
             }
         } else if save.part.is_none() {
             self.states = self.states.wrapping_add(1);
-            println!("{}: {} KB written in {} ms, at home", save.name, save.data.len() >> 10, (time::micros() - save.began) / 1000);
+            println!("{}: {} KB written in {} ms{}", save.name, save.data.len() >> 10, (time::micros() - save.began) / 1000, if self.home.is_disk() { ", at home" } else { "" });
         }
         Some((save.asked, result.map_err(Error::Fault)))
     }
@@ -252,9 +258,15 @@ impl Shelf {
             }
             (Step::Replace, _) => {
                 // Both are paths of the home, which is one volume.
-                let to = ready!(self.resolve(&path))?;
-                let to = sticks::split(&to).map(|(_, rest)| format!("/{rest}")).ok_or(Fault::NoCard)?;
+                let whole = ready!(self.resolve(&path))?;
+                let to = sticks::split(&whole).map(|(_, rest)| format!("/{rest}"));
+                let is_card = to.is_none();
+                let to = to.unwrap_or(whole);
                 ready!(self.at(User::Home, &new, |t, p| t.replace(p, &to)))?;
+                if is_card {
+                    // Its file is another one now.
+                    self.changed(&path);
+                }
                 Step::Last
             }
             (Step::Last, _) => {

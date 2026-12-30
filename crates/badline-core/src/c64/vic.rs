@@ -1045,6 +1045,7 @@ impl Vic {
     // --- cycle -----------------------------------------------------------------
 
     /// First half of the cycle: raster/bad line logic, φ1 access, BA, 8 pixels.
+    #[inline]
     pub fn phi1(&mut self, mem: &VicMem) {
         let c = self.cycle;
         if c == 1 {
@@ -1172,6 +1173,7 @@ impl Vic {
     }
 
     /// Second half of the cycle (after the CPU's access): 8 pixels, c-access or s-access.
+    #[inline]
     pub fn phi2(&mut self, mem: &VicMem) {
         let c = self.cycle;
         if c == 1 && self.line == 0 {
@@ -2735,8 +2737,12 @@ impl crate::state::Field for Vic {
         no_defer.field(s);
         phi1_data.field(s);
         frame.field(s);
-        s.bytes(fb);
-        s.bytes(last_frame);
+        if !s.is_plain() {
+            s.bytes(fb);
+        }
+        if !s.is_plain() {
+            s.bytes(last_frame);
+        }
     }
 }
 

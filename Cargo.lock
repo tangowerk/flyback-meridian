@@ -497,6 +497,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
+name = "linked_list_allocator"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b23ac50abb8261cb38c6e2a7192d3302e0836dac1628f6a93b82b4fad185897"
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -507,7 +513,15 @@ name = "luneo-beam-a500"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-app"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-control"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-crew"
 version = "0.1.0"
 
 [[package]]
@@ -515,8 +529,13 @@ name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
  "badline-core",
+ "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-neogeo",
+ "luneo-beam-nes",
+ "luneo-beam-pc",
+ "luneo-beam-pc486",
  "luneo-beam-pictures",
  "luneo-beam-proto",
  "luneo-beam-ringlet",
@@ -524,6 +543,8 @@ dependencies = [
  "luneo-beam-term",
  "luneo-beam-tune",
  "luneo-beam-web",
+ "luneo-beam-ym2610",
+ "luneo-beam-zip",
  "lz4_flex 0.14.2",
  "nanomp3-core",
 ]
@@ -535,7 +556,9 @@ dependencies = [
  "badline-core",
  "chacha20",
  "luneo-beam-a500",
+ "luneo-beam-app",
  "luneo-beam-emu",
+ "luneo-beam-heap",
  "luneo-beam-home",
  "luneo-beam-proto",
  "luneo-beam-systems",
@@ -558,6 +581,8 @@ version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-systems",
+ "luneo-beam-zip",
+ "miniz_oxide",
 ]
 
 [[package]]
@@ -567,6 +592,13 @@ version = "0.1.0"
 [[package]]
 name = "luneo-beam-grow"
 version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-heap"
+version = "0.1.0"
+dependencies = [
+ "linked_list_allocator",
+]
 
 [[package]]
 name = "luneo-beam-home"
@@ -580,6 +612,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-jit"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-mcp"
 version = "0.1.0"
 dependencies = [
@@ -589,6 +625,10 @@ dependencies = [
  "miniz_oxide",
  "serde_json",
 ]
+
+[[package]]
+name = "luneo-beam-memory"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-menu"
@@ -603,6 +643,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-neogeo"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-a500",
+ "luneo-beam-ym2610",
+ "luneo-beam-z80",
+ "luneo-beam-zip",
+]
+
+[[package]]
+name = "luneo-beam-nes"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "luneo-beam-net"
 version = "0.1.0"
 dependencies = [
@@ -614,13 +671,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-opl3"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-pc486",
+]
+
+[[package]]
+name = "luneo-beam-pc"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "luneo-beam-opl3",
+ "luneo-beam-pc486",
+]
+
+[[package]]
+name = "luneo-beam-pc486"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "luneo-beam-jit",
+ "miniz_oxide",
+]
+
+[[package]]
 name = "luneo-beam-pictures"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-zip",
+]
 
 [[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-memory",
  "lz4_flex 0.11.7",
 ]
 
@@ -667,8 +753,19 @@ dependencies = [
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-files",
  "luneo-beam-home",
+ "luneo-beam-pc",
  "luneo-beam-tty",
+ "luneo-beam-zip",
+ "miniz_oxide",
+]
+
+[[package]]
+name = "luneo-beam-signal"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-proto",
 ]
 
 [[package]]
@@ -747,6 +844,21 @@ dependencies = [
 [[package]]
 name = "luneo-beam-web"
 version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-ym2610"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-z80"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-zip"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+]
 
 [[package]]
 name = "lz4_flex"

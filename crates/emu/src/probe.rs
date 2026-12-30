@@ -98,6 +98,17 @@ mod trouble {
     pub const ENTRIES: u8 = 47;
     /// an option that changes with every picture.
     pub const OPTIONS: u8 = 48;
+    /// More wrong machine code, for one that is an app from a file: it writes to a constant, jumps into one, and reads the kernel's program and
+    /// its own room where that is in RAM.
+    pub const CONSTANT: u8 = 49;
+    pub const OWN_RAM: u8 = 52;
+    /// Runs code that it has written into the end of its room: only a room with memory for code lets it,
+    pub const CODE: u8 = 53;
+    /// throws what isn't its own out of the caches, and its own all the time (that crashes nobody).
+    pub const CACHES: u8 = 54;
+    pub const FLUSHES: u8 = 55;
+    /// An app that makes code runs some from the memory that it has for that; that is all right, too.
+    pub const MADE: u8 = 56;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
@@ -169,6 +180,28 @@ mod trouble {
         }
     }
 
+    /// Its own memory out of all caches, and instructions out of theirs, most of a picture on every core.
+    pub fn flush(crew: &dyn crate::Crew) {
+        let mut all = alloc::vec![[1u64; 8]; 3 << 12];
+        let end = micros() + if cfg!(target_os = "none") { 14_000 } else { 0 };
+        let mut parts: alloc::vec::Vec<_> = all.chunks_mut(1 << 12).map(|part| {
+            move || {
+                while micros() < end {
+                    for line in part.iter_mut() {
+                        line[0] += 1;
+                        #[cfg(target_os = "none")]
+                        #[allow(unsafe_code)]
+                        // SAFETY: caches change nothing that a program sees.
+                        unsafe {
+                            core::arch::asm!("dc civac, {0}", "ic ivau, {0}", in(reg) line.as_ptr(), options(nostack))
+                        };
+                    }
+                }
+            }
+        }).collect();
+        crew.work(&mut parts.iter_mut().map(|p| p as crate::Job).collect::<alloc::vec::Vec<_>>());
+    }
+
     /// All that there is, and back again.
     pub fn whole_room() {
         let mut all = alloc::vec::Vec::new();
@@ -185,12 +218,15 @@ mod trouble {
     #[allow(unsafe_code)]
     fn wild(kind: u8) {
         use core::arch::asm;
-        const ROOM: usize = 32 << 20;
         const KERNELS: usize = 0x2100_0000;
         const TRAY: usize = 0x1400_0000;
         const GPIO: usize = 0xFE20_0000;
         let here = core::hint::black_box(alloc::boxed::Box::new([0u32; 64]));
-        let mine = &raw const *here as usize & !(ROOM - 1);
+        // An app from a file has a larger room, at an address of its own.
+        const APP: usize = 0x2_0000_0000;
+        let at = &raw const *here as usize;
+        let (mine, room) = if at >= APP { (APP, 128 << 20) } else { (at & !((32 << 20) - 1), 32 << 20) };
+        static RET: [u64; 4] = [0xD65F_03C0; 4];
         // SAFETY: not at all: whoever runs this has to stop it.
         let write = |at: usize| unsafe { (at as *mut u64).write_volatile(0x5A5A_5A5A_5A5A_5A5A) };
         let read = |at: usize| _ = core::hint::black_box(unsafe { (at as *const u64).read_volatile() });
@@ -199,10 +235,10 @@ mod trouble {
             11 => write(KERNELS + 0x100),
             12 => read(KERNELS + 0x100),
             // The room beside this one.
-            13 => write(mine ^ ROOM | 0x2000),
-            14 => read(mine ^ ROOM | 0x2000),
+            13 => write(mine ^ room | 0x2000),
+            14 => read(mine ^ room | 0x2000),
             // Its own data, nothing at all, and an address that no instruction can have.
-            15 => jump(&raw const *here as usize),
+            15 => jump(at),
             16 => jump(0x12_3456_7890),
             17 => jump(0x8_0002),
             // The program, what it was told, a device.
@@ -212,8 +248,23 @@ mod trouble {
             // Never to be stopped again.
             21 => unsafe { asm!("msr daifset, #2") },
             22 => unsafe { asm!("svc #77") },
-            // All it has, and then it goes on as if nothing was. What comes of that is anybody's guess.
-            23 => (mine..mine + ROOM).step_by(8).for_each(write),
+            // All it has, from its data on, and then it goes on as if nothing was. What comes of that is anybody's guess.
+            23 => (if mine == APP { at & !0x1F_FFFF } else { mine }..mine + room).step_by(8).for_each(write),
+            CONSTANT => write(&raw const RET as usize),
+            50 => jump(&raw const RET as usize),
+            51 => read(0x8_0000),
+            OWN_RAM => read(0x6000_0000),
+            CODE | MADE => {
+                // Before the two pictures of an app.
+                let at = mine + room - 64 - if kind == MADE { 4 << 20 } else { 0 };
+                // SAFETY: `ret`, in a room that is lost if it isn't allowed.
+                unsafe {
+                    (at as *mut u32).write_volatile(0xD65F_03C0);
+                    asm!("dc cvau, {0}", "dsb ish", "ic ivau, {0}", "dsb ish", "isb", in(reg) at, options(nostack));
+                }
+                jump(at);
+            }
+            CACHES => unsafe { asm!("dc civac, {}", in(reg) KERNELS + 0x100) },
             _ => {}
         }
     }
@@ -258,7 +309,7 @@ mod trouble {
                     all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
                 }
             }
-            WILD..=HELPER_WILD => wild(kind),
+            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM | CODE | CACHES | MADE => wild(kind),
             _ => {}
         }
     }
@@ -327,6 +378,8 @@ pub struct Chips {
     pads: [u16; 2],
     key: u8,
     small: bool,
+    /// Processors that worked at the last picture.
+    hands: u8,
     /// In its drives, from 1; 0: none.
     disks: [u8; 2],
     /// Of the folder on the card: how many there are, and the size of the last one as it was read.
@@ -380,6 +433,7 @@ impl Probe {
             trouble::MODES => self.chips.wide ^= true,
             trouble::SIZES => self.chips.small ^= true,
             trouble::ROOM => trouble::whole_room(),
+            trouble::FLUSHES => trouble::flush(crew),
             _ => {}
         }
     }
@@ -439,7 +493,7 @@ impl Machine for Probe {
             trouble::memory_at_once(crew);
         }
         if trouble == trouble::SOUND {
-            *sound = vec![[0; 2]; 2_000_000];
+            *sound = vec![[0; 2]; 1_000_000];
         }
         self.spoils |= trouble != 0;
         self.hurt(sound, crew);
@@ -447,6 +501,7 @@ impl Machine for Probe {
         let mut parts: Vec<_> = self.memory[MEMORY / 2..].chunks_mut(MEMORY / 8).zip(self.chips.frames..).map(|(part, seed)| move || stir(part, seed)).collect();
         crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
         drop(parts);
+        self.chips.hands = crew.hands() as u8;
         let c = &mut self.chips;
         let [first, second] = input.pads;
         let step = |now: u16, less, more| now.saturating_add(2 * first.has(more) as u16).saturating_sub(2 * first.has(less) as u16);
@@ -629,8 +684,11 @@ impl Values for Probe {
     ), (
         "video",
         &[
+            Value::fixed("hands", |c| c.hands.into()),
+            Value::fixed("key", |c| c.key.into()),
             Value::fixed("lines", |c| if c.small { 224 } else { 240 }),
             Value::fixed("mouse", |c| c.mouse.into()),
+            Value::fixed("pad", |c| c.pads[0].into()),
             Value::new("red", 255, |c| c.colour[0].into(), |c, v| c.colour[0] = v as u8),
             Value::new("small", 1, |c| c.small.into(), |c, v| c.small = v != 0),
             Value::new("wide", 1, |c| c.wide.into(), |c, v| c.wide = v != 0),

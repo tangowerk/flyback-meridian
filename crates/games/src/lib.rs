@@ -5,14 +5,20 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 mod files;
 mod folder;
 mod library;
 mod name;
 mod slow;
+mod unzip;
+mod zipped;
 
 pub use files::{Error, Files, Load, Stored};
 pub use library::{Disk, FILES, Game, GameId, Kind, Library, OneOf, Rom, State};
-pub use luneo_beam_systems::{Choice, DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, Picture, System};
+pub use luneo_beam_systems::{Choice, FUNCTIONS, buttons, DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, FOR_ALL, Picture, RUN_AHEAD, System};
 pub use name::Name;
 pub use slow::Slow;
+pub use luneo_beam_zip::Look;
+pub use unzip::{Inside, Member, Out, Unzip, member, members};

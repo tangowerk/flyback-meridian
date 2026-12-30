@@ -582,6 +582,11 @@ impl Machine for Viewer {
         self.folder.told(answer, &self.first);
     }
 
+    /// There is nothing to go back to in a picture.
+    fn mark(&mut self, _: &mut Vec<u8>) -> bool {
+        false
+    }
+
     fn save_state(&mut self) -> Vec<u8> {
         let mut out = state::begin(STATE, self.id);
         write_set(&self.set, &mut out);

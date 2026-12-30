@@ -5,7 +5,7 @@ use crate::frame::{Element, Frame, Hit, Kind, mix};
 use crate::layout::{Live, Pen};
 use crate::{Faces, GROUND, Geometry, Strip, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{BarSpot, Ink, Part, Picture, Place, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Ink, Part, Picture, Place, Touch, Transcript};
 use luneo_beam_proto::Mode;
 
 const BLINK_US: u64 = 500_000;
@@ -46,6 +46,10 @@ pub struct Screen {
     pub pointer: Option<(i32, i32)>,
     /// What is under it, if a click does something with it.
     pub hover: Option<Place>,
+    /// The bar is there above a text on the whole screen, too.
+    pub has_bar: bool,
+    /// It only stands behind something else: no menu is open.
+    pub is_still: bool,
 }
 
 impl Screen {
@@ -69,6 +73,8 @@ impl Screen {
             smooth: true,
             pointer: None,
             hover: None,
+            has_bar: false,
+            is_still: false,
             geometry,
             bare: geometry,
             strip: Strip::new(geometry),
@@ -91,7 +97,11 @@ impl Screen {
         let lit = (now_us / BLINK_US).is_multiple_of(2);
         let is_whole = t.is_whole();
         self.geometry = self.room(t);
-        self.strip.show(Some(&t.bar).filter(|b| !is_whole || b.called));
+        if self.is_still {
+            self.strip.show((!is_whole).then_some(&Bar { open: None, ..t.bar.clone() }));
+        } else {
+            self.strip.show(Some(&t.bar).filter(|b| !is_whole || b.called || self.has_bar));
+        }
         let new = Some((t.version, live.map(|l| l.1), lit));
         // Without anything that blinks the clock changes nothing.
         let same = |was: (u32, Option<u32>, bool)| Some((was.0, was.1, if self.frame.blinks { was.2 } else { lit })) == new;
@@ -111,7 +121,7 @@ impl Screen {
     /// Lines `back` can go at most: more shows nothing new. Measures everything.
     pub fn most_back(&mut self, t: &Transcript) -> usize {
         let (mut frame, geometry) = (Frame::default(), self.room(t));
-        let mut pen = Pen { g: &geometry, frame: &mut frame, known: &mut self.known, numbers: &mut self.numbers, live: None, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, hover: None, asks: false, found: None };
+        let mut pen = Pen { g: &geometry, frame: &mut frame, known: &mut self.known, numbers: &mut self.numbers, live: None, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, asks: false, found: None };
         let all = t.blocks.iter().enumerate().fold(pen.typing(t, 0), |sum, (n, block)| sum.saturating_add(pen.block(n, block, 0)));
         (all as usize).saturating_sub(geometry.view()).div_ceil(geometry.pitch)
     }
@@ -120,7 +130,7 @@ impl Screen {
         let g = self.geometry;
         let (height, view, margin) = (g.height as i32, g.view() as i32, g.top as i32);
         self.frame.clear();
-        let mut pen = Pen { g: &g, frame: &mut self.frame, known: &mut self.known, numbers: &mut self.numbers, live, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, hover: self.hover, asks: false, found: None };
+        let mut pen = Pen { g: &g, frame: &mut self.frame, known: &mut self.known, numbers: &mut self.numbers, live, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, asks: false, found: None };
 
         // Another computer's screen, while the keys go there.
         let open = t.focus.and_then(|f| t.blocks.get(f.block)?.parts.get(f.part).map(|p| (f, p)));
@@ -296,6 +306,17 @@ impl Screen {
     /// In front of which letter of the typed line this pixel is.
     pub fn letter(&self, x: i32, y: i32) -> Option<usize> {
         self.frame.letter(x, y)
+    }
+
+    /// The place in the text that is nearest to this pixel, for marking.
+    pub fn touch(&self, x: i32, y: i32) -> Option<Touch> {
+        self.frame.touch(x, y)
+    }
+
+    /// Whether this is above (-1) or below (1) the text: whoever marks there wants more of it.
+    pub fn beyond(&self, y: i32) -> i32 {
+        let g = &self.geometry;
+        (y >= (g.height - g.top) as i32) as i32 - (y < g.first as i32) as i32
     }
 
     /// The value of a slider that is held while the pointer is at `x`, wherever it is from top to bottom.

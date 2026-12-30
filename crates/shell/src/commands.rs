@@ -5,7 +5,7 @@ use crate::{
     filters::{self, Cut, Find, Tee, Test, Tr, Uniq, Wanted},
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
-    history, more,
+    history, marks, more,
     parse::{self, Word},
     script::QUICK,
     path,
@@ -13,8 +13,10 @@ use crate::{
     safe::Writer,
     sed::Sed,
     share::NET,
-    streams::{self, By, Bytes, Chain, Fields, LastBytes, Order, Files, Fixed, From, Head, Hex, Input, Sort, Tail},
+    streams::{self, By, Bytes, Chain, Fields, LastBytes, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
     text, tools,
+    hdimage::Wanted as HardDisk,
+    unzip::Wanted as Unzip,
     walk::{Listed, MOST_FILES, TOO_MANY, Walk, Way, few},
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
@@ -32,7 +34,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("vi", "vi file", "the same with the keys of vi, on the whole screen"),
     ("hex", "hex file", "show the bytes of a file"),
     ("head", "head [-n lines | -c bytes] [file]", "only the first lines"),
-    ("tail", "tail [-n lines | -n +line] [file]", "only the last lines, or all from one on"),
+    ("tail", "tail [-f] [-n lines | -n +line] [file]", "only the last lines, or all from one on; -f: also what comes later, until Ctrl+C"),
     ("from", "from line|$address [file]", "from a line or address on"),
     ("grep", "grep [-i] [-v] [-n] [-c] [-l] [-r] [-E] [-o] text [file ...]", "only lines with this text or pattern"),
     ("sed", "sed [-n] [-E] [-i] 's/old/new/g' [file ...]", "change lines on their way, or a file with -i"),
@@ -50,6 +52,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("cmp", "cmp [-s] file file", "whether two files are the same"),
     ("diff", "diff [-u] [-q] file file", "the lines that differ"),
     ("tee", "tee [-a] file ...", "into files, and on through the pipe"),
+    ("clip", "clip [file]", "into the clipboard, or out of it"),
     ("wc", "wc [-l] [-w] [-c] [file ...]", "count lines and words"),
     ("echo", "echo [-n] [-e] text", "say something"),
     ("cp", "cp from ... to", "copy files and folders"),
@@ -58,6 +61,8 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("touch", "touch file ...", "make an empty file, if there is none"),
     ("mkdir", "mkdir [-p] folder ...", "make a folder"),
     ("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf"),
+    ("hdimage", "hdimage [-f] [-s size] [-d dos.img] [-r program] folder|file.zip [file.img]", "a hard disk for the PC, from the folder of a DOS game"),
+    ("unzip", "unzip [-l] [-o] file.zip [name ...] [-d folder]", "take files out of a .zip; -l only lists them"),
     ("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below"),
     ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
     ("df", "df [folder]", "how much room is left"),
@@ -67,7 +72,9 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("mount", "mount [//server/share [name] [-u user]] [-k name]", "storage in the network as /net/name; -k keeps it for the next start"),
     ("umount", "umount [name]", "store everything there and end it"),
     ("home", "home [/usb/NAME|card]", "keep games and states on a USB disk"),
+    ("bootdisk", "bootdisk [/usb/NAME]", "make a USB disk that Beam starts from without a card"),
     ("grow", "grow", "give the files the whole card"),
+    ("reboot", "reboot", "restart the device, as Ctrl+Alt+Del does"),
     ("run", "run name", "start a game, an app, a song, a picture or a state"),
     ("freeze", "freeze", "stop the running game or app for a while"),
     ("disk", "disk [number|none [drive]]", "change the disk of a game that has several"),
@@ -110,17 +117,21 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("grep", &["Patterns: . any letter, [a-z], x* any number of x, ^ start, $ end; with -E also x+ x? a|b (ab). -F: only as it stands.", "-i: large and small letters are the same. -v without, -n with numbers, -c how many, -l only names, -r with all folders below, -w whole words, -o only what fits.", "-A 2, -B 2, -C 2: lines around it."]),
     ("awk", &["awk '{ print $1, $NF }': the first and the last field. /x/ { ... }: lines with x; $2 > 5 { ... }. -F: what is between them.", "awk '{ n += $2 } END { print n / NR }'; NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... No system(), and > only behind it."]),
     ("sed", &["sed 's/old/new/' the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed -n '2,5p' only these lines, sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = n N D P h H g G x r b t { }"]),
+    ("hdimage", &["hdimage cave.zip makes /games/pc/cave.img, with DOS and the game, which starts by itself. A folder does as well.", "DOS doesn't come with Beam: put the image of a hard disk with it into /roms/pc once, or name one with -d. All on that comes along, so take one without games. Its partition has to have FAT16.", "-r name says which program starts the game, -s 100M how large the disk is (else as needed, with 8 MB to spare or more). Long names are shortened, and it tells which.", "What there is already is only replaced if you say so, or with -f."]),
+    ("unzip", &["unzip a.zip takes all out of it, to where you are; -d games/pc somewhere else. What is there already is only replaced if you say so, or with -o.", "unzip a.zip disk.img \"*.txt\": only these. unzip -l a.zip lists what is in it."]),
     ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     ("format", &["format alone shows the disks and sticks, each with a number. format 1, or by its name: format HOLIDAY.", "It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB. exfat: larger files, PCs and newer TV sets. The table is MBR.", "What has a game open can't be formatted, nor the card that Beam starts from."]),
     ("columns", &["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
+    ("bootdisk", &["bootdisk /usb/NAME copies the system (firmware, kernel, settings, apps) from what Beam was started from to that disk or stick, and compares it. Nothing is erased or formatted.", "It has to be FAT32: from exFAT a Raspberry Pi can't start. A large disk with exFAT stays the home, and a small stick beside it has the system.", "To start from it switch off, take the card out and switch on. Most Raspberry Pis look at the card first, some at USB: bootdisk says which one this is, and how to get back to the card.", "Both systems have their own settings and updates, so they may have different versions. While Beam runs from the disk it doesn't touch the card."]),
     ("home", &["home /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Beam. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Beam starts from.", "With its start Beam looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home card goes back to the card, home alone tells how it is."]),
     ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
+    ("clip", &["ls | clip keeps what comes, clip alone says it again, clip > notes.txt writes it down.", "With the mouse: hold the left button over text and let go; the middle button puts it into the line. Keys: Ctrl+Shift+C and Ctrl+Shift+V.", "Several lines stay several, and run with Enter."]),
     ("save load", &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Beam keeps by itself. save or load alone shows all."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
-    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "Without typing: F2, Apps"]),
+    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file, run starts them", "A file there, like ringlet.app, is a newer one: it counts instead of the one that is built in. rm takes it away again.", "Without typing: F2, Apps"]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),
@@ -135,11 +146,11 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
-    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "find", "du", "df", "usb", "eject", "format", "home", "mount", "umount", "grow"]),
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "hdimage", "unzip", "find", "du", "df", "usb", "eject", "format", "home", "bootdisk", "mount", "umount", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "save", "load", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "allow", "ping", "traceroute", "nslookup", "dig", "nc"]),
-    ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "help"]),
-    ("texts", &["echo", "grep", "sed", "awk", "head", "tail", "from", "sort", "uniq", "cut", "paste", "fold", "tr", "tac", "rev", "nl", "wc", "tee", "comm", "cmp", "diff", "hex", "printf", "seq", "expr", "basename", "dirname"]),
+    ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "reboot", "help"]),
+    ("texts", &["echo", "grep", "sed", "awk", "head", "tail", "from", "sort", "uniq", "cut", "paste", "fold", "tr", "tac", "rev", "nl", "wc", "tee", "clip", "comm", "cmp", "diff", "hex", "printf", "seq", "expr", "basename", "dirname"]),
     ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
 ];
 
@@ -148,6 +159,7 @@ const FOREIGN: &[(&str, &str)] = &[
     ("dir catalog", "ls"),
     ("less more view", "cat"),
     ("copy", "cp"),
+    ("restart shutdown poweroff halt", "reboot"),
     ("move ren rename", "mv"),
     ("del erase delete", "rm"),
     ("md", "mkdir"),
@@ -183,9 +195,6 @@ fn unknown(name: &str) -> String {
     };
     if !missing.is_empty() {
         return format!("{name}: no such command, {missing}");
-    }
-    if ["reboot", "restart", "shutdown", "poweroff", "halt"].iter().any(|n| path::same(n, name)) {
-        return format!("{name}: no such command. Ctrl+Alt+Del restarts the device");
     }
     let known = FOREIGN.iter().find(|f| f.0.split(' ').any(|n| path::same(n, name))).and_then(|f| COMMANDS.iter().find(|c| c.0 == f.1));
     known.map_or_else(|| format!("{name}: no such command. help shows them all"), |(here, _, what)| format!("{name}: no such command. Here it is {here}: {what}"))
@@ -284,7 +293,7 @@ pub fn usage(command: &str) -> String {
 }
 
 /// These work on what comes in if no file is named.
-pub const FILTERS: &[&str] = &["cat", "hex", "head", "tail", "from", "grep", "sed", "awk", "sort", "uniq", "cut", "tr", "tee", "wc", "nc", "tac", "rev", "nl", "fold", "paste", "comm", "diff"];
+pub const FILTERS: &[&str] = &["cat", "hex", "head", "tail", "from", "grep", "sed", "awk", "sort", "uniq", "cut", "tr", "tee", "clip", "wc", "nc", "tac", "rev", "nl", "fold", "paste", "comm", "diff"];
 
 pub fn is_known(command: &str) -> bool {
     COMMANDS.iter().any(|c| path::same(c.0, command))
@@ -292,7 +301,7 @@ pub fn is_known(command: &str) -> bool {
 
 /// Whether the command fills in `*.d64` by itself.
 pub fn finds_files(command: &str) -> bool {
-    FILTERS.iter().chain(&["ls", "cp", "mv", "rm", "find", "du"]).any(|c| path::same(c, command))
+    FILTERS.iter().chain(&["ls", "cp", "mv", "rm", "find", "du", "unzip"]).any(|c| path::same(c, command))
 }
 
 pub fn is_script(name: &str) -> bool {
@@ -375,14 +384,29 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "head" | "tail" => {
             // Both also as POSIX has them: -n 5, tail -n +5, -c 100.
             let old = args.number();
-            let (mut count, mut bytes) = (old.map(|n| format!("{n}")), false);
-            for (c, n) in args.flags("n:c:")? {
-                (count, bytes) = (Some(n), c == 'c');
+            let (mut count, mut bytes, mut follows) = (old.map(|n| format!("{n}")), false, false);
+            for (c, n) in args.flags(if command == "tail" { "n:c:f" } else { "n:c:" })? {
+                match c {
+                    'f' => follows = true,
+                    c => (count, bytes) = (Some(n), c == 'c'),
+                }
             }
             let count = count.unwrap_or("10".into());
             let n = text::number(count.trim_start_matches(['+', '-'])).ok_or_else(|| format!("{command}: {count} isn't a number"))?;
-            let input = read_from(ctx, &args, input).await?;
-            Ok(match (command, count.starts_with('+'), bytes) {
+            let files = files(ctx, &args.words).await?;
+            // Up to where it goes on from then, whoever writes meanwhile.
+            let follow = match &files[..] {
+                [file] if follows => Some((Follow::on(ctx, file), file.entry.size)),
+                // As others have it: what comes through the pipe is followed anyway.
+                [] if follows && input.is_some() => None,
+                _ if follows => return Err("tail: -f follows one file".into()),
+                _ => None,
+            };
+            let mut input = source(ctx, &args, files, input)?;
+            if let Some((_, size)) = follow {
+                input = Bytes::on(input, 0, size);
+            }
+            let out = match (command, count.starts_with('+'), bytes) {
                 ("head", _, false) if count.starts_with('-') && old.is_none() => more::without_last(input, n)?,
                 ("head", _, true) if count.starts_with('-') => return Err("head: -c only as -c 100, from the start on".into()),
                 ("head", _, true) => Bytes::on(input, 0, n),
@@ -391,6 +415,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 (_, true, false) => From::on(input, n),
                 (_, _, true) => LastBytes::on(input, n)?,
                 _ => Tail::on(input, n as usize),
+            };
+            Ok(match follow {
+                Some((follow, _)) => Chain::on(vec![out, follow]),
+                None => out,
             })
         }
         "from" => {
@@ -543,6 +571,23 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let input = input.ok_or_else(|| format!("tee: takes what comes through a pipe. {}", args.usage()))?;
             Tee::on(ctx, input, append, &args.texts()).await
         }
+        "clip" => {
+            args.options("")?;
+            if input.is_none() && args.words.is_empty() {
+                let text = ctx.port.borrow().clipboard.clone();
+                return Ok(tools::raw(text));
+            }
+            let (mut from, mut all) = (read_from(ctx, &args, input).await?, Vec::new());
+            while let Some(batch) = from.next().await? {
+                all.extend(batch.bytes());
+                if all.len() > marks::MOST {
+                    return Err(format!("clip: takes up to {}", text::size(marks::MOST as u64)));
+                }
+                pause().await;
+            }
+            ctx.port.borrow_mut().clipboard = text::decode(&all);
+            Ok(none())
+        }
         "find" => find(ctx, args).await,
         "du" => {
             let options = args.options("skh")?;
@@ -580,6 +625,8 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "cp" | "mv" => copy(ctx, args, input).await,
         "rm" => rm(ctx, args, input).await,
         "mkdisk" => return make_disk(ctx, args).await,
+        "unzip" => return unzip(ctx, args).await,
+        "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
             let whole = args.flags("pm:")?.iter().any(|f| f.0 == 'p');
@@ -638,9 +685,22 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             crate::home::home(ctx, args.name()).await
         }
+        "bootdisk" => {
+            args.at_most(1)?;
+            crate::bootdisk::bootdisk(ctx, args.name()).await
+        }
         "grow" => {
             args.at_most(0)?;
             grow(ctx).await
+        }
+        "reboot" => {
+            args.at_most(0)?;
+            // Unless somebody asked for just that from elsewhere.
+            if ctx.sure && !ctx.elsewhere {
+                return Err("reboot: not in a script, it might never end".into());
+            }
+            ctx.world(|w| w.restart()).await.map_err(|f| format!("reboot: {f}"))?;
+            Ok(say("It restarts"))
         }
         "run" => start(ctx, args, input).await,
         "freeze" => {
@@ -926,7 +986,9 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         let named = w.quoted || !path::is_pattern(path::name(&w.text));
         let mut some = Vec::new();
         for f in files(ctx, core::slice::from_ref(w)).await? {
-            if named && f.is_folder() && !options.contains('d') {
+            // A .zip is a game; with a stroke behind it what is in it is meant.
+            let opens = f.is_folder() || f.entry.kind == Kind::Game && w.text.to_ascii_lowercase().ends_with(".zip/");
+            if named && opens && !options.contains('d') {
                 let mut inside = ctx.list(&f.path).await?;
                 inside.retain(|e| hidden || !path::is_hidden(&e.name));
                 in_order(&mut inside);
@@ -1204,12 +1266,12 @@ pub(crate) struct Done {
 }
 
 const PIECE: usize = 16 * 1024;
-/// Of files that are copied: each piece costs some blocks more for the tables and the folder, and larger ones don't fit into the cache.
-const LARGE: usize = 64 * 1024;
+/// Of files that are copied: the longest that a card writes in one command. Each one costs it 2 ms beside its data.
+const LARGE: usize = 256 * 1024;
 /// To a share: each piece is a way there and back, however long. What comes from one is on its way before it is asked for.
 const FAR: usize = 512 * 1024;
 
-fn piece(to: &str) -> usize {
+pub(crate) fn piece(to: &str) -> usize {
     if path::inside(to, NET).is_some() { FAR } else { LARGE }
 }
 /// So many bytes until it tells how far it is.
@@ -1258,14 +1320,14 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
 }
 
 /// What may be done with a path that something is to go to.
-enum May {
+pub(crate) enum May {
     Keep,
     Make,
     Replace(Found),
 }
 
 /// Files that are there are only replaced if a person says so.
-async fn may_replace(ctx: &Ctx, to: &str, several: bool, done: &mut Done) -> Res<May> {
+pub(crate) async fn may_replace(ctx: &Ctx, to: &str, several: bool, done: &mut Done) -> Res<May> {
     let Some(old) = ctx.look(to).await? else { return Ok(May::Make) };
     if old.is_folder() {
         return Err(says(&old.path, &Fault::Exists));
@@ -1418,6 +1480,42 @@ fn disk_size(text: &str) -> Option<u64> {
         _ => (text, 1),
     };
     text::number(digits)?.checked_mul(unit).map(|n| n / 512 * 512).filter(|n| HARD.contains(n))
+}
+
+async fn unzip(ctx: &Ctx, mut args: Args) -> Res<Input> {
+    let flags = args.flags("lod:")?;
+    if args.words.is_empty() {
+        return Err(format!("unzip: which file? {}", args.usage()));
+    }
+    let names = args.words.split_off(1).into_iter().map(|w| w.text).collect();
+    let files = files(ctx, &args.words).await?;
+    let [file] = &files[..] else { return Err("unzip: one .zip at a time".into()) };
+    if file.is_folder() {
+        return Err(says(&file.path, &Fault::IsAFolder));
+    }
+    if flags.iter().any(|f| f.0 == 'l') {
+        return crate::unzip::list(ctx, file, names).await;
+    }
+    let to = ctx.whole(flags.iter().rfind(|f| f.0 == 'd').map_or("", |f| &f.1));
+    crate::unzip::unzip(ctx, file, Unzip { names, to, sure: flags.iter().any(|f| f.0 == 'o') }).await
+}
+
+async fn hard_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {
+    let flags = args.flags("fs:d:r:")?;
+    args.at_most(2)?;
+    let value = |c: char| flags.iter().rfind(|f| f.0 == c).map(|f| &f.1[..]);
+    let size = match value('s') {
+        Some(word) => Some(disk_size(word).ok_or_else(|| format!("hdimage: how large, as 100M? {}", args.usage()))?),
+        None => None,
+    };
+    let Some(from) = args.words.first() else { return Err(format!("hdimage: which folder or .zip? {}", args.usage())) };
+    let from = ctx.find(&ctx.whole(&from.text)).await?;
+    let to = args.words.get(1).map(|w| ctx.whole(&w.text));
+    if to.as_ref().is_some_and(|to| !path::fits("*.img", to)) {
+        return Err("hdimage: the name of the disk has to end in .img".into());
+    }
+    let wanted = HardDisk { to, size, dos: value('d').map(|p| ctx.whole(p)), run: value('r').map(String::from), sure: value('f').is_some() };
+    crate::hdimage::hdimage(ctx, &from, wanted).await
 }
 
 async fn make_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {
@@ -1599,7 +1697,9 @@ async fn start(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
             }
         }
     };
-    if !is_game(found.entry.kind) {
+    // The file of an app: the system knows whether it is one that it can start.
+    let is_app = found.entry.kind == Kind::File && found.path.to_ascii_lowercase().ends_with(".app");
+    if !is_game(found.entry.kind) && !is_app {
         return Err(format!("{}: isn't a game, a song, a picture or a state", path::shown(&found.path)));
     }
     launch(ctx, found).await

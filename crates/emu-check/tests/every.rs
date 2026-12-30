@@ -1,6 +1,7 @@
 //! What every system has to do, whatever it is. A new one gets here with its line in `samples`.
 
-use luneo_beam_emu::{Choice, Crew, Emulator, Machine, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
+use luneo_beam_emu::{Alone, Choice, Crew, Emulator, Machine, Error, Game, Input, Job, Mouse, Pad, Progress, System, blank_disk, sum};
+use luneo_beam_emu::rewind::{Marked, Ring};
 use luneo_beam_emu_check::{roms, samples};
 use luneo_beam_home::{Answer, Fault, Kind};
 use luneo_beam_proto::Mode;
@@ -9,9 +10,14 @@ use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
 
+/// All but the one that isn't built in and gets its game in pieces: tests/neogeo.rs has the same for it.
+fn systems() -> impl Iterator<Item = System> {
+    System::ALL.iter().copied().filter(|s| *s != System::NeoGeo)
+}
+
 /// All games of all systems, just loaded, with a name for messages.
 fn games() -> impl Iterator<Item = (String, Emulator)> {
-    System::ALL.iter().flat_map(|&system| {
+    systems().flat_map(|system| {
         let samples = samples(system);
         assert!(!samples.is_empty(), "no game for {system:?}");
         samples.into_iter().map(move |(name, data)| (format!("{system:?} {name}"), load(system, name, &data)))
@@ -50,7 +56,7 @@ fn held(i: u32) -> Input {
 fn picture(e: &Emulator) -> Vec<u32> {
     let video = e.video();
     let mut all = vec![0xFFFF_FFFF; video.width * video.height];
-    all.chunks_exact_mut(video.width).enumerate().for_each(|(y, line)| e.line(y, line));
+    e.whole(&mut all, &luneo_beam_emu::Alone);
     all
 }
 
@@ -169,6 +175,128 @@ fn goes_on_from_a_state() {
     }
 }
 
+fn mark(e: &mut Emulator) -> Option<(Vec<u8>, Vec<u16>)> {
+    let mut mark = Vec::new();
+    e.mark(&mut mark).then(|| (mark, e.memory().map_or(Vec::new(), |m| m.words.to_vec())))
+}
+
+/// As the ring does it, but without looking at what was written.
+fn back_to(e: &mut Emulator, (mark, words): &(Vec<u8>, Vec<u16>)) -> Result<(), Error> {
+    Marked::back_to(e, mark)?;
+    if let Some(memory) = e.memory() {
+        memory.words.copy_from_slice(words);
+        memory.touched.fill(1);
+    }
+    Ok(())
+}
+
+/// As a state, but quick, and only within the same machine.
+#[test]
+fn goes_back_to_a_mark() {
+    let mut able = Vec::new();
+    for (name, mut e) in running() {
+        play(&mut e, 0..60);
+        let mut without = e.clone();
+        let Some(first) = mark(&mut e) else { continue };
+        able.push(name.clone());
+        assert!(mark(&mut e).as_ref() == Some(&first), "{name}: another mark without a picture between");
+        let after = play(&mut e, 60..90);
+        assert_eq!(after, play(&mut without, 60..90), "{name}: making a mark changed something");
+        let second = mark(&mut e).unwrap();
+        let state = e.save_state();
+        let later = play(&mut e, 90..160);
+        for (mark, from, to, want) in [(&second, 90, 160, later), (&first, 60, 90, after), (&second, 90, 160, later), (&first, 60, 90, after)] {
+            back_to(&mut e, mark).unwrap();
+            e.set_sound_rate(RATE);
+            assert_eq!(play(&mut e, from..to), want, "{name}: from picture {from}");
+        }
+        // It is the machine of then, and nothing else. Ringlet remembers that somebody went back, for its scores.
+        mark(&mut e);
+        assert!(e.save_state() == state || name.starts_with("Ringlet"), "{name}: another state");
+        for size in [0, 1, 8, first.0.len() / 2] {
+            assert!(Marked::back_to(&mut e.clone(), &first.0[..size]).is_err(), "{name}: cut off");
+        }
+    }
+    for system in ["C64", "Amiga", "Ringlet"] {
+        assert!(able.iter().any(|name| name.starts_with(system)), "{able:?}");
+    }
+}
+
+/// And with the ring, which only looks at the memory that the machine says it has written.
+#[test]
+fn goes_back_in_the_ring() {
+    let mut with_memory = 0;
+    for (name, mut e) in running() {
+        let (mut ring, mut all) = (Ring::new(32 << 20), Vec::new());
+        for i in 0..60 {
+            if !ring.mark(1, &mut e) {
+                break;
+            }
+            // In the ring now is what it is.
+            let words = mark(&mut e).unwrap().1;
+            with_memory += (!words.is_empty()) as u32;
+            all.push((words, play(&mut e, 2 * i..2 * i + 2)));
+        }
+        for (i, (words, after)) in all.iter().enumerate().rev().step_by(7) {
+            let gone = ring.back(if i + 1 == all.len() { 0 } else { 7 }, &mut e).unwrap().unwrap();
+            assert_eq!(gone, if i + 1 == all.len() { 0 } else { 7 }, "{name}");
+            assert!(mark(&mut e).unwrap().1 == *words, "{name}: the memory at mark {i}");
+            e.set_sound_rate(RATE);
+            assert_eq!(play(&mut e, 2 * i as u32..2 * i as u32 + 2), *after, "{name}: from mark {i}");
+        }
+    }
+    assert!(with_memory > 0);
+}
+
+/// Whoever looks at pictures of later hears the same as without, drives included, and has the same machine, state and disk after it.
+#[test]
+fn pictures_ahead_leave_nothing() {
+    let mut tried = 0;
+    for (name, mut e) in running().filter(|(_, e)| e.system().run_ahead().is_some()) {
+        for n in 1..=2 {
+            let (mut plain, mut ring, mut other) = (e.clone(), Ring::new(8 << 20), Ring::new(8 << 20));
+            [&mut e, &mut plain].into_iter().for_each(|e| e.set_drive_sound(3));
+            let mut future = Vec::new();
+            for i in 0..160 {
+                // Long enough the same to see that the picture is the right one.
+                let input = held(i / 8 * 8);
+                let (mut with, mut without) = (Vec::new(), Vec::new());
+                e.set_sound_rate(RATE);
+                e.run_frame(&input, &mut with);
+                assert!(ring.mark(1, &mut e), "{name}");
+                (0..n).for_each(|_| e.run_ahead(&input, &Alone));
+                let shown = picture(&e);
+                ring.back(0, &mut e).unwrap().unwrap_or_else(|e| panic!("{name}: {e}"));
+                plain.set_sound_rate(RATE);
+                plain.run_frame(&input, &mut without);
+                // Also to be written down does something to a machine: the drive of the C64 looks for its place on the disk again.
+                other.mark(1, &mut plain);
+                assert!(with == without, "{name}: the sound of picture {i}, {n} ahead");
+                if i >= n && (i - n) / 8 == i / 8 {
+                    assert!(future[i as usize - n as usize] == picture(&plain), "{name}: picture {i}, {n} ahead");
+                }
+                future.push(shown);
+                if i % 20 == 19 {
+                    // In a state there may be the last two pictures, which are of later here until there are new ones.
+                    let [with, without] = [&e, &plain].map(|e| {
+                        let mut next = e.clone();
+                        next.set_sound_rate(RATE);
+                        (0..2).for_each(|_| next.run_frame(&input, &mut Vec::new()));
+                        next.save_state()
+                    });
+                    assert!(with == without, "{name}: the state after {i}, {n} ahead");
+                    assert!(e.progress() == plain.progress());
+                }
+                if i % 50 == 49 {
+                    assert!(e.save_changes() == plain.save_changes(), "{name}: the disk after {i}, {n} ahead");
+                }
+            }
+        }
+        tried += 1;
+    }
+    assert!(tried > 8, "{tried}");
+}
+
 #[test]
 fn bad_states_do_no_harm() {
     // Of other games, and other systems.
@@ -274,7 +402,7 @@ fn everything_inside_can_be_read() {
 
 #[test]
 fn what_a_game_writes_is_kept_where_there_is_a_disk() {
-    for &system in System::ALL {
+    for system in systems() {
         for (name, data) in samples(system) {
             let mut e = load(system, name, &data);
             let state = e.save_state();
@@ -319,7 +447,7 @@ fn the_amiga_writes_to_a_disk() {
 #[test]
 fn settings_make_another_machine() {
     let mut tried = 0;
-    for &system in System::ALL {
+    for system in systems() {
         let options = system.options();
         let (name, data) = &samples(system)[0];
         let start = |set: &[usize]| {
@@ -328,6 +456,15 @@ fn settings_make_another_machine() {
         };
         let standard: Vec<usize> = system.standard().collect();
         assert!(start(&[]).save_state() == start(&standard).save_state(), "{name}: nothing said isn't the standard");
+        // Its whole machines: only words that there are, all the same options, and the usual one first.
+        for (n, machine) in system.machines().iter().enumerate() {
+            let places: Vec<_> = machine.places(options.iter()).collect();
+            assert!(places.len() == machine.sets.len() && machine.sets.iter().zip(system.machines()[0].sets).all(|(a, b)| a.0 == b.0), "{}", machine.name);
+            assert!(n > 0 || places.iter().all(|(i, value)| standard[*i] == *value), "{}", machine.name);
+            let mut set = standard.clone();
+            places.iter().for_each(|(i, value)| set[*i] = *value);
+            start(&set);
+        }
         // What can't be is as usual.
         assert!(start(&vec![usize::MAX; options.len()]).save_state() == start(&standard).save_state(), "{name}");
         let mut all = vec![vec![]];
@@ -367,6 +504,31 @@ fn amiga(disks: &[&[u8]], set: &[(&str, &str)], changes: Option<&[u8]>) -> Emula
     let value = |o: &Choice| set.iter().find(|(name, _)| *name == o.name).map_or(o.standard, |(_, v)| o.values.iter().position(|value| value == v).unwrap());
     let options: Vec<usize> = System::Amiga.options().iter().map(value).collect();
     Emulator::load_game(System::Amiga, &Game { name: "a.adf", disks, first: 0, options: &options }, &roms(), RATE, changes).unwrap()
+}
+
+/// What was written after a mark is on no disk any more, and what was before still is.
+#[test]
+fn going_back_takes_back_what_was_written() {
+    let (mut tried, mut took_back) = (0, 0);
+    for (name, mut e) in running() {
+        if !e.has_disk() {
+            continue;
+        }
+        let mut marks = Vec::new();
+        for i in 0..40 {
+            let Some(mark) = mark(&mut e) else { break };
+            let changes = |e: &mut Emulator| Emulator::changes_in(e.system(), &e.save_state()).map(<[u8]>::to_vec);
+            marks.push((mark, changes(&mut e)));
+            play(&mut e, 10 * i..10 * i + 10);
+        }
+        tried += marks.len();
+        took_back += marks.windows(2).filter(|m| m[0].1 != m[1].1).count();
+        for (mark, changes) in marks.iter().rev().chain(&marks) {
+            back_to(&mut e, mark).unwrap();
+            assert!(Emulator::changes_in(e.system(), &e.save_state()) == changes.as_deref(), "{name}");
+        }
+    }
+    assert!(tried > 0 && took_back > 0, "{tried} {took_back}");
 }
 
 #[test]
@@ -443,14 +605,15 @@ fn a_crew_changes_nothing() {
 #[test]
 fn disks_can_be_changed() {
     let mut tried = 0;
-    for &system in System::ALL {
+    for system in systems() {
         for ending in system.endings().iter().filter(|e| e.disk) {
             let all: Vec<_> = samples(system).into_iter().filter(|(name, _)| name.to_uppercase().ends_with(ending.name)).collect();
             let name = format!("a.{}", ending.name);
             // One that is changed in some place is another disk.
             let mut last = all.last().expect("a game with this ending").1.clone();
             let n = last.len();
-            last[n - 1] ^= 1;
+            // An original has sums over everything, but may have more records.
+            if ending.name == "IPF" { last.extend(luneo_beam_emu_check::ipf::record(b"NOTE", &[1])) } else { last[n - 1] ^= 1 }
             let disks = [&all[0].1[..], &last];
             let start = |disks: &[&[u8]], first, changes| Emulator::load_game(system, &Game { name: &name, disks, first, options: &[] }, &roms(), RATE, changes).unwrap();
             let mut e = start(&disks, 0, None);
@@ -473,6 +636,16 @@ fn disks_can_be_changed() {
             assert_eq!(other.disk(0), Some(1), "{name}");
             [&mut e, &mut other].into_iter().for_each(|e| e.set_drive_sound(0));
             assert_eq!(play(&mut other, 30..60), play(&mut e, 30..60), "{name}");
+            // So does a mark: with it the disk of then is in the drive again, whatever was put there since.
+            if let Some(there) = mark(&mut e) {
+                let after = play(&mut e, 60..90);
+                assert!(e.insert(0, Some(0)), "{name}");
+                (0..70).for_each(|i| e.run_frame(&held(i), &mut Vec::new()));
+                assert!(mark(&mut e).unwrap() != there);
+                back_to(&mut e, &there).unwrap();
+                e.set_sound_rate(RATE);
+                assert_eq!((e.disk(0), play(&mut e, 60..90)), (Some(1), after), "{name}: back to a mark before the disk was changed");
+            }
             // What is on them outlives the state, and it begins with the first one.
             if e.has_disk() {
                 assert_eq!(start(&disks, 0, Emulator::changes_in(system, &state)).disk(0), Some(0), "{name}");
@@ -490,7 +663,7 @@ fn disks_can_be_changed() {
 
 #[test]
 fn empty_disks_go_into_the_drive() {
-    for &system in System::ALL {
+    for system in systems() {
         for name in [None, Some("Mine"), Some(""), Some("\u{1f4be}/:*\"\0 a name that is much too long for every system there is")] {
             let Some(disk) = blank_disk(system, name) else { continue };
             let ending = system.endings().iter().find(|e| e.disk).expect("a kind of disk").name;
@@ -503,7 +676,7 @@ fn empty_disks_go_into_the_drive() {
 
 #[test]
 fn nonsense_is_refused() {
-    for &system in System::ALL {
+    for system in systems() {
         for ending in system.endings().iter().filter(|e| e.whole) {
             let name = format!("a.{}", ending.name);
             for data in [&[][..], &[0]] {
@@ -517,7 +690,7 @@ fn nonsense_is_refused() {
 /// Whoever has disk drives has them heard, and nothing else changes by that.
 #[test]
 fn drives_are_heard() {
-    for &system in System::ALL {
+    for system in systems() {
         let Some(option) = system.drive_sound() else { continue };
         let mut heard = 0;
         for (name, data) in samples(system).into_iter().filter(|(name, _)| system.endings().iter().any(|e| e.disk && name.to_uppercase().ends_with(e.name))) {

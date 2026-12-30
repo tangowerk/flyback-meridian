@@ -64,6 +64,12 @@ pub fn stop(core: usize) {
     unsafe { asm!("dsb sy", options(nostack)) };
 }
 
+/// Asks where that core is: `bench.rs`, and `interrupt` in boot.s.
+#[cfg(feature = "bench")]
+pub fn sample(core: usize) {
+    write(SEND, 1 << (16 + core) | 1);
+}
+
 /// While it is alive this core can't be stopped.
 pub struct Masked(u64);
 

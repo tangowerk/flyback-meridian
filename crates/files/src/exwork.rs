@@ -470,7 +470,7 @@ impl<D: Device> Core<D> {
         };
         // Before anything is written: there may be no more.
         let new = self.ex_find_free(s, count.saturating_sub(there), Some(last)).await?;
-        let lazy = self.is_lazy() && from == old && c.valid == c.size && !open.item.twin;
+        let lazy = (tail_last.is_some() || self.is_lazy(data.len())) && from == old && c.valid == c.size && !open.item.twin;
         // What fits into the clusters that are there, then the rest.
         let inside = (there as u64 * each).saturating_sub(from).min(data.len() as u64) as usize;
         if tail_last.is_some() || from == old {

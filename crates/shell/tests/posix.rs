@@ -204,7 +204,14 @@ fn some_of_bash() {
         "a='x y'; [[ $a == x* ]] && echo 1; [[ $a == 'x*' ]] || echo 2; [[ -n $a && ! -z $a ]] && echo 3; [[ $a != *z* ]] && echo 4; [[ a < b ]] && echo 5; [[ b > a ]] && echo 6; [[ 3 -gt 2 && ( 1 -eq 2 || 2 -eq 2 ) ]] && echo 7; [[ $a =~ ^x.(y|z)$ ]] && echo 8; [[ $none ]] || echo 9; [[ $a ]] && echo 10; [[ -f fruit.txt && -d sub ]] && echo 11",
         "[[ -e nosuch ]]; echo $?; [[ a == b || c == c ]]; echo $?; x='[ab]*'; [[ bcd == $x ]] && echo 1; [[ bcd == \"$x\" ]] || echo 2; [[ ! ( a == a ) ]] || echo 3; [[ abc =~ [0-9] ]] || echo 4; [[ a1 =~ [0-9] ]] && echo 5; [[ a == a ]] && [ b = b ] && echo 6; while [[ ${#a} -lt 3 ]]; do a+=x 2>/dev/null || a=${a}x; done; echo $a; [[ '' == '' &&\n x == x ]] && echo 7",
     ];
-    for script in scripts {
+    let braces = [
+        "echo {a,b} x{1,2}y {a,b}{c,d} {a,b{c,d},e}f {1..5} {5..1} {01..10..3} {a..e} {-2..2} {0..10..5}x {e..a..2}",
+        "echo {a} {} {a, b} x{,.bak} {a..} {1..b} {1..2..x} '{a,b}' \\{a,b} \"{a,b}\" {a\\,b} {a,'b c'} {'a,b',c} {x{a,b} {x{a,b}} {a,b}} {,} \"\"{,a}",
+        "x=5; echo {$x,${x}0,$((x+1))}- {1..$x} {$x,\"$x y\"}z -{a,b}$x \"$x\"{a,b}; y={a,b}; echo $y z={1,2}",
+        "for i in {1..3} {x,y}; do echo $i; done; echo {fruit,num*}.txt {no,fruit}.txt; touch f{1..3}; ls f{1,3}; { echo a,b; }; {echo,hi,you}",
+        "cp fruit.txt{,.bak}; cat fruit.txt.bak | wc -l | tr -d ' '; mkdir -p d/{a,b}/{1,2}; find d | sort; echo {A..C}{1..2} {{a,b},c} {a,b,} {,a}b",
+    ];
+    for script in scripts.into_iter().chain(braces) {
         let theirs = there("bash", &[], script);
         let (out, code, errors) = std::thread::Builder::new().stack_size(128 << 20).spawn(move || here(script)).unwrap().join().unwrap();
         assert_eq!((out, code), theirs, "{script}\n{errors}");

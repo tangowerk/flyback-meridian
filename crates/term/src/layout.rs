@@ -1,10 +1,10 @@
 //! Puts the parts of a transcript on the screen. The same code measures: with nothing in sight it only counts lines.
 
-use crate::frame::{Bar, Element, Frame, Grid, Kind, Spot, is_whole};
+use crate::frame::{Bar, Element, Frame, Grid, Kind, Run, Spot, Typed, is_whole};
 use crate::{Faces, GROUND, Geometry, HOVER, colour, font};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Block, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Transcript, grid_columns, item_width};
+use luneo_beam_home::{Block, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Point, Transcript, grid_columns, item_width, typed_place, typed_rows};
 
 /// Lines of text that the picture of a guest in the shell is high.
 const GUEST: i32 = 4;
@@ -28,6 +28,7 @@ pub struct Pen<'a> {
     /// Lines that are drawn: none when measuring.
     pub sight: Range<i32>,
     pub focus: Option<Place>,
+    pub marked: Option<(Point, Point)>,
     /// What the pointer is on.
     pub hover: Option<Place>,
     /// Drawing on the ground of a question.
@@ -130,12 +131,34 @@ impl Pen<'_> {
         }
     }
 
-    /// Returns how many lines it took, at least one.
-    fn flow(&mut self, x: i32, y: i32, width: usize, words: bool, text: &[Letter]) -> i32 {
+    /// The same for letters of the transcript, from this place on: they can be marked. `ends`: nothing of the line follows.
+    fn put(&mut self, x: i32, y: i32, text: &[Letter], from: Point, ends: bool) {
+        if !self.sees(y, self.pitch()) {
+            return;
+        }
+        let above = (self.pitch() - self.dots(font::DOTS)) / 2;
+        self.frame.runs.push(Run { x, y: y - above, height: self.pitch(), cell: self.px(1), len: text.len(), from });
+        let Some((first, last)) = self.marked.filter(|(a, b)| a.start() <= from.start() && from.start() <= b.start()) else { return self.write(x, y, text) };
+        let end = from.at + text.len();
+        let start = if first.is_beside(&from) { first.at } else { 0 }.max(from.at);
+        // The end of a line is marked, too, if what follows is.
+        let (stop, more) = if last.is_beside(&from) { (last.at.min(end), 0) } else { (end, (ends && start <= end) as usize) };
+        if start >= stop + more {
+            return self.write(x, y, text);
+        }
+        let (start, stop) = (start - from.at, stop - from.at);
+        self.fill(x + self.px(start), y - above, self.px(stop + more - start), self.pitch(), colour(Ink::Normal));
+        let mut text = Vec::from(text);
+        text.iter_mut().take(stop).skip(start).for_each(|l| l.1 = GROUND);
+        self.write(x, y, &text);
+    }
+
+    /// Returns how many lines it took, at least one. `at`: which line of the transcript it is.
+    fn flow(&mut self, x: i32, y: i32, width: usize, words: bool, text: &[Letter], at: Point) -> i32 {
         let (mut from, mut row) = (0, 0);
         loop {
             let (end, next) = wrap(text, from, width, words);
-            self.write(x, y + row * self.pitch(), &text[from..end]);
+            self.put(x, y + row * self.pitch(), &text[from..end], Point { at: from, ..at }, next >= text.len());
             row += 1;
             from = next;
             if from >= text.len() {
@@ -144,14 +167,35 @@ impl Pen<'_> {
         }
     }
 
-    /// Returns its height.
-    fn lines(&mut self, x: i32, y: i32, width: usize, lines: &[Line]) -> i32 {
+    /// A line that was typed, with its folder. Returns its rows, the letters before it, and all of its letters.
+    fn typed(&mut self, y: i32, (folder, typed, hint): (&str, &str, &str), cursor: usize, at: Point) -> (Vec<Range<usize>>, usize, Vec<Letter>) {
+        let columns = self.g.columns;
+        let before = folder.chars().count() + 1;
+        let rows = typed_rows(folder.chars().chain([' ']).chain(typed.chars()).chain(hint.chars()), columns, before.saturating_add(cursor));
+        let mut text: Vec<Letter> = prompt(folder).chain(letters(typed, Ink::Bright)).collect();
+        let end = text.len();
+        text.extend(letters(hint, Ink::Dim));
+        for (i, row) in rows.iter().enumerate() {
+            let y = y + i as i32 * self.pitch();
+            let own = row.start.min(end)..row.end.min(end);
+            // Of what the line could become nothing can be marked.
+            self.write(self.left() + self.px(own.end.max(row.start) - row.start), y, &text[own.end.max(row.start)..row.end]);
+            if row.start <= end {
+                let ends = i + 1 == rows.len() || rows[i + 1].start > row.end;
+                self.put(self.left(), y, &text[own.clone()], Point { at: own.start, ..at }, ends);
+            }
+        }
+        (rows, before, text)
+    }
+
+    /// Returns its height. `first`: which line of the transcript the first one is.
+    fn lines(&mut self, x: i32, y: i32, width: usize, lines: &[Line], first: Point) -> i32 {
         let mut at = y;
-        for line in lines {
+        for (i, line) in lines.iter().enumerate() {
             // Most are short, and most aren't in sight: then there is nothing to do.
             if !(is_short(line, width) && !self.sees(at, self.pitch())) {
                 let text: Vec<Letter> = line.iter().flat_map(|span| letters(&span.text, span.ink)).collect();
-                at += (self.flow(x, at, width, true, &text) - 1) * self.pitch();
+                at += (self.flow(x, at, width, true, &text, Point { line: first.line + i, ..first }) - 1) * self.pitch();
             }
             at += self.pitch();
         }
@@ -201,8 +245,8 @@ impl Pen<'_> {
     pub fn block(&mut self, n: usize, block: &Block, y: i32) -> i32 {
         let mut at = y;
         if let Some(typed) = &block.typed {
-            let text: Vec<Letter> = prompt(&block.folder).chain(letters(typed, Ink::Bright)).collect();
-            at += self.flow(self.left(), at, self.g.columns, false, &text) * self.pitch();
+            let (rows, ..) = self.typed(at, (&block.folder, typed, ""), 0, Point { block: n, part: 0, line: 0, at: 0 });
+            at += rows.len() as i32 * self.pitch();
         }
         // The names of several sliders are one column.
         let names = || block.parts.iter().filter_map(|p| match p {
@@ -227,7 +271,7 @@ impl Pen<'_> {
                     skip = answers.is_some();
                     match answers {
                         Some(height) => height,
-                        None => self.lines(self.left(), at, self.g.columns, lines),
+                        None => self.lines(self.left(), at, self.g.columns, lines, point(place, 0)),
                     }
                 }
                 Part::Items(items) => self.names(place, items, at),
@@ -264,14 +308,21 @@ impl Pen<'_> {
                 self.fill(x - self.g.side() as i32, y - above, self.px(room) + 2 * self.g.side() as i32, self.pitch(), colour(Ink::Normal));
             }
             let mut text: Vec<Letter> = item.name.chars().map(|c| (font::index(c), ink)).collect();
+            let name = text.len();
             if !item.note.is_empty() {
                 let notes: Vec<Letter> = item.note.chars().map(|c| (font::index(c), note)).collect();
                 let gap = room.saturating_sub(text.len() + notes.len()).max(1);
                 text.extend(core::iter::repeat_n((font::SPACE, note), gap));
+                let from = text.len();
                 text.extend(notes);
+                cut(&mut text, room);
+                if from < text.len() {
+                    self.put(x + self.px(from), y, &text[from..], Point { at: name + 1, ..point(place, i) }, false);
+                }
+                text.truncate(name);
             }
             cut(&mut text, room);
-            self.write(x, y, &text);
+            self.put(x, y, &text, point(place, i), false);
         }
         items.len().div_ceil(columns) as i32 * self.pitch()
     }
@@ -294,8 +345,9 @@ impl Pen<'_> {
                 self.focus_box(x - half, y, whole + 2 * half, height);
             }
             let mut name: Vec<Letter> = letters(name, if focused { Ink::Bright } else { Ink::Normal }).collect();
+            let long = name.len();
             cut(&mut name, named.saturating_sub(1));
-            self.write(x, y + self.dots(4), &name);
+            self.put(x, y + self.dots(4), &name, point(place, 0), false);
             let along = bar.along(value);
             // What isn't filled yet must be seen on the ground of the focus, too.
             self.fill(bar.x, y + self.dots(5), bar.width, self.dots(6), if focused { GROUND } else { colour(Ink::Shade) });
@@ -303,7 +355,7 @@ impl Pen<'_> {
             let handle = self.px(1);
             self.fill(bar.x + along.min(bar.width - handle).max(0), y + self.dots(2), handle, self.dots(12), colour(Ink::Bright));
             let number: Vec<Letter> = letters(&number, if focused { Ink::Bright } else { Ink::Normal }).collect();
-            self.write(bar.x + bar.width + self.px(2), y + self.dots(4), &number);
+            self.put(bar.x + bar.width + self.px(2), y + self.dots(4), &number, Point { at: long + 1, ..point(place, 0) }, false);
         }
         // Names below begin a little above their text.
         height + self.dots(1)
@@ -361,7 +413,7 @@ impl Pen<'_> {
         let (x, at, height) = (self.left(), y + self.dots(2), self.dots(24));
         self.focus_box(x, at, self.px(columns), height);
         let text: Vec<Letter> = question.iter().flat_map(|span| letters(&span.text, span.ink)).collect();
-        self.write(x + self.px(2), at + self.dots(8), &text);
+        self.put(x + self.px(2), at + self.dots(8), &text, point(Place { part: place.part - 1, ..place }, 0), true);
         self.asks = true;
         let mut column = asked + 4;
         for (choice, name) in names.iter().enumerate() {
@@ -390,8 +442,9 @@ impl Pen<'_> {
         let title: Vec<Letter> = letters(title, Ink::Bright).collect();
         // Measured first: the ground of the focus lies below it.
         let sight = core::mem::replace(&mut self.sight, i32::MAX..i32::MAX);
-        let mut text = self.flow(text_x, text_y, room, true, &title) * self.pitch();
-        text += self.lines(text_x, text_y + text, room, lines);
+        let (first, next) = (point(place, 0), point(place, 1));
+        let mut text = self.flow(text_x, text_y, room, true, &title, first) * self.pitch();
+        text += self.lines(text_x, text_y + text, room, lines, next);
         self.sight = sight;
         let inner = (text_y + text - top).max(height);
         let around = self.dots(3);
@@ -405,8 +458,8 @@ impl Pen<'_> {
             let shown = still.map(|p| (p, None)).or(self.live.map(|(p, frame)| (p, Some(frame))));
             self.picture(x, top, width, height, shown);
             self.border(x - side, top - edge, width + 2 * side, height + 2 * edge, colour(if focused || still.is_none() { Ink::Normal } else { Ink::Dim }));
-            let rows = self.flow(text_x, text_y, room, true, &title);
-            self.lines(text_x, text_y + rows * self.pitch(), room, lines);
+            let rows = self.flow(text_x, text_y, room, true, &title, first);
+            self.lines(text_x, text_y + rows * self.pitch(), room, lines, next);
         }
         inner + self.dots(4 + 6)
     }
@@ -612,23 +665,25 @@ impl Pen<'_> {
         if t.starting {
             return 0;
         }
-        let mut text: Vec<Letter> = prompt(&t.folder).collect();
-        let before = text.len();
-        text.extend(letters(&t.typing, Ink::Bright));
-        let cursor = before + t.cursor.min(text.len() - before);
-        text.extend(letters(&t.hint, Ink::Dim));
         let columns = self.g.columns;
-        // Behind the last letter of a full line the cursor is in the next one.
-        let rows = text.len().max(cursor + 1).div_ceil(columns);
-        self.flow(self.left(), y, columns, false, &text);
-        let at = (self.left() + self.px(cursor % columns), y + (cursor / columns) as i32 * self.pitch());
+        let cursor = t.cursor.min(t.typing.chars().count());
+        let (rows, before, text) = self.typed(y, (&t.folder, &t.typing, &t.hint), cursor, Point { block: Point::TYPING, part: 0, line: 0, at: 0 });
+        let cursor = before + cursor;
+        let (row, column) = typed_place(&rows, columns, cursor);
+        let at = (self.left() + self.px(column), y + row as i32 * self.pitch());
         if self.sees(at.1, self.pitch()) {
             self.frame.cursor = Some((at.0, at.1, text.get(cursor).map_or(font::SPACE, |l| l.0)));
         }
         let above = (self.pitch() - self.dots(font::DOTS)) / 2;
-        self.frame.line = Some((Grid { x: self.left(), y: y - above, cell: self.g.cell as i32, pitch: self.pitch(), first: 0, rows }, before, columns));
-        rows as i32 * self.pitch()
+        let height = rows.len() as i32 * self.pitch();
+        self.frame.line = Some(Typed { grid: Grid { x: self.left(), y: y - above, cell: self.g.cell as i32, pitch: self.pitch(), first: 0, rows: rows.len() }, before, columns, rows });
+        height
     }
+}
+
+/// How a line of a part is called when it is marked.
+fn point(place: Place, line: usize) -> Point {
+    Point { block: place.block, part: place.part + 1, line, at: 0 }
 }
 
 fn prompt(folder: &str) -> impl Iterator<Item = Letter> + '_ {

@@ -2,7 +2,7 @@
 //! was really looked at, most of it while the start screen was there: nobody waits longer for the shell because of it than the
 //! lines need to be read, and any key ends that, too.
 
-use crate::{card::{Shelf, User}, cores, date, display::Display, heap::PICTURES, mailbox, osd::Keys, println, record, status::Status};
+use crate::{card::{Shelf, User}, cores, date, display::Display, heap::{self, PICTURES}, mailbox, osd::Keys, println, record, seat, status::Status};
 use alloc::{format, string::{String, ToString}};
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -27,7 +27,7 @@ static SIZE: AtomicUsize = AtomicUsize::new(0);
 /// How far the test is, and how many words were wrong.
 static DONE: AtomicUsize = AtomicUsize::new(0);
 static WRONG: AtomicUsize = AtomicUsize::new(0);
-/// A recording has it.
+/// A recording has it, or an app.
 static SKIPPED: AtomicUsize = AtomicUsize::new(0);
 
 /// Bytes of RAM, as the board's number says.
@@ -40,6 +40,12 @@ pub fn size() -> usize {
         SIZE.store(size, Relaxed);
     }
     SIZE.load(Relaxed)
+}
+
+/// For tests: as if the board had only 1 GB.
+#[cfg(feature = "test-keys")]
+pub fn shrink() {
+    SIZE.store(1 << 30, Relaxed);
 }
 
 /// The free RAM that this board has.
@@ -87,8 +93,8 @@ fn test_piece() {
 fn test_memory() {
     if cores::works() && !cores::busy() && !cores::is_wanted() && DONE.load(Relaxed) < free_len() {
         let from = next_piece();
-        if record::taken().is_some_and(|taken| from < taken.end && taken.start < from + PIECE) {
-            // It holds pictures.
+        if record::taken().is_some_and(|taken| from < taken.end && taken.start < from + PIECE) || heap::is_used(from..from + PIECE) {
+            // It holds pictures, or an app.
             SKIPPED.fetch_add(PIECE, Relaxed);
             DONE.fetch_add(PIECE, Relaxed);
             return;
@@ -195,9 +201,9 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
         }
         4 => match shelf.free(User::Shell) {
             Poll::Pending if !last => return None,
-            Poll::Pending => ("Storage", "SD card, still being read".to_string(), true),
-            Poll::Ready(Ok(room)) => ("Storage", format!("SD card, {}, {} free", bytes(room.all), bytes(room.free)), true),
-            Poll::Ready(Err(why)) => ("Storage", format!("SD card: {why}"), false),
+            Poll::Pending => ("Storage", format!("{}, still being read", seat::name()), true),
+            Poll::Ready(Ok(room)) => ("Storage", format!("{}, {}, {} free", seat::name(), bytes(room.all), bytes(room.free)), true),
+            Poll::Ready(Err(why)) => ("Storage", format!("{}: {why}", seat::name()), false),
         },
         5 => match (keys.device(), keys.device_name()) {
             (Some((vendor, product)), name) if name.is_empty() => ("Keys", format!("USB device {vendor:04x}:{product:04x}"), true),

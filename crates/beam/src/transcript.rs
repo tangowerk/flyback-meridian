@@ -1,6 +1,6 @@
 //! What was typed and answered. Answers stay alive: whoever goes back to one can still use it.
 
-use crate::{Bar, Cells, Picture};
+use crate::{Bar, Cells, Picture, Point};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
 
@@ -126,6 +126,8 @@ pub struct Transcript {
     pub hint: String,
     /// `None`: the keys go to the line. The screen keeps what has the focus in sight.
     pub focus: Option<Place>,
+    /// What the mouse has marked, from the first to the last place.
+    pub marked: Option<(Point, Point)>,
     pub bar: Bar,
     /// Lines the screen was moved back, 0: the end is in sight.
     pub back: usize,

@@ -21,6 +21,11 @@
 .section .text.boot, "ax"
 .global _start
 _start:
+.if FOR_QEMU
+    b       1f
+    .ascii  "QEMU"                      // luneo_beam_update::is_for_qemu
+1:
+.endif
     mov     x19, x0                     // device tree
     mrs     x0, mpidr_el1
     tst     x0, #3
@@ -67,7 +72,7 @@ second_start:
     to_el1  second_el1
 
 second_el1:
-    ldr     x0, =0x30d44800             // as above; guests may use wfe and dc zva
+    ldr     x0, =0x34d44800             // as above; guests may use wfe, dc zva, and dc cvau and ic ivau for code that they make
     msr     sctlr_el1, x0
     mov     x0, #1                      // and read the counter
     msr     cntkctl_el1, x0
@@ -109,8 +114,8 @@ second_again:
     mov     sp, x0
     bl      second_main
 
-// cores.rs `enter`: goes to EL0 and calls x2 with x0 and x1 there, on the stack x3; x4: who it is then (TPIDRRO_EL0). Returns what that
-// returns. A guest finds nothing of the kernel's in the registers.
+// cores.rs `enter`: goes to EL0, to x3 with x0, x1 and x2, on the stack x4; x5: who it is then (TPIDRRO_EL0). Returns the guest's x0 and x1 when it
+// says that it is done, with `svc #0`; one that is built in just returns. A guest finds nothing of the kernel's in the registers.
 .global enter_guest
 enter_guest:
     stp     x29, x30, [sp, #-176]!
@@ -125,11 +130,10 @@ enter_guest:
     stp     d14, d15, [sp, #144]
     mrs     x9, fpcr
     str     x9, [sp, #160]
-    msr     sp_el0, x3
-    msr     tpidrro_el0, x4
+    msr     sp_el0, x4
+    msr     tpidrro_el0, x5
     msr     tpidr_el0, xzr
-    adr     x9, at_el0
-    msr     elr_el1, x9
+    msr     elr_el1, x3
     mov     x9, #0x340                  // EL0, only core 0's interrupt is open
     msr     spsr_el1, x9
     msr     fpcr, xzr
@@ -137,12 +141,12 @@ enter_guest:
     .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
     movi    v\n\().2d, #0
     .endr
-    .irp n, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+    adr     x30, at_el0                 // which an app from a file can't even read
+    .irp n, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
     mov     x\n, xzr
     .endr
     eret
 at_el0:
-    blr     x2
     svc     #0
 
 // The guest is done. SP_EL1 is where enter_guest has left it.
@@ -173,10 +177,40 @@ from_el0:
     b       fatal
 .endm
 
+// In kernels that measure (bench.rs) core 0 may only want to know where the other core is.
+.macro interrupt kind
+    .balign 0x80
+.if samples
+    stp     x0, x1, [sp, #-32]!
+    str     x2, [sp, #16]
+    ldr     x0, =0xff842000             // gic.rs
+    ldr     w1, [x0, #0xc]
+    str     w1, [x0, #0x10]
+    and     w1, w1, #0x3ff
+    cmp     w1, #1
+    b.ne    1f
+    ldr     x0, =sampled
+    mrs     x1, elr_el1
+    str     x1, [x0]
+    dsb     sy
+    ldr     x2, [sp, #16]
+    ldp     x0, x1, [sp], #32
+    eret
+1:  ldr     x2, [sp, #16]
+    ldp     x0, x1, [sp], #32
+.endif
+    mov     x0, #\kind
+    b       fatal
+.endm
+
 .section .text.vectors, "ax"
 .balign 0x800
 vectors:
-    .irp kind, 0, 1, 2, 3, 4, 5, 6, 7
+    .irp kind, 0, 1, 2, 3, 4
+    vector \kind
+    .endr
+    interrupt 5
+    .irp kind, 6, 7
     vector \kind
     .endr
     .balign 0x80                        // 8: from a guest
@@ -188,7 +222,8 @@ vectors:
     mov     x5, x1
     mov     x0, #8
     b       fatal
-    .irp kind, 9, 10, 11, 12, 13, 14, 15
+    interrupt 9
+    .irp kind, 10, 11, 12, 13, 14, 15
     vector \kind
     .endr
 fatal:

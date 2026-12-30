@@ -70,9 +70,13 @@ impl Show {
         let (Some(file), Some(what)) = (self.ready.take(), self.playing) else { return };
         // In the mode it is made for, and then back.
         let before = display.mode();
-        let fits = before == Mode::SCART_576I50 || display.set_mode(Mode::SCART_576I50);
+        let change = |display: &mut Display, mode| {
+            display.set_mode(mode);
+            display.finish()
+        };
+        let fits = before == Mode::SCART_576I50 || change(display, Mode::SCART_576I50);
         let answer = if fits { play(file, what, gpu, display, audio, stop) } else { Some("no 576i50") };
-        if before != display.mode() && !display.set_mode(before) {
+        if before != display.mode() && !change(display, before) {
             println!("SCENE play: the mode before doesn't come back");
         }
         // SAFETY: nobody runs there, and all that was in it is over.
@@ -200,6 +204,9 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], (weave, reel):
         }
         let page = page(field);
         let (tasks, written, counts) = film.write(data, room, &what, page)?;
+        // Nothing of the old picture may go from the cache over the new one, and nothing of the old one may be read from there.
+        let whole = (PICTURE[0].load(Relaxed) + field / fields * bytes, bytes);
+        mmu::clean_invalidate(whole.0, whole.1);
         for (from, len) in written {
             mmu::clean(start + FILE + from, len);
         }
@@ -207,8 +214,7 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], (weave, reel):
         each.resize(tasks.len(), [0; 2]);
         let mut us = 0;
         for (task, sum) in tasks.iter().zip(&mut each) {
-            let target = if Some(task) == tasks.last() { (PICTURE[0].load(Relaxed) + field / fields * bytes, bytes) } else { (0, 0) };
-            gpu.begin(Work { bin: task.commands.bin, render: task.commands.render, lists: task.lists, more: task.more, state: task.state, target });
+            gpu.begin(Work { bin: task.commands.bin, render: task.commands.render, lists: task.lists, more: task.more, state: task.state });
             if !finish(gpu) {
                 return Some("the graphics chip gave up");
             }
@@ -216,6 +222,7 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], (weave, reel):
             *sum = [sum[0] + binned, sum[1] + gpu.took() - binned];
             us += gpu.took();
         }
+        mmu::clean_invalidate(whole.0, whole.1);
         all.add(us);
         if done == 0 {
             println!("SCENE film: {counts:?}, {} KB written, first picture {} us of the CPU", written[0].1 >> 10, cpu.0);
@@ -397,7 +404,7 @@ fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, 
                 }
                 if let Some(task) = d.tasks.get(d.at) {
                     d.at += 1;
-                    gpu.begin(Work { bin: task.commands.bin, render: task.commands.render, lists: task.lists, more: task.more, state: task.state, target: (0, 0) });
+                    gpu.begin(Work { bin: task.commands.bin, render: task.commands.render, lists: task.lists, more: task.more, state: task.state });
                     continue;
                 }
                 chip.add(d.chip);

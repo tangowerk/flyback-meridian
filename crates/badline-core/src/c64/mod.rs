@@ -1717,7 +1717,9 @@ impl C64 {
             cycle_units: _,
             iec_toggles: _,
         } = bus;
-        s.chunk(*b"ROMS", |s| roms.field(s));
+        if !s.is_plain() {
+            s.chunk(*b"ROMS", |s| roms.field(s));
+        }
         s.chunk(*b"CPU ", |s| cpu.field(s));
         s.chunk(*b"RAM ", |s| {
             ram.field(s);
@@ -2132,5 +2134,21 @@ mod tests {
             assert_eq!(view(&m.bus, 0x3000, bank), 0x5A);
         }
         assert_eq!(view(&m.bus, 0x1000, 0x8000), 0x22);
+    }
+}
+
+/// Not from badline (scripts/sync-badline.sh).
+impl C64 {
+    /// The machine behind what is in `out`, quick to write and to read: not packed, without the two pictures and the ROMs. Only for `back_to_plain`.
+    pub fn save_plain(&mut self, out: Vec<u8>) -> Vec<u8> {
+        crate::state::save_plain(out, |s| self.snap(s))
+    }
+
+    /// This machine as it was when it wrote that: its ROMs are still the same. Its pictures are only right when the next one is complete, and after an
+    /// error it is none any more.
+    pub fn back_to_plain(&mut self, data: &[u8]) -> Result<(), crate::state::StateError> {
+        crate::state::load_plain(data, |s| self.snap(s))?;
+        self.apply_clock(false);
+        Ok(())
     }
 }

@@ -4,12 +4,16 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 pub mod demo;
 mod effect;
+mod fit;
 mod job;
 mod plain;
 pub mod tiles;
 
 pub use effect::{Control, Effect, Look, VALUES};
+pub use fit::Fit;
 pub use job::{Job, Patch};
 pub use plain::plain;

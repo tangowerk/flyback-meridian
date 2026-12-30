@@ -16,6 +16,7 @@ mod exdir;
 pub mod exfat;
 mod exwork;
 mod folder;
+pub mod image;
 mod name;
 mod work;
 
@@ -63,9 +64,9 @@ pub trait Device: BlockDevice {
     /// or put blocks together; doesn't wait.
     fn barrier(&self) {}
 
-    /// Whether what is written is only sure to be on the medium when whoever wrote it has asked for that: then a file that grows gets its new
-    /// length now and then, and not with every piece. See `Files::settle`.
-    fn is_lazy(&self) -> bool {
+    /// Whether a piece of so many bytes at the end of a file is only sure to be there when whoever wrote it has asked for that: then the file gets
+    /// its new length now and then, and not with every piece. See `Files::settle`.
+    fn is_lazy(&self, _len: usize) -> bool {
         false
     }
 
@@ -183,10 +184,14 @@ impl<D: Device + 'static> Files<D> {
     }
 
     /// Begins anew with a card that was started again, or that somebody else has changed. What had no answer yet is begun again when it is
-    /// asked for, unless it counts already.
-    pub fn renew(&mut self, device: D) {
+    /// asked for, unless it counts already. `same`: it is the card of before, and still has what no folder knows yet.
+    pub fn renew(&mut self, device: D, same: bool) {
         let committed = self.is_committed();
         let core = Core::new(device);
+        if same {
+            core.tail.swap(&self.core.tail);
+            core.doubts.set(core.tail.borrow().is_some());
+        }
         core.time.set(self.core.time.get());
         core.zone.set(self.core.zone.get());
         core.place.swap(&self.core.place);
@@ -285,6 +290,14 @@ impl<D: Device + 'static> Files<D> {
     /// Within one folder or to another one.
     pub fn rename(&mut self, from: &str, to: &str) -> Answer<(), D::Error> {
         self.change(|r| matches!(r, Request::Rename(a, b) if a == from && b == to), || Request::Rename(from.into(), to.into()))
+    }
+
+    /// Like `rename` in the root, also for a name that the bootloader looks for.
+    pub fn fit(&mut self, from: &str, to: &str) -> Answer<(), D::Error> {
+        *self.core.mine.borrow_mut() = Some(to.trim_start_matches('/').into());
+        let done = self.rename(from, to);
+        *self.core.mine.borrow_mut() = None;
+        done
     }
 
     /// Like `rename`, but a file that is at `to` makes way. Whenever the power goes, `to` has either all of its old contents or all of the

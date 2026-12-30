@@ -25,6 +25,9 @@ fn hold(input: &mut Input, what: &str) {
         "down" => Pad::DOWN,
         "left" => Pad::LEFT,
         "right" => Pad::RIGHT,
+        "b" => Pad::EAST,
+        "start" => Pad::START,
+        "select" => Pad::SELECT,
         "click" => return input.mouse.left = true,
         "rclick" => return input.mouse.right = true,
         _ if what.starts_with("mouse/") => {
@@ -121,7 +124,7 @@ fn main() {
         options[i] = system.options()[i].values.iter().position(|v| *v == value).unwrap_or_else(|| panic!("{name} can't be {value}"));
     }
     let mut roms = Roms::default();
-    for rom in rom.split(',') {
+    for rom in rom.split(',').filter(|r| !r.is_empty()) {
         assert!(roms.add(Path::new(rom).file_name().unwrap().to_str().unwrap(), &fs::read(rom).unwrap()), "{rom} isn't known");
     }
     let whole = system.endings().iter().any(|e| e.whole && has_ending(names[0], e.name));
@@ -143,6 +146,8 @@ fn main() {
     let (width, height) = (e.video().width / SMALL, e.video().height);
     let mut sheet = vec![0u32; width * ACROSS * height * 4];
     let (mut sound, mut longest, mut loudest) = (Vec::new(), 0.0f64, 0);
+    // The sum of the squares and how many: how loud it is on the whole.
+    let mut power = (0.0f64, 0usize);
     let mut wishes = 0;
     let begun = Instant::now();
     for i in 0..pictures {
@@ -182,7 +187,7 @@ fn main() {
                     if i == *from {
                         let video = e.video();
                         let mut all = vec![0; video.width * video.height];
-                        all.chunks_mut(video.width).enumerate().for_each(|(y, line)| e.line(y, line));
+                        e.whole(&mut all, &luneo_beam_emu::Alone);
                         write_ppm(&what[5..], video.width, &all);
                     }
                 }
@@ -216,12 +221,13 @@ fn main() {
             wishes += 1;
         }
         longest = longest.max(start.elapsed().as_secs_f64());
+        power = sound.iter().flatten().fold(power, |(sum, n), s| (sum + (*s as f64).powi(2), n + 1));
         loudest = loudest.max(sound.iter().flatten().map(|s| s.unsigned_abs()).max().unwrap_or(0));
         if (i + 1) % (pictures / shots) == 0 && (i + 1) / (pictures / shots) <= shots {
             let n = ((i + 1) / (pictures / shots) - 1) as usize;
-            let mut line = vec![0; e.video().width];
-            for y in 0..height {
-                e.line(y, &mut line);
+            let mut all = vec![0; e.video().width * e.video().height];
+            e.whole(&mut all, &luneo_beam_emu::Alone);
+            for (y, line) in all.chunks_exact(e.video().width).enumerate().take(height) {
                 let to = (n / ACROSS * height + y) * width * ACROSS + n % ACROSS * width;
                 line.as_chunks::<SMALL>().0.iter().zip(&mut sheet[to..to + width]).for_each(|(p, out)| *out = (p[0] >> 1 & 0x7F_7F7F) + (p[1] >> 1 & 0x7F_7F7F));
             }
@@ -230,6 +236,6 @@ fn main() {
     if wishes > 0 {
         println!("{wishes} wishes, {:?}", e.progress());
     }
-    println!("{:.2} ms a picture, longest {:.2}, loudest {loudest}: {}", begun.elapsed().as_secs_f64() * 1e3 / pictures as f64, longest * 1e3, names[0]);
+    println!("{:.2} ms a picture, longest {:.2}, loudest {loudest}, on average {:.0}: {}", begun.elapsed().as_secs_f64() * 1e3 / pictures as f64, longest * 1e3, (power.0 / power.1.max(1) as f64).sqrt(), names[0]);
     write_ppm(out, width * ACROSS, &sheet);
 }

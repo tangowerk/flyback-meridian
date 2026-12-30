@@ -1,6 +1,9 @@
 //! Writes files so that an old one stays until the new one is whole: whenever the power goes or somebody stops it, one of them is there.
 
-use crate::{path, work::Ctx};
+use crate::{
+    path,
+    work::{Ctx, Res, says},
+};
 use alloc::{format, string::String, vec::Vec};
 use luneo_beam_home::Fault;
 
@@ -48,6 +51,9 @@ impl Writer {
             self.write(Vec::new()).await?;
         }
         if self.path != self.to {
+            // A disk stores in an order of its own: the new name mustn't be there before what it names.
+            let p = self.path.clone();
+            self.ctx.world(move |w| w.settle(&p)).await?;
             let (from, to) = (self.path.clone(), self.to.clone());
             self.ctx.world(move |w| w.replace(&from, &to)).await?;
         }
@@ -82,4 +88,61 @@ fn beside(ctx: &Ctx, to: &str) -> String {
         new = path::join(path::parent(to), &format!("{stem}.new{n}~"));
     }
     new
+}
+
+/// A [`Writer`] that puts small pieces together, so that a card gets large ones.
+pub struct Pen {
+    writer: Writer,
+    piece: usize,
+    data: Vec<u8>,
+}
+
+impl Pen {
+    pub async fn on(ctx: &Ctx, to: &str, over: bool, piece: usize) -> Self {
+        Self { writer: Writer::on(ctx, to, over).await, piece, data: Vec::new() }
+    }
+
+    fn says(&self, fault: &Fault) -> String {
+        says(&self.writer.to, fault)
+    }
+
+    pub async fn add(&mut self, mut data: &[u8]) -> Res<()> {
+        while !data.is_empty() {
+            let (now, rest) = data.split_at(data.len().min(self.piece - self.data.len()));
+            self.data.extend_from_slice(now);
+            data = rest;
+            if self.data.len() == self.piece {
+                self.store().await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn zeros(&mut self, mut n: u64) -> Res<()> {
+        while n > 0 {
+            let len = n.min((self.piece - self.data.len()) as u64);
+            self.data.resize(self.data.len() + len as usize, 0);
+            n -= len;
+            if self.data.len() == self.piece {
+                self.store().await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn store(&mut self) -> Res<()> {
+        let data = core::mem::take(&mut self.data);
+        self.writer.write(data).await.map_err(|f| self.says(&f))
+    }
+
+    pub async fn finish(&mut self) -> Res<()> {
+        if !self.data.is_empty() {
+            self.store().await?;
+        }
+        self.writer.finish().await.map_err(|f| self.says(&f))
+    }
+
+    pub async fn give_up(&mut self) {
+        self.writer.give_up().await;
+    }
 }

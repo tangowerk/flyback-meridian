@@ -44,19 +44,30 @@
 
 extern crate alloc;
 
+pub mod ahead;
 mod amiga;
 pub mod answer;
+pub mod ask;
 mod c64;
 mod caller;
 mod crew;
+pub mod desk;
 pub mod drives;
+mod hard;
 mod input;
 mod inside;
+pub mod lace;
+mod late;
+mod neogeo;
+mod nes;
+pub mod pace;
 mod page;
+mod pc;
 mod player;
 #[cfg(feature = "probe")]
 mod probe;
 mod radio;
+pub mod rewind;
 mod ringlet;
 mod rom;
 mod state;
@@ -68,15 +79,17 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
-pub use amiga::journal::note as journal_note;
-pub use luneo_beam_systems::has_ending;
+pub use hard::journal::note as journal_note;
+pub use luneo_beam_systems::{has_ending, in_zip, is_zip};
 
-pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, drive_sound, OPTIONS, app_of};
+pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, FOR_ALL, INTERLACE, RUN_AHEAD, drive_sound, OPTIONS, app_of};
 
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
-pub use luneo_beam_systems::{Choice, Rom, System};
+pub use lace::Field;
+pub use luneo_beam_pc486::Zone;
+pub use luneo_beam_systems::{Choice, Rom, System, buttons};
 pub use rom::{Roms, Search};
 pub use wish::{Calling, JOURNAL, MOST, PIECE, Told, Wish};
 
@@ -87,6 +100,15 @@ pub struct Video {
     /// One picture lasts `ticks / clock` seconds, exactly.
     pub clock: u32,
     pub ticks: u32,
+}
+
+/// See [`Machine::memory`].
+pub struct Memory<'a> {
+    pub words: &'a mut [u16],
+    /// For each page whether it was written since the one who looks set this to 0.
+    pub touched: &'a mut [u8],
+    /// Words in a page: a multiple of 64.
+    pub page: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +133,9 @@ pub enum Error {
     Changes,
     /// The state belongs to another game or is damaged.
     State,
+    /// The state is one of this game, but what is in it was arranged in another way then.
+    OlderState,
+    NewerState,
 }
 
 impl fmt::Display for Error {
@@ -124,6 +149,8 @@ impl fmt::Display for Error {
             Error::Game(why) => f.write_str(why),
             Error::Changes => f.write_str("the changes on disk don't fit the game"),
             Error::State => f.write_str("the state doesn't fit the game"),
+            Error::OlderState => f.write_str("saved by an older version of Beam"),
+            Error::NewerState => f.write_str("saved by a newer version of Beam"),
         }
     }
 }
@@ -149,10 +176,23 @@ pub trait Machine: Send {
     /// Writes line `y` of the last picture as 0x00RRGGBB to the start of `out`.
     fn line(&self, y: usize, out: &mut [u32]);
 
+    /// The whole of it, line by line, `video`'s width times its height. For machines whose picture is work of its own: it is only done when somebody
+    /// wants to see it, at its place at once, and others help.
+    fn whole(&self, out: &mut [u32], crew: &dyn Crew) {
+        let _ = crew;
+        let width = self.video().width;
+        out.chunks_exact_mut(width).enumerate().for_each(|(y, line)| self.line(y, line));
+    }
+
     /// Samples per second; 0: none, which is faster. A change clicks.
     fn set_sound_rate(&mut self, rate: u32);
 
     fn progress(&self) -> &Progress;
+
+    /// Memory that code may run from, for a machine that makes some of its program: it is quicker then, and does the same.
+    fn translate_into(&mut self, zone: Zone) {
+        let _ = zone;
+    }
 
     /// For the probe: damages what the kernel is answered.
     #[cfg(feature = "probe")]
@@ -166,6 +206,25 @@ pub trait Machine: Send {
 
     /// Goes on from a state of the same game. After an error the machine is as before.
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error>;
+
+    /// The same for going back a few seconds in the running game: made many times a second beside its pictures, so it has to be quick, and never
+    /// kept anywhere else. Written behind what is in `out`; what is the same as a moment ago should be at the same place, as only the
+    /// difference is kept. What the next picture makes anew needn't be in it. False: this machine can't go back so.
+    fn mark(&mut self, out: &mut Vec<u8>) -> bool {
+        out.extend(self.save_state());
+        true
+    }
+
+    /// Large memory that isn't in the marks, if the machine knows which parts of it were written: only those are looked at then.
+    fn memory(&mut self) -> Option<Memory<'_>> {
+        None
+    }
+
+    /// Goes back to a mark that this machine made; its `memory` is put back after that. Its picture is only right after the next `run_frame`.
+    /// After an error it is no machine any more.
+    fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        self.load_state(mark)
+    }
 
     /// Whether there is something that the game writes and that stays when it is switched off, a disk or a battery's memory: then
     /// a reset can keep it or not.
@@ -209,6 +268,12 @@ pub trait Machine: Send {
     /// The mode it wants on a CRT, by its name in the list of modes: people have set those to their TV set. It may be another one after any
     /// picture; then the TV set is black for a moment. `None`: the one made for its pictures.
     fn screen(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// Of a picture that is only every other line of a whole one, which two of them make in turn: the upper or the lower ones. Everything else about it
+    /// is as with any other picture.
+    fn field(&self) -> Option<Field> {
         None
     }
 
@@ -273,7 +338,8 @@ impl<'a> Game<'a> {
 type Load = fn(game: &Game, roms: &Roms, changes: Option<&[u8]>) -> Result<Box<dyn Machine>, Error>;
 
 /// What this crate has to know of a system to begin with it.
-struct Core {
+#[derive(Clone, Copy)]
+pub struct Core {
     load: Load,
     /// See [`Emulator::changes_in`].
     changes_in: fn(state: &[u8]) -> Option<&[u8]>,
@@ -281,17 +347,40 @@ struct Core {
     blank: fn(name: Option<&str>) -> Option<Vec<u8>>,
 }
 
+impl Core {
+    pub const RINGLET: Core = Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None };
+    pub const PLAYER: Core = Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None };
+    pub const VIEWER: Core = Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None };
+    pub const NEOGEO: Core = Core { load: |game, _, changes| Ok(Box::new(neogeo::NeoGeo::load(game, changes)?)), changes_in: neogeo::changes_in, blank: |_| None };
+    /// As an app from a file: with more memory.
+    pub const PC: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY_OF_APP)?)), changes_in: |_| None, blank: |_| None };
+    #[cfg(feature = "probe")]
+    pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
+}
+
+/// The systems that a guest knows. An app from a file only has its own, and the linker leaves the others out of it.
+pub type Known = fn(System) -> Option<Core>;
+
+/// All of them.
+pub fn all(system: System) -> Option<Core> {
+    Some(core(system))
+}
+
 fn core(system: System) -> Core {
     match system {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(amiga::blank::blank_disk(name)) },
-        System::Ringlet => Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None },
-        System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None },
-        System::Viewer => Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Pc => Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY)?)), changes_in: |_| None, blank: |_| None },
+        System::Nes => Core { load: |game, _, changes| Ok(Box::new(nes::Nes::load(game, changes)?)), changes_in: nes::changes_in, blank: |_| None },
+        // Never in here: it needs more room than a guest of the kernel has.
+        System::NeoGeo => Core { load: |_, _, _| Err(Error::Game("it needs /apps/neogeo.app, and a Pi with 2 GB or more".into())), changes_in: |_| None, blank: |_| None },
+        System::Ringlet => Core::RINGLET,
+        System::Player => Core::PLAYER,
+        System::Viewer => Core::VIEWER,
         System::Weather => Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None },
         System::Radio => Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]
-        System::Probe => Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Probe => Core::PROBE,
     }
 }
 
@@ -309,6 +398,20 @@ pub struct Emulator {
     noise: drives::Mixer,
 }
 
+impl rewind::Marked for Emulator {
+    fn mark(&mut self, out: &mut Vec<u8>) -> bool {
+        self.machine.mark(out)
+    }
+
+    fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        self.machine.back_to(mark)
+    }
+
+    fn memory(&mut self) -> Option<Memory<'_>> {
+        self.machine.memory()
+    }
+}
+
 impl Clone for Emulator {
     fn clone(&self) -> Self {
         Self { system: self.system, machine: self.machine.copy(), noise: self.noise.clone() }
@@ -324,6 +427,12 @@ impl Emulator {
 
     /// The same for a game with several disks.
     pub fn load_game(system: System, game: &Game, roms: &Roms, sound_rate: u32, changes: Option<&[u8]>) -> Result<Emulator, Error> {
+        Self::load_known(all, system, game, roms, sound_rate, changes)
+    }
+
+    /// The same if it is one of these systems.
+    pub fn load_known(known: Known, system: System, game: &Game, roms: &Roms, sound_rate: u32, changes: Option<&[u8]>) -> Result<Emulator, Error> {
+        let core = known(system).ok_or(Error::Ending)?;
         let name = game.name;
         if !(system.can_load(name) || name.is_empty() && system.about().alone) {
             return Err(Error::Ending);
@@ -332,7 +441,7 @@ impl Emulator {
         if !missing.is_empty() {
             return Err(Error::Roms(missing));
         }
-        let mut emulator = Emulator { system, machine: (core(system).load)(game, roms, changes)?, noise: drives::Mixer::default() };
+        let mut emulator = Emulator { system, machine: (core.load)(game, roms, changes)?, noise: drives::Mixer::default() };
         emulator.set_drive_sound(system.drive_sound().map_or(0, |i| drive_sound(game.option(system, i), DRIVE_SOUND_STANDARD)));
         emulator.set_sound_rate(sound_rate);
         Ok(emulator)
@@ -361,6 +470,18 @@ impl Emulator {
         self.noise.add(&mut *self.machine, &mut sound[before..]);
     }
 
+    /// A picture of what will be if nothing changes, only to be looked at: nobody hears it, nor its drives. Whoever wants one goes back to a mark of just
+    /// before when it is drawn, and all is as if it had never been.
+    pub fn run_ahead(&mut self, input: &Input, crew: &dyn Crew) {
+        self.machine.set_sound_rate(0);
+        self.machine.run_frame_with(input, &mut Vec::new(), crew);
+    }
+
+    /// It is somewhere else than its drives were heard.
+    pub fn went_back(&mut self) {
+        self.noise.forget();
+    }
+
     /// See [`Machine::set_sound_rate`].
     pub fn set_sound_rate(&mut self, rate: u32) {
         self.machine.set_sound_rate(rate);
@@ -376,7 +497,12 @@ impl Emulator {
 
     /// The changes on disk in a state, for [`Emulator::load`]: they outlive a state that can't be loaded any more.
     pub fn changes_in(system: System, state: &[u8]) -> Option<&[u8]> {
-        (core(system).changes_in)(state)
+        Self::changes_known(all, system, state)
+    }
+
+    /// The same if it is one of these systems.
+    pub fn changes_known(known: Known, system: System, state: &[u8]) -> Option<&[u8]> {
+        (known(system)?.changes_in)(state)
     }
 
     /// A copy that is `frames` pictures ahead if `input` stays as it is, without sound. Its picture hides the time the game

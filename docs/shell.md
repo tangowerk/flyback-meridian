@@ -19,7 +19,7 @@ run gal             # start the only game whose name begins like that
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games.
+- `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes while the picture goes over HDMI.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included.
 
 ## With a mouse, or without
@@ -31,10 +31,19 @@ Any USB mouse will do. What lights up under the pointer does something.
 | left button | Enter, OK | on with a game, open a folder or a text, press a button; in the line it puts the cursor there |
 | right button | OK held for half a second, or F2 | opens the menu bar with what can be done with this thing: for a game *States*, *Reset*, *End*; for a file *Run* or *Open*, *Take name*, *Delete*. Again, or Escape: it closes |
 | left button on the bar | F2 or the menu key, then the arrows | the menus: a second click chooses, or hold the button and let go on what you want |
-| middle button | F2, *Take name* | puts the name into the line, with quotes if it needs them |
+| left button held over text | | marks it, and letting go copies it. At the edge of the screen the text moves on. Twice on a word marks that, three times the whole line |
+| middle button | Ctrl+Shift+V, or F2, *Edit*, *Paste* | puts what was copied where the cursor is |
+| middle button on a name | F2, *Take name* | puts the name into the line, with quotes if it needs them, unless something is marked |
 | wheel | Page up and down | back through the answers |
 
+Several lines that are pasted stay several, and none of them runs before Enter. In `edit` they go to the cursor, in `vi` only while letters are typed (`i` first). Ctrl+Shift+C copies again what is
+marked. `ls | clip` copies what a command says, `clip` alone says what was copied, and `clip > file` keeps it.
+
 `vi`, `ssh` and `telnet` have the whole screen. There the bar comes with the menu key (F12), or when the pointer is pushed on at the upper edge.
+
+**Pull it down.** The whole picture can be pulled down at its bar, as on an Amiga: hold the left button on the bar between the titles, or on the clock, and pull. Without a mouse: *Pull down* in the menu
+(*View*, over a game in its own), then up and down, OK leaves it there, Back takes it back. What is behind it comes out: behind a game the next open one or the shell, behind the shell the last game. What is in front goes on where it
+was let go, with all keys; what is behind stands still. A click on what is behind brings it to the front, and so does letting go right at the bottom. This is only for a TV set over SCART; over HDMI the bar stays where it is.
 
 Nothing is deleted or reset without a question. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. Behind the menus are pages: there a click chooses a
 row, the wheel or a click on `<` and `>` changes its value, and the right button goes back.
@@ -50,11 +59,14 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
+| `hdimage cave.zip`, `hdimage -r play -s 100M folder my.img` | makes a hard disk for the PC from a DOS game in a folder or .zip: with DOS from the image in `/roms/pc` (or `-d dos.img`, FAT16), and it starts the game by itself; if several programs could, it asks. `-r` names the program for that, `-s` the size. Without a name it is `/games/pc/cave.img`. Long names are shortened as DOS wants them, and it tells which |
+| `unzip a.zip`, `unzip -l a.zip` | takes all files out of a .zip, or lists them; `unzip a.zip disk.img -d games/pc` only this one, and to there. It asks before it replaces something |
 | `find / -name "*.sid"` | looks everywhere |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
 | `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |
+| `bootdisk /usb/STICK` | copies the system to a stick with FAT32, so that Beam starts from it without the card |
 | `mount //nas/music -u kim` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` keeps it for the next start, `umount music` ends it |
 | `grow` | gives the files the whole card; it says what it does and asks first |
 
@@ -76,13 +88,16 @@ What the device starts from can't be changed or removed here.
 
 | | |
 |---|---|
-| `run name` | a game, a song, a picture or an app (`ls /apps`) |
+| `run name` | a game, a song, a picture or an app (`ls /apps`). `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
+| `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back |
 | F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
 | Alt+Tab | the next game or app that is open; the shell is one of them |
+| Alt+Page Up, or select and left trigger, held | back in the game, and on from where they are let go. Not on a PC, nor on an Amiga with a hard disk |
+| Alt+Page Down, or select and right trigger, held | faster than time. Alt+End, or select and left shoulder, keeps it so, and ends it |
 | `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
 | `disk 2` | the second disk, when a game asks for it |
-| `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound` at once; `as set`: as `set drive-sound` says for all games) |
+| `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound`, `run-ahead` and `interlace` at once; `as set`: as `set drive-sound`, or the menu for the other two, says for all games) |
 | `reset` | from the beginning |
 
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
@@ -158,4 +173,4 @@ A script that starts a game goes on when the game is frozen or ends. Ctrl+C stop
 - A command isn't known: `help all` shows them all. Many names from elsewhere (`dir`, `copy`, `less`) are answered with the one that is used here.
 - A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
 - "too much": there is no disk that memory could go to, so everything has a limit. One value, or the words of one command: 256 KB. All values, functions and running scripts together: 4 MB. A script: 64 KB. `sort` and `tail`: 10000 lines, about 3 MB. Files behind a pattern: 10000, with `rm -r`, `cp -r` and `find` 70000 at once.
-- Ctrl+Alt+Del restarts the device. A game keeps its state, a text that isn't saved is lost.
+- Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost.

@@ -7,7 +7,7 @@
 //! gets a card out of that again, and boards before revision 1.4 have no switch for its power. The next kernel wouldn't find it, and the
 //! bootloader would have to turn everything off, memory and log included.
 
-use crate::{PERIPHERALS, global::Global, mailbox, mmu, println, time};
+use crate::{PERIPHERALS, global::Global, mailbox, mmu, println, seat, time, usb};
 use alloc::rc::Rc;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -62,6 +62,9 @@ const DATA_LINE: u32 = 1 << 20;
 const EMMC2_CLOCK: u32 = 12;
 /// On the firmware's GPIO expander: 1.8 V instead of 3.3 V for the card's signals.
 const LOW_VOLTAGE: u32 = 128 + 4;
+/// The card's power, there too.
+const POWER: u32 = 128 + 6;
+const GET_GPIO: u32 = 0x0003_0041;
 
 #[derive(Debug)]
 #[allow(dead_code)] // read by Debug
@@ -73,6 +76,8 @@ pub enum Error {
     NoCard,
     /// Somebody else started the card anew.
     Interrupted,
+    /// It isn't a card (seat.rs).
+    Disk(luneo_beam_storage::Error),
 }
 
 impl core::fmt::Display for Error {
@@ -140,6 +145,10 @@ const NOT_ITSELF: u32 = 1;
 /// Blocks in one command: whoever needs the card for something else waits for the end of it, no more than 2 ms.
 const LONG: usize = 64;
 const LONG_IF_SLOW: usize = 32;
+/// Written in one command while no game needs its time: each costs the card 2 ms beside its data, so short ones are 9 MB/s and these 18.
+const LONGEST: usize = 512;
+/// A smaller piece at the end of a file is in its folder at once.
+const LARGE: usize = 16 << 10;
 /// The same for those who wait in place, and the least that is read ahead.
 const RUN: usize = 8;
 const WAITED: usize = 32;
@@ -169,14 +178,20 @@ struct Run {
 
 static AHEAD: Global<Ahead> = Global::new(Ahead { runs: [const { Run { start: 0, count: 0, used: 0, follows: false } }; RUNS], clock: 0, single: false });
 
-/// For each run, and one more for what is written.
-static AREAS: Global<[Area; RUNS + 1]> = Global::new([const { Area([0; LONG * 512]) }; RUNS + 1]);
+/// For each run, and at the end those for what is written.
+static AREAS: Global<[Area; RUNS + LONGEST / LONG]> = Global::new([const { Area([0; LONG * 512]) }; RUNS + LONGEST / LONG]);
 const OUT: usize = RUNS;
 
-/// Of the controller's list: how, how much, where. All of an area fits into one.
+/// The controller's list: how, how much, where, for each area.
 #[repr(align(64))]
-struct Item([u32; 16]);
-static ITEM: Global<Item> = Global::new(Item([0; 16]));
+struct List([[u32; 2]; LONGEST / LONG]);
+static LIST_OUT: Global<List> = Global::new(List([[0; 2]; LONGEST / LONG]));
+
+/// A game needs its time.
+static CAREFUL: AtomicBool = AtomicBool::new(false);
+/// Of the card that was started last, and how often it was another one than before.
+static NAME: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+static CARDS: AtomicU32 = AtomicU32::new(0);
 
 fn ahead() -> &'static mut Ahead {
     // SAFETY: only core 0 uses the card, and nobody keeps the reference while calling something that asks for it again.
@@ -186,6 +201,14 @@ fn ahead() -> &'static mut Ahead {
 fn area(i: usize) -> &'static mut [u8; LONG * 512] {
     // SAFETY: as above; the controller has no part of one that somebody looks at, see `Flight`.
     unsafe { &mut AREAS.get()[i].0 }
+}
+
+/// All that is written in one command.
+fn out() -> &'static mut [u8] {
+    // SAFETY: as above.
+    let areas = unsafe { &mut AREAS.get()[OUT..] };
+    // SAFETY: an `Area` is nothing but its bytes, whose number is a multiple of what it is aligned to.
+    unsafe { core::slice::from_raw_parts_mut(areas.as_mut_ptr().cast(), size_of_val(areas)) }
 }
 
 impl Run {
@@ -209,6 +232,10 @@ struct Flight {
 #[cfg(feature = "test-keys")]
 pub static STUMBLE: AtomicU32 = AtomicU32::new(0);
 
+/// So many starts of the card go wrong, for tests.
+#[cfg(feature = "test-keys")]
+pub static REFUSE: AtomicU32 = AtomicU32::new(0);
+
 static FLIGHT: Global<Option<Flight>> = Global::new(None);
 
 fn flight() -> &'static mut Option<Flight> {
@@ -228,7 +255,7 @@ impl Flight {
             return Err(Error::Command(self.index(), 0xBAD));
         }
         if !self.by_itself {
-            return if self.area == OUT { self.feed.step(area(OUT)) } else { self.feed.take(area(self.area)) };
+            return if self.area == OUT { self.feed.step(out()) } else { self.feed.take(area(self.area)) };
         }
         let status = read(INTERRUPT);
         if status & ERRORS != 0 {
@@ -298,6 +325,13 @@ pub fn stop() {
     let _ = finish();
 }
 
+/// The last start of the card went wrong: there is none, or it can't be used.
+static MISSING: AtomicBool = AtomicBool::new(false);
+
+pub fn is_missing() -> bool {
+    MISSING.load(Relaxed)
+}
+
 /// Somebody has to wait. If the CPU copies, asking again is what makes it go on.
 fn waits() {
     WAITS.fetch_or(flight().is_some_and(|f| f.by_itself), Relaxed);
@@ -305,7 +339,39 @@ fn waits() {
 
 /// Whether somebody had to wait for the card since this was asked: then it is no use to ask again in the same turn.
 pub fn take_waits() -> bool {
-    WAITS.swap(false, Relaxed)
+    WAITS.swap(false, Relaxed) | matches!(seat::part(), Some(Ok(part)) if part.disk().take_waits())
+}
+
+/// Whether what was written is there for good. Else ask again, and only then it will be.
+pub fn is_stored() -> Result<bool, Error> {
+    match seat::part() {
+        Some(part) => part?.disk().is_stored().map_err(Error::Disk).map(later),
+        None => Ok(true),
+    }
+}
+
+/// What isn't there yet comes when USB goes on, also for those who wait in a loop.
+fn later(done: bool) -> bool {
+    if !done {
+        usb::turn();
+    }
+    done
+}
+
+/// Whatever was known of the one before isn't true any more.
+pub fn is_another() {
+    CARDS.fetch_add(1, Relaxed);
+    STARTS.fetch_add(1, Relaxed);
+}
+
+/// Another number: another card.
+pub fn cards() -> u32 {
+    CARDS.load(Relaxed)
+}
+
+/// Whether a game needs its time: whoever wants something else of the card must not wait for long.
+pub fn be_careful(careful: bool) {
+    CAREFUL.store(careful, Relaxed);
 }
 
 pub fn starts() -> u32 {
@@ -320,6 +386,9 @@ pub struct Card {
 impl Card {
     /// The card as it is, if it was started and has answered since. Starting it stops everything for some 10 ms, too long for the sound.
     pub fn started() -> Result<Self, Error> {
+        if let Some(part) = seat::part() {
+            return part.map(|_| Self { blocks: true });
+        }
         match STARTED.load(Relaxed) {
             NOT => Self::new(),
             how => Ok(Self { blocks: how == BLOCKS }),
@@ -328,6 +397,10 @@ impl Card {
 
     /// Starts the card from the beginning, whatever the firmware left.
     pub fn new() -> Result<Self, Error> {
+        if let Some(part) = seat::part() {
+            STARTS.fetch_add(1, Relaxed);
+            return part.map(|_| Self { blocks: true });
+        }
         let card = Self::start()?;
         if SLOW.load(Relaxed) || card.hurry().is_ok() {
             return Ok(card);
@@ -339,7 +412,39 @@ impl Card {
         Self::start()
     }
 
+    /// What no reset of the controller helps against may go away with the card's power: the second try begins with that, and is slower. Whoever asks
+    /// again after both went wrong gets one try each time, so that a card that comes later is found and a Pi without one isn't held up.
     fn start() -> Result<Self, Error> {
+        let begin = time::micros();
+        let was_missing = is_missing();
+        let mut done = Self::start_once(400_000);
+        if let Err(e) = &done
+            && !was_missing
+        {
+            tell(e);
+            power_cycle();
+            done = Self::start_once(200_000);
+            let ms = (time::micros() - begin) / 1000;
+            match &done {
+                Ok(_) => println!("card: started with the second try, after {ms} ms"),
+                Err(e) => println!("card: not started with two tries, {ms} ms: {e}"),
+            }
+        }
+        MISSING.store(done.is_err(), Relaxed);
+        if was_missing && done.is_ok() {
+            println!("card: it is there now");
+        }
+        done
+    }
+
+    /// `hz`: until the card has a number.
+    fn start_once(hz: u32) -> Result<Self, Error> {
+        #[cfg(feature = "test-keys")]
+        if REFUSE.load(Relaxed) > 0 {
+            REFUSE.fetch_sub(1, Relaxed);
+            STARTED.store(NOT, Relaxed);
+            return Err(Error::Command(0, 0xBAD));
+        }
         STARTED.store(NOT, Relaxed);
         STARTS.fetch_add(1, Relaxed);
         let _ = finish();
@@ -358,7 +463,7 @@ impl Card {
         write(HOST_CONTROL, 0x0F << 8 | BY_LIST); // 3.3 V, on
         write(SIGNAL_ENABLE, 0);
         write(INTERRUPT_ENABLE, !0);
-        clock(400_000)?;
+        clock(hz)?;
         time::sleep(2000);
 
         command(0, NONE, 0)?;
@@ -379,6 +484,10 @@ impl Card {
             time::sleep(1000);
         };
         command(2, R2, 0)?;
+        let name: [u32; 4] = core::array::from_fn(|i| read(RESPONSE + 4 * i));
+        if NAME.iter().zip(name).fold(false, |other, (n, new)| n.swap(new, Relaxed) != new || other) {
+            CARDS.fetch_add(1, Relaxed);
+        }
         let address = command(3, R1, 0)? & 0xFFFF_0000;
         ADDRESS.store(address, Relaxed);
         // One that doesn't say it can be used all the same.
@@ -478,11 +587,15 @@ impl Card {
         if by_itself {
             let (address, len) = (self::area(area).as_ptr() as usize, count * 512);
             // SAFETY: only core 0 uses the card, and the controller has nothing to do.
-            let item = unsafe { ITEM.get() };
-            // The last one, with data, and valid.
-            (item.0[0], item.0[1]) = (0x23 | (len as u32) << 16, address as u32 + offset);
-            let list = &raw const *item as usize;
-            mmu::clean(list, 8);
+            let list = unsafe { LIST_OUT.get() };
+            let parts = count.div_ceil(LONG);
+            for (i, line) in list.0.iter_mut().enumerate().take(parts) {
+                let at = i * LONG * 512;
+                // With data, and valid; the last one says so.
+                *line = [0x21 | if i + 1 == parts { 2 } else { 0 } | ((len - at).min(LONG * 512) as u32) << 16, (address + at) as u32 + offset];
+            }
+            let list = &raw const *list as usize;
+            mmu::clean(list, size_of::<List>());
             mmu::clean_invalidate(address, len);
             write(LIST, list as u32 + offset);
             kind |= BY_ITSELF;
@@ -592,8 +705,8 @@ impl Card {
         let caps = [read(0x40), read(0x44), read(0xFC), read(CLOCK), read(HOST_CONTROL), read(0x3C)];
         let scr = self.short_data::<8>(51, true, 0);
         let modes = self.short_data::<64>(6, false, 0x00FF_FFFF);
-        let gpio = mailbox::property(0x0003_0041, [LOW_VOLTAGE, 0]);
-        let power = mailbox::property(0x0003_0041, [128 + 6, 0]);
+        let gpio = mailbox::property(GET_GPIO, [LOW_VOLTAGE, 0]);
+        let power = mailbox::property(GET_GPIO, [POWER, 0]);
         let base = mailbox::property(mailbox::CLOCK_RATE, [EMMC2_CLOCK, 0]);
         alloc::format!("blocks {} of {}, controller {caps:x?}, scr {scr:x?}, modes {modes:x?}, fast {}, offset {:#x}, low voltage {gpio:?}, power {power:?}, base {base:?}", self.blocks, Self::size(), FAST.load(Relaxed), OFFSET.load(Relaxed))
     }
@@ -635,9 +748,32 @@ fn size(csd: [u32; 4]) -> u64 {
     }
 }
 
+/// Without power for 20 ms, also none from the controller's lines. Boards before revision 1.4 have no switch: there nothing happens.
+fn power_cycle() {
+    // Never while the card stores something. The lines of a missing one are high.
+    let _ = wait(250_000, || read(PRESENT) & DATA_LINE != 0);
+    write(CLOCK, 1 << 24);
+    let _ = wait(10_000, || read(CLOCK) & 1 << 24 == 0);
+    let _ = mailbox::property(mailbox::SET_GPIO, [POWER, 0]);
+    time::sleep(20_000);
+    let _ = mailbox::property(mailbox::SET_GPIO, [POWER, 1]);
+    time::sleep(5000);
+}
+
+/// What may tell why the card doesn't start.
+fn tell(why: &Error) {
+    let line = |id: u32| mailbox::property(GET_GPIO, [id, 0]).map_or(9, |[_, level]| level);
+    let base = mailbox::property(mailbox::CLOCK_RATE, [EMMC2_CLOCK, 0]).map_or(0, |[_, hz]| hz);
+    if cfg!(feature = "qemu-card") {
+        println!("card: this kernel is built for QEMU, on a Pi it finds no card");
+    }
+    println!("card: {why}, lines {:#x}, clock {:#x} of {base}, control {:#x} {:#x}, power {}, low voltage {}", read(PRESENT), read(CLOCK), read(HOST_CONTROL), read(0x3C), line(POWER), line(LOW_VOLTAGE));
+}
+
 fn clock(hz: u32) -> Result<(), Error> {
     let base = match mailbox::property(mailbox::CLOCK_RATE, [EMMC2_CLOCK, 0]) {
-        Ok([_, base]) if base > 0 => base,
+        // It is 100 MHz. A lower one that isn't true would make the card's clock too fast.
+        Ok([_, base]) if base >= 50_000_000 => base,
         _ => 100_000_000,
     };
     let divider = base.div_ceil(2 * hz).min(1023);
@@ -713,6 +849,9 @@ impl BlockDevice for Card {
     type Error = Error;
 
     fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), Error> {
+        if let Some(part) = seat::part() {
+            return seat::read(&part?, blocks, start.0);
+        }
         let fast = FAST.load(Relaxed);
         match self.read_blocks(blocks, start.0) {
             // Slower it may be right.
@@ -723,6 +862,9 @@ impl BlockDevice for Card {
     }
 
     fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), Error> {
+        if let Some(part) = seat::part() {
+            return seat::write(&part?, blocks, start.0);
+        }
         for (block, index) in blocks.iter().zip(start.0..) {
             let fast = FAST.load(Relaxed);
             // Until the card has stored it.
@@ -744,16 +886,25 @@ impl BlockDevice for Card {
 
 impl Device for Card {
     fn begin(&self, block: &Block, at: BlockIdx) -> Result<(), Error> {
+        if let Some(part) = seat::part() {
+            return part?.begin(block, at).map_err(Error::Disk);
+        }
         self.store(block, at.0)
     }
 
     fn begin_many(&self, data: &Rc<[u8]>, from: usize, count: usize, at: BlockIdx) -> Result<(), Error> {
+        if let Some(part) = seat::part() {
+            return part?.begin_many(data, from, count, at).map_err(Error::Disk);
+        }
         let _ = finish();
-        area(OUT)[..count * 512].copy_from_slice(&data[from..][..count * 512]);
+        out()[..count * 512].copy_from_slice(&data[from..][..count * 512]);
         self.launch(OUT, at.0, count, false)
     }
 
     fn fetch(&self, blocks: &mut [Block], at: BlockIdx) -> Result<bool, Error> {
+        if let Some(part) = seat::part() {
+            return part?.fetch(blocks, at).map_err(Error::Disk).map(later);
+        }
         let stores = flight().is_some_and(|f| f.area == OUT);
         if go_on().is_err() {
             LOST.fetch_or(stores, Relaxed);
@@ -790,15 +941,34 @@ impl Device for Card {
     }
 
     fn reads(&self) -> usize {
+        if let Some(Ok(part)) = seat::part() {
+            return part.reads();
+        }
         // One by one they take longer than a turn should.
         if ahead().single { RUN } else { self.long() }
     }
 
     fn writes(&self) -> usize {
-        self.long()
+        if let Some(Ok(part)) = seat::part() {
+            return part.writes();
+        }
+        if FAST.load(Relaxed) && !CAREFUL.load(Relaxed) { LONGEST } else { self.long() }
+    }
+
+    fn is_lazy(&self, len: usize) -> bool {
+        len >= LARGE || seat::is_usb()
+    }
+
+    fn barrier(&self) {
+        if let Some(Ok(part)) = seat::part() {
+            part.barrier();
+        }
     }
 
     fn is_free(&self) -> bool {
+        if let Some(part) = seat::part() {
+            return part.is_ok_and(|p| p.is_free());
+        }
         // A fault of what is read ahead is found again by whoever wants it.
         if flight().is_some_and(|f| f.area != OUT) && matches!(go_on(), Ok(false)) {
             waits();
@@ -808,6 +978,9 @@ impl Device for Card {
     }
 
     fn stored(&self) -> Result<bool, Error> {
+        if let Some(part) = seat::part() {
+            return part?.stored().map_err(Error::Disk).map(later);
+        }
         if LOST.swap(false, Relaxed) {
             return Err(Error::Interrupted);
         }
@@ -948,6 +1121,8 @@ pub struct Stream {
     start: u32,
     count: u32,
     feed: Option<Feed>,
+    /// Blocks that a disk has taken.
+    sent: u32,
     /// Of the card's starts.
     number: u32,
 }
@@ -955,13 +1130,16 @@ pub struct Stream {
 impl Stream {
     /// Up to 65535 blocks.
     pub fn new(start: u32, count: u32) -> Self {
-        Self { start, count, feed: None, number: starts() }
+        Self { start, count, feed: None, sent: 0, number: starts() }
     }
 
     /// Hands the card what it takes now of `data`, which is as long as all blocks. True: everything is stored.
     pub fn poll(&mut self, data: &[u8]) -> Result<bool, Error> {
         if self.number != starts() {
             return Err(Error::Interrupted);
+        }
+        if let Some(part) = seat::part() {
+            return self.send(&part?, data);
         }
         let result = self.step(data);
         if !matches!(result, Ok(false)) {
@@ -973,6 +1151,21 @@ impl Stream {
             STARTED.store(NOT, Relaxed);
         }
         result
+    }
+
+    /// The same for a disk: a piece in every turn.
+    fn send(&mut self, part: &luneo_beam_storage::Part, data: &[u8]) -> Result<bool, Error> {
+        const PIECE: u32 = 256;
+        let count = PIECE.min(self.count - self.sent);
+        if count == 0 {
+            return is_stored();
+        }
+        if part.stored().map_err(Error::Disk).map(later)? {
+            let from = self.sent as usize * 512;
+            part.begin_many(&Rc::from(&data[from..from + count as usize * 512]), 0, count as usize, BlockIdx(self.start + self.sent)).map_err(Error::Disk)?;
+            self.sent += count;
+        }
+        Ok(false)
     }
 
     fn step(&mut self, data: &[u8]) -> Result<bool, Error> {

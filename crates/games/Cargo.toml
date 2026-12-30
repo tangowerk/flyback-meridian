@@ -9,3 +9,7 @@ repository.workspace = true
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 luneo-beam-systems = { path = "../systems" }
+luneo-beam-zip = { path = "../zip" }
+
+[dev-dependencies]
+miniz_oxide = { version = "0.9", features = ["with-alloc"] }

@@ -9,8 +9,6 @@
 
 mod disk;
 pub mod blank;
-mod hard;
-pub mod journal;
 mod keys;
 mod values;
 
@@ -18,15 +16,16 @@ use core::mem::take;
 
 use alloc::{boxed::Box, format, sync::Arc, string::String, vec, vec::Vec};
 
-use luneo_beam_a500::floppy::Written;
-use luneo_beam_a500::harddisk::Controller;
+use luneo_beam_a500::floppy::{Track, Written};
+use luneo_beam_a500::harddisk::{Asked, Controller};
 use luneo_beam_a500::denise::{HEIGHT, PARTS, WIDTH};
 use luneo_beam_a500::{Amiga as Core, Config, Disk as Medium, state::NOW};
 
+use crate::hard;
 use crate::input::Keys;
 use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
-use crate::{Alone, Crew, Error, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
+use crate::{Crew, Error, Field, Game, Input, Inside, Job, Machine, Memory, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
 
 const STATE: &[u8; 4] = b"LBA4";
 /// Those before it that are still taken: without anything about written disks, then without settings and a second drive, then with tracks that
@@ -61,6 +60,12 @@ const DRIVES: usize = 4;
 /// What there was before anything could be set.
 const FIRST: Settings = [0, 0, 1, 0, 0];
 
+/// Something that would be destroyed here isn't touched.
+fn not_usable(first: &[u8]) -> Option<&'static str> {
+    let table = first.chunks(hard::SECTOR).take(16).any(|s| s.starts_with(b"RDSK"));
+    table.then_some("has a table of partitions, only images of a single one can be used")
+}
+
 fn config(s: &Settings) -> Config {
     let (ecs, large) = (s[CHIPS] != 0, s[CHIP_MEMORY] != 0);
     Config { chip_kb: if large { 1024 } else { 512 }, slow_kb: 512 * s[SLOW_MEMORY] as usize, ecs_agnus: ecs || large, ecs_denise: ecs }
@@ -91,6 +96,8 @@ pub struct Amiga {
     away: Vec<Written>,
     /// Something may have been written that nobody has fetched with `save_changes`.
     altered: bool,
+    /// How often somebody has fetched it.
+    fetched: u32,
     /// Pictures since it was switched on, up to `START`, which is also set when it reads from a disk.
     started: u32,
     held: Keys,
@@ -100,7 +107,6 @@ pub struct Amiga {
     /// The way of the mouse that isn't told yet, and its counters.
     way: [i32; 2],
     counters: [u8; 2],
-    pixels: Arc<Vec<u32>>,
     hard: Option<Box<hard::Image>>,
     /// Just switched on, without its hard disk: for one that can't go on with a state.
     fresh: Option<Arc<Amiga>>,
@@ -110,6 +116,28 @@ pub struct Amiga {
     now: u32,
     halfway: bool,
     rate: u32,
+    marked: Option<Marked>,
+}
+
+/// What was written to the disks when the last mark was made: as long as it is the same nobody packs it again.
+#[derive(Clone)]
+struct Marked {
+    disks: [Option<usize>; 2],
+    written: Vec<Written>,
+    changes: Vec<u8>,
+}
+
+/// The same tracks, not only equal ones.
+fn are_same(a: &Written, b: &Written) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|((n, a), (m, b))| {
+            n == m
+                && match (a, b) {
+                    (Track::Sectors(a, x), Track::Sectors(b, y)) => a == b && Arc::ptr_eq(x, y),
+                    (Track::Raw(x, a), Track::Raw(y, b)) => a == b && Arc::ptr_eq(x, y),
+                    _ => false,
+                }
+        })
 }
 
 /// As the switches of a joystick arrive in JOYxDAT.
@@ -134,7 +162,7 @@ impl Amiga {
         let mut id = sum(game.data());
         core.board.disk.fast = settings[SPEED] != 0;
         core.board.drives[1].connected = settings[DRIVES] != 0;
-        let hard = has_ending(game.name, HARD).then(|| Box::new(hard::Image::new(game.name)));
+        let hard = has_ending(game.name, HARD).then(|| Box::new(hard::Image::new(game.name, not_usable)));
         if let Some(image) = &hard {
             core.board.hard = Some(Box::default());
             id = image.id();
@@ -153,19 +181,20 @@ impl Amiga {
             disks,
             away,
             altered: false,
+            fetched: 0,
             started: 0,
             held: Keys::default(),
             caps: false,
             second: false,
             way: [0; 2],
             counters: [0; 2],
-            pixels: Arc::new(vec![0; WIDTH * HEIGHT]),
             hard: None,
             fresh: None,
             anew: None,
             now: 0,
             halfway: false,
             rate: 0,
+            marked: None,
         };
         for drive in 0..amiga.drives() {
             amiga.slots[drive].disk = Some(game.first + drive).filter(|d| *d < amiga.disks.len());
@@ -263,7 +292,7 @@ impl Amiga {
     fn begin(&mut self) {
         let Some(image) = &self.hard else { return };
         self.core.board.hard = image.size.filter(|_| image.broken.is_none()).map(|size| Box::new(Controller::new(size)));
-        if image.is_formatted() {
+        if image.first().is_some_and(|first| first.starts_with(b"DOS")) {
             (0..2).for_each(|drive| self.take_out(drive));
         }
     }
@@ -300,7 +329,10 @@ impl Amiga {
         self.halfway = true;
         loop {
             if let Some(asked) = self.core.board.asked() {
-                let Some(answer) = self.hard.as_mut().and_then(|image| image.serve(&asked)) else { return false };
+                let Some(answer) = self.hard.as_mut().and_then(|image| image.serve(match &asked {
+                    Asked::Read { from, len } => hard::Asked::Read { from: *from, len: *len },
+                    Asked::Write { from, data } => hard::Asked::Write { from: *from, data },
+                })) else { return false };
                 self.core.board.answer(answer.as_deref().ok());
                 self.started = START;
             }
@@ -311,18 +343,24 @@ impl Amiga {
         }
     }
 
-    /// Of all disks.
-    fn changes(&mut self) -> Vec<u8> {
-        if self.disks.is_empty() {
-            return Vec::new();
-        }
+    /// What was written to each disk.
+    fn written(&mut self) -> Vec<&Written> {
         let mut all: Vec<&Written> = self.away.iter().collect();
         for (slot, drive) in self.slots.iter().zip(&mut self.core.board.drives) {
             if let Some(d) = slot.now() {
                 all[d] = drive.written();
             }
         }
-        disk::pack(&self.disks, &all)
+        all
+    }
+
+    /// Of all disks.
+    fn changes(&mut self) -> Vec<u8> {
+        if self.disks.is_empty() {
+            return Vec::new();
+        }
+        let disks = self.disks.clone();
+        disk::pack(&disks, &self.written())
     }
 }
 
@@ -339,11 +377,12 @@ impl Machine for Amiga {
         Video { width: WIDTH, height: HEIGHT, clock: CLOCK, ticks: LINE * (312 + self.core.board.shown.long as u32) }
     }
 
-    fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
-        self.run_frame_with(input, sound, &Alone);
+    fn field(&self) -> Option<Field> {
+        let shown = &self.core.board.shown;
+        shown.laced.then_some(if shown.long { Field::Upper } else { Field::Lower })
     }
 
-    fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
+    fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
         if !self.run(input) {
             // The way of the mouse isn't lost.
             self.way[0] = (self.way[0] + input.mouse.x as i32).clamp(-5 * FAR, 5 * FAR);
@@ -356,19 +395,20 @@ impl Machine for Amiga {
             self.started = if self.core.board.used_disk() { START } else { self.started + 1 };
         }
         sound.append(&mut self.core.board.mixer.out);
-        // A copy of the machine may still show the picture before.
-        if Arc::get_mut(&mut self.pixels).is_none() {
-            self.pixels = Arc::new(vec![0; WIDTH * HEIGHT]);
-        }
-        if let Some(pixels) = Arc::get_mut(&mut self.pixels) {
-            let shown = &self.core.board.shown;
-            let mut parts: Vec<_> = pixels.chunks_mut(WIDTH * HEIGHT / PARTS).enumerate().map(|(i, part)| move || shown.draw(i, part)).collect();
-            crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
-        }
     }
 
+    /// As much work as a third of the picture: whoever wants all of it takes `whole`.
     fn line(&self, y: usize, out: &mut [u32]) {
-        out[..WIDTH].copy_from_slice(&self.pixels[y * WIDTH..][..WIDTH]);
+        const PART: usize = HEIGHT / PARTS;
+        let mut part = vec![0; WIDTH * PART];
+        self.core.board.shown.draw(y / PART, &mut part);
+        out[..WIDTH].copy_from_slice(&part[y % PART * WIDTH..][..WIDTH]);
+    }
+
+    fn whole(&self, out: &mut [u32], crew: &dyn Crew) {
+        let shown = &self.core.board.shown;
+        let mut parts: Vec<_> = out.chunks_mut(WIDTH * HEIGHT / PARTS).take(PARTS).enumerate().map(|(i, part)| move || shown.draw(i, part)).collect();
+        crew.work(&mut parts.iter_mut().map(|p| p as Job).collect::<Vec<_>>());
     }
 
     fn set_sound_rate(&mut self, rate: u32) {
@@ -448,7 +488,81 @@ impl Machine for Amiga {
         (self.hard, self.now, self.halfway) = (image, now, halfway);
         (self.slots, self.caps, self.second, self.counters) = (slots, caps, second, counters);
         (self.started, self.way, self.held) = (started, way, held);
-        (self.away, self.altered, self.anew) = (away, true, None);
+        (self.away, self.altered, self.anew, self.marked) = (away, true, None, None);
+        (0..2).for_each(|drive| self.put_in(drive));
+        Ok(())
+    }
+
+    fn mark(&mut self, out: &mut Vec<u8>) -> bool {
+        // What was written to a hard disk is on the card already, and would have to be taken back there.
+        if self.hard.is_some() {
+            return false;
+        }
+        let now = self.slots.map(|s| s.disk);
+        let before = self.marked.take();
+        let all = self.written();
+        let same = before.filter(|m| m.disks == now && m.written.iter().zip(&all).all(|(a, b)| are_same(a, b)));
+        let marked = match same {
+            Some(marked) => marked,
+            None => {
+                let written = all.into_iter().cloned().collect();
+                Marked { disks: now, written, changes: self.changes() }
+            }
+        };
+        for slot in &self.slots {
+            out.push(slot.disk.map_or(NONE, |d| d as u8));
+            out.extend(slot.empty.to_le_bytes());
+        }
+        out.extend([self.caps as u8, self.second as u8, self.counters[0], self.counters[1]]);
+        let altered = self.altered || self.core.board.drives.iter().any(|d| d.wrote);
+        [altered as u32, self.fetched, self.started, self.way[0] as u32, self.way[1] as u32].iter().for_each(|n| out.extend(n.to_le_bytes()));
+        out.extend((0..32).map(|i| (0..8).fold(0u8, |b, bit| b | (self.held.has(i * 8 + bit) as u8) << bit)));
+        let head = out.len();
+        out.extend([0; 4]);
+        *out = self.core.mark(take(out));
+        let size = (out.len() - head - 4) as u32;
+        out[head..head + 4].copy_from_slice(&size.to_le_bytes());
+        out.extend(&marked.changes);
+        self.marked = Some(marked);
+        true
+    }
+
+    fn memory(&mut self) -> Option<Memory<'_>> {
+        let (words, touched) = self.core.memory();
+        Some(Memory { words, touched, page: luneo_beam_a500::board::PAGE })
+    }
+
+    fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        let mut r = Reader(mark);
+        let mut slots = [Slot::default(); 2];
+        for slot in &mut slots {
+            *slot = Slot { disk: Some(r.byte()? as usize).filter(|d| *d < self.disks.len()), empty: r.number()? };
+        }
+        let (caps, second, counters) = (r.byte()? != 0, r.byte()? != 0, [r.byte()?, r.byte()?]);
+        // What somebody has kept since then is of later.
+        let (altered, fetched) = (r.number()? != 0, r.number()?);
+        let altered = altered || fetched != self.fetched;
+        let (started, way) = (r.number()?, [r.number()? as i32, r.number()? as i32]);
+        // What the machine knows of: it hears of a key that went up since then with the next picture.
+        let mut held = Keys::default();
+        r.take(32)?.iter().enumerate().for_each(|(i, b)| (0..8).for_each(|bit| held.set((i * 8 + bit) as u8, b >> bit & 1 != 0)));
+        let size = r.number()? as usize;
+        let core = r.take(size)?;
+        let away = match self.marked.take().filter(|m| m.changes == r.0) {
+            Some(marked) => marked.written,
+            None if self.disks.is_empty() => Vec::new(),
+            None => disk::unpack(&self.disks, r.0).ok_or(Error::State)?,
+        };
+        if !self.core.back_to(core) {
+            return Err(Error::State);
+        }
+        self.marked = Some(Marked { disks: slots.map(|s| s.disk), written: away.clone(), changes: r.0.to_vec() });
+        (self.slots, self.caps, self.second, self.counters) = (slots, caps, second, counters);
+        (self.started, self.way, self.held, self.away, self.altered, self.anew) = (started, way, held, away, altered, None);
+        for drive in &mut self.core.board.drives {
+            drive.wrote = false;
+            drive.moved.clear();
+        }
         (0..2).for_each(|drive| self.put_in(drive));
         Ok(())
     }
@@ -458,8 +572,9 @@ impl Machine for Amiga {
     }
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
-        let wrote = self.core.board.drives.iter_mut().fold(false, |any, d| any | take(&mut d.wrote));
-        ((take(&mut self.altered) || wrote) && self.has_disk()).then(|| self.changes())
+        let wrote = self.core.board.drives.iter_mut().fold(take(&mut self.altered), |any, d| any | take(&mut d.wrote));
+        self.fetched = self.fetched.wrapping_add(wrote as u32);
+        (wrote && self.has_disk()).then(|| self.changes())
     }
 
     fn drives(&self) -> usize {

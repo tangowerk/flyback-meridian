@@ -2,9 +2,10 @@
 //! card (scripts/ota.sh sends one).
 
 use crate::restart::{self, Origin, Start};
-use crate::{audio::Audio, card, load, log, println, time};
+use crate::{audio::Audio, card, heat::Heat, load, log, mailbox, println, sd, time};
 use core::fmt::Write;
-use luneo_beam_update::{Action, HEADER, LOG_REQUEST, MAX_PACKAGE, Update, VerifyingKey};
+use luneo_beam_menu::Clock;
+use luneo_beam_update::{Action, HEADER, LOG_REQUEST, MAX_PACKAGE, Update, VerifyingKey, config};
 use smoltcp::socket::tcp;
 
 /// For a card without a key of its own.
@@ -31,13 +32,21 @@ pub struct Ota {
     boot: Start,
     confirmed: bool,
     began: u64,
+    clock: Option<Clock>,
 }
 
 const START: State = State::Receiving { length: [0; 4], got: 0 };
 
 impl Ota {
     pub fn new(boot: Start) -> Self {
-        Self { state: START, heard: 0, boot, confirmed: false, began: time::micros() }
+        let faster = mailbox::property(mailbox::BOARD_REVISION, [0]).ok().and_then(|[code]| config::faster(code)).filter(|_| !boot.no_trials());
+        let clock = faster.and_then(|which| card::clock(boot.origin == Origin::Trial).map(|(fast, trial)| Clock { over: which == 1, fast, trial }));
+        Self { state: START, heard: 0, boot, confirmed: false, began: time::micros(), clock }
+    }
+
+    /// What can be chosen for the processor.
+    pub fn clock(&self) -> Option<Clock> {
+        self.clock
     }
 
     /// Restarts the device as after an install: what runs is ended first, and answers still get out.
@@ -51,10 +60,20 @@ impl Ota {
         self.boot.origin == Origin::Trial && !self.confirmed
     }
 
-    /// Makes a kernel on trial permanent once it is `reachable`: then the next update can replace it.
-    pub fn trial(&mut self, reachable: bool, audio: &mut Audio) {
+    /// Makes a kernel on trial permanent once it is `reachable`: then the next update can replace it. Another clock has to run for a while
+    /// instead. True if that has just become permanent.
+    pub fn trial(&mut self, mut reachable: bool, audio: &mut Audio) -> bool {
         if !self.on_trial() {
-            return;
+            return false;
+        }
+        let clock = self.clock.as_mut().filter(|c| c.trial);
+        if clock.is_some() {
+            if time::micros() - self.began < TRIAL_US || mailbox::is_busy() {
+                return false;
+            }
+            let heat = Heat::now();
+            println!("another clock on trial: {heat}");
+            reachable = !heat.starved();
         }
         if reachable {
             audio.silence();
@@ -62,12 +81,12 @@ impl Ota {
                 Ok(build) => {
                     println!("trial passed, build {build} is permanent");
                     self.confirmed = true;
-                    return;
+                    return clock.is_some_and(|c| core::mem::take(&mut c.trial));
                 }
                 Err(e) => println!("trial: {e:?}"),
             }
         } else if time::micros() - self.began < TRIAL_US {
-            return;
+            return false;
         }
         println!("trial failed, going back");
         crate::uart::flush();
@@ -181,13 +200,23 @@ impl Ota {
     }
 
     fn check(&mut self, len: usize) -> Result<&'static str, &'static str> {
-        let key = card::update_key().map_err(|()| "update.pub on the card is no key")?.unwrap_or(*KEY);
+        let key = card::update_key().map_err(|()| "update.pub on the card is no key, or can't be read")?;
+        // Then an update that is signed for the card's key is refused, and people have to know why.
+        let is_blind = key.is_none() && sd::is_missing();
+        let key = key.unwrap_or(*KEY);
         let key = VerifyingKey::from_bytes(&key).map_err(|_| "this receiver has no valid key")?;
         let update = Update::open(load::staging(len), &key).map_err(|e| match e {
+            luneo_beam_update::Error::Signature if is_blind => {
+                "wrong signature: the card can't be read, nor the key on it, so only the key in this kernel counts. Switch the Pi off and on"
+            }
             luneo_beam_update::Error::Signature => "wrong signature",
             _ => "not a package this receiver knows",
         })?;
         println!("update: build {}, {} bytes, {:?}", update.build, update.kernel.len(), update.action);
+        // It would run without its card, and take no update from anybody.
+        if luneo_beam_update::is_for_qemu(update.kernel) && !cfg!(feature = "qemu-card") && self.boot.bootloader.is_some() {
+            return Err("this kernel is built for QEMU: on a Pi it finds no card");
+        }
         match update.action {
             Action::Run => {
                 self.state = State::Starting { kernel: Some(update.kernel.len()), at: time::micros() + GOODBYE_US };

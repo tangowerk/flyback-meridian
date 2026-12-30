@@ -174,6 +174,9 @@ impl Snap {
     /// A chunk: tag, version, length, body. On load the tag and version must match
     /// and the body must be consumed exactly.
     pub fn chunk(&mut self, tag: [u8; 4], body: impl FnOnce(&mut Snap)) {
+        if self.is_plain() {
+            return body(self);
+        }
         let name = String::from_utf8_lossy(&tag).into_owned();
         if !self.load {
             self.buf.extend_from_slice(&tag);
@@ -251,6 +254,22 @@ macro_rules! prim {
                 s.bytes(&mut b);
                 if s.load {
                     *self = <$t>::from_le_bytes(b);
+                }
+            }
+
+            /// Not from badline (scripts/sync-badline.sh).
+            fn field_slice(v: &mut [$t], s: &mut Snap) {
+                const N: usize = size_of::<$t>();
+                let len = N * v.len();
+                if !s.load {
+                    let from = s.buf.len();
+                    s.buf.resize(from + len, 0);
+                    s.buf[from..].as_chunks_mut::<N>().0.iter_mut().zip(v).for_each(|(b, x)| *b = x.to_le_bytes());
+                } else if s.remaining() >= len {
+                    s.buf[s.pos..][..len].as_chunks::<N>().0.iter().zip(v).for_each(|(b, x)| *x = <$t>::from_le_bytes(*b));
+                    s.pos += len;
+                } else {
+                    s.fail("unexpected end of data");
                 }
             }
         }
@@ -664,5 +683,30 @@ mod tests {
             })
         });
         assert!(matches!(r, Err(StateError::Corrupt(m)) if m.contains("left over")));
+    }
+}
+
+/// Not from badline (scripts/sync-badline.sh): the format of a plain state, see `C64::save_plain`.
+const PLAIN: u32 = u32::MAX;
+
+impl Snap {
+    pub(crate) fn is_plain(&self) -> bool {
+        self.format == PLAIN
+    }
+}
+
+/// Writes behind what is in `out`.
+pub(crate) fn save_plain(out: Vec<u8>, body: impl FnOnce(&mut Snap)) -> Vec<u8> {
+    let mut s = Snap { buf: out, pos: 0, load: false, err: None, format: PLAIN };
+    body(&mut s);
+    s.buf
+}
+
+pub(crate) fn load_plain(data: &[u8], body: impl FnOnce(&mut Snap)) -> Result<(), StateError> {
+    let mut s = Snap::loader(data.to_vec(), PLAIN);
+    body(&mut s);
+    match s.err {
+        None if s.remaining() == 0 => Ok(()),
+        why => Err(StateError::Corrupt(why.unwrap_or_default())),
     }
 }

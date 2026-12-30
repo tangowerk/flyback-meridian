@@ -252,6 +252,34 @@ fn ctrl_c(d: &mut Desk) {
 }
 
 #[test]
+fn a_file_is_followed() {
+    let mut d = desk();
+    d.world.put("/home/log", Kind::File, b"one\ntwo\nthree\n");
+    let grows = |d: &mut Desk, line: &str, steps: &[(&str, &str)]| {
+        d.world.put("/home/log", Kind::File, b"one\ntwo\nthree\n");
+        d.shell.text(&format!("{line}\n"));
+        for (text, said) in steps {
+            if !text.is_empty() {
+                d.world.put("/home/log", Kind::File, text.as_bytes());
+            }
+            (0..2500).for_each(|_| d.turn());
+            assert_eq!(d.last().trim_end(), *said, "{line}");
+        }
+    };
+    let steps = [("", "two\nthree"), ("one\ntwo\nthree\nfour\nfi", "two\nthree\nfour\nfi"), ("one\ntwo\nthree\nfour\nfive\n", "two\nthree\nfour\nfive"), ("new\n", "two\nthree\nfour\nfive\nnew")];
+    grows(&mut d, "tail -n 2 -f log", &steps);
+    assert!(d.shell.is_busy());
+    ctrl_c(&mut d);
+    assert!(!d.shell.is_busy());
+    // Whoever has enough ends it.
+    grows(&mut d, "tail -fn1 log | grep -m 2 r", &[("", "three"), ("one\ntwo\nthree\nx\nfour\n", "three\nfour")]);
+    assert!(!d.shell.is_busy());
+    d.world.put("/home/b", Kind::File, b"");
+    assert_eq!(d.run("tail -f log b"), "tail: -f follows one file");
+    assert_eq!(d.run("echo a | tail -f"), "a");
+}
+
+#[test]
 fn what_is_done_when_stopped() {
     let mut d = desk();
     script(&mut d, "inner.sh", "trap 'echo inner; rm tmp' EXIT\necho x > tmp\nwhile true; do sleep 1; done\n");

@@ -1,0 +1,81 @@
+# Controllers
+
+By cable, one or two of them, of any kinds. Each button does what is usual on its machine, and can do something else: in one game, or in all games of a system.
+What you choose holds for both controllers.
+
+## Two players
+
+The first controller that is plugged in is player 1, the next one player 2. Both work the menu: Guide, Start and Select together, and all the rest.
+
+Who is pulled out and put back has the old place again, also when both were out and come back in the other order. Two of the same kind are told apart by their sockets.
+After a minute the place is forgotten: whoever is plugged in then gets the first one that is free. A third controller has no place until one of the two is pulled out and a button is
+pressed on the third.
+
+| Machine | Player 1 | Player 2 |
+|---|---|---|
+| C64 | port 2, where most games want it | port 1 |
+| Amiga | port 2 | port 1, which is the mouse's, too: whoever was used last has it |
+| NES | the first socket | the second one, where a game for the light gun has the gun |
+| PC | presses keys, see below | presses the same keys |
+
+*Joystick in port 2* in the menu of a game swaps the two ports, for games that want it the other way round. That stays until it is
+swapped back or Beam restarts, also in the next game. The arrows and right Ctrl of a keyboard are player 1.
+
+## Which ones work
+
+Buttons count by their place, not by their letter: the lowest of the four is A here, also where B is printed on it.
+
+| Controller | How | Tried with a real one |
+|---|---|---|
+| Xbox Series | its own protocol | **yes** |
+| Xbox One | the same protocol | no |
+| Xbox 360 by cable | its own protocol | no |
+| PlayStation 4 and 5 (DualShock 4, DualSense) | as it describes itself; without lights and touchpad | no |
+| Nintendo Switch Pro | is greeted first, then its own reports; the lights show the player. The middle of the sticks is the usual one, not the one measured in the factory | no |
+| Others made for the Switch, by cable | as they describe themselves | no |
+| 8BitDo | switch at X: as an Xbox 360 controller, at S: as a Switch Pro, at D: as it describes itself, with the buttons by a table | no |
+| Cheap ones like a Super Nintendo's (0079:0011, 081f:e401 and others) | as they describe themselves, with the buttons by a table | no |
+| Adapters for two old controllers | the second one has its place when a button on it is pressed | no |
+| Any other gamepad or joystick for a PC | as it describes itself; buttons may be in the wrong places | no |
+
+"No" means: only made-up reports, built after public descriptions of the real ones, were read (`crates/usb/tests/makers.rs`), and made-up devices for some of them were
+plugged into an emulated computer (`scripts/usb-qemu-test.py two alike broken`). If yours does something else, the log says what it sent (`usb: ... controller sent ...`).
+
+Not at all: Bluetooth and other radio, except with a receiver that behaves as one of these; the PlayStation 3's controller, and the Xbox 360's receiver.
+
+## Choosing
+
+1. While the game runs, open its menu (Guide, or Start and Select together; F12 on a keyboard) and choose *Controller...*
+2. Press the button that you mean. A, B and the directions move and choose in the menu: go to them with the arrows and press A.
+3. Choose what it shall do: a direction (*Up* on B to jump, for example), fire, a key of the machine, a button of the mouse, or *Nothing*. *Key ...* takes any key: press it on the keyboard.
+
+*For* says whether that is for *this game* or for *all games* of the system; A, left and right change it. What is chosen for a game goes before what is chosen for all of them.
+The last line sets all buttons back.
+
+## Autofire
+
+The first line on a button's page: held down, the button is pressed again and again, once every 2, 3, 5 or 10 pictures. The list shows the number beside the button, or
+in narrow modes a line under what it does.
+
+While you play, **Select held (Back or View on an Xbox controller), then A, B, X or Y** switches the autofire of that button on or off, and the screen says so. The game sees neither of the two. On a machine that has
+a Select of its own, press it alone: it arrives when you let go, or after half a second.
+
+## A PC
+
+A PC has no joystick here. The arrows, the keypad and right Ctrl of a keyboard are its keys, and a controller presses keys, too: the arrows, Ctrl (A), Alt (B), Space (X), Enter (Y and Start),
+Shift (LB), Tab (RB) and Esc (Select). The triggers are the mouse's buttons. On all other machines the arrows, the keypad and right Ctrl are the joystick.
+
+## The files
+
+Text in the folder `saves`, which can be changed on a PC: `C64/C64.CFG` for all games of the C64, `C64/1A837D82.CFG` for one of them, together with its settings. A line for each button
+that was changed:
+
+```
+button-b up
+button-x space
+button-rb fire auto-3
+button-y key-0a
+```
+
+The buttons are `up down left right a b x y lb rb lt rt select start l3 r3`. `key-` and two digits is any key by its USB usage (0a is G), `auto-` a number of pictures from 2 to 60.
+Lines that Beam doesn't understand stay as they are.

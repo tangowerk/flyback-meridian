@@ -3,7 +3,7 @@
 //! Its MMU stays off, so it sees RAM where the CPU does. Nothing here waits for a picture: `poll` says when it is there.
 //! Registers: Linux `drivers/gpu/drm/v3d/v3d_regs.h`; power as in its `bcm2835-power.c`.
 
-use crate::{PERIPHERALS, mailbox, mmu, println, time};
+use crate::{PERIPHERALS, bench::{Part, note, timed}, mailbox, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
 use luneo_beam_gpu::{Effect, Job, Look, Patch, tiles};
@@ -109,8 +109,6 @@ pub struct Work {
     pub more: [u32; 2],
     /// Address of the tiles' state.
     pub state: u32,
-    /// Address and length of the picture.
-    pub target: (usize, usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +130,8 @@ pub struct Gpu {
     loaded: Option<(Effect, (usize, usize), Job)>,
     step: Step,
     started: u64,
+    /// Size of the picture in the texture.
+    holds: (usize, usize),
     work: Option<Work>,
     /// Memory for lists that hasn't been given away yet.
     more: [u32; 2],
@@ -145,7 +145,7 @@ const PIECE: u32 = 256 << 10;
 
 impl Gpu {
     pub fn new() -> Self {
-        Self { works: None, failed: false, failures: 0, loaded: None, step: Step::Idle, started: 0, work: None, more: [0; 2], took: 0, binned: 0 }
+        Self { works: None, failed: false, failures: 0, loaded: None, step: Step::Idle, started: 0, work: None, more: [0; 2], took: 0, holds: (0, 0), binned: 0 }
     }
 
     /// Microseconds the last picture took.
@@ -167,9 +167,10 @@ impl Gpu {
         self.step == Step::Idle && *self.works.get_or_insert_with(power)
     }
 
-    /// Begins to draw a picture of `picture` pixels to a page for a screen of `screen` pixels; `line` gives its lines. False: not with
-    /// this effect, on this screen or with this chip. Only when it isn't busy.
-    pub fn start(&mut self, look: Look, picture: (usize, usize), screen: (usize, usize), page: (usize, usize), line: impl FnMut(usize, &mut [u32])) -> bool {
+    /// Begins to draw a picture of `picture` pixels to a page for a screen of `screen` pixels. False: not with this effect, on this screen or
+    /// with this chip. Only when it isn't busy. Of the page nothing changed may be in the CPU's cache, it would go over the new picture later;
+    /// and what the CPU has read of it is old when it is done.
+    pub fn start(&mut self, look: Look, picture: (usize, usize), screen: (usize, usize), page: (usize, usize), pixels: &[u32]) -> bool {
         assert!(self.step == Step::Idle);
         let Some(job) = Job::new(look.effect, screen) else { return false };
         if !*self.works.get_or_insert_with(power) {
@@ -177,22 +178,27 @@ impl Gpu {
         }
         if self.loaded.is_none_or(|(e, s, _)| (e, s) != (look.effect, screen)) {
             load(&job);
-            self.loaded = Some((look.effect, screen, job));
+            (self.loaded, self.holds) = (Some((look.effect, screen, job)), (0, 0));
         }
-        upload(&job, picture, line);
+        if self.holds != picture {
+            // Black where the one before was larger.
+            memory(job.texture(), tiles::LEN).fill(0u32);
+            mmu::clean(job.texture(), tiles::LEN * 4);
+            self.holds = picture;
+        }
+        timed(Part::Upload, || tiles::put(memory(job.texture(), tiles::LEN), picture, pixels));
+        timed(Part::CleanTexture, || tiles::used(picture).for_each(|part| mmu::clean(job.texture() + part.start * 4, part.len() * 4)));
         let (address, pitch) = page;
         job.target(address, pitch).into_iter().chain(job.controls(look.values(picture, screen))).for_each(patch);
         let ([first, last, render, end], [lists, size, state]) = (job.commands(), job.tiles());
-        self.begin(Work { bin: [first, last], render: [render, end], lists: [lists, size], more: [0; 2], state, target: (address, pitch * screen.1) });
+        self.begin(Work { bin: [first, last], render: [render, end], lists: [lists, size], more: [0; 2], state });
         true
     }
 
-    /// Lets the chip draw. All it reads has left the CPU's cache already. Only when it isn't busy.
+    /// Lets the chip draw. All it reads has left the CPU's cache already; for where it draws the same counts as in `start`. Only when it isn't busy.
     pub fn begin(&mut self, work: Work) {
         assert!(self.step == Step::Idle && self.works == Some(true));
         self.failed = false;
-        // Nothing may go from the cache over the new picture.
-        mmu::clean_invalidate(work.target.0, work.target.1);
         write(INTERRUPT_CLEAR, !0);
         write(MORE_TILE_LISTS_SIZE, 0);
         forget_caches();
@@ -213,6 +219,7 @@ impl Gpu {
                 write(RENDER_FIRST, work.render[0]);
                 write(RENDER_LAST, work.render[1]);
                 (self.step, self.binned) = (Step::Rendering, time::micros() - self.started);
+                note(Part::Binned, self.binned);
             }
             // Said once each time, as in `v3d_irq.c`. With nothing left it waits until our patience ends.
             (Step::Binning, _) if status & WANTS_MORE != 0 && self.more[1] > 0 => {
@@ -222,16 +229,14 @@ impl Gpu {
                 write(MORE_TILE_LISTS_SIZE, size);
                 self.more = [self.more[0] + size, self.more[1] - size];
             }
-            (Step::Rendering, Some(work)) if status & RENDERED != 0 => {
+            (Step::Rendering, _) if status & RENDERED != 0 => {
                 self.step = Step::Idle;
                 self.took = time::micros() - self.started;
-                let target = work.target;
+                note(Part::Rendered, self.took);
                 if !clean_caches() {
                     return self.fail();
                 }
                 self.failures = 0;
-                // What the CPU read ahead meanwhile is old.
-                mmu::clean_invalidate(target.0, target.1);
             }
             (Step::Idle, _) => {}
             _ if time::micros() > self.started + PATIENCE_US => return self.fail(),
@@ -325,11 +330,16 @@ fn clean_caches() -> bool {
     }
 }
 
+/// What any bytes are.
+trait Plain {}
+impl Plain for u8 {}
+impl Plain for u32 {}
+
 /// Of the chip's memory, while it doesn't run.
-pub fn memory(address: usize, len: usize) -> &'static mut [u8] {
-    assert!(address >= GPU_MEMORY.start && address + len <= GPU_MEMORY.end);
-    // SAFETY: nothing else uses this memory, and the callers let go of it before the next call.
-    unsafe { core::slice::from_raw_parts_mut(address as *mut u8, len) }
+pub fn memory<T: Plain>(address: usize, len: usize) -> &'static mut [T] {
+    assert!(address >= GPU_MEMORY.start && address + len * size_of::<T>() <= GPU_MEMORY.end && address.is_multiple_of(align_of::<T>()));
+    // SAFETY: nothing else uses this memory, any bytes are a T, and the callers let go of it before the next call.
+    unsafe { core::slice::from_raw_parts_mut(address as *mut T, len) }
 }
 
 fn load(job: &Job) {
@@ -339,32 +349,9 @@ fn load(job: &Job) {
         to[content.len()..].fill(0);
         mmu::clean(address, size);
     }
-    memory(job.texture(), tiles::LEN * 4).fill(0);
 }
 
 fn patch(p: Patch) {
     memory(p.address, 4).copy_from_slice(&p.bytes);
     mmu::clean(p.address, 4);
-}
-
-/// The picture into the texture, with its black border.
-fn upload(job: &Job, (width, height): (usize, usize), mut line: impl FnMut(usize, &mut [u32])) {
-    use tiles::{BORDER, HEIGHT, LEN, WIDTH, index};
-    assert!(width + 2 * BORDER <= WIDTH && height + 2 * BORDER <= HEIGHT);
-    let texture = memory(job.texture(), LEN * 4);
-    let mut buffer = [0; WIDTH];
-    let used = BORDER..BORDER + height;
-    for y in 0..height + 2 * BORDER {
-        buffer.fill(0);
-        if used.contains(&y) {
-            line(y - BORDER, &mut buffer[BORDER..BORDER + width]);
-        }
-        for (x, p) in buffer[..width + 2 * BORDER].iter().enumerate() {
-            // Red is the first byte there, blue in the framebuffer.
-            let at = index(x, y) * 4;
-            texture[at..at + 4].copy_from_slice(&(p.swap_bytes() >> 8 | 0xFF00_0000).to_le_bytes());
-        }
-    }
-    // Columns lie behind each other: only those with a part of the picture.
-    mmu::clean(job.texture(), index((width + 2 * BORDER).next_multiple_of(32) - 1, HEIGHT - 1) * 4 + 4);
 }

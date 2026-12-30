@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod audio;
+mod bench;
 mod browse;
 mod card;
 mod clock;
@@ -19,6 +20,8 @@ mod gic;
 mod global;
 mod grow;
 mod heap;
+mod hdmi;
+mod heat;
 mod home;
 mod led;
 mod load;
@@ -37,6 +40,7 @@ mod pcie;
 mod picture;
 mod play;
 mod post;
+mod pull;
 mod record;
 mod restart;
 mod rng;
@@ -47,6 +51,7 @@ mod scene;
 #[cfg(feature = "test-keys")]
 mod film;
 mod sd;
+mod seat;
 mod ssh;
 mod status;
 mod sticks;
@@ -59,12 +64,14 @@ mod usb_sim;
 mod v3d;
 mod world;
 mod xhci;
+mod zipped;
 
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 use luneo_beam_proto::Mode;
 
-global_asm!(include_str!("boot.s"));
+// In one piece: `.if` has to know the constants.
+global_asm!(".equ FOR_QEMU, {}", ".equ samples, {}", include_str!("boot.s"), const cfg!(feature = "qemu-card") as u32, const cfg!(feature = "bench") as u32);
 
 /// Peripherals as the ARM cores see them ("low peripheral" mode, the firmware's default).
 const PERIPHERALS: usize = 0xFE00_0000;
@@ -108,13 +115,15 @@ extern "C" fn main(tree: usize) -> ! {
     println!("pattern drawn in {} us", time::micros() - before);
     let mut display = display::Display::new(fb, MODE);
     let before = time::micros();
+    seat::find(&start);
     let settings = card::settings().unwrap_or_default();
     println!("settings {}", settings.number);
     display.set_places(settings);
     let chosen = settings.start.and_then(Mode::from_name);
     match chosen.map_or_else(|| card::start_mode(start.origin == restart::Origin::Trial), |mode| Ok(Some(mode))) {
         Ok(Some(mode)) if mode != MODE => {
-            let done = display.set_mode(mode);
+            display.set_mode(mode);
+            let done = display.finish();
             pattern::draw(&mut display.fb, 0);
             println!("start mode {mode}{} after {} ms", if done { "" } else { " failed" }, (time::micros() - before) / 1000);
         }

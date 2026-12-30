@@ -16,7 +16,7 @@ TIMEOUT = 300
 
 
 def build():
-    flags = f"-C target-cpu=cortex-a72 --remap-path-prefix={pathlib.Path.home()}=/home/user"
+    flags = f"-C target-cpu=cortex-a72 -C target-feature=-strict-align --remap-path-prefix={pathlib.Path.home()}=/home/user"
     subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "--manifest-path", ROOT / "crates/emu-check/bare/Cargo.toml",
                     "--target-dir", ROOT / "target", "--target", TARGET], check=True,
                    env=os.environ | {"CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS": flags})

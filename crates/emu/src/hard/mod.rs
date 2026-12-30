@@ -7,17 +7,29 @@
 
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 
-use luneo_beam_a500::harddisk::{Asked, SECTOR};
+pub mod journal;
 
-use super::journal::{BATCH, Back, Log};
+use self::journal::{BATCH, Back, Log};
 use crate::state::Reader;
 use crate::{Error, JOURNAL, Progress, Told, Wish, sum};
+
+pub const SECTOR: usize = 512;
+
+/// What a machine waits for: whole sectors.
+#[derive(Clone, Copy)]
+pub enum Asked<'a> {
+    Read { from: u64, len: usize },
+    Write { from: u64, data: &'a [u8] },
+}
+
+/// Looks at the first piece of an image: why a system can't use it.
+pub type Check = fn(first: &[u8]) -> Option<&'static str>;
 
 /// Read at once.
 const PIECE: usize = 64 << 10;
 /// What an old file system needs to be of any use.
 const SMALLEST: u64 = 256 << 10;
-/// Pieces kept.
+/// Pieces kept, if the machine leaves room for them.
 const ROOM: usize = 64;
 /// Sectors that wait to be written before the machine has to wait, too.
 const MANY: usize = (512 << 10) / SECTOR;
@@ -101,9 +113,14 @@ enum Step {
 #[derive(Clone)]
 pub struct Image {
     file: String,
+    check: Check,
+    /// All of it, if it isn't on the card: a small one. What is written to it is only here, and in states.
+    whole: Option<Arc<Vec<u8>>>,
     /// As soon as the card has said it.
     pub size: Option<u64>,
     pieces: Vec<Piece>,
+    /// So many are kept. It changes only how often the card is asked.
+    pub room: usize,
     count: u64,
     /// The machine needs this one before it goes on, and will soon need that one.
     needed: Option<u32>,
@@ -122,12 +139,31 @@ pub struct Image {
 }
 
 impl Image {
-    pub fn new(file: &str) -> Self {
+    pub fn new(file: &str, check: Check) -> Self {
         let file = file.rsplit('/').next().unwrap_or(file).to_string();
         Self {
-            file, size: None, pieces: Vec::new(), count: 0, needed: Some(0), next: None, dirty: Sectors::default(), job: None, journal: Journal::Unknown, back: None, goal: None, lost: false,
+            file, check, whole: None, size: None, pieces: Vec::new(), room: ROOM, count: 0, needed: Some(0), next: None, dirty: Sectors::default(), job: None, journal: Journal::Unknown, back: None, goal: None, lost: false,
             waits: None, broken: None,
         }
+    }
+
+    /// One that is here already.
+    pub fn whole(file: &str, check: Check, data: &[u8]) -> Self {
+        let mut data = data.to_vec();
+        data.resize(data.len().next_multiple_of(SECTOR), 0);
+        let mut image = Self { size: Some(data.len() as u64), journal: Journal::None, needed: None, ..Self::new(file, check) };
+        image.set_whole(Arc::new(data));
+        image
+    }
+
+    fn set_whole(&mut self, data: Arc<Vec<u8>>) {
+        self.pieces = (0..).zip(data.chunks(PIECE)).map(|(n, piece)| {
+            let mut piece = piece.to_vec();
+            piece.resize(PIECE, 0);
+            lay(&self.dirty.0, n, &mut piece);
+            Piece { n, used: 0, data: Arc::new(piece) }
+        }).collect();
+        self.whole = Some(data);
     }
 
     /// The disk is as the machine expects it, or never will be.
@@ -152,16 +188,15 @@ impl Image {
         self.pieces.iter().find(|p| p.n == n)
     }
 
-    /// An Amiga has formatted it.
-    pub fn is_formatted(&self) -> bool {
-        self.piece(0).is_some_and(|p| p.data.starts_with(b"DOS"))
+    /// Its beginning, if that is here.
+    pub fn first(&self) -> Option<&[u8]> {
+        self.piece(0).map(|p| &p.data[..])
     }
 
     /// Something that would be destroyed here isn't touched.
     fn look(&mut self, first: &[u8]) {
-        let table = first.chunks(SECTOR).take(16).any(|s| s.starts_with(b"RDSK"));
-        if table || self.size.is_none_or(|s| s < SMALLEST) {
-            let why = if table { "has a table of partitions, only images of a single one can be used" } else { "is too small for a hard disk" };
+        let small = self.size.is_none_or(|s| s < SMALLEST).then_some("is too small for a hard disk");
+        if let Some(why) = (self.check)(first).or(small) {
             self.fail(why);
         }
     }
@@ -177,12 +212,12 @@ impl Image {
     }
 
     /// Does what the machine has asked for, if all of it is here: what was read, or nothing. `Err`: the card can't. `None`: not yet.
-    pub fn serve(&mut self, asked: &Asked) -> Option<Result<Vec<u8>, ()>> {
+    pub fn serve(&mut self, asked: Asked) -> Option<Result<Vec<u8>, ()>> {
         let (from, len) = match asked {
-            Asked::Read { from, len } => (*from, *len),
-            Asked::Write { from, data } => (*from, data.len()),
+            Asked::Read { from, len } => (from, len),
+            Asked::Write { from, data } => (from, data.len()),
         };
-        if self.dirty.0.len() > MANY && self.broken.is_none() || !self.is_settled() {
+        if self.dirty.0.len() > MANY && self.broken.is_none() && self.whole.is_none() || !self.is_settled() {
             return None;
         }
         let pieces = (from / PIECE as u64) as u32..((from + len as u64).div_ceil(PIECE as u64)) as u32;
@@ -317,7 +352,7 @@ impl Image {
     }
 
     pub fn wants(&mut self) -> Option<Wish> {
-        if self.waits.is_some() || self.broken.is_some() {
+        if self.waits.is_some() || self.broken.is_some() || self.whole.is_some() {
             return None;
         }
         self.prepare();
@@ -444,7 +479,7 @@ impl Image {
 
     /// The piece that nobody has needed for the longest time goes.
     fn make_room(&mut self) {
-        while self.pieces.len() >= ROOM && let Some((i, _)) = self.pieces.iter().enumerate().min_by_key(|(_, p)| p.used) {
+        while self.pieces.len() >= self.room && let Some((i, _)) = self.pieces.iter().enumerate().min_by_key(|(_, p)| p.used) {
             self.pieces.swap_remove(i);
         }
     }
@@ -496,6 +531,14 @@ impl Image {
             }
             goal.dirty.0.push((n, Sector { new: r.take(SECTOR)?.to_vec(), old: None }));
         }
+        if let Some(data) = &self.whole {
+            if size != data.len() as u64 {
+                return Err(Error::State);
+            }
+            let mut new = Image { dirty: goal.dirty, ..self.clone() };
+            new.set_whole(data.clone());
+            return Ok(new);
+        }
         let fits = match &self.journal {
             Journal::Open(now) => self.size == Some(size) && log.is_some_and(|(seed, end)| now.fits(seed, end)),
             Journal::None => false,
@@ -528,7 +571,7 @@ fn lay(sectors: &[(u32, Sector)], piece: u32, data: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::journal::note;
+    use super::journal::note;
     use super::*;
 
     const SECTORS: usize = 3000;
@@ -606,7 +649,7 @@ mod tests {
         for round in 0..60 {
             let mut r = Random(round);
             let mut card = Card { image: vec![1; SECTORS * SECTOR], journal: vec![3; (1 + 16 * 512 + r.below(3000)) * SECTOR], seed: 0, whose: 7, left: usize::MAX };
-            let mut image = Image::new("x/a.hdf");
+            let mut image = Image::new("x/a.hdf", |_| None);
             assert!(card.drain(&mut image));
             let mut disk = card.image.clone();
             let mut states: Vec<(Vec<u8>, Vec<u8>)> = vec![(saved(&image), disk.clone())];
@@ -617,8 +660,8 @@ mod tests {
                         let len = 1 + r.below(most);
                         let at = r.below(SECTORS - len);
                         let data: Vec<u8> = (0..len).flat_map(|_| [r.below(256) as u8; SECTOR]).collect();
-                        let asked = Asked::Write { from: (at * SECTOR) as u64, data: data.clone() };
-                        while image.serve(&asked).is_none() {
+                        let asked = Asked::Write { from: (at * SECTOR) as u64, data: &data };
+                        while image.serve(asked).is_none() {
                             assert!(card.serve(&mut image));
                         }
                         disk[at * SECTOR..][..data.len()].copy_from_slice(&data);
@@ -626,7 +669,7 @@ mod tests {
                     5 => {
                         let at = r.below(SECTORS - 9);
                         let read = loop {
-                            if let Some(read) = image.serve(&Asked::Read { from: (at * SECTOR) as u64, len: 9 * SECTOR }) {
+                            if let Some(read) = image.serve(Asked::Read { from: (at * SECTOR) as u64, len: 9 * SECTOR }) {
                                 break read.unwrap();
                             }
                             assert!(card.serve(&mut image));
@@ -662,7 +705,7 @@ mod tests {
                             while card.left > 0 && !image.lost && !(card.drain(&mut image)) {}
                             card.left = usize::MAX;
                             cuts += 1;
-                            let new = Image::new("a.hdf");
+                            let new = Image::new("a.hdf", |_| None);
                             image = if at_once { new } else { new.restored(&mut Reader(&states[which].0)).unwrap() };
                             half += (!at_once) as usize;
                         }
@@ -683,17 +726,34 @@ mod tests {
 
     fn a_card(whose: u64, ring: usize) -> (Card, Image) {
         let mut card = Card { image: vec![b'0'; SECTORS * SECTOR], journal: vec![0; (1 + ring) * SECTOR], seed: whose << 32, whose, left: usize::MAX };
-        let mut image = Image::new("a.hdf");
+        let mut image = Image::new("a.hdf", |_| None);
         assert!(card.drain(&mut image));
         (card, image)
     }
 
     fn write(card: &mut Card, image: &mut Image, sector: usize, count: usize, value: u8) {
-        let asked = Asked::Write { from: (sector * SECTOR) as u64, data: vec![value; count * SECTOR] };
-        while image.serve(&asked).is_none() {
+        let asked = Asked::Write { from: (sector * SECTOR) as u64, data: &vec![value; count * SECTOR] };
+        while image.serve(asked).is_none() {
             assert!(card.serve(image));
         }
         assert!(card.drain(image));
+    }
+
+    /// One without a card: what was written goes with the state.
+    #[test]
+    fn a_whole_one_needs_nobody() {
+        let mut image = Image::whole("a.img", |_| None, &vec![7; 300 * SECTOR - 5]);
+        assert!(image.is_ready() && image.size == Some(300 * SECTOR as u64) && image.wants().is_none());
+        let empty = saved(&image);
+        for n in [3u64, 4, 299, 3] {
+            assert_eq!(image.serve(Asked::Write { from: n * SECTOR as u64, data: &[n as u8; SECTOR] }), Some(Ok(vec![])));
+        }
+        let read = |image: &mut Image, n: u64| image.serve(Asked::Read { from: n * SECTOR as u64, len: SECTOR }).unwrap().unwrap()[0];
+        let state = saved(&image);
+        let mut old = image.restored(&mut Reader(&empty)).unwrap();
+        let mut new = old.restored(&mut Reader(&state)).unwrap();
+        assert!([3, 4, 5, 299].map(|n| read(&mut new, n)) == [3, 4, 7, 43] && [3, 299].map(|n| read(&mut old, n)) == [7, 7]);
+        assert!(image.wants().is_none() && saved(&new) == state);
     }
 
     /// Even if two disks get the same file for their journals, none of them ever gets the other one's sectors, nor a part of its own.
@@ -718,7 +778,7 @@ mod tests {
                     // Started again, with the other one's journal.
                     core::mem::swap(&mut a.journal, &mut b.journal);
                     let before = a.image.clone();
-                    let mut one = Image::new("a.hdf").restored(&mut Reader(&state)).unwrap();
+                    let mut one = Image::new("a.hdf", |_| None).restored(&mut Reader(&state)).unwrap();
                     assert!(a.drain(&mut one) && a.image == before);
                 }
             }
@@ -778,7 +838,7 @@ mod tests {
                     break;
                 }
                 full += image.back.as_ref().is_some_and(|b| b.full) as u32;
-                image = Image::new("a.hdf").restored(&mut Reader(&state)).unwrap();
+                image = Image::new("a.hdf", |_| None).restored(&mut Reader(&state)).unwrap();
             }
             card.left = usize::MAX;
             assert!(card.drain(&mut image) && !image.is_lost() && card.image.iter().all(|b| *b == b'0'), "{left}");

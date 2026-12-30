@@ -3,7 +3,8 @@
 use crate::path;
 use alloc::{string::String, vec::Vec};
 
-const LONGEST: usize = 1000;
+/// Also a small script that is pasted.
+const LONGEST: usize = 4000;
 const REMEMBERED: usize = 200;
 
 #[derive(Clone, Debug, Default)]
@@ -44,6 +45,18 @@ impl Editor {
             self.cursor += 1;
         }
         self.older = None;
+    }
+
+    /// Where the cursor is, breaks and all. False: it would be too long, and nothing of it is there.
+    pub fn paste(&mut self, text: &str) -> bool {
+        let new = text.chars().count();
+        let fits = self.line.len() + new <= LONGEST;
+        if fits {
+            self.line.splice(self.cursor..self.cursor, text.chars());
+            self.cursor += new;
+            self.older = None;
+        }
+        fits
     }
 
     pub fn left(&mut self, word: bool) {

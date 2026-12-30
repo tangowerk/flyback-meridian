@@ -4,7 +4,7 @@
 //! the UART has the device in hand anyway, so there is no further check.
 
 use crate::restart::FROM_RAM;
-use crate::{audio, cores, eth, mmu, pcie, println, restart, sd, time, uart, v3d};
+use crate::{audio, cores, eth, mailbox, mmu, pcie, println, restart, sd, time, uart, v3d};
 use core::arch::{asm, global_asm};
 use core::ptr::addr_of;
 
@@ -138,6 +138,8 @@ pub fn start(address: usize, len: usize, tree: usize) -> ! {
     audio::stop();
     v3d::stop();
     cores::stop();
+    // Whatever comes of it: this kernel is over.
+    mailbox::settle();
     mmu::open_guards();
     let end = (address + len).next_multiple_of(16);
     let code = end.next_multiple_of(64);

@@ -8,6 +8,7 @@ mod actions;
 mod answers;
 mod awk;
 mod bar;
+mod bootdisk;
 mod calc;
 mod call;
 mod commands;
@@ -20,8 +21,10 @@ mod expand;
 mod filters;
 mod format;
 mod grep;
+mod hdimage;
 mod history;
 mod keys;
+mod marks;
 mod more;
 mod net;
 mod page;
@@ -40,6 +43,7 @@ mod streams;
 mod syntax;
 mod text;
 mod tools;
+mod unzip;
 mod vi;
 mod walk;
 mod work;
@@ -65,7 +69,7 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Transcript, World};
+use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Point, Transcript, World};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -146,8 +150,9 @@ pub struct Shell {
     columns: usize,
     /// Lines of text on the screen, for a text that is edited: below the bar, and on all of it.
     rows: (usize, usize),
-    /// What was cut out or copied in a text.
-    clipboard: String,
+    /// The left button is held, and the last click: when, where, and how often there.
+    grab: Option<marks::Grab>,
+    clicked: Option<(u64, Point, u8)>,
     port: Rc<RefCell<Port>>,
     /// Values and functions.
     state: Rc<RefCell<script::State>>,
@@ -198,7 +203,8 @@ impl Shell {
             folder: path::whole("/", folder),
             columns: 40,
             rows: (18, 19),
-            clipboard: String::new(),
+            grab: None,
+            clicked: None,
             port: Rc::default(),
             state: Rc::default(),
             job: None,
@@ -294,7 +300,7 @@ impl Shell {
         }
         // Whatever else is pressed meanwhile, it was no long press.
         self.held = None;
-        if button == Button::Ok && !self.is_bar_open() && !self.transcript().starting && !self.is_writing() && self.transcript().focus.is_some_and(|p| !self.actions(p).is_empty()) {
+        if button == Button::Ok && !self.is_bar_open() && !self.waits_for_page() && !self.transcript().starting && !self.is_writing() && self.transcript().focus.is_some_and(|p| !self.actions(p).is_empty()) {
             self.held = Some(self.port.borrow().now);
             return;
         }
@@ -310,7 +316,7 @@ impl Shell {
         if key == Key::F(2) && !self.is_calling() && !self.is_bar_open() {
             self.toggle_bar(true);
         } else {
-            self.press(key);
+            self.beside_page(|shell| shell.press(key));
         }
         self.keyboard.put_back(held);
     }
@@ -361,7 +367,7 @@ impl Shell {
 
     /// Nothing is held any more: somebody else gets the keys now.
     pub fn release(&mut self) {
-        self.held = None;
+        (self.held, self.grab) = (None, None);
         self.keyboard.release();
     }
 
@@ -635,7 +641,7 @@ impl Shell {
                 self.sync();
             }
             Past::Known if !self.unwritten.is_empty() && self.job.is_none() && self.tidy.is_none() && self.waiting.is_empty() => {
-                let mut all: Vec<&str> = self.editor.history().collect();
+                let mut all: Vec<&str> = self.editor.history().filter(|l| !l.contains('\n')).collect();
                 all.reverse();
                 let (new, all) = (core::mem::take(&mut self.unwritten), all.join("\n") + "\n");
                 self.past = Past::Writing(Box::pin(history::add(ctx(), new, all)));
@@ -830,7 +836,10 @@ impl Shell {
             return;
         }
         if self.editor.history().next() != Some(&*line) {
-            self.unwritten += &format!("{line}\n");
+            // The file has one in each line: those with breaks are only known until the device is switched off.
+            if !line.contains('\n') {
+                self.unwritten += &format!("{line}\n");
+            }
         }
         self.editor.remember(&line);
         self.editor.show("");
@@ -912,10 +921,14 @@ impl Shell {
                 }
                 _ => (),
             }
-        } else if let Some(page) = &mut self.port.borrow_mut().page {
-            page.key(key, self.keyboard.is_shift(), self.keyboard.is_ctrl(), &mut self.clipboard);
-        } else if let Some(call) = &mut self.port.borrow_mut().call {
-            call.key(key, held);
+        } else {
+            let mut port = self.port.borrow_mut();
+            let port = &mut *port;
+            if let Some(page) = &mut port.page {
+                page.key(key, self.keyboard.is_shift(), self.keyboard.is_ctrl(), &mut port.clipboard);
+            } else if let Some(call) = &mut port.call {
+                call.key(key, held);
+            }
         }
     }
 
@@ -943,6 +956,9 @@ impl Shell {
         if self.is_bar_open() {
             return self.bar_key(key);
         }
+        if self.keep_for_page(key) {
+            return;
+        }
         // Any key ends the report of the start; only letters are meant for the line.
         if self.transcript().starting && !matches!(key, Key::Char(c) if c != ' ') {
             return;
@@ -951,6 +967,15 @@ impl Shell {
         self.touched();
         if key == Key::F(2) && !self.is_calling() {
             return self.toggle_bar(false);
+        }
+        if let Key::Ctrl(c @ ('c' | 'v')) = key
+            && self.keyboard.is_shift()
+            && !self.is_calling()
+        {
+            return if c == 'c' { self.copy() } else { self.paste() };
+        }
+        if self.unmark() && key == Key::Escape {
+            return;
         }
         if self.is_writing() {
             return self.write(key);
@@ -1014,8 +1039,8 @@ impl Shell {
     }
 
     fn push(&mut self, button: Button) {
-        if self.is_bar_open() {
-            return self.bar_key(match button {
+        if self.is_bar_open() || self.waits_for_page() {
+            return self.press(match button {
                 Button::Up => Key::Up { shift: false },
                 Button::Down => Key::Down { shift: false },
                 Button::Left => Key::Left { word: false },
@@ -1032,6 +1057,9 @@ impl Shell {
         if self.is_writing() {
             self.touched();
             return self.write_button(button);
+        }
+        if self.unmark() && button == Button::Back {
+            return;
         }
         let offers = self.offers.take();
         let on_line = self.answers.transcript.focus.is_none();

@@ -50,7 +50,7 @@ fn report(wish: Option<Wish>, done: Result<bool, Error>) -> Report {
     let mut options = [None; OPTIONS];
     options[1] = Some(3);
     let facts = Facts { starting: true, failed: Some("no".into()), drives: 2, inside: Default::default(), has_disk: true, screen: Some("288p50"), over: false, file: Some("b".into()), options };
-    Report { done, video: Some(Video { width: 768, height: 576, clock: 50, ticks: 1 }), count: 1, sound: (0..960).map(|n| [n, -n]).collect(), wish, content: true, facts }
+    Report { done, video: Some(Video { width: 768, height: 576, clock: 50, ticks: 1 }), count: 1, sound: (0..960).map(|n| [n, -n]).collect(), wish, content: true, facts, used: 9 }
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn all_that_is_put_comes_out() {
     wishes().into_iter().filter(|w| !matches!(w, Wish::Write { .. })).for_each(|w| there_and_back(report(Some(w), Ok(true))));
     there_and_back(Wishes::from(wishes()));
     let roms = System::ALL.iter().flat_map(|s| s.roms()).collect();
-    [Error::Ending, Error::Roms(roms), Error::Game("why".into()), Error::Changes, Error::State].into_iter().for_each(|e| there_and_back(Err::<bool, _>(e)));
+    [Error::Ending, Error::Roms(roms), Error::Game("why".into()), Error::Changes, Error::State, Error::OlderState, Error::NewerState].into_iter().for_each(|e| there_and_back(Err::<bool, _>(e)));
 }
 
 /// Only for this test: more than one of them.

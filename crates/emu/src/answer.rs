@@ -16,8 +16,8 @@ pub const MOST_NAME: usize = 255;
 pub const MOST_ENTRIES: usize = 4096;
 /// Samples for one answer: a fifth of a second. More than a picture has, also a slow one.
 pub const MOST_SOUND: usize = 48_000 / 5;
-/// Bytes of a state before it is packed.
-pub const MOST_STATE: usize = 16 << 20;
+/// Bytes of a state before it is packed: a PC's has 16 MB of memory and what is around it.
+pub const MOST_STATE: usize = 20 << 20;
 /// Pixels: as `Machine::video` says.
 pub const LARGEST_PICTURE: (usize, usize) = (768, 576);
 /// No file is that long.
@@ -39,7 +39,11 @@ impl<'a> Bytes<'a> {
         self.take(N)?.try_into().ok()
     }
 
-    fn byte(&mut self) -> Option<u8> {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn byte(&mut self) -> Option<u8> {
         self.array().map(|[b]| b)
     }
 
@@ -268,7 +272,7 @@ impl Answer for Fault {
     }
 }
 
-fn all_roms() -> impl Iterator<Item = &'static Rom> {
+pub(crate) fn all_roms() -> impl Iterator<Item = &'static Rom> {
     System::ALL.iter().flat_map(|s| s.roms())
 }
 
@@ -289,6 +293,8 @@ impl Answer for Error {
             }
             Error::Changes => out.push(3),
             Error::State => out.push(4),
+            Error::OlderState => out.push(5),
+            Error::NewerState => out.push(6),
         }
     }
 
@@ -302,6 +308,8 @@ impl Answer for Error {
             2 => Error::Game(String::get(from)?),
             3 => Error::Changes,
             4 => Error::State,
+            5 => Error::OlderState,
+            6 => Error::NewerState,
             _ => return None,
         })
     }
@@ -439,6 +447,8 @@ pub struct Report {
     /// It was asked, and wants nothing of the card.
     pub content: bool,
     pub facts: Facts,
+    /// Bytes of memory that it has.
+    pub used: usize,
 }
 
 impl Answer for Report {
@@ -450,6 +460,7 @@ impl Answer for Report {
         self.content.put(out);
         self.wish.put(out);
         self.facts.put(out);
+        self.used.put(out);
         let sound = &self.sound[..self.sound.len().min(MOST_SOUND)];
         sound.len().put(out);
         out.extend(sound.iter().flat_map(|[l, r]| (*l as u16 as u32 | (*r as u16 as u32) << 16).to_le_bytes()));
@@ -459,8 +470,9 @@ impl Answer for Report {
         let (done, video) = Answer::get(from)?;
         let (count, content) = Answer::get(from)?;
         let (wish, facts) = Answer::get(from)?;
+        let used = usize::get(from)?;
         let samples = from.len(MOST_SOUND)?;
         let sound = from.take(4 * samples)?.as_chunks().0.iter().map(|[a, b, c, d]| [i16::from_le_bytes([*a, *b]), i16::from_le_bytes([*c, *d])]).collect();
-        Some(Self { done, video, count, sound, wish, content, facts })
+        Some(Self { done, video, count, sound, wish, content, facts, used })
     }
 }

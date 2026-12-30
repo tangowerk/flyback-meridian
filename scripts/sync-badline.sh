@@ -30,6 +30,9 @@ find "$src" -name '*.rs' ! -path "$src/lib.rs" -print0 | while IFS= read -r -d '
     awk '!done && !/^\/\/!/ { print "#[allow(unused_imports)]\nuse crate::prelude::*;"; done = 1 } { print }' "$file" > "$tmp/out"
     cat "$tmp/out" > "$file"
 done
+# What happens in every cycle becomes a part of the loop over a picture. Without this only a build with "fat" LTO does it.
+sed -i -E 's/^(    )((pub )?fn (tick|fetch|execute|branch|special)<B: Bus>)/\1#[inline]\n\1\2/' "$src/cpu/mod.rs"
+sed -i -E 's/^(    )(pub fn phi[12]\()/\1#[inline]\n\1\2/' "$src/c64/vic.rs"
 awk '!done && !/^\/\/!/ {
     print "#![no_std]\n#![allow(clippy::all)]\n\nextern crate alloc;\n\nmod prelude;"; done = 1
 } { print }' "$src/lib.rs" > "$tmp/out"
@@ -98,6 +101,91 @@ float!(f64, round round, floor floor, ceil ceil, trunc trunc, sqrt sqrt, exp exp
 float!(f32, round roundf, floor floorf, ceil ceilf, trunc truncf, sqrt sqrtf, exp expf, ln logf, ln_1p log1pf, log10 log10f, sin sinf, cos cosf; powf);
 RUST
 
+# States for going back in a game, many of them a second: not packed, without marks between the parts, and without the two pictures,
+# which the next one makes anew, and without the ROMs. They are read by the machine that wrote them, and by no other.
+once() { # FILE TEXT: it must be there once, or badline has changed
+    [ "$(grep -cF -- "$2" "$src/$1")" = 1 ] || { echo "$1 has changed, look at this script: $2" >&2; exit 1; }
+}
+once c64/vic.rs '        s.bytes(fb);'
+once c64/vic.rs '        s.bytes(last_frame);'
+sed -i -E 's/^        s\.bytes\((fb|last_frame)\);$/        if !s.is_plain() {\n            s.bytes(\1);\n        }/' "$src/c64/vic.rs"
+once state.rs '    pub fn chunk(&mut self, tag: [u8; 4], body: impl FnOnce(&mut Snap)) {'
+sed -i 's/^    pub fn chunk(&mut self, tag: \[u8; 4\], body: impl FnOnce(&mut Snap)) {$/&\n        if self.is_plain() {\n            return body(self);\n        }/' "$src/state.rs"
+once c64/mod.rs '        s.chunk(*b"ROMS", |s| roms.field(s));'
+sed -i 's/^        s\.chunk(\*b"ROMS", |s| roms\.field(s));$/        if !s.is_plain() {\n            s.chunk(*b"ROMS", |s| roms.field(s));\n        }/' "$src/c64/mod.rs"
+# What can be written on a cartridge is in its `board`, and nothing else of it than these is a ROM.
+once c64/cart.rs '        roml.field(s);'
+once c64/cart.rs '        romh.field(s);'
+sed -i -E 's/^        (rom[lh])\.field\(s\);$/        if !s.is_plain() {\n            \1.field(s);\n        }/' "$src/c64/cart.rs"
+once drive/mod.rs 'impl crate::state::Field for DosRom {'
+sed -i '/^impl crate::state::Field for DosRom {$/,/^}$/s/^        self\.0\.field(s);$/        if !s.is_plain() {\n            self.0.field(s);\n        }/' "$src/drive/mod.rs"
+# Lists of numbers at once, not one after the other: the same bytes in every format.
+once state.rs '                    *self = <$t>::from_le_bytes(b);'
+awk '{ print } /^                    \*self = <\$t>::from_le_bytes\(b\);$/ { inside = 1 } inside && /^            }$/ { inside = 0; while ((getline line < more) > 0) print line }' more=/dev/stdin "$src/state.rs" > "$tmp/out" <<'RUST'
+
+            /// Not from badline (scripts/sync-badline.sh).
+            fn field_slice(v: &mut [$t], s: &mut Snap) {
+                const N: usize = size_of::<$t>();
+                let len = N * v.len();
+                if !s.load {
+                    let from = s.buf.len();
+                    s.buf.resize(from + len, 0);
+                    s.buf[from..].as_chunks_mut::<N>().0.iter_mut().zip(v).for_each(|(b, x)| *b = x.to_le_bytes());
+                } else if s.remaining() >= len {
+                    s.buf[s.pos..][..len].as_chunks::<N>().0.iter().zip(v).for_each(|(b, x)| *x = <$t>::from_le_bytes(*b));
+                    s.pos += len;
+                } else {
+                    s.fail("unexpected end of data");
+                }
+            }
+RUST
+cat "$tmp/out" > "$src/state.rs"
+cat >> "$src/state.rs" <<'RUST'
+
+/// Not from badline (scripts/sync-badline.sh): the format of a plain state, see `C64::save_plain`.
+const PLAIN: u32 = u32::MAX;
+
+impl Snap {
+    pub(crate) fn is_plain(&self) -> bool {
+        self.format == PLAIN
+    }
+}
+
+/// Writes behind what is in `out`.
+pub(crate) fn save_plain(out: Vec<u8>, body: impl FnOnce(&mut Snap)) -> Vec<u8> {
+    let mut s = Snap { buf: out, pos: 0, load: false, err: None, format: PLAIN };
+    body(&mut s);
+    s.buf
+}
+
+pub(crate) fn load_plain(data: &[u8], body: impl FnOnce(&mut Snap)) -> Result<(), StateError> {
+    let mut s = Snap::loader(data.to_vec(), PLAIN);
+    body(&mut s);
+    match s.err {
+        None if s.remaining() == 0 => Ok(()),
+        why => Err(StateError::Corrupt(why.unwrap_or_default())),
+    }
+}
+RUST
+cat >> "$src/c64/mod.rs" <<'RUST'
+
+/// Not from badline (scripts/sync-badline.sh).
+impl C64 {
+    /// The machine behind what is in `out`, quick to write and to read: not packed, without the two pictures and the ROMs. Only for `back_to_plain`.
+    pub fn save_plain(&mut self, out: Vec<u8>) -> Vec<u8> {
+        crate::state::save_plain(out, |s| self.snap(s))
+    }
+
+    /// This machine as it was when it wrote that: its ROMs are still the same. Its pictures are only right when the next one is complete, and after an
+    /// error it is none any more.
+    pub fn back_to_plain(&mut self, data: &[u8]) -> Result<(), crate::state::StateError> {
+        crate::state::load_plain(data, |s| self.snap(s))?;
+        self.apply_clock(false);
+        Ok(())
+    }
+}
+RUST
+
 cat > "$tmp/Cargo.toml" <<TOML
 # Made by scripts/sync-badline.sh, don't edit.
 [package]
@@ -117,7 +205,7 @@ cat > "$tmp/ORIGIN" <<TEXT
 crates/badline-core of badline, https://github.com/tangowerk/badline
 commit $commit
 version $version
-Changed only by scripts/sync-badline.sh, which makes this directory again: no standard library.
+Changed only by scripts/sync-badline.sh, which makes this directory again: no standard library, and plain states.
 MIT OR Apache-2.0, see LICENSE-MIT and LICENSE-APACHE.
 TEXT
 

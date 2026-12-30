@@ -67,8 +67,10 @@ impl Stage {
     }
 }
 
+/// Its picture leaves the CPU's cache, or that would go over the new one later.
 fn work(job: &Job, target: Target, lines: usize) -> Work {
-    Work { bin: job.bin, render: job.render, lists: job.lists, more: job.more, state: job.state, target: (target.address as usize, target.pitch as usize * lines) }
+    mmu::clean_invalidate(target.address as usize, target.pitch as usize * lines);
+    Work { bin: job.bin, render: job.render, lists: job.lists, more: job.more, state: job.state }
 }
 
 /// `3d|KIND|TRIANGLES|WIDTH|HEIGHT|SMOOTH|TIME|COUNT`, KIND as `trial::Kind::from_name` has it, SMOOTH 1: four samples for each pixel, 2 or 3: 0 or 1
@@ -129,6 +131,8 @@ fn draw(line: &str, gpu: &mut Gpu, display: &mut Display) -> Option<&'static str
         done += 1;
         restart::watchdog();
     }
+    // What the CPU read ahead meanwhile is old.
+    mmu::clean_invalidate(target.address as usize, width * height * 4);
     let n = done as u64;
     let rate = mailbox::property(MEASURED_RATE, [V3D_CLOCK, 0]).map_or(0, |[_, hz]| hz / 1_000_000);
     println!(
@@ -145,7 +149,7 @@ fn hang(gpu: &mut Gpu) -> Option<&'static str> {
     memory(start, 4096).fill(NOTHING);
     mmu::clean(start, 4096);
     let first = start as u32;
-    gpu.begin(Work { bin: [first, first + 64], render: [first, first + 64], lists: [first + 0x10000, 0x10000], more: [0; 2], state: first + 0x2000, target: (start + 0x20000, 4096) });
+    gpu.begin(Work { bin: [first, first + 64], render: [first, first + 64], lists: [first + 0x10000, 0x10000], more: [0; 2], state: first + 0x2000 });
     Some(if finish(gpu) { "it didn't hang" } else { "the graphics chip gave up" })
 }
 

@@ -3,7 +3,7 @@
 use alloc::{string::String, vec::Vec};
 use luneo_beam_home::Fault;
 
-pub(crate) type Short = [u8; 11];
+pub type Short = [u8; 11];
 /// UTF-16 units of a long name.
 const LONGEST: usize = 255;
 /// Of a long name in one entry.

@@ -1,0 +1,21 @@
+diff --git a/src/optionroms.c b/src/optionroms.c
+index e906ab9..f0ffeac 100644
+--- a/src/optionroms.c
++++ b/src/optionroms.c
+@@ -479,6 +479,16 @@ vgarom_setup(void)
+     if (!have_vga)
+         try_setup_display_other();
+ 
++    // luneo-beam: the card's ROM lies below the BIOS.
++    struct rom_header *vga = (void*)0xfffd0000;
++    if (is_valid_rom(vga)) {
++        struct rom_header *rom = rom_reserve(vga->size * 512);
++        if (rom) {
++            memcpy(rom, vga, vga->size * 512);
++            init_optionrom(rom, 0, 1);
++        }
++    }
++
+     // Find and deploy CBFS vga-style roms not associated with a device.
+     run_file_roms("vgaroms/", 1, NULL);
+     rom_reserve(0);

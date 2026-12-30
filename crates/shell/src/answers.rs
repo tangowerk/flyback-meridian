@@ -7,7 +7,7 @@ use crate::{
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Picture, Place, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Picture, Place, Point, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -105,8 +105,25 @@ impl Answers {
     pub fn line(&mut self, folder: String, typing: String, cursor: usize, hint: String) {
         let t = &self.transcript;
         if (&t.folder, &t.typing, t.cursor, &t.hint) != (&folder, &typing, cursor, &hint) {
+            let is_other = (&t.folder, &t.typing) != (&folder, &typing);
             let t = self.change();
             (t.folder, t.typing, t.cursor, t.hint) = (folder, typing, cursor, hint);
+            if is_other && t.marked.is_some_and(|(_, to)| to.block == Point::TYPING) {
+                t.marked = None;
+            }
+        }
+    }
+
+    pub fn mark(&mut self, marked: Option<(Point, Point)>) {
+        if self.transcript.marked != marked {
+            self.change().marked = marked;
+        }
+    }
+
+    /// Other text than what was marked is there now.
+    fn unmark(&mut self, block: usize) {
+        if self.transcript.marked.is_some_and(|(from, to)| from.block <= block && block <= to.block) {
+            self.mark(None);
         }
     }
 
@@ -133,7 +150,8 @@ impl Answers {
             Part::Page(page) => page.rows.len() + page.status.len() + 2,
             Part::Cells(cells) => cells.rows + 1,
         };
-        self.transcript.blocks.iter().map(|b| 2 + b.parts.iter().map(part).sum::<usize>()).sum()
+        let typed = |b: &Block| b.typed.as_ref().map_or(0, |t| t.len() / columns + t.matches('\n').count());
+        self.transcript.blocks.iter().map(|b| 2 + typed(b) + b.parts.iter().map(part).sum::<usize>()).sum()
     }
 
     pub fn scroll(&mut self, lines: isize, columns: usize) {
@@ -240,6 +258,9 @@ impl Answers {
                 old += 1;
             }
             lines.drain(..old);
+            if old > 0 {
+                self.unmark(i);
+            }
         }
         self.live[i].bytes = bytes;
     }
@@ -362,6 +383,7 @@ impl Answers {
         if self.live[i].cleared && self.transcript.blocks[i].parts.is_empty() {
             self.live.remove(i);
             self.change().blocks.remove(i);
+            self.mark(None);
             return self.set_focus(None);
         }
         let first = self.places().into_iter().find(|p| p.block == i);
@@ -417,6 +439,7 @@ impl Answers {
     pub fn clear(&mut self, busy: Option<u32>) {
         let keep = busy.and_then(|id| self.index(id)).map(|i| (self.live.remove(i), self.transcript.blocks.remove(i)));
         self.live.clear();
+        self.mark(None);
         let blocks = core::mem::take(&mut self.change().blocks);
         self.gone.extend(blocks);
         if let Some((live, block)) = keep {
@@ -676,6 +699,7 @@ impl Answers {
             l.origin = l.origin.and_then(|(of, p)| if of == id { Some((of, moved(p)?)) } else { Some((of, p)) });
         }
         self.shifted = true;
+        self.unmark(block);
         if let Some(f) = self.transcript.focus.filter(|f| f.block == block) {
             self.set_focus(moved(f));
         }
@@ -725,6 +749,8 @@ impl Answers {
             let block = t.blocks.remove(0);
             let moved = |p: Place| Some(Place { block: p.block.checked_sub(1)?, ..p });
             t.focus = t.focus.and_then(moved);
+            let moved = |p: Point| Some(Point { block: if p.block == Point::TYPING { p.block } else { p.block.checked_sub(1)? }, ..p });
+            t.marked = t.marked.and_then(|(from, to)| Some((moved(from)?, moved(to)?)));
             self.gone.push(block);
         }
         self.bounded = self.transcript.version;

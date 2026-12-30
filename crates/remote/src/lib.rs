@@ -85,6 +85,8 @@ pub struct Remote {
     /// The connection that waits for a person's yes.
     asking: Option<usize>,
     files: [Option<Files>; LINES],
+    /// Halves of files of those who are gone.
+    litter: Vec<String>,
     /// The connection that has screen and keys: one at a time.
     control: Option<(usize, Control)>,
     /// The one that asks the world: the others wait for its answer.
@@ -179,6 +181,12 @@ impl Remote {
         }
     }
 
+    fn no_files(&mut self, i: usize) {
+        if let Some(mut files) = self.files[i].take() {
+            self.litter.append(&mut files.litter());
+        }
+    }
+
     fn gone(&mut self, i: usize, why: &str) {
         if let Some(line) = self.lines[i].take() {
             // Single commands come and go: only what went wrong is worth a word.
@@ -188,7 +196,7 @@ impl Remote {
             }
         }
         self.leaving[i] = false;
-        self.files[i] = None;
+        self.no_files(i);
     }
 
     /// With the shell and the world, once in every turn. `world` is one of its own: what it is asked must not get in the way of what the
@@ -215,12 +223,19 @@ impl Remote {
 
     /// The files of those who want them, once in every turn. `world` is one of its own again, and guards what nobody may change.
     pub fn files(&mut self, world: &mut dyn World) {
-        for ((line, files), leaving) in self.lines.iter().zip(&mut self.files).zip(self.leaving) {
-            if !line.as_ref().is_some_and(|l| l.wants == Wants::Files && !l.is_ending() && !leaving) {
-                *files = None;
+        for i in 0..LINES {
+            if self.lines[i].as_ref().is_some_and(|l| l.wants == Wants::Files && !l.is_ending() && !self.leaving[i]) {
+                self.files[i].get_or_insert_default();
             } else {
-                files.get_or_insert_default();
+                self.no_files(i);
             }
+        }
+        // One question at a time.
+        if !self.files.iter().flatten().any(Files::is_asking) && let Some(path) = self.litter.last() {
+            if world.remove(path).is_ready() {
+                self.litter.pop();
+            }
+            return;
         }
         // Not one that doesn't take its answers.
         let may_stay = self.row < ROW && self.lines[self.asks].as_ref().is_some_and(|l| l.room() > 0);

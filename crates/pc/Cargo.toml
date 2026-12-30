@@ -1,0 +1,13 @@
+[package]
+name = "luneo-beam-pc"
+description = "IBM PC with a 486, VGA and a hard disk, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+luneo-beam-pc486 = { path = "../pc486" }
+luneo-beam-opl3 = { path = "../opl3" }
+libm = "0.2"

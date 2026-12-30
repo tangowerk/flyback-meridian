@@ -122,8 +122,13 @@ name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
  "badline-core",
+ "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-neogeo",
+ "luneo-beam-nes",
+ "luneo-beam-pc",
+ "luneo-beam-pc486",
  "luneo-beam-pictures",
  "luneo-beam-proto",
  "luneo-beam-ringlet",
@@ -131,6 +136,8 @@ dependencies = [
  "luneo-beam-term",
  "luneo-beam-tune",
  "luneo-beam-web",
+ "luneo-beam-ym2610",
+ "luneo-beam-zip",
  "lz4_flex",
  "nanomp3-core",
 ]
@@ -155,6 +162,7 @@ version = "0.1.0"
 dependencies = [
  "linked_list_allocator",
  "luneo-beam-emu-check",
+ "luneo-beam-memory",
 ]
 
 [[package]]
@@ -162,12 +170,66 @@ name = "luneo-beam-home"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-jit"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-memory"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-neogeo"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-a500",
+ "luneo-beam-ym2610",
+ "luneo-beam-z80",
+]
+
+[[package]]
+name = "luneo-beam-nes"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "luneo-beam-opl3"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-pc486",
+]
+
+[[package]]
+name = "luneo-beam-pc"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "luneo-beam-opl3",
+ "luneo-beam-pc486",
+]
+
+[[package]]
+name = "luneo-beam-pc486"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "luneo-beam-jit",
+]
+
+[[package]]
 name = "luneo-beam-pictures"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-zip",
+]
 
 [[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-memory",
+]
 
 [[package]]
 name = "luneo-beam-ringlet"
@@ -191,6 +253,18 @@ version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-web"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-ym2610"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-z80"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-zip"
 version = "0.1.0"
 
 [[package]]

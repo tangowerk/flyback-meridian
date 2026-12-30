@@ -5,7 +5,7 @@ use crate::folder::{ENTRY, Long};
 use crate::name::{Name, title};
 use core::cmp::Ordering;
 use embedded_sdmmc::{Block, BlockDevice};
-use luneo_beam_systems::System;
+use luneo_beam_systems::{Ending, System};
 
 /// Files in the list. The largest collections for one system have about 30000, and the order takes two bytes each.
 pub const FILES: usize = 32768;
@@ -19,7 +19,11 @@ const NONE: u16 = u16::MAX;
 /// Where there is none yet: the first, which is 0.
 const SYSTEM: System = System::ALL[0];
 
-/// What a game is stored as: one of its system's endings.
+/// What is in it is known when it starts. Several may be the disks of one game, each packed for itself.
+static ZIP: Ending = Ending { name: "ZIP", disk: true, whole: true };
+const IS_ZIP: u8 = u8::MAX;
+
+/// What a game is stored as: one of its system's endings, or a .zip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Kind {
     system: System,
@@ -31,17 +35,25 @@ impl Kind {
     const FIRST: Self = Self { system: SYSTEM, ending: 0 };
 
     pub fn new(system: System, extension: &[u8]) -> Option<Self> {
+        let own = system.endings().iter().any(|e| e.name == ZIP.name);
+        if extension.eq_ignore_ascii_case(ZIP.name.as_bytes()) && !own {
+            return (!system.about().app).then_some(Self { system, ending: IS_ZIP });
+        }
         let ending = system.endings().iter().position(|e| extension.eq_ignore_ascii_case(e.name.as_bytes()))?;
         Some(Self { system, ending: ending as u8 })
     }
 
+    fn ending(self) -> &'static Ending {
+        if self.ending == IS_ZIP { &ZIP } else { &self.system.endings()[self.ending as usize] }
+    }
+
     /// In capitals: "D64".
     pub fn name(self) -> &'static str {
-        self.system.endings()[self.ending as usize].name
+        self.ending().name
     }
 
     fn is_disk(self) -> bool {
-        self.system.endings()[self.ending as usize].disk
+        self.ending().disk
     }
 }
 
@@ -664,6 +676,17 @@ mod tests {
         assert_eq!(b"aBcz0".map(|b| l.letter(b)), [1, 3, 6, 7, 0]);
         l.fill([].into_iter());
         assert_eq!((l.game(rock), l.place(rock), l.disks(rock).count(), l.len()), (None, None, 0, 0));
+    }
+
+    #[test]
+    fn zips_are_listed_by_their_own_names() {
+        let mut l = library();
+        l.fill(["Blue Rock (Disk 2).zip", "zebra.ZIP", "Blue Rock (Disk 1).zip", "Blue Rock (Disk 1).d64", "Blue Rock.txt"].into_iter());
+        assert_eq!(list(&l), [("Blue Rock", 1), ("Blue Rock", 2), ("zebra", 1)].map(|(t, n)| (t.to_string(), n)));
+        let rock = l.get(1).unwrap();
+        assert_eq!((rock.kind.name(), l.disks(rock.id).map(|d| d.stored.cluster).collect::<Vec<_>>()), ("ZIP", vec![4, 2]));
+        // Songs and pictures aren't looked for in them.
+        assert!(System::ALL.iter().all(|s| Kind::new(*s, b"zip").is_some() != s.about().app));
     }
 
     #[test]
