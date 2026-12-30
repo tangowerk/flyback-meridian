@@ -22,8 +22,13 @@ pub const MOST: usize = 256 << 10;
 /// Bytes of the notes of an app, and of one piece of a call.
 pub const PIECE: usize = 16 << 10;
 
-/// Files are those in the folder of the file the guest was started with, by their names there. An app without a file has none.
-/// Data of its own it finds as [`DATA`].
+/// Which file is meant says the beginning of its name:
+///
+/// - `a.txt` lies beside the file that the app was started with. An app without a file has none of these.
+/// - `./a.txt` or `./letters/a.txt` lies in the app's own folder, `/home/apps/NAME`, which it may use as it likes.
+/// - `/music/a.xm` is anywhere. The app says `uses: files`, and Beam asks a person the first time. What Beam itself needs, and the folders of other apps,
+///   nobody gets.
+/// - [`DATA`] is what the app has brought in its own file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wish {
     /// The files that this guest can load.
@@ -48,12 +53,26 @@ pub enum Wish {
     /// What has come since, [`PIECE`] bytes at most; it isn't waited for.
     Take { call: u32, len: usize },
     HangUp(u32),
+    /// The same as `Call`, but with TLS, as for https: nobody on the way can read or change what is said, and `host` is who it says that it is. Until
+    /// that is sure it is `Calling::Opening`.
+    Secure { host: String, port: u16 },
+    /// [`NOISE`] random numbers from the chip's generator, for whoever wants to encrypt something itself.
+    Noise,
+    /// What is in a folder: `.`, `./letters` or `/music`. The answer is `Names`, where a folder has a `/` behind its name.
+    List(String),
+    /// This is the file from now on, [`MOST`] bytes at most, with its folders if they weren't there. All of it or, if the power goes, what was there
+    /// before.
+    Save { file: String, data: Vec<u8> },
+    /// Behind what is in the file, which is made if it isn't there: for those that are larger than `MOST`.
+    Append { file: String, data: Vec<u8> },
+    /// A file, or a folder with nothing in it.
+    Remove(String),
 }
 
 impl Wish {
     /// It is about the network, not about the card.
     pub fn is_call(&self) -> bool {
-        matches!(self, Wish::Call { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_))
+        matches!(self, Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_))
     }
 
     /// The journal lies on the card as blocks of 512 bytes, and is read and written in whole ones. Other files don't.
@@ -66,6 +85,9 @@ impl Wish {
         }
     }
 }
+
+/// Bytes of [`Wish::Noise`]: enough to begin a generator of one's own with.
+pub const NOISE: usize = 32;
 
 /// No file can have this name.
 pub const JOURNAL: &str = "*";
@@ -80,6 +102,7 @@ pub enum Told {
     Names(Vec<(String, u64)>),
     /// Less than was asked for: the file ends there.
     Read(Vec<u8>),
+    /// The same for `Save`, `Append` and `Remove`.
     Written,
     /// Its size; which file the guest was started with: another number as soon as somebody else has written it; and a number that nobody has
     /// been told before. The note stands in the journal's first block, for whoever finds it later and wants to know whether it is still of use.
@@ -94,6 +117,7 @@ pub enum Told {
     Said(usize),
     Taken(Vec<u8>, Calling),
     HungUp,
+    Noise([u8; NOISE]),
     /// In words for a person.
     Failed(String),
 }

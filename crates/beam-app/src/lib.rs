@@ -47,6 +47,7 @@ pub mod answer;
 pub mod ask;
 #[allow(unsafe_code)]
 mod calls;
+mod canvas;
 mod crew;
 mod desk;
 mod field;
@@ -59,6 +60,8 @@ pub mod guest;
 mod heap;
 mod input;
 #[cfg(not(target_os = "none"))]
+// Without a window nobody goes back to a state.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub mod pc;
 pub mod state;
 mod wish;
@@ -67,12 +70,13 @@ use alloc::{collections::VecDeque, string::String, vec::Vec};
 
 pub use answer::{DRIVES, OPTIONS};
 pub use calls::Calls;
+pub use canvas::Canvas;
 pub use crew::{Alone, Chip, Crew, DRAWS, Draw, Job};
 pub use desk::{Desk, Host};
 pub use field::Field;
 pub use folder::{Entry, Fault, Kind};
 pub use input::{Input, Keys, Mouse, Pad};
-pub use wish::{Calling, DATA, JOURNAL, MOST, PIECE, Told, Wish};
+pub use wish::{Calling, DATA, JOURNAL, MOST, NOISE, PIECE, Told, Wish};
 
 /// Left and right.
 pub type Sample = [i16; 2];
@@ -206,8 +210,7 @@ pub struct Beam<'a> {
     wishes: &'a mut VecDeque<Wish>,
     left: &'a mut bool,
     failed: &'a mut Option<String>,
-    crew: &'a dyn Crew,
-    micros: &'a dyn Fn() -> u64,
+    host: &'a dyn Host,
 }
 
 impl Beam<'_> {
@@ -249,12 +252,18 @@ impl Beam<'_> {
 
     /// Processors that help.
     pub fn crew(&self) -> &dyn Crew {
-        self.crew
+        self.host.crew()
     }
 
     /// A clock that only goes on, to measure how long something takes. For the time of the day there is [`Wish::Time`].
     pub fn micros(&self) -> u64 {
-        (self.micros)()
+        self.host.micros()
+    }
+
+    /// Bytes of memory that are in use, and how many there are for the app in all. What is left may be in pieces: something large needs more than its size.
+    /// Asking for more than there is ends the app.
+    pub fn memory(&self) -> (usize, usize) {
+        (self.host.used(), self.host.all())
     }
 }
 
@@ -274,7 +283,7 @@ macro_rules! app {
         }
         #[cfg(not(target_os = "none"))]
         fn main() {
-            $crate::pc::main::<$app>(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/app.txt")));
+            $crate::pc::main::<$app>(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/app.txt")), env!("CARGO_MANIFEST_DIR"));
         }
     };
 }

@@ -8,7 +8,7 @@ members = [
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
 # vendor: other people's code with changes of ours, see the README there.
-exclude = ["crates/apps", "crates/kernel", "vendor"]
+exclude = ["crates/apps", "crates/kernel", "examples", "vendor"]
 
 [workspace.package]
 version = "0.1.0"

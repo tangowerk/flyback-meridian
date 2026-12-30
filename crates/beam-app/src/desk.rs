@@ -19,6 +19,8 @@ pub trait Host {
     fn micros(&self) -> u64;
     /// Bytes of memory that are in use.
     fn used(&self) -> usize;
+    /// How many there are, with those.
+    fn all(&self) -> usize;
     /// Who helps with a picture.
     fn crew(&self) -> &dyn Crew;
 }
@@ -166,7 +168,7 @@ impl<A: App> Desk<A> {
 
     fn with<T>(&mut self, rate: u32, host: &dyn Host, work: impl FnOnce(Option<&mut A>, &mut Beam) -> T) -> T {
         let Self { app, sound, wishes, left, failed, .. } = self;
-        work(app.as_deref_mut(), &mut Beam { sound, rate, wishes, left, failed, crew: host.crew(), micros: &|| host.micros() })
+        work(app.as_deref_mut(), &mut Beam { sound, rate, wishes, left, failed, host })
     }
 
     fn run(&mut self, input: &Input, rate: u32, host: &dyn Host) {

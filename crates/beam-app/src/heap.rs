@@ -13,6 +13,7 @@ pub struct Heap {
     busy: AtomicBool,
     lists: UnsafeCell<Talc<Manual, DefaultBinning>>,
     used: AtomicUsize,
+    all: AtomicUsize,
 }
 // SAFETY: only `with` looks into it, one at a time.
 unsafe impl Sync for Heap {}
@@ -21,7 +22,7 @@ unsafe impl Send for Heap {}
 
 impl Heap {
     pub const fn new() -> Self {
-        Self { busy: AtomicBool::new(false), lists: UnsafeCell::new(Talc::new(Manual)), used: AtomicUsize::new(0) }
+        Self { busy: AtomicBool::new(false), lists: UnsafeCell::new(Talc::new(Manual)), used: AtomicUsize::new(0), all: AtomicUsize::new(0) }
     }
 
     /// # Safety
@@ -30,10 +31,15 @@ impl Heap {
         // SAFETY: said above.
         let heap = self.with(|lists| unsafe { lists.claim(start as *mut u8, end - start) });
         assert!(heap.is_some(), "no memory is left for it");
+        self.all.store(end - start, Relaxed);
     }
 
     pub fn used(&self) -> usize {
         self.used.load(Relaxed)
+    }
+
+    pub fn all(&self) -> usize {
+        self.all.load(Relaxed)
     }
 
     fn with<T>(&self, work: impl FnOnce(&mut Talc<Manual, DefaultBinning>) -> T) -> T {
@@ -92,6 +98,7 @@ mod tests {
         let heap = Heap::new();
         // SAFETY: nobody else has it, and it is there until the end.
         unsafe { heap.begin(memory.as_mut_ptr() as usize, memory.as_mut_ptr() as usize + (8 << 17)) };
+        assert_eq!((heap.used(), heap.all()), (0, 8 << 17));
         let mut have: Vec<(*mut u8, Layout, u8)> = Vec::new();
         let mut dice = 1u64;
         let mut next = |n: u64| {

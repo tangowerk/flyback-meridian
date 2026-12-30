@@ -79,6 +79,18 @@ fn answers() {
     }
 }
 
+/// Those that Beam's own apps don't have.
+#[test]
+fn wishes_of_others() {
+    use app::Wish::*;
+    for wish in [List("./a".into()), Save { file: "./b".into(), data: vec![1; 300] }, Append { file: "/c".into(), data: vec![] }, Remove("d".into()), Secure { host: "example.org".into(), port: 443 }, Noise] {
+        let mut out = Vec::new();
+        ours::Answer::put(&wish, &mut out);
+        assert_eq!(ours::Bytes::new(&out).whole(), Some(wish));
+        assert!((1..out.len()).all(|n| ours::Bytes::new(&out[..n]).whole::<app::Wish>().is_none()));
+    }
+}
+
 #[test]
 fn numbers() {
     use beam_app::{MOST, PIECE};
@@ -179,6 +191,10 @@ impl Host for Pc {
 
     fn used(&self) -> usize {
         1234
+    }
+
+    fn all(&self) -> usize {
+        5678
     }
 
     fn crew(&self) -> &dyn Crew {

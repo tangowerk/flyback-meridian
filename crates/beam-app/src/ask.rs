@@ -431,6 +431,10 @@ impl Answer for Told {
                 how.put(out);
             }
             Told::HungUp => out.push(9),
+            Told::Noise(noise) => {
+                out.push(11);
+                out.extend(noise);
+            }
             Told::Failed(why) => {
                 out.push(10);
                 put_text(why, out);
@@ -454,6 +458,13 @@ impl Answer for Told {
             8 => Told::Taken(slice(from)?.to_vec(), Calling::get(from)?),
             9 => Told::HungUp,
             10 => Told::Failed(own_text(from)?),
+            11 => {
+                let mut noise = [0; crate::NOISE];
+                for byte in &mut noise {
+                    *byte = from.byte()?;
+                }
+                Told::Noise(noise)
+            }
             _ => return None,
         })
     }

@@ -74,8 +74,10 @@ impl<A: App> Mine<A> {
     }
 }
 
-/// Lies at the end of an own stack, which has nothing below it that would stop a program: whoever writes over it has gone too far.
+/// Lies at the end of an own stack, which has nothing below it that would stop a program: whoever writes over it has gone too far. Up to `SPARE` bytes
+/// more that does no harm, and is said; behind them are the app's own statics.
 const MARK: [u64; 8] = [0x6265_616d_2d61_7070; 8];
+const SPARE: usize = 64 << 10;
 
 /// # Safety
 /// Once for each question, which is at `told`; and by each processor that helps with it, without one.
@@ -88,7 +90,7 @@ pub unsafe fn answer<A: App>([told, len, hands, end]: [usize; 4], mine: &Mine<A>
     // SAFETY: see Mine.
     let (desk, out, begun) = unsafe { &mut *mine.0.get() };
     let mark = &raw const __heap as usize;
-    let mark = mark.next_multiple_of(64) as *mut [u64; 8];
+    let mark = (mark + SPARE).next_multiple_of(64) as *mut [u64; 8];
     if !*begun {
         *begun = true;
         let start = if stack > 0 { mark as usize + stack } else { &raw const __heap as usize };
@@ -96,7 +98,9 @@ pub unsafe fn answer<A: App>([told, len, hands, end]: [usize; 4], mine: &Mine<A>
         assert!(start < end, "its stack is larger than its memory");
         // SAFETY: from `__heap` to the pictures nothing else is in the room (link.ld), and Beam's word for the end of a small one.
         unsafe {
-            mark.write(MARK);
+            if stack > 0 {
+                mark.write(MARK);
+            }
             HEAP.begin(start, end);
         }
     }
@@ -194,6 +198,10 @@ impl Host for Here {
 
     fn used(&self) -> usize {
         HEAP.used()
+    }
+
+    fn all(&self) -> usize {
+        HEAP.all()
     }
 
     fn crew(&self) -> &dyn Crew {

@@ -353,6 +353,30 @@ impl Answer for Wish {
                 out.push(10);
                 call.put(out);
             }
+            Wish::List(path) => {
+                out.push(16);
+                path.put(out);
+            }
+            Wish::Save { file, data } => {
+                out.push(17);
+                file.put(out);
+                data.put(out);
+            }
+            Wish::Append { file, data } => {
+                out.push(18);
+                file.put(out);
+                data.put(out);
+            }
+            Wish::Remove(path) => {
+                out.push(19);
+                path.put(out);
+            }
+            Wish::Secure { host, port } => {
+                out.push(11);
+                put_slice(&host.as_bytes()[..host.floor_char_boundary(MOST_NAME)], out);
+                (*port as u32).put(out);
+            }
+            Wish::Noise => out.push(12),
         }
     }
 
@@ -370,6 +394,12 @@ impl Answer for Wish {
             8 => Wish::Say { call: u32::get(from)?, data: from.slice(PIECE)?.to_vec() },
             9 => Wish::Take { call: u32::get(from)?, len: from.len(PIECE)? },
             10 => Wish::HangUp(u32::get(from)?),
+            16 => Wish::List(String::get(from)?),
+            17 => Wish::Save { file: String::get(from)?, data: from.slice(MOST)?.to_vec() },
+            18 => Wish::Append { file: String::get(from)?, data: from.slice(MOST)?.to_vec() },
+            19 => Wish::Remove(String::get(from)?),
+            11 => Wish::Secure { host: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), port: u32::get(from)?.try_into().ok()? },
+            12 => Wish::Noise,
             _ => return None,
         })
     }
