@@ -1,0 +1,19 @@
+[package]
+name = "luneo-beam-tls"
+description = "The helper of luneo-beam for https: TLS as a machine for bytes, without a network, a clock or random numbers of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# All of these to the last digit: who changes one reads what is new there, and docs/https.md first. The provider is a pre-release.
+[dependencies]
+luneo-beam-secure = { path = "../secure" }
+rustls = { version = "=0.23.49", default-features = false, features = ["tls12"] }
+rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc", "tls12", "zeroize"] }
+sha2 = { version = "0.11", default-features = false }
+webpki-roots = "=1.0.12"
+
+# The other side, in tests.
+[dev-dependencies]
+rustls = { version = "=0.23.49", default-features = false, features = ["std", "tls12"] }
