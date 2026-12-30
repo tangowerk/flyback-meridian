@@ -6863,7 +6863,10 @@ def test_newest():
             if loud:
                 ask(f"set|volume|{loud}", 'Ok("done")')
                 assert wait(" saved in ", n + 1, timeout=20), "settings not saved"
+            n = wait.log().count("it has begun ")
             ask("start|/games/c64/Probe.prg", 'Ok("done")')
+            # Whoever leaves while it still loads leaves no state.
+            assert wait("it has begun ", n + 1), "it doesn't begin"
             ask(f"write|/c64/memory|{place}|{text}", 'Ok("done")')
         ends(ask, wait, port)
 
