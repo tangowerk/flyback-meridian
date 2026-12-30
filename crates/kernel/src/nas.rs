@@ -117,8 +117,9 @@ impl At<'_> {
         either!(self, t => t.replace(from, to), s, user => s.rename(user, from, to, true))
     }
 
+    /// As it is noted there, if counting would mean to read a lot: 256 MB on a disk of 2 TB with FAT32.
     pub fn room(&mut self) -> Answer<Room, Trouble> {
-        either!(self, t => t.room(), s, user => s.room(user))
+        either!(self, t => t.room_noted(), s, user => s.room(user))
     }
 
     pub fn settle(&mut self, path: &str) -> Answer<(), Trouble> {

@@ -513,6 +513,8 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         let mounts = &mut *self.mounts.borrow_mut();
         let i = mounts.iter().position(|m| m.mount == mount && !m.leaves && !m.files.is_in_use())?;
         let m = mounts.remove(i);
+        // It has the same name when it comes back.
+        self.names.borrow_mut().take_back(m.number);
         self.kept.replace(Some(m.disk.clone()));
         self.notices.borrow_mut().retain(|n| !n.starts_with(&format!("/usb/{} ", m.name)));
         self.changed();

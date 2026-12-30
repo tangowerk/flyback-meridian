@@ -50,6 +50,11 @@ pub fn name() -> &'static str {
     if is_usb() { "USB disk" } else { "SD card" }
 }
 
+/// What its volume is known by: 0 for a card, or while there is none.
+pub fn identity() -> u64 {
+    seat().as_ref().map_or(0, |s| s.identity)
+}
+
 /// Where it is written which disk is the home.
 pub fn note() -> &'static str {
     if is_usb() { home::START } else { home::FILE }

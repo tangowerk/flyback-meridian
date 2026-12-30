@@ -483,6 +483,10 @@ impl World for Fake {
 
     fn copied(&mut self, from: &str, to: &str) -> Answer<Option<String>> {
         slowly!(self, "copied {from} {to}");
+        // One and the same: what it is known by now.
+        if from == to {
+            return Poll::Ready(Ok(from.ends_with(".hdf").then(|| format!("{0} {0} {from}\n", if from.starts_with("/usb") { "raw" } else { "known" }))));
+        }
         assert!(self.held && self.data(from) == self.data(to));
         Poll::Ready(Ok(from.ends_with(".hdf").then(|| format!("new old {from}\n"))))
     }
