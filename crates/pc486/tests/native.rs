@@ -444,3 +444,197 @@ fn the_same_as_the_interpreter() {
     });
     assert!(rounds < 100 || steps > rounds as usize * 20, "{steps}");
 }
+
+/// Runs three for so long, in pieces of all sizes, and compares after each: translated, interpreted, and one that forgets all that it has
+/// decoded before each piece. How often blocks were made to jump to others.
+fn side_by_side(mut make: impl FnMut() -> Cpu<Board>, words: usize, pieces: u32, interrupts: bool) -> (Cpu<Board>, usize) {
+    let (mut one, mut other, mut third) = (make(), make(), make());
+    one.translate_into(Zone::of_linux(words));
+    // At once: after each change it takes twice as long as before.
+    one.translate_after(1);
+    let mut r = Random(pieces as u64);
+    for i in 0..pieces {
+        let most = [5, 100, 5000][r.below(3) as usize];
+        let until = one.count + 1 + r.below(most) as u64;
+        one.intr = interrupts && r.below(3) == 0;
+        third = third.clone();
+        (other.intr, third.intr) = (one.intr, one.intr);
+        one.run(until);
+        other.run(until);
+        third.run(until);
+        assert!(one.count >= until && one.count < until + 100, "it doesn't stop: {} instead of {until}", one.count);
+        assert_eq!((one.count, one.eip, one.r, one.eflags()), (other.count, other.eip, other.r, other.eflags()), "piece {i}");
+        assert_eq!((one.count, one.eip, one.r, one.eflags()), (third.count, third.eip, third.r, third.eflags()), "piece {i}, all forgotten");
+        assert!(one.mem == other.mem && one.mem == third.mem, "piece {i}");
+        assert!(!one.shut_down && !one.halted);
+    }
+    let linked = one.linked();
+    assert!(state(&mut one) == state(&mut other));
+    (one, linked)
+}
+
+/// Puts more there: address and bytes. ECX is what the loops here want.
+fn with(mut cpu: Cpu<Board>, more: &[(u32, &[u8])]) -> Cpu<Board> {
+    more.iter().for_each(|(at, bytes)| cpu.mem[*at as usize..][..bytes.len()].copy_from_slice(bytes));
+    cpu.r[1] = 60;
+    cpu
+}
+
+#[test]
+fn a_tight_loop_ends_in_time() {
+    for big in [false, true] {
+        // JMP to itself.
+        let (_, linked) = side_by_side(|| machine(&[0xEB, 0xFE], big), 1 << 20, 400, false);
+        assert_eq!(linked, 1);
+        // STI; a: INC EAX; JMP b; b: DEC EBX; JMP a. Interrupts begin again at the front, and count: INC EDI in place of the first NOP.
+        let code = [0xFB, 0x47, 0x40, 0xEB, 0, 0x4B, 0xEB, 0xFA];
+        let (one, linked) = side_by_side(|| machine(&code, big), 1 << 20, 3000, true);
+        assert!(linked >= 2);
+        assert!(one.r[7] > 500, "interrupts: {}", one.r[7]);
+    }
+}
+
+#[test]
+fn an_interrupt_waits_until_it_is_allowed() {
+    // CLI; a: INC EAX; JMP b; b: DEC ECX; JNZ a; then the flag is set, in one of three ways, some blocks more; back to the CLI. EDI: at the front.
+    let begin = [0x47, 0xFA, 0xB9, 60, 0, 0, 0, 0x40, 0xEB, 0, 0x49, 0x75, 0xFA];
+    // STI; PUSHFD, OR BYTE [ESP+1],2, POPFD; the same with PUSH CS, PUSH behind it, IRETD.
+    let flags = [0x9C, 0x80, 0x4C, 0x24, 1, 2];
+    let behind = (CODE + begin.len() as u32 + 13).to_le_bytes();
+    let ways = [vec![0xFB], [&flags[..], &[0x9D]].concat(), [&flags[..], &[0x0E, 0x68], &behind, &[0xCF]].concat()];
+    for (i, way) in ways.into_iter().enumerate() {
+        let mut code = [&begin[..], &way].concat();
+        code.extend([0x43, 0xEB, 0, 0x43, 0xEB, 0]);
+        code.push(0xE9);
+        // Behind the INC EDI: only an interrupt goes there.
+        code.extend((code.len() as u32 + 3).wrapping_neg().to_le_bytes());
+        let (one, linked) = side_by_side(|| machine(&code, true), 1 << 20, 3000, true);
+        assert!(linked >= 5 && one.r[7] > 300, "{i}: {linked}, interrupts {}", one.r[7]);
+    }
+}
+
+#[test]
+fn code_that_changes_what_is_linked() {
+    // a: JMP b; b: INC EAX; JMP c; c: DEC ECX; JNZ a; MOV ECX,60; XOR BYTE [b],8 (INC and DEC take turns); JMP a.
+    let b = (CODE + 2).to_le_bytes();
+    let big = [&[0xEB, 0, 0x40, 0xEB, 0, 0x49, 0x75, 0xF8, 0xB9, 60, 0, 0, 0, 0x80, 0x35][..], &b, &[8, 0xEB, 0xEA]].concat();
+    let small = [&[0xEB, 0, 0x40, 0xEB, 0, 0x49, 0x75, 0xF8, 0xB9, 60, 0, 0x80, 0x36][..], &b[..2], &[8, 0xEB, 0xEE]].concat();
+    for (code, big) in [(big, true), (small, false)] {
+        let (_, linked) = side_by_side(|| with(machine(&code, big), &[]), 1 << 20, 600, false);
+        // Three ways, and again after changes.
+        assert!(linked > 12, "{linked}");
+    }
+    // The block writes to the one that it then jumps to, each time: XOR BYTE [b],8; JMP b; b: INC EAX; JMP a.
+    let code = [&[0x80, 0x35][..], &(CODE + 9).to_le_bytes(), &[8, 0xEB, 0, 0x40, 0xEB, 0xF4]].concat();
+    side_by_side(|| machine(&code, true), 1 << 20, 600, false);
+    // And to itself, behind the instruction that writes: XOR BYTE [x],8; x: INC EAX; JMP over 0 bytes; JMP a.
+    let code = [&[0x80, 0x35][..], &(CODE + 7).to_le_bytes(), &[8, 0x40, 0xEB, 0, 0xEB, 0xF4]].concat();
+    side_by_side(|| machine(&code, true), 1 << 20, 600, false);
+}
+
+#[test]
+fn numbers_in_instructions() {
+    // As programs draw: numbers of four bytes, in a loop that has been translated, are written anew before each round; one of them also only in
+    // part, and one instruction becomes another one now and then.
+    // a: ADD EAX,n; MOV EDX,[8000h + ESI*4]; LEA EBX,[EBX + EDX + n]; DEC ECX; JNZ a.
+    let round = [0x05, 0, 0, 0, 0, 0x8B, 0x14, 0xB5, 0, 0x80, 0, 0, 0x8D, 0x9C, 0x13, 0, 0, 0, 0, 0x49, 0x75, 0xEA];
+    // MOV ECX,30; IMUL EDI,EDI,n; INC EDI.
+    let mut code = [&round[..], &[0xB9, 30, 0, 0, 0, 0x69, 0xFF, 0x0D, 0x66, 0x19, 0, 0x47]].concat();
+    // MOV [a + 1],EDI; MOV [a + 15],EDI; TEST EDI,700h; JNZ over it: MOV [a + 2],DI.
+    let store = |code: &mut Vec<u8>, at: u32| {
+        code.extend([0x89, 0x3D]);
+        code.extend((CODE + at).to_le_bytes());
+    };
+    store(&mut code, 1);
+    store(&mut code, 15);
+    code.extend([0xF7, 0xC7, 0, 7, 0, 0, 0x75, 7, 0x66]);
+    store(&mut code, 2);
+    // TEST EDI,F000h; JNZ over it: XOR BYTE [a],28h, ADD and SUB take turns.
+    code.extend([0xF7, 0xC7, 0, 0xF0, 0, 0, 0x75, 7, 0x80, 0x35]);
+    code.extend(CODE.to_le_bytes());
+    code.push(0x28);
+    // Now and then into the middle: another block with the same LEA. TEST EDI,F0000h; JZ a + 5.
+    code.extend([0xF7, 0xC7, 0, 0, 0xF, 0, 0x0F, 0x84]);
+    code.extend((5u32.wrapping_sub(code.len() as u32 + 4)).to_le_bytes());
+    code.push(0xE9);
+    code.extend((code.len() as u32 + 4).wrapping_neg().to_le_bytes());
+    let (one, linked) = side_by_side(|| with(machine(&code, true), &[]), 1 << 20, 3000, false);
+    assert!(linked > 5 && one.r[7] != 0, "{linked}");
+}
+
+/// Two pages with the same loop, but for INC and DEC.
+fn loops() -> [Vec<u8>; 2] {
+    // a: JMP b; b: INC EAX; JMP c; c: DEC ECX; JNZ a; then on.
+    [0x40, 0x48].map(|what| vec![0xEB, 0, what, 0xEB, 0, 0x49, 0x75, 0xF8])
+}
+
+#[test]
+fn a_page_is_thrown_away_under_its_blocks() {
+    // MOV ECX,60 at CODE + 40h, then the loop; behind it, in the same page: exchanges the first 8 bytes of the page for others from the next one,
+    // that is all of the loop, and jumps into it.
+    let [one, other] = loops();
+    let page = |from: &[u8]| [from, &[0xE9, 0x33, 0, 0, 0]].concat();
+    let mut change = vec![0xB9, 60, 0, 0, 0];
+    for i in 0..2u32 {
+        // MOV EDX,[CODE + 4 i]; XCHG EDX,[there]; MOV [CODE + 4 i],EDX.
+        for (op, at) in [(0x8B, CODE), (0x87, CODE + 0x1000), (0x89, CODE)] {
+            change.extend([op, 0x15]);
+            change.extend((at + 4 * i).to_le_bytes());
+        }
+    }
+    change.push(0xE9);
+    change.extend((0u32.wrapping_sub(0x40 + change.len() as u32 + 4)).to_le_bytes());
+    let (_, linked) = side_by_side(|| with(machine(&page(&one), true), &[(CODE + 0x40, &change), (CODE + 0x1000, &other)]), 1 << 20, 800, false);
+    assert!(linked > 12, "{linked}");
+}
+
+#[test]
+fn another_page_at_the_same_address() {
+    // With paging. The loop at A000h is at first in the page there, then in the next one; which one is changed by code in another page, that loads CR3 anew.
+    let [one, other] = loops();
+    let change: Vec<u8> = [
+        // XOR DWORD [entry of A000h],1000h * (Ah xor Bh); MOV EDX,CR3; MOV CR3,EDX; MOV ECX,60; JMP A000h.
+        &[0x81, 0x35][..], &(0x13000 + 4 * 0xA_u32).to_le_bytes(), &0x1000_u32.to_le_bytes(), &[0x0F, 0x20, 0xDA, 0x0F, 0x22, 0xDA, 0xB9, 60, 0, 0, 0, 0xE9],
+    ].concat();
+    let change = [&change[..], &(0xA000 - (0x5000 + change.len() as u32 + 4)).to_le_bytes()].concat();
+    let page = |from: &[u8]| [from, &[0xE9], &(0x5000_u32.wrapping_sub(0xA000 + 13)).to_le_bytes()].concat();
+    // MOV EAX,12000h; MOV CR3,EAX; MOV EAX,CR0; OR EAX,80000000h; MOV CR0,EAX; JMP 5000h.
+    let begin = [0xB8, 0, 0x20, 1, 0, 0x0F, 0x22, 0xD8, 0x0F, 0x20, 0xC0, 0x0D, 0, 0, 0, 0x80, 0x0F, 0x22, 0xC0, 0xE9, 0xE8, 0x0F, 0, 0];
+    let table: Vec<u8> = (0..32u32).flat_map(|i| (i << 12 | 7).to_le_bytes()).collect();
+    let make = || with(machine(&begin, true), &[(0x12000, &0x13007_u32.to_le_bytes()), (0x13000, &table), (0x5000, &change), (0xA000, &page(&one)), (0xB000, &page(&other))]);
+    let (one, linked) = side_by_side(make, 1 << 20, 1500, false);
+    // Both loops with their three ways, once each, and a few that are there and back: they are never made anew.
+    assert!((6..20).contains(&linked), "{linked}");
+    // It begins with what is in CR0.
+    assert!(one.r[0].abs_diff(0xE000_0000) < 200, "INC and DEC take turns: {:x}", one.r[0]);
+}
+
+#[test]
+fn around_the_end_of_64_kb() {
+    // INC EAX; JMP 100h back, at 400h, run with CS 0 and with CS 40h in turn. Then the same jump goes to 300h, or to 40h:FF00h. In both places
+    // is a far jump to the other way in: with DEC EBX or INC ESI before it.
+    let far = |what: u8, cs: u8, ip: u16| [&[what, 0xEA][..], &ip.to_le_bytes(), &[cs, 0]].concat();
+    let make = || {
+        let mut cpu = with(machine(&[], false), &[(0x400, &[0x40, 0xE9, 0xFC, 0xFE]), (0x300, &far(0x4B, 0x40, 0)), (0x10300, &far(0x46, 0, 0x400))]);
+        cpu.eip = 0x400;
+        cpu
+    };
+    let (one, linked) = side_by_side(make, 1 << 20, 600, false);
+    assert!(linked > 0 && one.r[6] > 1000 && (one.r[6] as u16).abs_diff((one.r[3] as u16).wrapping_neg()) < 2);
+}
+
+#[test]
+fn the_memory_for_code_is_full() {
+    // Many loops, one after the other: more code than fits. Each: MOV ECX,40; a: JMP b; b: XOR EAX,n; JMP c; c: DEC ECX; JNZ a.
+    let mut code = Vec::new();
+    for n in 0..600u32 {
+        code.extend([0xB9, 40, 0, 0, 0, 0xEB, 0, 0x35]);
+        code.extend((n * 0x1234567).to_le_bytes());
+        code.extend([0xEB, 0, 0x49, 0x75, 0xF4]);
+    }
+    code.push(0xE9);
+    code.extend((code.len() as u32 + 4).wrapping_neg().to_le_bytes());
+    let (_, linked) = side_by_side(|| machine(&code, true), 1 << 15, 2000, true);
+    // Each has three ways; that there are more of them says that all code was made again.
+    assert!(linked > 3 * 600, "{linked}");
+}

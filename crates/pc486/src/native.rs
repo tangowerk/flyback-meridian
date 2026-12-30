@@ -31,7 +31,7 @@ pub(crate) struct Head<B: Bus> {
     pub plain: Run<B>,
     /// Where its code is for whoever has counted its instructions. 0: there is none.
     entry: usize,
-    /// For other code, which looks it up here.
+    /// For other code, while there is some.
     chained: usize,
     /// Segments that it takes for flat ones: only while they are, it may run.
     flat: u32,
@@ -51,6 +51,8 @@ pub(crate) struct Native<B: Bus> {
     translator: Translator,
     /// Code has their addresses: the list never moves.
     pairs: Vec<Pair<B>>,
+    /// Jumps from block to block that were put there.
+    jumps: usize,
 }
 
 #[repr(C)]
@@ -61,7 +63,7 @@ struct Back {
 
 impl<B: Bus> Native<B> {
     pub fn new(zone: Zone, blocks: usize, code: &[u64]) -> Self {
-        let mut new = Self { zone, at: Places::default(), code: code.as_ptr() as usize, hot: HOT, heads: Vec::with_capacity(blocks), translator: Translator::default(), pairs: Vec::with_capacity(PAIRS) };
+        let mut new = Self { zone, at: Places::default(), code: code.as_ptr() as usize, hot: HOT, heads: Vec::with_capacity(blocks), translator: Translator::default(), pairs: Vec::with_capacity(PAIRS), jumps: 0 };
         new.empty();
         new
     }
@@ -75,7 +77,7 @@ impl<B: Bus> Native<B> {
         let at = self.zone.put(self.translator.asm()).expect("a zone is larger than this");
         let [enter, out, gone, beside, planes, flags] = places.map(|p| at + 4 * p);
         let jumps = self.zone.data(JUMPS * WAY).expect("and than this");
-        self.at = Places { enter, out, gone, beside, planes, flags, flat: 0, jumps, exits: 0 };
+        self.at = Places { enter, out, gone, beside, planes, flags, jumps, ..Places::default() };
     }
 
     pub fn into_zone(self) -> Zone {
@@ -94,7 +96,7 @@ impl<B: Bus> Native<B> {
 
     /// A new block, whose first instruction this is.
     pub fn add(&mut self, first: &Op<B>) {
-        self.heads.push(Head { plain: first.run.get(), entry: 0, chained: self.at.gone, flat: 0, left: self.hot });
+        self.heads.push(Head { plain: first.run.get(), entry: 0, chained: 0, flat: 0, left: self.hot });
         first.run.set(warm::<B>);
     }
 
@@ -103,8 +105,9 @@ impl<B: Bus> Native<B> {
         let Some(head) = self.heads.get_mut(block) else { return false };
         let had = head.entry != 0;
         if had {
-            // Other code may still want to go on to it.
-            (head.entry, head.chained) = (0, self.at.gone);
+            // Other code still goes on to it, and finds the way back there.
+            self.zone.jump(head.chained, self.at.gone);
+            head.entry = 0;
             first.run.set(warm::<B>);
         }
         head.left = head.left.max(self.hot.saturating_mul(times));
@@ -148,15 +151,21 @@ impl<B: Bus> Cpu<B> {
         self.blocks.native().map_or(0, |n| n.zone.used())
     }
 
+    /// How often a block was made to jump to another one. For tests.
+    pub fn linked(&self) -> usize {
+        self.blocks.native().map_or(0, |n| n.jumps)
+    }
+
     fn translate_block(&mut self, block: u32) {
         if self.blocks.with_native(block).1.is_some_and(|n| n.zone.next(LARGEST + DATA).is_none()) {
             self.blocks.drop_code();
         }
         let flat = self.flat;
+        let place = self.blocks.place_of(block);
         let (ops, Some(native)) = self.blocks.with_native(block) else { return };
         let Some(at) = native.zone.next(LARGEST + DATA) else { return };
         let Some(data) = native.zone.data(2 * translate::WAY) else { return };
-        let made = native.translator.block(ops, native.heads[block as usize].plain, &mut native.pairs, block, at, Places { exits: data, flat, ..native.at });
+        let made = native.translator.block(ops, native.heads[block as usize].plain, &mut native.pairs, block, Places { exits: data, flat, here: at, place, ..native.at });
         if native.translator.asm().len() > LARGEST {
             return;
         }
@@ -215,11 +224,11 @@ fn translated<B: Bus>(c: &mut Cpu<B>, o: Step<B>) -> Done {
             c.blocks.plain(&o)(c, o)
         }
         FOLLOW => {
-            let linear = c.linear();
+            let (linear, from) = (c.linear(), c.current_block());
             match c.following() {
                 Some(next) => {
                     let to = c.current_block();
-                    c.blocks.go_on(back.at as usize, linear, c.flat, to);
+                    c.blocks.go_on(back.at as usize, linear, c.flat, from, to);
                     next.go(c)
                 }
                 None => {
@@ -229,7 +238,7 @@ fn translated<B: Bus>(c: &mut Cpu<B>, o: Step<B>) -> Done {
                     {
                         // Not one of the last two: whoever comes here again finds it at once.
                         c.blocks.link(c.current_block(), linear, to);
-                        c.blocks.go_on(back.at as usize, linear, c.flat, to);
+                        c.blocks.go_on(back.at as usize, linear, c.flat, from, to);
                     }
                     Some(())
                 }
@@ -315,11 +324,19 @@ impl<B: Bus> Native<B> {
         (self.at.enter, self.heads[block as usize].entry)
     }
 
-    /// Code that comes to its end at `data` goes on to this block next time, if it is the same address and nothing has changed.
-    pub fn go_on(&mut self, data: usize, linear: u32, stamp: u32, flat: u32, block: u32) {
-        if let Some(head) = self.heads.get(block as usize).filter(|h| h.entry != 0 && h.flat & !flat == 0) {
-            self.zone.set(data + 8, (&raw const head.chained) as u64);
-            self.zone.set(data, linear as u64 | (stamp as u64) << 32);
+    /// Code that comes to its end at `way` goes on to this block next time: from a [`WAY`] if it is the same address and nothing has changed,
+    /// or always, from a jump. Then the other one may take no more segments for flat ones than this. `whole`: it lies in one page.
+    pub fn go_on(&mut self, way: usize, (linear, stamp): (u32, u32), flat: u32, from: u32, to: u32, whole: bool) {
+        let Some((entry, chained, needs)) = self.heads.get(to as usize).map(|h| (h.entry, h.chained, h.flat)) else { return };
+        if entry == 0 {
+        } else if self.zone.is_data(way) {
+            if needs & !flat == 0 {
+                self.zone.set(way + 8, chained as u64);
+                self.zone.set(way, linear as u64 | (stamp as u64) << 32);
+            }
+        } else if whole && self.heads.get(from as usize).is_some_and(|h| h.entry != 0 && needs & !h.flat == 0) {
+            self.zone.jump(way, chained);
+            self.jumps += 1;
         }
     }
 
@@ -335,8 +352,6 @@ impl<B: Bus> Native<B> {
             }
         }
         self.empty();
-        let gone = self.at.gone;
-        self.heads.iter_mut().for_each(|h| h.chained = gone);
     }
 }
 
