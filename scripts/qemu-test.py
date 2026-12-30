@@ -1328,6 +1328,7 @@ def through_time(what, qmp_path, wait, port):
     until("reset", lambda at: at == start)
     press("[e2+4b", "@2", "]4b+e2")
     assert still() == start
+    quiet(asker(wait, port)[0])
 
 
 def in_time(what):
@@ -1353,7 +1354,8 @@ def ahead(_qmp_path, wait, port):
     line = r"lag: (\d+) vsyncs, (\d+) pictures"
 
     def lag():
-        """Of each of some presses and releases, in pictures."""
+        """Of most of some presses and releases, in pictures. Where QEMU is nearly as fast as a Pi, now and then a picture comes too late to be drawn, or
+        the next one while it is drawn: then it is one more or less."""
         time.sleep(1)
         before = len(re.findall(line, wait.log()))
         for i in range(8):
@@ -1362,31 +1364,33 @@ def ahead(_qmp_path, wait, port):
             time.sleep(0.1 + 0.013 * i)
         found = re.findall(line, wait.log())[before:]
         print("lag: vsyncs", [int(v) for v, _ in found], "pictures", [int(p) for _, p in found])
-        return {int(p) for _, p in found}
+        most, count = collections.Counter(int(p) for _, p in found).most_common(1)[0]
+        assert count >= 6, "it differs from press to press"
+        return most
 
     ask("start|/games/c64/Lag.prg", 'Ok("done")')
     assert wait("game in 384x272") and wait("it has begun "), "no game"
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (off)")')
-    assert lag() == {2} and "run-ahead:" not in wait.log(), "it isn't off by default"
+    assert lag() == 2 and "run-ahead:" not in wait.log(), "it isn't off by default"
     for value, pictures in ((2, 1), (3, 0)):
         ask(f"option|run-ahead|{value}", 'Ok("done")')
         assert wait(f"run-ahead: {value - 1} pictures"), "it doesn't hold at once"
-        assert lag() == {pictures}, f"{value - 1} ahead"
+        assert lag() == pictures, f"{value - 1} ahead"
     # A state is of the machine that isn't ahead, and so is what goes on from it.
     press("m2", "@0.3", "o")
     assert wait("S1: ") and wait("KB written"), "not saved"
     press("m3", "@0.3", "o")
-    assert lag() == {0}, "after a state"
+    assert lag() == 0, "after a state"
     # Nothing is ahead while it goes fast or back, and it goes on after that.
     press("[e2+4e", "@1", "]4e+e2", "[e2+4b", "@1", "]4b+e2")
     assert wait("forward: ") and wait("back: "), "it doesn't go fast, or not back"
-    assert lag() == {0}, "after going back"
+    assert lag() == 0, "after going back"
     # For all games in the menu, where this one goes with them again: the row behind those of the game.
     ask("option|run-ahead|0", 'Ok("done")')
     assert wait("run-ahead: 0 pictures"), "it is still on"
     press("m", "@0.3", "SS", "o", "@0.3", "ddo", "@0.3", "m")
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (1)")')
-    assert lag() == {1}, "in all games"
+    assert lag() == 1, "in all games"
     quiet(answered)
     ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1')
     press("m6")
@@ -1396,6 +1400,7 @@ def ahead(_qmp_path, wait, port):
     while "run-ahead: 1 pictures" not in wait.log().rsplit("game in 384x272", 1)[1]:
         assert time.monotonic() < end, "not in another game"
         time.sleep(0.2)
+    quiet(answered)
 
 
 def test_ahead():
@@ -1977,9 +1982,10 @@ class Sticks:
         assert out.returncode == 0 and ": clean." in out.stdout and (files is None or f"files {files}" in out.stdout), out.stdout
 
     def check(self, n, cut=False):
+        """`cut`: it was pulled out while something was written. That may have been between the two tables."""
         whole = self.folder / "check.img"
         whole.write_bytes((b"" if self.at[n] else bytes(1 << 20)) + self.files[n].read_bytes())
-        check_card(whole, cut)
+        check_card(whole, cut, behind=cut)
 
 
 def sticks(all, big, qmp_path, wait, port):
@@ -3271,8 +3277,8 @@ def harddisk(folder, step, qmp_path, wait, port):
         while value("d5") >= held:
             assert time.monotonic() < end, "not loaded"
         until(60)
-        # In the middle of its work: Ctrl+Alt+Del.
-        press("=4c+e0+e2")
+        # In the middle of its work: Ctrl+Alt+Del, which is Beam's own over the bar.
+        press("=45", "@0.5", "=4c+e0+e2")
         assert wait("restart by Ctrl+Alt+Del"), "no restart"
         assert wait("luneo-beam 0.", 2, timeout=30), "it doesn't restart"
     elif step == 1:
@@ -3317,6 +3323,21 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("game in ", 2, timeout=20), "no reset"
         # What it left on the disk makes another sum: only that nothing goes wrong.
         until(10)
+        # The keys of an Amiga that restart it, and nothing else: it stands at its beginning until one of them goes up. The menu key is the right Amiga key, too.
+        for held in (("[e0+e3+e7", "]e7+e3+e0"), ("[e0+e3", "[65", "]65+e3+e0")):
+            before = until(value("d5") + 5)
+            press(*held[:-1])
+            end = time.monotonic() + 20
+            while value("pc") != 0xFC0008:
+                assert time.monotonic() < end, "the keys don't restart it"
+            time.sleep(0.5)
+            assert value("pc") == 0xFC0008, "it doesn't wait for the keys"
+            press(held[-1])
+            end = time.monotonic() + 60
+            while value("d5") >= before:
+                assert time.monotonic() < end, "it doesn't start again"
+            until(3)
+        assert wait.log().count("game in ") == 2 and "restart by" not in wait.log(), "more than the Amiga has started again"
         ask("start|/games/c64/Probe.prg", 'Ok("done")')
         assert wait("game in 384x272", timeout=20), "no other game"
         time.sleep(1)
@@ -4075,6 +4096,11 @@ def ringlet(again, qmp_path, wait, port):
     press("=29", "@0.5", "=29")
     until_said("guest|", 'Ok("None')
     quiet(answered)
+    # It is no imitated machine: Ctrl+Alt+Del is Beam's own there.
+    ask("start|/apps/ringlet", 'Ok("done")')
+    until_said("read|/ringlet/memory|0", 'Ok("64 ')
+    press("=4c+e0+e2")
+    assert wait("restart by Ctrl+Alt+Del") and wait("card: all written") and wait("luneo-beam 0", 2, timeout=20), "no restart"
 
 
 def test_ringlet():
@@ -4209,6 +4235,16 @@ def joysticks(qmp_path, wait, port):
     press("m5", "@0.3", "2")
     assert wait("it has begun ", begun + 1), "no reset"
     sees("swapped after a reset", "peek|/c64/memory|1536", both(1, 4 | 16))
+    # By Ctrl+Alt+Del, too: once, however long it is held and Del is pressed, and only this machine. It can be undone.
+    ask("write|/c64/memory|49152|here", 'Ok("done")')
+    begun = wait.log().count("it has begun ")
+    press("[e0+e2+4c", "@0.3", "]4c", "[4c", "@1", "]4c", "[4c")
+    assert wait(": reset by Ctrl+Alt+Del") and wait("it has begun ", begun + 1), "no reset by Ctrl+Alt+Del"
+    sees("another memory", "peek|/c64/memory|49152", lambda text: text[:8] != b"here".hex(), 60)
+    press("]4c+e2+e0", "@1")
+    assert wait.log().count("it has begun ") == begun + 1 and "restart by" not in wait.log(), "more than one reset"
+    press("m3", "@0.3", "9")
+    sees("the reset undone", "peek|/c64/memory|49152", lambda text: text[:8] == b"here".hex(), 60)
     press("m2", "@0.3", "o")
     assert wait("S1: ") and wait("KB written"), "not saved"
     press("m3", "@0.3", "o", "@1")
@@ -4269,6 +4305,22 @@ def joysticks(qmp_path, wait, port):
     sees("A of a controller", f"peek|/pc/memory|{0x417}", lambda text: int(text[:2], 16) & 4)
     press("^", "^up", "@0.2", "^")
     sees("up of a controller", f"peek|/pc/memory|{0x41E}", lambda text: text[34:36] == "48")
+    # Ctrl+Alt+Del is for its BIOS, which reads the first sector again.
+    begun = wait.log().count("it has begun ")
+    ask(f"write|/pc/memory|{0x7D00}|here", 'Ok("done")')
+    press("[4c+e0+e2", "@1.5", "]4c+e2+e0")
+    sees("started again by its BIOS", f"peek|/pc/memory|{0x7D00}", lambda text: text[:8] == "0" * 8, 60)
+    sees("the program again", f"peek|/pc/memory|{0x7C00}", lambda text: text.startswith("fbf4ebfd"), 60)
+    assert wait.log().count("it has begun ") == begun and "restart by" not in wait.log(), "not by its BIOS"
+    # One that hangs with its interrupts off is reset from outside.
+    ask("start|/games/pc/Hung.img", 'Ok("done")')
+    sees("the hung one", f"peek|/pc/memory|{0x7C00}", lambda text: text.startswith("faebfe"), 90)
+    begun = wait.log().count("it has begun ")
+    ask(f"write|/pc/memory|{0x7D00}|here", 'Ok("done")')
+    press("[4c+e0+e2", "@1", "]4c+e2+e0")
+    assert wait("reset, as Ctrl+Alt+Del didn't start it again", timeout=60) and wait("it has begun ", begun + 1, timeout=30), "it stays hung"
+    sees("the hung one anew", f"peek|/pc/memory|{0x7D00}", lambda text: text[:8] == "0" * 8, 60)
+    assert "restart by" not in wait.log(), "all of Beam"
 
 
 def test_joysticks():
@@ -4277,10 +4329,11 @@ def test_joysticks():
     card = f"{JOYSTICKS_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.DEVNULL)
-        # A disk to start from which only waits, with interrupts: sti; hlt; jmp back.
-        pathlib.Path(tmp, "Keys.img").write_bytes((b"\xfb\xf4\xeb\xfd".ljust(510, b"\0") + b"\x55\xaa").ljust(4 << 20, b"\0"))
+        # Disks to start from which only wait, with interrupts: sti; hlt; jmp back, and without: cli; jmp there.
+        for name, program in (("Keys.img", b"\xfb\xf4\xeb\xfd"), ("Hung.img", b"\xfa\xeb\xfe")):
+            pathlib.Path(tmp, name).write_bytes((program.ljust(510, b"\0") + b"\x55\xaa").ljust(4 << 20, b"\0"))
         subprocess.run(["mmd", "-i", card, "::games/amiga", "::games/pc", "::roms/amiga"], check=True)
-        for name, folder in (("free.rom", "roms/amiga"), ("plain.adf", "games/amiga"), ("Keys.img", "games/pc")):
+        for name, folder in (("free.rom", "roms/amiga"), ("plain.adf", "games/amiga"), ("Keys.img", "games/pc"), ("Hung.img", "games/pc")):
             subprocess.run(["mcopy", "-i", card, f"{tmp}/{name}", f"::{folder}/"], check=True)
     log = run("joysticks", "systems", "ready", joysticks, ("-drive", f"if=sd,format=raw,file={JOYSTICKS_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
@@ -4909,9 +4962,9 @@ def mcp(me, other, qmp_path, wait, port):
     ai.call("run", command="run one")
     assert wait("game in 240p60-256 of 256x240"), "no game"
     value = lambda name: int(ai.call("run", command=f"cat /probe/video/{name}"))
-    x = value("x")
+    start = value("x")
     ai.call("pad", buttons=["right"], ms=300)
-    assert value("x") > x, "the pad does nothing"
+    assert value("x") > start, "the pad does nothing"
     ai.call("mouse", from_corner=True, dx=40, dy=30)
     assert value("x") == 40, "the mouse went somewhere else"
     ai.call("mouse", action="down", button="right", look=True)
@@ -4939,8 +4992,30 @@ def mcp(me, other, qmp_path, wait, port):
     assert wait("mode 480p60"), "not to the shell"
     ai.call("wait", **{"for": "still"}, still_ms=500)
     assert "the shell" in ai.call("status")
+    # No menu that hangs from the bar is covered by the sign, which is beside it. (Over a game that stands still QEMU shows neither.)
+    ai.call("press", keys=["F12"])
+    # Those of Beam and that of the game which is open, from whichever it begins with.
+    for title in range(6):
+        ai.call("wait", **{"for": "still"}, still_ms=300)
+        assert signs(), f"no sign beside menu {title}"
+        shutil.copy(ROOT / "target/qemu-mcp.ppm", ROOT / f"target/qemu-mcp-menu{title}.ppm")
+        _, size, _, shown = (ROOT / "target/qemu-mcp.ppm").read_bytes().split(b"\n", 3)
+        size = int(size.split()[0])
+        menu, reds = ([i // 3 for i in range(0, len(shown), 3) if shown[i:i + 3] == colour] for colour in (b"\x1a\x12\x06", b"\xe0\x20\x20"))
+        assert menu, f"no menu {title}"
+        (left, right), (top, bottom) = ((min(all), max(all)) for all in ([i % size for i in menu], [i // size for i in menu]))
+        assert not any(left <= i % size <= right and top <= i // size <= bottom for i in reds), f"the sign covers menu {title}"
+        ai.call("press", keys=["right"])
+    ai.call("press", keys=["escape", "escape"])
     ai.call("open", name="ONE")
     assert "a game" in ai.call("status")
+    # The game alone starts from the beginning.
+    ai.call("mouse", from_corner=True, dx=90, dy=30)
+    assert value("x") == 90
+    begun = wait.log().count("game in 240p60-256")
+    ai.call("press", keys=["ctrl+alt+delete"], hold_ms=1000)
+    assert wait("One: reset by Ctrl+Alt+Del") and wait("game in 240p60-256", begun + 1), "no reset"
+    assert value("x") == start and "restart by" not in wait.log(), "not from the beginning"
     ai.call("open", name="shell")
     said = ai.call("run", command="run '/games/probe/Two (Disk 1 of 2).prb'")
     assert "Disk 1 of 2" in ai.call("status"), said
@@ -5169,6 +5244,7 @@ def game_modes(again, qmp_path, wait, port):
     # Any other mode for a moment, with whole lines.
     press("m", "@0.3", "ll", "@0.3", "M", "o", "@0.3", "8", "@0.5", "o", "@0.3", "m")
     until("cut at the border", cut)
+    quiet(asker(wait, port)[0])
 
 
 def test_game_modes():
@@ -5339,6 +5415,7 @@ def interlace(qmp_path, wait, port):
     right()
     ask("end|", 'Ok("done")')
     until("the end", (720, 480))
+    quiet(answered)
 
 
 def test_interlace():
@@ -5405,6 +5482,7 @@ def crashes(qmp_path, wait, port):
     ask("freeze|", 'Ok("done")')
     ask("end|", 'Ok("done")')
     ask("guest|", 'Ok("None ')
+    quiet(asker(wait, port)[0])
 
 
 # Far too much sound, and a wrong byte in every answer: nobody can say what comes of that, but the kernel goes on.
@@ -5437,6 +5515,7 @@ def odd(_, wait, port):
         ask("start|/good.prb", 'Ok("done")')
         ask("read|/probe/video/red", 'Ok("2 \\"32')
         ask("list|/", 'Ok("')
+    quiet(answered)
 
 
 def leaves(_, wait, port):
@@ -5804,6 +5883,7 @@ def hostile(_, wait, port):
         ask("opened|", 'Ok("')
         for number in re.findall(rf"(\d+) \S*hurt{kind}\b", re.findall(r"WORLD opened\| = .*", wait.log())[-1]):
             ask(f"shut|{number}", 'Ok("done")')
+    quiet(answered)
 
 
 def test_hostile():

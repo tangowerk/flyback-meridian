@@ -221,6 +221,12 @@ impl Amiga {
                     board.key(code | (!self.caps as u8) << 7);
                 }
             }
+            // The keyboard restarts the machine, and itself. What waited there is gone.
+            let resets = keys::resets(&input.keys);
+            if resets != keys::resets(&self.held) {
+                self.core.reset(resets);
+                self.caps = false;
+            }
             self.held = input.keys;
         }
         let (m, [first, second]) = (input.mouse, input.pads);

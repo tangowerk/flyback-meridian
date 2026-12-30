@@ -184,7 +184,12 @@ impl Front {
         };
         let mut eye = Eye { display, keys, scene, menu: osd.is_open() || (has_bar || is_pulled) && !free, us: keyboard, private: osd.private().1.clone() };
         self.remote.control(&mut osd.world(User::Remote, shelf, audio), &mut eye, &time::micros);
-        osd.sign(self.remote.controls(), eye.paused().is_some());
+        let waits = eye.paused().is_some();
+        let beside = self.remote.controls().and_then(|_| {
+            let bar = &self.shell.transcript().bar;
+            if free { self.home.menu_place(bar).filter(|_| shown) } else { osd.over.menu_place(bar).filter(|_| has_bar || is_pulled) }
+        });
+        osd.sign(self.remote.controls(), waits, beside);
         if shown {
             self.home.pointer = self.home.pointer.filter(|_| now < self.moved + POINTER_US);
             let under = self.home.pointer.and_then(|(x, y)| self.home.hit(x, y));

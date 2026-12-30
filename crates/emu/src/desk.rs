@@ -496,6 +496,6 @@ fn facts(machine: &Emulator) -> Facts {
             _ => None,
         },
         drives: machine.drives().min(DRIVES), inside: core::array::from_fn(|i| machine.disk(i)), has_disk: machine.has_disk(), screen: machine.screen(),
-        over: *progress == Progress::Over, file: machine.file().map(str::to_string), options: core::array::from_fn(|i| machine.option(i)),
+        over: *progress == Progress::Over, stuck: machine.is_stuck(), file: machine.file().map(str::to_string), options: core::array::from_fn(|i| machine.option(i)),
     }
 }

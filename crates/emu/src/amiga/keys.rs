@@ -1,5 +1,7 @@
 //! The Amiga's key in the place of a PC's.
 
+use crate::input::Keys;
+
 pub const CAPS: u8 = 0x62;
 const NONE: u8 = 0xFF;
 
@@ -30,8 +32,24 @@ pub fn code(usage: u8) -> Option<u8> {
     at(&FIRST, 4).or_else(|| at(&SECOND, 0x49)).or_else(|| at(&LAST, 0xE0)).filter(|c| *c != NONE)
 }
 
+/// Ctrl and both Amiga keys are held.
+pub fn resets(keys: &Keys) -> bool {
+    [&[0xE0, 0xE4][..], &[0xE3], &[0xE7, 0x65]].iter().all(|same| same.iter().any(|k| keys.has(*k)))
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::input::Keys;
+
+    #[test]
+    fn three_keys_reset() {
+        for (held, resets) in [(&[0xE0, 0xE3, 0xE7][..], true), (&[0xE4, 0xE3, 0x65, 4], true), (&[0xE0, 0xE3], false), (&[0xE0, 0xE7, 0x65], false), (&[0xE3, 0xE7], false)] {
+            let mut keys = Keys::default();
+            held.iter().for_each(|k| keys.set(*k, true));
+            assert_eq!(super::resets(&keys), resets, "{held:02x?}");
+        }
+    }
+
     #[test]
     fn keys_are_in_their_places() {
         // 1, Return, F10, up, 5 and dot of the number pad, right shift.

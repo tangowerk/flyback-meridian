@@ -11,11 +11,10 @@
 use crate::fb::{COLUMNS, Framebuffer, PAGES};
 use crate::{PERIPHERALS, clock, hdmi, mailbox, mmu, println, scart, time, uart};
 use alloc::vec;
-use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use core::task::Poll;
 use core::ptr::{read_volatile, write_volatile};
-use luneo_beam_menu::{Settings, mix};
+use luneo_beam_menu::{Cover, Settings, mix};
 use luneo_beam_proto::{Mode, Place, Signal};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_signal::{Chip, End, Switch};
@@ -462,17 +461,17 @@ impl Display {
         }
     }
 
-    /// Line `y` of the screen: the still, a page with the one over it, and the pointer. `hidden`: pixels and lines of the page over it that are left out.
-    pub fn seen_line(&mut self, y: usize, page: usize, over: Option<usize>, hidden: Option<&(Range<usize>, Range<usize>)>, pulled: Pulled, out: &mut [u32]) {
+    /// Line `y` of the screen: the still, a page with the one over it, and the pointer. `cover`: a sign in the page over it that is left out.
+    pub fn seen_line(&mut self, y: usize, page: usize, over: Option<usize>, cover: Option<&Cover>, pulled: Pulled, out: &mut [u32]) {
         match y.checked_sub(pulled.lines) {
             None => out.copy_from_slice(self.still_line(y)),
             Some(y) => {
                 out.copy_from_slice(self.fb.seen(page, y));
                 if let Some(over) = over {
-                    let hidden = hidden.filter(|(_, lines)| lines.contains(&y)).map_or(0..0, |(across, _)| across.clone());
                     let line = self.overlay_line(over, y);
-                    for part in [0..hidden.start, hidden.end..line.len()] {
-                        out[part.clone()].iter_mut().zip(&line[part]).for_each(|(p, o)| *p = mix(*o, *p));
+                    let (across, under) = cover.and_then(|c| Some((c.across.clone(), c.line(y)?))).unwrap_or((0..0, &[]));
+                    for (at, from) in [(0..across.start, &line[..across.start]), (across.clone(), under), (across.end..line.len(), &line[across.end..])] {
+                        out[at].iter_mut().zip(from).for_each(|(p, o)| *p = mix(*o, *p));
                     }
                 }
             }

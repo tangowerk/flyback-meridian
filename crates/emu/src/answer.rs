@@ -407,6 +407,8 @@ pub struct Facts {
     pub screen: Option<&'static str>,
     /// It has ended itself.
     pub over: bool,
+    /// [`Machine::is_stuck`](crate::Machine::is_stuck).
+    pub stuck: bool,
     /// The file it is at.
     pub file: Option<String>,
     /// Its options that can be set within.
@@ -415,7 +417,9 @@ pub struct Facts {
 
 impl Answer for Facts {
     fn put(&self, out: &mut Vec<u8>) {
-        [self.starting, self.has_disk, self.over].put(out);
+        [self.starting, self.has_disk].put(out);
+        // Together, as there are apps that only know the first of them.
+        out.push(self.over as u8 | (self.stuck as u8) << 1);
         self.failed.put(out);
         self.file.put(out);
         self.drives.put(out);
@@ -425,12 +429,14 @@ impl Answer for Facts {
     }
 
     fn get(from: &mut Bytes) -> Option<Self> {
-        let [starting, has_disk, over] = Answer::get(from)?;
+        let [starting, has_disk] = Answer::get(from)?;
+        let ends = from.byte()?;
+        let (over, stuck) = (ends & 1 != 0, ends & 2 != 0);
         let (failed, file) = Answer::get(from)?;
         let drives = from.len(DRIVES)?;
         let (inside, options) = Answer::get(from)?;
         let screen = <Option<String>>::get(from)?.and_then(|name| Mode::PRESETS.into_iter().find(|(n, _)| *n == name)).map(|(name, _)| name);
-        Some(Self { starting, failed, drives, inside, has_disk, screen, over, file, options })
+        Some(Self { starting, failed, drives, inside, has_disk, screen, over, stuck, file, options })
     }
 }
 

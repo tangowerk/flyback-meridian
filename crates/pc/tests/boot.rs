@@ -84,6 +84,24 @@ fn from_the_bios_to_mode_x() {
     }
 }
 
+const CHORD: [u8; 3] = [0xE0, 0xE2, 0x4C];
+
+/// The BIOS hears of the keys and starts anew, once for however long they are held.
+#[test]
+fn ctrl_alt_del_starts_it_again() {
+    let mut m = switched_on();
+    m.run(120);
+    m.press(0x1B);
+    assert_eq!((m.line(1).as_str(), m.pc.restarts), ("x", 0));
+    CHORD.iter().for_each(|&k| m.pc.key(k, true));
+    m.run(10);
+    assert_eq!(m.pc.restarts, 1);
+    m.run(290);
+    CHORD.iter().for_each(|&k| m.pc.key(k, false));
+    m.run(120);
+    assert_eq!((m.line(0).as_str(), m.line(1).as_str(), m.pc.restarts), ("Hello, 486", "", 1));
+}
+
 #[test]
 fn a_copy_goes_the_same_way() {
     let mut m = switched_on();

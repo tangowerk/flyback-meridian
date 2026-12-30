@@ -39,6 +39,14 @@ impl Amiga {
         amiga
     }
 
+    /// The RESET line, which the keyboard pulls: as long as it is `down` nothing runs, and then it begins as if it had been switched on, but for the
+    /// memory: that stays. Call it between two pictures.
+    pub fn reset(&mut self, down: bool) {
+        self.board.reset_chips();
+        self.cpu.reset(&mut self.board);
+        self.cpu.halted |= down;
+    }
+
     /// Up to the end of the picture. It is in [`Board::shown`] then.
     pub fn run_picture(&mut self) {
         self.run_from(self.board.pictures);
