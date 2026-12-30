@@ -559,8 +559,13 @@ def menu(qmp_path, wait, port):
     assert wait("mode 480p60 after"), "no way back"
     press("3o", "bb")
     assert wait("mode 480i60 after")
-    width, height, at = picture()
-    assert (width, height) == (720, 480) and at(0, 0) != b"\xff\xff\xff"
+    # The first picture of the new mode is drawn after that line, and the test card's edge is white.
+    began = time.monotonic()
+    while True:
+        width, height, at = picture()
+        if (width, height) == (720, 480) and at(0, 0) != b"\xff\xff\xff":
+            break
+        assert time.monotonic() < began + 4, "the test card stays"
     # Position and volume get on the card once the page is left.
     press("m2", "rrd", "b", "b", "---")
     assert wait("settings 1 saved", timeout=8), "not saved"
