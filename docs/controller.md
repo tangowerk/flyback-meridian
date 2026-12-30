@@ -50,7 +50,7 @@ Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other r
 
 ## Without a cable
 
-By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. **Not tried with a real one yet.**
+By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. One of the Xbox Series X|S has been paired; no game was played with it yet.
 Those of the PlayStation, of the Switch and most of 8BitDo speak the older kind and don't work yet; keyboards neither.
 
 1. The radio's chip wants a file of its maker. It isn't in Beam's images: put `BCM4345C0.hcd` from
