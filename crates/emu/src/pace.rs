@@ -73,6 +73,26 @@ impl Reserve {
         }
         self.more
     }
+
+    /// Whether a whole picture too much is there, and `len` samples are to come. At the start several pictures are made for one vsync. One sample less in
+    /// each would take half a minute, and before that the output takes so many for a new stream and begins again: all that waits would be lost.
+    pub fn is_too_much(off: i32, len: usize) -> bool {
+        // Two for one vsync are normal if the display is slower than the machine.
+        const MORE: i32 = 150;
+        len >= JOINT && off > len as i32 + MORE
+    }
+}
+
+/// Samples from one side of what is left out to the other, about a millisecond.
+pub const JOINT: usize = 64;
+
+/// What is played instead of `samples`, at least [`JOINT`], to be a picture shorter: from their beginning over to their end, without a jump on either side.
+pub fn joint(samples: &[[i16; 2]]) -> [[i16; 2]; JOINT] {
+    let end = &samples[samples.len() - JOINT..];
+    core::array::from_fn(|i| {
+        let (from, to) = (samples[i], end[i]);
+        core::array::from_fn(|side| ((from[side] as i32 * (JOINT - 1 - i) as i32 + to[side] as i32 * i as i32) / (JOINT - 1) as i32) as i16)
+    })
 }
 
 /// How a picture came to the display.
@@ -273,6 +293,20 @@ mod tests {
 
     /// How long a button takes. Before pictures were begun late it was 4.0 vsyncs and 70 ms for the first two, and 3.0 and 41 for the NES. Whoever makes
     /// it more has to say why.
+    #[test]
+    fn a_picture_too_much_is_left_out() {
+        // Lead 480: two for one vsync are played, a third one isn't, for both rates and before the output begins anew, 2048 above the lead.
+        for len in [801, 960] {
+            assert!(!Reserve::is_too_much(len, len as usize));
+            assert!(Reserve::is_too_much(2048 - (len / 128) * 128, len as usize), "{len}");
+        }
+        assert!(!Reserve::is_too_much(1000, 0));
+        let samples: Vec<_> = (0..801).map(|i| [i * 10, -i]).collect();
+        let joint = joint(&samples);
+        assert_eq!((joint[0], joint[JOINT - 1]), (samples[0], samples[800]));
+        assert!(joint.windows(2).all(|two| two[0][0].abs_diff(two[1][0]) < 200));
+    }
+
     #[test]
     fn a_button_is_seen_soon() {
         // As on a Pi 4: name, periods, a picture and up to so much more now and then, drawing, the program's own pictures, vsyncs, ms.
