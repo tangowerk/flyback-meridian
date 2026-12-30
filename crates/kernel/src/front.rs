@@ -3,7 +3,7 @@
 
 use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{Facts, Post}, println, pull::{self, Behind, Pull, Source}, status::Status, time};
 use alloc::boxed::Box;
-use luneo_beam_home::{BarSpot, World};
+use luneo_beam_home::BarSpot;
 use luneo_beam_menu::{Along, Button, Pace, Push};
 use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_usb::{Key, Way};
@@ -157,8 +157,6 @@ impl Front {
         }
         // A game that was started needs a moment for its picture; until then this is still there.
         let shown = self.awake && free && !(status.waits(now, self.used));
-        // A copy, which takes a millisecond: only for whoever shows it.
-        let live = if shown { world.guest().zip(world.guest_picture()).map(|(guest, still)| (still, guest.frame)) } else { None };
         if let Some(rest) = self.shell.take_page_keys() {
             // It opens in the next turn: until then its keys are nobody else's.
             osd.press_first(rest.into_iter().filter_map(for_page));
@@ -195,7 +193,7 @@ impl Front {
             let under = self.home.pointer.and_then(|(x, y)| self.home.hit(x, y));
             self.home.hover = under.map(|h| h.place).filter(|p| self.shell.does(*p));
             self.letters.poll(self.shell.transcript(), shelf, &mut self.home);
-            self.home.poll(self.shell.transcript(), live.as_ref().map(|(still, frame)| (still, *frame)), now, display, picture);
+            self.home.poll(self.shell.transcript(), now, display, picture);
             let back = self.shell.transcript().back;
             if core::mem::replace(&mut self.back, back) < back {
                 let most = self.home.most_back(self.shell.transcript());

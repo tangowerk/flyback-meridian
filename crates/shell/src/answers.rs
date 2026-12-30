@@ -7,7 +7,7 @@ use crate::{
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Picture, Place, Point, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Place, Point, Stands, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -27,7 +27,7 @@ pub struct Card {
     pub id: Option<u32>,
     /// What was started.
     pub path: Option<String>,
-    /// It is the one that is there now, otherwise only a picture of it.
+    /// It is the one that is there now, otherwise only its line.
     pub live: bool,
     /// Not live, but open: what `go` calls it.
     pub open: Option<String>,
@@ -47,14 +47,6 @@ struct Live {
     bytes: usize,
 }
 
-/// Every so many pixels one of them.
-fn smaller(p: &Picture) -> Picture {
-    let by = p.width.div_ceil(SMALL).max(1);
-    let (width, height) = (p.width / by, p.height / by);
-    let pixels = (0..width * height).filter_map(|i| p.pixels.get((i / width * p.width + i % width) * by).copied()).collect();
-    Picture { width, height, pixels }
-}
-
 /// Bytes that a part needs, by and large.
 fn weight(part: &Part) -> usize {
     100 + match part {
@@ -68,16 +60,11 @@ fn weight(part: &Part) -> usize {
 const MOST_BLOCKS: usize = 100;
 /// Lines and things of all blocks together.
 const MOST: usize = 6000;
-/// A picture counts as so many of them.
-const PICTURE: usize = 200;
 /// Lines of one text.
 const MOST_LINES: usize = 2000;
 /// Bytes of one block, and of all.
 const MOST_TEXT: usize = 512 << 10;
 const MOST_BYTES: usize = 4 << 20;
-/// Bytes of the last pictures of games: the ones before are kept as small ones.
-const MOST_STILLS: usize = 6 << 20;
-const SMALL: usize = 96;
 /// Parts of one block.
 const MOST_PARTS: usize = 200;
 
@@ -297,10 +284,10 @@ impl Answers {
                     self.change().blocks[i].parts.clear();
                 }
             }
-            Out::Started { id: guest, title, path, old } => {
-                self.still(old, true);
+            Out::Started { id: guest, title, path } => {
+                self.behind(true);
                 let path = path.or_else(|| self.path_of(&title));
-                self.add(id, Part::Guest { title, still: None, lines: vec![] }, Means::Guest(Card { id: guest, path, live: true, open: None }));
+                self.add(id, Part::Guest { title, stands: Stands::Here, lines: vec![] }, Means::Guest(Card { id: guest, path, live: true, open: None }));
             }
             Out::Cells(cells) => self.cells(id, cells),
             Out::Left => {
@@ -606,30 +593,47 @@ impl Answers {
         self.live.iter().enumerate().rev().find_map(|(block, l)| find(l).map(|part| Place { block, part, choice: 0 }))
     }
 
-    /// The guest that was there is only a picture from now on. What was started, if it is known.
-    fn still(&mut self, picture: Option<Arc<Picture>>, open: bool) -> Option<String> {
+    /// The guest that was there isn't the one in front any more. What was started, if it is known.
+    fn behind(&mut self, open: bool) -> Option<String> {
         let p = self.live_guest()?;
         let shown = self.part(p)?.clone();
         let (Means::Guest(card), Part::Guest { title, .. }) = (&mut self.live[p.block].means[p.part], shown) else { return None };
         card.live = false;
         card.open = open.then_some(title);
-        let card = card.clone();
-        if let Part::Guest { still, lines, .. } = &mut self.change().blocks[p.block].parts[p.part] {
-            *still = picture;
+        let path = card.path.clone();
+        if let Part::Guest { lines, .. } = &mut self.change().blocks[p.block].parts[p.part] {
             lines.clear();
         }
-        card.path
+        self.stands(p.block, p.part);
+        path
+    }
+
+    /// Says in its line what became of a guest.
+    fn stands(&mut self, block: usize, part: usize) {
+        let Means::Guest(card) = &self.live[block].means[part] else { return };
+        let now = match card {
+            Card { live: true, .. } => Stands::Here,
+            Card { open: Some(_), .. } => Stands::Open,
+            Card { path: Some(_), .. } => Stands::Ended,
+            _ => Stands::Gone,
+        };
+        if let Part::Guest { stands, .. } = &self.transcript.blocks[block].parts[part]
+            && *stands != now
+            && let Part::Guest { stands, .. } = &mut self.change().blocks[block].parts[part]
+        {
+            *stands = now;
+        }
     }
 
     /// Somebody else took the place of the guest that was there: it is still open.
     pub fn guest_left(&mut self) {
-        self.still(None, true);
+        self.behind(true);
     }
 
     /// `crash`: why, if it wasn't ended by anybody.
-    pub fn guest_ended(&mut self, picture: Option<Arc<Picture>>, crash: Option<String>) {
+    pub fn guest_ended(&mut self, crash: Option<String>) {
         let place = self.live_guest();
-        self.still(picture, false);
+        self.behind(false);
         let Some(why) = crash else { return };
         match place.and_then(|p| self.change().blocks[p.block].parts.get_mut(p.part)) {
             Some(Part::Guest { lines, .. }) => {
@@ -639,29 +643,20 @@ impl Answers {
         }
     }
 
-    /// What the pictures of guests stand for is true again: some were left with a key, others ended behind the one in front.
+    /// What the lines of guests stand for is true again: some were left with a key, others ended behind the one in front.
     pub fn opened(&mut self, all: &[Open]) {
         for block in 0..self.live.len() {
             for part in 0..self.live[block].means.len() {
                 let Means::Guest(card) = &mut self.live[block].means[part] else { continue };
                 let Some(id) = card.id.filter(|_| !card.live) else { continue };
-                let there = all.iter().find(|o| o.id == id);
-                card.open = there.map(|o| crate::path::name(&o.folder).into());
-                let Part::Guest { still, .. } = &self.transcript.blocks[block].parts[part] else { continue };
-                // The one in front has a new one all the time.
-                let picture = there.filter(|o| !o.front || still.is_none()).and_then(|o| o.picture.clone());
-                let picture = picture.filter(|p| still.as_ref().is_none_or(|s| !Arc::ptr_eq(s, p)));
-                if let Some(picture) = picture
-                    && let Part::Guest { still, .. } = &mut self.change().blocks[block].parts[part]
-                {
-                    *still = Some(picture);
-                }
+                card.open = all.iter().find(|o| o.id == id).map(|o| crate::path::name(&o.folder).into());
+                self.stands(block, part);
             }
         }
     }
 
     /// The guest that is there now, in the last block: one that was frozen is where the shell goes on.
-    pub fn guest(&mut self, guest: &Guest, picture: impl FnOnce() -> Option<Arc<Picture>>) -> Option<Place> {
+    pub fn guest(&mut self, guest: &Guest) -> Option<Place> {
         let last = self.transcript.blocks.len().wrapping_sub(1);
         let mut place = self.live_guest();
         let is_same = |p: &Place| matches!(self.means(*p), Some(Means::Guest(card)) if card.id == Some(guest.id));
@@ -677,9 +672,9 @@ impl Answers {
                 *title = guest.title.clone();
             }
         } else if !same || guest.frozen && place.is_some_and(|p| p.block != last) {
-            let path = self.still(if same { picture() } else { None }, true).filter(|_| same).or_else(|| self.path_of(&guest.title));
+            let path = self.behind(true).filter(|_| same).or_else(|| self.path_of(&guest.title));
             let id = self.push(Block::default(), None);
-            self.add(id, Part::Guest { title: guest.title.clone(), still: None, lines: vec![] }, Means::Guest(Card { id: Some(guest.id), path, live: true, open: None }));
+            self.add(id, Part::Guest { title: guest.title.clone(), stands: Stands::Here, lines: vec![] }, Means::Guest(Card { id: Some(guest.id), path, live: true, open: None }));
             place = self.live_guest();
         }
         let p = place?;
@@ -717,23 +712,10 @@ impl Answers {
                 self.drop_first(i);
             }
         }
-        let mut stills = 0;
-        for part in self.transcript.blocks.iter_mut().rev().flat_map(|b| b.parts.iter_mut().rev()) {
-            // Whoever else has it needs it anyway: it is open, or in sight.
-            if let Part::Guest { still: Some(still), .. } = part
-                && Arc::strong_count(still) == 1
-            {
-                stills += still.pixels.len() * 4;
-                if stills > MOST_STILLS && still.width > SMALL {
-                    *still = Arc::new(smaller(still));
-                }
-            }
-        }
         let cost = |b: &Block| -> usize {
             let part = |p: &Part| match p {
                 Part::Text(lines) => lines.len(),
                 Part::Items(items) => items.len(),
-                Part::Guest { still: Some(_), .. } => PICTURE,
                 Part::Page(page) => page.rows.len(),
                 Part::Cells(cells) => cells.rows,
                 _ => 1,

@@ -2,10 +2,10 @@
 
 use crate::font::{self, Font};
 use crate::frame::{Element, Frame, Hit, Kind, mix};
-use crate::layout::{Live, Pen};
+use crate::layout::Pen;
 use crate::{Faces, GROUND, Geometry, Strip, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Bar, BarSpot, Ink, Part, Picture, Place, Touch, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Ink, Part, Place, Touch, Transcript};
 use luneo_beam_proto::Mode;
 
 const BLINK_US: u64 = 500_000;
@@ -28,11 +28,8 @@ pub struct Screen {
     over: Vec<(Element, u64)>,
     /// Letters in the frame without those of the cursors.
     letters: usize,
-    /// Pictures on the screen and the numbers they got. They are kept, so that no other one can be at the same place in memory.
-    known: Vec<(Arc<Picture>, u64)>,
-    numbers: u64,
-    /// Version of what was laid out, number of the guest's picture, and whether what blinks was there.
-    shown: Option<(u32, Option<u32>, bool)>,
+    /// Version of what was laid out, and whether what blinks was there.
+    shown: Option<(u32, bool)>,
     /// What had the pointer then.
     hovered: Option<Place>,
     /// Lines from the lower margin to the end of the transcript; less than 0 if all of it fits.
@@ -59,12 +56,10 @@ impl Screen {
         Self {
             font: Font::new(geometry.cell, geometry.dot),
             faces,
-            frame: Frame { soft: mode.timing().interlaced, ..Frame::default() },
+            frame: Frame::default(),
             keys: vec![0; geometry.height],
             over: Vec::new(),
             letters: 0,
-            known: Vec::new(),
-            numbers: 0,
             shown: None,
             hovered: None,
             up: 0,
@@ -93,7 +88,7 @@ impl Screen {
 
     /// Call once per picture, and before `key` and `draw`. Lays out again only what a new `version`, a new picture of the guest
     /// (picture and its number) or scrolling asks for.
-    pub fn show(&mut self, t: &Transcript, live: Option<(&Arc<Picture>, u32)>, now_us: u64) {
+    pub fn show(&mut self, t: &Transcript, now_us: u64) {
         let lit = (now_us / BLINK_US).is_multiple_of(2);
         let is_whole = t.is_whole();
         self.geometry = self.room(t);
@@ -102,12 +97,12 @@ impl Screen {
         } else {
             self.strip.show(Some(&t.bar).filter(|b| !is_whole || b.called || self.has_bar));
         }
-        let new = Some((t.version, live.map(|l| l.1), lit));
+        let new = Some((t.version, lit));
         // Without anything that blinks the clock changes nothing.
-        let same = |was: (u32, Option<u32>, bool)| Some((was.0, was.1, if self.frame.blinks { was.2 } else { lit })) == new;
+        let same = |was: (u32, bool)| Some((was.0, if self.frame.blinks { was.1 } else { lit })) == new;
         if !self.shown.is_some_and(same) || self.scrolling || self.hovered != self.hover {
             self.hovered = self.hover;
-            self.lay_out(t, live, lit);
+            self.lay_out(t, lit);
             self.shown = new;
         }
         self.lay_over(t.focus.is_none(), now_us);
@@ -121,16 +116,16 @@ impl Screen {
     /// Lines `back` can go at most: more shows nothing new. Measures everything.
     pub fn most_back(&mut self, t: &Transcript) -> usize {
         let (mut frame, geometry) = (Frame::default(), self.room(t));
-        let mut pen = Pen { g: &geometry, frame: &mut frame, known: &mut self.known, numbers: &mut self.numbers, live: None, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, asks: false, found: None };
+        let mut pen = Pen { g: &geometry, frame: &mut frame, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, asks: false, found: None };
         let all = t.blocks.iter().enumerate().fold(pen.typing(t, 0), |sum, (n, block)| sum.saturating_add(pen.block(n, block, 0)));
         (all as usize).saturating_sub(geometry.view()).div_ceil(geometry.pitch)
     }
 
-    fn lay_out(&mut self, t: &Transcript, live: Live, lit: bool) {
+    fn lay_out(&mut self, t: &Transcript, lit: bool) {
         let g = self.geometry;
         let (height, view, margin) = (g.height as i32, g.view() as i32, g.top as i32);
         self.frame.clear();
-        let mut pen = Pen { g: &g, frame: &mut self.frame, known: &mut self.known, numbers: &mut self.numbers, live, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, asks: false, found: None };
+        let mut pen = Pen { g: &g, frame: &mut self.frame, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, asks: false, found: None };
 
         // Another computer's screen, while the keys go there.
         let open = t.focus.and_then(|f| t.blocks.get(f.block)?.parts.get(f.part).map(|p| (f, p)));
@@ -219,7 +214,6 @@ impl Screen {
         self.letters = self.frame.letters.len();
 
         let frame = &self.frame;
-        self.known.retain(|(p, _)| frame.pictures.iter().any(|(q, _)| q.as_ref().is_some_and(|q| Arc::ptr_eq(p, q))));
         self.keys.fill(0);
         for e in &frame.elements {
             let key = frame.key(e);

@@ -5,7 +5,7 @@ mod pack;
 
 use common::{Desk, Fake, flat};
 use pack::zip;
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Where, World};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Stands, Where, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -40,7 +40,7 @@ fn folders() {
     assert_eq!(d.run("ls *.x"), "ls: *.x: nothing fits");
     assert_eq!(d.run("ls list.txt"), "list.txt (27)");
     assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 22:00"));
-    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]");
+    assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]");
     assert_eq!(d.run("mkdir \"Neue Töne\""), "");
     assert!(d.world.has("/games/Neue Töne"));
     assert_eq!(d.run("mkdir c64"), "mkdir: /games/c64: exists already");
@@ -70,7 +70,8 @@ fn texts() {
     assert_eq!(d.run("echo hello  'a | b'"), "hello a | b");
     assert_eq!(d.run("cat ."), "cat: ~: is a folder");
     assert_eq!(d.run("cat"), "cat: which file? Use: cat [-n] file ...");
-    assert_eq!(d.run("wc notes.txt \"Ein Brief.txt\" | grep line"), "5 lines  7 words  46 bytes");
+    // Numbers for whoever goes on with them, the last line only with its end.
+    assert_eq!(d.run("wc notes.txt \"Ein Brief.txt\" | tail 1"), " 5  8 46 total");
     assert_eq!(d.run("notes.txt"), "one\ntwo words\nthree\nfour\nfünf");
 }
 
@@ -141,12 +142,54 @@ fn copies() {
     assert_eq!(d.run("cp notes.txt ."), "cp: ~/notes.txt: is the same file");
     assert_eq!(d.run("cp notes.txt new/"), "cp: ~/new: not found");
     assert_eq!(d.run("cp *.txt nowhere"), "cp: ~/nowhere: not found");
-    assert_eq!(d.run("cp notes.txt"), "cp: where to? Use: cp [-r] [-f] from ... to");
+    assert_eq!(d.run("cp notes.txt"), "cp: where to? Use: cp [-r] [-f | -i | -n | -u] from ... to");
     assert_eq!(d.run("ls /games/c64 | grep -i g | cp saves"), "2 files");
     assert!(d.world.has("/home/saves/galaga.d64"));
     d.world.put("/home/empty", Kind::File, b"");
     assert_eq!(d.run("cp empty empty2"), "1 file");
     assert_eq!(d.world.data("/home/empty2"), "");
+}
+
+/// What is there already, as `cp` and `mv` were told, and `rm -i`.
+#[test]
+fn only_if_it_may() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.world.put("/home/new", Kind::File, b"new");
+    d.world.put("/home/there", Kind::File, b"there");
+    assert_eq!(d.run("cp -n new there; cat there"), "0 files\nthere");
+    assert_eq!(d.run("cp -i new there"), "~/there is there already. Replace it?\n<Replace> <Keep>");
+    d.shell.text("k");
+    d.settle();
+    assert_eq!(d.world.data("/home/there"), "there");
+    // The original stays with it.
+    d.run("mv -n new there");
+    assert!(d.world.has("/home/new"));
+    assert_eq!(d.run("rm -i new there"), "Remove new?\n<Remove> <Keep>");
+    d.shell.text("k");
+    d.settle();
+    assert_eq!(d.last(), "Remove new?\nKeep\nRemove there?\n<Remove> <Keep>");
+    d.shell.text("r");
+    d.settle();
+    assert!(d.world.has("/home/new") && !d.world.has("/home/there"));
+    // Also a script asks who sits there.
+    d.world.put("/home/s.sh", Kind::File, b"rm -i new\necho behind");
+    d.run("./s.sh");
+    d.shell.text("r");
+    d.settle();
+    assert!(!d.world.has("/home/new") && d.last().ends_with("behind"), "{}", d.last());
+}
+
+/// Folders below each other, and what they need.
+#[test]
+fn all_below() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.run("mkdir -p a/b; echo x > a/one; echo xyz > a/b/two");
+    assert_eq!(d.run("ls -R a"), "a:\nb, one (2)\n\na/b:\ntwo (4)");
+    assert_eq!(d.run("echo $(ls a/b/*)"), "a/b/two");
+    assert_eq!(d.run("ls a/b/*"), "two (4)");
+    assert_eq!(d.run("du -a a"), "     2  a/one\n     4  a/b/two\n     4  a/b\n     6  a");
+    assert_eq!(d.run("du -ac -d 1 a a/one"), "     2  a/one\n     4  a/b\n     6  a\n     2  a/one\n     8  total");
+    assert_eq!(d.run("du -d x a"), "du: -d x isn't a number");
 }
 
 #[test]
@@ -327,10 +370,10 @@ fn games_are_found_from_anywhere() {
     assert_eq!(d.run("run ringlet"), "(ringlet)");
 }
 
-/// Title, whether there is a picture, and what is said below it.
+/// Title, whether it isn't the one in front any more, and what is said below it.
 fn cards(d: &Desk) -> Vec<(String, bool, String)> {
     let parts = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts);
-    parts.filter_map(|p| if let Part::Guest { title, still, lines } = p { Some((title.clone(), still.is_some(), lines.iter().map(flat).collect::<Vec<_>>().join(" / "))) } else { None }).collect()
+    parts.filter_map(|p| if let Part::Guest { title, stands, lines } = p { Some((title.clone(), *stands != Stands::Here, lines.iter().map(flat).collect::<Vec<_>>().join(" / "))) } else { None }).collect()
 }
 
 #[test]
@@ -380,7 +423,7 @@ fn songs_and_pictures_are_found_from_anywhere() {
     for (path, kind) in [("/apps", Kind::Folder), ("/apps/ringlet", Kind::Game), ("/music", Kind::Folder), ("/music/Amber Waltz.xm", Kind::Game), ("/music/old", Kind::Folder), ("/music/old/bells.mod", Kind::Game), ("/music/notes.txt", Kind::File), ("/pictures", Kind::Folder), ("/pictures/lake.jpg", Kind::Game)] {
         d.world.put(path, kind, b"");
     }
-    for (typed, line) in [("run ring", "run ringlet "), ("run amb", "run \"Amber Waltz.xm\" "), ("run la", "run lake.jpg "), ("run not", "run not"), ("ls lak", "ls lak")] {
+    for (typed, line) in [("ringl", "ringlet "), ("run ring", "run ringlet "), ("run amb", "run \"Amber Waltz.xm\" "), ("run la", "run lake.jpg "), ("run not", "run not"), ("ls lak", "ls lak")] {
         d.shell.text(typed);
         d.press(0x2b);
         d.settle();
@@ -421,16 +464,18 @@ fn games() {
     assert!(d.world.on_screen);
     d.world.freeze();
     d.settle();
-    // It came down to the end, and what was above is a picture now.
-    let guests: Vec<bool> = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { still, .. } = p { Some(still.is_some()) } else { None }).collect();
-    assert_eq!(guests, [true, false]);
+    // It came down to the end, and what was above says so.
+    let guests: Vec<Stands> = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { stands, .. } = p { Some(*stands) } else { None }).collect();
+    assert_eq!(guests, [Stands::Open, Stands::Here]);
     d.run("ls | grep -i kra | run");
     assert_eq!(d.last(), "(Krakout)");
     d.world.freeze();
     d.settle();
     assert_eq!(d.run("stop"), "Krakout ended. Its state is kept.");
     let t = d.shell.transcript();
-    assert!(t.blocks.iter().flat_map(|b| &b.parts).all(|p| !matches!(p, Part::Guest { still: None, .. })));
+    let ended: Vec<_> = t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { title, stands, .. } = p { Some((title.as_str(), *stands)) } else { None }).collect();
+    assert_eq!(ended.last(), Some(&("Krakout", Stands::Ended)));
+    assert!(ended.iter().all(|g| g.1 != Stands::Here), "{ended:?}");
 }
 
 #[test]
@@ -484,7 +529,7 @@ fn some_are_missing() {
         ("mv fruit none new; echo $?; cat fruit", "mv: ~/none: not found\nmv: ~/new: not found\n1\napple"),
         ("cp fruit a.txt texts; cp -f texts texts; echo $?", "2 files\ncp: ~/texts: can't go into itself\n1"),
         ("ls none 2>/dev/null | wc -l; cat none | wc -l", "0\ncat: ~/none: not found\n0"),
-        ("ls -Q | wc -l", "ls: there is no -Q. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]\n0"),
+        ("ls -Q | wc -l", "ls: there is no -Q. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]\n0"),
         ("for f in none fruit; do cat $f; done; echo $?", "cat: ~/none: not found\napple\n0"),
         ("if cat none; then echo a; else echo b; fi", "cat: ~/none: not found\nb"),
     ] {
@@ -611,6 +656,13 @@ fn lines_from_before() {
         assert_eq!(d.shell.transcript().typing, line);
     }
     assert_eq!(d.world.data("/home/.history"), "echo one\necho two\nhistory\necho three\n");
+    d.press(0x29);
+    assert_eq!((d.run("history 2"), d.run("history -c")), ("history\necho three".into(), String::new()));
+    d.run("history");
+    d.press(0x52);
+    d.press(0x52);
+    assert_eq!(d.shell.transcript().typing, "history");
+    d.press(0x29);
     // Large ones become small again; long ones are read from their end.
     let large: String = (0..20_000).map(|i| format!("echo {i}\n")).collect();
     d.world.put("/home/.history", Kind::File, large.as_bytes());
@@ -650,7 +702,7 @@ fn the_rest() {
         assert_eq!(d.run(&format!("help {name}")), d.run(&format!("{name} --help")));
     }
     // What isn't an option is told in the same way by all.
-    for name in names.iter().filter(|n| !["echo", "printf", "expr", "test", "eval", "true", "false", "find", "set"].contains(n)) {
+    for name in names.iter().filter(|n| !["echo", "printf", "expr", "test", "eval", "let", "true", "false", "find", "set"].contains(n)) {
         let said = d.run(&format!("{name} -Q; echo $?"));
         assert!(said.starts_with(&format!("{name}: there is no -Q. Use: {name}")) && said.ends_with("\n2"), "{said}");
     }
@@ -689,23 +741,23 @@ fn a_stranger_is_helped() {
         ("cd /; dir -d /games", "/games"),
         ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
         ("man pwd", "pwd\nwhere you are\n-L -P  taken: there are no links"),
-        ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-d]"),
+        ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-R] [-d]"),
         ("clear --help", "clear\nempty the screen"),
         ("unset --help | head 1", "unset name ..."),
         ("sync", "sync: no such command. Here it is eject: store everything on a USB stick, so that it can be pulled out"),
         ("ping --help | tail 1", "> ping -c 10 192.0.2.1"),
         ("echo --help", "--help"),
-        ("ls --all", "ls: there is no --all, only options with one letter. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]"),
+        ("ls --all", "ls: there is no --all, only options with one letter. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]"),
         ("help volume", "volume [0 to 100]\na setting. volume alone shows a slider; volume 100 and volume = 100 are the same"),
         ("run nothing at all", "run: no game, app, song or picture begins with nothing at all"),
         ("cd my songs; pwd", "/games/My Songs"),
         ("cat ../home/Ein Brief.txt", "cat: ~/Ein: not found. With spaces it needs quotes: \"../home/Ein Brief.txt\""),
-        ("date now", "date: now: how to show it begins with a +. Use: date [+%Y-%m-%d]"),
+        ("date now", "date: now: how to show it begins with a +. Use: date [-u] [-I] [-d time | -r file] [+%Y-%m-%d]"),
     ] {
         assert_eq!(d.run(line), said, "{line}");
         d.run("cd /games");
     }
-    assert_eq!((d.run("ls -xh list.txt"), d.run("ls list.txt")), ("ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]".into(), "list.txt (27)".into()));
+    assert_eq!((d.run("ls -xh list.txt"), d.run("ls list.txt")), ("ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]".into(), "list.txt (27)".into()));
     // All of it in large letters: only an example may be longer.
     let names: Vec<String> = d.run("help all").lines().filter(|l| !l.starts_with(' ')).filter_map(|l| l.split(' ').next().map(String::from)).collect();
     for name in names {

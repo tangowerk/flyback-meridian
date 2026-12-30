@@ -64,6 +64,11 @@ impl Spot {
         matches!(self.command.as_str(), "" | "help" | "set") && !self.text.contains('/')
     }
 
+    /// What a line begins with, or the part behind a pipe.
+    pub fn is_command(&self) -> bool {
+        self.command.is_empty() && !self.text.contains('/')
+    }
+
     /// Apps, songs and pictures may be meant from any folder.
     pub fn wants_apps(&self) -> bool {
         self.command == "run" && !self.text.contains('/')
