@@ -1,7 +1,7 @@
 //! Files made here, as others write them and as nobody should: what was packed comes out, or it is said what is wrong. Never a panic, never more memory
 //! than was allowed.
 
-use luneo_beam_zip::{Entry, Fault, LIST, MOST, TAIL, Unpack, entries, find};
+use luneo_beam_zip::{Entries, Entry, Fault, LIST, MOST, TAIL, Unpack, find};
 use miniz_oxide::deflate::compress_to_vec;
 
 const LARGE: usize = 4 << 20;
@@ -85,7 +85,12 @@ fn list(zip: &[u8]) -> Result<Vec<Entry>, Fault> {
     let list = find(&zip[zip.len().saturating_sub(TAIL)..], zip.len() as u64)?;
     let at = usize::try_from(list.at).unwrap();
     assert!(list.len <= LIST && at + list.len <= zip.len());
-    entries(&zip[at..], &list)
+    let mut entries = Entries::new(&list);
+    loop {
+        if let Some(all) = entries.step(&zip[at..])? {
+            return Ok(all);
+        }
+    }
 }
 
 fn unpack(zip: &[u8], entry: &Entry) -> Result<Vec<u8>, Fault> {

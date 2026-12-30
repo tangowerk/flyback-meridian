@@ -21,4 +21,3 @@ pub use luneo_beam_systems::{Choice, FUNCTIONS, buttons, DRIVE_SOUND, DRIVE_SOUN
 pub use name::Name;
 pub use slow::Slow;
 pub use unzip::{Inside, Look, Member, Out, Unzip, member, members};
-pub use zipped::{Picked, pick};

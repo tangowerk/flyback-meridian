@@ -15,7 +15,7 @@ use inflate::{Inflate, Source};
 
 /// The list is found in so many bytes at the end of the file, or not at all.
 pub const TAIL: usize = END + 65535;
-/// Most files in one: their list is read in one go.
+/// Most files in one.
 pub const MOST: usize = 1000;
 /// Bytes of the longest list: each with a long name, and some more for what others write beside it.
 pub const LIST: usize = MOST * 400;
@@ -24,6 +24,8 @@ const END: usize = 22;
 const ENTRY: usize = 46;
 const LOCAL: usize = 30;
 const LONGEST: usize = 255;
+/// Files of the list in a step.
+const SOME: usize = 64;
 /// Bytes of a step.
 const STEP: usize = 4096;
 /// Deflate can't make more of one byte.
@@ -132,45 +134,72 @@ pub struct Entry {
     until: u64,
 }
 
-/// All files, in the order of the list. `data`: the bytes of the file at [`List::at`].
-pub fn entries(data: &[u8], list: &List) -> Result<Vec<Entry>, Fault> {
-    let data = data.get(..list.len).ok_or(Fault::Damaged)?;
-    let (mut all, mut folders, mut at) = (Vec::with_capacity(list.count), Vec::new(), 0);
-    for _ in 0..list.count {
-        let head = data.get(at..at + ENTRY).filter(|h| h.starts_with(b"PK\x01\x02")).ok_or(Fault::Damaged)?;
-        let short = |at: usize| le16(head, at).unwrap_or(0);
-        let long = |at: usize| le32(head, at).unwrap_or(0);
-        let (flags, method, name, more) = (short(8), short(10), short(28) as usize, short(30) as usize + short(32) as usize);
-        let (sum, packed, size, place) = (long(16), long(20), long(24), long(42));
-        if packed == u32::MAX || size == u32::MAX || place == u32::MAX {
-            return Err(Fault::Zip64);
-        }
-        if short(34) != 0 {
-            return Err(Fault::Parts);
-        }
-        let bytes = data.get(at + ENTRY..at + ENTRY + name).ok_or(Fault::Damaged)?;
-        at += ENTRY + name + more;
-        let mut name = read_name(bytes, flags & 1 << 11 != 0)?;
-        let is_folder = name.ends_with('/');
-        if is_folder {
-            name.pop();
-        }
-        check(&name)?;
-        let entry = Entry { name, size, packed, sum, method, is_locked: flags & 1 != 0, at: list.shift + place as u64, until: list.at };
-        if is_folder { folders.push(entry) } else { all.push(entry) }
+/// The list on its way to be read: 1000 names at once take longer than a turn may.
+pub struct Entries {
+    list: List,
+    all: Vec<Entry>,
+    folders: Vec<Entry>,
+    at: usize,
+}
+
+impl Entries {
+    pub fn new(list: &List) -> Self {
+        Self { list: *list, all: Vec::with_capacity(list.count), folders: Vec::new(), at: 0 }
     }
-    // Each ends before the next one begins, and the last one before the list. Folders have nothing in them, but a place.
-    let mut order: Vec<&mut Entry> = all.iter_mut().chain(&mut folders).collect();
-    order.sort_unstable_by_key(|e| e.at);
-    let mut next = list.at;
-    for e in order.into_iter().rev() {
-        let least = e.at + LOCAL as u64 + e.packed as u64;
-        if least > next {
-            return Err(if next == list.at { Fault::Damaged } else { Fault::Shared });
+
+    /// The next few. All files, in the order of the list, once it is read. `data`: the bytes of the file at [`List::at`].
+    pub fn step(&mut self, data: &[u8]) -> Result<Option<Vec<Entry>>, Fault> {
+        let data = data.get(..self.list.len).ok_or(Fault::Damaged)?;
+        let left = self.list.count - self.all.len() - self.folders.len();
+        self.read(data, left.min(SOME))?;
+        if left > SOME {
+            return Ok(None);
         }
-        (e.until, next) = (next, e.at);
+        self.place()?;
+        Ok(Some(core::mem::take(&mut self.all)))
     }
-    Ok(all)
+
+    fn read(&mut self, data: &[u8], count: usize) -> Result<(), Fault> {
+        for _ in 0..count {
+            let head = data.get(self.at..self.at + ENTRY).filter(|h| h.starts_with(b"PK\x01\x02")).ok_or(Fault::Damaged)?;
+            let short = |at: usize| le16(head, at).unwrap_or(0);
+            let long = |at: usize| le32(head, at).unwrap_or(0);
+            let (flags, method, name, more) = (short(8), short(10), short(28) as usize, short(30) as usize + short(32) as usize);
+            let (sum, packed, size, place) = (long(16), long(20), long(24), long(42));
+            if packed == u32::MAX || size == u32::MAX || place == u32::MAX {
+                return Err(Fault::Zip64);
+            }
+            if short(34) != 0 {
+                return Err(Fault::Parts);
+            }
+            let bytes = data.get(self.at + ENTRY..self.at + ENTRY + name).ok_or(Fault::Damaged)?;
+            self.at += ENTRY + name + more;
+            let mut name = read_name(bytes, flags & 1 << 11 != 0)?;
+            let is_folder = name.ends_with('/');
+            if is_folder {
+                name.pop();
+            }
+            check(&name)?;
+            let entry = Entry { name, size, packed, sum, method, is_locked: flags & 1 != 0, at: self.list.shift + place as u64, until: self.list.at };
+            if is_folder { self.folders.push(entry) } else { self.all.push(entry) }
+        }
+        Ok(())
+    }
+
+    /// Each ends before the next one begins, and the last one before the list. Folders have nothing in them, but a place.
+    fn place(&mut self) -> Result<(), Fault> {
+        let mut order: Vec<&mut Entry> = self.all.iter_mut().chain(&mut self.folders).collect();
+        order.sort_unstable_by_key(|e| e.at);
+        let mut next = self.list.at;
+        for e in order.into_iter().rev() {
+            let least = e.at + LOCAL as u64 + e.packed as u64;
+            if least > next {
+                return Err(if next == self.list.at { Fault::Damaged } else { Fault::Shared });
+            }
+            (e.until, next) = (next, e.at);
+        }
+        Ok(())
+    }
 }
 
 /// Letters of the first PCs from 128 on: a name is in them if it doesn't say otherwise.

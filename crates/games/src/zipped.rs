@@ -6,6 +6,8 @@ use luneo_beam_systems::{Ending, System};
 
 /// Names in a message: all of a large collection never fit on a TV set.
 const SAID: usize = 4;
+/// Disks whose names differ in one letter alone.
+const ROW: usize = 26;
 
 /// The files of one game.
 #[derive(Debug, PartialEq, Eq)]
@@ -19,22 +21,23 @@ pub struct Picked {
     pub only: bool,
 }
 
-struct File<'a> {
+/// A name in a .zip that is one of a game.
+pub(crate) struct File {
     at: usize,
-    name: &'a str,
+    name: String,
     system: System,
     ending: &'static Ending,
     /// If it is one of several disks.
     one: Option<OneOf>,
 }
 
-impl File<'_> {
+impl File {
     fn folder(&self) -> &str {
         self.name.rsplit_once('/').map_or("", |(folder, _)| folder)
     }
 
     fn stem(&self) -> &str {
-        last(self.name).rsplit_once('.').map_or("", |(stem, _)| stem)
+        last(&self.name).rsplit_once('.').map_or("", |(stem, _)| stem)
     }
 
     /// A disk of the same game, or the same file.
@@ -54,18 +57,17 @@ pub fn is_called(name: &str, typed: &str) -> bool {
 
 /// `zip`: its path, whose folder may say which system is meant if several have such files. `wanted`: the name in it, if somebody has said one.
 /// An error is for people.
-pub fn pick(zip: &str, names: &[&str], wanted: Option<&str>) -> Result<Picked, String> {
-    let games: Vec<File> = names.iter().enumerate().filter_map(|(at, name)| file(zip, at, name)).collect();
+pub(crate) fn pick(zip: &str, games: &[File], wanted: Option<&str>) -> Result<Picked, String> {
     if games.is_empty() {
-        return Err(if names.iter().any(|n| luneo_beam_systems::is_zip(n)) { "only other .zips are in it: unpack it" } else { "no game is in it" }.to_string());
+        return Err("no game is in it".to_string());
     }
-    let row = row(&games);
+    let row = row(games);
     let with = |one: &File| -> Vec<usize> {
         if let Some(row) = &row {
             return row.clone();
         }
-        fn key<'a>(g: &File<'a>) -> (Option<u16>, &'a str) {
-            (g.one.map(|o| o.number), g.name)
+        fn key(g: &File) -> (Option<u16>, &str) {
+            (g.one.map(|o| o.number), &g.name)
         }
         let mut all: Vec<&File> = Vec::new();
         for g in games.iter().filter(|g| g.is_with(one)) {
@@ -74,38 +76,43 @@ pub fn pick(zip: &str, names: &[&str], wanted: Option<&str>) -> Result<Picked, S
         all.iter().map(|g| g.at).collect()
     };
     let one = match wanted {
-        Some(typed) => games.iter().find(|g| g.name.eq_ignore_ascii_case(typed)).or_else(|| games.iter().find(|g| is_called(g.name, typed))).ok_or_else(|| format!("{typed} isn't in it, but {}", some(&games)))?,
+        Some(typed) => games.iter().find(|g| g.name.eq_ignore_ascii_case(typed)).or_else(|| games.iter().find(|g| is_called(&g.name, typed))).ok_or_else(|| format!("{typed} isn't in it, but {}", some(games)))?,
         None => &games[0],
     };
     let files = with(one);
     let only = files.len() == games.len();
     if wanted.is_none() && !only {
-        return Err(format!("several games are in it: {}. Take one: run {}/NAME", some(&games), last(zip)));
+        return Err(format!("several games are in it: {}. Take one: run {}/NAME", some(games), last(zip)));
     }
     if !one.ending.whole {
-        return Err(format!("{} is a hard disk, which is read and written in pieces: unpack the .zip", last(one.name)));
+        return Err(format!("{} is a hard disk, which is read and written in pieces: unpack the .zip", last(&one.name)));
     }
     let first = if wanted.is_some() { files.iter().position(|f| *f == one.at).unwrap_or(0) } else { 0 };
     Ok(Picked { system: one.system, files, first, only })
 }
 
-fn file<'a>(zip: &str, at: usize, name: &'a str) -> Option<File<'a>> {
+/// The file `name`, which is number `at` in the .zip with the path `zip`, if it is one of a game.
+pub(crate) fn file(zip: &str, at: usize, name: &str) -> Option<File> {
     // What a Mac puts beside each file has its ending, too.
     if last(name).starts_with("._") {
         return None;
     }
     let system = System::of_path(&format!("{zip}/{name}")).filter(|s| !s.about().app)?;
     let ending = system.endings().iter().find(|e| luneo_beam_systems::has_ending(name, e.name))?;
-    Some(File { at, name, system, ending, one: OneOf::new(system, last(name)) })
+    Some(File { at, name: name.to_string(), system, ending, one: OneOf::new(system, last(name)) })
 }
 
 /// All of them, if they are disks whose names differ in nothing but one digit or letter, from the first one on: whoever packs two games together
 /// calls them something. In their order.
 fn row(games: &[File]) -> Option<Vec<usize>> {
+    // More than there are letters are none. All names once for each letter of them would take long, too.
+    if !(2..=ROW).contains(&games.len()) {
+        return None;
+    }
     let first = &games[0];
     let stem = first.stem().as_bytes();
     let is_like = |g: &File| g.system == first.system && g.ending == first.ending && g.ending.disk && g.folder() == first.folder() && g.stem().len() == stem.len();
-    if games.len() < 2 || !games.iter().all(is_like) {
+    if !games.iter().all(is_like) {
         return None;
     }
     let small = |g: &File, i: usize| g.stem().as_bytes()[i].to_ascii_lowercase();
@@ -118,7 +125,7 @@ fn row(games: &[File]) -> Option<Vec<usize>> {
 /// "A, B, C and 5 more"
 fn some(games: &[File]) -> String {
     let mut names = vec![];
-    games.iter().take(SAID).for_each(|g| names.push(Name::new(g.name).as_str().to_string()));
+    games.iter().take(SAID).for_each(|g| names.push(Name::new(&g.name).as_str().to_string()));
     let more = games.len().saturating_sub(SAID);
     let last = if more > 0 { format!("{more} more") } else { names.pop().unwrap_or_default() };
     if names.is_empty() { last } else { format!("{} and {last}", names.join(", ")) }
@@ -129,7 +136,8 @@ mod tests {
     use super::*;
 
     fn of(zip: &str, names: &[&str], wanted: Option<&str>) -> Result<(System, Vec<usize>, usize, bool), String> {
-        pick(zip, names, wanted).map(|p| (p.system, p.files, p.first, p.only))
+        let games: Vec<File> = names.iter().enumerate().filter_map(|(at, name)| file(zip, at, name)).collect();
+        pick(zip, &games, wanted).map(|p| (p.system, p.files, p.first, p.only))
     }
 
     #[test]
@@ -171,7 +179,6 @@ mod tests {
         assert_eq!(no(&["1.nes", "2.nes", "3.nes", "4.nes", "5.nes", "6.nes"], None), "several games are in it: 1.nes, 2.nes, 3.nes, 4.nes and 2 more. Take one: run My Games.zip/NAME");
         assert_eq!(no(&["b.nes"], Some("a.nes")), "a.nes isn't in it, but b.nes");
         assert_eq!((no(&[], None), no(&["a.txt", "b.mod"], None)), ("no game is in it".to_string(), "no game is in it".to_string()));
-        assert_eq!(no(&["a.zip", "a.txt"], None), "only other .zips are in it: unpack it");
         assert_eq!(no(&["dos.img"], None), "dos.img is a hard disk, which is read and written in pieces: unpack the .zip");
     }
 }

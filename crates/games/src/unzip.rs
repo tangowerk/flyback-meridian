@@ -1,13 +1,15 @@
 //! Games out of .zips that somebody else reads, in small steps. What comes out is the game as if its files lay there: its states and settings, which
 //! go by the sum of its first file, are the same ones.
 
-use crate::zipped::{self, Picked, is_called, pick};
+use crate::zipped::{self, File, Picked, is_called, pick};
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
-use luneo_beam_systems::{System, has_ending};
-use luneo_beam_zip::{Entry, Fault, List, TAIL, Unpack, entries, find};
+use luneo_beam_systems::{System, has_ending, is_zip};
+use luneo_beam_zip::{Entries, Entry, Fault, List, TAIL, Unpack, find};
 
 /// The end of most .zips says it all. Only if something long is written behind it more is read.
 const END: usize = 4096;
+/// Names looked at in a step.
+const SOME: usize = 16;
 
 /// Which file of a .zip a game is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,7 +34,14 @@ pub struct Unzip {
     count: usize,
     chosen: usize,
     at: usize,
+    /// So many bytes all files of a game with such a name may have.
+    most: fn(&str) -> usize,
+    /// Where its list is, as long as that is being read.
+    list: Option<(usize, Entries)>,
     all: Vec<Entry>,
+    /// How many of them were looked at, and those that are of a game.
+    seen: usize,
+    games: Vec<File>,
     /// Those to unpack, the next one last.
     todo: Vec<usize>,
     unpack: Option<Unpack>,
@@ -54,17 +63,26 @@ pub struct Out {
 
 impl Unzip {
     /// `path`: of the chosen one, whose folder says which system is meant if in doubt. `wanted`: the name in it, if somebody has said one.
-    pub fn new(path: String, wanted: Option<String>, count: usize, chosen: usize) -> Self {
+    pub fn new(path: String, wanted: Option<String>, count: usize, chosen: usize, most: fn(&str) -> usize) -> Self {
         let out = Out { system: System::ALL[0], name: String::new(), disks: Vec::new(), first: 0, inside: Inside { name: String::new(), only: true }, size: 0 };
-        Self { path, wanted, count, chosen, at: 0, all: Vec::new(), todo: Vec::new(), unpack: None, out }
+        Self { path, wanted, count, chosen, at: 0, most, list: None, all: Vec::new(), seen: 0, games: Vec::new(), todo: Vec::new(), unpack: None, out }
     }
 
-    /// The next .zip is there: looks what is in it. `most`: so many bytes all files of a game with such a name may have. An error is for people.
-    pub fn open(&mut self, zip: &[u8], most: &dyn Fn(&str) -> usize) -> Result<(), String> {
-        self.all = whole(zip).map_err(|why| why.to_string())?;
-        let names: Vec<&str> = self.all.iter().map(|e| e.name.as_str()).collect();
+    /// The next .zip is there. An error is for people.
+    pub fn open(&mut self, zip: &[u8]) -> Result<(), String> {
+        let list = find(&zip[zip.len().saturating_sub(TAIL)..], zip.len() as u64).map_err(|why| why.to_string())?;
+        let at = usize::try_from(list.at).map_err(|_| Fault::Damaged.to_string())?;
+        (self.list, self.seen, self.games) = (Some((at, Entries::new(&list))), 0, Vec::new());
+        Ok(())
+    }
+
+    /// All names were looked at: which files are the game?
+    fn choose(&mut self) -> Result<(), String> {
+        if self.games.is_empty() && self.all.iter().any(|e| is_zip(&e.name)) {
+            return Err("only other .zips are in it: unpack it".to_string());
+        }
         let is_chosen = self.at == self.chosen;
-        let Picked { system, files, first, only } = pick(&self.path, &names, self.wanted.as_deref().filter(|_| is_chosen))?;
+        let Picked { system, files, first, only } = pick(&self.path, &self.games, self.wanted.as_deref().filter(|_| is_chosen))?;
         let (about, out) = (system.about(), &mut self.out);
         if let Some(e) = files.iter().map(|i| &self.all[*i]).find(|e| e.size as usize > about.zip_kb << 10) {
             return Err(format!("{} would have {} KB, more than any game for the {}", e.name, e.size.div_ceil(1024), about.title));
@@ -80,7 +98,7 @@ impl Unzip {
             out.name = zipped::last(name).to_string();
         }
         out.size += files.iter().map(|i| self.all[*i].size as usize).sum::<usize>();
-        let most = most(name);
+        let most = (self.most)(name);
         if out.size > most {
             return Err(format!("{} MB are too much, at most {} MB: all disks of a game count", out.size.div_ceil(1 << 20), most >> 20));
         }
@@ -89,9 +107,27 @@ impl Unzip {
         Ok(())
     }
 
-    /// Unpacks some thousand bytes. True: all of this .zip is there, and the next one can come.
+    /// Looks at some names, or unpacks some thousand bytes. True: all of this .zip is there, and the next one can come.
     pub fn step(&mut self, zip: &[u8]) -> Result<bool, String> {
         let why = |why: Fault| why.to_string();
+        if let Some((at, entries)) = &mut self.list {
+            if let Some(all) = entries.step(zip.get(*at..).unwrap_or_default()).map_err(why)? {
+                (self.all, self.list) = (all, None);
+                if self.all.is_empty() {
+                    self.choose()?;
+                }
+            }
+            return Ok(false);
+        }
+        if self.seen < self.all.len() {
+            let to = self.all.len().min(self.seen + SOME);
+            self.games.extend((self.seen..to).filter_map(|i| zipped::file(&self.path, i, &self.all[i].name)));
+            self.seen = to;
+            if to == self.all.len() {
+                self.choose()?;
+            }
+            return Ok(false);
+        }
         if let Some(unpack) = &mut self.unpack {
             if unpack.step(zip).map_err(why)?
                 && let Some(done) = self.unpack.take()
@@ -114,16 +150,10 @@ impl Unzip {
     }
 }
 
-fn whole(zip: &[u8]) -> Result<Vec<Entry>, Fault> {
-    let list = find(&zip[zip.len().saturating_sub(TAIL)..], zip.len() as u64)?;
-    let at = usize::try_from(list.at).map_err(|_| Fault::Damaged)?;
-    entries(zip.get(at..).ok_or(Fault::Damaged)?, &list)
-}
-
 /// What is in a .zip, from as little of it as is needed.
 pub struct Look {
     size: u64,
-    list: Option<List>,
+    list: Option<(List, Entries)>,
     /// What is wanted from `at` on, and how much of it is there.
     data: Vec<u8>,
     at: u64,
@@ -156,17 +186,18 @@ impl Look {
         self.got = (self.got + bytes).min(self.data.len());
     }
 
-    /// Once `rest` is empty: all files in it, or `None` if there is more to read.
+    /// Once `rest` is empty: all files in it, or `None` if there is more to do.
     pub fn poll(&mut self) -> Result<Option<Vec<Entry>>, Fault> {
-        if let Some(list) = &self.list {
-            return entries(&self.data, list).map(Some);
+        if let Some((list, entries)) = &mut self.list {
+            return entries.step(&self.data[(list.at - self.at) as usize..]);
         }
         match find(&self.data, self.size) {
-            // What is there already needn't be read again.
-            Ok(list) if list.at >= self.at => return entries(&self.data[(list.at - self.at) as usize..], &list).map(Some),
             Ok(list) => {
-                self.want(list.at, list.len);
-                self.list = Some(list);
+                // What is there already needn't be read again.
+                if list.at < self.at {
+                    self.want(list.at, list.len);
+                }
+                self.list = Some((list, Entries::new(&list)));
             }
             Err(Fault::NotAZip) if self.at > 0 && self.data.len() < TAIL => self.end(TAIL),
             Err(why) => return Err(why),
@@ -199,20 +230,22 @@ impl Member {
 /// What is in this folder of the .zip at the path `zip`, `""`: in the .zip itself. Folders first, then by name. `None`: there is no such folder.
 pub fn members(all: &[Entry], zip: &str, folder: &str) -> Option<Vec<Member>> {
     let folder = folder.trim_matches('/');
-    let less = |a: &Member, b: &Member| (!a.is_folder).cmp(&!b.is_folder).then_with(|| small(&a.name).cmp(small(&b.name)));
-    let (mut list, mut order): (Vec<Member>, Vec<u16>) = (Vec::new(), Vec::new());
+    // Folders first. The names in small letters are made once, not whenever two are compared.
+    let key = |m: &Member| (!m.is_folder, m.name.to_lowercase());
+    let (mut list, mut order): (Vec<((bool, String), Member)>, Vec<u16>) = (Vec::new(), Vec::new());
     for e in all {
         let Some(rest) = inside(&e.name, folder) else { continue };
         let member = rest.split_once('/').map_or_else(|| Member::file(e, zip), |(name, _)| Member::folder(name));
         // In order all the time, and only their numbers move.
-        let at = order.partition_point(|i| less(&list[*i as usize], &member).is_lt());
-        let is_there = member.is_folder && order.get(at).is_some_and(|i| less(&list[*i as usize], &member).is_eq());
+        let key = key(&member);
+        let at = order.partition_point(|i| list[*i as usize].0 < key);
+        let is_there = member.is_folder && order.get(at).is_some_and(|i| list[*i as usize].0 == key);
         if !is_there {
             order.insert(at, list.len() as u16);
-            list.push(member);
+            list.push((key, member));
         }
     }
-    (!list.is_empty() || folder.is_empty()).then(|| order.into_iter().map(|i| list[i as usize].clone()).collect())
+    (!list.is_empty() || folder.is_empty()).then(|| order.into_iter().map(|i| list[i as usize].1.clone()).collect())
 }
 
 /// The file or folder of this name in a .zip.
@@ -222,10 +255,6 @@ pub fn member(all: &[Entry], zip: &str, name: &str) -> Option<Member> {
         Some(e) => Some(Member::file(e, zip)),
         None => all.iter().any(|e| inside(&e.name, name).is_some()).then(|| Member::folder(zipped::last(name))),
     }
-}
-
-fn small(name: &str) -> impl Iterator<Item = char> {
-    name.chars().flat_map(char::to_lowercase)
 }
 
 /// `name` without `folder` before it.

@@ -20,12 +20,14 @@ pub struct Packed {
     /// The one in `data` is open.
     is_open: bool,
     began: u64,
+    /// The longest piece of a turn that it took.
+    longest: u64,
 }
 
 impl Packed {
     /// `path`: of the chosen one. `set`: all .zips of the game, `chosen` is one of them.
     pub fn new(path: String, wanted: Option<String>, set: &[Stored], chosen: usize) -> Self {
-        Self { unzip: Some(Unzip::new(path, wanted, set.len(), chosen)), loads: set.iter().rev().map(|d| Load::new(*d)).collect(), data: Vec::new(), is_open: false, began: 0 }
+        Self { unzip: Some(Unzip::new(path, wanted, set.len(), chosen, most)), loads: set.iter().rev().map(|d| Load::new(*d)).collect(), data: Vec::new(), is_open: false, began: 0, longest: 0 }
     }
 
     /// Call until there is something. An error is for people.
@@ -40,13 +42,15 @@ impl Packed {
         let start = time::micros();
         if !self.is_open {
             self.began = start;
-            unzip.open(&self.data, &most)?;
+            unzip.open(&self.data)?;
             self.is_open = true;
             return Ok(None);
         }
         while time::micros() < start + PIECE_US {
-            if unzip.step(&self.data)? {
-                println!("a .zip of {} KB unpacked in {} us", self.data.len().div_ceil(1024), time::micros() - self.began);
+            let is_done = unzip.step(&self.data)?;
+            self.longest = self.longest.max(time::micros() - start);
+            if is_done {
+                println!("a .zip of {} KB unpacked in {} us, at most {} us in a turn", self.data.len().div_ceil(1024), time::micros() - self.began, self.longest);
                 (self.data, self.is_open) = (Vec::new(), false);
                 self.loads.pop();
                 break;
@@ -97,7 +101,10 @@ impl Look {
         while time::micros() < self.asked + PIECE_US {
             let (from, rest) = look.rest();
             if rest.is_empty() {
-                return look.poll().map_err(wrong).map_or_else(|why| Poll::Ready(Err(why)), |all| all.map_or(Poll::Pending, |all| Poll::Ready(Ok(all))));
+                match look.poll().map_err(wrong)? {
+                    Some(all) => return Poll::Ready(Ok(all)),
+                    None => continue,
+                }
             }
             match ready!(shelf.at(self.user, &self.path, |t, p| t.read(p, from, rest)))? {
                 0 => return Poll::Ready(Err(wrong(zip::Fault::Damaged))),
