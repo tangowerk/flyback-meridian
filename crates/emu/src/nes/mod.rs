@@ -61,20 +61,18 @@ fn number(region: Region) -> u8 {
     }
 }
 
-/// What a player holds. The two buttons lie as on the real controller: B is the first one, A to the right of it; those above them do the same.
+/// What a player holds. The two buttons lie as on the real controller: B is the first one, A to the right of it.
 fn held(pad: Pad) -> u8 {
     let map = [
-        (Pad::EAST | Pad::NORTH, buttons::A), (Pad::FIRE | Pad::WEST, buttons::B), (Pad::SELECT, buttons::SELECT), (Pad::START, buttons::START),
+        (Pad::EAST, buttons::A), (Pad::FIRE, buttons::B), (Pad::SELECT, buttons::SELECT), (Pad::START, buttons::START),
         (Pad::UP, buttons::UP), (Pad::DOWN, buttons::DOWN), (Pad::LEFT, buttons::LEFT), (Pad::RIGHT, buttons::RIGHT),
     ];
     map.iter().filter(|(from, _)| pad.has(*from)).fold(0, |all, (_, to)| all | to)
 }
 
-/// The same on a keyboard, for the first player: the arrows, X or space for A, the key left of X for B, Enter for Start, Tab or the right shift for Select.
-const KEYS: [(u8, u8); 11] = [
-    (0x1B, buttons::A), (0x2C, buttons::A), (0x1D, buttons::B), (0x28, buttons::START), (0x2B, buttons::SELECT), (0xE5, buttons::SELECT), (0x52, buttons::UP), (0x51, buttons::DOWN),
-    (0x50, buttons::LEFT), (0x4F, buttons::RIGHT), (0x58, buttons::START),
-];
+/// More keys for the first player: X or space for A, the key left of X for B, Enter for Start, Tab or the right shift for Select. The arrows and the keypad are its
+/// controller already, before the machine hears of them.
+const KEYS: [(u8, u8); 6] = [(0x1B, buttons::A), (0x2C, buttons::A), (0x1D, buttons::B), (0x28, buttons::START), (0x2B, buttons::SELECT), (0xE5, buttons::SELECT)];
 
 /// The cross can't be pressed on two sides at once: games do strange things then.
 fn possible(mut held: u8) -> u8 {

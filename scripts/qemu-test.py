@@ -2703,6 +2703,72 @@ def test_viewer():
     check_card(VIEWER_CARD)
 
 
+NES_CARD = ROOT / "target/test-nes-card.img"
+
+
+def nes(again, qmp_path, wait, port):
+    """A game for the NES: its picture in a mode of its own, a key, its settings, its folder, and the memory with the battery. `again`: after the power was gone."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    def shows(what, size):
+        end = time.monotonic() + 30
+        while True:
+            screenshot(qmp_path, "qemu-nes")
+            _, now, _, data = (ROOT / "target/qemu-nes.ppm").read_bytes().split(b"\n", 3)
+            if now == size and len(set(data[i:i + 3] for i in range(0, len(data), 3))) > 8:
+                return
+            assert time.monotonic() < end, f"{what}: {now}"
+            time.sleep(0.2)
+
+    ask("start|/games/nes/Probe.nes", 'Ok("done")')
+    # It counts its starts where the battery is.
+    starts, place = "read|/nes/memory|24576", "read|/nes/memory|19"
+    until_said(starts, 'Ok("64 \\"\\\\u{1}')
+    if again:
+        # It went on where it was, and the button on the console leaves what is with the battery.
+        assert not answered(place, 'Ok("64 \\"<', timeout=1), "it began anew"
+        ask("reset|", 'Ok("done")')
+        until_said(starts, 'Ok("64 \\"\\\\u{2}')
+        until_said(place, 'Ok("64 \\"<')
+        ask("start|/games/nes/Probe (Europe).nes", 'Ok("done")')
+        assert wait("NES-PAL"), "no PAL mode"
+        quiet(answered)
+        return
+    shows("the game", b"256 240")
+    ask("list|/nes", 'Ok("cpu:Folder:0 | states:Folder:0 | video:Folder:0 | memory:File:65536")')
+    until_said(place, 'Ok("64 \\"<')
+    keys.press("127.0.0.1", "=4f", port=port)
+    end = time.monotonic() + 10
+    while answered(place, 'Ok("64 \\"<', timeout=1):
+        assert time.monotonic() < end, "the key does nothing"
+    ask("options|", 'Ok("region auto | palette neutral | overscan show | sprite-limit on | sound nes')
+    ask("option|palette|1", 'Ok("done")')
+    ask("start|/games/nes/Unknown.nes", 'mapper 200')
+    quiet(answered)
+
+
+def test_nes():
+    make_card(NES_CARD)
+    probe = (ROOT / "crates/emu-check/nes/probe.nes").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        (folder := pathlib.Path(tmp, "games/nes")).mkdir(parents=True)
+        (folder / "Probe.nes").write_bytes(probe)
+        # Another game: a byte that nobody uses.
+        (folder / "Probe (Europe).nes").write_bytes(probe[:0x3F10] + b"\0" + probe[0x3F11:])
+        (folder / "Unknown.nes").write_bytes(probe[:6] + b"\x82\xC0" + probe[8:])
+        subprocess.run(["mcopy", "-s", "-i", f"{NES_CARD}@@1048576", folder.parent, "::"], check=True)
+    for again in (False, True):
+        log = run("nes again" if again else "nes", "systems", "ready", functools.partial(nes, again), ("-drive", f"if=sd,format=raw,file={NES_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(NES_CARD)
+
+
 RINGLET_CARD = ROOT / "target/test-ringlet-card.img"
 
 
@@ -4812,7 +4878,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_ringlet, test_pull, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
