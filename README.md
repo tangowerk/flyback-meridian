@@ -356,10 +356,10 @@ have to be in the same network, and nothing has to be paired. The new version st
 
 The receiver only takes updates signed with the key in `update.pub` on its card. In the image that is the project's; an empty file refuses all updates. For kernels of your own:
 
-1. `beam-update keygen my.key update.pub` makes a key. Keep `my.key` to yourself.
+1. `beam-update keygen ~/my.key update.pub` makes a key. Keep `~/my.key` to yourself, outside of the repository.
 2. Switch off, copy `update.pub` to the card in a PC, over the one that is there. Over the network that isn't possible: whoever is let in shall not be able to change it. From now on the
    project's updates are refused (`wrong signature`), until its [update.pub](boot/update.pub) is back.
-3. `LUNEO_BEAM_UPDATE_KEY=my.key scripts/ota.sh run ADDRESS` builds a kernel and starts it until the next restart, `install` instead of `run` for good.
+3. `LUNEO_BEAM_UPDATE_KEY=~/my.key scripts/ota.sh run ADDRESS` builds a kernel and starts it until the next restart, `install` instead of `run` for good.
 
 ### Safety
 
