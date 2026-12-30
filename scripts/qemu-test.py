@@ -1485,42 +1485,46 @@ def test_saved_cut():
         log = run(name, "keys", "ready", functools.partial(saves, again, None, 0), ("-drive", drive))
         assert "not written" not in log
 
+    def after_each_write(name, card):
+        """Saves over the state on this card. What it was like after each write, in short; and the card as it was between the two names."""
+        replay, middle, log = (card.with_name(f"{card.name}.{what}") for what in ("replay", "middle", "writes"))
+        shutil.copy(card, replay)
+        log.write_bytes(b"")
+        old, seen = state(card)[0], []
+        saved(name, True, f"if=sd,driver=blklogwrites,file.driver=raw,file.file.filename={card},log.driver=file,log.filename={log}")
+        new, both = state(card)
+        assert is_whole_state(new) and new != old and not both
+        with replay.open("r+b", buffering=0) as f:
+            for n, (place, data) in enumerate(writes_to(log)):
+                f.seek(place)
+                f.write(data)
+                now, both = state(replay)
+                assert now in (old, new), f"{name}, after write {n}: neither the old nor the new one, {len(now)} bytes"
+                was = ("old" if now == old else "new") + (", both names" if both else "")
+                if [was] != seen[-1:]:
+                    print(f"saved_cut: {name}, after write {n}: {was}")
+                    seen.append(was)
+                    if was == "new, both names":
+                        shutil.copy(replay, middle)
+        assert replay.read_bytes() == card.read_bytes(), "not all writes are in the log"
+        check_card(card, cut=True, behind=True)
+        replay.unlink()
+        log.unlink()
+        return seen, middle
+
     saved("saved", False, drive)
     old = state()[0]
     assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
-
-    # The card before, which gets one write after the other.
-    replay, middle, writes = CUT_CARD.with_suffix(".replay"), CUT_CARD.with_suffix(".middle"), CUT_CARD.with_suffix(".writes")
-    shutil.copy(CUT_CARD, replay)
-    writes.write_bytes(b"")
-    saved("saved over it", True, f"if=sd,driver=blklogwrites,file.driver=raw,file.file.filename={CUT_CARD},log.driver=file,log.filename={writes}")
-    new, seen = state()[0], []
-    assert is_whole_state(new) and new != old and not state()[1]
-    with replay.open("r+b", buffering=0) as card:
-        for n, (place, data) in enumerate(writes_to(writes)):
-            card.seek(place)
-            card.write(data)
-            now, both = state(replay)
-            assert now in (old, new), f"after write {n}: neither the old nor the new one, {len(now)} bytes"
-            was = ("old" if now == old else "new") + (", both names" if both else "")
-            if [was] != seen[-1:]:
-                print(f"saved_cut: after write {n}: {was}")
-                seen.append(was)
-                if was == "new, both names":
-                    # Two names with the same contents: no order, but both are marked, so that neither gives them back.
-                    shutil.copy(replay, middle)
-                else:
-                    check_card(replay, cut=True, behind=True)
-    assert replay.read_bytes() == CUT_CARD.read_bytes(), "not all writes are in the log"
+    seen, middle = after_each_write("saved over it", CUT_CARD)
     # The menu's opening writes a state of its own before, which has another name.
     assert seen == ["old", "old, both names", "new, both names", "new"], seen
+    # A cut in the middle leaves two names for the same contents. The next save brings that in order, and the power may go then, too: what it writes
+    # must not lie where the only good state is.
+    seen, again = after_each_write("saved after a cut between the names", middle)
+    assert seen[0] == "old, both names" and seen[-2:] == ["new, both names", "new"], seen
+    middle.unlink()
+    again.unlink()
 
-    # Such a cut leaves two names for the same contents. The next one that is written brings that in order.
-    saved("saved after a cut between the names", True, f"if=sd,format=raw,file={middle}")
-    assert is_whole_state(state(middle)[0]) and not state(middle)[1]
-    check_card(middle, cut=True, behind=True)
-
-    old = new
     for cut in range(3):
         after = random.uniform(0.1, 2.5)
         print(f"saved_cut: after {after:.2f} s")
@@ -1530,8 +1534,6 @@ def test_saved_cut():
     saved("saved after the cuts", True, drive)
     assert is_whole_state(state()[0]) and not state()[1]
     check_card(CUT_CARD, cut=True, behind=True)
-    for path in (replay, middle, writes):
-        path.unlink()
 
 
 GROW_CARD = ROOT / "target/test-grow-card.img"
