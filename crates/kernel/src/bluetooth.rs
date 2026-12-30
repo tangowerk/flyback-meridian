@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
 use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
 use luneo_beam_home::{Air, Fault, Near, Paired, Seek};
-use luneo_beam_usb::{Buttons, Kind, Link, Protocol, Reader, Who};
+use luneo_beam_usb::{Buttons, Decoder, Link, Moved, Reader, Who};
 
 /// The chip's own firmware breaks down over the first encryption. This file comes from its maker and is on the card beside its licence.
 const PATCH: &str = "/firmware/BCM4345C0.hcd";
@@ -47,7 +47,12 @@ enum State {
 
 struct Device {
     link: u16,
-    reader: Reader,
+    /// Of a controller.
+    reader: Option<Reader>,
+    /// Of a keyboard, a mouse, or both.
+    decoder: Option<Decoder>,
+    /// Reports for the log. What is typed never goes there.
+    shown: u8,
     who: Who,
     /// What it calls itself.
     name: String,
@@ -61,13 +66,15 @@ pub struct Bluetooth {
     devices: Vec<Device>,
     /// The pairings of the card have been read.
     knows: bool,
+    /// Lines there that only another version understands. They stay as they are.
+    strange: Vec<Paired>,
     /// Where in `Desk::found` those are that a person sees.
     near: Vec<usize>,
 }
 
 impl Bluetooth {
     pub fn new(desk: Rc<RefCell<Desk>>) -> Self {
-        Self { state: State::Off, desk, devices: Vec::new(), knows: false, near: Vec::new() }
+        Self { state: State::Off, desk, devices: Vec::new(), knows: false, strange: Vec::new(), near: Vec::new() }
     }
 
     /// Call in every turn of the main loop. Rarely more than a look at two things: it needn't be in there.
@@ -75,9 +82,11 @@ impl Bluetooth {
     pub fn poll(&mut self, wanted: bool, mac: [u8; 6], keys: &Keys, shelf: &mut Shelf, air: &mut Air) {
         if air.known && !core::mem::replace(&mut self.knows, true) {
             self.desk.borrow_mut().bonds = air.paired.iter().filter_map(|p| Bond::read(&p.line)).collect();
+            self.strange = air.paired.iter().filter(|p| Bond::read(&p.line).is_none()).cloned().collect();
+            self.show(keys, air);
         }
         if let Some(seek) = air.seek.take() {
-            self.seek(seek, air);
+            self.seek(seek, keys, air);
         }
         match &mut self.state {
             State::Off if wanted => {
@@ -91,8 +100,8 @@ impl Bluetooth {
                 stop();
                 while self.desk.borrow_mut().take_news().is_some() {}
                 self.devices.drain(..).for_each(|d| d.gone(keys));
-                (air.state, air.works) = (String::new(), false);
-                self.show(air);
+                (air.state, air.works, air.code) = (String::new(), false, None);
+                self.show(keys, air);
                 println!("bluetooth: off");
             }
             State::Reads(patch) => {
@@ -137,28 +146,34 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
         let is_report = matches!(news, News::Report { .. } | News::Step(_));
         self.take(news, keys, air);
         if !is_report {
-            self.show(air);
+            self.show(keys, air);
         }
     }
 
     /// Who is known, and who of them is here.
-    fn show(&self, air: &mut Air) {
+    fn show(&self, keys: &Keys, air: &mut Air) {
         let here = |b: &Bond| self.devices.iter().any(|d| d.who.socket == b.who());
-        air.paired = self.desk.borrow().bonds.iter().map(|b| Paired { name: b.title.clone(), here: here(b), line: b.write() }).collect();
+        air.paired = self.desk.borrow().bonds.iter().map(|b| Paired { name: b.title.clone(), here: here(b), line: b.write() }).chain(self.strange.iter().cloned()).collect();
+        let waits = !matches!(self.state, State::Off | State::Lacks) && self.desk.borrow().bonds.iter().any(|b| b.with_code);
+        let here = self.devices.iter().any(|d| d.decoder.as_ref().is_some_and(Decoder::is_keyboard));
+        keys.set_radio((here || waits).then_some(here));
     }
 
-    fn seek(&mut self, seek: Seek, air: &mut Air) {
+    fn seek(&mut self, seek: Seek, keys: &Keys, air: &mut Air) {
         let mut desk = self.desk.borrow_mut();
+        let known = desk.bonds.len();
         desk.wish = match seek {
             Seek::Look(seconds) => Some(Wish::Look(seconds)),
             Seek::Pair(place) => Some(Wish::Pair(self.near.get(place).copied().unwrap_or(usize::MAX))),
-            // Nobody is connected.
-            Seek::Forget(place) if matches!(self.state, State::Off) => {
-                if place < desk.bonds.len() {
+            // Nobody is connected, or nobody here understands it.
+            Seek::Forget(place) if place >= known || matches!(self.state, State::Off) => {
+                if place < known {
                     desk.bonds.remove(place);
+                } else if place - known < self.strange.len() {
+                    self.strange.remove(place - known);
                 }
                 drop(desk);
-                self.show(air);
+                self.show(keys, air);
                 air.changed = true;
                 return;
             }
@@ -166,20 +181,23 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
         };
     }
 
-    /// A made-up controller, as if the radio had it: `o`, how long its name is, the name and its description; `r` and the number and the bytes of a report; `c`: it has gone.
+    /// Made-up devices, as if the radio had them, each with a number: `o`, the number, maker and product, 1 for new and 2 for may type, how long its name is, the name and
+    /// its description; `r`, the number, that of the report, and its bytes; `c` and the number: it has gone. `k` and a code to be typed.
     #[cfg(feature = "test-keys")]
     pub fn pretend(&mut self, data: &[u8], keys: &Keys, air: &mut Air) -> bool {
-        const LINK: u16 = 0xFFF;
+        let link = |n: u8| 0xF00 + u16::from(n);
         let news = match data.strip_prefix(b"LB-AIR") {
-            Some([b'o', len, rest @ ..]) if let Some((name, description)) = rest.split_at_checked(*len as usize) => {
-                let input = luneo_beam_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor: 0x045E, product: 0x0B13, description: description.to_vec(), reports: Vec::new() };
-                News::Opened { link: LINK, who: 7, input }
+            Some([b'o', n, a, b, c, d, how, len, rest @ ..]) if let Some((name, description)) = rest.split_at_checked(*len as usize) => {
+                let (vendor, product) = (u16::from_le_bytes([*a, *b]), u16::from_le_bytes([*c, *d]));
+                let input = luneo_beam_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor, product, description: description.to_vec(), reports: Vec::new() };
+                News::Opened { link: link(*n), who: 7 + u32::from(*n), input, is_new: how & 1 != 0, types: how & 2 != 0 }
             }
-            Some([b'r', number, data @ ..]) => News::Report { link: LINK, number: *number, data: data.to_vec() },
-            Some(b"c") => News::Closed { link: LINK },
+            Some([b'r', n, number, data @ ..]) => News::Report { link: link(*n), number: *number, data: data.to_vec() },
+            Some([b'c', n]) => News::Closed { link: link(*n) },
+            Some([b'k', code @ ..]) => News::Code(code.first_chunk().map(|c| u32::from_le_bytes(*c))),
             _ => return false,
         };
-        self.take(news, keys, air);
+        self.hear(news, keys, air);
         true
     }
 
@@ -193,19 +211,32 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
                 println!("bluetooth: {why}");
                 (air.state, air.works) = (format!("doesn't work: {why}"), false);
             }
-            News::Opened { link, who, input } => {
-                let kind = Kind::Hid { protocol: Protocol::Other, boot: false, descriptor: 0 };
+            News::Opened { link, who, input, is_new, types } => {
                 let id = (input.vendor, input.product);
-                let Some(reader) = Reader::new(kind, &input.description, id, 0) else {
-                    println!("bluetooth: {:04x}:{:04x} isn't a controller; its description: {:02x?}", id.0, id.1, input.description);
+                let reader = Reader::by_radio(&input.description, id);
+                // Many controllers have the keys of a remote beside their own: those are the reader's.
+                let decoder = Decoder::described(&input.description, types).filter(|d| reader.is_none() || d.is_keyboard());
+                if reader.is_none() && decoder.is_none() {
+                    println!("bluetooth: {:04x}:{:04x} is of no use; its description: {:02x?}", id.0, id.1, input.description);
+                    if is_new {
+                        air.why = Some("Beam doesn't know what to do with it".into());
+                        let mut desk = self.desk.borrow_mut();
+                        desk.wish = desk.bonds.iter().position(|b| b.who() == who).map(Wish::Forget);
+                    }
                     return;
-                };
+                }
+                air.done |= is_new;
                 let who = Who { id, socket: who, number: 0 };
                 // Else as it called itself when it was paired.
                 let name = if input.name.is_empty() { self.desk.borrow().bonds.iter().find(|b| b.who() == who.socket).map_or(String::new(), |b| b.title.clone()) } else { input.name };
-                let player = plug(keys, who, &name);
-                println!("bluetooth: controller {:04x}:{:04x}, player {player:?}", id.0, id.1);
-                self.devices.push(Device { link, reader, who, name, player });
+                let player = reader.as_ref().and_then(|_| plug(keys, who, &name));
+                let what = match &decoder {
+                    None => "controller",
+                    Some(d) if d.is_keyboard() => "keyboard",
+                    Some(_) => "mouse",
+                };
+                println!("bluetooth: {what} {:04x}:{:04x}, player {player:?}", id.0, id.1);
+                self.devices.push(Device { link, reader, decoder, shown: 0, who, name, player });
             }
             News::Report { link, number, data } => {
                 let Some(d) = self.devices.iter_mut().find(|d| d.link == link) else { return };
@@ -213,28 +244,31 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
                 let mut report = Vec::with_capacity(1 + data.len());
                 report.extend((number > 0).then_some(number));
                 report.extend(data);
-                let Some(state) = d.reader.report(&report) else { return };
-                if d.player.is_none() && state.buttons != Buttons::NONE {
-                    d.player = plug(keys, d.who, &d.name);
-                }
-                if let Some(player) = d.player {
-                    keys.update_pad(player, state);
-                }
+                d.report(&report, keys);
             }
             News::Closed { link } => {
                 if let Some(at) = self.devices.iter().position(|d| d.link == link) {
                     self.devices.remove(at).gone(keys);
-                    println!("bluetooth: a controller has gone");
+                    println!("bluetooth: a device has gone");
                 }
             }
+            // It never goes to the log.
+            News::Code(code) => air.code = code,
             News::Bonds => air.changed = true,
             // Names and addresses of others never go to the log.
             News::Found => {
                 self.near.clear();
                 air.near.clear();
-                for (i, f) in self.desk.borrow().found.iter().enumerate().filter(|(_, f)| f.kind == Seen::Pad) {
+                for (i, f) in self.desk.borrow().found.iter().enumerate(){
+                    let kind = match f.kind {
+                        Seen::Pad => "controller",
+                        Seen::Keyboard => "keyboard",
+                        Seen::Mouse => "mouse",
+                        Seen::Input => "device",
+                        Seen::Other => continue,
+                    };
                     self.near.push(i);
-                    air.near.push(Near { kind: "controller", name: f.name.clone(), strength: f.strength });
+                    air.near.push(Near { kind, name: f.name.clone(), strength: f.strength });
                 }
             }
             News::Step(what) => println!("bluetooth: {what}"),
@@ -259,7 +293,29 @@ fn plug(keys: &Keys, who: Who, name: &str) -> Option<usize> {
 }
 
 impl Device {
-    fn gone(self, keys: &Keys) {
+    fn report(&mut self, report: &[u8], keys: &Keys) {
+        if let Some(decoder) = &mut self.decoder {
+            let moved = decoder.report(report, |key, down| keys.push(key, down));
+            if let Some(m) = moved.filter(|m| *m != Moved::default()) {
+                keys.move_mouse(m.x, m.y, m.wheel);
+            }
+        } else if self.shown < 4 {
+            self.shown += 1;
+            println!("bluetooth: it sends {report:02x?}");
+        }
+        let Some(state) = self.reader.as_mut().and_then(|r| r.report(report)) else { return };
+        if self.player.is_none() && state.buttons != Buttons::NONE {
+            self.player = plug(keys, self.who, &self.name);
+        }
+        if let Some(player) = self.player {
+            keys.update_pad(player, state);
+        }
+    }
+
+    fn gone(mut self, keys: &Keys) {
+        if let Some(decoder) = &mut self.decoder {
+            decoder.release(|key, down| keys.push(key, down));
+        }
         if let Some(player) = self.player {
             keys.unplug_pad(player);
         }

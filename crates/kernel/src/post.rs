@@ -208,6 +208,8 @@ fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shel
         5 => match (keys.device(), keys.device_name()) {
             (Some((vendor, product)), name) if name.is_empty() => ("Keys", format!("USB device {vendor:04x}:{product:04x}"), true),
             (Some(_), name) => ("Keys", name, true),
+            // Not its name: many have that of their owner in it.
+            _ if let Some(here) = keys.radio() => ("Keys", (if here { "a keyboard by radio" } else { "a keyboard by radio, not here yet" }).to_string(), true),
             (None, _) => ("Keys", "no keyboard or remote".to_string(), false),
         },
         // Not the address, where a video shows it to everybody.

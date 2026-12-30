@@ -14,13 +14,14 @@ const LOGIN: &str = "/ssh/login";
 /// Storage in the network, with what opens it.
 const SHARES: &str = "/ssh/mounts";
 /// Also while the new one is written.
-pub const SECRETS: [&str; 6] = [HOST, LOGIN, SHARES, "/ssh/mounts.new", PAIRED, "/ssh/bluetooth.new"];
+pub const SECRETS: [&str; 6] = [HOST, LOGIN, SHARES, "/ssh/mounts.new", PAIRED, PAIRED_NEW];
 const KNOWN: &str = "/ssh/authorized_keys";
 const HOSTS: &str = "/ssh/known_hosts";
 /// Which apps may use the network: `weather yes`.
 const APPS: &str = "/ssh/apps";
 /// Paired devices, with their keys.
 const PAIRED: &str = "/ssh/bluetooth";
+const PAIRED_NEW: &str = "/ssh/bluetooth.new";
 /// More would be another file.
 const LARGEST: usize = 64 << 10;
 /// Without a card it is tried again after this long.

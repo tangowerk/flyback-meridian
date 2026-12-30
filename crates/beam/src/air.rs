@@ -1,4 +1,4 @@
-//! Controllers without a cable: the shell says what the radio should do, the kernel has it done, and `crates/remote` keeps the pairings on the card.
+//! Controllers, keyboards and mice without a cable: the shell says what the radio should do, the kernel has it done, and `crates/remote` keeps the pairings on the card.
 
 use alloc::{string::String, vec::Vec};
 
@@ -50,6 +50,10 @@ pub struct Air {
     pub seek: Option<Seek>,
     pub near: Vec<Near>,
     pub paired: Vec<Paired>,
+    /// To be typed on the keyboard that is being paired, and Enter.
+    pub code: Option<u32>,
+    /// The device that was to be paired is, and in use.
+    pub done: bool,
     /// Why the last pairing went wrong.
     pub why: Option<String>,
     /// `paired` was read from the card.

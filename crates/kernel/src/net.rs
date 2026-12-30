@@ -480,6 +480,7 @@ fn write_report(
     line(&mut r, "Loop", format_args!("{}.{} ms", last.longest / 1000, last.longest % 1000 / 100));
     match keys.device() {
         Some((vendor, product)) => line(&mut r, "Remote", format_args!("{vendor:04x}:{product:04x}")),
+        None if keys.radio() == Some(true) => line(&mut r, "Remote", format_args!("by radio")),
         None => line(&mut r, "Remote", format_args!("none")),
     }
     status.write_system(|name, value| osd::line(&mut r, name, value));
