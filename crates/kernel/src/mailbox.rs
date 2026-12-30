@@ -73,6 +73,14 @@ pub fn property<const N: usize>(tag: u32, args: [u32; N]) -> Result<[u32; N], Er
     Ok(out)
 }
 
+/// Switches a line of the chip next to the firmware's own, from 128 on. For these tags no answer has the mark; whether it went well is in the
+/// place of the number: 0 (gpio-raspberrypi-exp.c of Linux).
+pub fn set_line(line: u32, on: bool) -> Result<(), Error> {
+    let mut m = message(SET_GPIO, [line, on as u32]);
+    call(&mut m)?;
+    if m.0[5] == 0 { Ok(()) } else { Err(Error::NoAnswer) }
+}
+
 /// One of the firmware's own commands, as its tool vcgencmd sends them.
 pub fn ask(command: &str) -> Result<alloc::string::String, Error> {
     const COMMAND: u32 = 0x0003_0080;

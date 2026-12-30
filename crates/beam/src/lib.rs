@@ -4,6 +4,7 @@
 #![no_std]
 extern crate alloc;
 
+mod air;
 pub mod bar;
 mod cells;
 pub mod dns;
@@ -14,6 +15,7 @@ mod transcript;
 mod world;
 mod zone;
 
+pub use air::*;
 pub use bar::{Bar, BarSpot, Menus, Sheet, Wish};
 pub use cells::*;
 pub use door::*;

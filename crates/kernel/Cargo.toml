@@ -12,6 +12,7 @@ publish = false
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 linked_list_allocator = "0.10.6"
 luneo-beam-app = { path = "../app" }
+luneo-beam-bluetooth = { path = "../bluetooth" }
 luneo-beam-crew = { path = "../crew" }
 luneo-beam-emu = { path = "../emu" }
 luneo-beam-files = { path = "../files" }
@@ -42,7 +43,7 @@ luneo-beam-zip = { path = "../zip" }
 
 [features]
 # Takes key presses as packets from the network, for tests (scripts/keys.py).
-test-keys = []
+test-keys = ["luneo-beam-bluetooth/count"]
 # The made-up system of crates/emu/src/probe.rs, to test with two systems.
 probe = ["luneo-beam-emu/probe"]
 # Shows made-up transcripts of the shell instead of everything else.
@@ -201,3 +202,6 @@ opt-level = "s"
 
 [profile.release.package.luneo-beam-smb]
 opt-level = "s"
+
+[profile.release.package.luneo-beam-bluetooth]
+opt-level = "z"
