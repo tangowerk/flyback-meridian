@@ -2070,7 +2070,7 @@ def sticks(all, big, qmp_path, wait, port):
     ask(f"plug|2|{kb}", 'Ok("done")')
     assert wait("NTFS: can't be read yet"), "the third isn't named"
     ask("list|/usb", 'Ok("HOLIDAY:Folder:0 | HOLIDAY 2:Folder:0")')
-    ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | roms:Folder:0 | usb:Folder:0 | ')
+    ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | roms:Folder:0 | system:Folder:0 | usb:Folder:0 | ')
     ask("list|/usb/holiday", 'Ok("games:Folder:0 | ')
     ask("remove|/usb/HOLIDAY", "Err(ReadOnly)")
     ask("folder|/usb/new", "Err(")
