@@ -2,7 +2,7 @@
 # CI inside an Arch Linux container, as root:
 #   scripts/ci.sh test         tests on the host
 #   scripts/ci.sh qemu         the kernel in QEMU's Raspberry Pi 4, the emulators on its processor
-#   scripts/ci.sh image DIR    the SD card image and the kernel of a release, with their sums, into DIR
+#   scripts/ci.sh image DIR    the SD card image, the kernel and the apps of a release, with their sums, into DIR
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
@@ -40,7 +40,9 @@ image)
     # The own tune, never a song from the builder's home.
     LUNEO_BEAM_SONG= scripts/sdcard.sh
     cp target/kernel8.img target/licenses.txt "$out/"
+    # Built for the image just now.
+    for app in $(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps); do cp "target/apps/$app.app" "$out/"; done
     (cd target && zip -q -9 "$out/luneo-beam.img.zip" luneo-beam.img)
-    (cd "$out" && sha256sum luneo-beam.img.zip kernel8.img licenses.txt > sha256sums.txt && cat sha256sums.txt)
+    (cd "$out" && sha256sum luneo-beam.img.zip kernel8.img licenses.txt ./*.app > sha256sums.txt && cat sha256sums.txt)
     ;;
 esac

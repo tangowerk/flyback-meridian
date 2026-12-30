@@ -66,7 +66,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
 | `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |
-| `bootdisk /usb/STICK` | copies the system to a stick with FAT32, so that Beam starts from it without the card |
+| `bootdisk /usb/STICK` | copies the system to a stick or disk with FAT32, so that Beam starts from it without the card; it can be the home, too |
 | `mount //nas/music -u kim` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` keeps it for the next start, `umount music` ends it |
 | `grow` | gives the files the whole card; it says what it does and asks first |
 
@@ -89,7 +89,7 @@ What the device starts from can't be changed or removed here.
 | | |
 |---|---|
 | `run name` | a game, a song, a picture or an app (`ls /apps`). `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
-| `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back |
+| `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back. `ls /apps` says if a file doesn't fit this Beam |
 | F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
 | Alt+Tab | the next game or app that is open; the shell is one of them |
 | Alt+Page Up, or select and left trigger, held | back in the game, and on from where they are let go. Not on a PC, nor on an Amiga with a hard disk |
@@ -173,4 +173,4 @@ A script that starts a game goes on when the game is frozen or ends. Ctrl+C stop
 - A command isn't known: `help all` shows them all. Many names from elsewhere (`dir`, `copy`, `less`) are answered with the one that is used here.
 - A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
 - "too much": there is no disk that memory could go to, so everything has a limit. One value, or the words of one command: 256 KB. All values, functions and running scripts together: 4 MB. A script: 64 KB. `sort` and `tail`: 10000 lines, about 3 MB. Files behind a pattern: 10000, with `rm -r`, `cp -r` and `find` 70000 at once.
-- Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost.
+- Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost. With an imitated machine in front (C64, Amiga, PC ...) it only resets that: F12 first, then it is the device again, however hung the machine is.

@@ -1,10 +1,14 @@
-//! Update packages: a kernel and optionally a config.txt, signed with Ed25519.
+//! Update packages: a kernel and optionally a config.txt, or an app that is a file, signed with Ed25519.
 //!
 //! Little endian: "LBUP", format 0, action, start mode + 1 (0: keep the one on the card), zero byte, build (u64, seconds since 1970), length of the kernel and
 //! of the config (u32 each), eight zero bytes, kernel, config, signature over all bytes before it. Over TCP the length
 //! of the package (u32) comes first; the receiver answers with one line of text, "OK ..." or "ERROR ...".
 //! Length 0 asks for the state instead: "OK STATE build N", with the state ram, card, trial or confirmed (a trial that
 //! has just become permanent). LOG_REQUEST as the length asks for the log.
+//!
+//! An app has a package of its own, with the file in place of the kernel and its name in place of the config. It comes before the kernel it is for;
+//! APPS_REQUEST as the length asks which ones are there: "OK apps free BYTES NAME NAME ...". Receivers from before that answer "ERROR too large" to
+//! it, and they get the kernel alone.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
@@ -42,12 +46,33 @@ pub fn build(package: &[u8]) -> Option<u64> {
     package[8..16].try_into().ok().map(u64::from_le_bytes)
 }
 
+/// Whether a package, unchecked, has an app in it, and which.
+pub fn app(package: &[u8]) -> Option<&str> {
+    build(package)?;
+    let len = u32::from_le_bytes(package[20..24].try_into().ok()?) as usize;
+    let end = package.len() - SIGNATURE;
+    let name = package.get(end.checked_sub(len)?..end).filter(|n| package[5] == Action::App as u8 && is_app(n))?;
+    core::str::from_utf8(name).ok()
+}
+
 /// Whether a kernel looks for the card where QEMU has it (feature `qemu-card`): boot.s puts a mark behind its first instruction.
 pub fn is_for_qemu(kernel: &[u8]) -> bool {
     kernel.get(4..8) == Some(b"QEMU")
 }
 
 pub const LOG_REQUEST: u32 = u32::MAX;
+pub const APPS_REQUEST: u32 = u32::MAX - 1;
+
+/// What a receiver has said to `APPS_REQUEST`: free bytes on its card, and the apps that are there as files.
+pub fn apps(answer: &str) -> Option<(u64, impl Iterator<Item = &str>)> {
+    let mut words = answer.strip_prefix("OK apps free ")?.split_ascii_whitespace();
+    Some((words.next()?.parse().ok()?, words.filter(|w| is_app(w.as_bytes()))))
+}
+
+/// Whether an app can have this name: it becomes that of a file.
+pub fn is_app(name: &[u8]) -> bool {
+    (1..=8).contains(&name.len()) && name.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -56,6 +81,8 @@ pub enum Action {
     Run = 0,
     /// Write to the card and restart from there; permanent once the new kernel has a network address.
     Install = 1,
+    /// Not a kernel but an app: into the folder with the apps. `config` is its name, "neogeo" for example.
+    App = 2,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +117,7 @@ impl<'a> Update<'a> {
         let action = match signed[5] {
             0 => Action::Run,
             1 => Action::Install,
+            2 => Action::App,
             _ => return Err(Error::Layout),
         };
         let (header, content) = signed.split_first_chunk::<HEADER>().ok_or(Error::Layout)?;
@@ -103,6 +131,9 @@ impl<'a> Update<'a> {
             return Err(Error::Layout);
         }
         let (kernel, config) = content.split_at(kernel_len);
+        if action == Action::App && (!is_app(config) || header[6] != 0) {
+            return Err(Error::Layout);
+        }
         Ok(Self { action, build: number(8) as u64 | (number(12) as u64) << 32, start: header[6].checked_sub(1), kernel, config })
     }
 

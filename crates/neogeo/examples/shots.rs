@@ -51,7 +51,7 @@ fn cart(zip: &[u8], skip: &[String]) -> Result<Cart, String> {
         }
     }
     let game = cart.settle();
-    if cart.is_elsewhere() {
+    if game && cart.is_elsewhere() {
         return Err("for another machine".into());
     }
     if cart.is_locked() {

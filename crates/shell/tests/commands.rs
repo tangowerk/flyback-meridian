@@ -227,6 +227,19 @@ fn a_fault_keeps_the_old_one() {
 }
 
 #[test]
+fn remarks_of_a_folder() {
+    let mut d = desk();
+    d.world.remarks = vec!["pc.app is no app".into()];
+    let list = d.run("ls /games");
+    assert!(list.starts_with("c64, ") && list.ends_with("pc.app is no app"), "{list}");
+    assert!(d.run("ls -l /games").ends_with("pc.app is no app"));
+    // Only there, and never for a script.
+    for line in ["ls /", "ls -d /games", "ls /games | cat", "echo $(ls /games)"] {
+        assert!(!d.run(line).contains("no app"), "{line}");
+    }
+}
+
+#[test]
 fn moves() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     assert_eq!(d.run("mv notes.txt Notizen.txt"), "");
@@ -1008,6 +1021,19 @@ fn moves_home() {
     assert!(said.contains("was Beam's home before") && said.contains("nothing is copied"), "{said}");
     yes(&mut d);
     assert!(d.world.homes.len() == 2 && !d.world.has("/usb/T7/games/new.d64"));
+    // A PC has copied it: the hard disks have other places now, and those that aren't there any more are left out.
+    let known = "known known /games/amiga/Work.hdf\n";
+    assert_eq!(d.run("home note"), "1 hard disk of / noted: a copy that a PC makes of all files finds their states again.");
+    assert_eq!(d.world.data("/saves/disks.txt"), known);
+    d.world.put("/usb/T7/saves/disks.txt", Kind::File, format!("{known}known known /games/amiga/gone.hdf\nnonsense\n").as_bytes());
+    d.run("home T7");
+    yes(&mut d);
+    assert!(d.world.homes.len() == 3 && !d.world.has("/usb/T7/saves/disks.txt"));
+    assert_eq!(d.world.data("/usb/T7/saves/moved.txt"), "new old /games/amiga/Work.hdf\nraw known /games/amiga/Work.hdf\n");
+    // Without a list nothing is added.
+    d.run("home T7");
+    yes(&mut d);
+    assert_eq!(d.world.data("/usb/T7/saves/moved.txt").lines().count(), 2);
     // While a game is open, and without room.
     d.world.plug("Small");
     d.world.room = 1 << 20;
@@ -1021,7 +1047,17 @@ fn moves_home() {
     assert!(d.run("/home/bad.sh").contains("only a person can do that"), "{}", d.last());
     // Back, and how it stands.
     d.world.home = luneo_beam_home::Where::Disk("T7".into());
-    assert!(d.run("home").contains("Those of the card are in /card"));
+    let said = d.run("home");
+    assert!(said.contains("Those of the card are in /card") && !said.contains("The system is on it"), "{said}");
+    // The system is on it, too: which one starts, and when.
+    d.world.put("/config.txt", Kind::File, b"kernel=kernelb.img\n");
+    d.world.put("/kernelb.img", Kind::File, &[1; 300_000]);
+    d.world.put("/usb/T7/config.txt", Kind::File, b"kernel=kernel8.img\n");
+    d.world.put("/usb/T7/kernel8.img", Kind::File, &[1; 300_000]);
+    d.world.put("/usb/T7/start4.elf", Kind::File, b"firmware");
+    assert!(d.run("home").contains("The system is on it, too, the same as on the card: without the card Beam starts from that."), "{}", d.last());
+    d.world.put("/usb/T7/kernel8.img", Kind::File, &[2; 300_000]);
+    assert!(d.run("home").contains("ANOTHER VERSION than on the card"), "{}", d.last());
     d.run("home card");
     yes(&mut d);
     assert_eq!(d.world.homes.last(), Some(&None));

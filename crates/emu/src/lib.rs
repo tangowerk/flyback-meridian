@@ -91,7 +91,7 @@ pub use lace::Field;
 pub use luneo_beam_pc486::Zone;
 pub use luneo_beam_systems::{Choice, Rom, System, buttons};
 pub use rom::{Roms, Search};
-pub use wish::{Calling, JOURNAL, MOST, PIECE, Told, Wish};
+pub use wish::{Calling, DATA, JOURNAL, MOST, PIECE, Told, Wish};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Video {
@@ -188,6 +188,12 @@ pub trait Machine: Send {
     fn set_sound_rate(&mut self, rate: u32);
 
     fn progress(&self) -> &Progress;
+
+    /// Ctrl+Alt+Del was pressed about a second ago, which this machine takes itself, and it didn't start again: whatever runs in it is hung, or
+    /// doesn't want to hear of it. The kernel resets it then.
+    fn is_stuck(&self) -> bool {
+        false
+    }
 
     /// Memory that code may run from, for a machine that makes some of its program: it is quicker then, and does the same.
     fn translate_into(&mut self, zone: Zone) {

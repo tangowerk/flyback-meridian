@@ -40,6 +40,9 @@ and keeps no secrets: if a question has to be answered, `ssh ADDRESS` in a termi
 Beam's own menu bar is always at the top of the shell; over a game `F12` calls it, and the game stands still as long. Arrows, `enter`, `escape` and first letters are enough for all of it, the mouse works, too, and
 `screenshot` shows it. `status` says so if it is there. A picture that was pulled down at its bar is in it with what is behind.
 
+`ctrl+amiga+rightamiga` restarts an Amiga and nothing else. `ctrl+alt+delete` resets the machine in front, a PC by its own BIOS; the whole device
+restarts by it in the shell, with an app in front, or over a game after `f12`. `run` with `reboot` does the same from anywhere.
+
 `press` with `alt+pagedown` and a `hold_ms` lets a game run as fast as it can, for example while it loads; `alt+pageup` goes back in it, and `alt+end` switches the speed on and off.
 
 Those that press or change something can return the next picture at once (`look`).
@@ -52,7 +55,8 @@ That never calls the menu bar over a game, as a hand on the mouse does by pushin
 
 ## Who goes first
 
-- While a program has the screen and the keys, a small sign with its name is at the upper right of the TV set, below the menu bar. It isn't in the pictures that are sent. A minute after the last call it is gone.
+- While a program has the screen and the keys, a small sign with its name is at the upper right of the TV set, below the menu bar, or somewhere else while a menu or a page is there. It isn't in the pictures that are sent:
+  they have what is under it. A minute after the last call it is gone.
 - **Any key, button or mouse at the TV set goes first.** What is held from afar is let go before that key counts, and for five seconds after the last one nothing from afar gets in; the AI is told so. Pictures, the shell's
   lines and files still work meanwhile.
 - One program at a time. Whether another PC may come in can only be answered at the device.

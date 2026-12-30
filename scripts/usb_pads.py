@@ -119,6 +119,34 @@ class Device:
         os.unlink(self.path)
 
 
+class Shy(Device):
+    """The receiver of a controller by radio (8BitDo): it is configured only after somebody has asked for its texts."""
+
+    TEXTS = (b"\x09\x04", "Made up".encode("utf-16-le"), "Shy Wireless Controller".encode("utf-16-le"), "0815".encode("utf-16-le"))
+
+    def __init__(self, folder, name):
+        super().__init__(folder, name, (0x2DC8, 0x3106), XBOX_360, packet=32)
+        self.asked, self.refused = set(), 0
+
+    def descriptor(self, value, interface):
+        if value >> 8 == 1 and not interface:
+            return super().descriptor(value, interface)[:14] + bytes([1, 2, 3, 1])
+        if value >> 8 == 3 and not interface and value & 255 < len(self.TEXTS):
+            self.asked.add(value & 255)
+            text = self.TEXTS[value & 255]
+            return bytes([2 + len(text), 3]) + text
+        return super().descriptor(value, interface)
+
+    def answer(self, kind, body, number):
+        # Its configuration's beginning may be read before. QEMU itself doesn't ask for anything.
+        whole = kind == CONTROL and body[1:3] == bytes([6, 0x80]) and body[4:6] == b"\0\2" and int.from_bytes(body[8:10], "little") > 9
+        if whole and len(self.asked) < len(self.TEXTS):
+            self.refused += 1
+            self.send(CONTROL, body[:3] + bytes([STALL]) + body[4:8] + bytes(2), number)
+        else:
+            super().answer(kind, body, number)
+
+
 class Switch(Device):
     """It says nothing of its buttons before it was greeted. `is_deaf`: it never answers."""
 

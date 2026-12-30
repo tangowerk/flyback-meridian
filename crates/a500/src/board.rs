@@ -231,7 +231,7 @@ impl Board {
     }
 
     /// As the RESET line does it: the memory stays.
-    fn reset_chips(&mut self) {
+    pub(crate) fn reset_chips(&mut self) {
         let now = self.now;
         self.voices_walk();
         self.cias.iter_mut().for_each(|c| c.reset(now));

@@ -6,6 +6,9 @@
 /// Pictures are looked at in groups of this size. The longest one of the last groups counts, together some three minutes.
 const GROUP: u32 = 1024;
 const GROUPS: usize = 8;
+/// The first pictures of a game, or in another mode, take longer than all that follow: they don't count any more after so many, some five seconds.
+/// Until then the beginning has moved by 3 ms at most.
+const FIRST: u32 = 256;
 /// Left over at the end, in microseconds: what the next picture may take longer than all of them, or the main loop with something else. On a Pi one turn
 /// in 30000 pictures took 2.7 ms.
 const RESERVE: u32 = 2500;
@@ -25,6 +28,8 @@ pub struct Late {
     seen: u32,
     more: u32,
     good: u32,
+    /// So many of the first ones are still to come.
+    first: u32,
 }
 
 impl Late {
@@ -39,6 +44,12 @@ impl Late {
         if self.seen == GROUP {
             (self.group, self.seen) = ((self.group + 1) % GROUPS, 0);
             self.longest[self.group] = 0;
+        }
+        if self.first > 0 {
+            self.first -= 1;
+            if self.first == 0 {
+                (self.longest, self.seen) = ([0; GROUPS], 0);
+            }
         }
         self.seen += 1;
         self.longest[self.group] = self.longest[self.group].max(took);
@@ -57,7 +68,7 @@ impl Late {
 
     /// The next pictures take longer than those before, or nobody knows: they begin at the vsync.
     pub fn begin_anew(&mut self) {
-        self.wait = 0;
+        (self.wait, self.first) = (0, FIRST);
     }
 }
 
@@ -111,6 +122,19 @@ mod tests {
         late.begin_anew();
         assert!(!late.done(30_000, PERIOD, true));
         assert_eq!(late.wait(), 0);
+    }
+
+    #[test]
+    fn the_first_ones_dont_count_for_long() {
+        let mut late = Late::default();
+        late.begin_anew();
+        // A minute: as late as it can be, though the third one took 16 ms.
+        assert_eq!(show(&mut late, |i| if i == 2 { 16_000 } else { 5000 }, 3000), 0);
+        assert_eq!(late.wait(), PERIOD - 5000 - RESERVE);
+        // Pictures ahead: they take longer from now on, and none is late.
+        late.begin_anew();
+        assert_eq!(show(&mut late, |_| 14_000, 3000), 0);
+        assert_eq!(late.wait(), PERIOD - 14_000 - RESERVE);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use core::task::Poll;
 use luneo_beam_games::System;
 use luneo_beam_home::{Bar, BarSpot, Letters, Part, Picture as Still, Place, Touch, Transcript};
 use luneo_beam_proto::{Mode, dither};
-use luneo_beam_term::{Faces, Hit, Screen, depth};
+use luneo_beam_term::{Faces, Hit, Screen, depth, menu_place};
 
 /// Drawn per turn of the main loop: about this long, asked for every few lines.
 const TURN_US: u64 = 600;
@@ -77,6 +77,11 @@ impl Home {
     /// Lines that the bar needs with the menu that hangs from it.
     pub fn depth(&self, bar: &Bar) -> usize {
         depth(bar, self.screen.bare())
+    }
+
+    /// Where that menu is, in pixels.
+    pub fn menu_place(&self, bar: &Bar) -> Option<(i32, i32, i32, i32)> {
+        menu_place(bar, self.screen.bare())
     }
 
     /// What of the bar is there.

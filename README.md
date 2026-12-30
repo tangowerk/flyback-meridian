@@ -1,6 +1,6 @@
 # luneo-beam
 
-**A high-performance, CRT-native bare-metal OS with a progressive UX.**\
+**A high-performance, CRT-native, AI-enabled bare-metal OS with a progressive UX.**\
 One user, one app, every cycle.
 
 luneo-beam turns a Raspberry Pi 4 into a screen in the network for a CRT TV set: pictures arrive over gigabit ethernet and leave as
@@ -72,7 +72,12 @@ under it, and middle puts its name into the line. With the left button held text
 A game or the shell can be pulled down at the bar with the mouse, as on an Amiga, to see what is open behind it (over SCART).
 In the picture viewer the wheel goes to the next picture, in the music player through the list.
 
-Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps its state, a text that isn't saved is lost.
+Ctrl+Alt+Del is for the machine you sit at. With an imitated one in front it resets only that, as *Reset* in the menu does, and *Undo* in *Load state* takes it back. A PC gets the keys
+itself, and its BIOS starts it again; if it hasn't after a second, because it hangs or its program doesn't care, it is reset like the others. Everywhere else, also in Beam's own apps, the
+keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press F12 first: with the menu bar open they are Beam's, and
+*Restart...* is in its menu *Beam*.
+In an Amiga the Windows keys are the Amiga keys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
+On a keyboard without a right one the menu key does it, pressed last.
 
 It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends
 in `.sh` is a program: its name starts it, from the same folder or from `/programs`. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
@@ -154,8 +159,8 @@ left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle 
 PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
 because of more than eight figures in a line), `sound` (`famicom` has deeper basses) and `zapper` (`on`: the light gun in the place of the second controller, moved with the mouse, its left button shoots). What a cartridge keeps with a battery is kept with the game's states.
 
-The Neo Geo comes as a file of its own: put `neogeo.app` into `apps` on the card, the board's BIOS as `roms/neogeo/neogeo.zip` (the set that MAME uses; it isn't included, and a message says what is missing)
-and the games into `games/neogeo`, each in its .zip with one file for each chip. It needs a Pi with 2 GB or more. The whole cartridge is unpacked at the start, a large one takes some seconds. The buttons of the
+The Neo Geo is an app of its own, `apps/neogeo.app` on the card: the image has it, and updates bring it. Put the board's BIOS as `roms/neogeo/neogeo.zip` (the set that MAME uses; it isn't included, and a message says what is missing)
+on the card, and the games into `games/neogeo`, each in its .zip with one file for each chip. It needs a Pi with 2 GB or more. The whole cartridge is unpacked at the start, a large one takes some seconds. The buttons of the
 controller are A to D, Start is start, Select puts in a coin; on a keyboard Z, X, C and V, Enter and 5. The setting *board* chooses the country. Cartridges whose chips are encrypted don't run yet and say so.
 
 Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
@@ -217,7 +222,7 @@ written last: the files that were there before stay whole.
 **`format` makes one new, and erases ALL of it.** Alone it lists what is plugged in, with numbers; `format 1` or `format HOLIDAY` begins, `format 1 exfat Holiday` says the file system and the name, too. It shows the
 maker, the size and what is on it, and asks twice: the second time the name of the disk has to be typed, so this needs a keyboard, also from the menu. The SD card isn't in the list, and what
 has a game or an app open is refused. There is one partition afterwards, on whole 4 MB, behind an **MBR**: PCs, TV sets, cameras and the Raspberry Pi's firmware all read that, while many TV sets can't read a GPT. An
-MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything but has no files over 4 GB, **exFAT** has them.
+MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything, and a Raspberry Pi can start from it, but it has no files of 4 GB and more; **exFAT** has them.
 
 ### Beam's home on a USB disk
 
@@ -234,14 +239,23 @@ Raspberry Pi, and keeps the kernel, `config.txt`, the settings of the device and
 Nothing is ever merged: states of the card and those of the disk stay apart. `home` alone tells how it is. `home card` goes back to the card as it was; the disk keeps everything, and `home /usb/NAME` takes it again as it
 is, without a copy. To fetch something from the other one: `cp /card/games/c64/new.d64 /games/c64`.
 
+### Everything on the home, to a PC and back
+
+`scripts/disk-copy.py fetch ADDRESS /usb/NAME FOLDER` copies a USB disk to a computer over `sftp`, reads it a second time and compares every file by its checksum, in both directions; `back` does the same the other way,
+onto an empty disk, and `check` only compares. The computer has to be paired. Then `home /usb/NAME` takes the disk as it is. Images of hard disks are known by where they lie, so the script lets Beam note them first (`home note`); without that
+they wouldn't find their states after a copy.
+
 ### Starting without a card
 
 `bootdisk /usb/NAME` copies the system from the SD card to a USB disk or stick: firmware, kernel, settings and apps. It asks before, compares every file, and erases and formats nothing.
 
-- The disk has to be FAT32, `format` makes one. From exFAT a Raspberry Pi can't start. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
+- The disk has to be FAT32, `format` makes one of any size, with clusters of at most 32 KB. From exFAT a Raspberry Pi can't start. **One disk can be both**, Beam's home and what it starts from: `home /usb/NAME` first,
+  then `bootdisk /usb/NAME`. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
 - Then switch off, take the card out, and switch on. Most Raspberry Pis look at the card first, so putting it back is the way back. Some look at USB first and start from the stick also with the card in; there
   pulling the stick out is the way back. `bootdisk` says which one yours is, or that it doesn't start from USB at all. Nothing in its bootloader is changed.
 - While Beam runs from the disk it doesn't touch the card. Settings and updates are those of the disk, an update is tried there and taken back if it fails, as on the card. SSH has to be paired anew.
+- So card and disk may have different versions. With the card in, `home` says whether the disk has a system, too, and whether it is another one.
+- If the disk is the home, too, its games and states are the same either way: with the card as `/usb/NAME` and Beam's home, without it as the only disk there is.
 - Until the disk is found the picture is 480p60, on SCART nothing: about a second longer than with a card.
 
 ### Storage in the network
@@ -272,7 +286,7 @@ An app that wants to use the network asks once at the TV set, and the answer is 
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
-last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while.
+last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [docs/lag.md](docs/lag.md) has the numbers, and how to measure them.
 
 *Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga or the NES answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
@@ -284,8 +298,8 @@ where the keys are let go. The C64 remembers minutes, an Amiga about a minute; a
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 An app can also come as a file of its own (so far Ringlet, the music player, the picture viewer and the Neo Geo, which only comes this way): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
-states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it
-only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
+states and settings stay. `rm /apps/ringlet.app` goes back. One that is made for another version of Beam is left alone, and
+`ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
 
 They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
@@ -312,9 +326,16 @@ or picture takes the place of the one before, and begins at its beginning. The o
 ### Updates
 
 ```sh
-beam-update send luneo-beam.update ADDRESS   # from the release
-beam-update log ADDRESS                      # what the receiver has to say, also after a crash
+beam-update send luneo-beam.update neogeo.app.update ADDRESS   # from the release
+beam-update log ADDRESS                                        # what the receiver has to say, also after a crash
 ```
+
+The apps that aren't in the kernel have files of their own, and belong to it: one that was made for another version of Beam doesn't run. They are written beside the old ones, which make way when
+the new kernel has proved itself; if that goes back, so do they. A card without room for one gets the kernel alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this
+gets them after the kernel; with an old `beam-update`, or by hand, `scp neogeo.app ADDRESS:/apps/` does the same.
+
+An app may have much data in its file, more than fits onto the card's partition or into an update. Such a file goes into `apps` on the disk with Beam's home, by `scp` or by carrying the
+disk over; it is still one file, and only its program is loaded at the start.
 
 `beam-update` is built with `cargo build --release -p luneo-beam-tool`. The receiver only takes updates signed with the key in `update.pub` on its card.
 In the image that is the project's. For kernels of your own put your own there (`beam-update keygen my.key update.pub`); an empty file refuses all updates.
@@ -355,12 +376,12 @@ it fits, and a kernel without it is only slower.
 ```sh
 cargo test                  # on the host
 scripts/build.sh            # target/kernel8.img
-scripts/apps.sh             # target/apps: apps that are files of their own
+scripts/apps.sh             # target/apps: apps that are files of their own; "shipped": only those that aren't in the kernel
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/sdcard.sh           # target/luneo-beam.img; START=576i50 for SCART
-scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good
+scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
 cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
 ```
 

@@ -25,7 +25,7 @@ pub use frame::Hit;
 pub use geometry::Geometry;
 pub use pointer::{Image, image as pointer};
 pub use screen::Screen;
-pub use strip::{Strip, depth};
+pub use strip::{Strip, depth, menu_place};
 
 use luneo_beam_home::Ink;
 

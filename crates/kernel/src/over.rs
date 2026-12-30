@@ -4,7 +4,7 @@
 use luneo_beam_home::{Bar, BarSpot};
 use luneo_beam_menu::{Along, Pace, Push};
 use luneo_beam_proto::Mode;
-use luneo_beam_term::{Geometry, Strip, depth};
+use luneo_beam_term::{Geometry, Strip, depth, menu_place};
 use luneo_beam_usb::Way;
 
 /// The pointer goes when nobody moves it.
@@ -102,6 +102,11 @@ impl Over {
     /// Lines that the bar needs with the menu that hangs from it.
     pub fn depth(&self, bar: &Bar) -> usize {
         depth(bar, &Geometry::new(self.of.0, self.of.1))
+    }
+
+    /// Where that menu is, in pixels.
+    pub fn menu_place(&self, bar: &Bar) -> Option<(i32, i32, i32, i32)> {
+        menu_place(bar, &Geometry::new(self.of.0, self.of.1))
     }
 
     /// What is to be there from now on. True: it has to be drawn.

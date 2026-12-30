@@ -27,9 +27,13 @@ impl Shelf {
     /// Reads which one is the home, and looks for it among all that is plugged in.
     pub(super) fn poll_home(&mut self) {
         match &self.home {
+            // The disk that Beam was started from came late: it says where the home is, too.
+            Home::Card if self.unseated && matches!(crate::seat::part(), Some(Ok(_))) => (self.home, self.unseated, self.start) = (Home::Unknown, false, time::micros()),
             Home::Card => return,
             #[cfg(feature = "bench")]
             Home::Unknown => self.home = Home::Wanted(Mark { id: home::Id(1), name: "BENCH".into() }),
+            #[cfg(not(feature = "bench"))]
+            Home::Unknown if self.look.is_some() => return self.look_here(),
             #[cfg(not(feature = "bench"))]
             Home::Unknown => {
                 let mut data = [0; home::LONGEST];
@@ -45,7 +49,12 @@ impl Shelf {
                             Home::Card
                         }
                     },
-                    Err(Fault::NotFound | Fault::NoCard) => Home::Card,
+                    // It may be the home of a card, too: started from it, it is the same one.
+                    Err(Fault::NotFound) if crate::seat::is_usb() => return self.look = Some(Look { mount: 0, name: String::new(), mark: None, data: Vec::new() }),
+                    Err(why @ (Fault::NotFound | Fault::NoCard)) => {
+                        self.unseated = why == Fault::NoCard && crate::seat::is_usb();
+                        Home::Card
+                    }
                     Err(why) => {
                         println!("home: {why}");
                         Home::Card
@@ -74,6 +83,27 @@ impl Shelf {
             }
         };
         self.look_at(look);
+    }
+
+    /// The disk that Beam was started from has all itself: which hard disks were copied there?
+    fn look_here(&mut self) {
+        let Some(mut look) = self.look.take() else { return };
+        let mut piece = [0; 4096];
+        let from = look.data.len();
+        if from < Moved::LONGEST {
+            match self.tree(User::Home, |t| t.read(Moved::FILE, from as u64, &mut piece)) {
+                Poll::Pending => return self.look = Some(look),
+                Poll::Ready(Ok(n)) if n > 0 => {
+                    look.data.extend_from_slice(&piece[..n]);
+                    return self.look = Some(look);
+                }
+                Poll::Ready(Ok(_) | Err(Fault::NotFound)) => {}
+                Poll::Ready(Err(why)) => self.sticks.tell(format!("{} can't be read: {why}. Hard disks may not find their states", Moved::FILE)),
+            }
+        }
+        self.moved = Moved::read(&look.data);
+        println!("home: the disk that Beam was started from, {} hard disks were copied there", self.moved.len());
+        self.home = Home::Card;
     }
 
     fn look_at(&mut self, mut look: Look) {
@@ -118,6 +148,7 @@ impl Shelf {
     fn known_anew(&mut self) {
         (self.making, self.folders) = (None, 0);
         self.long.clear();
+        self.apps.forget();
         self.states = self.states.wrapping_add(1);
         self.wanted.set(true);
     }

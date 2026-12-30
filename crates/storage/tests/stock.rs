@@ -147,9 +147,10 @@ fn a_volume_that_is_taken() {
     table.until(|_| taken.part.disk().is_stored().unwrap().then_some(()));
     table.pull(0);
     assert!(taken.part.disk().why_dead().is_some());
-    // The same one comes back: it is known by its number.
+    // The same one comes back: it is known by its number, and has its name.
     table.plug(&a);
     assert!(table.stock.mounts.borrow().iter().any(|m| m.identity == taken.identity && m.mount != mount));
+    assert_eq!(table.names(), ["OTHER", "SYSTEM"]);
 }
 
 #[test]
