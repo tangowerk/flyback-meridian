@@ -1,5 +1,5 @@
 //! What an app gets of the network, against a made-up one.
-use luneo_beam_home::{Calling, Door, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way};
+use luneo_beam_home::{Calling, Caller, Door, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way};
 use luneo_beam_net::{Calls, MOST_CALLS, PIECE, is_outside};
 use std::collections::BTreeMap;
 
@@ -78,8 +78,18 @@ fn failed(state: Calling) -> String {
 
 fn door(may: Option<bool>) -> Door {
     let mut door = Door { ready: true, ..Door::default() };
-    door.set_pass("weather", may);
+    if let Some(may) = may {
+        door.passes.read(if may { "weather yes" } else { "weather no" });
+    }
     door
+}
+
+fn app(name: &str) -> Caller {
+    Caller { app: name.into(), ..Caller::default() }
+}
+
+fn asked(door: &Door) -> Option<&str> {
+    door.passes.asks.as_ref().map(|q| &q.who.app[..])
 }
 
 fn tos(net: &Fake) -> Vec<String> {
@@ -90,45 +100,47 @@ fn tos(net: &Fake) -> Vec<String> {
 fn a_person_decides_once() {
     for told in [Some(true), Some(false), None] {
         let (mut net, mut door, mut calls) = (Fake { names: Some(vec![[93, 184, 216, 34]]), ..Fake::default() }, door(None), Calls::default());
-        door.passes_changed = false;
-        calls.poll(&mut net, &mut door, "weather", 0);
+        calls.poll(&mut net, &mut door, &app("weather"), 0);
         let id = calls.call("far.example", 80, false, 0).unwrap();
-        calls.poll(&mut net, &mut door, "weather", 1);
-        assert_eq!((door.app_asks.as_deref(), calls.take(&mut net, id, 9, 1).1, net.last), (Some("weather"), Calling::Asks, 0));
+        calls.poll(&mut net, &mut door, &app("weather"), 1);
+        assert_eq!((asked(&door), calls.take(&mut net, id, 9, 1).1, net.last), (Some("weather"), Calling::Asks, 0));
         // It may take its time.
-        calls.poll(&mut net, &mut door, "weather", 500 * S);
+        calls.poll(&mut net, &mut door, &app("weather"), 500 * S);
         assert_eq!(calls.take(&mut net, id, 9, 500 * S).1, Calling::Asks);
-        door.app_told = Some(told);
-        (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 500 * S));
-        assert_eq!((door.app_asks.as_ref(), door.may_call("Weather"), door.passes_changed), (None, told, told.is_some()));
+        door.passes.told = Some(told);
+        (0..4).for_each(|_| calls.poll(&mut net, &mut door, &app("weather"), 500 * S));
+        assert_eq!((asked(&door), door.passes.given.first().map(|p| p.may), door.passes.changed), (None, told, told.is_some()));
         let state = calls.take(&mut net, id, 9, 500 * S).1;
         assert!(if told == Some(true) { state == Calling::Open } else { failed(state).contains("may not") });
         // Another call: no more questions in this run.
         let again = calls.call("far.example", 80, false, 501 * S).unwrap();
-        (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 501 * S));
-        assert_eq!((door.app_asks.as_ref(), matches!(calls.take(&mut net, again, 9, 501 * S).1, Calling::Failed(_))), (None, told != Some(true)));
+        (0..4).for_each(|_| calls.poll(&mut net, &mut door, &app("weather"), 501 * S));
+        assert_eq!((asked(&door), matches!(calls.take(&mut net, again, 9, 501 * S).1, Calling::Failed(_))), (None, told != Some(true)));
         // The next app has to ask for itself.
-        calls.poll(&mut net, &mut door, "radio", 502 * S);
+        calls.poll(&mut net, &mut door, &app("radio"), 502 * S);
         assert!(net.open.is_empty() && matches!(calls.take(&mut net, id, 9, 0).1, Calling::Failed(_)));
         calls.call("far.example", 80, false, 502 * S).unwrap();
-        calls.poll(&mut net, &mut door, "radio", 502 * S);
-        assert_eq!(door.app_asks.as_deref(), Some("radio"));
+        calls.poll(&mut net, &mut door, &app("radio"), 502 * S);
+        assert_eq!(asked(&door), Some("radio"));
         calls.end(&mut net, &mut door);
-        assert_eq!(door.app_asks, None);
+        assert_eq!(asked(&door), None);
     }
 }
 
 #[test]
 fn a_card_that_is_slow_is_waited_for() {
     let (mut net, mut closed, mut calls) = (Fake::default(), Door::default(), Calls::default());
-    calls.poll(&mut net, &mut closed, "weather", 0);
+    calls.poll(&mut net, &mut closed, &app("weather"), 0);
     calls.call("far.example", 80, false, 0).unwrap();
-    calls.poll(&mut net, &mut closed, "weather", S);
-    assert_eq!(closed.app_asks, None);
-    calls.poll(&mut net, &mut closed, "weather", 9 * S);
-    assert!(closed.app_asks.is_some());
+    calls.poll(&mut net, &mut closed, &app("weather"), S);
+    assert_eq!(asked(&closed), None);
+    calls.poll(&mut net, &mut closed, &app("weather"), 9 * S);
+    assert!(asked(&closed).is_some());
     // Now it says something, and the name is looked up.
-    calls.poll(&mut net, &mut door(Some(true)), "weather", 10 * S);
+    closed.ready = true;
+    closed.passes.read("weather yes");
+    calls.poll(&mut net, &mut closed, &app("weather"), 10 * S);
+    assert_eq!(asked(&closed), None);
     assert_eq!(net.last, 1);
 }
 
@@ -152,9 +164,9 @@ fn nothing_leads_into_the_home() {
     // By its address, by a name that says such a one, and by one that has both.
     for (host, names, to) in [("192.168.7.1", vec![], None), ("evil.example", vec![[192, 168, 7, 1]], None), ("both.example", vec![[10, 0, 0, 1], [93, 184, 216, 34]], Some("93.184.216.34:8000"))] {
         let (mut net, mut door, mut calls) = (Fake { names: Some(names), ..Fake::default() }, door(Some(true)), Calls::default());
-        calls.poll(&mut net, &mut door, "weather", 0);
+        calls.poll(&mut net, &mut door, &app("weather"), 0);
         let id = calls.call(host, 8000, false, 0).unwrap();
-        (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 0));
+        (0..4).for_each(|_| calls.poll(&mut net, &mut door, &app("weather"), 0));
         let state = calls.take(&mut net, id, 9, 0).1;
         assert_eq!(tos(&net), to.into_iter().collect::<Vec<_>>(), "{host}");
         assert!(to.is_some() || failed(state).contains("at home"), "{host}");
@@ -164,14 +176,14 @@ fn nothing_leads_into_the_home() {
 #[test]
 fn everything_has_a_limit() {
     let (mut net, mut door, mut calls) = (Fake { names: Some(vec![[93, 184, 216, 34]]), page: vec![7; 3 * PIECE], ..Fake::default() }, door(Some(true)), Calls::default());
-    calls.poll(&mut net, &mut door, "weather", 0);
+    calls.poll(&mut net, &mut door, &app("weather"), 0);
     for (host, port) in [("", 80), ("a b", 80), ("a..b", 80), (&"x".repeat(300), 80), ("far.example", 25), ("far.example", 0)] {
         assert!(calls.call(host, port, false, 0).is_err(), "{host}:{port}");
     }
     let ids: Vec<_> = (0..MOST_CALLS).map(|_| calls.call("far.example", 80, false, 0).unwrap()).collect();
     assert!(calls.call("far.example", 80, false, 0).is_err());
     assert_eq!(calls.send(&mut net, ids[0], b"too early", 0), 0);
-    (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 0));
+    (0..4).for_each(|_| calls.poll(&mut net, &mut door, &app("weather"), 0));
     assert_eq!(calls.send(&mut net, ids[0], &vec![0; 2 * PIECE], 0), PIECE);
     // In pieces, and the end only behind the last one.
     net.open.values_mut().for_each(|c| c.2 = Stage::Ended(None));
@@ -179,7 +191,7 @@ fn everything_has_a_limit() {
     assert_eq!(got, [(PIECE, Calling::Open), (PIECE, Calling::Open), (PIECE, Calling::Open), (0, Calling::Ended), (0, Calling::Ended)]);
     // Those that nobody asks for any more go by themselves.
     calls.take(&mut net, ids[1], 1, 50 * S);
-    calls.poll(&mut net, &mut door, "weather", 70 * S);
+    calls.poll(&mut net, &mut door, &app("weather"), 70 * S);
     assert_eq!(net.open.len(), 1);
     calls.hang_up(&mut net, ids[1]);
     calls.hang_up(&mut net, ids[1]);
@@ -193,10 +205,10 @@ fn everything_has_a_limit() {
 #[test]
 fn a_silent_server_for_names_is_no_wait_for_ever() {
     let (mut net, mut door, mut calls) = (Fake::default(), door(Some(true)), Calls::default());
-    calls.poll(&mut net, &mut door, "weather", 0);
+    calls.poll(&mut net, &mut door, &app("weather"), 0);
     let id = calls.call("far.example", 80, false, 0).unwrap();
     let end = (0..200).find(|t| {
-        calls.poll(&mut net, &mut door, "weather", t * S / 10);
+        calls.poll(&mut net, &mut door, &app("weather"), t * S / 10);
         matches!(calls.take(&mut net, id, 1, t * S / 10).1, Calling::Failed(_))
     });
     assert!(end.is_some_and(|t| (70..100).contains(&t)) && net.open.is_empty(), "{end:?}");
@@ -205,9 +217,9 @@ fn a_silent_server_for_names_is_no_wait_for_ever() {
 #[test]
 fn a_line_that_never_opens_says_why() {
     let (mut net, mut door, mut calls) = (Fake::default(), door(Some(true)), Calls::default());
-    calls.poll(&mut net, &mut door, "weather", 0);
+    calls.poll(&mut net, &mut door, &app("weather"), 0);
     let id = calls.call("93.184.216.34", 80, false, 0).unwrap();
-    (1..4).for_each(|i| calls.poll(&mut net, &mut door, "weather", i));
+    (1..4).for_each(|i| calls.poll(&mut net, &mut door, &app("weather"), i));
     net.open.values_mut().for_each(|c| (c.1, c.2) = (Vec::new(), Stage::Failed(Fault::NotFound)));
     // Also for whoever only looks.
     assert_eq!(calls.take(&mut net, id, 0, 5).1, Calling::Failed(Fault::NotFound.to_string()));
@@ -217,14 +229,14 @@ fn a_line_that_never_opens_says_why() {
 fn with_tls_the_rules_are_the_same() {
     for (host, names, to) in [("far.example", vec![[93, 184, 216, 34]], Some("93.184.216.34:443")), ("evil.example", vec![[192, 168, 7, 1]], None), ("10.0.0.1", vec![], None)] {
         let (mut net, mut door, mut calls) = (Fake { names: Some(names), ..Fake::default() }, door(None), Calls::default());
-        calls.poll(&mut net, &mut door, "weather", 0);
+        calls.poll(&mut net, &mut door, &app("weather"), 0);
         assert!(calls.call(host, 25, true, 0).is_err());
         let id = calls.call(host, 443, true, 0).unwrap();
-        (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 0));
+        (0..4).for_each(|_| calls.poll(&mut net, &mut door, &app("weather"), 0));
         // Not before a person has said yes.
         assert!(net.open.is_empty() && calls.take(&mut net, id, 9, 0).1 == Calling::Asks);
-        door.app_told = Some(Some(true));
-        (0..4).for_each(|_| calls.poll(&mut net, &mut door, "weather", 0));
+        door.passes.told = Some(Some(true));
+        (0..4).for_each(|_| calls.poll(&mut net, &mut door, &app("weather"), 0));
         let lines: Vec<_> = net.open.values().filter_map(|c| if let Way::Tls { to, host } = &c.0 { Some((to.to_string(), &host[..])) } else { None }).collect();
         assert_eq!(lines, to.map(|to| (to.to_string(), host)).into_iter().collect::<Vec<_>>());
         assert!(tos(&net).is_empty() && (to.is_some() || failed(calls.take(&mut net, id, 9, 0).1).contains("at home")), "{host}");

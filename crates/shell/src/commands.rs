@@ -22,7 +22,7 @@ use crate::{
 };
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::{future::Future, iter::Peekable, pin::Pin};
-use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Line, Open, Setting, Where, Wish, Zone};
+use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Line, Open, Setting, Unsaid, Use, Where, Wish, Zone};
 
 /// Name, how it is typed, what it does in a few words.
 pub const COMMANDS: &[(&str, &str, &str)] = &[
@@ -95,7 +95,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("dial", "dial [name] | add [name telnet|ssh ...] | remove name", "a list of BBS systems to call"),
     ("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer"),
     ("ssh", "ssh [-p port] user@name [command] | pair|on|off|forget n|hosts|key", "go to a computer, or let PCs in"),
-    ("allow", "allow [app yes|no|ask]", "which apps may use the network"),
+    ("allow", "allow [app [internet|files] yes|no|ask]", "what apps may do"),
     ("bluetooth", "bluetooth [on|off|pair|forget n]", "controllers without a cable"),
     ("pads", "pads", "what the controllers send, live: to try one"),
     ("set", "set [name [value]]", "volume and the like"),
@@ -1218,41 +1218,49 @@ async fn eject(ctx: &Ctx, name: Option<String>) -> Res<Input> {
     Ok(say(format!("{} can be pulled out", names.join(" and "))))
 }
 
-/// Which apps may use the network. The first time each of them asks by itself.
+/// What apps may do. The first time each of them asks by itself.
 async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
-    match words {
-        [] => (),
-        [app, said @ ("yes" | "no" | "ask")] => {
-            let (app, may) = (String::from(*app), if *said == "ask" { None } else { Some(*said == "yes") });
-            let known = ctx.now(move |w| {
-                let door = w.door();
-                let known = door.apps.iter().any(|a| path::same(a, &app));
-                if known {
-                    door.set_pass(&app, may);
-                }
-                known
-            });
-            if !known.await {
-                return Err(format!("allow: there is no app {} that wants to use the network. allow shows them", words[0]));
-            }
+    let usage = || Err(format!("allow: {}", usage("allow")));
+    let (app, what, said) = match *words {
+        [] => ("", None, ""),
+        [app, said] => (app, None, said),
+        [app, what, said] => match Use::ALL.into_iter().find(|u| u.word() == what) {
+            Some(what) => (app, Some(what), said),
+            None => return usage(),
+        },
+        _ => return usage(),
+    };
+    if !words.is_empty() {
+        let may = match said {
+            "yes" => Some(true),
+            "no" => Some(false),
+            "ask" => None,
+            _ => return usage(),
+        };
+        let name = String::from(app);
+        let done = ctx.now(move |w| {
+            let passes = &mut w.door().passes;
+            // Without a word all that it wants.
+            let all: Vec<Use> = passes.rows().filter(|(a, u, _)| path::same(&a.app, &name) && what.is_none_or(|w| w == *u)).map(|r| r.1).collect();
+            if all.is_empty() { Err(Unsaid::Nobody) } else { all.into_iter().try_for_each(|u| passes.say(&name, u, may)) }
+        });
+        match done.await {
+            Ok(()) => {}
+            Err(Unsaid::Nobody) => return Err(format!("allow: there is no app {app} that wants to do {}. allow shows them", what.map_or("anything", |_| "this"))),
+            Err(Unsaid::Unseen) => return Err(format!("allow: {app} is by others and hasn't run yet: start it, then it asks")),
         }
-        _ => return Err(format!("allow: {}", usage("allow"))),
     }
-    let all = ctx.now(|w| {
-        let door = &*w.door();
-        door.apps.iter().map(|a| (a.clone(), door.may_call(a))).collect::<Vec<_>>()
-    });
-    let all = all.await;
+    let all = ctx.now(|w| w.door().passes.rows().map(|(a, what, may)| (a.app.clone(), what, may)).collect::<Vec<_>>()).await;
     if all.is_empty() {
-        return Ok(say("No app wants to use the network."));
+        return Ok(say("No app wants the internet or your files."));
     }
-    Ok(Fixed::of(all.into_iter().map(|(app, may)| {
+    Ok(Fixed::of(all.into_iter().map(|(app, what, may)| {
         let may = match may {
             Some(true) => "yes",
             Some(false) => "no",
             None => "it asks the first time",
         };
-        Thing::Row([text::span(Ink::Normal, format!("{app:<10}")), text::span(Ink::Dim, may)].into(), None)
+        Thing::Row([text::span(Ink::Normal, format!("{app:<10}{:<10}", what.word())), text::span(Ink::Dim, may)].into(), None)
     })))
 }
 

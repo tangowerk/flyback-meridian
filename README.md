@@ -296,7 +296,7 @@ Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). S
 *Apps* in the menu bar starts them, also with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
 finds what is in these two and in `apps` from any folder, and Tab finishes the name.
 
-An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* there or `allow` in the shell changes it.
+An app that wants to use the network asks once at the TV set, and the answer is kept; *What apps may do* there or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the

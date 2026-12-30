@@ -2,7 +2,7 @@
 //! at all. What it says is not believed: names are looked up here, and nothing leads into the network at home.
 
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{Calling, Door, Ipv4Addr, LineId, Link, Net, News, SocketAddrV4, Stage, Way, Why, dns::{self, Message}};
+use luneo_beam_home::{Calling, Caller, Door, Ipv4Addr, LineId, Link, May, Net, News, SocketAddrV4, Stage, Use, Way, Why, dns::{self, Message}};
 
 /// At a time. The shell has some for itself.
 pub const MOST_CALLS: usize = 6;
@@ -16,8 +16,6 @@ const FORGOTTEN_US: u64 = 60_000_000;
 const NAME_US: u64 = 2_000_000;
 const NAME_TRIES: usize = 4;
 const DNS: u16 = 53;
-/// So long the card may take to tell what a person has said before.
-const CARD_US: u64 = 8_000_000;
 
 #[derive(Default)]
 pub struct Calls {
@@ -25,10 +23,6 @@ pub struct Calls {
     last: u32,
     /// When the last ones were made.
     times: Vec<u64>,
-    /// The app whose calls these are.
-    app: String,
-    /// It asked, and a person said neither yes nor no.
-    later: bool,
     /// All calls are of an app that has gone back to an older state.
     gone: bool,
     /// For tests: all calls go there, whatever they name, and none with TLS.
@@ -155,8 +149,7 @@ impl Calls {
     /// The app is gone, or another one is in front.
     pub fn end(&mut self, net: &mut dyn Net, door: &mut Door) {
         self.calls.drain(..).for_each(|c| c.close(net));
-        self.later = false;
-        (door.app_asks, door.app_told) = (None, None);
+        door.passes.leave();
     }
 
     /// Nobody knows these calls any more: they end at the next turn.
@@ -165,10 +158,9 @@ impl Calls {
     }
 
     /// Call in every turn, with the app in front.
-    pub fn poll(&mut self, net: &mut dyn Net, door: &mut Door, app: &str, now: u64) {
-        if self.app != app {
-            self.end(net, door);
-            self.app = app.to_string();
+    pub fn poll(&mut self, net: &mut dyn Net, door: &mut Door, app: &Caller, now: u64) {
+        if door.passes.enter(app) {
+            self.calls.drain(..).for_each(|c| c.close(net));
         }
         if core::mem::take(&mut self.gone) {
             self.calls.drain(..).for_each(|c| c.close(net));
@@ -183,27 +175,11 @@ impl Calls {
 
     fn ask_person(&mut self, door: &mut Door, now: u64) {
         let oldest = self.calls.iter().filter_map(|c| if let Step::Asks(since) = c.step { Some(since) } else { None }).min();
-        let Some(oldest) = oldest else {
-            (door.app_asks, door.app_told) = (None, None);
-            return;
+        let Some(oldest) = oldest else { return door.passes.forget(Use::Internet) };
+        let may = match door.passes.ask(Use::Internet, door.ready, oldest, now) {
+            May::Waits => return,
+            may => may == May::Yes,
         };
-        if let Some(told) = door.app_told.take().filter(|_| door.app_asks.is_some()) {
-            match told {
-                Some(may) => door.set_pass(&self.app, Some(may)),
-                None => self.later = true,
-            }
-        }
-        let may = match door.may_call(&self.app) {
-            // The card may still say it.
-            None if !door.ready && now < oldest + CARD_US => return,
-            None if self.later => false,
-            None => {
-                door.app_asks.get_or_insert_with(|| self.app.clone());
-                return;
-            }
-            Some(may) => may,
-        };
-        door.app_asks = None;
         for call in self.calls.iter_mut().filter(|c| matches!(c.step, Step::Asks(_))) {
             // The time that a person took isn't the app's.
             call.used = now;

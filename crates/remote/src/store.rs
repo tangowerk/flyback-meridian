@@ -3,7 +3,7 @@
 use crate::{keys, shares};
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::task::Poll;
-use luneo_beam_home::{Door, Fault, Paired, Pass, World};
+use luneo_beam_home::{Door, Fault, Paired, World};
 use sunset::{KeyType, SignKey, ed25519_dalek::SigningKey};
 
 pub const FOLDER: &str = "/ssh";
@@ -17,7 +17,7 @@ const SHARES: &str = "/ssh/mounts";
 pub const SECRETS: [&str; 6] = [HOST, LOGIN, SHARES, "/ssh/mounts.new", PAIRED, "/ssh/bluetooth.new"];
 const KNOWN: &str = "/ssh/authorized_keys";
 const HOSTS: &str = "/ssh/known_hosts";
-/// Which apps may use the network: `weather yes`.
+/// What apps may do, see `Passes`.
 const APPS: &str = "/ssh/apps";
 /// Paired devices, with their keys.
 const PAIRED: &str = "/ssh/bluetooth";
@@ -78,8 +78,8 @@ impl Store {
                 self.asks = [Ask::Folder, Ask::WriteList(HOSTS, keys::write_hosts(&door.hosts)), Ask::Replace(HOSTS)].into();
             } else if core::mem::take(&mut door.shares_changed) {
                 self.asks = [Ask::Folder, Ask::WriteList(SHARES, shares::write(&door.shares)), Ask::Replace(SHARES)].into();
-            } else if core::mem::take(&mut door.passes_changed) {
-                self.asks = [Ask::Folder, Ask::WriteList(APPS, write_passes(&door.passes)), Ask::Replace(APPS)].into();
+            } else if core::mem::take(&mut door.passes.changed) {
+                self.asks = [Ask::Folder, Ask::WriteList(APPS, door.passes.text()), Ask::Replace(APPS)].into();
             } else if core::mem::take(&mut door.air.changed) {
                 let text = door.air.paired.iter().map(|p| format!("{}\n", p.line)).collect();
                 self.asks = [Ask::Folder, Ask::WriteList(PAIRED, text), Ask::Replace(PAIRED)].into();
@@ -135,7 +135,7 @@ impl Store {
                                     door.shares = shares::read(&text);
                                 }
                             } else if *path == APPS {
-                                door.passes = read_passes(&text);
+                                door.passes.read(&text);
                             } else if *path == PAIRED {
                                 if !core::mem::replace(&mut door.air.known, true) {
                                     door.air.paired = text.lines().filter_map(Paired::read).collect();
@@ -166,7 +166,7 @@ impl Store {
             },
             Ask::Replace(path) => match world.replace(&new(path), path) {
                 Poll::Pending => return,
-                Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: who {} is on the card", match *path { KNOWN => "may come in", HOSTS => "others are", SHARES => "has storage for us", PAIRED => "is paired", _ => "of the apps may use the network" }))),
+                Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: who {} is on the card", match *path { KNOWN => "may come in", HOSTS => "others are", SHARES => "has storage for us", PAIRED => "is paired", _ => "of the apps may do what" }))),
             },
         };
         self.asks.pop_front();
@@ -179,25 +179,6 @@ impl Store {
             }
         }
     }
-}
-
-fn read_passes(text: &str) -> Vec<Pass> {
-    let mut passes: Vec<Pass> = Vec::new();
-    for (app, may) in text.lines().filter_map(|l| l.trim().split_once(' ')) {
-        let may = match may.trim() {
-            "yes" => true,
-            "no" => false,
-            _ => continue,
-        };
-        if passes.iter().all(|p| p.app != app) {
-            passes.push(Pass { app: app.into(), may });
-        }
-    }
-    passes
-}
-
-fn write_passes(passes: &[Pass]) -> String {
-    passes.iter().map(|p| format!("{} {}\n", p.app, if p.may { "yes" } else { "no" })).collect()
 }
 
 fn generate() -> Option<[u8; 32]> {
@@ -232,16 +213,4 @@ pub fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
         *o = (char::from(two[0]).to_digit(16)? * 16 + char::from(two[1]).to_digit(16)?) as u8;
     }
     Some(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn passes_come_back() {
-        let passes = read_passes("weather yes\nradio no\nradio yes\nnonsense\nother maybe\n\n");
-        assert_eq!(passes, [Pass { app: "weather".into(), may: true }, Pass { app: "radio".into(), may: false }]);
-        assert_eq!(read_passes(&write_passes(&passes)), passes);
-    }
 }
