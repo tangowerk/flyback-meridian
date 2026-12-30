@@ -2881,26 +2881,34 @@ def pull(qmp_path, wait, port):
     move(240, 1)
     press("~0,0", "@0.3")
     seen(lambda now, _: len(now) == 1 and now[0] > 200, "the shell isn't pulled")
-    stills = lambda: wait.log().count("pull: Program(1) is behind")
 
     def change(*names):
-        ends, before = wait.log().count(f"\nmode {names[-1]} after"), stills()
+        ends = wait.log().count(f"\nmode {names[-1]} after")
         for name in names:
             ask(f"mode|{name}", 'Ok("asked")')
         assert wait(f"\nmode {names[-1]} after", ends + 1), f"no {names[-1]}"
-        return before
 
     for names in (("288p50",), ("576i50",), ("240p60",), ("576i50", "288p50", "240p60", "576i50", "480i60")):
-        before = change(*names)
+        change(*names)
         # By the height of each: half of it, as before.
         seen(lambda now, height: len(now) == 1 and 0.4 < now[0] / height < 0.7, f"{names}: it isn't where it was")
-        assert stills() > before, f"{names}: the old still"
-    # While it is dragged: the mouse lets go of it.
+        # Drawn after the last change, in many turns.
+        end = time.monotonic() + 15
+        while "pull: Program(1) is behind" not in wait.log().rsplit(f"\nmode {names[-1]} after", 1)[1]:
+            assert time.monotonic() < end, f"{names}: the old still"
+            time.sleep(0.1)
+    # While it is dragged: the mouse lets go of it. The button is still down then, and that is no click on what is behind, nor does it pull any more.
+    whole = seen(lambda now, _: len(now) == 1, "no bar")
     corner()
-    move(240, 0)
+    move(whole[0] - 12, 0)
+    press("~0,0,1", "@0.1")
+    move(-40, 1)
+    held = seen(lambda now, _: len(now) == 1 and 30 <= whole[0] - now[0] <= 50, "it isn't dragged")
     change("576i50", "480i60")
-    press("~0,-40,1", "~0,0", "@0.3")
-    seen(lambda now, height: len(now) == 1 and now[0] / height > 0.3, "it is gone")
+    seen(lambda now, height: len(now) == 1 and height == 480 and abs(now[0] - held[0]) < 8, "it isn't where it was")
+    move(-80, 1)
+    press("~0,0", "@0.5")
+    seen(lambda now, height: len(now) == 1 and height == 480 and abs(now[0] - held[0]) < 8, "the button that was held did something")
     # Over HDMI there is nothing to be pulled, and nothing of it is left afterwards.
     change("480p60")
     seen(lambda now, height: len(now) == 1 and now[0] < 60 and height == 480, "pulled over HDMI")
