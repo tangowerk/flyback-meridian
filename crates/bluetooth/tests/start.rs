@@ -8,7 +8,7 @@ const ADDRESS: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];
 const PATCH: &[u8] = &[0x4C, 0xFC, 5, 1, 2, 3, 4, 5, 0x4C, 0xFC, 0, 0x4E, 0xFC, 4, 0xFF, 0xFF, 0xFF, 0xFF];
 
 fn try_start(line: &Line, patch: Option<&[u8]>) -> Result<About, Error> {
-    let mut radio = Radio::new(line.clone());
+    let mut radio = Radio::new(Box::new(line.clone()));
     run(line, start(&mut radio, patch, ADDRESS))
 }
 
@@ -56,7 +56,7 @@ fn call(address: u8, kind: u8, parts: &[u8]) -> Vec<u8> {
 fn look(around: Vec<Vec<u8>>) -> Around {
     let line = Line::default();
     line.0.borrow_mut().around = around;
-    let mut radio = Radio::new(line.clone());
+    let mut radio = Radio::new(Box::new(line.clone()));
     run(&line, async {
         start(&mut radio, None, ADDRESS).await.unwrap();
         scan(&mut radio, 2).await.unwrap()

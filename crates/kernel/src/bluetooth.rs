@@ -3,21 +3,22 @@
 //! What is said to it is in crates/bluetooth. As with USB, everything runs in small steps from the main loop.
 
 use crate::card::{Shelf, User};
-use crate::{PERIPHERALS, mailbox, println, time, uart};
-use alloc::{boxed::Box, vec::Vec};
+use crate::{PERIPHERALS, mailbox, osd::Keys, println, time, uart};
+use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use core::{future::Future, pin::Pin, task::{Context, Poll, Waker}};
-use luneo_beam_bluetooth::{Radio, Wire, own_address, start};
+use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
+use luneo_beam_bluetooth::{Desk, News, Wire, own_address};
 use luneo_beam_home::Fault;
+use luneo_beam_usb::{Buttons, Kind, Protocol, Reader, Who};
 
 /// The chip's own firmware is older and has faults. This file comes from its maker and is on the card beside its licence.
 const PATCH: &str = "/firmware/BCM4345C0.hcd";
 const MOST_PATCH: usize = 128 << 10;
 /// On the firmware's GPIO expander.
 const POWER: u32 = 128;
-/// After a failure.
-const AGAIN_US: u64 = 60_000_000;
+/// How long the log may take to be out.
+const QUIET_US: u64 = 1_000_000;
 
 const GPIO: usize = PERIPHERALS + 0x20_0000;
 const FUNCTION_3: *mut u32 = (GPIO + 0x0C) as _;
@@ -29,38 +30,122 @@ const BOTH_WAYS: u32 = 1 | 1 << 8 | 1 << 9 | 1 << 14 | 1 << 15;
 /// The PL011 belongs to the radio.
 static ON: AtomicBool = AtomicBool::new(false);
 
-type Flow = Pin<Box<dyn Future<Output = ()>>>;
-
 #[derive(Default)]
 enum State {
     #[default]
     Off,
     /// The patch, as far as it is here.
     Reads(Vec<u8>),
-    On(Flow),
+    /// Waits until the log is out, to move it.
+    Moves(Option<Vec<u8>>, u64),
+    On(Pin<Box<dyn Future<Output = ()>>>),
 }
 
-#[derive(Default)]
-pub struct Bluetooth(State);
+struct Device {
+    link: u16,
+    reader: Reader,
+    who: Who,
+    /// Its number, once there is a place for it.
+    player: Option<usize>,
+}
+
+pub struct Bluetooth {
+    state: State,
+    desk: Rc<RefCell<Desk>>,
+    devices: Vec<Device>,
+}
 
 impl Bluetooth {
+    pub fn new(desk: Rc<RefCell<Desk>>) -> Self {
+        Self { state: State::Off, desk, devices: Vec::new() }
+    }
+
     /// Call in every turn of the main loop.
-    pub fn poll(&mut self, wanted: bool, mac: [u8; 6], shelf: &mut Shelf) {
-        match &mut self.0 {
-            State::Off if wanted => self.0 = State::Reads(Vec::new()),
+    pub fn poll(&mut self, wanted: bool, mac: [u8; 6], keys: &Keys, shelf: &mut Shelf) {
+        match &mut self.state {
+            State::Off if wanted => self.state = State::Reads(Vec::new()),
             State::Off => {}
             _ if !wanted => {
-                self.0 = State::Off;
+                self.state = State::Off;
                 stop();
+                self.desk.borrow_mut().news.clear();
+                self.devices.drain(..).for_each(|d| d.gone(keys));
                 println!("bluetooth: off");
             }
             State::Reads(patch) => {
                 if let Poll::Ready(there) = read(patch, shelf) {
                     let patch = there.then(|| core::mem::take(patch));
-                    self.0 = State::On(Box::pin(run(patch, own_address(mac))));
+                    println!("bluetooth: {} on the card", if patch.is_some() { PATCH } else { "no firmware for the radio" });
+                    self.state = State::Moves(patch, time::micros() + QUIET_US);
                 }
             }
-            State::On(flow) => _ = flow.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+            State::Moves(patch, until) => {
+                // Under a stream of text there is never a moment without: then a few letters are lost.
+                if !mailbox::is_busy() && (uart::is_quiet() || time::micros() > *until) {
+                    uart::make_way(true);
+                    ON.store(true, Relaxed);
+                    self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), patch.take(), own_address(mac), self.desk.clone()));
+                }
+            }
+            State::On(flow) => {
+                _ = flow.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+                loop {
+                    let news = self.desk.borrow_mut().news.pop_front();
+                    let Some(news) = news else { break };
+                    self.hear(news, keys);
+                }
+            }
+        }
+    }
+
+    fn hear(&mut self, news: News, keys: &Keys) {
+        match news {
+            News::Ready(about) => println!("bluetooth: ready, {about:?}"),
+            News::Failed(why) => println!("bluetooth: {why}"),
+            News::Opened { link, who, input } => {
+                let kind = Kind::Hid { protocol: Protocol::Other, boot: false, descriptor: 0 };
+                let id = (input.vendor, input.product);
+                let Some(reader) = Reader::new(kind, &input.description, id, 0) else {
+                    println!("bluetooth: {:04x}:{:04x} isn't a controller", id.0, id.1);
+                    return;
+                };
+                let who = Who { id, socket: who, number: 0 };
+                let player = keys.plug_pad(who);
+                println!("bluetooth: controller {:04x}:{:04x}, player {player:?}", id.0, id.1);
+                self.devices.push(Device { link, reader, who, player });
+            }
+            News::Report { link, number, data } => {
+                let Some(d) = self.devices.iter_mut().find(|d| d.link == link) else { return };
+                // As with USB: the number in front, if there is one.
+                let mut report = Vec::with_capacity(1 + data.len());
+                report.extend((number > 0).then_some(number));
+                report.extend(data);
+                let Some(state) = d.reader.report(&report) else { return };
+                if d.player.is_none() && state.buttons != Buttons::NONE {
+                    d.player = keys.plug_pad(d.who);
+                }
+                if let Some(player) = d.player {
+                    keys.update_pad(player, state);
+                }
+            }
+            News::Closed { link } => {
+                if let Some(at) = self.devices.iter().position(|d| d.link == link) {
+                    self.devices.remove(at).gone(keys);
+                    println!("bluetooth: a controller has gone");
+                }
+            }
+            News::Bonds => {}
+            News::NotPaired(why) => println!("bluetooth: {why}"),
+            #[cfg(feature = "test-keys")]
+            News::Counted(found) => trial::counted(found),
+        }
+    }
+}
+
+impl Device {
+    fn gone(self, keys: &Keys) {
+        if let Some(player) = self.player {
+            keys.unplug_pad(player);
         }
     }
 }
@@ -106,36 +191,8 @@ fn power(on: bool) {
     }
 }
 
-/// Never ends.
-async fn run(patch: Option<Vec<u8>>, address: [u8; 6]) {
-    // Under a stream of text there is never a moment without: then a few letters are lost.
-    time::until(1_000_000, || (uart::is_quiet() && !mailbox::is_busy()).then_some(())).await;
-    uart::make_way(true);
-    ON.store(true, Relaxed);
-    loop {
-        let mut radio = Radio::new(Line::new());
-        let since = time::micros();
-        match start(&mut radio, patch.as_deref(), address).await {
-            Ok(about) => {
-                println!("bluetooth: ready after {} ms, patch {}, {about:?}", (time::micros() - since) / 1000, patch.is_some());
-                serve(&mut radio).await;
-            }
-            Err(why) => println!("bluetooth: {why}, {} bytes made no sense, {} arrived damaged", radio.strange(), radio.wire.damaged()),
-        }
-        radio.wire.power(false);
-        time::pause(AGAIN_US).await;
-    }
-}
-
-#[cfg(not(feature = "test-keys"))]
-async fn serve(_: &mut Radio) {
-    core::future::pending().await
-}
-
 #[cfg(feature = "test-keys")]
 pub use trial::look;
-#[cfg(feature = "test-keys")]
-use trial::serve;
 
 /// For tests: how many of which kind are around. Nothing about them is kept or shown.
 #[cfg(feature = "test-keys")]
@@ -143,38 +200,34 @@ mod trial {
     use super::*;
     use crate::global::Global;
     use alloc::{format, string::String};
-    use luneo_beam_bluetooth::{Kind, scan};
+    use luneo_beam_bluetooth::{Around, Error, Kind, Wish};
 
-    /// Seconds that are asked for, and what came of it.
-    static ASKED: Global<(Option<u8>, Option<String>, bool)> = Global::new((None, None, false));
+    /// Whether somebody waits, and what came of it.
+    static ASKED: Global<(bool, Option<String>)> = Global::new((false, None));
 
-    pub fn look(seconds: u8) -> Poll<String> {
+    pub fn look(desk: &RefCell<Desk>, seconds: u8) -> Poll<String> {
         // SAFETY: only core 0 comes here, and nobody keeps the reference.
         let asked = unsafe { ASKED.get() };
         if let Some(found) = asked.1.take() {
-            asked.2 = false;
+            asked.0 = false;
             return Poll::Ready(found);
         }
-        if !asked.2 {
-            (asked.0, asked.2) = (Some(seconds), true);
+        if !core::mem::replace(&mut asked.0, true) {
+            desk.borrow_mut().wish = Some(Wish::Count(seconds));
         }
         Poll::Pending
     }
 
-    pub async fn serve(radio: &mut Radio) {
-        loop {
-            // SAFETY: as above.
-            let seconds = time::until(u64::MAX / 2, || unsafe { ASKED.get() }.0.take()).await.unwrap_or(1);
-            let found = match scan(radio, seconds).await {
-                Ok(around) => [Kind::Pad, Kind::Keyboard, Kind::Mouse, Kind::Input, Kind::Other]
-                    .iter()
-                    .map(|k| format!("{k:?} {} classic {} LE, ", around.count(false, *k), around.count(true, *k)))
-                    .collect(),
-                Err(why) => format!("{why}, "),
-            };
-            // SAFETY: as above.
-            unsafe { ASKED.get() }.1 = Some(format!("{found}{} bytes without sense, {} damaged", radio.strange(), radio.wire.damaged()));
-        }
+    pub fn counted(found: Result<Around, Error>) {
+        let text = match found {
+            Ok(around) => [Kind::Pad, Kind::Keyboard, Kind::Mouse, Kind::Input, Kind::Other]
+                .iter()
+                .map(|k| format!("{k:?} {} classic {} LE, ", around.count(false, *k), around.count(true, *k)))
+                .collect(),
+            Err(why) => format!("{why}"),
+        };
+        // SAFETY: as above.
+        unsafe { ASKED.get() }.1 = Some(text);
     }
 }
 

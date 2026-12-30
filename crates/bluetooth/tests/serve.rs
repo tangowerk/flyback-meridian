@@ -19,7 +19,7 @@ impl House {
     fn new(pads: Vec<Pad>) -> Self {
         let (line, desk) = (Line::default(), Rc::<RefCell<Desk>>::default());
         line.0.borrow_mut().pads = pads;
-        let mut h = Self { flow: run(line.clone(), None, OURS, desk.clone()), line, desk };
+        let mut h = Self { flow: run(Box::new(line.clone()), None, OURS, desk.clone()), line, desk };
         assert!(matches!(h.next(), News::Ready(_)));
         h
     }
@@ -54,7 +54,7 @@ fn one(trick: Trick) -> Vec<Pad> {
 }
 
 fn opened(news: News) -> u16 {
-    let News::Opened { link, input } = news else { panic!("not opened") };
+    let News::Opened { link, input, .. } = news else { panic!("not opened") };
     assert_eq!((input.name.as_bytes(), input.vendor, input.product), (pad::LE_NAME, 0x45E, 0xB13));
     assert!(input.description == pad::MAP);
     assert_eq!(input.reports, [(31, 1, Use::Input), (35, 3, Use::Output)]);

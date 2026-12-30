@@ -116,7 +116,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut told = 0;
     let mut usb_longest = 0;
     let mut limits = 0;
-    let mut bluetooth = crate::bluetooth::Bluetooth::default();
+    let mut bluetooth = crate::bluetooth::Bluetooth::new(osd.beam.radio.clone());
     let mut last_turn = time::micros();
     // Servers for names.
     let mut names = Vec::new();
@@ -393,7 +393,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         usb_longest = usb_longest.max(took);
         #[cfg(feature = "test-keys")]
         crate::world::PARTS[4].fetch_max(took, core::sync::atomic::Ordering::Relaxed);
-        bluetooth.poll(osd.bluetooth(), mac, &mut shelf);
+        bluetooth.poll(osd.bluetooth(), mac, keys, &mut shelf);
         uart::poll();
         loader.poll();
     }

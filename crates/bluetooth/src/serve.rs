@@ -39,8 +39,9 @@ struct Servant {
     sulks: Option<(Peer, u64)>,
 }
 
-/// Everything about the radio, from its start on. It never ends. Boxed here, so that its code is compiled with this crate's settings.
-pub fn run(wire: impl Wire + 'static, patch: Option<Vec<u8>>, address: [u8; 6], desk: Rc<RefCell<Desk>>) -> Pin<Box<dyn Future<Output = ()>>> {
+/// Everything about the radio, from its start on. It never ends. Boxed, wire and flow: nothing here may depend on a type of the kernel's, or all of it
+/// is compiled there, for speed, and is twice as large.
+pub fn run(wire: Box<dyn Wire>, patch: Option<Vec<u8>>, address: [u8; 6], desk: Rc<RefCell<Desk>>) -> Pin<Box<dyn Future<Output = ()>>> {
     let mut radio = Radio::new(wire);
     radio.desk = desk.clone();
     let mut backwards = address;
@@ -226,7 +227,8 @@ impl Servant {
         }
         let link = self.radio.links.iter_mut().find(|l| l.handle == handle).ok_or(Error::Gone)?;
         (link.peer, link.reports) = (Some(peer), input.reports.clone());
-        self.radio.desk.borrow_mut().tell(News::Opened { link: handle, input });
+        let [a, b, c, ..] = peer.address;
+        self.radio.desk.borrow_mut().tell(News::Opened { link: handle, who: u32::from_le_bytes([a, b, c, 0xFF]), input });
         Ok(())
     }
 

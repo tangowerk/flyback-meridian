@@ -3,9 +3,10 @@
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
 use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time, zipped};
-use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
-use core::task::{Poll, ready};
+use alloc::{format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
+use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app as app;
+use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
@@ -46,12 +47,14 @@ pub struct Beam {
     pub door: Door,
     /// Connections of the shell to others.
     pub lines: Lines,
+    /// What is wanted of the radio, and what it has found.
+    pub radio: Rc<RefCell<Desk>>,
 }
 
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken), radio: Rc::default() }
     }
 }
 
@@ -1232,7 +1235,7 @@ impl Test {
                 Poll::Ready(Ok((0..l.len()).filter_map(|i| l.get(i)).map(|g| format!("{} in {}", g.title, g.folder)).collect::<Vec<_>>().join(" | ")))
             }
             // What a scan of so many seconds finds, by kinds.
-            "radio" => crate::bluetooth::look(path.parse().unwrap_or(10)).map(Ok),
+            "radio" => crate::bluetooth::look(&w.beam.radio, path.parse().unwrap_or(10)).map(Ok),
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
             // The next so many starts of the card go wrong, and it has to be started now.

@@ -23,8 +23,8 @@ pub enum News {
     Ready(About),
     /// It doesn't, or not any more.
     Failed(Error),
-    /// A device is in use. `link` is its number as long as it is.
-    Opened { link: u16, input: Input },
+    /// A device is in use. `link` is its number as long as it is; by `who` it is known again when it comes back.
+    Opened { link: u16, who: u32, input: Input },
     Report { link: u16, number: u8, data: Vec<u8> },
     Closed { link: u16 },
     /// The list of those that are known has changed: it wants to be kept.

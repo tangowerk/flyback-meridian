@@ -65,7 +65,6 @@ impl fmt::Display for Error {
     }
 }
 
-/// Not made for a kind of wire: its code would be in the kernel's own crate then, which is compiled for speed.
 pub struct Radio {
     pub wire: Box<dyn Wire>,
     packets: Packets,
@@ -75,8 +74,8 @@ pub struct Radio {
 }
 
 impl Radio {
-    pub fn new(wire: impl Wire + 'static) -> Self {
-        Self { wire: Box::new(wire), packets: Packets::default(), news: VecDeque::new(), links: Vec::new(), desk: Rc::default() }
+    pub fn new(wire: Box<dyn Wire>) -> Self {
+        Self { wire, packets: Packets::default(), news: VecDeque::new(), links: Vec::new(), desk: Rc::default() }
     }
 
     /// Bytes from the wire that belonged to nothing.
