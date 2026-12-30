@@ -20,6 +20,7 @@
 
 extern crate alloc;
 
+pub mod about;
 pub mod choice;
 pub mod elf;
 
