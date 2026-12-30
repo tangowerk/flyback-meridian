@@ -4,12 +4,14 @@
  of its own with a shell
  and a script language
 *Write texts with edit
-*C64 and Amiga 500 games
- from the card, for keys,
- mouse and gamepad
-*NES games, two controllers
+*Games of C64, Amiga 500,
+ NES, Neo Geo and DOS PC,
+ for keys, mouse, gamepad
+*Two controllers, and what
+ each button does
 *Games start out of a .zip
-*Apps: music, pictures and
+*Apps: music, web radio,
+ pictures, weather, and
  Ringlet, a game of light
 *An AI on a PC can see and
  control Beam over MCP
@@ -25,6 +27,10 @@
  one or two pictures sooner
 *SSH and SFTP from a PC,
  after ssh pair
+*USB disks and shares of a
+ NAS are folders
+*Beam's home on a USB disk,
+ and a start without a card
 *Summer time: zone cet
 *A game that crashes takes
  only itself along
@@ -32,7 +38,7 @@
  lets it go on
 *Several games are open,
  Alt+Tab goes round
-*Six looks for HDMI
+*Tube looks over HDMI
 *A menu for remote controls
 *Geometry of the tube, set
  from the sofa
