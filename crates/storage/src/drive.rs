@@ -76,6 +76,8 @@ struct Unit {
     next_look: u64,
     /// Since when it isn't ready.
     since: Option<u64>,
+    /// Whether the log has its answer to `sync` and to `stop`: with the first of each somebody can tell why something is lost with the power.
+    said: [Cell<bool>; 2],
 }
 
 struct Flow {
@@ -321,7 +323,7 @@ impl Flow {
             let usable = matches!(inquiry.kind, 0 | 0x0E);
             self.shared.units.borrow_mut().push(if usable { State::Starting } else { State::No("not a disk".into()) });
             self.disks.borrow_mut().push(None);
-            units.push(Unit { lun, inquiry, next_look: if usable { 0 } else { u64::MAX }, since: None });
+            units.push(Unit { lun, inquiry, next_look: if usable { 0 } else { u64::MAX }, since: None, said: Default::default() });
         }
         let mut turn = 0;
         loop {
@@ -407,7 +409,9 @@ impl Flow {
                 (format!("writing {count} blocks at {at}"), done)
             }
             Order::Sync => {
-                let done = match self.scsi.sync(lun).await {
+                let done = self.scsi.sync(lun).await;
+                self.tell(unit, i, 0, &done);
+                let done = match done {
                     // Many don't know it, as they have no cache.
                     Err(Fault::Refused(Sense { key: Sense::ILLEGAL | 0, .. })) => Ok(()),
                     done => done,
@@ -416,7 +420,9 @@ impl Flow {
                 (String::from("storing"), done)
             }
             Order::Stop => {
-                let done = match self.scsi.stop(lun).await {
+                let done = self.scsi.stop(lun).await;
+                self.tell(unit, i, 1, &done);
+                let done = match done {
                     // Many have nothing that could stop.
                     Err(Fault::Refused(_)) => Ok(()),
                     done => done,
@@ -453,6 +459,17 @@ impl Flow {
             }
         }
         Ok(())
+    }
+
+    fn tell(&self, unit: &Unit, i: usize, which: usize, done: &Result<(), Fault>) {
+        if !unit.said[which].replace(true) {
+            let what = ["SYNCHRONIZE CACHE", "STOP"][which];
+            match done {
+                Ok(()) => self.say(format!("unit {i}: {what}: done")),
+                Err(Fault::Refused(s)) => self.say(format!("unit {i}: {what}: refused, {}/{:02x}/{:02x}", s.key, s.code, s.more)),
+                Err(why) => self.say(format!("unit {i}: {what}: {why:?}")),
+            }
+        }
     }
 
     /// Looks for a medium in a unit that has none.
