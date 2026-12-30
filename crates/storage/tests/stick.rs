@@ -723,3 +723,21 @@ fn one_long_command_that_goes_wrong() {
     let mut files = Files::new(rig.part().unwrap());
     assert!(rig.read(&mut files, "/a.bin", 512 << 10).unwrap() == data[..10 << 20] && rig.read(&mut files, "/b.bin", 512 << 10).unwrap() == data);
 }
+
+/// A block that comes anew after the device has the old one, in the same round: it counts once.
+#[test]
+fn written_twice_in_one_round_is_stored() {
+    let image = prepared("twice", 16, 4);
+    let mut rig = Rig::of(&image);
+    let mut files = Files::new(rig.part().unwrap());
+    let disk = files_disk(&mut rig, &mut files);
+    rig.stored(&disk).unwrap();
+    let at = disk.about.blocks - 1;
+    disk.write(at, &[1; 512]).unwrap();
+    rig.device.seen.clear();
+    rig.until(|r| r.device.seen.iter().any(|c| matches!(c.0, 0x2A | 0x8A)).then_some(())).unwrap();
+    disk.write(at, &[2; 512]).unwrap();
+    rig.stored(&disk).unwrap();
+    rig.device.units[0].cut(|_| false);
+    assert!(image.0.borrow().ends_with(&[2; 512]));
+}

@@ -518,9 +518,11 @@ impl State {
                 for (first, bytes) in taken.between(at, at + count as u64) {
                     fill(&mut data, (first - at) as usize, bytes);
                 }
+                // Some may be there already, from before they came anew.
+                let before = round.cached.len();
                 round.cached.cover(taken);
                 self.waiting -= count as usize;
-                self.cached += count as usize;
+                self.cached += round.cached.len() - before;
                 self.writing = count;
                 self.parked = false;
                 return Some(Order::Write { at, count, data });
