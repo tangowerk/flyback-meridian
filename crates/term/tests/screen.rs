@@ -1,6 +1,6 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use luneo_beam_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Page, Part, Picture, Place, Point, Row, Span, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
+use luneo_beam_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Page, Part, Place, Point, Row, Span, Stands, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
 use luneo_beam_proto::Mode;
 use luneo_beam_term::{Faces, GROUND, Screen, Strip, sample};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -29,11 +29,6 @@ impl Dice {
         (0..self.roll(5)).map(|_| self.line()).collect()
     }
 
-    fn picture(&mut self) -> Option<Arc<Picture>> {
-        let n = self.roll(8);
-        (n < 4).then(|| Arc::new(sample::picture(n)))
-    }
-
     fn cells(&mut self) -> Cells {
         let (columns, rows) = [(80, 25), (40, 25), (132, 50), (7, 3), (0, 4), (30, 0)][self.roll(6)];
         let cells = (0..self.roll(columns * rows + 200)).map(|_| Cell { letter: ['a', '█', '─', '╬', 'ß', '\u{81}', '\u{1F600}'][self.roll(7)], ink: self.roll(20) as u8, paper: self.roll(3) as u8, underline: self.roll(9) == 0, blink: self.roll(500) == 0 });
@@ -57,7 +52,7 @@ impl Dice {
                 Part::Page(Page { rows, numbers: self.roll(5), status: self.lines(), cursor, whole: self.roll(2) > 0 })
             }
             6 => Part::Cells(Arc::new(self.cells())),
-            _ => Part::Guest { title: self.text(20), still: self.picture(), lines: self.lines() },
+            _ => Part::Guest { title: self.text(20), stands: [Stands::Here, Stands::Open, Stands::Ended, Stands::Gone][self.roll(4)], lines: self.lines() },
         }
     }
 
@@ -105,7 +100,6 @@ fn changed_lines_are_enough() {
         let mut screen = Screen::new(mode, dice.roll(2) == 0, faces());
         // As in the receiver: pages take turns, each with keys of its own.
         let mut pages = vec![(vec![0u64; h], vec![vec![0u32; w]; h]); 3];
-        let mut live = Arc::new(sample::picture(0));
         let mut t = sample::transcript("guest");
         let mut now = 0;
         for i in 0..150 {
@@ -125,7 +119,6 @@ fn changed_lines_are_enough() {
                     t.marked = (dice.roll(4) > 0).then_some((a.min(b), a.max(b)));
                 }
                 8 => screen.pointer = (dice.roll(4) > 0).then(|| (dice.roll(w + 20) as i32 - 10, dice.roll(h + 20) as i32 - 10)),
-                9 => live = Arc::new(sample::picture(dice.roll(4))),
                 10 if t.blocks.len() > 6 => (t.focus, _) = (None, t.blocks.truncate(dice.roll(7))),
                 _ => {}
             }
@@ -134,7 +127,7 @@ fn changed_lines_are_enough() {
             let all = places(&t);
             screen.hover = (!all.is_empty() && dice.roll(2) > 0).then(|| all[dice.roll(all.len())]);
             for _ in 0..1 + dice.roll(3) {
-                screen.show(&t, Some((&live, i)), now);
+                screen.show(&t, now);
                 let (keys, page) = &mut pages[dice.roll(3)];
                 for y in 0..h {
                     let line = draw(&screen, w, y);
@@ -156,21 +149,21 @@ fn little_is_drawn_for_a_letter() {
     let mut screen = Screen::new(mode, false, faces());
     let mut t = sample::transcript("long");
     let keys = |s: &Screen| (0..576).map(|y| s.key(y)).collect::<Vec<_>>();
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     let before = keys(&screen);
-    screen.show(&t, None, 100_000);
+    screen.show(&t, 100_000);
     assert_eq!(keys(&screen), before, "nothing happened");
     let changed = |s: &Screen| before.iter().zip(keys(s)).filter(|(a, b)| **a != *b).count();
     t.typing.push('x');
     t.version += 1;
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     assert_eq!(changed(&screen), 16);
     t.typing.pop();
     t.version += 1;
-    screen.show(&t, None, 600_000);
+    screen.show(&t, 600_000);
     assert_eq!(changed(&screen), 16, "the cursor blinks");
     screen.pointer = Some((300, 200));
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     assert_eq!(changed(&screen), 22);
 }
 
@@ -187,7 +180,7 @@ fn every_choice_can_be_hit() {
                     (t.focus, t.bar.open) = (Some(place), None);
                     t.version += 1;
                     let mut screen = Screen::new(mode, large, faces());
-                    screen.show(&t, None, 0);
+                    screen.show(&t, 0);
                     let (w, h) = (mode.width() as i32, mode.height() as i32);
                     let hits: Vec<(i32, i32)> = (0..h).step_by(3).flat_map(|y| (0..w).step_by(3).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|hit| hit.place == place)).collect();
                     assert!(!hits.is_empty(), "{name} {large}: {place:?} is nowhere");
@@ -220,7 +213,7 @@ fn text_can_be_marked() {
             let mut t = sample::transcript("marked");
             t.marked = None;
             let mut screen = Screen::new(mode, large, faces());
-            screen.show(&t, None, 0);
+            screen.show(&t, 0);
             let plain: Vec<_> = (0..h as usize).map(|y| draw(&screen, w as usize, y)).collect();
             let mut last = screen.touch(0, 0).expect("some text").edge;
             let mut lines = HashSet::new();
@@ -240,7 +233,7 @@ fn text_can_be_marked() {
             assert_eq!(screen.beyond(h / 2), 0);
             t.marked = Some((from, to));
             t.version += 1;
-            screen.show(&t, None, 0);
+            screen.show(&t, 0);
             let changed = (0..h as usize).filter(|y| draw(&screen, w as usize, *y) != plain[*y]).count();
             assert!(changed > h as usize / 3, "{name} {large}: {changed}");
             assert!(t.marked_text(screen.bare().columns, 1 << 20).0.ends_with("\n  echo $i\ndone"));
@@ -258,7 +251,7 @@ fn a_line_with_breaks() {
     for cursor in 0..=t.typing.len() {
         t.cursor = cursor;
         t.version += 1;
-        screen.show(&t, None, 0);
+        screen.show(&t, 0);
         let all = (0..576).step_by(4).flat_map(|y| (0..720).step_by(4).map(move |x| (x, y)));
         found.extend(all.filter_map(|(x, y)| screen.letter(x, y)));
     }
@@ -277,19 +270,19 @@ fn a_text_has_the_whole_screen() {
     t.blocks.push(Block { parts: vec![Part::Page(page.clone())], ..Block::default() });
     t.focus = Some(Place { block: t.blocks.len() - 1, part: 0, choice: 0 });
     let at = |screen: &Screen, row: usize, column: usize| screen.hit((g.left + column * g.cell + 3) as i32, (g.top + row * g.pitch + 3) as i32).and_then(|h| h.letter);
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     assert_eq!((at(&screen, 0, 4), at(&screen, g.rows - 2, 9), at(&screen, g.rows - 1, 4)), (Some((0, 0)), Some((g.rows - 2, 5)), None));
     // 36 letters beside the numbers.
     let mut far = page;
     far.cursor = Some((59, 99));
     t.blocks.last_mut().unwrap().parts = vec![Part::Page(far)];
     t.version += 1;
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     assert_eq!((at(&screen, g.rows - 2, 39), at(&screen, 0, 4)), (Some((59, 99)), Some((61 - g.rows, 64))));
     // Closed the answers are back.
     t.focus = None;
     t.version += 1;
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     assert!((0..g.height as i32).any(|y| screen.letter(g.left as i32, y).is_some()));
 }
 
@@ -298,7 +291,7 @@ fn the_line_can_be_hit() {
     let mode = Mode::from_name("576i50").unwrap();
     let mut screen = Screen::new(mode, true, faces());
     let mut t = Transcript { folder: "~/x".into(), typing: "a".repeat(60), blocks: sample::transcript("long").blocks, ..Transcript::default() };
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     let g = *screen.bare();
     let bottom = (g.height - g.top - g.pitch / 2) as i32;
     let at = |screen: &Screen, column: usize, y: i32| screen.letter((g.left + column * g.cell + 3) as i32, y);
@@ -310,7 +303,7 @@ fn the_line_can_be_hit() {
     // While the end isn't in sight it isn't either.
     t = Transcript { back: 30, version: 1, ..t };
     screen.smooth = false;
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     assert!((0..g.height as i32).all(|y| screen.letter(100, y).is_none()));
 }
 
@@ -319,17 +312,17 @@ fn what_is_under_the_pointer_is_marked() {
     let mode = Mode::from_name("576i50").unwrap();
     let mut screen = Screen::new(mode, false, faces());
     let t = sample::transcript("files");
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     let page = |s: &Screen| (0..576).map(|y| draw(s, 720, y)).collect::<Vec<_>>();
     let before = page(&screen);
     for place in places(&t) {
         screen.hover = Some(place);
-        screen.show(&t, None, 0);
+        screen.show(&t, 0);
         // What has the focus is marked enough.
         assert_eq!(page(&screen) == before, t.focus == Some(place), "{place:?}");
     }
     screen.hover = None;
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     assert!(page(&screen) == before);
 }
 
@@ -344,7 +337,7 @@ fn grids_are_as_the_shell_thinks() {
                 let mut screen = Screen::new(mode, large, faces());
                 let columns = grid_columns(&items, screen.bare().columns);
                 let t = Transcript { blocks: vec![Block { parts: vec![Part::Items(items)], ..Block::default() }], ..Transcript::default() };
-                screen.show(&t, None, 0);
+                screen.show(&t, 0);
                 let middle = |choice: usize| {
                     let all: Vec<(i32, i32)> = (0..mode.height() as i32).flat_map(|y| (0..mode.width() as i32).map(move |x| (x, y))).filter(|&(x, y)| screen.hit(x, y).is_some_and(|h| h.place.choice == choice)).collect();
                     (all[0].1, all[0].0)
@@ -367,7 +360,7 @@ fn back_ends_at_the_beginning() {
     let mut page = |back| {
         t.back = back;
         t.version += 1;
-        screen.show(&t, None, 0);
+        screen.show(&t, 0);
         (0..576).map(|y| screen.key(y)).collect::<Vec<_>>()
     };
     assert!(most > 50);
@@ -382,14 +375,14 @@ fn scrolling_ends() {
     let (mut screen, mut jump) = (Screen::new(mode, false, faces()), Screen::new(mode, false, faces()));
     jump.smooth = false;
     let mut t = sample::transcript("long");
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     t.blocks.push(Block { typed: Some("ls".into()), parts: vec![Part::Text(vec![Vec::new(); 5])], ..Block::default() });
     t.version += 1;
-    screen.show(&t, None, 0);
+    screen.show(&t, 0);
     assert!(screen.moves());
-    let steps = (0..100).take_while(|_| { screen.show(&t, None, 0); screen.moves() }).count();
+    let steps = (0..100).take_while(|_| { screen.show(&t, 0); screen.moves() }).count();
     assert!((3..25).contains(&steps), "{steps}");
-    jump.show(&t, None, 0);
+    jump.show(&t, 0);
     assert!((0..576).all(|y| draw(&screen, 720, y) == draw(&jump, 720, y)));
 }
 
@@ -397,7 +390,6 @@ fn scrolling_ends() {
 #[test]
 fn absurd_input() {
     let long = "x".repeat(30_000);
-    let bad = |width, height, n| Some(Arc::new(Picture { width, height, pixels: vec![1; n] }));
     let item = |name: &str| Item { name: name.into(), note: long.clone(), is_folder: false };
     let mut t = Transcript { folder: long.clone(), typing: long.clone(), cursor: usize::MAX, hint: long.clone(), focus: Some(Place { block: 9, part: 9, choice: 9 }), back: usize::MAX, ..Transcript::default() };
     t.blocks = vec![
@@ -405,9 +397,8 @@ fn absurd_input() {
         Block { parts: vec![
             Part::Text(vec![]), Part::Text(vec![vec![]; 5000]), Part::Text(vec![vec![Span { ink: Ink::Dim, text: "\n\t\u{7}\u{1F600}".repeat(99) }]]), Part::Items(vec![]),
             Part::Items(vec![item(&long), item("")]), Part::Buttons(vec![]), Part::Buttons(vec![long.clone(), String::new()]), Part::Slider { name: long.clone(), value: i32::MAX, min: i32::MIN, max: i32::MAX },
-            Part::Slider { name: String::new(), value: 5, min: 9, max: -9 }, Part::Guest { title: long.clone(), still: bad(7, 0, 0), lines: vec![vec![]; 3000] },
-            Part::Guest { title: String::new(), still: bad(9, 9, 3), lines: vec![] }, Part::Guest { title: String::new(), still: bad(usize::MAX, usize::MAX, 1), lines: vec![] }, Part::Guest { title: String::new(), still: bad(5000, 1, 5000), lines: vec![] },
-            Part::Guest { title: String::new(), still: bad(1, 5000, 5000), lines: vec![] },
+            Part::Slider { name: String::new(), value: 5, min: 9, max: -9 }, Part::Guest { title: long.clone(), stands: Stands::Gone, lines: vec![vec![]; 3000] },
+            Part::Guest { title: String::new(), stands: Stands::Here, lines: vec![] },
             Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((50, usize::MAX)), whole: false }),
             Part::Page(Page { rows: vec![Row { number: usize::MAX, line: vec![Span { ink: Ink::Dim, text: long.clone() }], marked: 5..usize::MAX, cut: (true, true) }; 99], numbers: usize::MAX, status: vec![vec![]; 99], cursor: Some((usize::MAX, usize::MAX)), whole: true }),
             Part::Page(Page { rows: vec![], status: vec![vec![Span { ink: Ink::Dim, text: long.clone() }]; 99], cursor: Some((3, usize::MAX)), whole: true, ..Page::default() }),
@@ -429,13 +420,13 @@ fn absurd_input() {
                 (t.back, t.focus, t.bar) = (back, focus, bars[t.version as usize % 3].clone());
                 t.version += 1;
                 screen.pointer = Some((i32::MAX, i32::MIN));
-                screen.show(&t, None, u64::MAX);
+                screen.show(&t, u64::MAX);
                 (0..mode.height()).for_each(|y| screen.draw(y, &mut line));
                 screen.draw(usize::MAX, &mut line);
                 screen.draw(3, &mut line[..5]);
                 let _ = (screen.key(usize::MAX), screen.hit(i32::MIN, i32::MAX), screen.most_back(&t));
             }
-            screen.show(&Transcript { version: t.version + 1, ..Transcript::default() }, None, 0);
+            screen.show(&Transcript { version: t.version + 1, ..Transcript::default() }, 0);
             screen.draw(0, &mut line);
             assert!(line.iter().all(|&p| p == GROUND));
         }
@@ -457,7 +448,7 @@ fn menus_hang_from_the_bar() {
                 for mark in (0..n).step_by(if n > 20 { 9 } else { 4 }).chain([n - 1, 5]) {
                     bar.open = Some(Hanging { title, entries: (0..n).map(entry).collect(), mark: Some(mark) });
                     let t = Transcript { bar: bar.clone(), version: mark as u32, ..sample::transcript("files") };
-                    screen.show(&t, None, 0);
+                    screen.show(&t, 0);
                     let all: Vec<_> = (0..h).step_by(3).flat_map(|y| (0..w).step_by(3).map(move |x| (x, y))).filter_map(|(x, y)| Some((screen.bar(x, y)?, x, y))).collect();
                     let of = |spot| all.iter().filter(move |a| a.0 == spot);
                     assert!(of(BarSpot::Title(title)).next().is_some(), "{name}: {title}");

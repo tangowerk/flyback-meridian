@@ -9,7 +9,7 @@ use core::{
     future::poll_fn,
     task::Poll::{self, Pending, Ready},
 };
-use luneo_beam_home::{Answer, Cells, Entry, Fault, Item, Kind, Line, Picture, World};
+use luneo_beam_home::{Answer, Cells, Entry, Fault, Item, Kind, Line, World};
 
 /// What is told to a person when something fails.
 pub type Res<T> = Result<T, String>;
@@ -42,8 +42,8 @@ pub enum Out {
     Clear,
     /// The text that was open is left.
     Left,
-    /// A game was started; the last picture of the one before.
-    Started { id: Option<u32>, title: String, path: Option<String>, old: Option<alloc::sync::Arc<Picture>> },
+    /// A game was started.
+    Started { id: Option<u32>, title: String, path: Option<String> },
 }
 
 /// The words of a line that came from elsewhere, as they go back there.

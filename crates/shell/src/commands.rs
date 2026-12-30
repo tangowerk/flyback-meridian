@@ -1589,7 +1589,6 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
 
 /// A game or a state, in front of everything.
 async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
-    let old = ctx.now(|w| w.guest_picture()).await;
     let p = found.path.clone();
     ctx.port.borrow_mut().leaving = true;
     let started = ctx.world(move |w| w.start(&p)).await;
@@ -1598,7 +1597,7 @@ async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
     }
     started.map_err(|f| says(&found.path, &f))?;
     let (id, title) = ctx.now(|w| w.guest()).await.map_or((None, found.entry.name), |g| (Some(g.id), g.title));
-    ctx.out(Out::Started { id, title, path: Some(found.path), old });
+    ctx.out(Out::Started { id, title, path: Some(found.path) });
     Ok(none())
 }
 
@@ -1676,7 +1675,6 @@ async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
         // Without one in front the one used last is meant.
         None => ctx.now(|w| w.opened()).await.into_iter().next().filter(|o| !o.front),
     };
-    let old = ctx.now(|w| w.guest_picture()).await;
     ctx.port.borrow_mut().leaving = true;
     let gone = match wanted.filter(|o| !o.front) {
         None => ctx.now(|w| w.go_on()).await.map_err(|_| String::from("go: nothing is frozen")),
@@ -1684,7 +1682,7 @@ async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
             let id = open.id;
             let gone = ctx.world(move |w| w.bring(id)).await.map_err(|f| format!("{}: {f}", open.title));
             if gone.is_ok() {
-                ctx.out(Out::Started { id: Some(id), title: open.title, path: None, old });
+                ctx.out(Out::Started { id: Some(id), title: open.title, path: None });
             }
             gone
         }

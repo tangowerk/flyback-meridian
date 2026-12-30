@@ -119,7 +119,6 @@ pub struct Open {
     pub front: bool,
     /// False: it had to make room, and is loaded again when it is brought.
     pub whole: bool,
-    pub picture: Option<Arc<Picture>>,
 }
 
 /// Something that can be set for the game in front, one of a few words.

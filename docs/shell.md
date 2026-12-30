@@ -104,6 +104,7 @@ What the device starts from can't be changed or removed here.
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
 another open one, and `save` or `load` alone shows what there is. *Undo* in the menu under *Load state* takes back a `load`, too.
 
+A game that was started has a line in the shell that says what became of it: it is in front, still open, or it ended; Enter goes on with it, or starts it once more.
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
 states are in `/c64/states`, and `run` starts one from there.
 

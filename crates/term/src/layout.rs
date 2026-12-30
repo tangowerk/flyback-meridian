@@ -1,16 +1,10 @@
 //! Puts the parts of a transcript on the screen. The same code measures: with nothing in sight it only counts lines.
 
-use crate::frame::{Bar, Element, Frame, Grid, Kind, Run, Spot, Typed, is_whole};
+use crate::frame::{Bar, Element, Frame, Grid, Kind, Run, Spot, Typed};
 use crate::{Faces, GROUND, Geometry, HOVER, colour, font};
-use alloc::{string::String, sync::Arc, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Block, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Point, Transcript, grid_columns, item_width, typed_place, typed_rows};
-
-/// Lines of text that the picture of a guest in the shell is high.
-const GUEST: i32 = 4;
-
-/// The guest's picture and a number that changes with it.
-pub type Live<'a> = Option<(&'a Arc<Picture>, u32)>;
+use luneo_beam_home::{Block, Cells, Ink, Item, Letters, Line, Page, Part, Place, Point, Stands, Transcript, grid_columns, item_width, typed_place, typed_rows};
 
 /// Columns and rows of a screen that is drawn at all.
 const MOST_CELLS: usize = 500;
@@ -18,10 +12,6 @@ const MOST_CELLS: usize = 500;
 pub struct Pen<'a> {
     pub g: &'a Geometry,
     pub frame: &'a mut Frame,
-    /// A number for each picture, see `Screen`.
-    pub known: &'a mut Vec<(Arc<Picture>, u64)>,
-    pub numbers: &'a mut u64,
-    pub live: Live<'a>,
     pub faces: &'a Faces,
     /// What blinks is there just now.
     pub lit: bool,
@@ -222,25 +212,6 @@ impl Pen<'_> {
         self.border(x, y, width, height, colour(Ink::Normal));
     }
 
-    fn picture(&mut self, x: i32, y: i32, width: i32, height: i32, picture: Option<(&Arc<Picture>, Option<u32>)>) {
-        if !self.sees(y, height) {
-            return;
-        }
-        let picture = picture.filter(|(p, _)| is_whole(p));
-        let number = picture.map_or(0, |(picture, frame)| {
-            let known = self.known.iter().find(|(p, _)| Arc::ptr_eq(p, picture)).map(|k| k.1);
-            let number = known.unwrap_or_else(|| {
-                *self.numbers += 1;
-                self.known.push((picture.clone(), *self.numbers));
-                *self.numbers
-            });
-            // The same place in memory with another number is another picture.
-            frame.map_or(number, |f| crate::frame::mix(number, f as u64 + 1))
-        });
-        self.frame.pictures.push((picture.map(|p| p.0.clone()), number));
-        self.push(x, y, width, height, colour(Ink::Shade), Kind::Picture(self.frame.pictures.len() - 1));
-    }
-
     /// Returns the block's height.
     pub fn block(&mut self, n: usize, block: &Block, y: i32) -> i32 {
         let mut at = y;
@@ -277,7 +248,7 @@ impl Pen<'_> {
                 Part::Items(items) => self.names(place, items, at),
                 Part::Slider { name, value, min, max } => self.slider(place, named, name, *value, (*min, *max), at),
                 Part::Buttons(names) => self.buttons(place, names, at),
-                Part::Guest { title, still, lines } => self.guest(place, title, still.as_ref(), lines, at),
+                Part::Guest { title, stands, lines } => self.guest(place, title, *stands, lines, at),
                 Part::Page(page) => self.page(place, page, at),
                 Part::Cells(cells) => self.cells(place, cells, at),
             };
@@ -424,44 +395,29 @@ impl Pen<'_> {
         Some(height + self.dots(6))
     }
 
-    fn guest(&mut self, place: Place, title: &str, still: Option<&Arc<Picture>>, lines: &[Line], y: i32) -> i32 {
+    /// Its title and what became of it: one thing to choose.
+    fn guest(&mut self, place: Place, title: &str, stands: Stands, lines: &[Line], y: i32) -> i32 {
         let columns = self.g.columns;
-        // As high as four lines of text, what is beside it has no more. Without room for that: below it.
-        let beside = columns >= 30;
-        let most = if beside { GUEST * self.pitch() } else { self.g.view() as i32 - 4 * self.pitch() };
-        let (mut width, mut height) = (self.px(columns), self.g.lines(self.px(columns) as usize) as i32);
-        if height > most {
-            (width, height) = (width * most / height, most);
-        }
-        // Columns of text that it takes.
-        let wide = (width as usize).div_ceil(self.px(1) as usize);
-        let (side, edge) = (self.g.side() as i32, self.dots(1));
         let (x, top) = (self.left(), y + self.dots(4));
-        let (text_x, room) = if beside { (x + self.px(wide + 2), columns - wide - 2) } else { (x, columns) };
-        let text_y = if beside { top } else { top + height + self.dots(3) };
-        let title: Vec<Letter> = letters(title, Ink::Bright).collect();
+        let ink = if stands == Stands::Here { Ink::Bright } else { Ink::Normal };
+        let title: Vec<Letter> = letters(title, ink).chain(letters("  ", Ink::Dim)).chain(letters(stands.words(), Ink::Dim)).collect();
         // Measured first: the ground of the focus lies below it.
         let sight = core::mem::replace(&mut self.sight, i32::MAX..i32::MAX);
         let (first, next) = (point(place, 0), point(place, 1));
-        let mut text = self.flow(text_x, text_y, room, true, &title, first) * self.pitch();
-        text += self.lines(text_x, text_y + text, room, lines, next);
+        let mut text = self.flow(x, top, columns, true, &title, first) * self.pitch();
+        text += self.lines(x, top + text, columns, lines, next);
         self.sight = sight;
-        let inner = (text_y + text - top).max(height);
         let around = self.dots(3);
-        let half = self.px(1) / 2 + side;
-        let whole = if beside { self.px(columns) } else { width.max(self.px(columns)) };
-        let focused = self.spot(x - half, top - around, whole + 2 * half, inner + 2 * around, place, None);
-        if self.sees(top - around, inner + 2 * around) {
+        let half = self.px(1) / 2;
+        let focused = self.spot(x - half, top - around, self.px(columns) + 2 * half, text + 2 * around, place, None);
+        if self.sees(top - around, text + 2 * around) {
             if focused {
-                self.focus_box(x - half, top - around, whole + 2 * half, inner + 2 * around);
+                self.focus_box(x - half, top - around, self.px(columns) + 2 * half, text + 2 * around);
             }
-            let shown = still.map(|p| (p, None)).or(self.live.map(|(p, frame)| (p, Some(frame))));
-            self.picture(x, top, width, height, shown);
-            self.border(x - side, top - edge, width + 2 * side, height + 2 * edge, colour(if focused || still.is_none() { Ink::Normal } else { Ink::Dim }));
-            let rows = self.flow(text_x, text_y, room, true, &title, first);
-            self.lines(text_x, text_y + rows * self.pitch(), room, lines, next);
+            let rows = self.flow(x, top, columns, true, &title, first);
+            self.lines(x, top + rows * self.pitch(), columns, lines, next);
         }
-        inner + self.dots(4 + 6)
+        text + self.dots(4 + 4)
     }
 
     /// A text in a frame. Dark as long as nobody writes in it.

@@ -5,7 +5,7 @@ mod pack;
 
 use common::{Desk, Fake, flat};
 use pack::zip;
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Where, World};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Stands, Where, World};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -327,10 +327,10 @@ fn games_are_found_from_anywhere() {
     assert_eq!(d.run("run ringlet"), "(ringlet)");
 }
 
-/// Title, whether there is a picture, and what is said below it.
+/// Title, whether it isn't the one in front any more, and what is said below it.
 fn cards(d: &Desk) -> Vec<(String, bool, String)> {
     let parts = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts);
-    parts.filter_map(|p| if let Part::Guest { title, still, lines } = p { Some((title.clone(), still.is_some(), lines.iter().map(flat).collect::<Vec<_>>().join(" / "))) } else { None }).collect()
+    parts.filter_map(|p| if let Part::Guest { title, stands, lines } = p { Some((title.clone(), *stands != Stands::Here, lines.iter().map(flat).collect::<Vec<_>>().join(" / "))) } else { None }).collect()
 }
 
 #[test]
@@ -421,16 +421,18 @@ fn games() {
     assert!(d.world.on_screen);
     d.world.freeze();
     d.settle();
-    // It came down to the end, and what was above is a picture now.
-    let guests: Vec<bool> = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { still, .. } = p { Some(still.is_some()) } else { None }).collect();
-    assert_eq!(guests, [true, false]);
+    // It came down to the end, and what was above says so.
+    let guests: Vec<Stands> = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { stands, .. } = p { Some(*stands) } else { None }).collect();
+    assert_eq!(guests, [Stands::Open, Stands::Here]);
     d.run("ls | grep -i kra | run");
     assert_eq!(d.last(), "(Krakout)");
     d.world.freeze();
     d.settle();
     assert_eq!(d.run("stop"), "Krakout ended. Its state is kept.");
     let t = d.shell.transcript();
-    assert!(t.blocks.iter().flat_map(|b| &b.parts).all(|p| !matches!(p, Part::Guest { still: None, .. })));
+    let ended: Vec<_> = t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Guest { title, stands, .. } = p { Some((title.as_str(), *stands)) } else { None }).collect();
+    assert_eq!(ended.last(), Some(&("Krakout", Stands::Ended)));
+    assert!(ended.iter().all(|g| g.1 != Stands::Here), "{ended:?}");
 }
 
 #[test]

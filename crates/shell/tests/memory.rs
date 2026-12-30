@@ -182,9 +182,9 @@ fn full() {
     assert_eq!(run("unset y1 y2; a=\"$x\"; echo ${#a}"), "32768");
 }
 
-/// The last picture of every game stays on the screen.
+/// Of a game only a line stays, no picture.
 #[test]
-fn stills() {
+fn many_games() {
     let mut w = Fake::new();
     w.size = (768, 576);
     let mut d = Desk::new(w, "/games/c64", 80);
@@ -196,8 +196,7 @@ fn stills() {
             d.run("stop");
         }
     });
-    let stills = d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).filter(|p| matches!(p, luneo_beam_home::Part::Guest { still: Some(_), .. })).count();
-    assert!(stills > 20 && n < MOST + (2 << 20), "{stills} {n}");
+    assert!(n < 1 << 20, "{n}");
 }
 
 #[test]

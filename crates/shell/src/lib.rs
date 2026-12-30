@@ -57,7 +57,6 @@ use alloc::{
     format,
     rc::Rc,
     string::String,
-    sync::Arc,
     vec,
     vec::Vec,
 };
@@ -72,7 +71,7 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Point, Transcript, World};
+use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Place, Point, Transcript, World};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -183,8 +182,6 @@ pub struct Shell {
     guest: Option<Guest>,
     /// A command may have ended a guest that isn't in front.
     look_again: bool,
-    /// Of the guest when it was frozen: nobody can ask for it any more once it ended.
-    picture: Option<Arc<Picture>>,
     last_game: Option<(String, String)>,
     /// Nobody did anything yet.
     fresh: bool,
@@ -227,7 +224,6 @@ impl Shell {
             settings: &[],
             guest: None,
             look_again: false,
-            picture: None,
             last_game: None,
             fresh: true,
             greeted: false,
@@ -711,12 +707,9 @@ impl Shell {
         match &now {
             Some(g) => {
                 let asked = self.answers.is_question() || self.is_writing();
-                let place = self.answers.guest(g, || world.guest_picture());
-                if g.frozen {
-                    self.picture = world.guest_picture();
-                    if !asked {
-                        self.answers.set_focus(place);
-                    }
+                let place = self.answers.guest(g);
+                if g.frozen && !asked {
+                    self.answers.set_focus(place);
                 }
                 self.last_game = world.last_game().or(self.last_game.take());
             }
@@ -725,8 +718,7 @@ impl Shell {
                 if world.opened().iter().any(|o| Some(o.id) == before) {
                     self.answers.guest_left();
                 } else {
-                    let picture = world.guest_picture().or(self.picture.take());
-                    self.answers.guest_ended(picture, world.crash());
+                    self.answers.guest_ended(world.crash());
                 }
             }
         }
