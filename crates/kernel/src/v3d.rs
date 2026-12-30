@@ -285,11 +285,11 @@ impl Gpu {
             return false;
         }
         let begin = time::micros();
-        // Registers of programs keep what was in them, too: after effects of ours it begins anew.
-        if self.loaded.take().is_some() {
+        // Registers of programs keep what was in them, too: it begins anew after whoever had it before.
+        if self.works.take().is_some() {
             off();
-            self.works = None;
         }
+        self.loaded = None;
         if !*self.works.get_or_insert_with(power) {
             return false;
         }
@@ -341,9 +341,9 @@ impl Gpu {
     }
 }
 
-/// A list for the chip that goes through tiles, at the beginning of its memory: `clear` empties each, `store` (address, bytes of a line of 512 pixels) writes what
+/// A list for the chip that goes through tiles, at the beginning of its memory: `clear` fills each with this colour, `store` (address, bytes of a line of 512 pixels) writes what
 /// is in it to RAM, as if it had been drawn. First and behind the last command. Packets as in Mesa's `v3d_packet.xml`.
-pub fn tiles(clear: bool, store: Option<(u32, u32)>) -> [u32; 2] {
+pub fn tiles(clear: Option<u32>, store: Option<(u32, u32)>) -> [u32; 2] {
     const TILES: u32 = 8;
     let (mut list, mut at) = ([0u8; 512], 0);
     let mut packet = |code: u8, value: u128, len: usize| {
@@ -351,9 +351,9 @@ pub fn tiles(clear: bool, store: Option<(u32, u32)>) -> [u32; 2] {
         list[at + 1..at + 1 + len].copy_from_slice(&value.to_le_bytes()[..len]);
         at += 1 + len;
     };
-    // 8 tiles of 64 x 64, 32 bits for each colour; black, 8 bits each; depth and stencil 0.
+    // 8 tiles of 64 x 64, 32 bits for each colour; the colour, 8 bits each; depth and stencil 0.
     packet(121, 1 << 46 | 64 << 24 | u128::from(TILES * 64) << 8, 8);
-    packet(121, 3, 8);
+    packet(121, u128::from(clear.unwrap_or(0)) << 8 | 3, 8);
     packet(121, 2 << 6 | 1, 8);
     packet(121, 2, 8);
     packet(126, 1 << 2 | 1, 1);
@@ -369,7 +369,7 @@ pub fn tiles(clear: bool, store: Option<(u32, u32)>) -> [u32; 2] {
             Some((address, pitch)) => u128::from(address) << 64 | u128::from(pitch) << 28 | 27 << 12,
             None => 8,
         }, 12);
-        if clear {
+        if clear.is_some() {
             packet(25, 3, 1);
         }
         packet(27, 0, 0);
@@ -391,8 +391,8 @@ pub fn go_through([first, last]: [u32; 2]) -> bool {
 }
 
 /// The chip still has the last tiles that it drew inside, and whoever stores one that it hasn't drawn gets those: nothing of that is for an app.
-fn empty_tiles() -> bool {
-    go_through(tiles(true, None))
+pub fn empty_tiles() -> bool {
+    go_through(tiles(Some(0), None))
 }
 
 /// For the log.

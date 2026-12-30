@@ -12,7 +12,7 @@ pub const MOST: usize = 256 << 10;
 pub const PIECE: usize = 16 << 10;
 
 /// Files are those in the folder of the file the guest was started with, by their names there. An app without a file has none.
-/// Those of `About::shared` can be read, too, by their paths.
+/// Those of `About::shared` can be read, too, by their paths, and an app from a file has [`DATA`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wish {
     /// The files that this guest can load.
@@ -56,11 +56,12 @@ impl Wish {
     }
 }
 
-/// What lies behind the program in the file of an app: only to read, from its first byte on.
-pub const DATA: &str = "?";
-
 /// No file can have this name.
 pub const JOURNAL: &str = "*";
+
+/// The app's own data, which lies in its file behind the program (`luneo_beam_app`), to be read only. 0 is where that begins, and nothing of
+/// the file outside of it can be read. It hasn't been looked at by anybody, so the app checks what it reads.
+pub const DATA: &str = "|";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Told {

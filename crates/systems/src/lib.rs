@@ -616,6 +616,16 @@ impl System {
         }
     }
 
+    /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
+    pub const fn is_built_in(self) -> bool {
+        !matches!(self, System::NeoGeo | System::Meridian)
+    }
+
+    /// One that isn't built in and too large to come with every card and update: whoever wants it gets it as a package of its own.
+    pub const fn is_extra(self) -> bool {
+        matches!(self, System::Meridian)
+    }
+
     /// The app of this name that starts without a file.
     pub fn alone(folder: &str) -> Option<System> {
         System::ALL.iter().copied().find(|s| s.about().alone && s.folder().eq_ignore_ascii_case(folder))

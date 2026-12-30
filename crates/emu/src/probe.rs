@@ -41,6 +41,8 @@ pub struct Probe {
     spoils: bool,
     noise: u32,
     hostile: Hostile,
+    /// Of its own data: how much was read, and when that began.
+    own: Option<(u64, u64)>,
 }
 
 /// Ways to crash, for the test that nothing else goes down with a machine.
@@ -109,15 +111,18 @@ mod trouble {
     pub const FLUSHES: u8 = 55;
     /// An app that makes code runs some from the memory that it has for that; that is all right, too.
     pub const MADE: u8 = 56;
+    /// It reads all of its own data, and says how many KB of it were right and how many ms that took, instead of what is on the card. In the
+    /// data each four bytes are their own number.
+    pub const DATA: u8 = 57;
     /// Lets the graphics chip draw, which only an app may that says so: first all is right, and it goes on; then the chip writes into the kernel's memory,
     /// takes its list from there, never gets done, writes into the app's own program; the jobs are the kernel's; a processor that only helps asks for it.
-    pub const DRAWS: u8 = 57;
-    pub const HELPER_DRAWS: u8 = 63;
+    pub const DRAWS: u8 = 58;
+    pub const HELPER_DRAWS: u8 = 64;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
     #[allow(unsafe_code)]
-    fn micros() -> u64 {
+    pub fn micros() -> u64 {
         let (count, frequency): (u64, u64);
         // SAFETY: only reads the counter, which guests may.
         unsafe { core::arch::asm!("isb", "mrs {}, cntpct_el0", "mrs {}, cntfrq_el0", out(reg) count, out(reg) frequency, options(nostack)) };
@@ -126,7 +131,7 @@ mod trouble {
 
     /// On the PC nobody waits.
     #[cfg(not(target_os = "none"))]
-    fn micros() -> u64 {
+    pub fn micros() -> u64 {
         u64::MAX / 2
     }
 
@@ -302,8 +307,8 @@ mod trouble {
             base + at as u32
         };
         let to = match kind {
-            58 => kernels as u32,
-            61 => 0,
+            59 => kernels as u32,
+            62 => 0,
             _ => base + PICTURE as u32,
         };
         // Codes as in `crates/scene/src/list.rs`: 64 x 64 pixels, no corners.
@@ -320,11 +325,12 @@ mod trouble {
         // Nothing, for ever.
         put(NEVER, &[(1, 0x0101_0101_0101, 6)]);
         let bin = match kind {
-            59 => [kernels as u32, kernels as u32 + 64],
-            60 => [base + NEVER as u32, base + NEVER as u32 + 7],
+            60 => [kernels as u32, kernels as u32 + 64],
+            61 => [base + NEVER as u32, base + NEVER as u32 + 7],
             _ => [base + BIN as u32, binned],
         };
-        let job = crate::Draw { bin, render: [base + RENDER as u32, rendered], lists: [base + LISTS as u32, 0x1_0000], more: [base + 2 * LISTS as u32, 0x1_0000], state: base + STATE as u32 };
+        // Not on the stack, which isn't in the room.
+        let job = alloc::boxed::Box::new(crate::Draw { bin, render: [base + RENDER as u32, rendered], lists: [base + LISTS as u32, 0x1_0000], more: [base + 2 * LISTS as u32, 0x1_0000], state: base + STATE as u32 });
         let share = |room: &[u8]| {
             for line in room.chunks(64) {
                 // SAFETY: changes nothing that a program sees.
@@ -334,7 +340,7 @@ mod trouble {
             unsafe { asm!("dsb sy", options(nostack)) };
         };
         share(room);
-        let jobs = if kind == 62 { kernels } else { &raw const job as usize };
+        let jobs = if kind == 63 { kernels } else { &raw const *job as usize };
         // SAFETY: the kernel only reads the job, and whoever does it wrong is ended.
         unsafe { asm!("svc #2", in("x0") jobs, in("x1") 1, clobber_abi("C")) };
         share(room);
@@ -480,7 +486,7 @@ impl Probe {
         assert!(trouble != trouble::LOAD, "made to");
         let disks = disks.into_iter().map(|(colour, _)| colour).collect();
         let chips = Chips { colour, disks: [game.first as u8 + 1, 0], x: 120, y: 100, ..Chips::default() };
-        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0, trouble, high: game.option(crate::System::Probe, 0) == 1, wish: None, spoils: false, noise: 0, hostile: Hostile::default() })
+        Ok(Self { id: sum(game.data()), disks, chips, memory: vec![0; MEMORY], rate: 0, trouble, high: game.option(crate::System::Probe, 0) == 1, wish: None, spoils: false, noise: 0, hostile: Hostile::default(), own: None })
     }
 
     /// The kind of its trouble if that began and is one that hurts.
@@ -507,6 +513,10 @@ impl Probe {
             trouble::SIZES => self.chips.small ^= true,
             trouble::ROOM => trouble::whole_room(),
             trouble::FLUSHES => trouble::flush(crew),
+            trouble::DATA if self.own.is_none() => {
+                self.own = Some((0, trouble::micros()));
+                self.wish = Some(Wish::Read { file: crate::DATA.into(), from: 0, len: crate::MOST });
+            }
             _ => {}
         }
     }
@@ -696,6 +706,16 @@ impl Machine for Probe {
     }
 
     fn told(&mut self, answer: &Told) {
+        if self.hurts() == trouble::DATA
+            && let (Some((done, since)), Told::Read(data)) = (&mut self.own, answer)
+        {
+            let right = data.as_chunks::<4>().0.iter().zip(*done / 4..).take_while(|(b, n)| **b == (*n as u32).to_le_bytes()).count() as u64 * 4;
+            *done += right;
+            (self.chips.bytes, self.chips.files) = ((*done >> 10) as u16, ((trouble::micros() - *since) / 1000).min(u16::MAX as u64) as u16);
+            if right == crate::MOST as u64 {
+                self.wish = Some(Wish::Read { file: crate::DATA.into(), from: *done, len: crate::MOST });
+            }
+        }
         if self.hurts() != 0 {
             return;
         }

@@ -469,7 +469,9 @@ impl Machine for Meridian {
 
     fn save_state(&mut self) -> Vec<u8> {
         let mut out = state::begin(STATE, 0);
-        out.extend(self.field.to_le_bytes());
+        // Whoever has seen enough of it sees it from the beginning the next time.
+        let field = if self.progress == Progress::Over { 0 } else { self.field };
+        out.extend(field.to_le_bytes());
         state::finish(out)
     }
 
@@ -671,5 +673,6 @@ mod tests {
             film.run_frame_with(&input, &mut Vec::new(), &chip);
             assert_eq!(*film.progress() == Progress::Over, over);
         }
+        assert_eq!(film.save_state(), Meridian::load().save_state());
     }
 }

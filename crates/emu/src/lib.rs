@@ -92,7 +92,7 @@ pub use lace::Field;
 pub use luneo_beam_pc486::Zone;
 pub use luneo_beam_systems::{Choice, Rom, System, buttons};
 pub use rom::{Roms, Search};
-pub use wish::{Calling, JOURNAL, MOST, PIECE, Told, Wish};
+pub use wish::{Calling, DATA, JOURNAL, MOST, PIECE, Told, Wish};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Video {

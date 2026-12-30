@@ -118,6 +118,7 @@ impl Shelf {
     fn known_anew(&mut self) {
         (self.making, self.folders) = (None, 0);
         self.long.clear();
+        self.apps.forget();
         self.states = self.states.wrapping_add(1);
         self.wanted.set(true);
     }

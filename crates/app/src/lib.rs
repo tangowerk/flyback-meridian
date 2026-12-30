@@ -8,14 +8,19 @@
 //! ```text
 //! 0    magic, contract, sizes, entry, what it needs, sum, build (little endian, see `HEAD`)
 //! 128  name 8, title 40, version 16, padded with zeros
-//! 192  picture, licence, code, constants, data, one after the other, to the end of the file
+//! 192  picture, licence, code, constants, data, one after the other: the program, all of which is loaded
+//!      zeros up to a multiple of `OWN_BLOCK`, and data of its own to the end of the file, if it has some
 //! ```
+//!
+//! Its own data may be much larger than its room. Beam never reads it by itself: the app asks for pieces of it while it runs (`Wish::Read`). So
+//! an app with large files is still one file, which is copied, replaced and removed as one.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
 
+pub mod choice;
 pub mod elf;
 
 use alloc::vec::Vec;
@@ -26,8 +31,10 @@ use core::ops::Range;
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
 pub const CONTRACT: u32 = 2;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
-pub const KNOWN: u32 = CHIP;
-/// It draws with the graphics chip itself: `svc #2` (kernel, chip.rs).
+pub const KNOWN: u32 = NEEDS_OWN | CHIP;
+/// Bit of `Parts::needs`: it reads data of its own from its file.
+pub const NEEDS_OWN: u32 = 1;
+/// The same: it draws with the graphics chip itself: `svc #2` (kernel, chip.rs).
 pub const CHIP: u32 = 1 << 1;
 /// Where the program finds itself: behind all memory and devices that there are.
 pub const BASE: usize = 0x2_0000_0000;
@@ -45,6 +52,8 @@ pub const MADE: usize = 4 << 20;
 pub const ENDING: &str = "app";
 /// No file is larger: whoever reads one needs to know before.
 pub const MOST: usize = 32 << 20;
+/// More than a file on any card can have.
+pub const MOST_OWN: u64 = 1 << 40;
 /// Pixels of a picture's side.
 pub const MOST_SIDE: usize = 256;
 pub const MOST_LICENCE: usize = 256 << 10;
@@ -56,6 +65,9 @@ pub const HEAD: usize = 192;
 const NEEDS: usize = 44;
 const SUM: Range<usize> = 48..56;
 const BUILD: Range<usize> = 56..64;
+const OWN: Range<usize> = 64..72;
+/// Its own data begins at a multiple of this.
+pub const OWN_BLOCK: usize = 512;
 
 /// Parts of a file that `write` puts together.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,8 +92,10 @@ pub struct Parts<'a> {
     pub entry: usize,
     /// Whether it makes code of its own.
     pub makes_code: bool,
-    /// Bits of `KNOWN`.
+    /// Bits of `KNOWN`. `write` adds `NEEDS_OWN` by itself.
     pub needs: u32,
+    /// Bytes of its own data, which lie at `Head::own_at` of the file. Whoever writes the file puts them there.
+    pub own: u64,
 }
 
 /// A file that can be loaded.
@@ -98,8 +112,10 @@ pub struct Head<'a> {
     pub title: &'a str,
     pub version: &'a str,
     pub build: u64,
-    /// Of the whole file.
+    /// Of the program with everything that is loaded, from the beginning of the file.
     pub size: usize,
+    /// Bytes of its own data.
+    pub own: u64,
 }
 
 /// Where its parts go, from the beginning of the room. Code may only be read and executed, constants only be read, the rest never be executed.
@@ -124,6 +140,8 @@ pub enum Error {
     Needs(u32),
     Damaged,
     TooLarge,
+    /// It has the name of another one.
+    Other,
 }
 
 impl fmt::Display for Error {
@@ -135,6 +153,7 @@ impl fmt::Display for Error {
             Error::Contract(_) => f.write_str("the app is too old for this Beam"),
             Error::Damaged => f.write_str("the app's file is damaged"),
             Error::TooLarge => f.write_str("the app is too large"),
+            Error::Other => f.write_str("the file has another app"),
         }
     }
 }
@@ -214,6 +233,16 @@ fn size(head: &[u8], at: usize) -> Option<usize> {
 }
 
 impl<'a> Head<'a> {
+    /// Where its own data begins in the file.
+    pub fn own_at(&self) -> u64 {
+        self.size.next_multiple_of(OWN_BLOCK) as u64
+    }
+
+    /// Bytes of the whole file.
+    pub fn whole(&self) -> u64 {
+        if self.own == 0 { self.size as u64 } else { self.own_at() + self.own }
+    }
+
     /// `file`: its beginning, `HEAD` bytes or more.
     pub fn read(file: &'a [u8]) -> Result<Self, Error> {
         suits(file)?;
@@ -226,40 +255,46 @@ impl<'a> Head<'a> {
         let picture = (side & 0xFFFF) * (side >> 16) * 3;
         // Behind it: code, constants, data, licence.
         let size = [16, 20, 24, 32].into_iter().try_fold(HEAD + picture, |all, at| all.checked_add(size(head, at)?))?;
+        let own = u64::from_le_bytes(head[OWN].try_into().ok()?);
+        if (own > 0) != (number(head, NEEDS)? & NEEDS_OWN != 0) || own > MOST_OWN {
+            return None;
+        }
         let names = &head[NAMES..];
         let name = text(&names[..8]).filter(|n| is_name(n))?;
-        Some(Self { name, title: text(&names[8..48])?, version: text(&names[48..])?, build: u64::from_le_bytes(head[BUILD].try_into().ok()?), size })
+        Some(Self { name, title: text(&names[8..48])?, version: text(&names[48..])?, build: u64::from_le_bytes(head[BUILD].try_into().ok()?), size, own })
     }
 }
 
 impl<'a> App<'a> {
-    /// All that is needed to load it, or why not.
+    /// All that is needed to load it, or why not. `file`: the first `Head::size` bytes, or all of it. Nobody has looked at its own data.
     pub fn read(file: &'a [u8]) -> Result<Self, Error> {
-        suits(file)?;
-        if file.len() > MOST {
+        let head = Head::read(file)?;
+        if head.size > MOST {
             return Err(Error::TooLarge);
         }
-        if file.len() < HEAD || file[SUM] != sum(file).to_le_bytes() {
+        let Some((program, rest)) = file.split_at_checked(head.size) else { return Err(Error::Damaged) };
+        let between = (head.own_at() as usize - head.size).min(rest.len());
+        if !rest.is_empty() && (file.len() as u64 != head.whole() || rest[..between].iter().any(|b| *b != 0)) || program[SUM] != sum(program).to_le_bytes() {
             return Err(Error::Damaged);
         }
-        Self::parts(file).ok_or(Error::Damaged)?
+        Self::parts(program).ok_or(Error::Damaged)?
     }
 
     fn parts(file: &'a [u8]) -> Option<Result<Self, Error>> {
         let (head, mut rest) = file.split_at_checked(HEAD)?;
-        let Head { name, title, version, build, .. } = Head::parts(head)?;
+        let Head { name, title, version, build, own, .. } = Head::parts(head)?;
         let size = |at| size(head, at);
         let [entry, code, constants, data, zeros, licence, side] = [size(12)?, size(16)?, size(20)?, size(24)?, size(28)?, size(32)?, size(36)?];
         let (width, height) = (side & 0xFFFF, side >> 16);
         // 0 or 1; files from before this have zeros there.
         let makes_code = number(head, 40)?;
-        if makes_code > 1 || head[BUILD.end..NAMES].iter().any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
+        if makes_code > 1 || head[OWN.end..NAMES].iter().any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
             return None;
         }
         let mut take = |n: usize| rest.split_off(..n);
         let parts = Parts {
             name, title, version, build, picture: take(width * height * 3)?, picture_size: (width as u16, height as u16), licence: core::str::from_utf8(take(licence)?).ok()?,
-            code: take(code)?, constants: take(constants)?, data: take(data)?, zeros, entry, makes_code: makes_code != 0, needs: number(head, NEEDS)?,
+            code: take(code)?, constants: take(constants)?, data: take(data)?, zeros, entry, makes_code: makes_code != 0, needs: number(head, NEEDS)?, own,
         };
         if !rest.is_empty() || !entry.is_multiple_of(4) || entry.checked_add(4)? > code {
             return None;
@@ -268,7 +303,8 @@ impl<'a> App<'a> {
     }
 }
 
-/// The file of an app. What comes out can be read again, or there is an error.
+/// The file of an app, without its own data: zeros up to `Head::own_at` and then that belong behind it. What comes out can be read again, or
+/// there is an error.
 pub fn write(parts: &Parts) -> Result<Vec<u8>, Error> {
     let small = |n: usize| u32::try_from(n).map_err(|_| Error::TooLarge);
     let mut file = Vec::from(*MAGIC);
@@ -276,11 +312,12 @@ pub fn write(parts: &Parts) -> Result<Vec<u8>, Error> {
     if parts.picture.len() != width as usize * height as usize * 3 {
         return Err(Error::Damaged);
     }
-    for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16, parts.makes_code as u32, parts.needs] {
+    for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16, parts.makes_code as u32, parts.needs | if parts.own > 0 { NEEDS_OWN } else { 0 }] {
         file.extend(n.to_le_bytes());
     }
     file.resize(BUILD.start, 0);
     file.extend(parts.build.to_le_bytes());
+    file.extend(parts.own.to_le_bytes());
     file.resize(NAMES, 0);
     for (text, end) in [(parts.name, 8), (parts.title, 48), (parts.version, 64)] {
         file.extend(text.as_bytes());

@@ -10,9 +10,6 @@ use core::{sync::atomic::Ordering::Relaxed, task::Poll};
 use luneo_beam_scene::film::{Film, Land, Moment, Mood, Script, Surface};
 use luneo_beam_scene::{Camera, Place, V3, v3};
 
-/// Where a trial of the film as an app has it, until apps bring data of their own.
-pub const FOLDER: &str = "/demo";
-
 const LONGEST_US: u64 = 6_000_000;
 const PAGE: usize = 4096;
 

@@ -323,6 +323,10 @@ pub fn build() -> Result<u64, Error> {
     with_card(|root| Ok(config::build(Config::read(root, CONFIG)?.text())))
 }
 
+#[path = "card/apps.rs"]
+pub mod apps;
+#[path = "card/bring.rs"]
+pub mod bring;
 #[path = "card/home.rs"]
 mod at_home;
 
@@ -373,6 +377,10 @@ pub enum User {
     Lists,
     /// Looks for Beam's home, and writes states there.
     Home,
+    /// Looks at the apps that are files.
+    Apps,
+    /// Writes one that an update brings.
+    Update,
     /// The questions of a test. Not the shell's: they would drop what that is just writing.
     #[cfg(feature = "test-keys")]
     Test,
@@ -429,8 +437,6 @@ pub struct Shelf {
     changed: Option<u64>,
     /// The list of games may not be right any more.
     old: bool,
-    /// Apps that aren't built in and have their file, and whether that may be otherwise by now.
-    apart: (Vec<System>, bool),
     /// Grows whenever there are other states than before.
     states: u32,
     /// What `tree` is changing is the room for the first one of `saves`.
@@ -453,6 +459,8 @@ pub struct Shelf {
     making: Option<(String, Step, u64)>,
     /// Folders of states that are made there: how many of a path are there.
     folders: u8,
+    /// The apps that are files.
+    pub apps: apps::Apps,
 }
 
 /// A stick that may be the home.
@@ -624,8 +632,8 @@ impl Shelf {
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), lost: None, rooms: Vec::new(),
-            tree: None, place: Default::default(), tree_of: 0, tree_on: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, apart: (Vec::new(), true), states: 0, reserves: false, counts: false, tickets: (0, 0),
-            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
+            tree: None, place: Default::default(), tree_of: 0, tree_on: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
+            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0, apps: Default::default(),
         }
     }
 
@@ -894,7 +902,6 @@ impl Shelf {
             }
             // Whoever asks may have put another card in.
             self.files = None;
-            self.apart.1 = true;
         }
         if self.library.state() == State::Reading {
             let start = time::micros();
@@ -914,27 +921,14 @@ impl Shelf {
             }
         }
         self.settle();
+        self.poll_apps();
         self.poll_sticks();
-        if self.apart.1 && !self.careful && self.home.is_known() && self.library.state() != State::Reading {
-            self.look_for_apps();
-        }
         None
-    }
-
-    fn look_for_apps(&mut self) {
-        let mut there = Vec::new();
-        for system in System::ALL.iter().filter(|s| s.about().draws) {
-            match self.find(User::Lists, &alloc::format!("/apps/{}.{}", system.folder(), luneo_beam_app::ENDING)) {
-                Poll::Pending => return,
-                Poll::Ready(found) => there.extend(found.is_ok().then_some(*system)),
-            }
-        }
-        self.apart = (there, false);
     }
 
     /// Whether it is built in, or there is a file with it.
     pub fn has_app(&self, system: System) -> bool {
-        !system.about().draws || self.apart.0.contains(&system)
+        system.is_built_in() || self.apps.has(system.folder())
     }
 
     /// How much room is left, at once if that is noted on the card. Then it is counted while nobody needs the card, for the next one who asks.
@@ -1256,6 +1250,9 @@ impl Shelf {
     pub fn changed(&mut self, path: &str) {
         let Poll::Ready(Ok(path)) = self.resolve(path) else { return };
         let path = &*path;
+        if self.has_apps(path) {
+            self.apps.forget();
+        }
         if let Some((name, rest)) = sticks::split(path)
             && self.home.is_on(name)
             && rest.split('/').next().is_some_and(|f| f.eq_ignore_ascii_case("saves"))
@@ -1270,7 +1267,6 @@ impl Shelf {
             return;
         }
         self.changed = Some(time::micros());
-        self.apart.1 |= path.split('/').any(|f| f.eq_ignore_ascii_case("apps"));
         if let Some(files) = &mut self.files {
             files.others_wrote();
         }

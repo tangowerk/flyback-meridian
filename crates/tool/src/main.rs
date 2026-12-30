@@ -2,22 +2,28 @@
 //!
 //! beam-update keygen KEYFILE [PUBFILE]              new key pair; without PUBFILE the public key is printed
 //! beam-update run|install --key KEYFILE ADDRESS[:PORT] [--kernel target/kernel8.img] [--config FILE]
-//!             [--start MODE] [--no-wait]
-//! beam-update pack --key KEYFILE FILE [--kernel ...] [--config FILE] [--start MODE]
-//!                                                   signs an update for `send` and writes it to FILE
-//! beam-update send FILE ADDRESS[:PORT] [--no-wait]  installs an update that somebody else has signed
+//!             [--start MODE] [--no-wait] [--apps DIR | --no-apps]
+//! beam-update pack --key KEYFILE FILE [--kernel ...] [--config FILE] [--start MODE] | --app NAME.app
+//!                                                   signs an update, or an app, for `send` and writes it to FILE
+//! beam-update send FILE ... ADDRESS[:PORT] [--no-wait]  installs updates and apps that somebody else has signed
+//! beam-update apps                                  names of the apps that aren't in the kernel
 //! beam-update status ADDRESS[:PORT]                 how the receiver was started, and the build on its card
 //! beam-update log ADDRESS[:PORT]                    the receiver's log, also of the start before (after a crash)
 //!
 //! `run` starts the kernel until the next boot. `install` writes it to the card, restarts the receiver and waits until
 //! the new kernel has made itself permanent; if that one doesn't work, the old one comes back.
+//! The apps that aren't in the kernel go with it, and those that the receiver has as files already: from target/apps if there is one (scripts/apps.sh),
+//! or from DIR. They come before the kernel. A receiver that is too old for that gets them after it.
 //! With `--start` the receiver shows this mode after power on from then on, e.g. 576i50 for SCART or 480p60 for HDMI.
 
+use luneo_beam_app::{App, ENDING, Head};
 use luneo_beam_proto::{Mode, PORT};
-use luneo_beam_update::{Action, LOG_REQUEST, SigningKey, Update};
+use luneo_beam_systems::System;
+use luneo_beam_update::{APPS_REQUEST, Action, LOG_REQUEST, MAX_KERNEL, SigningKey, Update};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -37,8 +43,12 @@ fn run() -> Result<()> {
         ["run", ..] => send(Action::Run, &args[1..]),
         ["install", ..] => send(Action::Install, &args[1..]),
         ["pack", ..] => pack(&args[1..]),
-        ["send", file, address] => send_file(file, address, true),
-        ["send", file, address, "--no-wait"] => send_file(file, address, false),
+        ["send", ref files @ .., address, "--no-wait"] if !files.is_empty() => send_files(files, address, false),
+        ["send", ref files @ .., address] if !files.is_empty() => send_files(files, address, true),
+        ["apps"] => {
+            shipped().for_each(|a| println!("{a}"));
+            Ok(())
+        }
         ["status", address] => {
             println!("{}", exchange(&with_port(address), &[])?);
             Ok(())
@@ -48,7 +58,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         _ => Err("usage: beam-update keygen KEYFILE [PUBFILE] | status ADDRESS | log ADDRESS | run|install --key KEYFILE ADDRESS [--kernel FILE] \
-                  [--config FILE] [--start MODE] [--no-wait] | pack --key KEYFILE FILE [...] | send FILE ADDRESS [--no-wait]"
+                  [--config FILE] [--start MODE] [--no-wait] [--apps DIR | --no-apps] | pack --key KEYFILE FILE [...] | send FILE ... ADDRESS [--no-wait] | apps"
             .into()),
     }
 }
@@ -75,37 +85,143 @@ struct Made {
     target: String,
     wait: bool,
     for_qemu: bool,
+    apps: Vec<Packed>,
+}
+
+/// An app in a package of its own.
+struct Packed {
+    name: String,
+    package: Vec<u8>,
+}
+
+/// The apps that aren't in the kernel, but come with it.
+fn shipped() -> impl Iterator<Item = &'static str> {
+    System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder())
 }
 
 fn send(action: Action, args: &[String]) -> Result<()> {
-    let made = make(action, args)?;
+    let made = make(action, args, action == Action::Install)?;
     let address = with_port(&made.target);
     // Kernels from before 2026-12-30 don't refuse it themselves.
     if made.for_qemu && !["127.", "localhost", "[::1]"].iter().any(|here| address.starts_with(here)) {
         return Err("this kernel is built for QEMU: on a Pi it finds no card. scripts/build.sh makes one for the Pi".into());
     }
-    println!("{}", exchange(&address, &made.package)?);
-    if action == Action::Install && made.wait { wait_for(&address, made.build) } else { Ok(()) }
+    if action == Action::Run {
+        println!("{}", exchange(&address, &made.package)?);
+        return Ok(());
+    }
+    // What the kernel has itself only goes to a receiver that has it as a file.
+    deliver(&address, made.apps, Some((&made.package, made.build)), made.wait, |name, there| shipped().any(|s| s == name) || there.iter().any(|t| t == name))
+}
+
+/// The apps that are `wanted`, by their names and those that are there, and the kernel with its build.
+fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, wait: bool, wanted: impl Fn(&str, &[String]) -> bool) -> Result<()> {
+    let mut bring = |there: &[String]| {
+        apps.retain(|a| wanted(&a.name, there));
+        for a in apps.drain(..) {
+            // The kernel is right without it, and the receiver says what is missing.
+            match exchange(address, &a.package) {
+                Ok(answer) => println!("{answer}"),
+                Err(e) => eprintln!("{} is left out: {e}", a.name),
+            }
+        }
+    };
+    let there = there(address)?;
+    if let Some(there) = &there {
+        bring(there);
+    }
+    let Some((package, build)) = kernel else {
+        return if there.is_some() { Ok(()) } else { Err("the receiver is too old to take apps: copy them into /apps on its card".into()) };
+    };
+    println!("{}", exchange(address, package)?);
+    if wait {
+        wait_for(address, build)?;
+    }
+    if there.is_none() {
+        // The new kernel may take them.
+        match if wait { self::there(address)? } else { None } {
+            Some(there) => bring(&there),
+            None => println!("no apps were sent, the receiver was too old for that: send them again once the new kernel runs, or copy them into /apps on its card"),
+        }
+    }
+    Ok(())
+}
+
+/// The apps that are on the receiver's card. `None`: it is too old to say so.
+fn there(address: &str) -> Result<Option<Vec<String>>> {
+    match request(address, APPS_REQUEST, &[], 20) {
+        Ok(answer) => {
+            let (free, apps) = luneo_beam_update::apps(&answer).ok_or_else(|| format!("the receiver says: {answer}"))?;
+            let apps: Vec<String> = apps.map(String::from).collect();
+            println!("{} KB free on the card{}{}", free >> 10, if apps.is_empty() { "" } else { ", with the apps " }, apps.join(", "));
+            Ok(Some(apps))
+        }
+        Err(e) if e.to_string() == "receiver: ERROR too large" => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 fn pack(args: &[String]) -> Result<()> {
-    let made = make(Action::Install, args)?;
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["--key", key, file, "--app", app] | ["--key", key, "--app", app, file] | ["--app", app, "--key", key, file] = words[..] {
+        let packed = pack_app(&read_key(key)?, Path::new(app))?;
+        std::fs::write(file, &packed.package).map_err(|e| format!("{file}: {e}"))?;
+        println!("{file}: {}, {} bytes", packed.name, packed.package.len());
+        return Ok(());
+    }
+    let made = make(Action::Install, args, false)?;
     std::fs::write(&made.target, &made.package).map_err(|e| format!("{}: {e}", made.target))?;
     println!("{}: build {}, {} bytes", made.target, made.build, made.package.len());
     Ok(())
 }
 
-fn send_file(file: &str, address: &str, wait: bool) -> Result<()> {
-    let package = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-    let build = luneo_beam_update::build(&package).ok_or_else(|| format!("{file} is no update"))?;
-    let address = with_port(address);
-    println!("{}", exchange(&address, &package)?);
-    if wait { wait_for(&address, build) } else { Ok(()) }
+/// The file of an app, `neogeo.app` for example. One for another Beam than this tool's isn't what anybody wants to send.
+fn pack_app(key: &SigningKey, path: &Path) -> Result<Packed> {
+    let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let wrong = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
+    if !luneo_beam_update::is_app(name.as_bytes()) {
+        return Err(wrong(&"no name for an app").into());
+    }
+    let file = std::fs::read(path).map_err(|e| wrong(&e))?;
+    App::read(&file).map_err(|e| wrong(&e))?;
+    let build = Head::read(&file).map_err(|e| wrong(&e))?.build;
+    let package = sign(key, &Update { action: Action::App, build, start: None, kernel: &file, config: name.as_bytes() })?;
+    Ok(Packed { name, package })
 }
 
-fn make(action: Action, args: &[String]) -> Result<Made> {
+fn sign(key: &SigningKey, update: &Update) -> Result<Vec<u8>> {
+    let mut package = vec![0; update.package_len()];
+    update.write(key, &mut package);
+    Update::open(&package, &key.verifying_key()).map_err(|e| format!("the receiver would refuse this: {e:?}"))?;
+    Ok(package)
+}
+
+fn send_files(files: &[&str], address: &str, wait: bool) -> Result<()> {
+    let (mut apps, mut kernel) = (Vec::new(), None);
+    for file in files {
+        let package = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+        let build = luneo_beam_update::build(&package).ok_or_else(|| format!("{file} is no update"))?;
+        if let Some(name) = luneo_beam_update::app(&package).map(String::from) {
+            apps.push(Packed { name, package });
+        } else if kernel.replace((package, build)).is_some() {
+            return Err("only one kernel at a time".into());
+        }
+    }
+    let kernel = kernel.as_ref().map(|(package, build)| (&package[..], *build));
+    let address = with_port(address);
+    if apps.is_empty() && let Some((package, build)) = kernel {
+        println!("{}", exchange(&address, package)?);
+        return if wait { wait_for(&address, build) } else { Ok(()) };
+    }
+    deliver(&address, apps, kernel, wait, |_, _| true)
+}
+
+/// `apps`: they go with it, if nobody says anything else.
+fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
     let (mut address, mut key, mut config) = (None, None, None);
     let (mut wait, mut start) = (true, None);
+    // Without a word about them: those of scripts/apps.sh, if it was run.
+    let mut folder = Some("target/apps".to_string()).filter(|d| apps && Path::new(d).is_dir());
     let mut kernel = "target/kernel8.img".to_string();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -121,6 +237,8 @@ fn make(action: Action, args: &[String]) -> Result<Made> {
                 start = Some(number.ok_or_else(|| format!("no mode {name}, there are {}", names()))? as u8);
             }
             "--no-wait" => wait = false,
+            "--apps" if apps => folder = Some(value()?),
+            "--no-apps" => folder = None,
             _ if address.is_none() && !arg.starts_with('-') => address = Some(arg.clone()),
             _ => return Err(format!("unknown argument {arg}").into()),
         }
@@ -130,11 +248,22 @@ fn make(action: Action, args: &[String]) -> Result<Made> {
     let kernel = std::fs::read(&kernel).map_err(|e| format!("{kernel}: {e}"))?;
     let config = config.map(std::fs::read).transpose()?.unwrap_or_default();
     let build = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let update = Update { action, build, start, kernel: &kernel, config: &config };
-    let mut package = vec![0; update.package_len()];
-    update.write(&key, &mut package);
-    Update::open(&package, &key.verifying_key()).map_err(|e| format!("the receiver would refuse this: {e:?}"))?;
-    Ok(Made { package, build, target, wait, for_qemu: luneo_beam_update::is_for_qemu(&kernel) })
+    let package = sign(&key, &Update { action, build, start, kernel: &kernel, config: &config })?;
+    let mut apps = Vec::new();
+    for file in folder.map(std::fs::read_dir).transpose()?.into_iter().flatten() {
+        let path = file?.path();
+        if path.extension().is_some_and(|e| e == ENDING) {
+            // Such an app has much data of its own.
+            let len = std::fs::metadata(&path)?.len();
+            if len > MAX_KERNEL as u64 {
+                eprintln!("{} is left out, {} MB are too much for an update: copy it into /apps on the card, or on the disk with Beam's files", path.display(), len >> 20);
+                continue;
+            }
+            apps.push(pack_app(&key, &path).map_err(|e| format!("{e}. scripts/apps.sh makes them anew, --no-apps leaves them out"))?);
+        }
+    }
+    apps.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Made { package, build, target, wait, for_qemu: luneo_beam_update::is_for_qemu(&kernel), apps })
 }
 
 /// Until the receiver runs this build for good, or an old one again.
@@ -164,11 +293,32 @@ fn with_port(address: &str) -> String {
 
 /// Sends a package, or nothing to ask for the state, and returns the answer.
 fn exchange(address: &str, package: &[u8]) -> Result<String> {
+    request(address, package.len() as u32, package, if package.is_empty() { 3 } else { 120 })
+}
+
+/// `seconds`: how long it may take to answer. A receiver has one connection at a time: right after the last one it refuses the next.
+fn request(address: &str, length: u32, package: &[u8], seconds: u64) -> Result<String> {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionRefused, ConnectionReset};
+    let mut tries = 10;
+    loop {
+        let answer = ask(address, length, package, seconds);
+        tries -= 1;
+        // Nothing was answered, so nothing was done.
+        match answer {
+            Err(e) if tries > 0 && e.downcast_ref::<std::io::Error>().is_some_and(|e| [BrokenPipe, ConnectionRefused, ConnectionReset].contains(&e.kind())) => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            answer => return answer,
+        }
+    }
+}
+
+fn ask(address: &str, length: u32, package: &[u8], seconds: u64) -> Result<String> {
     let to = address.to_socket_addrs()?.next().ok_or("unknown address")?;
     let mut stream = TcpStream::connect_timeout(&to, Duration::from_secs(3))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_read_timeout(Some(Duration::from_secs(if package.is_empty() { 3 } else { 120 })))?;
-    stream.write_all(&(package.len() as u32).to_le_bytes())?;
+    stream.set_read_timeout(Some(Duration::from_secs(seconds)))?;
+    stream.write_all(&length.to_le_bytes())?;
     stream.write_all(package)?;
     let mut answer = String::new();
     stream.read_to_string(&mut answer)?;
