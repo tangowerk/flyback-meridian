@@ -2,7 +2,7 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, status::{self, Status}, sticks::Sticks, time, uart, usb};
+use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat::Heat, led, load::Loader, mailbox, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, status::{self, Status}, sticks::Sticks, time, uart, usb};
 use alloc::{boxed::Box, format, vec::Vec};
 use core::{fmt::Write, future::Future, pin::pin, task::{Context, Waker}};
 use luneo_beam_home::Link;
@@ -113,6 +113,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut told = 0;
     let mut usb = pin!(usb::run(&keys, sticks));
     let mut usb_longest = 0;
+    let mut limits = 0;
     let mut last_turn = time::micros();
     // Servers for names.
     let mut names = Vec::new();
@@ -335,6 +336,14 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             if seconds <= 3 || seconds.is_multiple_of(60) {
                 println!("up {seconds} s, start screen {frames} frames/s, longest turn {longest} us, usb {usb_longest} us");
                 usb_longest = 0;
+            }
+            // Right away when the firmware slows the processor down or lets it go again, and how warm it is with each line above.
+            if seconds.is_multiple_of(10) && !mailbox::is_busy() {
+                let heat = Heat::now();
+                if heat.limits != limits || seconds.is_multiple_of(60) {
+                    println!("chip: {heat}");
+                    limits = heat.limits;
+                }
             }
             if interface.ipv4_addr().is_none() && seconds.is_multiple_of(10) {
                 eth.log_counters();

@@ -682,8 +682,8 @@ impl Values for Probe {
         "video",
         &[
             Value::fixed("hands", |c| c.hands.into()),
-            Value::fixed("lines", |c| if c.small { 224 } else { 240 }),
             Value::fixed("key", |c| c.key.into()),
+            Value::fixed("lines", |c| if c.small { 224 } else { 240 }),
             Value::fixed("mouse", |c| c.mouse.into()),
             Value::fixed("pad", |c| c.pads[0].into()),
             Value::new("red", 255, |c| c.colour[0].into(), |c, v| c.colour[0] = v as u8),

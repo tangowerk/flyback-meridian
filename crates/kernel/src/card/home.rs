@@ -28,6 +28,9 @@ impl Shelf {
     pub(super) fn poll_home(&mut self) {
         match &self.home {
             Home::Card => return,
+            #[cfg(feature = "bench")]
+            Home::Unknown => self.home = Home::Wanted(Mark { id: home::Id(1), name: "BENCH".into() }),
+            #[cfg(not(feature = "bench"))]
             Home::Unknown => {
                 let mut data = [0; home::LONGEST];
                 let Poll::Ready(read) = self.tree(User::Home, |t| t.read(home::FILE, 0, &mut data)) else { return };
