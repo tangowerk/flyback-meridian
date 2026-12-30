@@ -248,7 +248,7 @@ impl<B: Bus> Cpu<B> {
     }
 
     /// In real mode segments change all the time, and code doesn't look at more than their base then.
-    fn see_flat(&mut self) {
+    pub(crate) fn see_flat(&mut self) {
         // CS is only read, all others may be written, too.
         let all = |i: usize, s: &Segment| s.base == 0 && s.limit == !0 && s.readable == !0 - 2 && if i == CS { s.is_code() } else { s.writable == s.readable };
         let bits = |segments: &[Segment]| segments.iter().enumerate().map(|(i, s)| (all(i, s) as u32) << i).sum();

@@ -56,8 +56,11 @@ impl<B: Bus> Cpu<B> {
         let old = self.cr0;
         // The coprocessor is a 387 or better, always.
         self.cr0 = v | 0x10;
-        if (old ^ v) & (PG | PE | WP) != 0 {
+        if (old | v) & PG != 0 && (old ^ v) & (PG | PE | WP) != 0 {
             self.remap();
+        } else if (old ^ v) & PE != 0 {
+            // Addresses stay what they are. DOS extenders come here thousands of times a second.
+            self.see_flat();
         }
         if v & PE == 0 {
             self.set_privilege(0);
