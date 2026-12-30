@@ -98,6 +98,27 @@ impl Z80 {
         (self.pc, self.i, self.refresh, self.iff1, self.iff2, self.mode, self.halted, self.after_ei) = (0, 0, 0, false, false, 0, false, false);
     }
 
+    /// Bytes of [`Z80::to_bytes`].
+    pub const SIZE: usize = 31;
+
+    pub fn to_bytes(&self) -> [u8; Self::SIZE] {
+        let mut out = [0; Self::SIZE];
+        let bits = [self.iff1, self.iff2, self.halted, self.after_ei].iter().rev().fold(0, |all, b| all << 1 | *b as u8);
+        let bytes = [self.a, self.f, self.i, self.refresh, self.mode, self.q, bits].into_iter().chain(self.r);
+        let words = [self.ix, self.iy, self.sp, self.pc, self.wz].into_iter().chain(self.other).flat_map(u16::to_le_bytes);
+        out.iter_mut().zip(bytes.chain(words)).for_each(|(out, b)| *out = b);
+        out
+    }
+
+    pub fn from_bytes(all: &[u8; Self::SIZE]) -> Self {
+        let word = |i: usize| u16::from_le_bytes([all[13 + 2 * i], all[14 + 2 * i]]);
+        let bit = |n: u8| all[6] >> n & 1 != 0;
+        Self {
+            a: all[0], f: all[1], i: all[2], refresh: all[3], mode: all[4], q: all[5], iff1: bit(0), iff2: bit(1), halted: bit(2), after_ei: bit(3), r: core::array::from_fn(|i| all[7 + i]),
+            ix: word(0), iy: word(1), sp: word(2), pc: word(3), wz: word(4), other: core::array::from_fn(|i| word(5 + i)),
+        }
+    }
+
     pub fn pair(&self, at: usize) -> u16 {
         u16::from_be_bytes([self.r[at], self.r[at + 1]])
     }

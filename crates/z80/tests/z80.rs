@@ -48,6 +48,7 @@ fn every_instruction_as_it_was_compared() {
                 };
                 z80.q = if random() & 1 == 0 { z80.f } else { 0 };
                 prefix.iter().chain([&op]).enumerate().for_each(|(i, b)| memory.0[z80.pc.wrapping_add(i as u16) as usize] = *b);
+                assert_eq!(Z80::from_bytes(&z80.to_bytes()), z80);
                 let clocks = z80.step(&mut memory);
                 let words = [z80.ix, z80.iy, z80.sp, z80.pc, z80.wz, clocks as u16, z80.pair(0), z80.pair(2), z80.pair(4)];
                 words.into_iter().chain(z80.other).for_each(|w| memory.note(w.into()));

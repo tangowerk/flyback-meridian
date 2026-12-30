@@ -63,6 +63,32 @@ impl<T: Keep, const N: usize> Keep for [T; N] {
     }
 }
 
+/// Memory: as much as there is, how much isn't said.
+impl Keep for Vec<u8> {
+    fn keep(&mut self, k: &mut Keeper) {
+        k.bytes(self);
+    }
+}
+
+impl Keep for Vec<u16> {
+    fn keep(&mut self, k: &mut Keeper) {
+        match k {
+            Keeper::Out(out) => {
+                let from = out.len();
+                out.resize(from + 2 * self.len(), 0);
+                out[from..].as_chunks_mut::<2>().0.iter_mut().zip(self).for_each(|(b, w)| *b = w.to_le_bytes());
+            }
+            Keeper::In { rest, bad } => match rest.split_at_checked(2 * self.len()) {
+                Some((now, more)) => {
+                    self.iter_mut().zip(now.as_chunks::<2>().0).for_each(|(w, b)| *w = u16::from_le_bytes(*b));
+                    *rest = more;
+                }
+                None => *bad = true,
+            },
+        }
+    }
+}
+
 /// The fields of a struct; behind `;` those that aren't kept.
 #[macro_export]
 macro_rules! kept {

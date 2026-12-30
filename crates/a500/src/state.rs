@@ -179,6 +179,29 @@ impl Keep for Taken {
     }
 }
 
+/// The processor alone, for other machines that have one.
+impl Cpu {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut k = Keeper { way: Way::Out(Vec::new()), bad: false, version: NOW };
+        self.clone().keep(&mut k);
+        match k.way {
+            Way::Out(out) => out,
+            Way::In(_) => Vec::new(),
+        }
+    }
+
+    /// From the start of `bytes`, and how many it took.
+    pub fn from_bytes(bytes: &[u8]) -> Option<(Self, usize)> {
+        let mut k = Keeper { way: Way::In(bytes), bad: false, version: NOW };
+        let mut new = Self::new();
+        new.keep(&mut k);
+        match k.way {
+            Way::In(rest) if !k.bad => Some((new, bytes.len() - rest.len())),
+            _ => None,
+        }
+    }
+}
+
 kept!(Flags { x n z v c });
 kept!(Change { at reg value });
 

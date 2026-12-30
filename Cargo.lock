@@ -639,6 +639,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-neogeo"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-a500",
+ "luneo-beam-ym2610",
+ "luneo-beam-z80",
+ "luneo-beam-zip",
+]
+
+[[package]]
 name = "luneo-beam-nes"
 version = "0.1.0"
 dependencies = [

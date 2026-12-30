@@ -3252,10 +3252,9 @@ def zips(again, qmp_path, wait, port):
         ask("last|", 'Ok("(\\"Plain\\", \\"/games/nes/Plain.nes\\")")')
         ask("end|", 'Ok("done")')
         quiet(answered)
-        # A hard disk has to come out of it. `zipped`: how large it is.
+        # A hard disk has to come out of it. Behind a game the first key leads to the shell at once, without the self test.
         keys.press("127.0.0.1", "=2c", port=port)
-        assert wait("post: over"), "the start was never told to its end"
-        time.sleep(0.5)
+        time.sleep(1)
         keys.press("127.0.0.1", *typed("unzip /games/c64/Hard.zip -d /new/pc"), "=28", port=port)
         until_said("entry|/new/pc/work.hdf", f'Ok("Entry {{ name: \\"work.hdf\\", kind: Game, size: {HARD_ZIPPED}')
         quiet(answered)
