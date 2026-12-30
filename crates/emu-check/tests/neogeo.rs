@@ -1,7 +1,7 @@
 //! The Neo Geo with a board and a cartridge of our own, which reach it in pieces as on the Pi: loading, picture, states, batteries, and what it
 //! says if something is wrong.
 
-use luneo_beam_emu::{Core, Emulator, Error, Game, Input, Pad, Progress, Roms, System, Told, Wish};
+use luneo_beam_emu::{Core, Crew, Emulator, Error, Game, Input, Job, Pad, Progress, Roms, System, Told, Wish};
 use luneo_beam_emu_check::neogeo::{board, cartridge, plain, zip};
 
 fn start(changes: Option<&[u8]>) -> Emulator {
@@ -82,6 +82,35 @@ fn plays_from_pieces() {
     let mut other = start(Some(&changes));
     run(&mut other, 40, Some(&board), &quiet);
     assert_eq!(*other.progress(), Progress::Running);
+}
+
+/// In another order, as if others were faster.
+struct Backwards;
+
+impl Crew for Backwards {
+    fn hands(&self) -> usize {
+        3
+    }
+
+    fn work(&self, jobs: &mut [Job]) {
+        jobs.iter_mut().rev().for_each(|job| job());
+    }
+}
+
+/// A crew changes nothing.
+#[test]
+fn others_help() {
+    let (board, game) = (board(), cartridge(plain));
+    let [mut one, mut other] = [(); 2].map(|_| start(None));
+    [&mut one, &mut other].into_iter().for_each(|e| run(e, 40, Some(&board), &game));
+    let mut sounds = [Vec::new(), Vec::new()];
+    for _ in 0..10 {
+        one.run_frame(&Input::default(), &mut sounds[0]);
+        other.run_frame_with(&Input::default(), &mut sounds[1], &Backwards);
+        let whole = |e: &Emulator| (0..224).flat_map(|y| (0..320).map(move |x| (x, y))).step_by(7).map(|(x, y)| dot(e, x, y)).collect::<Vec<_>>();
+        assert!(whole(&one) == whole(&other));
+    }
+    assert!(sounds[0] == sounds[1] && one.save_state() == other.save_state());
 }
 
 /// The same input gives the same picture, sound and state, with every setting; going back to a mark, too.

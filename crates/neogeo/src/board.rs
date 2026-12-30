@@ -11,7 +11,7 @@ use luneo_beam_z80::{self as z80, Z80};
 
 use crate::cart::Cart;
 use crate::clock::Clock;
-use crate::video::{LINES, Video};
+use crate::video::{Change, Chips, Job, LINES, Video};
 
 /// Clocks of the 68000 for a line.
 pub const LINE: u64 = 768;
@@ -315,6 +315,20 @@ impl Board {
         }
     }
 
+    /// The lines that are due.
+    pub fn draw(&mut self, parts: usize, work: &mut dyn FnMut(&mut [Job])) {
+        let letters = if self.video.own_letters || self.cart.fix.is_empty() { &self.bios.letters } else { &self.cart.fix };
+        self.video.draw(Chips { sprites: &self.cart.sprites, letters, rows: &self.bios.rows }, parts, work);
+    }
+
+    /// Before something changes that is seen.
+    #[inline]
+    fn before(&mut self, change: Change) {
+        if self.video.is_seen(change) {
+            self.draw(1, &mut |_| ());
+        }
+    }
+
     #[inline(never)]
     fn write_elsewhere(&mut self, at: u32, v: u16, lanes: u16) {
         let low = lanes & 0xFF != 0;
@@ -329,6 +343,12 @@ impl Board {
             0x3A..0x3C if low => {
                 let is = at & 0x10 != 0;
                 match at >> 1 & 7 {
+                    0 => self.before(Change::Shadow(is)),
+                    5 => self.before(Change::Letters(!is)),
+                    7 => self.before(Change::Bank(!is)),
+                    _ => {}
+                }
+                match at >> 1 & 7 {
                     0 => self.video.shadow = is,
                     1 => self.vectors = is,
                     5 => {
@@ -342,9 +362,15 @@ impl Board {
             }
             0x3C..0x3E => match at & 14 {
                 0 => self.video.set_address(v),
-                2 => self.video.write(v),
+                2 => {
+                    self.before(Change::Word(v));
+                    self.video.write(v);
+                }
                 4 => self.video.set_step(v),
-                6 => self.video.mode = v,
+                6 => {
+                    self.before(Change::Mode(v));
+                    self.video.mode = v;
+                }
                 8 => self.timer = self.timer & 0xFFFF | (v as u32) << 16,
                 10 => {
                     self.timer = self.timer & 0xFFFF_0000 | v as u32;
@@ -353,7 +379,10 @@ impl Board {
                 12 => self.asks &= !(v as u8 & 7),
                 _ => {}
             },
-            0x40..0x80 => self.video.set_colour(at, v, lanes),
+            0x40..0x80 => {
+                self.before(Change::Colour(at, v, lanes));
+                self.video.set_colour(at, v, lanes);
+            }
             0x80..0xC0 if low => {
                 let i = at as usize >> 1 & 0x7FF;
                 self.written |= self.card[i] != v as u8;

@@ -13,7 +13,7 @@ use luneo_beam_neogeo::{CLOCK, HEIGHT, NeoGeo as Core, TICKS, WIDTH};
 use luneo_beam_term::font::{self, DOTS};
 
 use crate::state::{self, Reader};
-use crate::{Error, Game, Input, Inside, Machine, Pad, Progress, System, Told, Video, Wish};
+use crate::{Alone, Crew, Error, Game, Input, Inside, Machine, Pad, Progress, System, Told, Video, Wish};
 use loader::Loader;
 use sound::Rate;
 
@@ -193,6 +193,11 @@ impl Machine for NeoGeo {
     }
 
     fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
+        self.run_frame_with(input, sound, &Alone);
+    }
+
+    /// Most of the picture is drawn when it is over, by all.
+    fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
         if let Some(loader) = &mut self.loader {
             match loader.step() {
                 Ok(false) => self.page(),
@@ -210,7 +215,7 @@ impl Machine for NeoGeo {
             // Nothing came of it: the page stays.
             return;
         } else {
-            self.core.run_picture(Self::held(input));
+            self.core.run_picture_with(Self::held(input), &mut |jobs| crew.work(jobs));
         }
         self.resampler.make(&mut self.core.board.sound.out, self.rate, sound);
     }

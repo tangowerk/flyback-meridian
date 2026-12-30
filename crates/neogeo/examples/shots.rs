@@ -74,7 +74,7 @@ fn main() {
             }
         };
         let mut machine = NeoGeo::new(Arc::new(cart), board.clone());
-        let (begun, mut slowest, mut loudest) = (std::time::Instant::now(), 0.0f64, 0);
+        let (begun, mut slowest, mut loudest, mut shared) = (std::time::Instant::now(), 0.0f64, 0, 0.0);
         let mut sound = std::env::var("SOUND").is_ok().then(|| std::fs::File::create(format!("{folder}/{name}.raw")).unwrap());
         let last = times[times.len() - 1] * 59;
         for n in 0..=last {
@@ -88,7 +88,11 @@ fn main() {
                     _ => {}
                 }
             }
-            machine.run_picture(held);
+            machine.run_picture_with(held, &mut |jobs| {
+                let one = std::time::Instant::now();
+                jobs.iter_mut().for_each(|job| job());
+                shared += one.elapsed().as_secs_f64();
+            });
             let took = one.elapsed().as_secs_f64();
             slowest = slowest.max(took);
             if std::env::var("TIMES").is_ok() {
@@ -105,6 +109,6 @@ fn main() {
                 std::fs::write(format!("{folder}/{name}-{:03}.ppm", n / 59), out).unwrap();
             }
         }
-        println!("{name}: {:.2} ms a picture, {:.2} the longest, loudest {loudest}", begun.elapsed().as_secs_f64() * 1000.0 / last as f64, slowest * 1000.0);
+        println!("{name}: {:.2} ms a picture, {:.2} of them what several processors can do, {:.2} the longest, loudest {loudest}", begun.elapsed().as_secs_f64() * 1000.0 / last as f64, shared * 1000.0 / last as f64, slowest * 1000.0);
     }
 }
