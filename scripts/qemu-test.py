@@ -4484,6 +4484,12 @@ def mcp(me, other, qmp_path, wait, port):
     assert at(0, 0) == b"\x40\x80\xc0" and at(39, 35) == at(0, 0) != at(40, 35) == at(55, 45), "not the picture of the game"
     assert len({data[i:i + 3] for i in range(0, len(data), 3)}) == 2, "the sign is in the picture"
     assert "It changed" not in ai.call("wait", timeout_ms=300, **{"for": "change"})
+    # Whoever lets go what they held aren't a person at the TV set: a button that was down, and keys so long that they come in two questions.
+    ai.call("mouse", action="up", button="right")
+    ai.call("press", keys=["alt+pagedown"], hold_ms=20_000)
+    ai.call("press", keys=["alt+pagedown"], hold_ms=500)
+    ai.call("mouse", action="down", button="right")
+    assert value("mouse") == 2
     # Somebody takes the keys: the button isn't held any more, and nothing else gets in.
     press("=04")
     assert value("mouse") == 0, "still held"
