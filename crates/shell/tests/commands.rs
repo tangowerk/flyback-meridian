@@ -684,11 +684,11 @@ fn it_restarts() {
 fn a_stranger_is_helped() {
     let mut d = Desk::new(Fake::new(), "/games", 40);
     let all = d.run("help");
-    assert!(all.lines().count() < 50 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir rmdir touch mkdisk\n         hdimage unzip"), "{all}");
+    assert!(all.lines().count() < 50 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat less edit vi cp\n         mv rm mkdir rmdir touch mkdisk\n         hdimage unzip"), "{all}");
     for (line, said) in [
         ("cd /; dir -d /games", "/games"),
         ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
-        ("man pwd", "pwd\nwhere you are\n-L -P  taken: there are no links"),
+        ("man pwd | cat", "pwd\nwhere you are\n-L -P  taken: there are no links"),
         ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-d]"),
         ("clear --help", "clear\nempty the screen"),
         ("unset --help | head 1", "unset name ..."),

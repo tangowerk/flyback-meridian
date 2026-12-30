@@ -552,7 +552,7 @@ const SCRIPTS: &[Command] = &[
         .options("-l  20 digits behind the point, and s c a l e: sine, cosine, arctangent, logarithm, e^x\n!-q")
         .examples("echo '2^100' | bc\necho 'scale=3; 10/3' | bc")
         .more(&["Alone it takes line by line until quit. + - * / % ^ sqrt(x), x = 5, a[1], ibase and obase, if while for, define f(x) { return x * 2 }."]),
-    row("yes", "yes [text]", "y again and again, for a command that asks").how(RAW).examples("yes | head -n 3\nyes no | head -n 3"),
+    row("yes", "yes [text]", "y again and again, for a command that asks").how(NO_FILES).examples("yes | head -n 3\nyes no | head -n 3"),
     word("time", "time name [word ...]", "how long a command takes").how(FRONT).options("-p  taken").examples("time ls\ntime find / -name \"*.d64\""),
     word("xargs", "xargs [-n 1] [-I {}] command", "a command for all names that come through the pipe").how(FRONT)
         .options("-n -L n  so many at a time\n-I {}  one at a time, in this place\n-r  nothing if none come\n-t  shows each line\n-0  taken: a line is a name")
