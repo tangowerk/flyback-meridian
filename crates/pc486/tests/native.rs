@@ -491,6 +491,25 @@ fn a_tight_loop_ends_in_time() {
 }
 
 #[test]
+fn an_interrupt_waits_until_it_is_allowed() {
+    // CLI; a: INC EAX; JMP b; b: DEC ECX; JNZ a; then the flag is set, in one of three ways, some blocks more; back to the CLI. EDI: at the front.
+    let begin = [0x47, 0xFA, 0xB9, 60, 0, 0, 0, 0x40, 0xEB, 0, 0x49, 0x75, 0xFA];
+    // STI; PUSHFD, OR BYTE [ESP+1],2, POPFD; the same with PUSH CS, PUSH behind it, IRETD.
+    let flags = [0x9C, 0x80, 0x4C, 0x24, 1, 2];
+    let behind = (CODE + begin.len() as u32 + 13).to_le_bytes();
+    let ways = [vec![0xFB], [&flags[..], &[0x9D]].concat(), [&flags[..], &[0x0E, 0x68], &behind, &[0xCF]].concat()];
+    for (i, way) in ways.into_iter().enumerate() {
+        let mut code = [&begin[..], &way].concat();
+        code.extend([0x43, 0xEB, 0, 0x43, 0xEB, 0]);
+        code.push(0xE9);
+        // Behind the INC EDI: only an interrupt goes there.
+        code.extend((code.len() as u32 + 3).wrapping_neg().to_le_bytes());
+        let (one, linked) = side_by_side(|| machine(&code, true), 1 << 20, 3000, true);
+        assert!(linked >= 5 && one.r[7] > 300, "{i}: {linked}, interrupts {}", one.r[7]);
+    }
+}
+
+#[test]
 fn code_that_changes_what_is_linked() {
     // a: JMP b; b: INC EAX; JMP c; c: DEC ECX; JNZ a; MOV ECX,60; XOR BYTE [b],8 (INC and DEC take turns); JMP a.
     let b = (CODE + 2).to_le_bytes();
