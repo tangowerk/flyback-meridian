@@ -35,6 +35,11 @@ impl Reader {
         }))
     }
 
+    /// One by radio. They all describe themselves, also those that need more than that at a cable.
+    pub fn by_radio(descriptor: &[u8], (vendor, product): (u16, u16)) -> Option<Self> {
+        Hid::new(descriptor, vendor, product, 0).map(|hid| Self(Make::Hid(hid)))
+    }
+
     /// Bytes to ask for at once: whole packets, as many as the longest report needs. A shorter packet ends it before.
     pub fn transfer_len(&self, max_packet: u16) -> usize {
         let packet = max_packet as usize;
