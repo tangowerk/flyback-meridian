@@ -291,6 +291,14 @@ impl<D: Device + 'static> Files<D> {
         self.change(|r| matches!(r, Request::Rename(a, b) if a == from && b == to), || Request::Rename(from.into(), to.into()))
     }
 
+    /// Like `rename` in the root, also for a name that the bootloader looks for.
+    pub fn fit(&mut self, from: &str, to: &str) -> Answer<(), D::Error> {
+        *self.core.mine.borrow_mut() = Some(to.trim_start_matches('/').into());
+        let done = self.rename(from, to);
+        *self.core.mine.borrow_mut() = None;
+        done
+    }
+
     /// Like `rename`, but a file that is at `to` makes way. Whenever the power goes, `to` has either all of its old contents or all of the
     /// new ones; `from` may be left over.
     pub fn replace(&mut self, from: &str, to: &str) -> Answer<(), D::Error> {

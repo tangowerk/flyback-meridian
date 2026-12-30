@@ -29,6 +29,9 @@ pub const FROM_RAM: usize = 1;
 /// 2020-12-11, the first stable bootloader (in the Pi's EEPROM) that knows tryboot.txt.
 const TRYBOOT_SINCE: u32 = 1_607_644_800;
 
+/// Mass storage at USB among the bootloader's kinds of start (BOOT_ORDER).
+const USB: u32 = 4;
+
 /// How this kernel was started, by what `main` got in x0.
 #[derive(Clone, Copy)]
 pub struct Start {
@@ -37,6 +40,8 @@ pub struct Start {
     pub bootloader: Option<u32>,
     /// The partition it was read from, from 1 on; 0: the bootloader's own choice. `None` if unknown.
     pub partition: Option<u32>,
+    /// It, or the one that loaded this one, came from a disk at USB.
+    pub usb: bool,
     /// To hand on.
     pub tree: usize,
 }
@@ -51,7 +56,7 @@ impl Start {
             Some(_) => Origin::Trial,
         };
         let tree = tree.map_or(0, |t| t.as_ptr() as usize);
-        Self { origin, bootloader: value(b"build-timestamp"), partition: value(b"partition"), tree }
+        Self { origin, bootloader: value(b"build-timestamp"), partition: value(b"partition"), usb: value(b"boot-mode") == Some(USB) || cfg!(feature = "seat-test"), tree }
     }
 
     /// Whether the bootloader would ignore a request for a trial and start the old kernel.
