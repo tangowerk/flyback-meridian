@@ -114,7 +114,7 @@ fn game(len: usize, mut seed: u32) -> Vec<u8> {
             1 => (0..n).for_each(|_| out.push(random(&mut seed) as u8)),
             2 => (0..n).for_each(|_| out.push(b"etaoin shrdlu"[random(&mut seed) as usize % 13])),
             _ => {
-                let back = 1 + random(&mut seed) as usize % (out.len().max(1)).min(32768);
+                let back = 1 + random(&mut seed) as usize % out.len().clamp(1, 32768);
                 (0..n).for_each(|_| out.push(out.len().checked_sub(back).map_or(0, |i| out[i])));
             }
         }
@@ -198,7 +198,7 @@ fn what_is_wrong_is_said() {
     assert_eq!(one(&|f| (f.name, f.flags) = (b"\xFF.nes".into(), 1 << 11)), Err(Fault::Name));
     assert!(one(&|f| f.name = "x".repeat(255).into()).is_ok());
 
-    let whole = zip(&[good.clone()]);
+    let whole = zip(std::slice::from_ref(&good));
     let end = whole.len() - 22;
     let with = |at: usize, bytes: &[u8]| {
         let mut zip = whole.clone();

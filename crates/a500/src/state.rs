@@ -21,6 +21,27 @@ pub(crate) struct Keeper<'a> {
 }
 
 impl Keeper<'_> {
+    /// Like a list of them, but at once: it is the memory, most of a state.
+    pub(crate) fn words(&mut self, words: &mut Vec<u16>) {
+        let mut n = words.len();
+        n.keep(self);
+        match &mut self.way {
+            Way::Out(out) => {
+                let from = out.len();
+                out.resize(from + 2 * n, 0);
+                out[from..].as_chunks_mut::<2>().0.iter_mut().zip(&*words).for_each(|(b, w)| *b = w.to_le_bytes());
+            }
+            Way::In(rest) => match rest.split_at_checked(n.saturating_mul(2)) {
+                Some((now, more)) => {
+                    words.resize(n, 0);
+                    words.iter_mut().zip(now.as_chunks::<2>().0).for_each(|(w, b)| *w = u16::from_le_bytes(*b));
+                    *rest = more;
+                }
+                None => self.bad = true,
+            },
+        }
+    }
+
     fn bytes<const N: usize>(&mut self, bytes: &mut [u8; N]) {
         match &mut self.way {
             Way::Out(out) => out.extend(*bytes),
@@ -176,6 +197,16 @@ impl Amiga {
     /// All but the ROM and the disks.
     pub fn save(&self) -> Vec<u8> {
         self.save_as(NOW)
+    }
+
+    /// The same behind what is in `out`, without a copy of the machine.
+    pub fn save_behind(&mut self, out: Vec<u8>) -> Vec<u8> {
+        let mut k = Keeper { way: Way::Out(out), bad: false, version: NOW };
+        // Written with what it has: nothing changes in it.
+        self.cpu.keep(&mut k);
+        self.board.keep(&mut k);
+        let Way::Out(out) = k.way else { unreachable!() };
+        out
     }
 
     fn save_as(&self, version: u8) -> Vec<u8> {

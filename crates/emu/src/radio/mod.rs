@@ -676,6 +676,11 @@ impl Machine for Radio {
         if self.over { &Progress::Over } else { &Progress::Running }
     }
 
+    /// What was sent is over.
+    fn mark(&mut self, _: &mut Vec<u8>) -> bool {
+        false
+    }
+
     fn save_state(&mut self) -> Vec<u8> {
         let mut out = state::begin(STATE, self.id);
         self.put(&mut out);

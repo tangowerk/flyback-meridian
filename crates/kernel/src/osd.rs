@@ -4,7 +4,7 @@ use crate::browse::{Browse, Wish};
 use crate::far::Hand;
 use crate::over::Over;
 use crate::pull::Behind;
-use crate::play::{Event, FIRE, Play, by_place};
+use crate::play::{self, Event, FIRE, Play, by_place};
 use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
@@ -66,6 +66,9 @@ pub struct Keys {
     /// The next key of a keyboard goes nowhere but here.
     catches: Cell<bool>,
     caught: Cell<Option<u8>>,
+    /// Held to go forward or back in a game: bits as in play/rewind.rs. And those that went down since somebody asked.
+    rush: Cell<u8>,
+    rushed: Cell<u8>,
     /// Ctrl+Alt+Del was pressed.
     reset: Cell<bool>,
     /// The pointer is beside the picture of the game, or on the bar: the buttons of the mouse aren't the game's. As bits those that went down then.
@@ -83,7 +86,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -117,6 +120,14 @@ impl Keys {
             // Alt+Tab, wherever one is. Nobody else hears of this Tab.
             return self.press(Button::Next, true);
         }
+        if let Some(bit) = self.rushes(key) {
+            // With Alt before the arrows' neighbours, only for what is in front, and until it is let go. Nobody else hears of these keys.
+            let held = self.rush.get();
+            if if down { self.game.get() } else { held & bit != 0 } {
+                self.rushed.set(self.rushed.get() | if down { bit } else { 0 });
+                return self.rush.set(if down { held | bit } else { held & !bit });
+            }
+        }
         if let Some(usage) = typed {
             change(&self.typed, |typed| typed.push(usage, down));
             if self.shell.get() {
@@ -136,6 +147,29 @@ impl Keys {
             return;
         };
         self.press(button, down);
+    }
+
+    /// Alt+Page Up and Down go through the time of a game, and Alt+End stays fast. Remotes have keys for it.
+    fn rushes(&self, key: Key) -> Option<u8> {
+        let bit = match key {
+            Key::Consumer(0xB3) => return Some(play::FORWARD),
+            Key::Consumer(0xB4) => return Some(play::BACK),
+            Key::Keyboard(0x4E) => play::FORWARD,
+            Key::Keyboard(0x4B) => play::BACK,
+            Key::Keyboard(0x4D) => play::KEEP,
+            _ => return None,
+        };
+        (self.rush.get() & bit != 0 || change(&self.typed, |typed| typed.is_alt())).then_some(bit)
+    }
+
+    /// What is held of these.
+    pub fn rush(&self) -> u8 {
+        self.rush.get()
+    }
+
+    /// The same with what was held for a moment since the last call.
+    pub fn take_rush(&self) -> u8 {
+        self.rush.get() | self.rushed.take()
     }
 
     pub fn press(&self, button: Button, down: bool) {
@@ -796,6 +830,10 @@ impl Osd {
                     self.beam.receive(false);
                 }
             }
+            Asked::Hurry | Asked::Rewind => {
+                if wish == Asked::Hurry { self.play.rush().toggle() } else { self.play.rush().jump() }
+                _ = self.play.go_on();
+            }
             Asked::End => self.play.end(),
             Asked::Start(path) => self.open_file(&path),
         }
@@ -950,6 +988,11 @@ impl Osd {
             self.menu.tell(format_args!("{told}"), time::micros());
         }
         self.say_turbo();
+        match self.play.rush().take_say() {
+            Some(play::Say::This(text)) => self.menu.tell(format_args!("{text}"), time::micros()),
+            Some(play::Say::Nothing) => self.menu.hush(),
+            None => {}
+        }
         let playing = picture.playing && !paused;
         keys.game.set(playing);
         if playing {
@@ -1071,6 +1114,11 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
     // One goes down, or up
     if let Some(&[usage, down]) = data.strip_prefix(b"LB-KEY_") {
         keys.push(Key::Keyboard(usage), down != 0);
+        return true;
+    }
+    // A key that stays down, or goes up
+    if let Some(&[how @ (b'[' | b']'), ref usages @ ..]) = data.strip_prefix(b"LB-KEY").filter(|d| d.len() > 1) {
+        usages.iter().for_each(|&k| keys.push(Key::Keyboard(k), how == b'['));
         return true;
     }
     // Reports of a mouse, all of them in one turn: how far, its buttons, its wheel

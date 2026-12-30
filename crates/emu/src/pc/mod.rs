@@ -332,6 +332,11 @@ impl Machine for Pc {
         Ok(())
     }
 
+    /// 4 MB and more: that isn't made beside a picture. And what was written to its disk is on the card already.
+    fn mark(&mut self, _: &mut Vec<u8>) -> bool {
+        false
+    }
+
     fn inside(&mut self) -> &mut dyn Inside {
         self
     }

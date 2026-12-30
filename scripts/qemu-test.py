@@ -27,6 +27,7 @@ import threading
 import time
 import traceback
 import types
+import zipfile
 import zlib
 
 import fake_web
@@ -1065,6 +1066,136 @@ def test_states():
         log = run(name, "keys", "ready", after, extra)
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log, name
         check_card(STATES_CARD)
+
+
+def through_time(what, qmp_path, wait, port):
+    """Back in a game as long as keys are held, and from the menu; or forward, faster than time."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def until(what, good):
+        end = time.monotonic() + 60
+        while not good(at := sprite(qmp_path, f"qemu-{name}")):
+            assert time.monotonic() < end, f"{what}: the sprite is at {at}"
+            time.sleep(0.1)
+        return at
+
+    def still():
+        at = until("the game", bool)
+        while (now := (time.sleep(1), sprite(qmp_path, f"qemu-{name}"))[1]) != at:
+            at = now
+        return at
+
+    def moved(*how):
+        before = still()
+        press(*how)
+        until("moved", lambda at: at and at != before)
+        return still()
+
+    def counted(pattern, n):
+        """The numbers of the n-th line like this."""
+        end = time.monotonic() + 30
+        while len(found := re.findall(pattern, wait.log())) < n:
+            assert time.monotonic() < end, f"not {n} times: {pattern}"
+            time.sleep(0.1)
+        return [int(v) for v in found[n - 1]]
+
+    name = what
+    right = ["=4f"] * 10
+    press("m0")
+    assert wait("2 games and 4 ROMs read in"), "list not read"
+    press("P", "o")
+    assert wait("game in 384x272"), "no game"
+    start = until("the game", lambda at: at == (168, 145))
+    if what == "forward":
+        line = r"forward: (\d+) pictures in (\d+) ms, (\d+) of them shown"
+        # With the arrow held it goes as far in less time; how fast is a matter of the computer.
+        press("[e2+4e", "@2", "]4e+e2")
+        pictures, _, shown = counted(line, 1)
+        assert pictures > shown > 0, (pictures, shown)
+        # It only goes on without the keys if it is switched on, by keys or in the menu.
+        for i, switch in enumerate((["=4d+e2"], ["m", "@0.3", "F", "o"])):
+            press(*switch, "@1")
+            assert len(re.findall(line, wait.log())) == i + 1, "it ended by itself"
+            at = moved(*right)
+            press(*switch)
+            pictures, _, shown = counted(line, i + 2)
+            assert pictures > shown > 0, (pictures, shown)
+            assert still() == at, "it went on moving"
+        # The keys are nobody's while there is no Alt.
+        press("[4e", "]4e", "@1")
+        assert len(re.findall(line, wait.log())) == 3
+        # Nor does it stay on for the next game.
+        press("=4d+e2", "@1", "m6")
+        counted(line, 4)
+        return
+    line = r"back: (\d+) pictures in \d+ ms, (\d+) more in (\d+) marks"
+    time.sleep(3)
+    first = moved(*right)
+    second = moved(*right)
+    # Held until it is where it was, and then on from there.
+    press("[e2+4b")
+    until("back", lambda at: at == first)
+    press("]4b+e2")
+    gone, left, _ = counted(line, 1)
+    assert gone > 20 and left > 20, (gone, left)
+    assert moved(*["=50"] * 5) not in (first, second)
+    # As far as it goes, where it stays.
+    press("[e2+4b")
+    until("the beginning", lambda at: at == start)
+    end = time.monotonic() + 60
+    while time.monotonic() < end:
+        time.sleep(3)
+        press("]4b+e2")
+        if counted(line, len(re.findall(line, wait.log())))[1] == 0:
+            break
+        press("[e2+4b")
+    else:
+        raise AssertionError("no end")
+    assert still() == start
+    # It is the machine of then that is saved, and whoever loads a state can go back to before that.
+    third = moved(*right)
+    press("m2", "@0.3", "o")
+    assert wait("S1: ") and wait("KB written"), "not saved"
+    fourth = moved(*right)
+    time.sleep(2)
+    press("m3", "@0.3", "o")
+    until("loaded", lambda at: at == third)
+    time.sleep(1)
+    press("[e2+4b")
+    until("before it was loaded", lambda at: at == fourth)
+    press("]4b+e2")
+    # Undo is still about what was loaded.
+    press("m3", "@0.3", "9")
+    until("undone", lambda at: at == fourth)
+    # From the menu: some seconds at once.
+    fifth = moved(*right)
+    count = len(re.findall(line, wait.log()))
+    press("m", "@0.3", "B", "o")
+    gone, left, _ = counted(line, count + 1)
+    assert gone >= 490 or left == 0, (gone, left)
+    until("ten seconds back", lambda at: at != fifth)
+    # Another machine has nothing to go back to: at most the last moments.
+    press("m5", "2")
+    assert wait("game in 384x272", 2), "no reset"
+    until("reset", lambda at: at == start)
+    press("[e2+4b", "@2", "]4b+e2")
+    assert still() == start
+
+
+def in_time(what):
+    fill_states(card := ROOT / f"target/test-{what}-card.img")
+    log = run(what, "keys", "ready", functools.partial(through_time, what), ("-drive", f"if=sd,format=raw,file={card}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crash" not in log, what
+    check_card(card)
+
+
+def test_rewind():
+    in_time("rewind")
+
+
+def test_forward():
+    in_time("forward")
 
 
 def is_whole_state(data):
@@ -3050,6 +3181,120 @@ def test_nes():
         log = run("nes again" if again else "nes", "systems", "ready", functools.partial(nes, again), ("-drive", f"if=sd,format=raw,file={NES_CARD}"))
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(NES_CARD)
+
+
+ZIPS_CARD = ROOT / "target/test-zips-card.img"
+
+
+def zips(again, qmp_path, wait, port):
+    """Games in .zips: by themselves, by a name in them, from the list, their disks, and what is said of those that don't work. Their states are those of
+    the file itself, and `again`, after the power was gone, the other way round."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    def in_front(title):
+        """The number counts starts and resets, so only the name says who it is."""
+        end = time.monotonic() + 30
+        while True:
+            ask("opened|", "Ok(")
+            now = wait.log().rsplit("WORLD opened| = ", 1)[1].split("\n")[0]
+            if re.match(rf'Ok\("\d+ /open/{title} front', now):
+                return
+            assert time.monotonic() < end, f"{title} isn't in front: {now}"
+            time.sleep(0.2)
+
+    starts = "read|/nes/memory|24576"
+    if again:
+        ask("last|", 'Ok("(\\"Strange\\", \\"/games/c64/Strange.zip/NES/Probe (Europe).nes\\")")')
+        ask("list|/nes/states", 'Ok("last, ')
+        # What it had with its battery came from the .zip.
+        ask("start|/games/nes/Plain.nes", 'Ok("done")')
+        until_said(starts, 'Ok("64 \\"\\\\u{2}')
+        ask("last|", 'Ok("(\\"Plain\\", \\"/games/nes/Plain.nes\\")")')
+        quiet(answered)
+        return
+    ask("list|/games/nes", 'Ok("Mine.zip:Game:')
+    # Other things on the card change while it is read.
+    ask("restless|on", "Ok(")
+    ask("start|/games/nes/Mine.zip", 'Ok("done")')
+    ask("restless|", "Ok(")
+    until_said(starts, 'Ok("64 \\"\\\\u{1}')
+    ask("reset|", 'Ok("done")')
+    until_said(starts, 'Ok("64 \\"\\\\u{2}')
+    ask("last|", 'Ok("(\\"Mine\\", \\"/games/nes/Mine.zip/Probe.nes\\")")')
+    # The same one again, by its name.
+    ask("start|/games/nes/Mine.zip/probe.nes", 'Ok("done")')
+    in_front("Mine")
+    assert "Mine goes on" in wait.log(), "the same game was started a second time"
+
+    # Several in one.
+    ask("list|/games/c64/Two.zip", 'Ok("dir:Folder:0 | Probe.prg:Game:')
+    ask("list|/games/c64/two.zip/DIR", 'Ok("Disk.d64:Game:174848")')
+    ask("entry|/games/c64/Two.zip/dir/disk.D64", 'Ok("Entry { name: \\"Disk.d64\\", kind: Game, size: 174848')
+    ask("entry|/games/c64/Two.zip/nothing.prg", "Err(NotFound)")
+    ask("start|/games/c64/Two.zip/nothing.prg", "Err(NotFound)")
+    ask("start|/games/c64/Two.zip", 'Err(Other("several games are in it: Probe.prg and dir/Disk.d64. Take one: run Two.zip/NAME"))')
+    ask("start|/games/c64/Two.zip/dir/Disk.d64", 'Ok("done")')
+    ask("start|/games/c64/Two.zip/Probe.prg", 'Ok("done")')
+    in_front("Probe")
+    # A folder may have such a name, too.
+    ask("start|/games/c64/folder.zip/Probe.prg", 'Ok("done")')
+    ask("last|", 'Ok("(\\"Probe\\", \\"/games/c64/folder.zip/Probe.prg\\")")')
+
+    # Disks of one game, in one and each in its own.
+    for name, first in (("Disks.zip", 0), ("Disks.zip/D (Disk 2).d64", 1), ("Set (Disk 2).zip", 1)):
+        ask(f"start|/games/c64/{name}", 'Ok("done")')
+        until_said("disks|", f'Ok("Some(Disks {{ count: 2, drives: [Some({first})')
+
+    for name, why in (("Locked.zip", "it is locked with a password"), ("Text.zip", "it isn't a .zip, or the end of it is missing"), ("Broken.zip", "the .zip is damaged: the sum of the file in it is wrong"),
+                      ("Hard.zip", "work.hdf is a hard disk, which is read and written in pieces: unpack the .zip"), ("Bomb.zip", "a.d64 would have 20480 KB, more than any game for the Commodore 64"),
+                      ("Out.zip", "a file in the .zip has a name that leads out of its folder, or none that a file can have")):
+        ask(f"start|/games/c64/{name}", f'Err(Other("{why}"))'.replace("isn't", "isn\\'t"))
+
+    # From the list, where it is a game for the C64 until somebody looks into it.
+    keys.press("127.0.0.1", "@0.5", "m0", "@0.5", "S", "S", "o", port=port)
+    in_front("Strange")
+    until_said(starts, 'Ok("64 \\"\\\\u{1}')
+    until_said("last|", 'Ok("(\\"Strange\\"')
+    quiet(answered)
+
+
+def test_zips():
+    fill_states(ZIPS_CARD)
+    ours = ROOT / "crates/emu-check"
+    probe, prg = (ours / "nes/probe.nes").read_bytes(), (ours / "c64/probe.prg").read_bytes()
+    disks = [bytes([n]) * 174848 for n in range(2)]
+    europe = probe[:0x3F10] + b"\0" + probe[0x3F11:]
+    all = {
+        "nes/Mine.zip": {"Read me.txt": b"hello", "Probe.nes": probe}, "c64/Two.zip": {"Probe.prg": prg, "dir/Disk.d64": disks[0]}, "c64/Strange.zip": {"NES/Probe (Europe).nes": europe},
+        "c64/Disks.zip": {"D (Disk 2).d64": disks[1], "D (Disk 1).d64": disks[0]}, "c64/Set (Disk 1).zip": {"a.d64": disks[0]}, "c64/Set (Disk 2).zip": {"b.d64": disks[1]},
+        "c64/Locked.zip": {"a.prg": prg}, "c64/Broken.zip": {"a.prg": prg}, "c64/Hard.zip": {"work.hdf": disks[0]}, "c64/Bomb.zip": {"a.d64": bytes(20 << 20)}, "c64/Out.zip": {"../a.prg": prg},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        games = pathlib.Path(tmp, "games")
+        for name, files in all.items():
+            (path := games / name).parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                for inside, data in files.items():
+                    z.writestr(inside, data)
+        for name, sign, at, value in (("Locked", b"PK\1\2", 8, 1), ("Broken", b"PK\1\2", 16, 0)):
+            data = bytearray((path := games / f"c64/{name}.zip").read_bytes())
+            data[data.index(sign) + at] ^= value or 0xFF
+            path.write_bytes(data)
+        (games / "c64/Text.zip").write_bytes(b"This is only a text.")
+        (games / "nes/Plain.nes").write_bytes(probe)
+        (games / "c64/folder.zip").mkdir()
+        (games / "c64/folder.zip/Probe.prg").write_bytes(prg + b"\0")
+        subprocess.run(["mcopy", "-D", "o", "-s", "-i", f"{ZIPS_CARD}@@1048576", games, "::"], check=True)
+    for again in (False, True):
+        log = run("zips again" if again else "zips", "systems", "ready", functools.partial(zips, again), ("-drive", f"if=sd,format=raw,file={ZIPS_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(ZIPS_CARD)
 
 
 RINGLET_CARD = ROOT / "target/test-ringlet-card.img"
@@ -5456,7 +5701,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_clock, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_clock, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
