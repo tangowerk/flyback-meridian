@@ -107,7 +107,13 @@ impl Bluetooth {
                 }
             }
             State::On(flow) => {
+                #[cfg(feature = "test-keys")]
+                let before = time::micros();
                 _ = flow.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+                #[cfg(feature = "test-keys")]
+                if time::micros() > before + 1000 {
+                    println!("bluetooth: {} us for one step", time::micros() - before);
+                }
                 loop {
                     let news = self.desk.borrow_mut().take_news();
                     let Some(news) = news else { break };
@@ -208,6 +214,8 @@ impl Bluetooth {
                 air.why = Some(format!("{why}"));
             }
             #[cfg(feature = "test-keys")]
+            News::Can(can) => can.iter().for_each(|(question, answer)| println!("bluetooth: {question:04x}: {}", trial::hex(answer))),
+            #[cfg(feature = "test-keys")]
             News::Counted(found) => trial::counted(found),
         }
     }
@@ -286,6 +294,10 @@ mod trial {
             desk.borrow_mut().wish = Some(Wish::Count(seconds));
         }
         Poll::Pending
+    }
+
+    pub fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     pub fn counted(found: Result<Around, Error>) {

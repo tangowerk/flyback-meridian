@@ -33,6 +33,9 @@ pub enum News {
     Found,
     /// Pairing went wrong.
     NotPaired(Error),
+    /// What the chip says it can: questions and answers.
+    #[cfg(feature = "count")]
+    Can(Vec<(u16, Vec<u8>)>),
     #[cfg(feature = "count")]
     Counted(Result<crate::scan::Around, Error>),
 }

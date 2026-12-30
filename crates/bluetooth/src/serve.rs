@@ -100,6 +100,12 @@ impl Servant {
                 #[cfg(feature = "count")]
                 Some(Wish::Count(seconds)) => {
                     self.listen(Ears::Closed).await?;
+                    let mut can = Vec::new();
+                    // Version, commands, features (also of LE), and the longest packets of LE.
+                    for question in [0x1001, 0x1002, 0x1003, 0x2003, 0x202F] {
+                        can.push((question, mild(self.radio.command(question, &[]).await)?.unwrap_or_default()));
+                    }
+                    self.radio.desk.borrow_mut().tell(News::Can(can));
                     let around = mild(crate::scan(&mut self.radio, seconds).await)?;
                     self.radio.desk.borrow_mut().tell(News::Counted(around));
                 }
