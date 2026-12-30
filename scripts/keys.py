@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Presses keys on a receiver whose kernel has the feature test-keys: scripts/keys.py ADDRESS KEYS...
 
-Letters: u d l r arrows, o OK, b back, m menu, h home, s status, + - x volume and mute, 0-9, A-Z of a keyboard, < > page up and down, ? logs the colours at the pins, p points of the menu's page; = and a hex number is a key of a keyboard by its usage (=1a is W, =1a+e1 with shift); ~5,-3 moves a mouse, ~0,0,1 holds its left button (2 right, 4 middle) until ~0,0, a fourth number turns its wheel (~0,0,0,-2), and ~0,0,1;0,0;5,0 are three reports at once; a number after @ waits that many seconds.
+Letters: u d l r arrows, o OK, b back, m menu, h home, s status, + - x volume and mute, 0-9, A-Z of a keyboard, < > page up and down, ? logs the colours at the pins, p points of the menu's page; = and a hex number is a key of a keyboard by its usage (=1a is W, =1a+e1 with shift), _52 holds one until _-52; ~5,-3 moves a mouse, ~0,0,1 holds its left button (2 right, 4 middle) until ~0,0, a fourth number turns its wheel (~0,0,0,-2), and ~0,0,1;0,0;5,0 are three reports at once; ^x+up holds these buttons of a controller until the next one, ^ alone lets go (up down left right a b x y lb rb lt rt select start guide l3 r3); a number after @ waits that many seconds.
 """
 import socket
 import sys
 import time
 
 PORT = 24198
+# In the order of their bits in crates/usb/src/pad.rs.
+PAD = "up down left right a b x y lb rb lt rt select start guide l3 r3".split()
 
 
 def press(address, *keys, port=PORT):
@@ -19,6 +21,15 @@ def press(address, *keys, port=PORT):
             if word.startswith("~"):
                 reports = ((*map(int, one.split(",")), 0, 0)[:4] for one in word[1:].split(";"))
                 s.sendto(b"LB-KEY~" + bytes(b for x, y, buttons, wheel in reports for b in (x & 255, y & 255, buttons, wheel & 255)), (address, port))
+                time.sleep(0.08)
+                continue
+            if word.startswith("^"):
+                held = sum(1 << PAD.index(name) for name in word[1:].split("+") if name)
+                s.sendto(b"LB-KEY^" + held.to_bytes(4, "little"), (address, port))
+                time.sleep(0.08)
+                continue
+            if word.startswith("_"):
+                s.sendto(b"LB-KEY_" + bytes((int(word.lstrip("_-"), 16), word[1] != "-")), (address, port))
                 time.sleep(0.08)
                 continue
             if word.startswith("="):

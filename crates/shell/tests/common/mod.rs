@@ -70,6 +70,11 @@ pub struct Fake {
     pub home: Where,
     /// What it was set to.
     pub homes: Vec<Option<String>>,
+    /// What a disk to start from got, in this order.
+    pub fitted: Vec<String>,
+    pub order: Option<u32>,
+    /// Of the sticks.
+    pub exfat: Vec<String>,
     /// No game may start.
     pub held: bool,
     /// Storage in the network, and what it was told to be opened with.
@@ -151,6 +156,9 @@ impl Fake {
             erased: Vec::new(),
             home: Where::Card,
             homes: Vec::new(),
+            fitted: Vec::new(),
+            order: Some(0xf41),
+            exfat: Vec::new(),
             held: false,
             mounts: Vec::new(),
             opened: Vec::new(),
@@ -367,6 +375,20 @@ impl World for Fake {
         Poll::Ready(Ok(()))
     }
 
+    fn boot_order(&self) -> Option<u32> {
+        self.order
+    }
+
+    fn fit(&mut self, disk: &str, name: &str) -> Answer<()> {
+        slowly!(self, "fit {disk} {name}");
+        let to = format!("/usb/{disk}/{name}");
+        assert!(!self.has(&to) && self.unstored.is_empty());
+        let new = self.nodes.remove(&key(&format!("{to}.new"))).expect("nothing to be named");
+        self.fitted.push(name.into());
+        self.put(&to, Kind::File, &new.data);
+        Poll::Ready(Ok(()))
+    }
+
     fn settle(&mut self, path: &str) -> Answer<()> {
         slowly!(self, "settle {path}");
         self.unstored.clear();
@@ -374,7 +396,7 @@ impl World for Fake {
     }
 
     fn volumes(&self) -> Vec<Volume> {
-        let good = self.sticks.iter().map(|n| Volume { name: n.clone(), device: "Maker Stick".into(), kind: "FAT32".into(), bytes: 32 << 30, why: String::new() });
+        let good = self.sticks.iter().map(|n| Volume { name: n.clone(), device: "Maker Stick".into(), kind: if self.exfat.contains(n) { "exFAT" } else { "FAT32" }.into(), bytes: 32 << 30, why: String::new() });
         let other = Volume { name: String::new(), device: "Maker Disk".into(), kind: "exFAT".into(), bytes: 64 << 30, why: "can't be read yet".into() };
         good.chain((!self.sticks.is_empty()).then_some(other)).collect()
     }
@@ -626,7 +648,7 @@ impl World for Fake {
     fn menus(&self) -> Menus {
         let app = |folder, title, for_files| bar::App { folder, title, for_files };
         let runs = self.guest.is_some();
-        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty() }
+        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty(), buttons: false }
     }
 
     fn wish(&mut self, wish: Wish) {

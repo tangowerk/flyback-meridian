@@ -4,7 +4,7 @@ use crate::browse::{Browse, Wish};
 use crate::far::Hand;
 use crate::over::Over;
 use crate::pull::Behind;
-use crate::play::{Event, Play};
+use crate::play::{Event, FIRE, Play, by_place};
 use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, scart, time};
 use crate::v3d::{Gpu, Progress};
@@ -13,6 +13,7 @@ use core::cell::{Cell, RefCell};
 use core::ops::Range;
 use core::task::Poll;
 use core::fmt::Write;
+use luneo_beam_games::buttons::{BUTTONS, Does};
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Wish as Asked, Zone};
 use luneo_beam_menu::{Action, Button, Facts, Menu, Passes, Running, Settings, Sign, Text, Usb, View};
@@ -60,6 +61,11 @@ pub struct Keys {
     wheel: Cell<i32>,
     /// Those from afar, and whether a person goes first (far.rs).
     pub hand: Hand,
+    /// Went down on any controller since the menu last asked: bits by their place.
+    fresh: Cell<u32>,
+    /// The next key of a keyboard goes nowhere but here.
+    catches: Cell<bool>,
+    caught: Cell<Option<u8>>,
     /// Ctrl+Alt+Del was pressed.
     reset: Cell<bool>,
     /// The pointer is beside the picture of the game, or on the bar: the buttons of the mouse aren't the game's. As bits those that went down then.
@@ -77,7 +83,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), name: RefCell::new(String::new()), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -89,6 +95,10 @@ impl Keys {
 
     pub fn push(&self, key: Key, down: bool) {
         self.person_presses(down);
+        if let (Key::Keyboard(usage), true, true) = (key, down, self.catches.get()) {
+            self.catches.set(false);
+            return self.caught.set(Some(usage));
+        }
         if let Key::Button(n @ 0..8) = key {
             let (bit, aside) = (1 << n, self.aside.get());
             if if down { self.beside.get() } else { aside & bit != 0 } {
@@ -98,10 +108,9 @@ impl Keys {
             self.clicks.borrow_mut().push((n, down), !down);
         }
         // A remote's OK is the fire button next to its arrows, which are a keyboard's.
-        const RIGHT_CONTROL: u8 = 0xE4;
         let typed = match key {
             Key::Keyboard(usage) => Some(usage),
-            Key::Consumer(0x41) | Key::Button(0) => Some(RIGHT_CONTROL),
+            Key::Consumer(0x41) | Key::Button(0) => Some(FIRE),
             _ => None,
         };
         if key == Key::Keyboard(0x2B) && down && change(&self.typed, |typed| typed.is_alt()) {
@@ -200,6 +209,8 @@ impl Keys {
 
     pub fn update_pad(&self, player: usize, pad: Pad) {
         self.person_plays(player, &pad);
+        let before = self.players.get().held(player);
+        self.fresh.set(self.fresh.get() | by_place(pad.buttons) & !by_place(before));
         change(&self.players, |players| players.update(player, pad, |key, down| self.push(key, down)));
     }
 
@@ -307,6 +318,8 @@ pub struct Osd {
     pub over: Over,
     /// `is_used` in the last turn.
     used: bool,
+    /// The menu was open in the last turn already.
+    pads_seen: bool,
     /// The picture is to be pulled down with keys.
     pull: bool,
     /// A command for the shell.
@@ -326,7 +339,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -514,7 +527,7 @@ impl Osd {
         let options = if opens { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
         let system = self.play.system_shown();
         let frozen = self.play.title().is_none();
-        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, disk, states: &states, now: date::now() });
+        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, layout: self.play.layout().filter(|_| opens), disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
@@ -551,6 +564,18 @@ impl Osd {
             facts.mode = display.mode();
         }
         let was_open = self.menu.is_open();
+        // What went down before this page was there has opened it, or was the game's.
+        let (pressed, caught) = (keys.fresh.take(), keys.caught.take());
+        if self.pads_seen && pressed != 0 {
+            self.menu.pressed(pressed, now, &facts);
+            self.refresh = 0;
+        }
+        self.pads_seen = was_open;
+        if let Some(usage) = caught {
+            let action = self.menu.take_key(usage, now, &facts);
+            self.act(action, display, picture, audio, shelf);
+            self.refresh = 0;
+        }
         for button in core::mem::take(&mut self.first) {
             // Any of them may have closed it.
             if self.menu.is_open() {
@@ -631,6 +656,7 @@ impl Osd {
         }
         self.act(action, display, picture, audio, shelf);
         facts.mode = display.mode();
+        keys.catches.set(self.menu.wants_key());
         let used = self.is_used();
         if core::mem::replace(&mut self.used, used) && !used && sender && !picture.playing {
             picture.release(display);
@@ -647,6 +673,7 @@ impl Osd {
             save(&settings);
         }
         if now > self.heard + QUIET_US
+            && !cfg!(feature = "bench")
             && !shelf.is_changing()
             && let Some(settings) = self.menu.unsaved(now)
         {
@@ -656,6 +683,12 @@ impl Osd {
         self.browse = browse;
         #[cfg(feature = "test-keys")]
         {
+            #[cfg(feature = "bench")]
+            {
+                let menu = &mut self.menu;
+                let line = crate::bench::poll(keys.asked.take(), &mut |effect| menu.change(now, |s| s.effect = effect), &mut self.gpu, shelf.sticks);
+                keys.asked.set(line);
+            }
             let mut test = core::mem::take(&mut self.test);
             test.poll(keys.asked.take(), &mut self.world(crate::card::User::Test, shelf, audio));
             self.test = test;
@@ -723,6 +756,8 @@ impl Osd {
                 self.type_in = Some(format!("format {number} {}", if exfat { "exfat" } else { "fat32" }));
             }
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
+            Action::Bind { all, button, bind } => self.play.set_button(all, button, bind),
+            Action::ResetButtons { all } => self.play.reset_buttons(all),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
             Action::PreviousKernel => match card::previous().and_then(|()| restart::request_trial().map_err(card::Error::Restart)) {
                 Ok(()) => self.reset = true,
@@ -810,6 +845,18 @@ impl Osd {
         }
     }
 
+    /// Select and a button: that is seen at once, and heard, but not which of them it was.
+    fn say_turbo(&mut self) {
+        let Some((button, bind)) = self.play.take_turbo() else { return };
+        let (name, now) = (BUTTONS[button].1, time::micros());
+        match (bind.does, bind.auto) {
+            (Does::Nothing, _) => self.menu.tell(format_args!("{name} does nothing here"), now),
+            (_, 0) => self.menu.tell(format_args!("{name}: autofire off"), now),
+            (_, auto) => self.menu.tell(format_args!("{name}: autofire every {auto} pictures"), now),
+        }
+        self.refresh = 0;
+    }
+
     fn not_loaded(&mut self, n: u8) {
         self.menu.tell(format_args!("State {n} can't be loaded"), time::micros());
     }
@@ -887,6 +934,7 @@ impl Osd {
         if let Some(told) = self.play.take_told() {
             self.menu.tell(format_args!("{told}"), time::micros());
         }
+        self.say_turbo();
         let playing = picture.playing && !paused;
         keys.game.set(playing);
         if playing {
@@ -946,7 +994,10 @@ impl Osd {
             let below = match view.look {
                 None => Below::Nothing,
                 // Without the display's hardware there is no such chip either: QEMU.
-                Some(look) if display.has_hardware() && self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), demo::line) => Below::Waiting,
+                Some(look) if display.has_hardware() && {
+                    display.clean_overlay(page);
+                    self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), &demo::picture())
+                } => Below::Waiting,
                 Some(_) => Below::Plain,
             };
             self.private[page] = view.private();
@@ -958,6 +1009,8 @@ impl Osd {
         self.drawing.take_if(|d| !d.view.fits(size));
         let Some(Drawing { page, line: first, view, below }) = &mut self.drawing else { return };
         if *below == Below::Waiting {
+            // What the CPU read ahead meanwhile is old.
+            display.clean_overlay(*page);
             *below = if progress == Progress::Done { Below::There } else { Below::Plain };
         }
         let last = (*first + LINES).min(size.1);
@@ -1000,6 +1053,11 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         held.iter().for_each(|&k| keys.push(Key::Keyboard(k), false));
         return true;
     }
+    // One goes down, or up
+    if let Some(&[usage, down]) = data.strip_prefix(b"LB-KEY_") {
+        keys.push(Key::Keyboard(usage), down != 0);
+        return true;
+    }
     // Reports of a mouse, all of them in one turn: how far, its buttons, its wheel
     if let Some(reports) = data.strip_prefix(b"LB-KEY~") {
         for &[x, y, buttons, wheel] in reports.as_chunks().0 {
@@ -1007,6 +1065,15 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
             let held = keys.pressed.replace(buttons);
             (0..3).filter(|n| (held ^ buttons) >> n & 1 != 0).for_each(|n| keys.push(Key::Button(n), buttons >> n & 1 != 0));
         }
+        return true;
+    }
+    // All that is held on a controller, which is plugged in with the first of these.
+    if let Some(held) = data.strip_prefix(b"LB-KEY^").and_then(|d| d.try_into().ok()) {
+        const PLAYER: usize = 0;
+        if keys.players.get().look(PLAYER).is_none() {
+            _ = keys.plug_pad();
+        }
+        keys.update_pad(PLAYER, Pad { buttons: luneo_beam_usb::Buttons(u32::from_le_bytes(held)), ..Pad::default() });
         return true;
     }
     // A question for the world.

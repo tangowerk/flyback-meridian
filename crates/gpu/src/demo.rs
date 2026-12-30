@@ -31,6 +31,13 @@ const SHIP: [&[u8; 12]; 10] = [
     b"....7..7....",
 ];
 
+/// All of it.
+pub fn picture() -> alloc::vec::Vec<u32> {
+    let mut all = alloc::vec![0; WIDTH * HEIGHT];
+    all.chunks_mut(WIDTH).enumerate().for_each(|(y, out)| line(y, out));
+    all
+}
+
 /// Line `y` as 0x00RRGGBB.
 pub fn line(y: usize, out: &mut [u32]) {
     for (x, p) in out.iter_mut().enumerate().take(WIDTH) {

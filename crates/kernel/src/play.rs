@@ -5,6 +5,7 @@
 
 use crate::v3d::{Gpu, Progress as Drawn};
 use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, sweep::{self, Sweep}, time};
+use crate::bench::{Part, timed};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
@@ -12,16 +13,17 @@ use core::task::{Poll, ready};
 use luneo_beam_app::{self as app, App};
 use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
 use luneo_beam_emu::ask::{self, Ask};
+use luneo_beam_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout};
 use luneo_beam_emu::desk::{Desk, Host};
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish};
 use luneo_beam_games::{GameId, Load, OneOf, Slow, State, Stored};
-use luneo_beam_gpu::{Look, plain};
+use luneo_beam_gpu::{Fit, Look};
 use luneo_beam_home::{Answer, Door, Fault, Kind, Net};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
-use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither};
+use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
-use luneo_beam_usb::{Buttons, Clicks};
+use luneo_beam_usb::Clicks;
 
 /// Drawn per turn of the main loop: with the graphics chip's help or not, sound and network never wait for a whole picture.
 const LINES: usize = 32;
@@ -61,6 +63,8 @@ const SCREEN_US: u64 = 3_000_000;
 const SCREENS: u64 = 4;
 /// Settings of games are written this often at most: they may come from the game itself, with every picture.
 const NOTES_US: u64 = 1_000_000;
+/// Longer than that no file with settings is, whatever a person writes into it.
+const NOTES: usize = 4096;
 /// Without guards nobody runs code of its own: the machines are slower then, and do the same.
 const CODE: bool = !cfg!(feature = "unguarded");
 
@@ -494,6 +498,8 @@ impl Program {
 
 /// What there is on the card of a game that starts, one after the other.
 enum Past {
+    /// What the buttons do in all games of its system.
+    Buttons,
     Options,
     /// The beginning of each of its states.
     Heads(Reading),
@@ -800,12 +806,17 @@ pub struct Play {
     /// The last picture, not drawn yet if `fresh`.
     picture: Shot,
     size: (usize, usize),
+    fit: Fit,
     fresh: bool,
     drawing: Drawing,
     pace: Pace,
     /// The mode before the game.
     before: Option<Mode>,
     hands: Hands,
+    /// What the buttons do in all games of a system, as soon as one was started, with the lines that nobody understands.
+    layouts: Vec<(System, Layer, String)>,
+    /// Autofire was switched with Select: on which button, and what it is now.
+    turbo: Option<(usize, Bind)>,
     failed: bool,
     began: u64,
     /// Its machine is still at the start, or loads: no state is kept yet.
@@ -898,6 +909,12 @@ enum Command {
 #[derive(Default)]
 struct Memory {
     options: Vec<usize>,
+    /// What the buttons of the controllers do in this game, if it isn't what they do in all of its system.
+    buttons: Layer,
+    /// Lines of its settings that nobody here understands: they stay.
+    strange: String,
+    /// Of each button: the last autofire that it had.
+    rates: [u8; BUTTONS.len()],
     /// Sum of the game's file.
     game: u64,
     own: Option<Own>,
@@ -970,7 +987,7 @@ impl Memory {
     fn begin(&mut self, system: System, game: u64, own: Option<Own>) -> Reading {
         let folder = system.name();
         let before = core::mem::take(self);
-        *self = Self { game, own, folder, room: (system.about().state_kb << 10) / BLOCK, options: before.options, ..Self::default() };
+        *self = Self { game, own, folder, room: (system.about().state_kb << 10) / BLOCK, options: before.options, buttons: before.buttons, strange: before.strange, ..Self::default() };
         if before.game == game {
             (self.undo, self.states[0]) = (before.undo, before.states[0].clone());
             // It hadn't even begun when somebody reset it.
@@ -1041,8 +1058,8 @@ impl Play {
         Self {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
-            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fresh: false, drawing: Drawing::None,
-            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
+            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), layouts: Vec::new(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
         }
@@ -1765,14 +1782,87 @@ impl Play {
         let there = self.options().nth(i).is_some_and(|(c, _)| value < c.values.len());
         if there {
             self.memory.options[i] = value;
-            let mut text = String::new();
-            // Also those that are as usual: that may change some day.
-            self.options().for_each(|(c, now)| text += &format!("{} {}\n", c.name, c.values[now]));
-            let path = options_file(self.system, self.memory.settings());
-            self.notes.retain(|(p, _)| *p != path);
-            self.notes.push((path, text));
+            self.note_settings();
         }
         there
+    }
+
+    /// Everything that is set for the game in front.
+    fn note_settings(&mut self) {
+        let mut text = String::new();
+        // Also those that are as usual: that may change some day.
+        self.options().for_each(|(c, now)| text += &format!("{} {}\n", c.name, c.values[now]));
+        // Never fails.
+        _ = self.memory.buttons.write(self.system, &mut text);
+        text += &self.memory.strange;
+        self.note(options_file(self.system, self.memory.settings()), text);
+    }
+
+    fn note(&mut self, path: String, text: String) {
+        self.notes.retain(|(p, _)| *p != path);
+        self.notes.push((path, text));
+    }
+
+    /// What the buttons of the controllers do in the running game; `None`: that can't be changed.
+    pub fn layout(&self) -> Option<Layout> {
+        (self.runs() && !self.system.about().functions.is_empty()).then(|| self.buttons())
+    }
+
+    fn buttons(&self) -> Layout {
+        let all = self.layouts.iter().find(|(s, ..)| *s == self.system).map_or(Layer::default(), |(_, layer, _)| *layer);
+        Layout { all, game: self.memory.buttons }
+    }
+
+    /// In this game, or in all of its system. It holds at once.
+    pub fn set_button(&mut self, all: bool, button: usize, bind: Bind) {
+        let Some(mut layout) = self.layout().filter(|_| button < BUTTONS.len()) else { return };
+        layout.set(self.system, all, button, bind);
+        if bind.auto > 0 {
+            self.memory.rates[button] = bind.auto;
+        }
+        self.lay_out(all, layout);
+    }
+
+    /// All buttons as if nobody had said anything: in this game what holds in all of them, or in those as it was from the beginning.
+    pub fn reset_buttons(&mut self, all: bool) {
+        let Some(mut layout) = self.layout() else { return };
+        if all { layout.all = Layer::default() } else { layout.game = Layer::default() }
+        self.lay_out(all, layout);
+    }
+
+    fn lay_out(&mut self, all: bool, layout: Layout) {
+        let system = self.system;
+        if !all {
+            self.memory.buttons = layout.game;
+            self.memory.strange = without(&self.memory.strange, &layout.game);
+            return self.note_settings();
+        }
+        // It was made when the game was loaded.
+        let Some((_, layer, strange)) = self.layouts.iter_mut().find(|(s, ..)| *s == system) else { return };
+        *layer = layout.all;
+        *strange = without(strange, layer);
+        let mut text = String::new();
+        _ = layer.write(system, &mut text);
+        text += strange;
+        self.note(layout_file(system), text);
+    }
+
+    /// Select and one of the buttons: its autofire on or off, as it was last.
+    fn switch_turbo(&mut self, pressed: u32) {
+        let Some(layout) = self.layout() else { return };
+        for button in (0..BUTTONS.len()).filter(|b| pressed >> b & 1 != 0) {
+            let now = layout.get(self.system, false, button);
+            if now.does != buttons::Does::Nothing {
+                self.memory.rates[button] = if now.auto > 0 { now.auto } else { self.memory.rates[button] };
+                let auto = match (now.auto, self.memory.rates[button]) { (1.., _) => 0, (0, 0) => buttons::RATE, (0, last) => last };
+                self.set_button(false, button, Bind { auto, ..now });
+            }
+            self.turbo = Some((button, self.buttons().get(self.system, false, button)));
+        }
+    }
+
+    pub fn take_turbo(&mut self) -> Option<(usize, Bind)> {
+        self.turbo.take()
     }
 
     /// Writes settings of games to the card.
@@ -1809,28 +1899,33 @@ impl Play {
     }
 
     /// `None`: not known yet.
-    fn read_options(&self, system: System, game: u64, shelf: &mut Shelf) -> Option<Vec<usize>> {
-        let mut all: Vec<usize> = system.standard().collect();
-        if all.is_empty() {
-            return Some(all);
+    fn read_notes(&self, path: &str, shelf: &mut Shelf) -> Option<String> {
+        if let Some((_, text)) = self.notes.iter().find(|(p, _)| p == path) {
+            return Some(text.clone());
         }
-        let path = options_file(system, game);
-        let mut data = [0; 512];
-        let text = match self.notes.iter().find(|(p, _)| *p == path) {
-            Some((_, text)) => text.as_bytes(),
-            None => {
-                let Poll::Ready(read) = shelf.at(User::Notes, &path, |t, p| t.read(p, 0, &mut data)) else { return None };
-                &data[..read.unwrap_or(0)]
-            }
-        };
-        for (name, value) in core::str::from_utf8(text).unwrap_or("").lines().filter_map(|l| l.split_once(' ')) {
-            if let Some(i) = system.options().iter().position(|o| o.name == name)
-                && let Some(value) = system.options()[i].values.iter().position(|v| *v == value)
-            {
+        let mut data = vec![0; NOTES];
+        let Poll::Ready(read) = shelf.at(User::Notes, path, |t, p| t.read(p, 0, &mut data)) else { return None };
+        data.truncate(read.unwrap_or(0));
+        Some(String::from_utf8(data).unwrap_or_default())
+    }
+
+    /// `None`: not known yet. Its options, what is on its buttons, and the lines that nobody understands.
+    fn read_options(&self, system: System, game: u64, shelf: &mut Shelf) -> Option<(Vec<usize>, Layer, String)> {
+        let mut all: Vec<usize> = system.standard().collect();
+        if all.is_empty() && system.about().functions.is_empty() {
+            return Some((all, Layer::default(), String::new()));
+        }
+        let text = self.read_notes(&options_file(system, game), shelf)?;
+        let is_option = |line: &str| {
+            let (name, value) = line.split_once(' ').unwrap_or((line, ""));
+            let Some(i) = system.options().iter().position(|o| o.name == name) else { return false };
+            if let Some(value) = system.options()[i].values.iter().position(|v| *v == value) {
                 all[i] = value;
             }
-        }
-        Some(all)
+            true
+        };
+        let (layer, strange) = read_layer(system, &text, is_option);
+        Some((all, layer, strange))
     }
 
     /// The network for the app in front, with an answer at once. Call in every turn.
@@ -2159,7 +2254,7 @@ impl Play {
                 }
                 let (resumed, changed) = (bench.resumed, bench.changed);
                 if let Some(version) = &bench.version {
-                    println!("{} comes from a file, {version}", self.title);
+                    println!("{} comes from a file, {version}", self.system.about().title);
                 }
                 let video = bench.video?;
                 self.memory.disk = bench.now.has_disk;
@@ -2245,7 +2340,11 @@ impl Play {
                     && let Some(mut bench) = self.bench.take()
                 {
                     self.pace.due = false;
-                    (bench.input, bench.rate) = (self.hands.input(), self.pace.rate());
+                    let (input, turbo) = self.hands.input(self.system, &self.buttons().now(self.system));
+                    (bench.input, bench.rate) = (input, self.pace.rate());
+                    if turbo != 0 {
+                        self.switch_turbo(turbo);
+                    }
                     // The only option that doesn't wait for a reset.
                     let drive_sound = self.system.drive_sound().map_or(0, |i| emu::drive_sound(self.memory.options.get(i).copied().unwrap_or(0), self.drive_sound));
                     if core::mem::replace(&mut bench.drive_sound, drive_sound) != drive_sound {
@@ -2255,7 +2354,7 @@ impl Play {
                 }
                 self.remember(paused);
                 if self.before.is_some() {
-                    self.draw(paused, look, gpu, display, picture);
+                    timed(Part::Draw, || self.draw(paused, look, gpu, display, picture));
                 }
                 self.remember_last(shelf);
                 self.write_notes(shelf);
@@ -2352,18 +2451,29 @@ impl Play {
         loop {
             let Stage::Files(files) = &mut self.stage else { return Poll::Pending };
             let next = match &mut files.past {
+                Past::Buttons => {
+                    let system = files.system;
+                    if !system.about().functions.is_empty() {
+                        let Some(text) = self.read_notes(&layout_file(system), shelf) else { return Poll::Pending };
+                        let (layer, strange) = read_layer(system, &text, |_| false);
+                        self.layouts.retain(|(s, ..)| *s != system);
+                        self.layouts.push((system, layer, strange));
+                    }
+                    Past::Options
+                }
                 Past::Options => {
                     let system = files.system;
                     // One without a file is known by its name.
                     let sum = *files.sum.get_or_insert_with(|| emu::sum(files.disks.get(files.first).map_or(system.folder().as_bytes(), |d| d)));
                     let settings = files.own.as_ref().map_or(sum, Own::name);
                     let own = files.own.clone();
-                    let Some(options) = self.read_options(system, settings, shelf) else { return Poll::Pending };
+                    let Some((options, buttons, strange)) = self.read_options(system, settings, shelf) else { return Poll::Pending };
                     if let Some(own) = &own {
                         self.game = Some(Choice::File(own.path.clone()));
                     }
                     (self.drives, self.screen, self.insert, self.asking) = (Drives::default(), None, None, None);
                     (self.memory.options, self.system) = (options, system);
+                    (self.memory.buttons, self.memory.strange, self.memory.rates) = (buttons, strange, Default::default());
                     Past::Heads(self.memory.begin(system, sum, own))
                 }
                 Past::Heads(reading) => {
@@ -2398,6 +2508,10 @@ impl Play {
 
     /// The best mode for its pictures, or that of its choice.
     fn mode_for(&self, video: Video, tv: bool) -> Option<Mode> {
+        #[cfg(feature = "bench")]
+        if let Some(mode) = crate::bench::mode() {
+            return Some(mode);
+        }
         match tv {
             true => self.screen.and_then(Mode::from_name).filter(|m| m.is_scart()).or_else(|| made_for(video.width, video.height, self.pace.machine)),
             false => [Mode::Hdmi720p50, Mode::Hdmi720p60].into_iter().min_by_key(|m| m.period_ns().abs_diff(self.pace.machine)),
@@ -2728,6 +2842,8 @@ impl Play {
         s.took += bench.took;
         s.fetched += bench.fetched;
         s.longest = s.longest.max(bench.took);
+        #[cfg(feature = "bench")]
+        crate::bench::guest(bench.took, bench.fetched);
         bench.count = 0;
         if self.stats.pictures == 500 || self.stats.pictures == 3000 {
             let Stats { pictures, took, fetched, longest, late } = core::mem::take(&mut self.stats);
@@ -2755,6 +2871,8 @@ impl Play {
                 _ if m != mode => self.drawing = Drawing::None,
                 Drawn::Done => {
                     self.drawing = Drawing::None;
+                    #[cfg(feature = "bench")]
+                    crate::bench::look(&mut display.fb, page);
                     show(page, display, picture);
                 }
                 Drawn::Failed => self.drawing = Drawing::Lines(page, 0, mode),
@@ -2769,32 +2887,32 @@ impl Play {
             }
             let Some(page) = display.free_page() else { return };
             self.fresh = false;
-            let (width, from) = (self.size.0, self.picture.pixels());
             let target = (display.fb.page_address(page), display.fb.pitch);
-            let line = |y: usize, out: &mut [u32]| out[..width].copy_from_slice(&from[y * width..][..width]);
-            let chip = display.has_hardware() && !mode.is_scart() && gpu.start(look, self.size, size, target, line);
+            let chip = display.has_hardware() && !mode.is_scart() && {
+                timed(Part::CleanBefore, || display.fb.give_to_chip(page));
+                gpu.start(look, self.size, size, target, self.picture.pixels())
+            };
             self.drawing = if chip { Drawing::Chip(page, mode) } else { Drawing::Lines(page, 0, mode) };
         }
         let Drawing::Lines(page, first, _) = self.drawing else { return };
         let last = (first + LINES).min(size.1);
-        let width = self.size.0;
+        if !self.fit.is_for(self.size, size, !mode.is_scart()) {
+            self.fit = if mode.is_scart() { Fit::lines(self.size, size) } else { Fit::wide(self.size, size) };
+        }
+        let (pixels, interlaced) = (self.picture.pixels(), mode.timing().interlaced);
         for y in first..last {
-            let out = display.fb.line(page, y);
-            let pixels = self.picture.pixels();
-            let from = |y: usize| &pixels[y * width..][..width];
-            if mode.is_scart() {
-                fit(pixels, self.size, size, y, out);
-            } else if self.size == size {
-                out.copy_from_slice(from(y));
-            } else {
-                plain(self.size, size, y, out, &mut [0; 1024], |y, line| line.copy_from_slice(from(y)));
+            if y > first && self.fit.repeats(y) && (!mode.is_scart() || dithers_alike(y, y - 1, interlaced)) {
+                timed(Part::Lines, || display.fb.repeat_line(page, y));
+                continue;
             }
+            let out = display.fb.line(page, y);
+            timed(Part::Lines, || self.fit.line(pixels, y, out));
             // The SCART output only has the upper 6 bits per colour.
             if mode.is_scart() {
-                dither(out, y, mode.timing().interlaced);
+                timed(Part::Dither, || dither(out, y, interlaced));
             }
         }
-        display.fb.show_lines(page, first, last - first);
+        timed(Part::Show, || display.fb.show_lines(page, first, last - first));
         self.drawing = if last < size.1 { Drawing::Lines(page, last, mode) } else { Drawing::None };
         if last == size.1 {
             show(page, display, picture);
@@ -2837,6 +2955,28 @@ fn options_file(system: System, game: u64) -> String {
         return format!("/saves/{0}/{0}.CFG", system.name());
     }
     format!("/saves/{}/{:08X}.CFG", system.name(), game as u32 ^ (game >> 32) as u32)
+}
+
+/// What the buttons do in all games of a system.
+fn layout_file(system: System) -> String {
+    format!("/saves/{0}/{0}.CFG", system.name())
+}
+
+/// The buttons that `text` is about, and all other lines but for those that are `known`.
+fn read_layer(system: System, text: &str, mut known: impl FnMut(&str) -> bool) -> (Layer, String) {
+    let (mut layer, mut strange) = (Layer::default(), String::new());
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        if !known(line) && !layer.read(system, line) {
+            strange += line;
+            strange.push('\n');
+        }
+    }
+    (layer, strange)
+}
+
+/// The lines that are still true when the buttons do this.
+fn without(strange: &str, layer: &Layer) -> String {
+    strange.lines().filter(|l| !layer.replaces(l)).flat_map(|l| [l, "\n"]).collect()
 }
 
 /// What an app notes for itself: a text that people may look at.
@@ -2984,46 +3124,6 @@ fn show(page: usize, display: &mut Display, picture: &mut Picture) {
     display.present(page);
 }
 
-/// A picture in a mode over SCART that has another size: lines stay whole, once or several times, in the middle; what is too much goes
-/// away at the border, on both sides.
-struct Fit {
-    /// Of the picture, the first that is seen.
-    first: usize,
-    seen: usize,
-    times: usize,
-    /// Black before it.
-    before: usize,
-}
-
-impl Fit {
-    fn new(from: usize, to: usize) -> Self {
-        let (times, seen) = ((to / from).max(1), from.min(to));
-        Self { first: (from - seen) / 2, seen, times, before: (to - seen * times) / 2 }
-    }
-
-    fn whole(&self, y: usize) -> Option<usize> {
-        let y = y.checked_sub(self.before)? / self.times;
-        (y < self.seen).then_some(self.first + y)
-    }
-}
-
-/// Line `y` of a picture that has another size than the mode, over SCART.
-pub fn fit(pixels: &[u32], (width, height): (usize, usize), size: (usize, usize), y: usize, out: &mut [u32]) {
-    let from = |y: usize| &pixels[y * width..][..width];
-    if (width, height) == size {
-        return out.copy_from_slice(from(y));
-    }
-    match Fit::new(height, size.1).whole(y) {
-        None => out.fill(0),
-        Some(y) => {
-            let line = &from(y)[Fit::new(width, size.0).first..];
-            // The width of a pixel is whatever the mode makes of it, so the picture may as well fill the line.
-            let seen = width.min(size.0);
-            out.iter_mut().enumerate().for_each(|(x, p)| *p = line[x * seen / size.0]);
-        }
-    }
-}
-
 /// Samples kept in reserve for the picture that takes longest, 10 ms; without a common pace a picture may stay for two vsyncs.
 const LEAD: u16 = 480;
 const LEAD_UNLOCKED: u16 = 1200;
@@ -3065,7 +3165,7 @@ impl Pace {
 
 impl Files {
     fn nothing() -> Self {
-        Self { system: System::ALL[0], name: String::new(), stored: Stored::default(), program: Program::New, finder: None, loads: Vec::new(), data: Vec::new(), disks: Vec::new(), first: 0, roms: Roms::default(), sum: None, hard: None, own: None, past: Past::Options }
+        Self { system: System::ALL[0], name: String::new(), stored: Stored::default(), program: Program::New, finder: None, loads: Vec::new(), data: Vec::new(), disks: Vec::new(), first: 0, roms: Roms::default(), sum: None, hard: None, own: None, past: Past::Buttons }
     }
 
     /// True: all are there.
@@ -3119,47 +3219,47 @@ struct Hands {
     keys: emu::Keys,
     /// Went down since the last picture: also a key let go before it counts for one.
     tapped: emu::Keys,
-    pads: [emu::Pad; 2],
-    sticks: [Buttons; 2],
+    /// Buttons of the controllers that are held or were since the last picture: bits as in `BUTTONS`.
+    down: [u32; 2],
+    held: [Held; 2],
+    sticks: [luneo_beam_usb::Buttons; 2],
     /// Since the last picture, in 1/256 of a step, and what is still to come.
     mouse: (i32, i32),
     clicks: Clicks,
-    /// The right sticks, tilted now, and the triggers under them: 1 left, 2 right.
+    /// The right sticks, tilted now.
     tilt: [luneo_beam_usb::Stick; 2],
-    pulled: u8,
     swapped: bool,
 }
+
+/// The left button of a mouse and the OK of a remote among the keys: no keyboard has it.
+pub const FIRE: u8 = 0xE8;
 
 /// Steps of the mouse per picture, in 1/256, with a stick at its end.
 const STICK: i64 = 12 * 256;
 
 /// Keys that are the first player's joystick, too: the arrows with the right control key, the keypad, and a remote's.
-const JOYSTICK: [(u8, emu::Pad); 15] = {
+const JOYSTICK: [(u8, emu::Pad); 16] = {
     use emu::Pad;
     [
-        (0x52, Pad::UP), (0x51, Pad::DOWN), (0x50, Pad::LEFT), (0x4F, Pad::RIGHT), (0xE4, Pad::FIRE),
+        (0x52, Pad::UP), (0x51, Pad::DOWN), (0x50, Pad::LEFT), (0x4F, Pad::RIGHT), (0xE4, Pad::FIRE), (FIRE, Pad::FIRE),
         (0x60, Pad::UP), (0x5A, Pad::DOWN), (0x5C, Pad::LEFT), (0x5E, Pad::RIGHT), (0x62, Pad::FIRE), (0x5D, Pad::DOWN),
         (0x5F, Pad::UP_LEFT), (0x61, Pad::UP_RIGHT), (0x59, Pad::DOWN_LEFT), (0x5B, Pad::DOWN_RIGHT),
     ]
 };
 
-/// A USB pad's buttons by their place.
-const BUTTONS: [(Buttons, emu::Pad); 12] = {
-    use emu::Pad;
-    [
-        (Buttons::UP, Pad::UP), (Buttons::DOWN, Pad::DOWN), (Buttons::LEFT, Pad::LEFT), (Buttons::RIGHT, Pad::RIGHT),
-        (Buttons::A, Pad::FIRE), (Buttons::B, Pad::EAST), (Buttons::X, Pad::WEST), (Buttons::Y, Pad::NORTH),
-        (Buttons::LEFT_SHOULDER, Pad::L), (Buttons::RIGHT_SHOULDER, Pad::R), (Buttons::START, Pad::START), (Buttons::BACK, Pad::SELECT),
-    ]
-};
+/// Those of a USB pad with the bits of `BUTTONS`.
+pub fn by_place(held: luneo_beam_usb::Buttons) -> u32 {
+    // Between them is the one that opens the menu.
+    held.0 & 0x3FFF | held.0 >> 1 & 0xC000
+}
 
 impl Hands {
     fn read(&mut self, keys: &Keys, paused: bool) {
         if paused {
             // What is held for the menu isn't meant for the game, nor what is typed for the bar over it.
             keys.forget_game();
-            (self.keys, self.tapped, self.pads) = Default::default();
-            (self.mouse, self.clicks, self.tilt, self.pulled) = Default::default();
+            (self.keys, self.tapped, self.down, self.held) = Default::default();
+            (self.mouse, self.clicks, self.tilt) = Default::default();
             (0..2).for_each(|i| _ = keys.pad(i));
             keys.clicks();
             return;
@@ -3172,24 +3272,20 @@ impl Hands {
         });
         // A button that was pressed in the menu doesn't count until it is let go.
         self.clicks.push(keys.clicks());
-        self.pulled = 0;
         for i in 0..2 {
             let Some(look) = keys.pad(i) else {
-                (self.pads[i], self.sticks[i], self.tilt[i]) = Default::default();
+                (self.down[i], self.sticks[i], self.tilt[i]) = Default::default();
                 continue;
             };
             self.tilt[i] = look.pad.right.without_dead_zone();
-            // The right one is under the finger of the hand at the stick: the button that is used most.
-            self.pulled |= look.pad.buttons.has(Buttons::RIGHT_TRIGGER) as u8 | (look.pad.buttons.has(Buttons::LEFT_TRIGGER) as u8) << 1;
             self.sticks[i] = look.pad.left.directions(self.sticks[i]);
-            let held = look.pad.buttons | self.sticks[i];
             // Until the next picture is begun: a short press counts.
-            self.pads[i] = BUTTONS.iter().filter(|(b, _)| held.has(*b)).fold(self.pads[i], |all, (_, p)| all | *p);
+            self.down[i] |= by_place(look.pad.buttons | self.sticks[i]);
         }
     }
 
-    /// For the next picture.
-    fn input(&mut self) -> Input {
+    /// For the next picture, and the buttons whose autofire is to be switched.
+    fn input(&mut self, system: System, binds: &[Bind; BUTTONS.len()]) -> (Input, u32) {
         // Slow near the middle, to hit something, and fast at the end.
         let (way, clicked) = self.clicks.picture();
         self.mouse = (self.mouse.0.saturating_add(way.x.saturating_mul(256)), self.mouse.1.saturating_add(way.y.saturating_mul(256)));
@@ -3203,20 +3299,27 @@ impl Hands {
             *v -= steps * 256;
             steps as i16
         };
-        let buttons = clicked | self.pulled;
+        let down = core::mem::take(&mut self.down);
+        let seen: [_; 2] = core::array::from_fn(|i| self.held[i].picture(down[i], binds));
+        let buttons = clicked | seen[0].mouse | seen[1].mouse;
         let mouse = emu::Mouse { x: whole(&mut self.mouse.0), y: whole(&mut self.mouse.1), left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
-        let mut input = Input { pads: core::mem::take(&mut self.pads), keys: self.keys, mouse };
+        let mut input = Input { pads: seen.map(|s| emu::Pad(s.pad)), keys: self.keys, mouse };
         (0..=u8::MAX).filter(|&u| self.tapped.has(u)).for_each(|u| input.keys.set(u, true));
         self.tapped = emu::Keys::default();
+        if !buttons::has_joystick(system) {
+            input.keys.set(FIRE, false);
+        }
         for (usage, pad) in JOYSTICK {
-            if input.keys.has(usage) {
+            if input.keys.has(usage) && buttons::has_joystick(system) {
                 input.pads[0] = input.pads[0] | pad;
                 input.keys.set(usage, false);
             }
         }
+        // Not before: arrows that lie on a button are keys.
+        (0..=u8::MAX).filter(|&u| seen.iter().any(|s| s.keys[u as usize / 32] >> (u % 32) & 1 != 0)).for_each(|u| input.keys.set(u, true));
         if self.swapped {
             input.pads.swap(0, 1);
         }
-        input
+        (input, seen[0].turbo | seen[1].turbo)
     }
 }

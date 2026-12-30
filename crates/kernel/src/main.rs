@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod audio;
+mod bench;
 mod browse;
 mod card;
 mod clock;
@@ -19,6 +20,7 @@ mod gic;
 mod global;
 mod grow;
 mod heap;
+mod heat;
 mod home;
 mod led;
 mod load;
@@ -44,6 +46,7 @@ mod rng;
 mod roms;
 mod scart;
 mod sd;
+mod seat;
 mod ssh;
 mod status;
 mod sticks;
@@ -105,6 +108,7 @@ extern "C" fn main(tree: usize) -> ! {
     println!("pattern drawn in {} us", time::micros() - before);
     let mut display = display::Display::new(fb, MODE);
     let before = time::micros();
+    seat::find(&start);
     let settings = card::settings().unwrap_or_default();
     println!("settings {}", settings.number);
     display.set_places(settings);

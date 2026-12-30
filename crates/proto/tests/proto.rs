@@ -468,6 +468,18 @@ fn dithering_keeps_the_brightness() {
             }
         }
     }
+    // Bit for bit what single pixels give.
+    for (y, interlaced) in [(0, false), (1, false), (1, true), (2, true), (3, true)] {
+        let mut line: Vec<u32> = (0..1283u32).map(|i| i.wrapping_mul(0x9E37_79B9)).collect();
+        let row = [[0, 2], [3, 1]][(y >> interlaced as usize) & 1];
+        let want: Vec<u32> = line.iter().enumerate().map(|(x, p)| {
+            let ([b, g, r, a], t) = (p.to_le_bytes(), row[x % 2]);
+            u32::from_le_bytes([b.saturating_add(3 - t), g.saturating_add(t), r.saturating_add(3 - t), a])
+        }).collect();
+        dither(&mut line, y, interlaced);
+        assert_eq!(line, want);
+    }
+    assert!(dithers_alike(0, 2, false) && !dithers_alike(0, 1, false) && dithers_alike(2, 3, true) && !dithers_alike(1, 2, true));
     let mut odd = [0x00FF_0001; 721];
     dither(&mut odd, 0, false);
     assert!(odd.iter().all(|p| p >> 16 == 0xFF));

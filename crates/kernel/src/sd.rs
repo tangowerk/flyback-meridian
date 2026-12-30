@@ -7,7 +7,7 @@
 //! gets a card out of that again, and boards before revision 1.4 have no switch for its power. The next kernel wouldn't find it, and the
 //! bootloader would have to turn everything off, memory and log included.
 
-use crate::{PERIPHERALS, global::Global, mailbox, mmu, println, time};
+use crate::{PERIPHERALS, global::Global, mailbox, mmu, println, seat, time, usb};
 use alloc::rc::Rc;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -73,6 +73,8 @@ pub enum Error {
     NoCard,
     /// Somebody else started the card anew.
     Interrupted,
+    /// It isn't a card (seat.rs).
+    Disk(luneo_beam_storage::Error),
 }
 
 impl core::fmt::Display for Error {
@@ -323,7 +325,29 @@ fn waits() {
 
 /// Whether somebody had to wait for the card since this was asked: then it is no use to ask again in the same turn.
 pub fn take_waits() -> bool {
-    WAITS.swap(false, Relaxed)
+    WAITS.swap(false, Relaxed) | matches!(seat::part(), Some(Ok(part)) if part.disk().take_waits())
+}
+
+/// Whether what was written is there for good. Else ask again, and only then it will be.
+pub fn is_stored() -> Result<bool, Error> {
+    match seat::part() {
+        Some(part) => part?.disk().is_stored().map_err(Error::Disk).map(later),
+        None => Ok(true),
+    }
+}
+
+/// What isn't there yet comes when USB goes on, also for those who wait in a loop.
+fn later(done: bool) -> bool {
+    if !done {
+        usb::turn();
+    }
+    done
+}
+
+/// Whatever was known of the one before isn't true any more.
+pub fn is_another() {
+    CARDS.fetch_add(1, Relaxed);
+    STARTS.fetch_add(1, Relaxed);
 }
 
 /// Another number: another card.
@@ -348,6 +372,9 @@ pub struct Card {
 impl Card {
     /// The card as it is, if it was started and has answered since. Starting it stops everything for some 10 ms, too long for the sound.
     pub fn started() -> Result<Self, Error> {
+        if let Some(part) = seat::part() {
+            return part.map(|_| Self { blocks: true });
+        }
         match STARTED.load(Relaxed) {
             NOT => Self::new(),
             how => Ok(Self { blocks: how == BLOCKS }),
@@ -356,6 +383,10 @@ impl Card {
 
     /// Starts the card from the beginning, whatever the firmware left.
     pub fn new() -> Result<Self, Error> {
+        if let Some(part) = seat::part() {
+            STARTS.fetch_add(1, Relaxed);
+            return part.map(|_| Self { blocks: true });
+        }
         let card = Self::start()?;
         if SLOW.load(Relaxed) || card.hurry().is_ok() {
             return Ok(card);
@@ -749,6 +780,9 @@ impl BlockDevice for Card {
     type Error = Error;
 
     fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), Error> {
+        if let Some(part) = seat::part() {
+            return seat::read(&part?, blocks, start.0);
+        }
         let fast = FAST.load(Relaxed);
         match self.read_blocks(blocks, start.0) {
             // Slower it may be right.
@@ -759,6 +793,9 @@ impl BlockDevice for Card {
     }
 
     fn write(&self, blocks: &[Block], start: BlockIdx) -> Result<(), Error> {
+        if let Some(part) = seat::part() {
+            return seat::write(&part?, blocks, start.0);
+        }
         for (block, index) in blocks.iter().zip(start.0..) {
             let fast = FAST.load(Relaxed);
             // Until the card has stored it.
@@ -780,16 +817,25 @@ impl BlockDevice for Card {
 
 impl Device for Card {
     fn begin(&self, block: &Block, at: BlockIdx) -> Result<(), Error> {
+        if let Some(part) = seat::part() {
+            return part?.begin(block, at).map_err(Error::Disk);
+        }
         self.store(block, at.0)
     }
 
     fn begin_many(&self, data: &Rc<[u8]>, from: usize, count: usize, at: BlockIdx) -> Result<(), Error> {
+        if let Some(part) = seat::part() {
+            return part?.begin_many(data, from, count, at).map_err(Error::Disk);
+        }
         let _ = finish();
         out()[..count * 512].copy_from_slice(&data[from..][..count * 512]);
         self.launch(OUT, at.0, count, false)
     }
 
     fn fetch(&self, blocks: &mut [Block], at: BlockIdx) -> Result<bool, Error> {
+        if let Some(part) = seat::part() {
+            return part?.fetch(blocks, at).map_err(Error::Disk).map(later);
+        }
         let stores = flight().is_some_and(|f| f.area == OUT);
         if go_on().is_err() {
             LOST.fetch_or(stores, Relaxed);
@@ -826,19 +872,34 @@ impl Device for Card {
     }
 
     fn reads(&self) -> usize {
+        if let Some(Ok(part)) = seat::part() {
+            return part.reads();
+        }
         // One by one they take longer than a turn should.
         if ahead().single { RUN } else { self.long() }
     }
 
     fn writes(&self) -> usize {
+        if let Some(Ok(part)) = seat::part() {
+            return part.writes();
+        }
         if FAST.load(Relaxed) && !CAREFUL.load(Relaxed) { LONGEST } else { self.long() }
     }
 
     fn is_lazy(&self, len: usize) -> bool {
-        len >= LARGE
+        len >= LARGE || seat::is_usb()
+    }
+
+    fn barrier(&self) {
+        if let Some(Ok(part)) = seat::part() {
+            part.barrier();
+        }
     }
 
     fn is_free(&self) -> bool {
+        if let Some(part) = seat::part() {
+            return part.is_ok_and(|p| p.is_free());
+        }
         // A fault of what is read ahead is found again by whoever wants it.
         if flight().is_some_and(|f| f.area != OUT) && matches!(go_on(), Ok(false)) {
             waits();
@@ -848,6 +909,9 @@ impl Device for Card {
     }
 
     fn stored(&self) -> Result<bool, Error> {
+        if let Some(part) = seat::part() {
+            return part?.stored().map_err(Error::Disk).map(later);
+        }
         if LOST.swap(false, Relaxed) {
             return Err(Error::Interrupted);
         }
@@ -988,6 +1052,8 @@ pub struct Stream {
     start: u32,
     count: u32,
     feed: Option<Feed>,
+    /// Blocks that a disk has taken.
+    sent: u32,
     /// Of the card's starts.
     number: u32,
 }
@@ -995,13 +1061,16 @@ pub struct Stream {
 impl Stream {
     /// Up to 65535 blocks.
     pub fn new(start: u32, count: u32) -> Self {
-        Self { start, count, feed: None, number: starts() }
+        Self { start, count, feed: None, sent: 0, number: starts() }
     }
 
     /// Hands the card what it takes now of `data`, which is as long as all blocks. True: everything is stored.
     pub fn poll(&mut self, data: &[u8]) -> Result<bool, Error> {
         if self.number != starts() {
             return Err(Error::Interrupted);
+        }
+        if let Some(part) = seat::part() {
+            return self.send(&part?, data);
         }
         let result = self.step(data);
         if !matches!(result, Ok(false)) {
@@ -1013,6 +1082,21 @@ impl Stream {
             STARTED.store(NOT, Relaxed);
         }
         result
+    }
+
+    /// The same for a disk: a piece in every turn.
+    fn send(&mut self, part: &luneo_beam_storage::Part, data: &[u8]) -> Result<bool, Error> {
+        const PIECE: u32 = 256;
+        let count = PIECE.min(self.count - self.sent);
+        if count == 0 {
+            return is_stored();
+        }
+        if part.stored().map_err(Error::Disk).map(later)? {
+            let from = self.sent as usize * 512;
+            part.begin_many(&Rc::from(&data[from..from + count as usize * 512]), 0, count as usize, BlockIdx(self.start + self.sent)).map_err(Error::Disk)?;
+            self.sent += count;
+        }
+        Ok(false)
     }
 
     fn step(&mut self, data: &[u8]) -> Result<bool, Error> {

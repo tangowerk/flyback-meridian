@@ -15,6 +15,8 @@ pub const CLOCK_RATE: u32 = 0x0003_0002;
 /// Of the chip, in 1/1000 degrees Celsius.
 pub const TEMPERATURE: u32 = 0x0003_0006;
 pub const MAX_CLOCK_RATE: u32 = 0x0003_0004;
+/// Bits: too little voltage, slowed down, since when the chip is hot; those from 16 on say that it was so once.
+pub const THROTTLED: u32 = 0x0003_0046;
 pub const SET_CLOCK_RATE: u32 = 0x0003_8002;
 pub const SET_GPIO: u32 = 0x0003_8041;
 pub const SET_REBOOT_FLAGS: u32 = 0x0003_8064;
@@ -42,13 +44,16 @@ pub enum Error {
     NoAnswer,
 }
 
+/// Of a message: what `ask` brings is the longest.
+pub const WORDS: usize = 304;
+
 /// A message in whole cache lines of its own.
 #[repr(C, align(64))]
-pub struct Message(pub [u32; 48]);
+pub struct Message(pub [u32; WORDS]);
 
 /// A message with one tag.
 pub fn message<const N: usize>(tag: u32, args: [u32; N]) -> Message {
-    let mut m = Message([0; 48]);
+    let mut m = Message([0; WORDS]);
     m.0[0] = (6 + N as u32) * 4;
     m.0[2] = tag;
     m.0[3] = N as u32 * 4;
@@ -68,8 +73,20 @@ pub fn property<const N: usize>(tag: u32, args: [u32; N]) -> Result<[u32; N], Er
     Ok(out)
 }
 
+/// One of the firmware's own commands, as its tool vcgencmd sends them.
+pub fn ask(command: &str) -> Result<alloc::string::String, Error> {
+    const COMMAND: u32 = 0x0003_0080;
+    const TEXT: usize = 1024;
+    let mut args = [0; 1 + TEXT / 4];
+    for (i, b) in command.bytes().take(TEXT - 1).enumerate() {
+        args[1 + i / 4] |= u32::from(b) << (i % 4 * 8);
+    }
+    let text: alloc::vec::Vec<u8> = property(COMMAND, args)?[1..].iter().flat_map(|w| w.to_le_bytes()).take_while(|b| *b != 0).collect();
+    Ok(alloc::string::String::from_utf8_lossy(&text).into_owned())
+}
+
 /// The message under way: the firmware may still write to it when nobody waits for the answer any more, so never on the stack.
-static CALLED: Global<Message> = Global::new(Message([0; 48]));
+static CALLED: Global<Message> = Global::new(Message([0; WORDS]));
 /// The answer to the last one didn't come in time.
 static OWED: AtomicBool = AtomicBool::new(false);
 /// A new timing for HDMI takes the firmware about 1.4 s, and everybody else waits behind it.
@@ -124,7 +141,7 @@ fn wait_for(request: u32, deadline: u64) -> Result<(), Error> {
 }
 
 /// The message whose answer nobody waits for, see `send`: the firmware's while it is on its way.
-static SENT: Global<Message> = Global::new(Message([0; 48]));
+static SENT: Global<Message> = Global::new(Message([0; WORDS]));
 /// What it was sent as, 0: there is none.
 static REQUEST: AtomicU32 = AtomicU32::new(0);
 static ARRIVED: AtomicBool = AtomicBool::new(false);
@@ -169,7 +186,7 @@ pub fn is_busy() -> bool {
 }
 
 /// The answer to `send`, once.
-pub fn answer() -> Option<Result<&'static [u32; 48], Error>> {
+pub fn answer() -> Option<Result<&'static [u32; WORDS], Error>> {
     if !is_busy() {
         return None;
     }

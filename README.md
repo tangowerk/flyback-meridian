@@ -131,6 +131,8 @@ While a game runs, the arrows with the right control key, the keypad, a remote's
 controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
 joystick port, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
+*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [docs/controller.md](docs/controller.md).
+
 Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
 
@@ -206,6 +208,16 @@ Raspberry Pi, and keeps the kernel, `config.txt`, the settings of the device and
 Nothing is ever merged: states of the card and those of the disk stay apart. `home` alone tells how it is. `home card` goes back to the card as it was; the disk keeps everything, and `home /usb/NAME` takes it again as it
 is, without a copy. To fetch something from the other one: `cp /card/games/c64/new.d64 /games/c64`.
 
+### Starting without a card
+
+`bootdisk /usb/NAME` copies the system from the SD card to a USB disk or stick: firmware, kernel, settings and apps. It asks before, compares every file, and erases and formats nothing.
+
+- The disk has to be FAT32, `format` makes one. From exFAT a Raspberry Pi can't start. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
+- Then switch off, take the card out, and switch on. Most Raspberry Pis look at the card first, so putting it back is the way back. Some look at USB first and start from the stick also with the card in; there
+  pulling the stick out is the way back. `bootdisk` says which one yours is, or that it doesn't start from USB at all. Nothing in its bootloader is changed.
+- While Beam runs from the disk it doesn't touch the card. Settings and updates are those of the disk, an update is tried there and taken back if it fails, as on the card. SSH has to be paired anew.
+- Until the disk is found the picture is 480p60, on SCART nothing: about a second longer than with a card.
+
 ### Storage in the network
 
 `mount //nas/music` makes the share `music` of the computer `nas` the folder `/net/music`: NAS, Samba and Windows, with SMB 2.1 to 3.1.1. The first version of SMB isn't safe and isn't
@@ -233,7 +245,7 @@ finds what is in these two and in `apps` from any folder, and Tab finishes the n
 An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* there or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
-An app can also come as a file of its own: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+An app can also come as a file of its own (so far Ringlet, the music player and the picture viewer): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it
 only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
 

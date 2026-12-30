@@ -129,7 +129,7 @@ impl Screen for Tv<'_> {
     fn line(&mut self, y: usize, out: &mut [u32]) {
         let Pages { page, over, pulled, .. } = *self.pages;
         if !self.display.has_hardware() {
-            return out.copy_from_slice(self.display.fb.line(page, y));
+            return out.copy_from_slice(self.display.fb.seen(page, y));
         }
         self.display.seen_line(y, page, over, over.and_then(|over| self.private[over].as_ref()), pulled, out);
     }

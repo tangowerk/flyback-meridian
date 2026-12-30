@@ -62,11 +62,12 @@ pub enum Reason {
     OwnRules = 9,
     TooFull = 10,
     OldLoader = 11,
+    NoCard = 12,
 }
 
 impl Reason {
-    const ALL: [Self; 11] = [
-        Self::Interrupted, Self::OtherTable, Self::NothingToGain, Self::SomethingBehind, Self::Damaged, Self::Smaller, Self::Faulty, Self::NoStart, Self::OwnRules, Self::TooFull, Self::OldLoader,
+    const ALL: [Self; 12] = [
+        Self::Interrupted, Self::OtherTable, Self::NothingToGain, Self::SomethingBehind, Self::Damaged, Self::Smaller, Self::Faulty, Self::NoStart, Self::OwnRules, Self::TooFull, Self::OldLoader, Self::NoCard,
     ];
 }
 
@@ -83,6 +84,7 @@ impl fmt::Display for Reason {
             Self::NoStart => "the Raspberry Pi didn't start from the new partition",
             Self::OwnRules => "autoboot.txt on the card says where to start from",
             Self::OldLoader => "the bootloader in the EEPROM of the Raspberry Pi is too old: it doesn't say from which partition it starts",
+            Self::NoCard => "Beam was started from a USB disk, and only a card can grow",
             Self::TooFull => "there is too much on it",
         })
     }

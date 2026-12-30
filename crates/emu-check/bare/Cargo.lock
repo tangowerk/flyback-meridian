@@ -157,6 +157,7 @@ version = "0.1.0"
 dependencies = [
  "linked_list_allocator",
  "luneo-beam-emu-check",
+ "luneo-beam-memory",
 ]
 
 [[package]]
@@ -165,6 +166,10 @@ version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-jit"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-memory"
 version = "0.1.0"
 
 [[package]]
@@ -198,6 +203,9 @@ version = "0.1.0"
 [[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-memory",
+]
 
 [[package]]
 name = "luneo-beam-ringlet"

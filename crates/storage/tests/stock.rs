@@ -122,6 +122,36 @@ fn eight_volumes_on_four_devices() {
     assert_eq!(fsck("eight-look", &disks[1].0.borrow()[half..]), "");
 }
 
+/// What Beam was started from: nobody else can use it, eject it or make it new.
+#[test]
+fn a_volume_that_is_taken() {
+    let (a, b) = (image("taken-a", "SYSTEM", "00000001"), image("taken-b", "OTHER", "00000002"));
+    let mut table = Table::new(&[&a, &b]);
+    let mount = table.stock.mounts.borrow()[0].mount;
+    let taken = table.stock.take(mount).unwrap();
+    assert_eq!((taken.name.as_str(), table.names(), table.stock.take(mount).is_none()), ("SYSTEM", vec!["OTHER".to_string()], true));
+    assert!(!table.stock.take_notice().is_some_and(|n| n.contains("SYSTEM")));
+    assert_eq!(table.stock.media().iter().map(|m| m.number).collect::<Vec<_>>(), [2]);
+    let plan = Plan { kind: Kind::Fat32, label: "NEW".into(), serial: 7 };
+    assert!(matches!(table.stock.format(1, &plan, 0), Poll::Ready(Err(why)) if why.contains("started from")));
+    assert!(table.eject("SYSTEM").is_err());
+    // It still works, by whoever has it, and says when it is gone.
+    let mut files = Files::new(taken.part.clone());
+    table.until(|_| match files.write("/new.txt", 0, b"new") {
+        Poll::Ready(done) => {
+            done.unwrap();
+            Some(())
+        }
+        Poll::Pending => None,
+    });
+    table.until(|_| taken.part.disk().is_stored().unwrap().then_some(()));
+    table.pull(0);
+    assert!(taken.part.disk().why_dead().is_some());
+    // The same one comes back: it is known by its number.
+    table.plug(&a);
+    assert!(table.stock.mounts.borrow().iter().any(|m| m.identity == taken.identity && m.mount != mount));
+}
+
 #[test]
 fn a_stick_that_comes_back_is_the_same_and_another_one_is_not() {
     let (a, b) = (image("back-a", "STICK", "1"), image("back-b", "STICK", "2"));

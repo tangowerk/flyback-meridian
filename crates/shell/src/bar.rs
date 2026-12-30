@@ -668,6 +668,9 @@ impl Shell {
         if menus.options {
             l.sheet("Settings...", Sheet::Options);
         }
+        if menus.buttons {
+            l.sheet("Controller...", Sheet::Buttons);
+        }
         if menus.states {
             l.line("List states", format!("ls {}", quote(&format!("/{}/states", guest.folder.trim_start_matches('/')), false)));
         }

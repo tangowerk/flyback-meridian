@@ -9,12 +9,12 @@ use crate::{
     work::{Ctx, Out, Res},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Ink, Kind, Where};
+use luneo_beam_home::{Ink, Kind, Volume, Where};
 
 /// What moves, the states last: they change most, and a copy that was broken off is gone on with.
 const FOLDERS: [&str; 7] = ["/games", "/roms", "/music", "/pictures", "/home", "/programs", "/saves"];
 /// On a disk that is or was a home.
-const MARK: &str = "beam-home.txt";
+pub const MARK: &str = "beam-home.txt";
 /// Numbers of the hard disks that were copied, see `World::copied`.
 const MOVED: &str = "saves/moved.txt";
 /// More is a damaged card.
@@ -34,22 +34,20 @@ fn said(at: &Where) -> Vec<String> {
 
 pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     let at = ctx.now(|w| w.home()).await;
-    let Some(word) = word else { return Ok(say_all(said(&at))) };
+    let Some(word) = word else {
+        let mut lines = said(&at);
+        if ctx.now(|w| w.is_from_usb()).await {
+            lines.push("Beam was started from a USB disk: that is what \"the card\" means here. A card that is in isn't touched.".into());
+        }
+        return Ok(say_all(lines));
+    };
     if ctx.sure {
         return Err("home: only a person can do that, not a script".into());
     }
     if word.eq_ignore_ascii_case("card") {
         return back(ctx, at).await;
     }
-    let name = path::name(word.trim_end_matches('/'));
-    let volumes = ctx.now(|w| w.volumes()).await;
-    let Some(disk) = volumes.iter().find(|v| !v.name.is_empty() && v.name.eq_ignore_ascii_case(name)) else {
-        return Err(format!("home: there is no disk {name}. usb shows what is plugged in"));
-    };
-    if !disk.why.is_empty() {
-        return Err(format!("home: /usb/{} can only be read: {}", disk.name, disk.why));
-    }
-    let name = disk.name.clone();
+    let name = disk(ctx, "home", &word).await?.name;
     match &at {
         Where::Disk(n) if *n == name => return Ok(say_all(said(&at))),
         Where::Looks(_) | Where::Gone(_) => return Err(format!("home: {}", said(&at).join(" "))),
@@ -69,6 +67,19 @@ pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     let n = name.clone();
     ctx.world(move |w| w.set_home(Some(&n))).await.map_err(|f| format!("home: {f}"))?;
     Ok(say(format!("Beam restarts, and its home is /usb/{name}.")))
+}
+
+/// One that can be written to. `who` asks for it.
+pub async fn disk(ctx: &Ctx, who: &str, word: &str) -> Res<Volume> {
+    let name = path::name(word.trim_end_matches('/'));
+    let volumes = ctx.now(|w| w.volumes()).await;
+    let Some(disk) = volumes.into_iter().find(|v| !v.name.is_empty() && v.name.eq_ignore_ascii_case(name)) else {
+        return Err(format!("{who}: there is no disk {name}. usb shows what is plugged in"));
+    };
+    if !disk.why.is_empty() {
+        return Err(format!("{who}: /usb/{} can only be read: {}", disk.name, disk.why));
+    }
+    Ok(disk)
 }
 
 /// Nobody may play meanwhile: what is saved then would only be in one of both places.
@@ -94,19 +105,30 @@ async fn back(ctx: &Ctx, at: Where) -> Res<Input> {
     Ok(say("Beam restarts, and its home is the card."))
 }
 
-struct File {
-    from: String,
-    to: String,
+pub struct File {
+    pub from: String,
+    pub to: String,
     /// There is one with this size already: only to be compared.
-    there: bool,
+    pub there: bool,
 }
 
-/// False: the person doesn't want it.
-async fn copy(ctx: &Ctx, root: &str, of_card: bool) -> Res<bool> {
+/// What is to be copied, with the folders that it needs.
+#[derive(Default)]
+pub struct Plan {
+    folders: Vec<String>,
+    pub files: Vec<File>,
+    pub bytes: u64,
+    /// Of those that aren't there yet.
+    pub new: u64,
+    /// The home itself moves: hard disks are to be known again there.
+    moves: bool,
+}
+
+/// These folders of the system, for the disk at `root`.
+pub async fn plan(ctx: &Ctx, who: &str, tops: &[&str], root: &str) -> Res<Plan> {
     ctx.status("Looking at what there is".into());
-    let (mut folders, mut files) = (Vec::new(), Vec::new());
-    let (mut bytes, mut new) = (0u64, 0u64);
-    for top in FOLDERS {
+    let Plan { mut folders, mut files, mut bytes, mut new, moves } = Plan::default();
+    for &top in tops {
         if ctx.look(top).await?.is_none_or(|f| !f.is_folder()) {
             continue;
         }
@@ -114,7 +136,7 @@ async fn copy(ctx: &Ctx, root: &str, of_card: bool) -> Res<bool> {
         while let Some((folder, depth)) = todo.pop() {
             let target = format!("{root}{folder}");
             let old = match ctx.look(&target).await? {
-                Some(t) if !t.is_folder() => return Err(format!("home: {} is a file: rename it first", path::shown(&target))),
+                Some(t) if !t.is_folder() => return Err(format!("{who}: {} is a file: rename it first", path::shown(&target))),
                 Some(_) => ctx.list(&target).await?,
                 None => Vec::new(),
             };
@@ -122,7 +144,7 @@ async fn copy(ctx: &Ctx, root: &str, of_card: bool) -> Res<bool> {
                 let from = path::join(&folder, &e.name);
                 if e.kind == Kind::Folder {
                     if depth > DEEP {
-                        return Err(format!("home: {}: too many folders in each other", path::shown(&from)));
+                        return Err(format!("{who}: {}: too many folders in each other", path::shown(&from)));
                     }
                     todo.push((from, depth + 1));
                     continue;
@@ -132,7 +154,7 @@ async fn copy(ctx: &Ctx, root: &str, of_card: bool) -> Res<bool> {
                 // Every line that is typed makes it longer, also the one that has brought us here: a copy of before is always another one.
                 let there = there.filter(|o| o.kind == Kind::Folder || !from.eq_ignore_ascii_case(history::FILE));
                 if there.is_some_and(|o| o.kind == Kind::Folder || o.size != e.size) {
-                    return Err(differ(&to));
+                    return Err(differ(who, &to));
                 }
                 bytes += e.size;
                 new += if there.is_some() { 0 } else { e.size };
@@ -141,39 +163,33 @@ async fn copy(ctx: &Ctx, root: &str, of_card: bool) -> Res<bool> {
             folders.push(target);
         }
     }
+    folders.sort_by_key(|f| f.matches('/').count());
+    Ok(Plan { folders, files, bytes, new, moves })
+}
+
+/// How much is free on the disk, if that is enough.
+pub async fn fits(ctx: &Ctx, who: &str, new: u64, root: &str) -> Res<u64> {
     let r = String::from(root);
-    let room = ctx.world(move |w| w.room(&r)).await.map_err(|f| format!("home: {f}"))?;
+    let room = ctx.world(move |w| w.room(&r)).await.map_err(|f| format!("{who}: {f}"))?;
     // Something for tables, and for a state or two.
     if room.free < new + new / 50 + (32 << 20) {
-        return Err(format!("home: {} are to be copied, but {} has only {} free", text::size(new), path::shown(root), text::size(room.free)));
+        return Err(format!("{who}: {} are to be copied, but {} has only {} free", text::size(new), path::shown(root), text::size(room.free)));
     }
-    let what = format!("{}, {}", text::count(files.len(), "file"), text::size(bytes));
+    Ok(room.free)
+}
+
+/// False: the person doesn't want it.
+async fn copy(ctx: &Ctx, root: &str, of_card: bool) -> Res<bool> {
+    let plan = Plan { moves: true, ..plan(ctx, "home", &FOLDERS, root).await? };
+    let free = fits(ctx, "home", plan.new, root).await?;
+    let Plan { files, bytes, .. } = &plan;
+    let what = format!("{}, {}", text::count(files.len(), "file"), text::size(*bytes));
     let from = if of_card { "the card" } else { "the home that is there now" };
-    let question = format!("{what}: copy them from {from} to {} ({} free) and compare every one? Nothing is deleted. No game can be played meanwhile. Then Beam restarts with its home there.", path::shown(root), text::size(room.free));
+    let question = format!("{what}: copy them from {from} to {} ({} free) and compare every one? Nothing is deleted. No game can be played meanwhile. Then Beam restarts with its home there.", path::shown(root), text::size(free));
     if ctx.ask(question, &["Not now", "Copy"]).await != 1 {
         return Ok(false);
     }
-    folders.sort_by_key(|f| f.matches('/').count());
-    for f in &folders {
-        if ctx.look(f).await?.is_none() {
-            ctx.make_folder(f).await.map_err(|e| crate::work::says(f, &e))?;
-        }
-    }
-    let mut done = Done { check: true, ..Done::default() };
-    let mut moved = String::new();
-    for (i, f) in files.iter().enumerate() {
-        ctx.status(format!("{} of {what}", i + 1));
-        if f.there {
-            check(ctx, &f.from, &f.to, &f.to).await.map_err(|_| differ(&f.to))?;
-        } else {
-            // Under another name until it is whole: what a power cut leaves isn't taken for the file.
-            copy_file(ctx, &f.from, &f.to, true, &mut done).await?;
-        }
-        let (a, b) = (f.from.clone(), f.to.clone());
-        if let Some(line) = ctx.world(move |w| w.copied(&a, &b)).await.map_err(|e| crate::work::says(&f.to, &e))? {
-            moved += &line;
-        }
-    }
+    let moved = carry(ctx, "home", &plan).await?;
     if !moved.is_empty() {
         let saves = path::join(root, "saves");
         if ctx.look(&saves).await?.is_none() {
@@ -188,6 +204,35 @@ async fn copy(ctx: &Ctx, root: &str, of_card: bool) -> Res<bool> {
     Ok(true)
 }
 
-fn differ(to: &str) -> String {
-    format!("home: {} is there already and is another one than here. Rename or delete it, nothing is overwritten", path::shown(to))
+/// Copies and compares. What `World::copied` says of them.
+pub async fn carry(ctx: &Ctx, who: &str, Plan { folders, files, bytes, moves, .. }: &Plan) -> Res<String> {
+    let what = format!("{}, {}", text::count(files.len(), "file"), text::size(*bytes));
+    for f in folders {
+        if ctx.look(f).await?.is_none() {
+            ctx.make_folder(f).await.map_err(|e| crate::work::says(f, &e))?;
+        }
+    }
+    let mut done = Done { check: true, ..Done::default() };
+    let mut moved = String::new();
+    for (i, f) in files.iter().enumerate() {
+        ctx.status(format!("{} of {what}", i + 1));
+        if f.there {
+            check(ctx, &f.from, &f.to, &f.to).await.map_err(|_| differ(who, &f.to))?;
+        } else {
+            // Under another name until it is whole: what a power cut leaves isn't taken for the file.
+            copy_file(ctx, &f.from, &f.to, true, &mut done).await?;
+        }
+        if !moves {
+            continue;
+        }
+        let (a, b) = (f.from.clone(), f.to.clone());
+        if let Some(line) = ctx.world(move |w| w.copied(&a, &b)).await.map_err(|e| crate::work::says(&f.to, &e))? {
+            moved += &line;
+        }
+    }
+    Ok(moved)
+}
+
+fn differ(who: &str, to: &str) -> String {
+    format!("{who}: {} is there already and is another one than here. Rename or delete it, nothing is overwritten", path::shown(to))
 }

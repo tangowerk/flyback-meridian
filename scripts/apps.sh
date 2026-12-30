@@ -19,3 +19,5 @@ if [ "${1-}" = probe ]; then
 fi
 # Folder of the system, version: raise it with every change that people get to see.
 app ringlet 1.0
+app player 1.0
+app viewer 1.0

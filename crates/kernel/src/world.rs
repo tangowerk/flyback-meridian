@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, sticks::{self, USB}, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_app as app;
@@ -781,7 +781,7 @@ impl World for Turn<'_> {
             _ => {
                 let Some(name) = disk else {
                     // The disk keeps its mark: it can be taken again as it is.
-                    match ready!(self.change(home::FILE, |t, p| t.remove(p))) {
+                    match ready!(self.change(seat::note(), |t, p| t.remove(p))) {
                         Ok(()) | Err(Fault::NotFound) => {}
                         Err(why) => return Poll::Ready(Err(why)),
                     }
@@ -815,7 +815,7 @@ impl World for Turn<'_> {
                 0 => self.shelf.at(user, &on_disk, |t, p| t.write(p, 0, text.as_bytes())),
                 1 => self.shelf.settled(user, &on_disk),
                 2 => self.shelf.at(user, NEW, |t, p| t.write(p, 0, text.as_bytes())),
-                _ => self.shelf.at(user, NEW, |t, p| t.replace(p, home::FILE)),
+                _ => self.shelf.at(user, NEW, |t, p| t.replace(p, seat::note())),
             };
             match done {
                 Poll::Pending => {
@@ -830,6 +830,27 @@ impl World for Turn<'_> {
         println!("home: /{USB}/{name}, with the next start");
         self.beam.restart = true;
         Poll::Ready(Ok(()))
+    }
+
+    fn fit(&mut self, disk: &str, name: &str) -> Answer<()> {
+        if disk.contains('/') || name.contains('/') || self.shelf.sticks.find(disk).is_none() {
+            return Poll::Ready(Err(Fault::NotFound));
+        }
+        let to = format!("/{USB}/{disk}/{name}");
+        self.change(&format!("{to}.new"), |t, p| match t {
+            At::Disk(t) => t.fit(p, &format!("/{name}")),
+            At::Net(..) => Poll::Ready(Err(luneo_beam_files::Error::Fault(Fault::ReadOnly))),
+        })
+    }
+
+    fn is_from_usb(&self) -> bool {
+        seat::is_usb()
+    }
+
+    fn boot_order(&self) -> Option<u32> {
+        let config = crate::mailbox::ask("bootloader_config").ok()?;
+        let order = config.lines().filter_map(|l| l.trim().strip_prefix("BOOT_ORDER=")).next_back()?;
+        u32::from_str_radix(order.trim().trim_start_matches("0x"), 16).ok()
     }
 
     fn growth(&mut self) -> Answer<Growth> {
@@ -999,6 +1020,7 @@ impl World for Turn<'_> {
             menus.states = !system.is_for_files();
             menus.port = (!is_app).then(|| 2 - self.play.swapped() as u8);
             (menus.disks, menus.options) = (self.play.drives().is_some(), self.play.options().next().is_some());
+            menus.buttons = self.play.layout().is_some();
         }
         menus
     }
@@ -1130,6 +1152,11 @@ impl Test {
                 let mut data = [0; 64];
                 w.read(path, from, &mut data).map_ok(|n| format!("{n} {:?}", String::from_utf8_lossy(&data[..n])))
             }
+            // As numbers: letters say nothing about most of them.
+            "peek" => {
+                let mut data = [0; 32];
+                w.read(path, from, &mut data).map_ok(|n| data[..n].iter().map(|b| format!("{b:02x}")).collect::<String>())
+            }
             // So many times the text.
             "write" => w.write(path, from, b.repeat(parts.next().and_then(|n| n.parse().ok()).unwrap_or(1)).as_bytes()).map(small),
             "folder" => w.make_folder(path).map(small),
@@ -1150,6 +1177,9 @@ impl Test {
             }
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
+            // `firmware|COMMAND`, those of vcgencmd.
+            #[cfg(feature = "probe")]
+            "firmware" => Poll::Ready(crate::mailbox::ask(path).map_err(|e| Fault::Other(format!("{e:?}")))),
             "one gigabyte" => {
                 crate::post::shrink();
                 Poll::Ready(Ok("done".to_string()))
