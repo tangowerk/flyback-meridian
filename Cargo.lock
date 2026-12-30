@@ -655,6 +655,7 @@ dependencies = [
  "aes",
  "getrandom 0.4.4",
  "luneo-beam-bluetooth",
+ "luneo-beam-usb",
 ]
 
 [[package]]

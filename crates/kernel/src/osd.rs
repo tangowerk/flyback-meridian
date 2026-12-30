@@ -20,7 +20,7 @@ use luneo_beam_home::{Bar, Wish as Asked, Zone};
 use luneo_beam_menu::{Action, Clock, Button, Cover, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
-use luneo_beam_usb::{Events, Key, Link, Look, Pad, Players, Seats, Typed, Way, Who};
+use luneo_beam_usb::{Events, Key, Link, Look, Pad, Players, Seats, Swap, Typed, Way, Who};
 
 /// Until a restart by the shell, for its words to get to whoever is connected.
 const SAID_US: u64 = 700_000;
@@ -50,8 +50,11 @@ pub struct Keys {
     typed: Cell<Typed>,
     device: Cell<Option<(u16, u16)>>,
     types: Cell<bool>,
+    radio: Cell<Option<bool>>,
     /// The keys belong to a game, but for a few.
     game: Cell<bool>,
+    /// It is a US keyboard, by the settings.
+    pub us: Cell<bool>,
     /// The keys belong to the shell, but for a few.
     shell: Cell<bool>,
     /// And the shell gives them to a computer it called.
@@ -91,7 +94,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), types: Cell::new(false), game: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), shift: Cell::new(false), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), types: Cell::new(false), radio: Cell::new(None), game: Cell::new(false), us: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), shift: Cell::new(false), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -99,6 +102,11 @@ impl Keys {
             #[cfg(feature = "test-keys")]
             asked: Cell::new(None),
         }
+    }
+
+    /// From a keyboard that may name two keys the wrong way round.
+    pub fn push_of(&self, swap: Swap, key: Key, down: bool) {
+        self.push(swap.turn(key, !self.us.get()), down);
     }
 
     pub fn push(&self, key: Key, down: bool) {
@@ -295,6 +303,15 @@ impl Keys {
         self.person_plays(player, &Pad::default());
         self.seats.borrow_mut().unplug(player, time::micros());
         change(&self.players, |players| players.unplug(player, time::micros(), |key, down| self.push(key, down)));
+    }
+
+    /// A keyboard by radio is known, and whether it is here.
+    pub fn set_radio(&self, keyboard: Option<bool>) {
+        self.radio.set(keyboard);
+    }
+
+    pub fn radio(&self) -> Option<bool> {
+        self.radio.get()
     }
 
     /// Vendor and product of the remote or keyboard.

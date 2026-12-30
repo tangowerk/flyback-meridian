@@ -150,14 +150,17 @@ impl Front {
             self.large = letters;
             self.home.set_large(letters);
         }
+        keys.us.set(keyboard);
         self.shell.set_layout(if keyboard { Layout::Us } else { Layout::German });
         let (columns, rows) = (self.home.columns(), self.home.rows());
         if facts.address.is_some() {
             // Not earlier: nobody can come, and the start has better things to do.
             self.remote.poll(&mut self.shell, &mut osd.world(User::Remote, shelf, audio), columns, now);
             self.remote.files(&mut osd.world(User::Files, shelf, audio));
-            self.remote.log.drain(..).for_each(|l| println!("{l}"));
+        } else if osd.bluetooth() || osd.beam.door.air.changed {
+            self.remote.keep(&mut osd.world(User::Remote, shelf, audio), now);
         }
+        self.remote.log.drain(..).for_each(|l| println!("{l}"));
         self.shell.set_screen(columns);
         let (columns, rows) = self.remote.size().map_or((columns, rows), |s| (columns.min(s.0), (rows.0.min(s.1), rows.1.min(s.1))));
         self.shell.set_rows(rows.0, rows.1);
