@@ -6731,7 +6731,7 @@ def test_late_card():
         ask("refuse|0", "Ok(")
         assert wait("card: it is there now"), "not taken when it is there"
         ask("read|/a.txt|0|9", "Ok(")
-        assert "wrong signature\n" in update(port, "run", ROOT / "target/test.key", "keys"), "the key on the card doesn't count"
+        assert "wrong signature: this update isn't signed with the key in update.pub" in update(port, "run", ROOT / "target/test.key", "keys"), "the key on the card doesn't count"
 
     log = run("card that comes later", "keys", "ready", late, ("-drive", f"if=sd,format=raw,file={LATE_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
