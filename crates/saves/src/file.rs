@@ -129,6 +129,11 @@ impl<S: AsRef<[u8]>> Packer<S> {
         Self { title: head.title.clone(), state, done: 0, literals: 0, out }
     }
 
+    /// For whoever has to complete it before the first `step`.
+    pub fn state(&mut self) -> &mut S {
+        &mut self.state
+    }
+
     /// Packs so many bytes more. True: that was all.
     pub fn step(&mut self, bytes: usize) -> bool {
         let state = self.state.as_ref();

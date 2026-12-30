@@ -6,7 +6,7 @@ use core::cmp::Ordering;
 
 use alloc::vec::Vec;
 
-use crate::{Error, sum};
+use crate::{Error, sum, sum_on};
 
 const HEADER: usize = 20;
 
@@ -23,6 +23,30 @@ pub fn finish(mut out: Vec<u8>) -> Vec<u8> {
     let check = sum(&out[HEADER..]);
     out[HEADER - 8..HEADER].copy_from_slice(&check.to_le_bytes());
     out
+}
+
+/// The sum of a state that somebody has made without one, bit by bit.
+#[derive(Default)]
+pub struct Sealing {
+    done: usize,
+    sum: u64,
+}
+
+impl Sealing {
+    /// Looks at so many bytes more, a multiple of 8. True: that was all, and the state is complete.
+    pub fn step(&mut self, state: &mut [u8], bytes: usize) -> bool {
+        let Some((header, rest)) = state.split_at_mut_checked(HEADER) else { return true };
+        if self.done == 0 {
+            self.sum = rest.len() as u64;
+        }
+        let end = self.done.saturating_add(bytes).min(rest.len());
+        self.sum = sum_on(self.sum, &rest[self.done..end]);
+        self.done = end;
+        if end == rest.len() {
+            header[HEADER - 8..].copy_from_slice(&self.sum.to_le_bytes());
+        }
+        end == rest.len()
+    }
 }
 
 /// What is in it, if it is one of this game and whole.

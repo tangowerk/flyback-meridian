@@ -1,6 +1,6 @@
 # luneo-beam
 
-**A high-performance, CRT-native bare-metal OS with a progressive UX.**\
+**A high-performance, CRT-native, AI-enabled bare-metal OS with a progressive UX.**\
 One user, one app, every cycle.
 
 luneo-beam turns a Raspberry Pi 4 into a screen in the network for a CRT TV set: pictures arrive over gigabit ethernet and leave as
