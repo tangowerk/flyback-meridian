@@ -36,6 +36,16 @@ pub fn made_for(width: usize, height: usize, period: u64) -> Option<Mode> {
     Scart::fitting(width as u16, height as u16, (1_000_000_000_000 / period) as u32).map(Mode::Scart)
 }
 
+/// The signal for a machine that makes two fields of a picture now, one after the other, with this one for its whole pictures: twice the lines, and
+/// everything else as it is. The upper lines are where all of them were. `None`: it has two fields already, or no TV set could take that.
+pub fn laced(mode: Mode) -> Option<Mode> {
+    let Mode::Scart(s) = mode else { return None };
+    let [seen, first, last, all] = s.v;
+    // Half a line comes to each field: one line less before the sync, and what is behind it stays.
+    let laced = Scart { interlaced: true, v: [seen, first - 1, last - 1, all - 1], ..s };
+    (!s.interlaced && laced.is_safe()).then_some(Mode::Scart(laced))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Counts the times it was written: of two files the one with the higher number is right.
@@ -113,13 +123,15 @@ impl Settings {
         pictures().map(|p| p.name).zip(self.made).filter_map(|(name, mode)| Some((name, mode?)))
     }
 
-    /// Of a preset or a mode made for a system.
+    /// Of a preset or a mode made for a system, also while that has two fields.
     pub fn name(&self, mode: Mode) -> Option<&'static str> {
-        mode.name().or_else(|| self.made().find(|(_, m)| *m == mode).map(|(name, _)| name))
+        mode.name().or_else(|| pictures().nth(self.made_index(mode)?).map(|p| p.name))
     }
 
+    /// The same with two fields has the same place.
     fn made_index(&self, mode: Mode) -> Option<usize> {
-        self.made.iter().position(|m| *m == Some(mode))
+        let is = |m: Mode| m == mode || mode.timing().interlaced && laced(m) == Some(mode);
+        self.made.iter().position(|m| m.is_some_and(is))
     }
 
     /// Of the picture in this mode. One made for a system begins where the general one of its kind is.
@@ -314,6 +326,36 @@ mod tests {
 
     fn at(x: i8, y: i8) -> Place {
         Place { x, y, ..Place::default() }
+    }
+
+    /// Every machine's own signal has one with two fields, at the same place and with lines of the same length.
+    #[test]
+    fn two_fields_are_where_the_whole_picture_was() {
+        let mut s = Settings::default();
+        for (name, whole) in Settings::default().made() {
+            let Some(two) = laced(whole) else { panic!("{name}") };
+            let (a, b) = (whole.timing(), two.timing());
+            assert!(!a.interlaced && b.interlaced && two.height() == 2 * whole.height(), "{name}");
+            assert_eq!((a.clock_khz, a.h, a.v[3] - a.v[2], a.v[2] - a.v[1]), (b.clock_khz, b.h, b.v[3] - b.v[2], b.v[2] - b.v[1]), "{name}");
+            // Half a line less than the longer of the machine's fields.
+            assert_eq!(whole.period_ns().abs_diff(two.period_ns()), whole.period_ns() - two.period_ns(), "{name}");
+            assert!((whole.period_ns() - two.period_ns()) * 600 < whole.period_ns(), "{name}");
+            assert_eq!((laced(two), s.name(two)), (None, Some(name)), "{name}");
+            assert!(s.set_place(two, at(3, 2)), "{name}");
+            assert_eq!((s.place(whole), s.place(two)), (at(3, 2), at(3, 2)), "{name}");
+            assert!(two.placed(s.place(two)).is_some_and(|signal| signal.interlaced), "{name}");
+            // In both of them the same, to the line.
+            let sync = |m: Mode| m.placed(at(3, 2)).map(|t| (t.h, t.v[3] - t.v[2]));
+            assert_eq!(sync(whole), sync(two), "{name}");
+        }
+        // What the machine makes in the mean of its two fields, to 0.1 %: no picture is lost.
+        let amiga = Settings::default().made().find(|(name, _)| *name == "AMIGA").and_then(|(_, m)| laced(m)).unwrap();
+        assert_eq!((amiga.width(), amiga.height()), (720, 570));
+        let field = 227 * 625 * 1_000_000_000 / 3_546_895 / 2;
+        assert!(amiga.period_ns().abs_diff(field) * 1000 < field, "{} ns", amiga.period_ns());
+        for no in ["576i50", "720p50"] {
+            assert_eq!(laced(mode(no)), None);
+        }
     }
 
     #[test]

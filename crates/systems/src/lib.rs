@@ -38,7 +38,7 @@ pub struct About {
     /// Every picture its machine can start with, the usual one first. Each gets a signal of its own over SCART, which is in the list of
     /// modes and has a place of its own on the TV set.
     pub pictures: &'static [Picture],
-    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`] and [`RUN_AHEAD`]; what is changed
+    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`], [`RUN_AHEAD`] and [`INTERLACE`]; what is changed
     /// within an app holds at once and is kept, too. At most [`OPTIONS`].
     pub options: &'static [Choice],
     /// What a person can lay on the buttons of a controller, in the order of the menu, at most [`FUNCTIONS`]. Any key of a keyboard can be chosen
@@ -57,6 +57,10 @@ pub const DRIVE_SOUND_STANDARD: usize = 3;
 
 /// The same for one game, which may differ: in the options of every system that has disk drives. It holds at once.
 pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["as set", "off", "soft", "normal", "loud"], standard: 0 };
+
+/// Whether the signal over SCART becomes an interlaced one while the machine makes two fields of a picture. The kernel's business, so it holds at
+/// once, too, and the machine knows nothing of it.
+pub const INTERLACE: Choice = Choice { name: "interlace", values: &["auto", "off"], standard: 0 };
 
 /// Which of [`DRIVE_SOUNDS`] holds in a game with this value of [`DRIVE_SOUND`], if `all` is set for all games.
 pub fn drive_sound(own: usize, all: usize) -> usize {
@@ -90,6 +94,13 @@ pub struct Drives {
     pub inside: [Option<usize>; DRIVES],
 }
 
+/// A machine by one name, for people: which options it sets, and to what, all by their words.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Whole {
+    pub name: &'static str,
+    pub sets: &'static [(&'static str, &'static str)],
+}
+
 /// Something that can be set for a game, one of a few words. Kept by these words: they are never changed, others may be added.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -98,6 +109,16 @@ pub struct Choice {
     pub values: &'static [&'static str],
     /// Which of `values` holds if nobody has said anything.
     pub standard: usize,
+}
+
+impl Whole {
+    /// The options it sets, by their places in all those of its system, and to which of their values.
+    pub fn places<'a>(&self, options: impl Iterator<Item = &'a Choice> + Clone) -> impl Iterator<Item = (usize, usize)> {
+        self.sets.iter().filter_map(move |(name, value)| {
+            let (i, option) = options.clone().enumerate().find(|(_, o)| o.name == *name)?;
+            Some((i, option.values.iter().position(|v| v == value)?))
+        })
+    }
 }
 
 impl Choice {
@@ -111,7 +132,7 @@ impl Choice {
 
     /// Whether it holds at once in an emulator, not only from the next reset on.
     pub fn at_once(&self) -> bool {
-        self.is_drive_sound() || self.is_run_ahead()
+        self.is_drive_sound() || self.is_run_ahead() || self.name == INTERLACE.name
     }
 }
 
@@ -255,6 +276,7 @@ systems! {
             Choice { name: "drives", values: &["1", "2"], standard: 0 },
             DRIVE_SOUND,
             RUN_AHEAD,
+            INTERLACE,
         ],
         endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }, Ending { name: "SCP", disk: true, whole: true }, Ending { name: "IPF", disk: true, whole: true }],
         roms: &[Rom {
@@ -506,6 +528,19 @@ impl System {
     /// What holds as long as nobody has said anything.
     pub fn standard(self) -> impl Iterator<Item = usize> {
         self.options().iter().map(|o| o.standard)
+    }
+
+    /// Whole machines for people to whom the options say nothing, the usual one first. Each sets the same options.
+    pub fn machines(self) -> &'static [Whole] {
+        match self {
+            // Early games don't expect more memory than there was, late ones want more of it where the chips see it.
+            Self::Amiga => &[
+                Whole { name: "A500 1 MB, as usual", sets: &[("chips", "ocs"), ("chip-memory", "512k"), ("slow-memory", "512k")] },
+                Whole { name: "A500 512 KB, early games", sets: &[("chips", "ocs"), ("chip-memory", "512k"), ("slow-memory", "none")] },
+                Whole { name: "A500 1.5 MB, late games", sets: &[("chips", "ecs"), ("chip-memory", "1m"), ("slow-memory", "512k")] },
+            ],
+            _ => &[],
+        }
     }
 
     /// An app that shows or plays files. One of each is enough: another file goes to the one that is open.

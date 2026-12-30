@@ -107,6 +107,7 @@ pub fn samples(system: System) -> Vec<(&'static str, Vec<u8>)> {
         System::Amiga => {
             use amiga::Kind::*;
 let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf", Writes)].map(|(name, kind)| (name, amiga::disk(kind))).into();
+            all.push(("laced.adf", amiga::laced()));
             all.push(("bits.adf", amiga::extended(&amiga::disk(Writes))));
             all.push(("flux.scp", amiga::scp(&amiga::disk(Plain))));
             all.push(("original.ipf", amiga::ipf(&amiga::disk(Writes), crate::ipf::SPS)));

@@ -451,6 +451,15 @@ fn settings_make_another_machine() {
         };
         let standard: Vec<usize> = system.standard().collect();
         assert!(start(&[]).save_state() == start(&standard).save_state(), "{name}: nothing said isn't the standard");
+        // Its whole machines: only words that there are, all the same options, and the usual one first.
+        for (n, machine) in system.machines().iter().enumerate() {
+            let places: Vec<_> = machine.places(options.iter()).collect();
+            assert!(places.len() == machine.sets.len() && machine.sets.iter().zip(system.machines()[0].sets).all(|(a, b)| a.0 == b.0), "{}", machine.name);
+            assert!(n > 0 || places.iter().all(|(i, value)| standard[*i] == *value), "{}", machine.name);
+            let mut set = standard.clone();
+            places.iter().for_each(|(i, value)| set[*i] = *value);
+            start(&set);
+        }
         // What can't be is as usual.
         assert!(start(&vec![usize::MAX; options.len()]).save_state() == start(&standard).save_state(), "{name}");
         let mut all = vec![vec![]];

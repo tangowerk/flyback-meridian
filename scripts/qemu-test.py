@@ -1307,7 +1307,7 @@ def test_saved_cut():
     fill_states(CUT_CARD)
     drive = f"if=sd,format=raw,file={CUT_CARD}"
 
-    def saves(again, wait_for, qmp_path, wait, port):
+    def saves(again, wait_for, writes, qmp_path, wait, port):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
         press = functools.partial(keys.press, "127.0.0.1", port=port)
         press("m0")
@@ -1319,7 +1319,7 @@ def test_saved_cut():
         quiet(asker(wait, port)[0])
         if wait_for is not None:
             # So slow that the power goes in the middle of it.
-            command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=60)
+            command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=writes)
         press("1")
         if wait_for is None:
             assert wait(".S1: ") and wait("KB written"), "not saved"
@@ -1332,28 +1332,34 @@ def test_saved_cut():
         name = next(n for n in names if n.lower().endswith(".s1"))
         return subprocess.run(["mtype", "-i", f"{CUT_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
 
-    log = run("saved", "keys", "ready", functools.partial(saves, False, None), ("-drive", drive))
+    log = run("saved", "keys", "ready", functools.partial(saves, False, None, 0), ("-drive", drive))
     assert "not written" not in log
     old, seen = state()[0], set()
     assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
     # When it is written depends on the computer: too early and too late come closer to each other until a cut is in the middle.
-    early, late, cuts = 0.1, 2.5, 0
+    # In the middle is only between the writes of the two names, some tens of milliseconds. A computer whose own times differ by more doesn't meet them,
+    # so after a while the card gets much slower.
+    writes, whole = 60, (0.1, 2.5)
+    (early, late), cuts = whole, 0
     while cuts < 8 or "half" not in seen and cuts < 20:
+        if cuts == 8 and "half" not in seen:
+            writes, whole = 10, (0.1, 9.0)
+            early, late = whole
         after = random.Random(cuts).uniform(early, late)
-        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after), ("-drive", drive))
+        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after, writes), ("-drive", drive))
         now, half = state()
         assert is_whole_state(now), f"cut {cuts}: neither the old nor the new one"
         was = "new" if now != old else "half" if half else "old"
         if "half" not in seen:
             early, late = (after if was == "old" else early), (after if was == "new" else late)
             if late - early < 0.1:
-                early, late = 0.1, 2.5
+                early, late = whole
         print(f"saved_cut: after {after:.2f} s: {was}")
         seen.add(was)
         old, cuts = now, cuts + 1
     assert "half" in seen, "never cut in the middle"
     # A cut may leave two names for the same contents. The next one that is written brings that in order.
-    log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None), ("-drive", drive))
+    log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None, 0), ("-drive", drive))
     assert "not written" not in log and is_whole_state(state()[0]) and not state()[1]
     check_card(CUT_CARD, cut=True, behind=True)
 
@@ -2008,14 +2014,14 @@ def test_seat():
             for cut in cuts:
                 time.sleep(0.12)
                 if '"shutdown"' in status(qmp_path):
-                    # A fast computer has done it already. At least one was in the middle, or this test says nothing.
-                    assert cut != cuts[0], "never cut"
+                    # It has done it already.
                     break
                 command(qmp_path, "stop")
                 all.fetch(qmp_path, 1, cut)
                 if '"shutdown"' in status(qmp_path):
                     # It was done just before the stop: there is nothing to go on with, and this one is whole.
-                    assert cut != cuts[0], "never cut"
+                    if cut == cuts[0]:
+                        cut.unlink()
                     break
                 command(qmp_path, "cont")
             assert wait("written to the card", timeout=60), "not installed"
@@ -2023,7 +2029,15 @@ def test_seat():
             paused(qmp_path)
 
         config = all.get(1, "config.txt")
-        boot("install", installs)
+        before = all.files[1].read_bytes()
+        # At least one cut was in the middle, or this test says nothing. A computer with much to do may look too late for that.
+        for _ in range(4):
+            all.files[1].write_bytes(before)
+            boot("install", installs)
+            if (tmp / "cut0.img").exists():
+                break
+        else:
+            raise AssertionError("never cut")
         for i in range(4):
             if not (tmp / f"cut{i}.img").exists():
                 break
@@ -2703,7 +2717,8 @@ def rounds(wait, port):
     """Two functions for the Amiga that works with its hard disk: a register, and to wait until it has done so many rounds."""
     def value(name):
         line = f"read|/amiga/cpu/{name}"
-        told = lambda: re.findall(rf"^WORLD {re.escape(line)} = (.*)$", wait.log().replace("\r", ""), re.M)
+        # Only whole lines: half a number is one, too.
+        told = lambda: re.findall(rf"^WORLD {re.escape(line)} = (.*)\n", wait.log().replace("\r", ""), re.M)
         before, end = len(told()), time.monotonic() + 20
         while time.monotonic() < end:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -2849,6 +2864,14 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("14680064 bytes from the card", 2, timeout=30) and wait(", goes on", on + 1, timeout=20), "it doesn't go on"
         ask("reset|", 'Ok("done")')
         assert wait("with changes on its disk", changed + 1, timeout=30), "what it wrote is lost"
+        # Another whole machine by the menu, and anew as that after the question.
+        ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory 512k | ')
+        press("m", "@0.5", "M", "@0.3", "o", "@0.5", "r", "@0.3")
+        ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory none | ')
+        press("r", "@0.3")
+        ask("options|", 'Ok("chips ecs | chip-memory 1m | slow-memory 512k | ')
+        press("u", "@0.3", "o", "@0.3", "2")
+        assert wait("with changes on its disk", changed + 2, timeout=30), "the other machine doesn't start"
         leave()
         # Empty ones, by the shell.
         press(*typed("mkdisk /new.adf Games; mkdisk /new.hdf 1M"), "=28")
@@ -3286,6 +3309,7 @@ def test_nes():
 
 
 ZIPS_CARD = ROOT / "target/test-zips-card.img"
+HARD_ZIPPED = 3 << 20
 
 
 def zips(again, qmp_path, wait, port):
@@ -3318,6 +3342,13 @@ def zips(again, qmp_path, wait, port):
         ask("list|/nes/states", 'Ok("last, ')
         until_said(starts, 'Ok("64 \\"\\\\u{2}')
         ask("last|", 'Ok("(\\"Plain\\", \\"/games/nes/Plain.nes\\")")')
+        ask("end|", 'Ok("done")')
+        quiet(answered)
+        # A hard disk has to come out of it. Behind a game the first key leads to the shell at once, without the self test.
+        keys.press("127.0.0.1", "=2c", port=port)
+        time.sleep(1)
+        keys.press("127.0.0.1", *typed("unzip /games/c64/Hard.zip -d /new/pc"), "=28", port=port)
+        until_said("entry|/new/pc/work.hdf", f'Ok("Entry {{ name: \\"work.hdf\\", kind: Game, size: {HARD_ZIPPED}')
         quiet(answered)
         return
     ask("list|/games/nes", 'Ok("Mine.zip:Game:')
@@ -3354,7 +3385,7 @@ def zips(again, qmp_path, wait, port):
         until_said("disks|", f'Ok("Some(Disks {{ count: 2, drives: [Some({first})')
 
     for name, why in (("Locked.zip", "it is locked with a password"), ("Text.zip", "it isn't a .zip, or the end of it is missing"), ("Broken.zip", "the .zip is damaged: the sum of the file in it is wrong"),
-                      ("Hard.zip", "work.hdf is a hard disk, which is read and written in pieces: unpack the .zip"), ("Bomb.zip", "a.d64 would have 20480 KB, more than any game for the Commodore 64"),
+                      ("Hard.zip", "work.hdf is a hard disk, which is written while it is used. First: unzip \\\"Hard.zip\\\""), ("Bomb.zip", "a.d64 would have 20480 KB, more than any game for the Commodore 64"),
                       ("Out.zip", "a file in the .zip has a name that leads out of its folder, or none that a file can have")):
         ask(f"start|/games/c64/{name}", f'Err(Other("{why}"))')
 
@@ -3371,11 +3402,12 @@ def test_zips():
     ours = ROOT / "crates/emu-check"
     probe, prg = (ours / "nes/probe.nes").read_bytes(), (ours / "c64/probe.prg").read_bytes()
     disks = [bytes([n]) * 174848 for n in range(2)]
+    hard = random.Random(4).randbytes(HARD_ZIPPED // 2) + bytes(HARD_ZIPPED // 2)
     europe = probe[:0x3F10] + b"\0" + probe[0x3F11:]
     all = {
         "nes/Mine.zip": {"Read me.txt": b"hello", "Probe.nes": probe}, "c64/Two.zip": {"Probe.prg": prg, "dir/Disk.d64": disks[0]}, "c64/Strange.zip": {"NES/Probe (Europe).nes": europe},
         "c64/Disks.zip": {"D (Disk 2).d64": disks[1], "D (Disk 1).d64": disks[0]}, "c64/Set (Disk 1).zip": {"a.d64": disks[0]}, "c64/Set (Disk 2).zip": {"b.d64": disks[1]},
-        "c64/Locked.zip": {"a.prg": prg}, "c64/Broken.zip": {"a.prg": prg}, "c64/Hard.zip": {"work.hdf": disks[0]}, "c64/Bomb.zip": {"a.d64": bytes(20 << 20)}, "c64/Out.zip": {"../a.prg": prg},
+        "c64/Locked.zip": {"a.prg": prg}, "c64/Broken.zip": {"a.prg": prg}, "c64/Hard.zip": {"work.hdf": hard}, "c64/Bomb.zip": {"a.d64": bytes(20 << 20)}, "c64/Out.zip": {"../a.prg": prg},
     }
     with tempfile.TemporaryDirectory() as tmp:
         games = pathlib.Path(tmp, "games")
@@ -3397,6 +3429,8 @@ def test_zips():
         log = run("zips again" if again else "zips", "systems", "ready", functools.partial(zips, again), ("-drive", f"if=sd,format=raw,file={ZIPS_CARD}"))
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(ZIPS_CARD)
+    out = subprocess.run(["mtype", "-i", f"{ZIPS_CARD}@@1048576", "::new/pc/work.hdf"], check=True, stdout=subprocess.PIPE).stdout
+    assert out == hard, "what came out of the .zip isn't what was packed"
 
 
 RINGLET_CARD = ROOT / "target/test-ringlet-card.img"
@@ -4425,10 +4459,11 @@ def record(folder, me, qmp_path, wait, port):
             while len(picture := ffmpeg.stdout.read(width * height * 3)) == width * height * 3:
                 seen[size].add(hashlib.sha256(picture).digest())
     results = [(size, digest in seen[size]) for size, digest in shots]
-    # What the device had to drop can't be there; with a calm computer that is nearly nothing.
-    dropped, shown = map(int, re.search(r"Dropped: (\d+) of the (\d+)", said).groups())
+    # What the device had to drop can't be there; with a calm computer that is nearly nothing. It drops them in runs, and the more of them, the slower the
+    # computer is when somebody looks: so the worst stretch counts.
+    stretches = [int(lost) / int(all) for all, lost in re.findall(r"record: (\d+) pictures, \d+ packed in .*?, (\d+) dropped", wait.log())]
     missing = sum(not good for _, good in results)
-    assert missing / len(results) <= dropped / shown + 0.1, f"{missing} of {len(results)} pictures differ from the screen, but only {dropped} of {shown} were dropped"
+    assert missing / len(results) <= max(stretches) + 0.1, f"{missing} of {len(results)} pictures differ from the screen, but at most {max(stretches):.0%} of a stretch were dropped"
     print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
     assert "720x480 interlaced" in said and "mode 480i60 after" in wait.log(), "no interlaced mode"
     # The same as a video: as long as the sound, and all modes in one.
@@ -4512,6 +4547,168 @@ def test_game_modes():
         log = run("game modes again" if again else "game modes", "systems", "ready", functools.partial(game_modes, again), extra)
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(MODES_CARD)
+
+
+FIELDS_CARD = ROOT / "target/test-fields-card.img"
+
+
+def interlace(qmp_path, wait, port):
+    """A machine that makes two fields of a picture has a signal of two fields, as long as it does that, and each field of the signal shows the lines of its own one: its program marks them."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    counts = lambda: [wait.log().count(f"Laced makes {what} now") for what in ("two fields of a picture", "whole pictures")]
+
+    def by(line, want):
+        end = time.monotonic() + 60
+        while not answered(line, want, timeout=2):
+            assert time.monotonic() < end, f"{line}: never {want}"
+            time.sleep(0.2)
+
+    def seen(least):
+        """What came to the screen in so many fields from now on."""
+        line = "WORLD fields| = "
+        ask("fields|", "Ok(")
+        fields, end = [0] * 6, time.monotonic() + 120
+        while fields[0] < least:
+            assert time.monotonic() < end, f"only {fields[0]} fields"
+            time.sleep(1)
+            ask("fields|", "Ok(")
+            last = wait.log().rsplit(line, 1)[1].split("\n", 1)[0]
+            fields = [a + int(b) for a, b in zip(fields, re.findall(r"\d+", last))]
+        return dict(zip(("fields", "wrong", "twice", "again", "left_out", "no_mark"), fields))
+
+    def right(least=150):
+        # The first ones may still be of what was before.
+        time.sleep(1)
+        now = seen(least)
+        assert now["wrong"] == now["twice"] == now["no_mark"] == 0, now
+        # A busy computer is late now and then.
+        assert now["again"] < now["fields"] / 2, now
+
+    def colours(size, places):
+        """Whether the picture has this size, and at these places red or green."""
+        screenshot(qmp_path, "qemu-interlace")
+        _, now, _, data = (ROOT / "target/qemu-interlace.ppm").read_bytes().split(b"\n", 3)
+        width, height = map(int, now.split())
+        pixel = lambda x, y: data[(y * width + x) * 3:][:2]
+        return (width, height) == size and all((pixel(72, y)[0] > 200, pixel(72, y)[1] > 200) == (what == "red", what == "green") for y, what in places)
+
+    def until(what, size, places=()):
+        end = time.monotonic() + 60
+        while not colours(size, places):
+            assert time.monotonic() < end, what
+            time.sleep(0.2)
+
+    both = [(line, ("red", "green")[line % 2]) for line in range(80, 100)]
+    ask("start|/games/amiga/Laced.adf", 'Ok("done")')
+    assert wait("Laced makes two fields of a picture now", timeout=60), "the signal stays as it is"
+    assert wait("mode 720x570i at 5"), "no signal with two fields"
+    until("both fields", (720, 570), both)
+    right(300)
+    # A still has all lines, for whoever wants one.
+    by("guest|", 'Ok("Some(Guest { title: \\"Laced\\", folder: \\"/amiga\\", frozen: false')
+    assert "Some((720, 570))" in wait.log().rsplit("WORLD guest| = ", 1)[1].split("\n", 1)[0]
+    # The menu, a state, and back in time.
+    press("m", "@1.5", "m")
+    right()
+    ask("save|1|1", 'Ok("done")')
+    right()
+    press("[e2+4b", "@2", "]4b+e2")
+    assert wait("back: "), "it doesn't go back"
+    right()
+    press("[e2+4e", "@2", "]4e+e2")
+    assert wait("forward: "), "it doesn't go forward"
+    right()
+    press("m3", "@0.3", "1")
+    right()
+    assert counts() == [1, 0], "the signal has changed for that"
+    # It is in the list of modes as the machine's own one, which it stays.
+    press("m1", "@0.5")
+    screenshot(qmp_path, "qemu-interlace-menu")
+    press("b", "@0.3", "b", "@0.3")
+    right()
+    # The picture of later instead: its lines are in its own field, and the machine's are never seen between them.
+    for value in (2, 3):
+        ask(f"option|run-ahead|{value}", 'Ok("done")')
+        assert wait(f"run-ahead: {value - 1} pictures"), "nothing is ahead"
+        right()
+    press("[e2+4b", "@2", "]4b+e2")
+    assert wait("back: ", 2), "it doesn't go back from there"
+    right()
+    press("m", "@1.5", "m")
+    right()
+    ask("option|run-ahead|0", 'Ok("done")')
+    assert wait("run-ahead: 0 pictures"), "still ahead"
+    right()
+    assert counts() == [1, 0], "the signal has changed for that"
+    # Four pictures so and four so: no signal follows that.
+    press("^right", "@6")
+    assert counts() == [1, 0], "a storm"
+    press("^", "@1")
+    right()
+    # Fire is held: whole pictures, and after it two fields again, but not as quickly.
+    press("^a")
+    assert wait("Laced makes whole pictures now", timeout=60), "it stays with two fields"
+    until("whole pictures", (720, 285))
+    press("^")
+    assert wait("Laced makes two fields of a picture now", 2, timeout=90), "no second time"
+    until("both fields again", (720, 570), both)
+    right()
+    # Nobody wants it: at once.
+    ask("option|interlace|1", 'Ok("done")')
+    assert wait("Laced makes whole pictures now", 2, timeout=30), "the option does nothing"
+    until("one after the other", (720, 285))
+    ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory 512k | floppy normal | drives 1 | drive-sound as set (loud) | run-ahead as set (off) | interlace off")')
+    ask("option|interlace|0", 'Ok("done")')
+    assert wait("Laced makes two fields of a picture now", 3, timeout=30), "not back"
+    until("both fields a third time", (720, 570), both)
+    # A mode that somebody has chosen stays: one with fields shows them, any other one only the upper ones while it stands.
+    ask("mode|576i50", 'Ok("asked")')
+    until("the standard's", (720, 576), [(line + 2, what) for line, what in both])
+    right()
+    press("m", "@0.5")
+    ask("mode|288p50", 'Ok("asked")')
+    until("without fields", (720, 288))
+    press("m", "@2")
+    assert sum(counts()) == 5, "somebody's mode was changed"
+    # A screen without fields and without an effect has both at once.
+    ask("mode|720p50", 'Ok("asked")')
+    end = time.monotonic() + 60
+    while True:
+        screenshot(qmp_path, "qemu-interlace")
+        _, now, _, data = (ROOT / "target/qemu-interlace.ppm").read_bytes().split(b"\n", 3)
+        seen_there = [{data[(y * 1280 + x) * 3:][:2] for x in range(1280)} for y in range(720)] if now == b"1280 720" else []
+        kinds = "".join("r" if any(p[0] > 200 and p[1] < 60 for p in line) else "g" if any(p[0] < 60 and p[1] > 200 for p in line) else "-" for line in seen_there)
+        if re.search("(rr?gg?){15}", kinds):
+            break
+        assert time.monotonic() < end, f"not both fields on a wide screen: {kinds}"
+        time.sleep(0.2)
+    # In the shell and back: at once with two fields.
+    ask("mode|576i50", 'Ok("asked")')
+    ask("freeze|", 'Ok("done")')
+    until("the shell", (720, 480))
+    ask("go on|", 'Ok("done")')
+    until("on with two fields", (720, 570), both)
+    assert sum(counts()) == 5, "it began with whole pictures"
+    right()
+    ask("end|", 'Ok("done")')
+    until("the end", (720, 480))
+
+
+def test_interlace():
+    fill_states(FIELDS_CARD)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "laced", "--example", "harddisk"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("laced", "harddisk"):
+            subprocess.run([ROOT / f"target/release/examples/{name}", tmp], check=True, stdout=subprocess.DEVNULL)
+        image = lambda *words: subprocess.run([words[0], "-i", f"{FIELDS_CARD}@@1048576", *words[1:]], check=True)
+        image("mmd", "::roms/amiga", "::games/amiga")
+        image("mcopy", pathlib.Path(tmp, "free.rom"), "::roms/amiga/")
+        image("mcopy", pathlib.Path(tmp, "laced.adf"), "::games/amiga/Laced.adf")
+    log = run("interlace", "systems", "ready", interlace, ("-drive", f"if=sd,format=raw,file={FIELDS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+    check_card(FIELDS_CARD)
 
 
 CRASH_CARD = ROOT / "target/test-crash-card.img"
@@ -5745,6 +5942,9 @@ def test_menu():
     assert "\nvolume 85\n" in text and "\nshift 480i60 2 1 -5 -4\n" in text, text
 
 
+KEPT_CARD = ROOT / "target/test-kept-card.img"
+
+
 def test_kept():
     """What was set right before another kernel starts is there in that one: it isn't saved at once."""
     def set_and_go(_, wait, port):
@@ -5756,8 +5956,8 @@ def test_kept():
         assert wait("address 10.0.2.15/24", 2), "the next kernel didn't start"
         ask("setting|volume", 'Ok("Some(Setting { value: 40')
 
-    make_card(MENU_CARD)
-    log = run("settings before a restart", "keys", "ready", set_and_go, ("-drive", f"if=sd,format=raw,file={MENU_CARD}"))
+    make_card(KEPT_CARD)
+    log = run("settings before a restart", "keys", "ready", set_and_go, ("-drive", f"if=sd,format=raw,file={KEPT_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
@@ -5831,7 +6031,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "broken_card", "late_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"card_key": {"card"}}
@@ -5905,7 +6105,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
