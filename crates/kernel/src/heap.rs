@@ -76,6 +76,9 @@ impl<H> Part<H> {
 pub struct Room {
     part: Part,
     pub calls: cores::Calls,
+    /// Ticks of the timer that its jobs for several cores took, all together.
+    #[cfg(feature = "bench")]
+    pub shared: core::sync::atomic::AtomicU64,
     /// Where the guest has what it is.
     root: AtomicPtr<()>,
     /// Whether it has that memory for code, and nobody has taken it yet.
@@ -269,7 +272,10 @@ unsafe fn empty(guest: usize, code: bool) {
     let (part, calls, root) = (Part::new(Heap::empty()), cores::Calls::new(), AtomicPtr::new(null_mut()));
     // SAFETY: nobody is there, see above.
     unsafe {
-        (at as *mut Room).write(Room { part, calls, root, code: AtomicBool::new(code), sheet: UnsafeCell::new(Vec::new()) });
+        (at as *mut Room).write(Room {
+            #[cfg(feature = "bench")]
+            shared: Default::default(),
+            part, calls, root, code: AtomicBool::new(code), sheet: UnsafeCell::new(Vec::new()) });
         (*Room::at(at).part.heap.get()).init((at + HEAD) as *mut u8, SIZE - HEAD - if code { CODE } else { 0 });
     }
 }

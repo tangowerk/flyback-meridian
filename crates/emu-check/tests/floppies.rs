@@ -13,7 +13,7 @@ fn play(e: &mut Emulator, pictures: usize) -> Vec<u32> {
     (0..pictures).for_each(|_| e.run_frame(&Input::default(), &mut Vec::new()));
     let v = e.video();
     let mut all = vec![0; v.width * v.height];
-    all.chunks_exact_mut(v.width).enumerate().for_each(|(y, line)| e.line(y, line));
+    e.whole(&mut all, &luneo_beam_emu::Alone);
     all
 }
 

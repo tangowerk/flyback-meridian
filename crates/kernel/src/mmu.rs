@@ -233,7 +233,8 @@ fn make_apps(kernel: *mut u64) {
     }
 }
 
-/// Gives an app the rights to its room, which begins `at` in RAM: code that can't be written to, constants, and all the rest without execution.
+/// Gives an app the rights to its room, which begins `at` in RAM: code that can't be written to, constants, the
+/// blocks for code that it makes, and all the rest without execution.
 ///
 /// # Safety
 /// `guest` is a room for apps, and no core is there.
@@ -252,6 +253,7 @@ pub unsafe fn open_app(guest: usize, at: usize, plan: &Plan) {
         let rights = match i {
             i if i < plan.code => READ_ONLY | NOT_BY_KERNEL,
             i if i < plan.code + plan.constants => READ_ONLY | NEVER_EXECUTE,
+            i if plan.made().contains(&i) => NOT_BY_KERNEL,
             _ => NEVER_EXECUTE,
         };
         // SAFETY: as above.

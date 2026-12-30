@@ -56,7 +56,7 @@ fn main() {
         ("games", None, &[Ok, Down, Down]), ("games-long", None, &[Ok, Letter(b'T')]), ("games-end", None, &[Ok, Up]), ("games-play", None, &[Ok, Letter(b'M'), Ok]), ("network", Some(Sheet::Network), &[]), ("game-may", None, &[]), ("files", Some(Sheet::Files("player")), &[Down, Down]), ("files-none", Some(Sheet::Files("viewer")), &[]), ("usb", Some(Sheet::Usb), &[Down]), ("usb-one", Some(Sheet::Usb), &[Down, Ok, Down]), ("game-save", Some(Sheet::SaveState), &[]), ("game-load", Some(Sheet::LoadState), &[]), ("game-settings", Some(Sheet::Options), &[]), ("game-disks", Some(Sheet::Disks), &[]), ("game-buttons", Some(Sheet::Buttons), &[]), ("game-buttons-all", Some(Sheet::Buttons), &[Down, Down, Down, Down, Right]), ("game-button", Some(Sheet::Buttons), &[Ok]), ("game-button-key", Some(Sheet::Buttons), &[Right, Down, Ok, Left, Down, Down, Ok]), ("game-reset", Some(Sheet::Reset), &[Down]), ("games-none", None, &[Ok]), ("games-new", None, &[Ok]), ("games-failed", None, &[Ok]),
     ];
     let mut layout = Layout::default();
-    for (button, does, auto) in [(4, Does::Pad(16), 3), (5, Does::Pad(1), 0), (6, Does::Key(0x2C), 0), (9, Does::Pad(16), 10), (12, Does::Key(0x29), 0), (13, Does::Key(0x4E), 2)] {
+    for (button, does, auto) in [(4, Does::Pad(16), 3), (5, Does::Pad(1), 0), (6, Does::Key(0x2C), 0), (9, Does::Pad(16), 10), (12, Does::Key(0x29), 10), (13, Does::Key(0x4E), 2)] {
         layout.set(System::C64, false, button, Bind { does, auto });
     }
     let set: Vec<_> = System::Amiga.options().iter().map(|o| (o, o.standard)).collect();
@@ -71,7 +71,7 @@ fn main() {
         let games: &Library = if matches!(*name, "games-none" | "games-new" | "games-failed") { &other } else { &games };
         let files = if *name == "files-none" { &empty } else { &files };
         let clock = Some(Clock { over: *name != "clock-trial", fast: *name == "clock-trial", trial: *name == "clock-trial" });
-        let facts = Facts { clock, passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, layout: Some(layout), states: &states, now }), ..facts };
+        let facts = Facts { clock, passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, ahead: (*name == "game-settings").then_some(1), layout: Some(layout), states: &states, now }), ..facts };
         let mut menu = Menu::new(Settings::default());
         menu.tick(1_000_000, &facts);
         if let Some(sheet) = sheet {

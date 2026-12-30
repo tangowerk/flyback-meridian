@@ -33,10 +33,12 @@ pub struct About {
     /// What a state takes on the card, rather more than less, packed: a game gets this room before it starts, as it takes longer than
     /// the sound can wait. More is no fault, only a gap once.
     pub state_kb: usize,
+    /// The largest file of a game that is taken out of a .zip, in KB. 0: none is, its files are read and written in pieces or aren't games.
+    pub zip_kb: usize,
     /// Every picture its machine can start with, the usual one first. Each gets a signal of its own over SCART, which is in the list of
     /// modes and has a place of its own on the TV set.
     pub pictures: &'static [Picture],
-    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`]; what is changed
+    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`] and [`RUN_AHEAD`]; what is changed
     /// within an app holds at once and is kept, too. At most [`OPTIONS`].
     pub options: &'static [Choice],
     /// What a person can lay on the buttons of a controller, in the order of the menu, at most [`FUNCTIONS`]. Any key of a keyboard can be chosen
@@ -53,12 +55,24 @@ pub const FUNCTIONS: usize = 21;
 pub const DRIVE_SOUNDS: [&str; 4] = ["off", "soft", "normal", "loud"];
 pub const DRIVE_SOUND_STANDARD: usize = 3;
 
-/// The same for one game, which may differ: in the options of every system that has disk drives. The only option of an emulator that holds at once.
+/// The same for one game, which may differ: in the options of every system that has disk drives. It holds at once.
 pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["as set", "off", "soft", "normal", "loud"], standard: 0 };
 
 /// Which of [`DRIVE_SOUNDS`] holds in a game with this value of [`DRIVE_SOUND`], if `all` is set for all games.
 pub fn drive_sound(own: usize, all: usize) -> usize {
     own.checked_sub(1).unwrap_or(all).min(DRIVE_SOUNDS.len() - 1)
+}
+
+/// How many pictures ahead of the machine the one is that is shown: a game answers so much sooner. 0 if nobody has said anything.
+pub const RUN_AHEADS: [&str; 3] = ["off", "1", "2"];
+
+/// What a game says about it, in the options of every system that is quick enough and can go back exactly. Without a word of its own it is as for all games of
+/// the system. It holds at once.
+pub const RUN_AHEAD: Choice = Choice { name: "run-ahead", values: &["as set", "off", "1", "2"], standard: 0 };
+
+/// Which of [`RUN_AHEADS`] holds in a game with this value of [`RUN_AHEAD`], if `all` is set for all games of its system.
+pub fn run_ahead(own: usize, all: usize) -> usize {
+    own.checked_sub(1).unwrap_or(all).min(RUN_AHEADS.len() - 1)
 }
 
 /// Most options of a system.
@@ -108,9 +122,13 @@ impl Choice {
         self.name == DRIVE_SOUND.name
     }
 
+    fn is_run_ahead(&self) -> bool {
+        self.name == RUN_AHEAD.name
+    }
+
     /// Whether it holds at once in an emulator, not only from the next reset on.
     pub fn at_once(&self) -> bool {
-        self.is_drive_sound()
+        self.is_drive_sound() || self.is_run_ahead()
     }
 }
 
@@ -180,6 +198,8 @@ macro_rules! systems {
         impl System {
             pub const ALL: &[System] = &[$($(#[$when])* System::$system,)*];
 
+            /// Never inline: every crate that asks would have a copy of all this in the kernel, 6 KB each.
+            #[inline(never)]
             pub const fn about(self) -> &'static About {
                 match self {
                     $($(#[$when])* System::$system => const { &$about },)*
@@ -199,7 +219,7 @@ systems! {
         makes_code: false,
         home: "",
         shared: &[],
-        options: &[DRIVE_SOUND],
+        options: &[DRIVE_SOUND, RUN_AHEAD],
         endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
@@ -223,6 +243,7 @@ systems! {
             },
         ],
         state_kb: 256,
+        zip_kb: 2048,
         pictures: &[Picture { name: "C64", width: 384, height: 272, clock: 985_248, ticks: 63 * 312 }],
         functions: &[
             pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4),
@@ -250,6 +271,7 @@ systems! {
             Choice { name: "floppy", values: &["normal", "fast"], standard: 0 },
             Choice { name: "drives", values: &["1", "2"], standard: 0 },
             DRIVE_SOUND,
+            RUN_AHEAD,
         ],
         endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }, Ending { name: "SCP", disk: true, whole: true }, Ending { name: "IPF", disk: true, whole: true }],
         roms: &[Rom {
@@ -270,6 +292,7 @@ systems! {
         }],
         // Its memory of 1 MB, if it doesn't pack at all.
         state_kb: 1088,
+        zip_kb: 48 << 10,
         // All that a TV set shows, in high resolution; the lines of an interlaced picture come one half after the other.
         pictures: &[Picture { name: "AMIGA", width: 720, height: 285, clock: 3_546_895, ticks: 227 * 313 }],
         functions: &[
@@ -300,6 +323,7 @@ systems! {
         roms: &[],
         // Its memory of 16 MB, most of it empty, packed.
         state_kb: 4096,
+        zip_kb: 0,
         // It takes the modes that are there anyway: one for games, one for text.
         pictures: &[],
         // It has no joystick: with a controller one plays the keys that most games use.
@@ -334,11 +358,13 @@ systems! {
             Choice { name: "sound", values: &["nes", "famicom"], standard: 0 },
             // The light gun instead of the second controller, moved with the mouse.
             Choice { name: "zapper", values: &["off", "on"], standard: 0 },
+            RUN_AHEAD,
         ],
         endings: &[Ending { name: "NES", disk: false, whole: true }],
         roms: &[],
         // Without a cartridge's memory it is 12 KB.
         state_kb: 48,
+        zip_kb: 8192,
         pictures: &[
             Picture { name: "NES", width: 256, height: 240, clock: 10_738_636, ticks: 178_683 },
             Picture { name: "NES-PAL", width: 256, height: 240, clock: 10_640_685, ticks: 212_784 },
@@ -364,6 +390,7 @@ systems! {
         endings: &[],
         roms: &[],
         state_kb: 24,
+        zip_kb: 0,
         pictures: &[],
         functions: &[],
         layout: &[],
@@ -391,6 +418,7 @@ systems! {
         endings: &[Ending { name: "XM", disk: false, whole: true }, Ending { name: "MOD", disk: false, whole: true }, Ending { name: "SID", disk: false, whole: true }],
         roms: &[],
         state_kb: 80,
+        zip_kb: 0,
         // It has one of the modes that are in the list anyway.
         pictures: &[],
         functions: &[],
@@ -416,6 +444,7 @@ systems! {
         ],
         roms: &[],
         state_kb: 4,
+        zip_kb: 0,
         pictures: &[],
         functions: &[],
         layout: &[],
@@ -433,6 +462,7 @@ systems! {
         endings: &[],
         roms: &[],
         state_kb: 16,
+        zip_kb: 0,
         pictures: &[],
         functions: &[],
         layout: &[],
@@ -451,14 +481,15 @@ systems! {
         endings: &[Ending { name: "M3U", disk: false, whole: true }, Ending { name: "PLS", disk: false, whole: true }],
         roms: &[],
         state_kb: 32,
+        zip_kb: 0,
         pictures: &[],
         functions: &[],
         layout: &[],
     };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
-            Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND,
-        ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16,
+            Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
+        ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16, zip_kb: 0,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
 }
 
@@ -482,6 +513,11 @@ impl System {
     /// The place of [`DRIVE_SOUND`] in its options.
     pub fn drive_sound(self) -> Option<usize> {
         self.options().iter().position(Choice::is_drive_sound)
+    }
+
+    /// The same of [`RUN_AHEAD`].
+    pub fn run_ahead(self) -> Option<usize> {
+        self.options().iter().position(Choice::is_run_ahead)
     }
 
     /// What holds as long as nobody has said anything.
@@ -530,12 +566,18 @@ impl System {
         self.endings().iter().any(|e| has_ending(name, e.name))
     }
 
+    /// Whether a file may be a game or something for an app: by its ending, and any .zip.
+    pub fn is_known(name: &str) -> bool {
+        System::of_file(name).is_some() || is_zip(name)
+    }
+
     /// The first system for a file, by its ending. Endings may belong to more than one: with a path ask `of_path`.
     pub fn of_file(name: &str) -> Option<System> {
         System::ALL.iter().copied().find(|s| s.can_load(name))
     }
 
-    /// The system for the file at this path of the card: that of its folder below `/games`, if it can load it.
+    /// The system for the file at this path of the card: that of its folder below `/games`, if it can load it. A file in a .zip has the path
+    /// `FILE.zip/NAME`.
     pub fn of_path(path: &str) -> Option<System> {
         if let Some(name) = app_of(path) {
             return System::alone(name);
@@ -550,6 +592,15 @@ impl System {
 pub fn app_of(path: &str) -> Option<&str> {
     let (first, name) = path.trim_start_matches('/').split_once('/')?;
     first.eq_ignore_ascii_case("apps").then_some(name)
+}
+
+pub fn is_zip(name: &str) -> bool {
+    has_ending(name, "zip")
+}
+
+/// The .zip that the file at this path may be in, and its name there.
+pub fn in_zip(path: &str) -> Option<(&str, &str)> {
+    path.match_indices('/').map(|(i, _)| (&path[..i], &path[i + 1..])).find(|(file, name)| is_zip(file) && !name.is_empty())
 }
 
 /// Whether `name` ends in ".`ending`", in letters of any size.
@@ -587,6 +638,10 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "probe"), "{}", s.name());
+            // Its value for all games is in the file of the buttons.
+            assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
+            assert!(RUN_AHEAD.values[1..] == RUN_AHEADS && (0..3).all(|i| run_ahead(0, i) == i && run_ahead(i + 1, 1) == i));
             for rom in s.roms() {
                 assert!(rom.size > 0 && !rom.files.is_empty() && rom.files.iter().all(|f| *f == f.to_ascii_lowercase()), "{}", rom.name);
                 assert!(rom.only.iter().all(|e| s.can_load(&std::format!("a.{e}"))), "{}", rom.name);
@@ -605,6 +660,21 @@ mod tests {
             assert_eq!(System::of_path(path), Some(System::C64), "{path}");
         }
         assert_eq!(System::of_path("/games/c64/readme.txt"), None);
+    }
+
+    #[test]
+    fn files_in_a_zip() {
+        for (path, want) in [
+            ("/games/c64/a.zip/b.d64", Some(("/games/c64/a.zip", "b.d64"))), ("/A.ZIP/dir/b.zip/c", Some(("/A.ZIP", "dir/b.zip/c"))), ("/games/a.zip", None), ("/games/a.zip/", None), ("a.zip.d64", None), ("", None),
+        ] {
+            assert_eq!(in_zip(path), want, "{path}");
+        }
+        assert_eq!((System::of_path("/games/c64/a.zip/b.nes"), System::of_path("/a.zip/b.D64")), (Some(System::Nes), Some(System::C64)));
+        assert!(System::is_known("a.ZIP") && System::is_known("a.d64") && !System::is_known("zip"));
+        for s in System::ALL {
+            // Nobody would find the size right for a system whose files aren't games.
+            assert!(s.about().zip_kb == 0 || !s.about().app && s.endings().iter().any(|e| e.whole), "{}", s.name());
+        }
     }
 
     #[test]

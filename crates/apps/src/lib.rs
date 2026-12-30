@@ -17,10 +17,10 @@ use core::cell::UnsafeCell;
 use core::fmt::Write;
 use core::panic::PanicInfo;
 use linked_list_allocator::LockedHeap;
-use luneo_beam_app::{BASE, PICTURE, PICTURES};
+use luneo_beam_app::{BASE, MADE, PICTURE, PICTURES};
 use luneo_beam_emu::desk::{Desk, Host};
 use luneo_beam_crew::Calls;
-use luneo_beam_emu::{Crew, Job};
+use luneo_beam_emu::{Crew, Job, Zone};
 pub use luneo_beam_emu::{Core, Known, System};
 
 /// The program of a machine: `app!(System::Ringlet, Core::RINGLET);`
@@ -30,7 +30,7 @@ macro_rules! app {
         #[unsafe(no_mangle)]
         extern "C" fn answer(told: *const u8, len: usize, hands: usize) -> $crate::Answer {
             // SAFETY: only `_start` calls this, with what the kernel says.
-            unsafe { $crate::answer(told, len, hands, |system| (system == $system).then_some($core)) }
+            unsafe { $crate::answer(told, len, hands, $system, |system| (system == $system).then_some($core)) }
         }
     };
 }
@@ -58,7 +58,7 @@ unsafe extern "C" {
 
 /// # Safety
 /// Once for each question, which is at `told`; and by each processor that helps with it, without one.
-pub unsafe fn answer(told: *const u8, len: usize, hands: usize, known: Known) -> Answer {
+pub unsafe fn answer(told: *const u8, len: usize, hands: usize, system: System, known: Known) -> Answer {
     if told.is_null() {
         CALLS.help(len);
         return Answer { at: told, len: 0 };
@@ -69,7 +69,7 @@ pub unsafe fn answer(told: *const u8, len: usize, hands: usize, known: Known) ->
     let (desk, out) = mine.get_or_insert_with(|| {
         let start = &raw const __heap as usize;
         // SAFETY: from there to the pictures nothing else is in the room (link.ld).
-        unsafe { HEAP.lock().init(start as *mut u8, BASE + PICTURES - start) };
+        unsafe { HEAP.lock().init(start as *mut u8, BASE + PICTURES - if system.about().makes_code { MADE } else { 0 } - start) };
         (Desk::new(known), Vec::new())
     });
     /// Usual answers go without asking for memory.
@@ -79,7 +79,7 @@ pub unsafe fn answer(told: *const u8, len: usize, hands: usize, known: Known) ->
     }
     out.clear();
     // SAFETY: the kernel's word.
-    desk.answer(unsafe { core::slice::from_raw_parts(told, len) }, &Here, out);
+    desk.answer(unsafe { core::slice::from_raw_parts(told, len) }, &Here { makes_code: system.about().makes_code }, out);
     #[cfg(feature = "probe")]
     desk.spoil(out);
     // The kernel waits until they have gone.
@@ -103,7 +103,9 @@ impl Crew for Helpers {
     }
 }
 
-struct Here;
+struct Here {
+    makes_code: bool,
+}
 
 impl Host for Here {
     fn canvas(&self, side: usize, pixels: usize) -> Option<&'static mut [u32]> {
@@ -129,6 +131,12 @@ impl Host for Here {
 
     fn crew(&self) -> &dyn Crew {
         &Helpers
+    }
+
+    /// Asked for once, for the one machine that an app has.
+    fn zone(&self) -> Option<Zone> {
+        // SAFETY: behind the heap, and nobody else's; the packer tells the kernel by the same mark, which lets it write and run there.
+        self.makes_code.then(|| unsafe { Zone::new((BASE + PICTURES - MADE) as *mut u32, MADE / 4) })
     }
 }
 

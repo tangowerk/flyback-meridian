@@ -113,7 +113,7 @@ pub struct Cpu<B: Bus> {
     /// Instructions so far. The only clock.
     pub count: u64,
     until: u64,
-    /// Blocks go on to the next one by themselves while `count` is less than this: `until`, or 0.
+    /// Blocks go on to the next one by themselves while `count` is less than this: `until`, or 0 if somebody has to look around after each.
     chain: u64,
     planes: Planes,
     /// A bit for each segment that is all of the 4 GB: for these nothing has to be added or compared.
@@ -350,7 +350,8 @@ impl<B: Bus> Cpu<B> {
         self.shadow = false;
         let trap = self.flags.trap();
         let Some(mut at) = self.find(single) else { return self.no_code() };
-        self.chain = if ONE || single || self.intr { 0 } else { self.until };
+        // An interrupt that isn't allowed can wait: `see_interrupts` tells when it is.
+        self.chain = if ONE || single { 0 } else { self.until };
         loop {
             if self.run_block(at).is_none() {
                 if self.fault.is_some() {
@@ -368,7 +369,7 @@ impl<B: Bus> Cpu<B> {
                 }
                 return;
             }
-            if ONE || self.count >= self.until || self.intr || self.near_end() {
+            if ONE || self.count >= self.until || self.intr && self.flags.interrupts() || self.near_end() {
                 return;
             }
             at = self.current_block();
@@ -383,6 +384,13 @@ impl<B: Bus> Cpu<B> {
                     None => return self.no_code(),
                 },
             };
+        }
+    }
+
+    /// The flag may be set now. Whoever sets it and ends the run of blocks anyway, as STI does, needn't say so.
+    pub(crate) fn see_interrupts(&mut self) {
+        if self.intr {
+            self.chain = 0;
         }
     }
 

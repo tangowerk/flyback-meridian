@@ -41,15 +41,16 @@ mod on {
     use crate::{global::Global, heat::Heat, mailbox, println, time, v3d::{Gpu, Progress}, world};
     use alloc::{format, string::String, vec::Vec};
     use core::arch::asm;
-    use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
     use luneo_beam_gpu::{Effect, Fit};
     use luneo_beam_proto::{Mode, dither, dithers_alike};
 
     const NAMES: [&str; 10] = ["draw", "lines", "dither", "show", "upload", "clean texture", "clean before", "clean after", "binned", "rendered"];
     /// Ticks of the timer, and how often.
     static PARTS: [[AtomicU64; 2]; NAMES.len()] = [const { [const { AtomicU64::new(0) }; 2] }; NAMES.len()];
-    /// Pictures that core 1 has made, its time for them, the longest one, and that for fetching them, in microseconds.
-    static GUEST: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    /// Pictures that core 1 has made, its time for them, the longest one, that for fetching them, and what was done
+    /// by several cores, in microseconds.
+    static GUEST: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
     static MODE: Global<Option<Mode>> = Global::new(None);
 
     /// A stick, made by scripts/bench.py: blocks with their numbers, all others are zero.
@@ -90,7 +91,20 @@ mod on {
         add(part, us * per_second() / 1_000_000);
     }
 
-    pub fn guest(took: u64, fetched: u64) {
+    /// As a guest, which can't write to the statics here: its room has the sum.
+    pub fn shared(work: impl FnOnce()) {
+        let begin = ticks();
+        work();
+        if let Some(room) = crate::cores::room() {
+            crate::heap::Room::at(room).shared.fetch_add(ticks() - begin, Relaxed);
+        }
+    }
+
+    pub fn guest(room: usize, took: u64, fetched: u64) {
+        // An app's room has no such place.
+        if !crate::heap::is_app(room) {
+            GUEST[4].fetch_add(crate::heap::Room::at(crate::heap::start(room)).shared.swap(0, Relaxed) * 1_000_000 / per_second(), Relaxed);
+        }
         GUEST[0].fetch_add(1, Relaxed);
         GUEST[1].fetch_add(took, Relaxed);
         GUEST[2].fetch_max(took, Relaxed);
@@ -115,6 +129,46 @@ mod on {
         }
     }
 
+    /// Where core 1 was when it was asked last (boot.s), 0: nobody has looked at the answer before.
+    #[unsafe(no_mangle)]
+    static sampled: AtomicU64 = AtomicU64::new(0);
+    static SAMPLING: AtomicBool = AtomicBool::new(false);
+    /// How often it was at each instruction of the kernel, in RAM behind that for `alone`.
+    const PLACES: usize = SPACE + (64 << 20);
+    const CODE: usize = 8 << 20;
+
+    fn places() -> &'static mut [u32] {
+        // SAFETY: RAM that nobody else uses, and only core 0 comes here, never twice at once.
+        unsafe { core::slice::from_raw_parts_mut(PLACES as *mut u32, CODE / 4) }
+    }
+
+    /// Call in every turn of the main loop.
+    pub fn sample() {
+        if SAMPLING.load(Relaxed) {
+            let at = sampled.swap(0, Relaxed) as usize;
+            if let Some(n) = places().get_mut(at / 4).filter(|_| at > 0) {
+                *n += 1;
+            }
+            crate::gic::sample(1);
+        }
+    }
+
+    /// `on`, `off`, or a number: so many of the places where it was most, after so many others.
+    fn samples(what: &str) -> String {
+        if what == "on" {
+            places().fill(0);
+        }
+        SAMPLING.store(what == "on", Relaxed);
+        let mut found: Vec<(u32, usize)> = places().iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, n)| (*n, 4 * i)).collect();
+        found.sort_unstable_by(|a, b| b.cmp(a));
+        let all: u32 = found.iter().map(|(n, _)| n).sum();
+        if let Ok(skip) = what.parse::<usize>() {
+            let words: Vec<String> = found.iter().skip(skip).take(40).map(|(n, at)| format!("{at:x}:{n}")).collect();
+            return words.join(" ");
+        }
+        format!("{all} samples at {} places", found.len())
+    }
+
     fn clear() {
         PARTS.iter().flatten().chain(&GUEST).for_each(|n| n.store(0, Relaxed));
         world::PARTS.iter().for_each(|n| n.store(0, Relaxed));
@@ -122,9 +176,9 @@ mod on {
 
     /// Microseconds of each part per picture of the guest.
     fn parts() -> String {
-        let [pictures, took, longest, fetched] = GUEST.each_ref().map(|n| n.load(Relaxed));
+        let [pictures, took, longest, fetched, shared] = GUEST.each_ref().map(|n| n.load(Relaxed));
         let each = |us: u64| us / pictures.max(1);
-        let mut line = format!("pictures {pictures} | guest {} | longest {longest} | fetch {}", each(took), each(fetched));
+        let mut line = format!("pictures {pictures} | guest {} | longest {longest} | shared {} | fetch {}", each(took), each(shared), each(fetched));
         for (name, [sum, _]) in NAMES.iter().zip(&PARTS) {
             line += &format!(" | {name} {}", each(sum.load(Relaxed) * 1_000_000 / per_second()));
         }
@@ -300,6 +354,7 @@ mod on {
                 format!("[pages, wrong pixels] careful {:?}, careless {:?}", LOOKS[0], LOOKS[1])
             }
             "heat" => heat(),
+            "samples" => samples(what),
             // Whether the firmware gives more than what its configuration says.
             "clock" => {
                 let hz = what.parse::<u32>().unwrap_or(1500) * 1_000_000;

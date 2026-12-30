@@ -532,9 +532,6 @@ impl Osd {
         }
         self.reset |= core::mem::take(&mut self.beam.restart);
         if self.reset && self.leave(shelf, true) {
-            if let Some(settings) = self.menu.unsaved_now() {
-                let _ = card::save(&settings);
-            }
             self.later = Some(Action::Restart);
         }
         self.act_later(audio, shelf);
@@ -563,7 +560,7 @@ impl Osd {
         let options = if opens { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
         let system = self.play.system_shown();
         let frozen = self.play.title().is_none();
-        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, layout: self.play.layout().filter(|_| opens), disk, states: &states, now: date::now() });
+        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, ahead: self.play.run_ahead(), layout: self.play.layout().filter(|_| opens), disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
@@ -797,6 +794,7 @@ impl Osd {
             Action::ResetButtons { all } => self.play.reset_buttons(all),
             Action::SetMachine(machine) => self.play.set_machine(machine.into()),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
+            Action::RunAhead(value) => self.play.set_run_ahead(value.into()),
             // What is on trial would become permanent under another name.
             Action::PreviousKernel | Action::Clock { .. } if self.clock.is_some_and(|c| c.trial) => self.menu.tell(format_args!("On trial: it is decided in a minute"), time::micros()),
             Action::Clock { fast } => {
@@ -877,6 +875,12 @@ impl Osd {
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;
+            // What was set a moment ago still waits to be saved.
+            if !cfg!(feature = "bench")
+                && let Some(settings) = self.menu.unsaved_now()
+            {
+                save(&settings);
+            }
         }
         done
     }

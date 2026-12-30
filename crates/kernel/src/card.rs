@@ -1003,6 +1003,18 @@ impl Shelf {
         self.stick(user, i, &mut |t| ask(&mut At::Disk(t), &rest))
     }
 
+    // Of what is asked most there is only one in the kernel each, not one for everybody who asks.
+
+    #[inline(never)]
+    pub fn find(&mut self, user: User, path: &str) -> Answer<luneo_beam_files::Found> {
+        self.at(user, path, |t, p| t.find(p))
+    }
+
+    #[inline(never)]
+    pub fn list(&mut self, user: User, path: &str) -> Answer<Vec<luneo_beam_files::Found>> {
+        self.at(user, path, |t, p| t.list(p))
+    }
+
     /// Asks for something on a stick, which never keeps the turn waiting: what isn't there yet comes in a later one.
     fn stick<T>(&mut self, user: User, i: usize, ask: &mut dyn FnMut(&mut Tree) -> luneo_beam_files::Answer<T, Trouble>) -> Answer<T> {
         let now = time::micros();
@@ -1209,7 +1221,7 @@ impl Shelf {
         }
         let Some(Dir { path, .. }) = scan.todo.last() else { return Poll::Ready(true) };
         let full = alloc::format!("{}{path}", scan.root);
-        let list = ready!(self.at(User::Lists, &full, |t, p| t.list(p))).unwrap_or_default();
+        let list = ready!(self.list(User::Lists, &full)).unwrap_or_default();
         scan.at = scan.todo.pop().unwrap_or_default();
         scan.found = list.into_iter();
         Poll::Ready(false)

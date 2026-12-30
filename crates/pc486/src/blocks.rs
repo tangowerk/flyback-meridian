@@ -266,10 +266,15 @@ impl<B: Bus> Blocks<B> {
         (&self.ops[b.first as usize..][..b.ops as usize], self.native.as_mut())
     }
 
-    pub fn go_on(&mut self, data: usize, linear: u32, flat: u32, block: u32) {
-        let stamp = self.stamp;
+    /// Where its instructions are in `mem`.
+    pub fn place_of(&self, block: u32) -> u32 {
+        self.blocks[block as usize].key >> 1
+    }
+
+    pub fn go_on(&mut self, way: usize, linear: u32, flat: u32, from: u32, to: u32) {
+        let (stamp, whole) = (self.stamp, self.blocks[to as usize].second == NONE);
         if let Some(native) = &mut self.native {
-            native.go_on(data, linear, stamp, flat, block);
+            native.go_on(way, (linear, stamp), flat, from, to, whole);
         }
     }
 

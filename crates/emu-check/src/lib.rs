@@ -25,6 +25,8 @@ pub const KERNAL: &[u8] = include_bytes!("../c64/kernal.bin");
 pub const DOS: &[u8] = include_bytes!("../c64/dos.bin");
 /// Shows both joysticks at $0600 and $0601, the number of pictures at $0608, the keyboard from $0610.
 pub const PROBE: &[u8] = include_bytes!("../c64/probe.prg");
+/// The border is red as long as the fire button is down, two pictures later: to see how long that takes.
+pub const LAG: &[u8] = include_bytes!("../c64/lag.prg");
 const HEAVY: &[u8] = include_bytes!("../c64/heavy.prg");
 /// Another cartridge for the machine: what is never used is different.
 fn nes_of_its_own() -> Vec<u8> {

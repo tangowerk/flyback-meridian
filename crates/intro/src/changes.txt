@@ -7,6 +7,8 @@
 *C64 and Amiga 500 games
  from the card, for keys,
  mouse and gamepad
+*NES games, two controllers
+*Games start out of a .zip
 *Apps: music, pictures and
  Ringlet, a game of light
 *An AI on a PC can see and
@@ -19,6 +21,8 @@
  and one step of undo
 *Back in a game, or fast
  forward: Alt+Page Up/Down
+*Run-ahead: games answer
+ one or two pictures sooner
 *SSH and SFTP from a PC,
  after ssh pair
 *Summer time: zone cet
