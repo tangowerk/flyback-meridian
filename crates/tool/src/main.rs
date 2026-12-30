@@ -74,11 +74,16 @@ struct Made {
     /// The argument without a name: an address or a file.
     target: String,
     wait: bool,
+    for_qemu: bool,
 }
 
 fn send(action: Action, args: &[String]) -> Result<()> {
     let made = make(action, args)?;
     let address = with_port(&made.target);
+    // Kernels from before 2026-12-30 don't refuse it themselves.
+    if made.for_qemu && !["127.", "localhost", "[::1]"].iter().any(|here| address.starts_with(here)) {
+        return Err("this kernel is built for QEMU: on a Pi it finds no card. scripts/build.sh makes one for the Pi".into());
+    }
     println!("{}", exchange(&address, &made.package)?);
     if action == Action::Install && made.wait { wait_for(&address, made.build) } else { Ok(()) }
 }
@@ -129,7 +134,7 @@ fn make(action: Action, args: &[String]) -> Result<Made> {
     let mut package = vec![0; update.package_len()];
     update.write(&key, &mut package);
     Update::open(&package, &key.verifying_key()).map_err(|e| format!("the receiver would refuse this: {e:?}"))?;
-    Ok(Made { package, build, target, wait })
+    Ok(Made { package, build, target, wait, for_qemu: luneo_beam_update::is_for_qemu(&kernel) })
 }
 
 /// Until the receiver runs this build for good, or an old one again.

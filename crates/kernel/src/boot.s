@@ -21,6 +21,11 @@
 .section .text.boot, "ax"
 .global _start
 _start:
+.if FOR_QEMU
+    b       1f
+    .ascii  "QEMU"                      // luneo_beam_update::is_for_qemu
+1:
+.endif
     mov     x19, x0                     // device tree
     mrs     x0, mpidr_el1
     tst     x0, #3

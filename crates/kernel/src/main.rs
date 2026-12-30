@@ -64,6 +64,7 @@ use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 use luneo_beam_proto::Mode;
 
+global_asm!(".equ FOR_QEMU, {}", const cfg!(feature = "qemu-card") as u32);
 global_asm!(include_str!("boot.s"));
 
 /// Peripherals as the ARM cores see them ("low peripheral" mode, the firmware's default).
