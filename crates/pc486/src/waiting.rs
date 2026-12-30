@@ -16,6 +16,8 @@ use crate::fpu::Fpu;
 use crate::segments::Segment;
 use crate::{Bus, Cpu};
 
+/// Instructions that a nap takes at most: about a millisecond at full speed. Longer would take time from others who share the processor.
+const NAP: u64 = 1 << 16;
 /// So many blocks are looked at, and where a round may begin.
 const MOST: u32 = 256;
 const BEGINS: [u32; 3] = [12, 48, 112];
@@ -78,6 +80,8 @@ pub(crate) struct Patience {
     strings: Strings,
     /// Never watch long rounds.
     short: bool,
+    /// The program has said that it has nothing to do: nothing runs before this count, or until somebody wants to interrupt.
+    nap: Option<u64>,
 }
 
 /// The processor really is where a round began.
@@ -390,6 +394,26 @@ impl<B: Bus> Cpu<B> {
     #[inline(always)]
     pub(crate) fn string_stops(&mut self, by_itself: bool) {
         self.patience.strings.cut |= !by_itself;
+    }
+
+    /// The program that runs has nothing to do for now.
+    pub(crate) fn nap(&mut self) {
+        self.patience.nap = Some(self.count + NAP);
+        // Not a part of a round, and the devices have to go on in the meantime.
+        (self.touched, self.away) = (true, true);
+    }
+
+    /// True: it naps for all of this call. A request ends it even while interrupts are off: the program is already on its way to switch them on.
+    pub(crate) fn naps(&mut self) -> bool {
+        let Some(end) = self.patience.nap else { return false };
+        if !self.intr {
+            self.count = self.count.max(end.min(self.until));
+            if self.count < end {
+                return true;
+            }
+        }
+        self.patience.nap = None;
+        self.count >= self.until
     }
 
     /// To be called before somebody looks at the processor or changes its memory, between two calls of [`Cpu::run`]: if it sleeps through a round

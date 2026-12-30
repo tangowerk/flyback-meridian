@@ -463,6 +463,17 @@ def terminal(me):
     a.type(":q\r")
     screen = a.until(r"vi /home/notes\.txt\n/$")
     assert "~" not in screen and "1 abcone" not in screen, screen
+    # The same for a text that is only read. The wheel comes as arrow keys here.
+    a.type("seq 300 | less\r")
+    screen = a.until(r"^the pipe  39 .*q end$")
+    assert screen.startswith("1\n2\n"), screen
+    a.type(" \x1b[B\x1b[B")
+    a.until(r"\A42\n(.*\n)*the pipe  80 ")
+    a.type("/^2.5\r")
+    a.until(r"\A205\n")
+    a.type("q")
+    screen = a.until(r"seq 300 \| less\n/$")
+    assert "205" not in screen, screen
     # A smaller window.
     a.size(50, 10)
     os.kill(a.pid, signal.SIGWINCH)

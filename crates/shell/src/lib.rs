@@ -8,8 +8,10 @@ mod actions;
 mod answers;
 mod awk;
 mod bar;
+mod bc;
 mod bluetooth;
 mod bootdisk;
+mod bytes;
 mod calc;
 mod call;
 mod commands;
@@ -23,8 +25,11 @@ mod filters;
 mod format;
 mod grep;
 mod hdimage;
+mod help;
 mod history;
+mod info;
 mod keys;
+mod less;
 mod marks;
 mod more;
 mod net;
@@ -41,12 +46,15 @@ mod share;
 mod sheet;
 mod ssh;
 mod streams;
+mod sums;
 mod syntax;
+mod table;
 mod text;
 mod tools;
 mod unzip;
 mod vi;
 mod walk;
+mod when;
 mod work;
 
 use alloc::{
@@ -55,7 +63,6 @@ use alloc::{
     format,
     rc::Rc,
     string::String,
-    sync::Arc,
     vec,
     vec::Vec,
 };
@@ -70,7 +77,7 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Picture, Place, Point, Transcript, World};
+use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Place, Point, Transcript, World};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -142,6 +149,8 @@ struct Listing {
     /// With what `run` finds from any folder.
     apps: bool,
     entries: Vec<Entry>,
+    /// Scripts and apps that a line may begin with, from the folders of `$PATH`.
+    programs: Option<Vec<String>>,
 }
 
 pub struct Shell {
@@ -180,8 +189,6 @@ pub struct Shell {
     guest: Option<Guest>,
     /// A command may have ended a guest that isn't in front.
     look_again: bool,
-    /// Of the guest when it was frozen: nobody can ask for it any more once it ended.
-    picture: Option<Arc<Picture>>,
     last_game: Option<(String, String)>,
     /// Nobody did anything yet.
     fresh: bool,
@@ -208,7 +215,7 @@ impl Shell {
             grab: None,
             clicked: None,
             port: Rc::default(),
-            state: Rc::default(),
+            state: Rc::new(RefCell::new(script::State::new())),
             job: None,
             tidy: None,
             past: Past::Unread,
@@ -224,7 +231,6 @@ impl Shell {
             settings: &[],
             guest: None,
             look_again: false,
-            picture: None,
             last_game: None,
             fresh: true,
             greeted: false,
@@ -256,7 +262,9 @@ impl Shell {
 
     /// A command is at work, or waits for an answer. A text that is only open doesn't count, nor waiting for a picture.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some() && !self.port.borrow().receiver && self.port.borrow().page.as_ref().is_none_or(|p| !p.is_idle()) || self.tidy.is_some() || !self.waiting.is_empty()
+        let port = self.port.borrow();
+        let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle);
+        self.job.is_some() && !waits || self.tidy.is_some() || !self.waiting.is_empty()
     }
 
     /// Lines of text on the screen: below the bar, and on all of it.
@@ -550,7 +558,9 @@ impl Shell {
         if self.is_writing() {
             let held = self.held_keys();
             let mut port = self.port.borrow_mut();
-            if let Some(page) = &mut port.page {
+            if let Some(pager) = &mut port.pager {
+                pager.wheel(lines);
+            } else if let Some(page) = &mut port.page {
                 page.wheel(lines);
             } else if let Some(call) = port.call.as_mut().filter(|_| !self.answers.is_question()) {
                 for _ in 0..lines.unsigned_abs().div_ceil(NOTCH).min(10) {
@@ -641,6 +651,10 @@ impl Shell {
 
     /// Fetches the lines from before, and writes new ones when nothing else is to be done.
     fn keep(&mut self, context: &mut Context) {
+        if core::mem::take(&mut self.port.borrow_mut().forgets) {
+            self.editor.forget();
+            self.unwritten.clear();
+        }
         let ctx = || Ctx { port: self.port.clone(), ..Ctx::default() };
         match &mut self.past {
             Past::Unread => self.past = Past::Reading(Box::pin(history::load(ctx()))),
@@ -712,12 +726,9 @@ impl Shell {
         match &now {
             Some(g) => {
                 let asked = self.answers.is_question() || self.is_writing();
-                let place = self.answers.guest(g, || world.guest_picture());
-                if g.frozen {
-                    self.picture = world.guest_picture();
-                    if !asked {
-                        self.answers.set_focus(place);
-                    }
+                let place = self.answers.guest(g);
+                if g.frozen && !asked {
+                    self.answers.set_focus(place);
                 }
                 self.last_game = world.last_game().or(self.last_game.take());
             }
@@ -726,8 +737,7 @@ impl Shell {
                 if world.opened().iter().any(|o| Some(o.id) == before) {
                     self.answers.guest_left();
                 } else {
-                    let picture = world.guest_picture().or(self.picture.take());
-                    self.answers.guest_ended(picture, world.crash());
+                    self.answers.guest_ended(world.crash());
                 }
             }
         }
@@ -752,6 +762,12 @@ impl Shell {
         let mut port = self.port.borrow_mut();
         // Whoever works in a terminal has all of it; the screen then shows the part with the cursor.
         let theirs = port.terminal;
+        if let Some(pager) = &mut port.pager {
+            let (columns, rows) = theirs.unwrap_or((self.columns, self.rows.1));
+            if let Some(sight) = pager.look(columns, rows) {
+                self.answers.page(id, sight);
+            }
+        }
         if let Some(page) = &mut port.page
             && let (columns, rows) = theirs.filter(|_| page.is_whole()).unwrap_or((self.columns, if page.is_whole() { self.rows.1 } else { self.rows.0 }))
             && let Some(sight) = page.look(columns, rows)
@@ -784,11 +800,13 @@ impl Shell {
         let mut port = self.port.borrow_mut();
         port.out.clear();
         port.reads.clear();
+        port.faults.clear();
+        port.failure = None;
         port.answer = None;
         port.optional = false;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
-        (port.page, port.call, port.secret) = (None, None, false);
+        (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
         port.scripts.clear();
         port.farewell.clear();
         if core::mem::take(&mut port.pairing) {
@@ -899,7 +917,12 @@ impl Shell {
 
     /// A text or a terminal is open and has the keys, or a question about it.
     pub fn is_writing(&self) -> bool {
-        self.port.borrow().page.is_some() || self.is_calling()
+        self.is_paging() || self.port.borrow().page.is_some() || self.is_calling()
+    }
+
+    /// The same for one that is only looked at.
+    fn is_paging(&self) -> bool {
+        self.port.borrow().pager.is_some()
     }
 
     /// The same for the terminal of another computer. It wants a line now and then, too: then the line has them.
@@ -935,7 +958,9 @@ impl Shell {
         } else {
             let mut port = self.port.borrow_mut();
             let port = &mut *port;
-            if let Some(page) = &mut port.page {
+            if let Some(pager) = &mut port.pager {
+                pager.key(key);
+            } else if let Some(page) = &mut port.page {
                 page.key(key, self.keyboard.is_shift(), self.keyboard.is_ctrl(), &mut port.clipboard);
             } else if let Some(call) = &mut port.call {
                 call.key(key, held);
@@ -955,6 +980,11 @@ impl Shell {
         match (self.answers.question(), place) {
             (Some(q), Some(p)) if (q.block, q.part) == (p.block, p.part) && self.answers.choose(p) => self.ok(p),
             (Some(_), _) => (),
+            (None, place) if self.is_paging() => {
+                if let Some(pager) = self.port.borrow_mut().pager.as_mut().filter(|_| place.is_none() || place != self.answers.transcript.focus) {
+                    pager.leave();
+                }
+            }
             (None, place) => {
                 if let Some(page) = self.port.borrow_mut().page.as_mut().filter(|_| place.is_none() || place != self.answers.transcript.focus) {
                     page.leave();
@@ -1026,6 +1056,12 @@ impl Shell {
             key => {
                 self.leave();
                 self.edit(key);
+                let port = self.port.borrow();
+                let is_enough = port.reading && port.enough.is_some_and(|n| self.editor.text().chars().count() >= n);
+                drop(port);
+                if is_enough {
+                    return self.told(self.editor.text());
+                }
             }
         }
         self.sync();
@@ -1122,6 +1158,7 @@ impl Shell {
             }
             Button::Back => Key::Escape,
             Button::Ok if self.answers.is_question() || self.is_calling() => Key::Enter,
+            Button::Ok if self.is_paging() => Key::Char(' '),
             // No new line by a remote.
             Button::Ok => return,
         };
@@ -1268,7 +1305,7 @@ impl Shell {
 
     fn entries(&self, spot: &Spot) -> Option<&[Entry]> {
         let folder = spot.folder(&self.folder);
-        self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps() && l.names == spot.names()).map(|l| &l.entries[..])
+        self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps() && l.names == spot.names() && (l.programs.is_some() || !spot.is_command())).map(|l| &l.entries[..])
     }
 
     fn complete(&mut self, back: bool) {
@@ -1283,7 +1320,7 @@ impl Shell {
             self.tab = Some(back);
             return;
         };
-        let mut lines = spot.lines(&self.editor.text(), self.editor.cursor, self.settings, entries);
+        let mut lines = spot.lines(&self.editor.text(), self.editor.cursor, &self.words(&spot), entries);
         if lines.is_empty() {
             return;
         }
@@ -1300,6 +1337,12 @@ impl Shell {
             }
             _ => self.cycle = Some((lines, at)),
         }
+    }
+
+    /// Names of settings, and of what a line may begin with, if this is its first word.
+    fn words(&self, spot: &complete::Spot) -> Vec<&str> {
+        let programs = self.listing.as_ref().filter(|_| spot.is_command()).and_then(|l| l.programs.as_deref()).unwrap_or_default();
+        self.settings.iter().copied().chain(programs.iter().map(String::as_str)).collect()
     }
 
     /// Fetches the names that Tab and the hint need.
@@ -1325,10 +1368,11 @@ impl Shell {
             let folder = spot.folder(&self.folder);
             let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
             let (apps, names) = (spot.wants_apps(), spot.names());
+            let places = spot.is_command().then(|| self.state.borrow().places());
             self.looking = Some(Box::pin(async move {
                 if let Some(names) = names {
                     let entries = commands::named(&ctx, &names).await;
-                    return Listing { names: Some(names), folder, apps, entries };
+                    return Listing { names: Some(names), folder, apps, entries, programs: None };
                 }
                 let mut entries = ctx.list(&folder).await.unwrap_or_default();
                 for other in commands::OFFERED.iter().filter(|o| apps && !path::same(o, &folder)) {
@@ -1338,7 +1382,20 @@ impl Shell {
                     let more = more.into_iter().filter(|m| m.kind == Kind::Game && !there.contains(&m.name.to_lowercase()));
                     entries.extend(more.take(MOST_FILES.saturating_sub(there.len())));
                 }
-                Listing { names: None, folder, apps, entries }
+                let has_places = places.is_some();
+                let mut programs = Vec::new();
+                for place in places.unwrap_or_default() {
+                    pause().await;
+                    for e in ctx.list(&place).await.unwrap_or_default() {
+                        match e.kind {
+                            Kind::Game => programs.push(e.name),
+                            Kind::File if commands::is_script(&e.name) => programs.push(e.name[..e.name.len() - 3].into()),
+                            _ => (),
+                        }
+                    }
+                }
+                programs.truncate(MOST_FILES);
+                Listing { names: None, folder, apps, entries, programs: has_places.then_some(programs) }
             }));
         }
     }
@@ -1351,7 +1408,7 @@ impl Shell {
         let older = self.editor.history().find_map(|h| path::behind(h, &line).filter(|rest| !rest.is_empty()).map(|rest| (rest.into(), h.into())));
         older.or_else(|| {
             let spot = self.spot().filter(|s| !s.is_empty())?;
-            spot.hint(&line, self.settings, self.entries(&spot).unwrap_or(&[]))
+            spot.hint(&line, &self.words(&spot), self.entries(&spot).unwrap_or(&[]))
         })
     }
 

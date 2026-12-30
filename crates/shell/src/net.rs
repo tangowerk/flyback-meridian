@@ -1,7 +1,8 @@
 //! `ping`, `traceroute`, `nslookup`, `dig` and `nc`.
 
 use crate::{
-    commands::usage,
+    parse::Word,
+    table::{Command, how_to},
     streams::{Batch, Input, Step, Stream},
     text,
     work::{Ctx, Res, Thing, pause},
@@ -176,30 +177,6 @@ struct Flags {
 }
 
 impl Flags {
-    /// `known`: letters, and those with a `:` behind them take a word.
-    fn of(command: &'static str, args: Vec<String>, known: &str) -> Res<Self> {
-        let mut all = Self { command, set: BTreeMap::new(), words: VecDeque::new() };
-        let mut args = args.into_iter();
-        while let Some(arg) = args.next() {
-            let Some(letters) = arg.strip_prefix('-').filter(|l| !l.is_empty()) else {
-                all.words.push_back(arg);
-                continue;
-            };
-            let mut letters = letters.chars();
-            while let Some(c) = letters.next() {
-                let Some(i) = known.find(c).filter(|_| c != ':') else { return Err(format!("{command}: there is no -{c}. {}", usage(command))) };
-                if !known[i + 1..].starts_with(':') {
-                    all.set.insert(c, String::new());
-                    continue;
-                }
-                let rest: String = letters.by_ref().collect();
-                let value = if rest.is_empty() { args.next() } else { Some(rest) };
-                all.set.insert(c, value.ok_or_else(|| format!("{command}: -{c} what? {}", usage(command)))?);
-            }
-        }
-        Ok(all)
-    }
-
     fn has(&self, c: char) -> bool {
         self.set.contains_key(&c)
     }
@@ -214,25 +191,27 @@ impl Flags {
     }
 
     fn word(&mut self, what: &str) -> Res<String> {
-        self.words.pop_front().ok_or_else(|| format!("{}: {what}? {}", self.command, usage(self.command)))
+        self.words.pop_front().ok_or_else(|| format!("{}: {what}? {}", self.command, how_to(self.command)))
     }
 
     fn end(&self) -> Res<()> {
-        if self.words.is_empty() { Ok(()) } else { Err(format!("{}: too many words. {}", self.command, usage(self.command))) }
+        if self.words.is_empty() { Ok(()) } else { Err(format!("{}: too many words. {}", self.command, how_to(self.command))) }
     }
 }
 
 /// `last`: how it went counts for the whole line.
-pub fn start(ctx: &Ctx, command: &'static str, args: Vec<String>, input: Option<Input>, last: bool) -> Input {
+pub fn start(ctx: &Ctx, command: &Command, flags: Vec<(char, String)>, words: Vec<Word>, input: Option<Input>, last: bool) -> Input {
+    let command = command.name;
+    let flags = Flags { command, set: flags.into_iter().collect(), words: words.into_iter().map(|w| w.text).collect() };
     let (ctx, told) = (ctx.clone(), Told::default());
     let to = told.clone();
     let work = async move {
         let good = match command {
-            "ping" => ping(&ctx, &to, args).await,
-            "traceroute" => traceroute(&ctx, &to, args).await,
-            "nslookup" => nslookup(&ctx, &to, args).await,
-            "dig" => dig(&ctx, &to, args).await,
-            _ => nc(&ctx, &to, args, input).await,
+            "ping" => ping(&ctx, &to, flags).await,
+            "traceroute" => traceroute(&ctx, &to, flags).await,
+            "nslookup" => nslookup(&ctx, &to, flags).await,
+            "dig" => dig(&ctx, &to, flags).await,
+            _ => nc(&ctx, &to, flags, input).await,
         };
         if !good.map_err(|why| if why.starts_with(command) { why } else { format!("{command}: {why}") })? && last {
             ctx.code(1);
@@ -348,8 +327,7 @@ fn summary(sent: usize, back: u64, times: (u64, u64, u64)) -> Vec<String> {
     all
 }
 
-async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
-    let mut flags = Flags::of("ping", args, "c:i:s:t:W:")?;
+async fn ping(ctx: &Ctx, told: &Told, mut flags: Flags) -> Res<bool> {
     let count = flags.number('c', 4, 0..=1_000_000)?;
     let every = flags.seconds('i')?.unwrap_or(SECOND).max(SECOND / 10);
     let size = flags.number('s', 56, 0..=PACKET)?;
@@ -400,8 +378,7 @@ async fn ping(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
     Ok(back > 0)
 }
 
-async fn traceroute(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
-    let mut flags = Flags::of("traceroute", args, "m:q:w:n")?;
+async fn traceroute(ctx: &Ctx, told: &Told, mut flags: Flags) -> Res<bool> {
     let most = flags.number('m', 30, 1..=255)?;
     let probes = flags.number('q', 3, 1..=8)?;
     let patience = flags.seconds('w')?.unwrap_or(2 * SECOND);
@@ -465,8 +442,7 @@ async fn traceroute(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
     Ok(false)
 }
 
-async fn nslookup(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
-    let mut flags = Flags::of("nslookup", args, "")?;
+async fn nslookup(ctx: &Ctx, told: &Told, mut flags: Flags) -> Res<bool> {
     let name = flags.word("which name")?;
     let server = flags.words.pop_front();
     flags.end()?;
@@ -496,30 +472,27 @@ async fn nslookup(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
     Ok(true)
 }
 
-async fn dig(ctx: &Ctx, told: &Told, args: Vec<String>) -> Res<bool> {
+async fn dig(ctx: &Ctx, told: &Told, mut flags: Flags) -> Res<bool> {
     let (mut server, mut name, mut kind, mut short) = (None, None, None, false);
-    let mut args = args.into_iter();
-    while let Some(arg) = args.next() {
+    if let Some(typed) = flags.set.remove(&'x') {
+        let address = typed.parse().map_err(|_| format!("-x takes an address. {}", how_to("dig")))?;
+        (name, kind) = (Some(dns::reverse(address)), Some(dns::PTR));
+    }
+    if let Some(typed) = flags.set.remove(&'t') {
+        kind = Some(dns::kind(&typed).ok_or_else(|| format!("{typed}: this kind isn't known"))?);
+    }
+    for arg in flags.words {
         match arg.as_str() {
             "+short" => short = true,
-            "-x" => {
-                let typed = args.next().unwrap_or_default();
-                let address = typed.parse().map_err(|_| format!("-x takes an address. {}", usage("dig")))?;
-                (name, kind) = (Some(dns::reverse(address)), kind.or(Some(dns::PTR)));
-            }
-            "-t" => {
-                let typed = args.next().unwrap_or_default();
-                kind = Some(dns::kind(&typed).ok_or_else(|| format!("{typed}: this kind isn't known"))?);
-            }
             a if a.starts_with('@') => server = Some(String::from(&a[1..])),
-            a if a.starts_with(['+', '-']) => return Err(format!("there is no {a}. {}", usage("dig"))),
+            a if a.starts_with('+') => return Err(format!("there is no {a}. {}", how_to("dig"))),
             // A name comes first, so that something can have the name of a kind.
             a if name.is_some() && dns::kind(a).is_some() => kind = dns::kind(a),
             a if name.is_none() => name = Some(a.into()),
-            _ => return Err(format!("too many words. {}", usage("dig"))),
+            _ => return Err(format!("too many words. {}", how_to("dig"))),
         }
     }
-    let name = name.ok_or_else(|| format!("which name? {}", usage("dig")))?;
+    let name = name.ok_or_else(|| format!("which name? {}", how_to("dig")))?;
     let kind = kind.unwrap_or(dns::A);
     let server = match server {
         Some(s) => find(ctx, &s).await?,
@@ -548,8 +521,7 @@ pub fn port(typed: &str) -> Res<u16> {
     typed.parse().ok().filter(|p| *p > 0).ok_or_else(|| format!("{typed}: a port is a number from 1 to 65535"))
 }
 
-async fn nc(ctx: &Ctx, told: &Told, args: Vec<String>, input: Option<Input>) -> Res<bool> {
-    let mut flags = Flags::of("nc", args, "luzvw:p:")?;
+async fn nc(ctx: &Ctx, told: &Told, mut flags: Flags, input: Option<Input>) -> Res<bool> {
     let wait = flags.seconds('w')?;
     let own = flags.set.get(&'p').map(|p| port(p)).transpose()?;
     if flags.has('l') {

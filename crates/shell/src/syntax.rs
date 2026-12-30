@@ -21,18 +21,22 @@ pub struct Pipeline {
 
 #[derive(Debug)]
 pub struct Stage {
+    /// Where it stands in the script.
+    pub line: u32,
     pub command: Command,
     pub redirects: Vec<Redirect>,
 }
 
 #[derive(Debug)]
 pub enum Command {
-    Simple { assigns: Vec<(String, Word)>, words: Vec<Word> },
+    Simple { assigns: Vec<Assign>, words: Vec<Word> },
     If { arms: Vec<(Rc<List>, Rc<List>)>, or_else: Option<Rc<List>> },
     /// `None`: `$@`.
     For { name: String, words: Option<Vec<Word>>, body: Rc<List> },
+    /// `for ((start; test; step))`
+    Count { parts: [Word; 3], body: Rc<List> },
     While { until: bool, test: Rc<List>, body: Rc<List> },
-    Case { word: Word, arms: Vec<(Vec<Word>, Rc<List>)> },
+    Case { word: Word, arms: Vec<(Vec<Word>, Rc<List>, After)> },
     Group(Rc<List>),
     Sub(Rc<List>),
     Function(String, Rc<Function>),
@@ -40,6 +44,25 @@ pub enum Command {
     Math(Word),
     /// `[[ ]]`
     Test(Test),
+}
+
+/// `name=word`; `adds`: `name+=word`.
+#[derive(Debug)]
+pub struct Assign {
+    pub name: String,
+    pub adds: bool,
+    pub word: Word,
+}
+
+/// How it goes on behind an arm of `case`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum After {
+    /// `;;`
+    End,
+    /// `;&`: with the commands of the next one.
+    Through,
+    /// `;;&`: looks at the next ones, too.
+    Look,
 }
 
 /// What stands in `[[ ]]`: words that are neither split nor patterns, but for the right side of `==`.
@@ -77,6 +100,8 @@ pub enum Redirect {
     ErrorToOut,
     /// `>&2`
     OutToError,
+    /// `>&1`
+    Same,
 }
 
 pub type Word = Vec<Piece>;
@@ -128,12 +153,16 @@ struct Parser {
     waits: Option<String>,
     /// Where in the last word `{`, `,` and `}` stand outside of quotes.
     marks: Vec<usize>,
+    /// A place and its line, to count on from there.
+    line: (usize, usize),
 }
 
-/// The word that a typed line still waits for, to end a text of `<<`.
+/// The word that a typed line still waits for, to end a text of `<<`. It is empty if that is there, but what is around it isn't closed.
 pub fn waits(text: &str) -> Option<String> {
     let mut p = Parser::new(text, true);
-    p.list().err().and(p.waits)
+    p.list().err()?;
+    let is_open = p.here.is_some() && p.peek().is_none();
+    p.waits.or(is_open.then(String::new))
 }
 
 pub fn parse(text: &str, typed: bool) -> Result<List, String> {
@@ -263,7 +292,7 @@ impl Parser {
     }
 
     fn within(chars: Vec<char>, depth: usize, typed: bool) -> Self {
-        Self { chars, at: 0, depth, things: 0, typed, here: None, waits: None, marks: Vec::new() }
+        Self { chars, at: 0, depth, things: 0, typed, here: None, waits: None, marks: Vec::new(), line: (0, 1) }
     }
 
     fn peek(&self) -> Option<char> {
@@ -280,6 +309,26 @@ impl Parser {
             self.at += text.chars().count();
         }
         found
+    }
+
+    /// The line that it is in.
+    fn line(&mut self) -> usize {
+        let (from, line) = self.line;
+        let breaks = |c: &[char]| c.iter().filter(|c| **c == '\n').count();
+        let to = self.at.min(self.chars.len());
+        let line = if to < from { line - breaks(&self.chars[to..from]) } else { line + breaks(&self.chars[from..to]) };
+        self.line = (to, line);
+        line
+    }
+
+    /// For what stands inside of it here.
+    fn inner(&mut self, chars: Vec<char>, typed: bool) -> Self {
+        Self { things: self.things, line: (0, self.line()), ..Self::within(chars, self.depth, typed) }
+    }
+
+    /// At what ends an arm of `case`.
+    fn ends_arm(&self) -> bool {
+        self.peek() == Some(';') && matches!(self.ahead(1), Some(';' | '&'))
     }
 
     fn says(&self, what: &str) -> String {
@@ -347,7 +396,7 @@ impl Parser {
             self.lines();
             match self.peek() {
                 None | Some(')') => return Ok(all),
-                Some(';') if self.ahead(1) == Some(';') => return Ok(all),
+                _ if self.ends_arm() => return Ok(all),
                 Some(';') => return Err(self.says("a command is missing before ;")),
                 _ if RESERVED.contains(&self.plain().as_str()) => return Ok(all),
                 _ => (),
@@ -355,7 +404,7 @@ impl Parser {
             all.push(self.chain()?);
             self.blanks();
             match self.peek() {
-                Some(';') if self.ahead(1) != Some(';') => self.at += 1,
+                Some(';') if !self.ends_arm() => self.at += 1,
                 Some('&') => return Err(self.says("&: one thing at a time, nothing goes on in the background")),
                 Some('(') => return Err(self.says("( has to be in quotes here")),
                 _ => (),
@@ -388,24 +437,31 @@ impl Parser {
     fn pipeline(&mut self) -> Result<Pipeline, String> {
         let not = self.word_is("!");
         self.blanks();
-        let mut stages = vec![Rc::new(self.stage()?)];
+        let mut stages = Vec::new();
         loop {
+            let mut stage = self.stage()?;
             self.blanks();
             if self.peek() != Some('|') || self.ahead(1) == Some('|') {
+                stages.push(Rc::new(stage));
                 return Ok(Pipeline { not, stages });
             }
             self.at += 1;
+            // `|&`, as bash has it.
+            if self.eat("&") {
+                stage.redirects.push(Redirect::ErrorToOut);
+            }
+            stages.push(Rc::new(stage));
             self.lines();
             if stages.len() == MOST_STAGES {
                 return Err(self.says(&format!("more than {MOST_STAGES} commands in a pipe")));
             }
-            stages.push(Rc::new(self.stage()?));
         }
     }
 
     fn stage(&mut self) -> Result<Stage, String> {
         self.things += 2;
         self.thing()?;
+        let line = self.line() as u32;
         let command = match self.plain().as_str() {
             "if" => self.choice()?,
             "for" => self.each()?,
@@ -448,14 +504,14 @@ impl Parser {
                 Command::Sub(list)
             }
             name if is_name(name) && self.is_function(name.chars().count()) => self.function(false)?,
-            _ => return self.simple(),
+            _ => return self.simple(line),
         };
         let mut redirects = Vec::new();
         loop {
             self.blanks();
             match self.redirect()? {
                 Some(r) => redirects.push(r),
-                None => return Ok(Stage { command, redirects }),
+                None => return Ok(Stage { line, command, redirects }),
             }
         }
     }
@@ -568,6 +624,18 @@ impl Parser {
 
     fn each(&mut self) -> Result<Command, String> {
         self.word_is("for");
+        self.blanks();
+        if self.eat("((") {
+            let all = self.math_text()?;
+            let mut parts = all.split(|c| *c == ';');
+            let (Some(a), Some(b), Some(c), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+                return Err(self.says("for: like ((i = 0; i < 5; i++))"));
+            };
+            let parts = [self.math_word(a.into())?, self.math_word(b.into())?, self.math_word(c.into())?];
+            self.blanks();
+            self.eat(";");
+            return Ok(Command::Count { parts, body: self.doing("for")? });
+        }
         let name = self.name("for")?;
         self.lines();
         let mut words = None;
@@ -615,9 +683,10 @@ impl Parser {
             self.deeper()?;
             let list = self.list()?;
             self.depth -= 1;
-            arms.push((patterns, Rc::new(list)));
             self.lines();
-            if !self.eat(";;") {
+            let after = [(";;&", After::Look), (";;", After::End), (";&", After::Through)].into_iter().find(|a| self.eat(a.0));
+            arms.push((patterns, Rc::new(list), after.map_or(After::End, |a| a.1)));
+            if after.is_none() {
                 self.expect("esac", "case")?;
                 return Ok(Command::Case { word, arms });
             }
@@ -679,6 +748,9 @@ impl Parser {
             if self.eat("<") {
                 return self.here().map(Some);
             }
+            if self.eat("&-") {
+                return Ok(Some(Redirect::In(vec![Piece::Text { text: "/dev/null".into(), quoted: true }])));
+            }
             if self.peek() == Some('>') || self.peek() == Some('&') {
                 return Err(self.says("only < file is known"));
             }
@@ -690,10 +762,16 @@ impl Parser {
         }
         if self.eat("&") {
             let to = self.plain();
+            // `>& file`, as csh and bash have it.
+            if number.is_none() && !to.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
+                self.blanks();
+                return Ok(Some(Redirect::Both(self.file(">&")?, false)));
+            }
             self.at += to.chars().count();
             return match (error, to.as_str()) {
                 (true, "1") => Ok(Some(Redirect::ErrorToOut)),
                 (false, "2") => Ok(Some(Redirect::OutToError)),
+                (true, "2") | (false, "1") => Ok(Some(Redirect::Same)),
                 (true, "-") => Ok(Some(Redirect::NoErrors)),
                 (false, "-") => Ok(Some(Redirect::NoOut)),
                 _ => Err(self.says("only 2>&1 and >&2 are known")),
@@ -745,7 +823,7 @@ impl Parser {
         }
         self.deeper()?;
         let mut word = Vec::new();
-        let mut inner = Self { things: self.things, ..Self::within(text, self.depth, true) };
+        let mut inner = self.inner(text, true);
         inner.quoted_up_to(None, &mut word)?;
         self.things = inner.things;
         self.depth -= 1;
@@ -759,7 +837,7 @@ impl Parser {
         self.word()
     }
 
-    fn simple(&mut self) -> Result<Stage, String> {
+    fn simple(&mut self, line: u32) -> Result<Stage, String> {
         let (mut assigns, mut words, mut redirects) = (Vec::new(), Vec::<Word>::new(), Vec::new());
         loop {
             self.blanks();
@@ -775,11 +853,12 @@ impl Parser {
             if words.is_empty()
                 && let Some(Piece::Text { text, quoted: false }) = word.first_mut()
                 && let Some((name, rest)) = text.split_once('=')
-                && is_name(name)
+                && let bare = name.strip_suffix('+').unwrap_or(name)
+                && is_name(bare)
             {
-                let name = name.into();
+                let (adds, name) = (bare.len() < name.len(), bare.into());
                 *text = rest.into();
-                assigns.push((name, word));
+                assigns.push(Assign { name, adds, word });
             } else {
                 self.spread(from, word, &mut words)?;
             }
@@ -793,7 +872,7 @@ impl Parser {
             };
             return Err(self.says(why));
         }
-        Ok(Stage { command: Command::Simple { assigns, words }, redirects })
+        Ok(Stage { line, command: Command::Simple { assigns, words }, redirects })
     }
 
     /// The word that was read from there. `{a,b}` and `{1..9}` make several of it.
@@ -811,7 +890,7 @@ impl Parser {
                 Some(Ok(some)) => {
                     for text in some.into_iter().rev() {
                         self.things += text.len() / THING;
-                        let mut p = Self::within(text, self.depth, self.typed);
+                        let mut p = Self { line: (0, self.line()), ..Self::within(text, self.depth, self.typed) };
                         let word = p.word()?;
                         self.things += p.things;
                         self.thing()?;
@@ -956,7 +1035,8 @@ impl Parser {
         let text: String = rest[..end].iter().collect();
         self.at += end + 2;
         self.deeper()?;
-        let mut inner = Self { things: self.things + 1, ..Parser::within(text.chars().collect(), self.depth, self.typed) };
+        self.things += 1;
+        let mut inner = self.inner(text.chars().collect(), self.typed);
         let list = inner.list()?;
         self.things = inner.things;
         self.depth -= 1;
@@ -1011,6 +1091,11 @@ impl Parser {
 
     /// Behind `((`, up to `))`.
     fn math(&mut self) -> Result<Word, String> {
+        let text = self.math_text()?;
+        self.math_word(text)
+    }
+
+    fn math_text(&mut self) -> Result<Vec<char>, String> {
         let from = self.at;
         let mut open = 0;
         loop {
@@ -1030,8 +1115,12 @@ impl Parser {
         if !self.eat("))") {
             return Err(self.says("$((: )) is missing"));
         }
+        Ok(inner)
+    }
+
+    fn math_word(&mut self, text: Vec<char>) -> Result<Word, String> {
         self.deeper()?;
-        let mut inner = Self { things: self.things, ..Parser::within(inner, self.depth, true) };
+        let mut inner = self.inner(text, true);
         let mut math = Vec::new();
         inner.quoted(&mut math)?;
         self.things = inner.things;
@@ -1050,6 +1139,11 @@ impl Parser {
         let length = self.peek() == Some('#') && self.ahead(1) != Some('}');
         self.at += length as usize;
         let mut name = self.long_name();
+        // `${!x}`: the value of what is in x.
+        if name.is_empty() && self.peek() == Some('!') && self.ahead(1).is_some_and(|c| c.is_alphabetic() || c == '_') {
+            self.at += 1;
+            name = format!("!{}", self.long_name());
+        }
         if name.is_empty()
             && let Some(c) = self.peek().filter(|c| "?#@*$!-".contains(*c))
         {

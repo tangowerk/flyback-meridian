@@ -111,6 +111,11 @@ impl Editor {
         self.older = None;
     }
 
+    pub fn forget(&mut self) {
+        self.history.clear();
+        self.older = None;
+    }
+
     /// Lines from an earlier time, oldest first.
     pub fn recall(&mut self, lines: Vec<String>) {
         let newer = core::mem::take(&mut self.history);

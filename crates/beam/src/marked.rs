@@ -99,7 +99,7 @@ impl Transcript {
         match b.parts.get(part)? {
             Part::Text(lines) => lines.get(p.line).map(flat),
             Part::Items(items) => items.get(p.line).map(item),
-            Part::Guest { title, lines, .. } => p.line.checked_sub(1).map_or(Some(title.clone()), |l| lines.get(l).map(flat)),
+            Part::Guest { title, stands, lines } => p.line.checked_sub(1).map_or_else(|| Some(format!("{title}  {}", stands.words())), |l| lines.get(l).map(flat)),
             Part::Slider { name, value, .. } => Some(format!("{name} {value}")),
             _ => None,
         }

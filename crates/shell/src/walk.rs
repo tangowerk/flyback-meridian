@@ -18,8 +18,8 @@ const DEEPEST: usize = 200;
 /// What it says then.
 pub const TOO_MANY: &str = "more than 10000 files at once";
 
-pub fn few(all: &[Found]) -> Res<()> {
-    if all.len() > MOST_FILES { Err(TOO_MANY.into()) } else { Ok(()) }
+pub fn few(files: usize) -> Res<()> {
+    if files > MOST_FILES { Err(TOO_MANY.into()) } else { Ok(()) }
 }
 
 fn not_too_many(n: usize) -> Res<()> {
@@ -53,6 +53,11 @@ impl<T> Walk<T> {
         self.0.len()
     }
 
+    /// Whether the entry that came last was the last one of its folder.
+    pub fn is_last(&self) -> bool {
+        self.0.last().is_none_or(|open| open.1.as_slice().is_empty())
+    }
+
     pub fn next(&mut self) -> Option<Way<'_, T>> {
         if self.0.last()?.1.as_slice().is_empty() {
             return self.0.pop().map(|(folder, _)| Way::Out(folder));
@@ -65,7 +70,10 @@ impl<T> Walk<T> {
 /// What `ls` shows: folders and what of them.
 #[derive(Default)]
 pub struct Listed {
-    all: VecDeque<(String, vec::IntoIter<Entry>)>,
+    /// The words above a folder, its path, what is in it.
+    all: VecDeque<(Option<String>, String, vec::IntoIter<Entry>)>,
+    /// Something was said already.
+    begun: bool,
     n: usize,
     /// How wide the names are, for sizes and times behind them.
     long: Option<(usize, Zone)>,
@@ -75,14 +83,25 @@ pub struct Listed {
 
 impl Listed {
     pub fn add(&mut self, folder: &str, some: Vec<Entry>) -> Res<()> {
+        self.push(None, folder, some)
+    }
+
+    /// The same with its name above it.
+    pub fn below(&mut self, title: &str, folder: &str, some: Vec<Entry>) -> Res<()> {
+        // The name counts, too: an empty folder also needs its line.
+        self.n += 1;
+        self.push(Some(format!("{title}:")), folder, some)
+    }
+
+    fn push(&mut self, title: Option<String>, folder: &str, some: Vec<Entry>) -> Res<()> {
         self.n += some.len();
         not_too_many(self.n)?;
-        self.all.push_back((folder.into(), some.into_iter()));
+        self.all.push_back((title, folder.into(), some.into_iter()));
         Ok(())
     }
 
     pub fn long(&mut self, most: usize, zone: Zone) {
-        let names = self.all.iter().flat_map(|(_, some)| some.as_slice()).map(|e| e.name.chars().count());
+        let names = self.all.iter().flat_map(|(_, _, some)| some.as_slice()).map(|e| e.name.chars().count());
         self.long = Some((names.max().unwrap_or(0).min(most), zone));
     }
 
@@ -96,12 +115,22 @@ impl Stream for Listed {
         Box::pin(async {
             pause().await;
             let mut out = Vec::new();
-            while let Some((folder, some)) = self.all.front_mut().filter(|_| out.len() < 256) {
+            while let Some((title, folder, some)) = self.all.front_mut().filter(|_| out.len() < 256) {
+                if let Some(title) = title.take() {
+                    if self.begun {
+                        out.push(Thing::Row(Vec::new(), None));
+                    }
+                    out.push(Thing::Row(text::line(Ink::Dim, title), None));
+                    self.begun = true;
+                }
                 let Some(e) = some.next() else {
                     self.all.pop_front();
                     continue;
                 };
+                self.begun = true;
                 out.push(match self.long {
+                    // A folder by the words that were typed for it (`ls -d ../texts`).
+                    None if e.name.contains('/') || matches!(e.name.as_str(), "." | ".." | "~") => Thing::Entry(Found::new(path::whole(folder, &e.name), e)),
                     None => Thing::Entry(Found::new(path::join(folder, &e.name), e)),
                     // A line each, so that the columns stand below each other.
                     Some((longest, zone)) => {

@@ -24,6 +24,8 @@ const STATE: &[u8; 4] = b"LBP3";
 const OLD_STATE: &[u8; 4] = b"LBP2";
 /// Pictures until it runs, whatever it does.
 const START: u32 = 300;
+/// So many pictures the machine goes on while its disk doesn't answer.
+const PATIENT: u32 = 60;
 /// So many pictures of another kind, and the signal changes.
 const SURE: u32 = 12;
 /// Ctrl, Alt and Del, one of each two, and the pictures the machine has to start again then.
@@ -91,6 +93,8 @@ pub struct Pc {
     other: (usize, u32),
     /// The picture that runs isn't complete, and ends there. What is too short by less than an instruction, in ns.
     halfway: bool,
+    /// So many pictures in a row the disk hasn't answered.
+    waited: u32,
     end: u64,
     rest: u64,
     anew: Option<Progress>,
@@ -99,9 +103,9 @@ pub struct Pc {
     time: u64,
 }
 
-/// In MB. A guest that is built in has 32 MB for everything: 16 would leave nothing for a state.
+/// In MB, in a room of 32 MB for everything: 16 would leave nothing for a state.
 pub(crate) const MEMORY: u8 = 8;
-/// The same in the larger room of an app from a file.
+/// The same in the large room of an app from a file, on a Pi with 2 GB or more.
 pub(crate) const MEMORY_OF_APP: u8 = 16;
 /// Pieces of 64 KB of its disk: with more of them a state wouldn't find room.
 const PIECES: usize = 16;
@@ -134,6 +138,7 @@ impl Pc {
             screen: FINE,
             other: (FINE, 0),
             halfway: false,
+            waited: 0,
             end: 0,
             rest: 0,
             anew: None,
@@ -208,13 +213,23 @@ impl Pc {
             }
         }
         self.halfway = true;
-        while !self.core.run_to(self.end) {
+        let mut patient = false;
+        while !self.core.run_to(self.end, patient) {
             let Some(asked) = self.core.asked() else { break };
             let asked = match asked {
                 Asked::Read { from, len } => hard::Asked::Read { from: from * SECTOR as u64, len: *len },
                 Asked::Write { from, data } => hard::Asked::Write { from: from * SECTOR as u64, data },
             };
-            let Some(answer) = self.image.serve(asked) else { return false };
+            let Some(answer) = self.image.serve(asked) else {
+                // It comes between two pictures. The machine goes on meanwhile, or its music would stop; but not for so long that it gives up.
+                if self.waited >= PATIENT {
+                    return false;
+                }
+                self.waited += 1;
+                patient = true;
+                continue;
+            };
+            self.waited = 0;
             self.core.answer(answer.as_deref().ok());
             self.started = START;
         }

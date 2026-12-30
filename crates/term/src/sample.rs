@@ -1,7 +1,7 @@
 //! Made-up transcripts, for looking at the screen without a shell: examples/render.rs and the kernel's feature `home-test`.
 
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Bar, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Picture, Place, Point, Row, Span, Transcript};
+use luneo_beam_home::{Bar, Block, Cell, Cells, Ink, Item, Letters, Line, Page, Part, Place, Point, Row, Span, Stands, Transcript};
 use luneo_beam_home::bar::{Entry, Hanging, Kind};
 
 pub const NAMES: [&str; 15] = ["files", "guest", "menu", "program", "view", "called", "states", "fresh", "machine", "editor", "vi", "long", "pc", "c64", "marked"];
@@ -53,10 +53,9 @@ pub fn transcript(name: &str) -> Transcript {
         }
         "guest" => {
             t.blocks = vec![
-                block("run lanterns.crt", vec![Part::Guest { title: "lanterns.crt".into(), still: Some(Arc::new(picture(1))), lines: vec![] }]),
-                block("run ball", vec![Part::Guest {
-                    title: "ball".into(), still: None, lines: vec![],
-                }]),
+                block("run lanterns.crt", vec![Part::Guest { title: "lanterns.crt".into(), stands: Stands::Ended, lines: vec![vec![span(Ink::Bright, "crashed: it wrote where nothing is its own")]] }]),
+                block("run orbit.d64", vec![Part::Guest { title: "orbit".into(), stands: Stands::Open, lines: vec![] }]),
+                block("run ball", vec![Part::Guest { title: "ball".into(), stands: Stands::Here, lines: vec![] }]),
                 block("ball.speed", vec![Part::Slider { name: "ball.speed".into(), value: 3, min: 0, max: 7 }]),
             ];
             (t.typing, t.cursor, t.hint) = ("run or".into(), 6, "bit.d64".into());
@@ -217,44 +216,3 @@ fn item(name: &str, note: &str, is_folder: bool) -> Item {
     Item { name: name.into(), note: note.into(), is_folder }
 }
 
-/// A picture like that of a game. 0: a ball over hills, larger.
-pub fn picture(n: usize) -> Picture {
-    let (w, h) = if n == 0 { (384, 272) } else { (96, 68) };
-    let mut pixels = Vec::with_capacity(w * h);
-    for y in 0..h as i32 {
-        for x in 0..w as i32 {
-            let far = y * 255 / h as i32;
-            pixels.push(if n == 0 {
-                let (dx, dy, r) = (x - 130, y - 110, 62);
-                let wave = |x: i32, long: i32| { let p = x.rem_euclid(long) * 2 - long; long * long / 4 - p * p / 4 };
-                let hill = 14 + wave(x, 90) * 26 / 2025 + wave(x + 30, 37) * 8 / 342;
-                if dx * dx + dy * dy < r * r {
-                    let z = (r * r - dx * dx - dy * dy).isqrt();
-                    // Tiles that get narrower towards the edge.
-                    let (u, v) = ((dx * 100 / (z + r) + 200) / 25, (dy * 100 / (z + r) + 200) / 25);
-                    let light = (110 + (z * 2 - dx - dy) * 145 / 150).clamp(60, 255);
-                    let (r, g, b) = if (u + v) % 2 == 0 { (240, 70, 60) } else { (250, 240, 230) };
-                    rgb(r * light / 255, g * light / 255, b * light / 255)
-                } else if y > h as i32 - hill {
-                    0x24_143F
-                } else {
-                    rgb(40 + far * 200 / 255, 20 + far * 90 / 255, 90 + far * 20 / 255)
-                }
-            } else {
-                let at = 10 + 17 * n as i32;
-                match (x, y) {
-                    _ if y > 52 => 0x8A_5A2A,
-                    _ if y > 49 => 0x50_A040,
-                    _ if (at..at + 5).contains(&x) && y > 36 => 0xF4_C08A,
-                    _ if (14..30).contains(&x) && (10..15).contains(&y) || (60..78).contains(&x) && (17..22).contains(&y) => 0xFF_FFFF,
-                    _ => 0x70_70E8,
-                }
-            });
-        }
-    }
-    Picture { width: w, height: h, pixels }
-}
-
-fn rgb(r: i32, g: i32, b: i32) -> u32 {
-    ((r as u32) << 16) | ((g as u32) << 8) | b as u32
-}

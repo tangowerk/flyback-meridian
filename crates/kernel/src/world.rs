@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time, zipped};
+use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time, zipped};
 use alloc::{borrow::Cow, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
@@ -613,7 +613,7 @@ impl World for Turn<'_> {
             return Poll::Ready(Ok(Vec::new()));
         }
         ready!(self.shelf.apps())?;
-        Poll::Ready(Ok(self.shelf.remarks()))
+        Poll::Ready(Ok(self.shelf.remarks().into_iter().chain(self.shelf.missing()).collect()))
     }
 
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {
@@ -1023,7 +1023,7 @@ impl World for Turn<'_> {
         let names = self.names();
         let front = self.play.guest().is_some();
         let one = |(i, o): (usize, crate::play::Opened)| Open {
-            id: o.id, title: o.title.to_string(), what: o.system.about().title, folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole, picture: self.play.picture_of(o.id),
+            id: o.id, title: o.title.to_string(), what: o.system.about().title, folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole,
         };
         self.play.opened().enumerate().map(one).collect()
     }
@@ -1202,6 +1202,12 @@ impl World for Turn<'_> {
         (has(Output::Crt), has(Output::Hdmi))
     }
 
+    fn memory(&self) -> Vec<(&'static str, u64, u64)> {
+        let (used, free) = (heap::kernel_used(), heap::kernel_free());
+        let (open, room) = (self.play.opened().filter(|o| o.whole).count(), heap::for_games());
+        [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
+    }
+
     fn now(&self) -> u64 {
         date::now()
     }
@@ -1257,6 +1263,10 @@ impl Parts {
 /// A test wants both outputs from now on: with an adapter that takes the picture from the TV set.
 #[cfg(feature = "test-keys")]
 pub static BOTH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// For the probe whose pictures have one colour each: whether a test looks at them, how many were drawn since then, and how many of them had two.
+#[cfg(feature = "test-keys")]
+pub static COLOURS: [core::sync::atomic::AtomicU32; 3] = [const { core::sync::atomic::AtomicU32::new(0) }; 3];
 
 /// A mode that a test wants, whatever is on the screen: only one of the output there is.
 #[cfg(feature = "test-keys")]
@@ -1396,6 +1406,11 @@ impl Test {
                 MODE.0.set(Some(mode));
                 "asked".to_string()
             })),
+            "colours" => {
+                let [_, drawn, mixed] = COLOURS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
+                COLOURS[0].store((path == "on") as u32, core::sync::atomic::Ordering::Relaxed);
+                Poll::Ready(Ok(format!("{drawn} drawn, {mixed} mixed")))
+            }
             // `card|` what it is; `card|START|BLOCKS|COMMANDS`, behind it `far` or `self`, see `Card::measure`.
             "card" => Poll::Ready(crate::sd::Card::started().and_then(|card| if path.is_empty() { Ok(card.about()) } else {
                 let (each, count) = (from as usize, b.parse().unwrap_or(1));
@@ -1432,7 +1447,8 @@ impl Test {
                 Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
             }
             "passes" => Poll::Ready(Ok({ let door = w.door(); format!("{:?} {:?}", door.passes, door.app_asks) })),
-            "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if o.picture.is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
+            // "picture": it has drawn one.
+            "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if w.play.picture_of(o.id).is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
             "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),
             "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },
             "bring" => w.bring(path.parse().unwrap_or(0)).map(small),

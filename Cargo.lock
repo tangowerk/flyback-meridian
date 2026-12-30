@@ -773,6 +773,7 @@ dependencies = [
  "luneo-beam-tty",
  "luneo-beam-zip",
  "miniz_oxide",
+ "sha2",
 ]
 
 [[package]]

@@ -120,6 +120,8 @@ mod trouble {
     pub const DRAWS: u8 = 58;
     pub const TAKES_TILES: u8 = 64;
     pub const HELPER_DRAWS: u8 = 65;
+    /// Nothing bad at all: each picture has one colour, and never that of the one before.
+    pub const COLOURS: u8 = 66;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
@@ -520,6 +522,10 @@ impl Probe {
             trouble::SIZES => self.chips.small ^= true,
             trouble::ROOM => trouble::whole_room(),
             trouble::FLUSHES => trouble::flush(crew),
+            trouble::COLOURS => {
+                self.chips.colour = [0; 3];
+                self.chips.colour[self.chips.frames as usize % 3] = 0xFF;
+            }
             trouble::DATA if self.own.is_none() => {
                 self.own = Some((0, trouble::micros()));
                 self.wish = Some(Wish::Read { file: crate::DATA.into(), from: 0, len: crate::MOST });
