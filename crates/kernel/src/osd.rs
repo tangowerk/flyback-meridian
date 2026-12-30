@@ -139,6 +139,10 @@ impl Keys {
                 self.reset.set(true);
             }
         }
+        // The menu key as the right Amiga key, which many keyboards don't have: with Ctrl and the left one it restarts the machine.
+        if key == Key::Keyboard(0x65) && down && self.game.get() && change(&self.typed, |typed| typed.is_amiga()) {
+            return;
+        }
         // What the menu has seen going down it must see going up.
         let game = self.game.get() && down;
         let shell = self.shell.get() && down;

@@ -73,6 +73,8 @@ A game or the shell can be pulled down at the bar with the mouse, as on an Amiga
 In the picture viewer the wheel goes to the next picture, in the music player through the list.
 
 Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps its state, a text that isn't saved is lost.
+In an Amiga the Windows keys are the Amiga keys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
+On a keyboard without a right one the menu key does it, pressed last.
 
 It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends
 in `.sh` is a program: its name starts it, from the same folder or from `/programs`. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script

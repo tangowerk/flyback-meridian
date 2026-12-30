@@ -2922,6 +2922,21 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("game in ", 2, timeout=20), "no reset"
         # What it left on the disk makes another sum: only that nothing goes wrong.
         until(10)
+        # The keys of an Amiga that restart it, and nothing else: it stands at its beginning until one of them goes up. The menu key is the right Amiga key, too.
+        for held in (("[e0+e3+e7", "]e7+e3+e0"), ("[e0+e3", "[65", "]65+e3+e0")):
+            before = until(value("d5") + 5)
+            press(*held[:-1])
+            end = time.monotonic() + 20
+            while value("pc") != 0xFC0008:
+                assert time.monotonic() < end, "the keys don't restart it"
+            time.sleep(0.5)
+            assert value("pc") == 0xFC0008, "it doesn't wait for the keys"
+            press(held[-1])
+            end = time.monotonic() + 60
+            while value("d5") >= before:
+                assert time.monotonic() < end, "it doesn't start again"
+            until(3)
+        assert wait.log().count("game in ") == 2 and "restart by" not in wait.log(), "more than the Amiga has started again"
         ask("start|/games/c64/Probe.prg", 'Ok("done")')
         assert wait("game in 384x272", timeout=20), "no other game"
         time.sleep(1)

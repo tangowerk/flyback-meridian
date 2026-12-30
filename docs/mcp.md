@@ -40,6 +40,8 @@ and keeps no secrets: if a question has to be answered, `ssh ADDRESS` in a termi
 Beam's own menu bar is always at the top of the shell; over a game `F12` calls it, and the game stands still as long. Arrows, `enter`, `escape` and first letters are enough for all of it, the mouse works, too, and
 `screenshot` shows it. `status` says so if it is there. A picture that was pulled down at its bar is in it with what is behind.
 
+`ctrl+amiga+rightamiga` restarts an Amiga and nothing else. `ctrl+alt+delete` is Beam's own and restarts the whole device, also from a PC's system.
+
 `press` with `alt+pagedown` and a `hold_ms` lets a game run as fast as it can, for example while it loads; `alt+pageup` goes back in it, and `alt+end` switches the speed on and off.
 
 Those that press or change something can return the next picture at once (`look`).
