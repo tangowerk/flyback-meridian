@@ -109,7 +109,7 @@ The same shell answers over SSH, with the same picture of it on the screen and i
 
 From then on `ssh ADDRESS` gives the shell, `ssh ADDRESS 'ls /games'` the answer of a single line as text with its exit status, and `scp`, `sftp` and file managers (`sftp://ADDRESS/games`) reach the
 files. What the device starts from (files in `/`, `overlays`, `ssh`) can only be read there. A running game goes on meanwhile; `freeze` stops it, `go` lets it go on. There is one shell, so a second PC takes the place of the first
-one; files can be copied beside it. `ssh` alone tells who may come in, `ssh forget 1` takes that back, `ssh off` closes the door until `ssh on`.
+one; files can be copied beside it. `ssh` alone tells who may come in, `ssh remove 1` takes that back, `ssh off` closes the door until `ssh on`.
 
 ### By an AI
 

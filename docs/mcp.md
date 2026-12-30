@@ -60,7 +60,7 @@ That never calls the menu bar over a game, as a hand on the mouse does by pushin
 - **Any key, button or mouse at the TV set goes first.** What is held from afar is let go before that key counts, and for five seconds after the last one nothing from afar gets in; the AI is told so. Pictures, the shell's
   lines and files still work meanwhile.
 - One program at a time. Whether another PC may come in can only be answered at the device.
-- `ssh forget 1` takes it back from a PC, `ssh off` closes the door for all.
+- `ssh remove 1` takes it back from a PC, `ssh off` closes the door for all.
 
 ## The protocol
 

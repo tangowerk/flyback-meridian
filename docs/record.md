@@ -74,4 +74,4 @@ packed, or the ring is nearly full, that picture is dropped and counted.
 | `0x4000_0000` to `0x6000_0000` | while something is recorded: the picture before, then the ring. More than a minute of the start screen |
 | `0x1A00_0000` to `0x2000_0000` | the same on a Pi with 1 GB |
 
-The recording ends when the connection does, when the PC may not come in any more (`ssh off`, `ssh forget`), and when nobody has come for it after two minutes.
+The recording ends when the connection does, when the PC may not come in any more (`ssh off`, `ssh remove`), and when nobody has come for it after two minutes.

@@ -47,7 +47,7 @@ pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             let off = words == ["off"];
             ctx.now(move |w| (w.door().off, w.door().changed) = (off, true)).await;
         }
-        ["forget", who] => {
+        ["remove" | "forget", who] => {
             let who = String::from(*who);
             let gone = ctx.now(move |w| {
                 let door = w.door();
@@ -65,7 +65,7 @@ pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             }
             return Ok(rows(hosts.into_iter().map(|(name, print)| [text::span(Ink::Normal, format!("{name}  ")), text::span(Ink::Dim, print)].into()).collect()));
         }
-        ["hosts", "forget", name] => {
+        ["hosts", "remove" | "forget", name] => {
             let who = String::from(*name);
             let gone = ctx.now(move |w| {
                 let door = w.door();
@@ -78,7 +78,7 @@ pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             return if gone.await { Ok(Fixed::row(text::line(Ink::Normal, format!("{name} is asked for its key again.")))) } else { Err(format!("ssh: {name} isn't known. ssh hosts shows them")) };
         }
         ["key"] => return key(ctx).await,
-        _ => return Err(format!("ssh: {}", crate::commands::usage("ssh"))),
+        _ => return Err(format!("ssh: {}: what about it? {}", words.join(" "), crate::table::how_to("ssh"))),
     }
     Ok(rows(ctx.now(|w| state(w.door())).await))
 }

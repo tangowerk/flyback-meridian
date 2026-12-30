@@ -225,10 +225,9 @@ impl Stream for Seq {
     }
 }
 
-pub fn seq(args: &[&str]) -> Res<Input> {
+/// `wide`: all as wide as the widest, with zeros in front.
+pub fn seq(wide: bool, args: &[&str]) -> Res<Input> {
     let mut n = Vec::new();
-    // -w: all as wide as the widest, with zeros in front.
-    let (wide, args) = if args.first() == Some(&"-w") { (true, &args[1..]) } else { (false, args) };
     for a in args {
         n.push(calc::value(a).ok_or_else(|| format!("seq: {a} isn't a number"))?);
     }

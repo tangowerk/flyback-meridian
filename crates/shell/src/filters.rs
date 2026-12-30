@@ -99,36 +99,24 @@ pub struct CutHow {
     only: bool,
 }
 
-/// Takes the options out of the words.
-pub fn cut_how(args: &mut Vec<crate::parse::Word>, usage: &str) -> Res<CutHow> {
+pub fn cut_how(flags: &[(char, String)], usage: &str) -> Res<CutHow> {
     let (mut fields, mut letters, mut by, mut only) = (None, None, '\t', false);
-    let mut rest = Vec::new();
-    let mut words = core::mem::take(args).into_iter();
-    while let Some(w) = words.next() {
-        let mut option = w.text.strip_prefix('-').filter(|o| !o.is_empty()).unwrap_or_default().chars();
-        match option.next() {
-            None => rest.push(w),
-            Some('s') if option.as_str().is_empty() => only = true,
-            Some(c @ ('d' | 'f' | 'c' | 'b')) => {
-                let value = match option.as_str() {
-                    "" => words.next().map(|w| w.text).ok_or_else(|| format!("cut: -{c} what? {usage}"))?,
-                    v => v.into(),
+    for (option, value) in flags {
+        match option {
+            's' => only = true,
+            'd' => {
+                let mut all = value.chars();
+                by = match (all.next(), all.next()) {
+                    (Some(d), None) => d,
+                    _ => return Err("cut: -d takes one letter".into()),
                 };
-                if c == 'd' {
-                    let mut all = value.chars();
-                    by = match (all.next(), all.next()) {
-                        (Some(d), None) => d,
-                        _ => return Err("cut: -d takes one letter".into()),
-                    };
-                    continue;
-                }
-                let all = parts(&value).ok_or_else(|| format!("cut: {value} isn't like 1,3-5"))?;
-                if c == 'f' { fields = Some(all) } else { letters = Some(all) }
             }
-            Some(c) => return Err(format!("cut: there is no -{c}. {usage}")),
+            c => {
+                let all = parts(value).ok_or_else(|| format!("cut: {value} isn't like 1,3-5"))?;
+                if *c == 'f' { fields = Some(all) } else { letters = Some(all) }
+            }
         }
     }
-    *args = rest;
     match (fields, letters) {
         (Some(parts), None) => Ok(CutHow { parts, by: Some(by), only }),
         (None, Some(parts)) => Ok(CutHow { parts, by: None, only }),
