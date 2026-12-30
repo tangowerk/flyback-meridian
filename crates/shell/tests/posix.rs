@@ -371,6 +371,17 @@ fn no_name() {
     ]);
 }
 
+/// The same as an argument: `rm -rf "$x"` with nothing in it must not empty the folder one is in.
+#[test]
+fn no_name_for_a_file() {
+    same(&[
+        "mkdir t; cd t; echo k > keep; rm -rf \"$none\"; echo $?; rm -r ''; echo $?; rm ''; echo $?; rm -f '' keep2; echo $?; rm -rf \"$none\" keep; echo $?; ls; mkdir sub; echo k > sub/keep; find '' -type f -delete; echo $?; ls sub; cd ..; ls t",
+        "mkdir t; cd t; rmdir ''; echo $?; cd ..; ls -d t; cp -r '' new; echo $?; mv '' new; echo $?; ls new; echo $?; cp fruit.txt ''; echo $?; mv t/../fruit.txt ''; echo $?; mv t ''; echo $?; ls *.txt; ls -d t; cd t; cp ../fruit.txt \"$none\"; echo $?; ls",
+        "ls ''; echo $?; ls -d ''; echo $?; cat ''; echo $?; cat '' sub/inner.txt; echo $?; find ''; echo $?; du '' >/dev/null; echo $?; grep -r apple ''; echo $?; wc -l ''; echo $?; head ''; echo $?; sort ''; echo $?; sed p ''; echo $?; touch ''; echo $?; mkdir ''; echo $?; mkdir -p ''; echo $?; ls *.*",
+        "[ -e '' ]; echo $?; [ -d \"$none\" ]; echo $?; [ -f '' ]; echo $?; [ -s '' ]; echo $?; echo hi > '' || echo no; cat < '' || echo no; ls *.txt",
+    ]);
+}
+
 /// What the tools can do that is rarer.
 #[test]
 fn rarer_options() {

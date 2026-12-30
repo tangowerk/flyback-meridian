@@ -2540,6 +2540,9 @@ async fn quick(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
             let ctx = env.ctx();
             for a in &args {
                 let remove = async {
+                    if a.is_empty() {
+                        return Err(commands::NO_NAME.into());
+                    }
                     let f = ctx.find(&ctx.whole(a)).await?;
                     if !f.is_folder() {
                         return Err(says(&f.path, &Fault::NotAFolder));
