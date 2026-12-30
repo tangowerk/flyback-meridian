@@ -48,7 +48,7 @@ impl Line {
         let no = |why: String| Wrong(7, format!("{}: {why}", url.place()));
         let wire = Wire::open(ctx, Way::Tcp(to)).await.map_err(no)?;
         let until = ctx.port.borrow().now + OPEN_US;
-        if wire.is_open(until).await.map_err(no)? { Ok(Self(wire)) } else { wrong(28, format!("{}: no answer", url.place())) }
+        if wire.opens(until).await.map_err(|why| no(why.to_string()))? { Ok(Self(wire)) } else { wrong(28, format!("{}: no answer", url.place())) }
     }
 
     /// Sends what it can; how much that was, what came, and how it stands.
