@@ -27,6 +27,8 @@ pub trait Wire {
     /// Bits per second.
     fn set_speed(&mut self, speed: u32);
     fn power(&mut self, on: bool);
+    /// Our line that says "you may send" stays off, whatever there is room for.
+    fn hold(&mut self, held: bool);
     /// Bytes that arrived wrong, or behind lost ones.
     fn damaged(&self) -> u32 {
         0

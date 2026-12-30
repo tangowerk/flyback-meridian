@@ -47,11 +47,14 @@ pub async fn start(radio: &mut Radio, patch: Option<&[u8]>, address: [u8; 6]) ->
     if patch.is_some_and(|p| commands(p).any(|c| c.is_none())) {
         return Err(Error::Patch);
     }
+    // A chip that may send when it gets power waits to be told its speed, and does little else (Linux: drive_rts_on_open).
+    radio.wire.hold(true);
     radio.wire.power(false);
     radio.pause(OFF_US).await;
     radio.wire.set_speed(SLOW);
     radio.wire.power(true);
     radio.pause(ON_US).await;
+    radio.wire.hold(false);
     radio.clear();
     // Its first moments aren't the same each time.
     if radio.command(RESET, &[]).await.is_err() {

@@ -13,6 +13,9 @@ use std::task::{Context, Poll, Waker};
 pub struct Chip {
     pub now: u64,
     pub is_on: bool,
+    held: bool,
+    /// It got power while it was allowed to send, and wants to be told its speed.
+    measures: bool,
     /// What each end speaks.
     pub ours: u32,
     pub its: u32,
@@ -60,6 +63,8 @@ impl Chip {
                 (self.patched, self.taking, self.its) = (true, false, 115_200);
                 return;
             }
+            // Neither does a real one say anything.
+            0xFC18 if self.measures => return,
             0xFC18 => {
                 self.answer(command, 0, &[]);
                 self.its = u32::from_le_bytes(with[2..6].try_into().unwrap());
@@ -226,9 +231,13 @@ impl Wire for Line {
     fn set_speed(&mut self, speed: u32) {
         self.0.borrow_mut().ours = speed;
     }
+    fn hold(&mut self, held: bool) {
+        self.0.borrow_mut().held = held;
+    }
     fn power(&mut self, on: bool) {
         let mut chip = self.0.borrow_mut();
         chip.is_on = on;
+        chip.measures = on && !chip.held;
         (chip.its, chip.patched, chip.taking) = (115_200, false, false);
         if on {
             // As a line does when it wakes up.

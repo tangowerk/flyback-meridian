@@ -25,7 +25,9 @@ const FUNCTION_3: *mut u32 = (GPIO + 0x0C) as _;
 const PULL_1: *mut u32 = (GPIO + 0xE8) as _;
 const PULL_2: *mut u32 = (GPIO + 0xEC) as _;
 /// Reading, writing, and both held back by the other end's line.
-const BOTH_WAYS: u32 = 1 | 1 << 8 | 1 << 9 | 1 << 14 | 1 << 15;
+const BOTH_WAYS: u32 = 1 | 1 << 8 | 1 << 9 | AS_THERE_IS_ROOM | 1 << 15;
+/// Our line to the chip follows the room for what it sends.
+const AS_THERE_IS_ROOM: u32 = 1 << 14;
 
 /// The PL011 belongs to the radio.
 static ON: AtomicBool = AtomicBool::new(false);
@@ -188,7 +190,7 @@ pub fn stop() {
 }
 
 fn power(on: bool) {
-    if let Err(why) = mailbox::property(mailbox::SET_GPIO, [POWER, on as u32]) {
+    if let Err(why) = mailbox::set_line(POWER, on) {
         println!("bluetooth: no power: {why:?}");
     }
 }
@@ -236,6 +238,7 @@ mod trial {
 struct Line {
     /// Bytes that the UART marked as wrong, or that came behind lost ones.
     damaged: u32,
+    held: bool,
 }
 
 impl Line {
@@ -247,7 +250,7 @@ impl Line {
             write_volatile(PULL_1, read_volatile(PULL_1) & !(0xF << 28) | 0b01 << 28);
             write_volatile(PULL_2, read_volatile(PULL_2) & !0xF | 0b01 << 2);
         }
-        Self { damaged: 0 }
+        Self { damaged: 0, held: false }
     }
 }
 
@@ -295,8 +298,14 @@ impl Wire for Line {
             write_volatile(uart::LINE_CONTROL, 0b111 << 4);
             // Received: the other end is held back from 3/4 on.
             write_volatile(uart::LEVELS, 0b011 << 3);
-            write_volatile(uart::CONTROL, BOTH_WAYS);
+            write_volatile(uart::CONTROL, if self.held { BOTH_WAYS & !AS_THERE_IS_ROOM } else { BOTH_WAYS });
         }
+    }
+
+    fn hold(&mut self, held: bool) {
+        self.held = held;
+        // SAFETY: as above. Without the automatic the line is what bit 11 says: off.
+        unsafe { write_volatile(uart::CONTROL, if held { BOTH_WAYS & !AS_THERE_IS_ROOM } else { BOTH_WAYS }) };
     }
 
     fn power(&mut self, on: bool) {
