@@ -13,7 +13,7 @@ use crate::{
     safe::Writer,
     sed::Sed,
     share::NET,
-    streams::{self, By, Bytes, Chain, Fields, LastBytes, Order, Files, Fixed, From, Head, Hex, Input, Sort, Tail},
+    streams::{self, By, Bytes, Chain, Fields, LastBytes, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
     text, tools,
     hdimage::Wanted as HardDisk,
     unzip::Wanted as Unzip,
@@ -34,7 +34,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("vi", "vi file", "the same with the keys of vi, on the whole screen"),
     ("hex", "hex file", "show the bytes of a file"),
     ("head", "head [-n lines | -c bytes] [file]", "only the first lines"),
-    ("tail", "tail [-n lines | -n +line] [file]", "only the last lines, or all from one on"),
+    ("tail", "tail [-f] [-n lines | -n +line] [file]", "only the last lines, or all from one on; -f: also what comes later, until Ctrl+C"),
     ("from", "from line|$address [file]", "from a line or address on"),
     ("grep", "grep [-i] [-v] [-n] [-c] [-l] [-r] [-E] [-o] text [file ...]", "only lines with this text or pattern"),
     ("sed", "sed [-n] [-E] [-i] 's/old/new/g' [file ...]", "change lines on their way, or a file with -i"),
@@ -385,14 +385,29 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "head" | "tail" => {
             // Both also as POSIX has them: -n 5, tail -n +5, -c 100.
             let old = args.number();
-            let (mut count, mut bytes) = (old.map(|n| format!("{n}")), false);
-            for (c, n) in args.flags("n:c:")? {
-                (count, bytes) = (Some(n), c == 'c');
+            let (mut count, mut bytes, mut follows) = (old.map(|n| format!("{n}")), false, false);
+            for (c, n) in args.flags(if command == "tail" { "n:c:f" } else { "n:c:" })? {
+                match c {
+                    'f' => follows = true,
+                    c => (count, bytes) = (Some(n), c == 'c'),
+                }
             }
             let count = count.unwrap_or("10".into());
             let n = text::number(count.trim_start_matches(['+', '-'])).ok_or_else(|| format!("{command}: {count} isn't a number"))?;
-            let input = read_from(ctx, &args, input).await?;
-            Ok(match (command, count.starts_with('+'), bytes) {
+            let files = files(ctx, &args.words).await?;
+            // Up to where it goes on from then, whoever writes meanwhile.
+            let follow = match &files[..] {
+                [file] if follows => Some((Follow::on(ctx, file), file.entry.size)),
+                // As others have it: what comes through the pipe is followed anyway.
+                [] if follows && input.is_some() => None,
+                _ if follows => return Err("tail: -f follows one file".into()),
+                _ => None,
+            };
+            let mut input = source(ctx, &args, files, input)?;
+            if let Some((_, size)) = follow {
+                input = Bytes::on(input, 0, size);
+            }
+            let out = match (command, count.starts_with('+'), bytes) {
                 ("head", _, false) if count.starts_with('-') && old.is_none() => more::without_last(input, n)?,
                 ("head", _, true) if count.starts_with('-') => return Err("head: -c only as -c 100, from the start on".into()),
                 ("head", _, true) => Bytes::on(input, 0, n),
@@ -401,6 +416,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 (_, true, false) => From::on(input, n),
                 (_, _, true) => LastBytes::on(input, n)?,
                 _ => Tail::on(input, n as usize),
+            };
+            Ok(match follow {
+                Some((follow, _)) => Chain::on(vec![out, follow]),
+                None => out,
             })
         }
         "from" => {

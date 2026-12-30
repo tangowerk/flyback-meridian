@@ -68,6 +68,8 @@ const TEXT: usize = 4096;
 pub const LONGEST: usize = 1000;
 /// Microseconds after which words of a talk are shown though their line may go on.
 const HALF_US: u64 = 200_000;
+/// How often `tail -f` looks whether there is more.
+const LOOK_US: u64 = 1_000_000;
 /// Things at a time.
 const SOME: usize = 256;
 /// What `tail` and `sort` keep, in bytes.
@@ -430,6 +432,10 @@ impl Stream for Chain {
             Ok(None)
         })
     }
+
+    fn is_talk(&self) -> bool {
+        self.0.len() == 1 && self.0[0].is_talk()
+    }
 }
 
 /// So many at the end.
@@ -462,6 +468,46 @@ impl Stream for LastBytes {
             }
             Ok((!kept.is_empty()).then_some(Batch::Bytes(kept)))
         })
+    }
+}
+
+/// What is written to a file from now on, until Ctrl+C.
+pub struct Follow {
+    ctx: Ctx,
+    path: String,
+    from: u64,
+}
+
+impl Follow {
+    pub fn on(ctx: &Ctx, file: &Found) -> Input {
+        Box::new(Self { ctx: ctx.clone(), path: file.path.clone(), from: file.entry.size })
+    }
+}
+
+impl Stream for Follow {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            loop {
+                let size = self.ctx.find(&self.path).await?.entry.size;
+                if size < self.from {
+                    // It began anew.
+                    self.from = 0;
+                }
+                if size > self.from {
+                    let data = self.ctx.read(&self.path, self.from, TEXT).await?;
+                    if !data.is_empty() {
+                        self.from += data.len() as u64;
+                        return Ok(Some(Batch::Bytes(data)));
+                    }
+                }
+                let until = self.ctx.port.borrow().now + LOOK_US;
+                poll_fn(|_| if self.ctx.port.borrow().now >= until { Ready(()) } else { Pending }).await;
+            }
+        })
+    }
+
+    fn is_talk(&self) -> bool {
+        true
     }
 }
 
