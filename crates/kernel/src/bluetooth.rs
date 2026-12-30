@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
 use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
 use luneo_beam_home::{Air, Fault, Near, Paired, Seek};
-use luneo_beam_usb::{Buttons, Kind, Protocol, Reader, Who};
+use luneo_beam_usb::{Buttons, Kind, Link, Protocol, Reader, Who};
 
 /// The chip's own firmware breaks down over the first encryption. This file comes from its maker and is on the card beside its licence.
 const PATCH: &str = "/firmware/BCM4345C0.hcd";
@@ -49,6 +49,8 @@ struct Device {
     link: u16,
     reader: Reader,
     who: Who,
+    /// What it calls itself.
+    name: String,
     /// Its number, once there is a place for it.
     player: Option<usize>,
 }
@@ -182,9 +184,11 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
                     return;
                 };
                 let who = Who { id, socket: who, number: 0 };
-                let player = keys.plug_pad(who);
+                // Else as it called itself when it was paired.
+                let name = if input.name.is_empty() { self.desk.borrow().bonds.iter().find(|b| b.who() == who.socket).map_or(String::new(), |b| b.title.clone()) } else { input.name };
+                let player = plug(keys, who, &name);
                 println!("bluetooth: controller {:04x}:{:04x}, player {player:?}", id.0, id.1);
-                self.devices.push(Device { link, reader, who, player });
+                self.devices.push(Device { link, reader, who, name, player });
             }
             News::Report { link, number, data } => {
                 let Some(d) = self.devices.iter_mut().find(|d| d.link == link) else { return };
@@ -194,7 +198,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
                 report.extend(data);
                 let Some(state) = d.reader.report(&report) else { return };
                 if d.player.is_none() && state.buttons != Buttons::NONE {
-                    d.player = keys.plug_pad(d.who);
+                    d.player = plug(keys, d.who, &d.name);
                 }
                 if let Some(player) = d.player {
                     keys.update_pad(player, state);
@@ -229,6 +233,12 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
             News::Drilled(text) => trial::drilled(text),
         }
     }
+}
+
+fn plug(keys: &Keys, who: Who, name: &str) -> Option<usize> {
+    let player = keys.plug_pad(who)?;
+    keys.name_pad(player, Link::Bluetooth, name);
+    Some(player)
 }
 
 impl Device {

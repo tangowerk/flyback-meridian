@@ -4,7 +4,7 @@ use crate::files::{Folder, ItemId};
 use crate::games::List;
 use crate::buttons::{self as pads, SCOPE};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
-use crate::{Button, Image, Pace, SOUND_OUTS, Settings, SoundOut, States, Tone, laced, states};
+use crate::{Button, Image, Pace, SOUND_OUTS, Settings, SoundOut, States, Tone, laced, states, watch};
 use alloc::{string::String, vec::Vec};
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameId, Library, State, System};
@@ -13,6 +13,7 @@ use luneo_beam_home::{Pass, Sheet};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output};
+use luneo_beam_usb::{PLAYERS, Seat};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
 const TRIAL_US: u64 = 15_000_000;
@@ -191,6 +192,8 @@ pub struct Facts<'a> {
     /// What `Action::Files` asked for.
     pub files: &'a Folder,
     pub usb: &'a [Usb],
+    /// The controllers. What they send is only there once `Menu::watches` says that somebody looks.
+    pub pads: &'a [Option<Seat>; PLAYERS],
     /// `None`: this board has no choice.
     pub clock: Option<Clock>,
     pub game: Option<Running<'a>>,
@@ -241,6 +244,8 @@ enum Page {
     Images,
     Sound,
     Lag,
+    /// What the controllers send.
+    Pads,
     Details,
     Effects,
     System,
@@ -398,10 +403,15 @@ impl Menu {
     /// Whether every frame looks different.
     pub fn moves(&self) -> bool {
         match self.page {
-            Page::Lag => true,
+            Page::Lag | Page::Pads => true,
             Page::Images => Image::ALL[self.image].0.moves(),
             _ => false,
         }
+    }
+
+    /// Whether somebody looks at what the controllers send: until then nothing is counted, and what is pressed on them isn't meant for the menu.
+    pub fn watches(&self) -> bool {
+        self.page == Page::Pads
     }
 
     /// For the next report to the sender. While the image for the shape is on the screen the sender's picture can't be
@@ -518,7 +528,7 @@ impl Menu {
     /// Up is positive. On a value it changes that, elsewhere it moves the mark.
     pub fn wheel(&mut self, steps: i32, size: (usize, usize), now: u64, facts: &Facts) -> Option<Action> {
         // There the arrows don't move a mark.
-        if matches!(self.page, Page::Closed | Page::Trial { .. } | Page::Position { .. } | Page::Lag | Page::Details) {
+        if matches!(self.page, Page::Closed | Page::Trial { .. } | Page::Position { .. } | Page::Lag | Page::Pads | Page::Details) {
             return None;
         }
         let button = match self.view(size, now, 0, facts).under {
@@ -594,6 +604,10 @@ impl Menu {
             }
             Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
+                None
+            }
+            Page::Pads if facts.pads.iter().flatten().any(|s| s.gauge.leaving(now) == Some(100)) => {
+                self.back();
                 None
             }
             Page::Lag if (now - self.lag.start) / BEAT_US > self.lag.beats => {
@@ -1041,7 +1055,7 @@ impl Menu {
                 }
                 None
             }
-            Page::Details => {
+            Page::Details | Page::Pads => {
                 if matches!(button, Button::Back | Button::Ok) {
                     self.back();
                 }
@@ -1172,6 +1186,13 @@ impl Menu {
         }
     }
 
+    /// What the controllers send, for somebody who didn't come from the bar.
+    pub fn show_pads(&mut self, now: u64) -> Option<Action> {
+        let action = self.stop(now);
+        (self.last_key, self.from_bar, self.returns, self.page) = (now, false, false, Page::Pads);
+        action
+    }
+
     /// The page that somebody chose in the bar.
     pub fn open_sheet(&mut self, sheet: Sheet, now: u64, facts: &Facts) -> Option<Action> {
         let action = self.stop(now);
@@ -1196,6 +1217,7 @@ impl Menu {
             Sheet::Usb => self.open(Page::Usb, 0),
             Sheet::System => self.open(Page::System, 0),
             Sheet::Details => self.page = Page::Details,
+            Sheet::Pads => self.page = Page::Pads,
             Sheet::Lag => {
                 self.lag = Lag { start: now, ..Lag::default() };
                 self.page = Page::Lag;
@@ -1344,7 +1366,7 @@ impl Menu {
             v.pointer = Some((x / across as i32, y / down as i32));
         }
         // Where there is no list a click anywhere is OK.
-        if matches!(self.page, Page::Images | Page::Lag | Page::Details) {
+        if matches!(self.page, Page::Images | Page::Lag | Page::Pads | Page::Details) {
             let (w, h) = v.size();
             v.spot(0, 0, w, h + 1, Spot::Key(Button::Ok));
         }
@@ -1547,6 +1569,7 @@ impl Menu {
                 }
             }
             Page::Lag => self.lag.view(&mut v, time),
+            Page::Pads => watch::view(&mut v, facts.pads, time),
             Page::Details => {
                 let (w, h) = v.size();
                 let (width, lines) = ((w - 24).min(272), facts.details.lines().count() as i32);
@@ -2015,8 +2038,9 @@ mod tests {
             library(names.iter().map(String::as_str).chain(["Boxes (Disk 1 of 2).d64", "Boxes (Disk 2 of 2).d64"]))
         });
         static FILES: Folder = Folder::new();
+        static NO_PADS: [Option<Seat>; PLAYERS] = [const { None }; PLAYERS];
         static PASSES: Passes = Passes { apps: Vec::new(), given: Vec::new(), asks: None };
-        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], pads: &NO_PADS, clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
     }
 
     #[test]
@@ -2062,7 +2086,7 @@ mod tests {
             let f = facts(mode);
             let lit = |picture: &[u32]| picture.iter().filter(|p| **p == 0xFFE0_2020).count();
             for name in ["pc", "somebody@a-very-long-name.example"] {
-                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart];
+                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart];
                 for (sheet, keys) in [None].into_iter().chain(sheets.map(Some)).flat_map(|s| [(s, &[][..]), (s, &[Down, Down][..])]) {
                     let mut m = menu();
                     if let Some(sheet) = sheet {
@@ -2412,7 +2436,7 @@ mod tests {
     #[test]
     fn back_leads_to_where_one_came_from() {
         let f = facts("480i60");
-        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart] {
+        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart] {
             for (button, returns) in [(Back, true), (Main, false)] {
                 let mut m = menu();
                 open(&mut m, S, &f, sheet, &[]);
