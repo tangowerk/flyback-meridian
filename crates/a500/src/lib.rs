@@ -15,6 +15,7 @@ pub mod cpu;
 pub mod denise;
 pub mod floppy;
 pub mod harddisk;
+mod ipf;
 mod keyboard;
 pub mod medium;
 pub mod paula;
