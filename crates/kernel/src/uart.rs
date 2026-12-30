@@ -43,6 +43,7 @@ pub fn start() {
         write_volatile(LINE_CONTROL, 0b111 << 4); // 8 bits, FIFOs
         write_volatile(CONTROL, 1 | 1 << 8 | 1 << 9); // on, TX, RX
     }
+    queue(|q| q.held = false);
 }
 
 fn pull(up: u32) {
@@ -50,18 +51,34 @@ fn pull(up: u32) {
     unsafe { write_volatile(PULL_0, read_volatile(PULL_0) & !(0b11 << 30) | up << 30) }
 }
 
-/// Pulls the input down, a millisecond at least before `is_connected`.
-pub fn ask_connected() {
-    pull(0b10);
+/// Keeps what is queued until `apart` or `start`, so that nothing is on the wire then.
+pub fn hold() {
+    queue(|q| q.held = true);
 }
 
-/// Whether an adapter is on the pins: its output holds ours high also against a pull-down.
-pub fn is_connected() -> bool {
-    const LEVEL: *const u32 = (GPIO + 0x34) as _;
-    // SAFETY: a GPIO register.
-    let high = unsafe { read_volatile(LEVEL) } >> 15 & 1 == 1;
-    pull(if high { 0b01 } else { 0 });
-    high
+/// Asks whether a cable is on the pins, while the output is an input and drives nothing. With a cable the log is on afterwards, without it is as it was.
+pub fn apart(is_cable: impl FnOnce() -> bool) -> bool {
+    if is_on() {
+        drain();
+    }
+    // SAFETY: a GPIO register, only used here and, never at the same time, by scart.rs.
+    let before = unsafe { read_volatile(FUNCTION_1) };
+    // SAFETY: as before.
+    unsafe { write_volatile(FUNCTION_1, before & !(0b111 << 12)) };
+    let cable = is_cable();
+    // SAFETY: as before.
+    unsafe { write_volatile(FUNCTION_1, before) };
+    if cable && !is_on() {
+        start();
+    }
+    pull(if cable { 0b01 } else { 0 });
+    queue(|q| q.held = false);
+    cable
+}
+
+fn is_on() -> bool {
+    // SAFETY: a UART register.
+    unsafe { read_volatile(CONTROL) & 1 == 1 }
 }
 
 /// Lets go of the pins; what is printed from now on only goes to the log in RAM. `init` turns it on again.
@@ -74,19 +91,21 @@ pub fn stop() {
 
 /// Whether `stop` has nothing to wait for.
 pub fn is_quiet() -> bool {
-    // SAFETY: UART registers.
-    unsafe { read_volatile(CONTROL) & 1 == 0 || read_volatile(FLAGS) & BUSY == 0 && queue(|q| q.len) == 0 }
+    // SAFETY: a UART register.
+    !is_on() || unsafe { read_volatile(FLAGS) } & BUSY == 0 && queue(|q| q.len) == 0
 }
 
 /// Text waiting for the UART once `buffer` was called: 115200 baud would hold up the network.
 struct Queue {
     on: bool,
+    /// `poll` sends nothing.
+    held: bool,
     text: [u8; 4096],
     start: usize,
     len: usize,
 }
 
-static QUEUE: Global<Queue> = Global::new(Queue { on: false, text: [0; 4096], start: 0, len: 0 });
+static QUEUE: Global<Queue> = Global::new(Queue { on: false, held: false, text: [0; 4096], start: 0, len: 0 });
 
 /// Runs `f` on the queue.
 fn queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
@@ -120,8 +139,11 @@ pub fn buffer() {
 
 /// Sends what fits into the UART now.
 pub fn poll() {
+    if queue(|q| q.held) {
+        return;
+    }
     // SAFETY: UART registers. Turned off, `put` drops the text.
-    while unsafe { read_volatile(CONTROL) & 1 == 0 || read_volatile(FLAGS) & TX_FULL == 0 } {
+    while !is_on() || unsafe { read_volatile(FLAGS) } & TX_FULL == 0 {
         let Some(b) = queue(Queue::pop) else { return };
         put(b);
     }

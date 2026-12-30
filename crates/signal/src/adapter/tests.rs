@@ -98,6 +98,50 @@ fn the_logs_adapter_doesnt_matter() {
     }
 }
 
+/// The Pi was switched on before the SCART plug was in: that is no cable, before and after.
+#[test]
+fn a_plug_that_is_out_is_no_cable() {
+    for mut board in chips(Board::new(Some(LADDER), None)) {
+        // Why the log's own output has to let go: what it sends comes back through the resistors.
+        let mut sends = Board { high: 1 << 14, ..board.clone() };
+        assert!(cable(&mut sends));
+        assert!(!cable(&mut board));
+        assert_eq!(look(&mut board), Found::Adapter { tv: false });
+        board.end = Some(75.0);
+        assert!(!cable(&mut board));
+        assert_eq!(look(&mut board), Found::Adapter { tv: true });
+    }
+}
+
+#[test]
+fn a_cable_is_found_beside_everything() {
+    for (ladder, end) in [(None, None), (Some(LADDER), None), (Some(LADDER), Some(75.0))] {
+        for mut board in chips(Board::new(ladder, end)) {
+            assert!(!cable(&mut board));
+            // Plugged in later, and taken away again.
+            board.high = 1 << 15;
+            assert!(cable(&mut board));
+            board.high = 0;
+            assert!(!cable(&mut board));
+        }
+    }
+}
+
+/// A byte of zeros is low for 78 us.
+#[test]
+fn a_cable_that_sends_is_a_cable() {
+    struct Sends(usize);
+    impl Pins for Sends {
+        fn pull(&mut self, _: u32) {
+            self.0 += 1;
+        }
+        fn levels(&mut self) -> u32 {
+            if self.0 < 4 { 0 } else { 1 << 15 }
+        }
+    }
+    assert!(cable(&mut Sends(0)));
+}
+
 /// RGB-Pi and others have green on 12 to 17 and red on 20 to 25: our signal would be wrong there.
 #[test]
 fn another_wiring_is_not_ours() {

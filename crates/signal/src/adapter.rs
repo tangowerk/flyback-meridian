@@ -19,8 +19,12 @@ pub const ALL: u32 = 0x3F_FFF0;
 /// The two lowest bits have the largest resistors, 8 and 16 kOhm: too near to the middle between high and low to be asked.
 const ASKED: core::ops::Range<u32> = 2..6;
 const ROUNDS: usize = 3;
+/// The log's input, green's highest bit.
+const RECEIVES: u32 = 15;
+/// Longer than a byte at 115200 baud: a cable that sends just then is high in one of them.
+const CABLE_LOOKS: usize = 4;
 /// What is high although all are pulled down, if somebody reads the log at 14 and 15, green's highest bits: they alone, or with them all of green.
-const LOG: [u32; 3] = [1 << 15, 1 << 14 | 1 << 15, 0x3F << 10];
+const LOG: [u32; 3] = [1 << RECEIVES, 1 << 14 | 1 << RECEIVES, 0x3F << 10];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {
@@ -30,6 +34,17 @@ pub enum Found {
     Nothing,
     /// Neither the one nor the other: something else is on the pins, or an adapter with another wiring.
     Other,
+}
+
+/// Whether a serial cable is at 15, with or without an adapter for a CRT at the same pins: its output is high at rest, which no pull changes.
+/// The log's own output at 14 has to be an input like the others: through the resistors of an adapter without a TV set it would hold 15 high, too.
+pub fn cable(pins: &mut impl Pins) -> bool {
+    // What the pins were charged with goes first.
+    pins.pull(0);
+    (0..CABLE_LOOKS).any(|_| {
+        pins.pull(0);
+        pins.levels() >> RECEIVES & 1 == 1
+    })
 }
 
 /// The three colours at once, in at most 18 looks.

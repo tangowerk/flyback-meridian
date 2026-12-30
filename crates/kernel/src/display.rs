@@ -809,7 +809,7 @@ impl Chip for Display {
         if let Some((_, valve)) = port() {
             scart::take_over(valve);
         }
-        self.adapter = Some(uart::is_connected());
+        self.adapter = Some(scart::cable());
     }
 
     fn clock_stands(&self) -> bool {

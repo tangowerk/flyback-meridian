@@ -63,35 +63,49 @@ pub fn present() -> bool {
 /// Looks for an adapter on the pins, 1 ms. Before the log's first line and before anything makes a signal: takes the pins of both, also from a kernel
 /// that ran before, and gives back none. `uart::init` has to follow. Not in QEMU, whose pins know no pull.
 pub fn look() -> adapter::Found {
-    const PULLS: [usize; 2] = [GPIO + 0xE4, GPIO + 0xE8];
-    struct Inputs;
-    impl adapter::Pins for Inputs {
-        fn pull(&mut self, up: u32) {
-            for (i, register) in PULLS.into_iter().enumerate() {
-                let (mut mask, mut pulls) = (0, 0);
-                for bit in (0..16).filter(|bit| adapter::ALL >> (i * 16 + bit) & 1 == 1) {
-                    mask |= 0b11 << (bit * 2);
-                    pulls |= (if up >> (i * 16 + bit) & 1 == 1 { 0b01 } else { 0b10 }) << (bit * 2);
-                }
-                write(register, read(register) & !mask | pulls);
-            }
-            // A cable without a TV set takes 10 us to get there.
-            time::sleep(50);
-        }
-
-        fn levels(&mut self) -> u32 {
-            read(GPIO + 0x34)
-        }
-    }
-    let before = PULLS.map(read);
     for pin in PINS {
         function(pin, INPUT);
     }
-    let found = adapter::look(&mut Inputs);
+    ask(adapter::look)
+}
+
+const PULLS: [usize; 2] = [GPIO + 0xE4, GPIO + 0xE8];
+
+/// The pins of the colours, all of them inputs.
+struct Inputs;
+
+impl adapter::Pins for Inputs {
+    fn pull(&mut self, up: u32) {
+        for (i, register) in PULLS.into_iter().enumerate() {
+            let (mut mask, mut pulls) = (0, 0);
+            for bit in (0..16).filter(|bit| adapter::ALL >> (i * 16 + bit) & 1 == 1) {
+                mask |= 0b11 << (bit * 2);
+                pulls |= (if up >> (i * 16 + bit) & 1 == 1 { 0b01 } else { 0b10 }) << (bit * 2);
+            }
+            write(register, read(register) & !mask | pulls);
+        }
+        // A cable without a TV set takes 10 us to get there.
+        time::sleep(50);
+    }
+
+    fn levels(&mut self) -> u32 {
+        read(GPIO + 0x34)
+    }
+}
+
+/// Leaves the pulls as they were.
+fn ask<T>(question: impl FnOnce(&mut Inputs) -> T) -> T {
+    let before = PULLS.map(read);
+    let answer = question(&mut Inputs);
     for (register, pulls) in PULLS.into_iter().zip(before) {
         write(register, pulls);
     }
-    found
+    answer
+}
+
+/// Whether a serial cable is on the pins of the log, 0.3 ms. Between `dark` and `pins`, when all the others are inputs. The log goes on afterwards.
+pub fn cable() -> bool {
+    uart::apart(|| ask(adapter::cable))
 }
 
 /// Takes the signal from the pins and stops it, and HDMI's. A frame later `take_over` may follow.
@@ -101,7 +115,7 @@ pub fn dark(hdmi_valve: usize) {
     }
     halt();
     write(hdmi_valve + 4, read(hdmi_valve + 4) & !RUNNING);
-    uart::ask_connected();
+    uart::hold();
 }
 
 /// Takes the compositor from HDMI, and stops the clock: `run` once that stands.
@@ -154,10 +168,10 @@ pub fn run(fb: &Framebuffer, t: &Signal) -> bool {
     true
 }
 
-/// Lets the signal out. With an adapter on the UART it would drive a pin against us; without it and with the HAT nothing holds the pin high.
+/// Lets the signal out. A cable on the UART, as `cable` finds it, drives one of the pins: never against it.
 pub fn pins(uart: bool) {
     if uart {
-        println!("something is on the UART: green only has its lower 4 bits");
+        println!("a serial cable is on the UART: green only has its lower 4 bits");
     } else {
         uart::stop();
     }
