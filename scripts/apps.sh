@@ -21,4 +21,5 @@ fi
 app ringlet 1.0
 app player 1.0
 app viewer 1.0
+app neogeo 1.0
 app pc 1.0

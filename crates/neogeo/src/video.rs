@@ -1,5 +1,6 @@
 //! The picture: a colour behind all, up to 381 columns of sprites, which can be made smaller, and the letters in front. Drawn line by line when
-//! the beam comes to it, so whatever a program changes in between is seen from there on.
+//! the beam comes to it, so whatever a program changes in between is seen from there on. "Comes to it" is said late: lines are only due then, and
+//! are drawn before something changes, or at the end of the picture, which most of them are. There several processors can do it at once.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -66,9 +67,20 @@ pub struct Video {
     /// The palette as it is seen, both banks, and all of it darker.
     colours: Vec<u32>,
     pub frame: Vec<u32>,
+    /// Lines of the 264 that are drawn, and those that the beam has come to.
+    pub drawn: usize,
+    pub due: usize,
 }
 
-kept!(Video { vram at step ahead palette bank shadow own_letters mode animation animation_left ; changed columns colours frame });
+/// What draws needs of others: the cartridge's sprites, the letters of whoever has them now, and which lines are left of a sprite that is made smaller.
+#[derive(Clone, Copy)]
+pub struct Chips<'a> {
+    pub sprites: &'a [u8],
+    pub letters: &'a [u8],
+    pub rows: &'a [u8],
+}
+
+kept!(Video { vram at step ahead palette bank shadow own_letters mode animation animation_left ; changed columns colours frame drawn due });
 
 fn colour(v: u16, shadow: bool) -> u32 {
     // Five bits for each, and one that is dark for all.
@@ -85,9 +97,25 @@ impl Default for Video {
     fn default() -> Self {
         Self {
             vram: vec![0; 0x8800], at: 0, step: 0, ahead: 0, palette: vec![0; 0x2000], bank: false, shadow: false, own_letters: true, mode: 0, animation: 0, animation_left: 0, changed: true,
-            columns: Vec::new(), colours: vec![0; 0x4000], frame: vec![0; WIDTH * HEIGHT],
+            columns: Vec::new(), colours: vec![0; 0x4000], frame: vec![0; WIDTH * HEIGHT], drawn: 0, due: 0,
         }
     }
+}
+
+/// A part of a picture to draw.
+pub type Job<'a> = &'a mut (dyn FnMut() + Send);
+
+/// What a program may change.
+#[derive(Clone, Copy)]
+pub enum Change {
+    /// In the video memory, where the address is.
+    Word(u16),
+    /// Address, value and which halves of it.
+    Colour(u32, u16, u16),
+    Mode(u16),
+    Bank(bool),
+    Shadow(bool),
+    Letters(bool),
 }
 
 /// The upper part has 2K only.
@@ -174,15 +202,53 @@ impl Video {
         }
     }
 
-    /// Line `line` of the 264. `sprites`: of the cartridge, `letters`: of whoever has them now, `rows`: which lines are left of a sprite that is made smaller.
-    pub fn draw(&mut self, line: usize, sprites: &[u8], letters: &[u8], rows: &[u8]) {
-        let Some(y) = line.checked_sub(TOP).filter(|y| *y < HEIGHT) else { return };
+    /// Whether something that is seen changes with this, so that the lines that are due have to be drawn before.
+    pub fn is_seen(&self, change: Change) -> bool {
+        self.drawn < self.due
+            && match change {
+                Change::Word(v) => self.vram[place(self.at)] != v,
+                Change::Colour(at, v, lanes) => (self.colour_at(at) ^ v) & lanes != 0,
+                Change::Mode(v) => (self.mode ^ v) & 8 != 0,
+                Change::Bank(is) => self.bank != is,
+                Change::Shadow(is) => self.shadow != is,
+                Change::Letters(own) => self.own_letters != own,
+            }
+    }
+
+    /// All lines that are due, in so many parts that can be drawn at once.
+    pub fn draw(&mut self, chips: Chips, parts: usize, work: &mut dyn FnMut(&mut [Job])) {
+        let lines = self.drawn.clamp(TOP, BLANK)..self.due.clamp(TOP, BLANK);
+        self.drawn = self.due;
+        if lines.is_empty() {
+            return;
+        }
         if self.changed {
             self.find_columns();
         }
+        let mut frame = core::mem::take(&mut self.frame);
+        let this = &*self;
+        let out = &mut frame[(lines.start - TOP) * WIDTH..(lines.end - TOP) * WIDTH];
+        let each = lines.len().div_ceil(parts.max(1));
+        let mut jobs: Vec<_> = out
+            .chunks_mut(each * WIDTH)
+            .enumerate()
+            .map(|(n, out)| {
+                let first = lines.start + n * each;
+                move || out.as_chunks_mut::<WIDTH>().0.iter_mut().zip(first..).for_each(|(out, line)| this.draw_line(line, out, chips))
+            })
+            .collect();
+        match &mut jobs[..] {
+            [one] => one(),
+            jobs => work(&mut jobs.iter_mut().map(|j| j as Job).collect::<Vec<_>>()),
+        }
+        drop(jobs);
+        self.frame = frame;
+    }
+
+    /// Line `line` of the 264.
+    fn draw_line(&self, line: usize, out: &mut [u32; WIDTH], Chips { sprites, letters, rows }: Chips) {
         let from = (self.bank as usize) << 12 | (self.shadow as usize) << 13;
         let colours = &self.colours[from..from + 0x1000];
-        let out = &mut self.frame[y * WIDTH..][..WIDTH];
         out.fill(colours[0xFFF]);
         let (mut count, moving) = (0, self.mode & 8 == 0);
         let tiles = sprites.len() / 128;

@@ -361,7 +361,8 @@ mod tests {
             assert_eq!((a.clock_khz, a.h, a.v[3] - a.v[2], a.v[2] - a.v[1]), (b.clock_khz, b.h, b.v[3] - b.v[2], b.v[2] - b.v[1]), "{name}");
             // Half a line less than the longer of the machine's fields.
             assert_eq!(whole.period_ns().abs_diff(two.period_ns()), whole.period_ns() - two.period_ns(), "{name}");
-            assert!((whole.period_ns() - two.period_ns()) * 600 < whole.period_ns(), "{name}");
+            let half = whole.period_ns() / (2 * a.v[3] as u64);
+            assert!((whole.period_ns() - two.period_ns()).abs_diff(half) < 100, "{name}");
             assert_eq!((laced(two), s.name(two)), (None, Some(name)), "{name}");
             assert!(s.set_place(two, at(3, 2)), "{name}");
             assert_eq!((s.place(whole), s.place(two)), (at(3, 2), at(3, 2)), "{name}");

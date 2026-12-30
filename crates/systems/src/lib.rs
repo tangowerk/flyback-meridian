@@ -486,6 +486,32 @@ systems! {
         functions: &[],
         layout: &[],
     };
+    // Its program is a file, `/apps/neogeo.app`: a game may have 90 MB, and only such a guest has the room.
+    NeoGeo: About {
+        name: "NEOGEO",
+        title: "Neo Geo",
+        folder: "neogeo",
+        app: false,
+        alone: false,
+        makes_code: false,
+        home: "",
+        // The board's own chips, all in one, as collections have them.
+        shared: &["/roms/neogeo/neogeo.zip"],
+        options: &[
+            // Which country the board is from: language, warnings, colour of the blood.
+            Choice { name: "board", values: &["europe", "usa", "japan", "universe"], standard: 0 },
+        ],
+        // A game is a .zip with a file for each chip.
+        endings: &[Ending { name: "ZIP", disk: false, whole: false }],
+        roms: &[],
+        state_kb: 192,
+        zip_kb: 0,
+        pictures: &[Picture { name: "NEOGEO", width: 320, height: 224, clock: 6_000_000, ticks: 101_376 }],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("a", "A", 4), pad("b", "B", 5), pad("c", "C", 6), pad("d", "D", 7), pad("coin", "Coin", 11), pad("start", "Start", 10),
+        ],
+        layout: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
@@ -571,6 +597,11 @@ impl System {
         self.endings().iter().any(|e| has_ending(name, e.name))
     }
 
+    /// Whether this file has to be unpacked before its games are known. For a system with a file for each chip a .zip is the game itself.
+    pub fn unpacks(self, name: &str) -> bool {
+        is_zip(name) && !self.can_load(name)
+    }
+
     /// Whether a file may be a game or something for an app: by its ending, and any .zip.
     pub fn is_known(name: &str) -> bool {
         System::of_file(name).is_some() || is_zip(name)
@@ -578,16 +609,19 @@ impl System {
 
     /// The first system for a file, by its ending. Endings may belong to more than one: with a path ask `of_path`.
     pub fn of_file(name: &str) -> Option<System> {
-        System::ALL.iter().copied().find(|s| s.can_load(name))
+        System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name))
     }
 
-    /// The system for the file at this path of the card: that of its folder below `/games`, if it can load it. A file in a .zip has the path
-    /// `FILE.zip/NAME`.
+    /// The system for the file at this path: that of its folder below `games`, on the card, a stick or a share, if it can load it. A file in a
+    /// .zip has the path `FILE.zip/NAME`.
     pub fn of_path(path: &str) -> Option<System> {
         if let Some(name) = app_of(path) {
             return System::alone(name);
         }
-        let mut parts = path.trim_start_matches('/').split('/');
+        let path = path.trim_start_matches('/');
+        let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+        let there = if ["usb", "net"].iter().any(|p| first.eq_ignore_ascii_case(p)) { rest.split_once('/').map_or("", |(_, there)| there) } else { path };
+        let mut parts = there.split('/');
         let folder = parts.next().filter(|p| p.eq_ignore_ascii_case("games")).and(parts.next());
         System::ALL.iter().copied().find(|s| s.can_load(path) && folder.is_some_and(|f| f.eq_ignore_ascii_case(s.folder()))).or_else(|| System::of_file(path))
     }
@@ -674,7 +708,14 @@ mod tests {
         ] {
             assert_eq!(in_zip(path), want, "{path}");
         }
+        for path in ["/games/neogeo/a.zip", "/usb/STICK/games/neogeo/a.zip", "/net/nas/Games/NeoGeo/more/a.ZIP"] {
+            assert_eq!(System::of_path(path), Some(System::NeoGeo), "{path}");
+        }
+        assert_eq!(["/usb/STICK/games/nes/a.zip", "/usb/games/neogeo/a.zip", "/usb", "/neogeo/a.zip"].map(System::of_path), [None; 4]);
         assert_eq!((System::of_path("/games/c64/a.zip/b.nes"), System::of_path("/a.zip/b.D64")), (Some(System::Nes), Some(System::C64)));
+        // In its folder it is a game, elsewhere it has some.
+        assert_eq!(["/games/neogeo/sub/a.ZIP", "/games/nes/a.zip", "/a.zip"].map(System::of_path), [Some(System::NeoGeo), None, None]);
+        assert!(System::Nes.unpacks("a.zip") && !System::NeoGeo.unpacks("a.zip"));
         assert!(System::is_known("a.ZIP") && System::is_known("a.d64") && !System::is_known("zip"));
         for s in System::ALL {
             // Nobody would find the size right for a system whose files aren't games.
