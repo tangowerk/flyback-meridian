@@ -10,6 +10,7 @@ import argparse
 import os
 import pathlib
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -137,6 +138,8 @@ def main():
     modes = ["own", "288p50", "576i50"]
     parts = args.parts or ["alone", *(f"{game}:{mode}" for game in GAMES for mode in modes), *(f"{game}:720p60:tube" for game in GAMES if args.hdmi)]
     pi = Pi(args.address)
+    # Also when somebody ends this, the Pi goes back to its own kernel.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended from outside"))
     pi.start(args.kernel)
     print(re.findall(r"cores 2 and 3 help.*", pi.log())[-1], "|", pi.ask("bench|heat"))
     rows = []
