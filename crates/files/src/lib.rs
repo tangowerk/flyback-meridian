@@ -21,6 +21,7 @@ mod name;
 mod work;
 
 pub use folder::dos_time;
+pub use name::is_name;
 
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::cell::Cell;

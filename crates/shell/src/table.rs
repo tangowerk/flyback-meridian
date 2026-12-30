@@ -306,6 +306,22 @@ const FILES: &[Command] = &[
     row("unzip", "unzip [-l] [-f] file.zip [name ...] [-d folder]", "take files out of a .zip").how(FINDS)
         .options("-l  only lists them\n-f -o  replaces without asking\n-d folder  to there, not to where you are")
         .examples("unzip a.zip -d games/pc\nunzip a.zip disk.img \"*.txt\""),
+    row("zip", "zip [-v] [-f] file.zip file|folder ...", "pack files and folders into a new .zip").how(FINDS)
+        .options("-f  replaces without asking\n-v  says each name\n-r -q -1 -6 -9  taken: folders go along anyway")
+        .examples("zip saves.zip /saves\nzip texts *.txt")
+        .more(&["What was in an old one of this name isn't in the new one."]),
+    row("gzip", "gzip [-d] [-c] [-k] [-f] [-t] [file ...]", "pack a file: a.txt becomes a.txt.gz").how(FILTER)
+        .options("-d  unpacks, as gunzip\n-c  into the pipe, the file stays\n-k  the file stays\n-f  replaces without asking\n-t  only looks whether it is whole\n-1 -2 -3 -4 -5 -6 -7 -8 -9 -n -q -v  taken: there is one way")
+        .examples("gzip notes.txt\nls -l / | gzip > list.gz"),
+    row("gunzip", "gunzip [-c] [-k] [-f] [-t] [file.gz ...]", "unpack a file: a.txt.gz becomes a.txt").how(FILTER)
+        .options("-c  into the pipe, the file stays\n-k  the file stays\n-f  replaces without asking\n-t  only looks whether it is whole\n-n -q -v  taken")
+        .examples("gunzip notes.txt.gz\ngunzip -k *.gz"),
+    row("zcat", "zcat [file.gz ...]", "show what is in a packed text").how(FILTER)
+        .examples("zcat notes.txt.gz\nzcat list.gz | grep txt"),
+    row("tar", "tar -c|-x|-t [-z] [-v] [-k] [-f file.tar] [-C folder] [name ...]", "many files as one: make it, take it apart, list it").how(FILTER)
+        .options("-c  makes one of these files and folders\n-x  takes all out of it, or only these\n-t  lists what is in it\n-f file  the .tar; else the pipe\n-z  packed with gzip; known by itself when it is read\n-v  says each name\n-C folder  works there, not where you are\n-k  what is there stays as it is\n-U  replaces without asking\n-O  into the pipe, not into files\n-p -a -m  taken")
+        .examples("tar -czf saves.tgz /saves\ntar xf saves.tgz -C /home")
+        .more(&["The first word goes without its -, too. Links and names that no file can have here are left out, and told."]),
     row("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below").how(FINDS | RAW)
         .options("-name -iname pattern  names like this\n-path pattern  the whole path\n-type f|d  files, or folders\n-size +100k  larger; -100k: smaller\n-mtime -7  changed in the last 7 days; +7: before\n-newer file  changed after this one\n-empty  nothing is in it\n-mindepth -maxdepth n  so many folders deep\n-prune  doesn't go into it\n-print -print0  show it\n-exec -ok command {} ;  runs it for each\n-delete  removes them\n-a -and  both; it is so anyway\n-o -or  one of both\n-not  the opposite, as !")
         .examples("find / -name \"*.sid\"\nfind . -name \"*.txt\" -mtime -7"),

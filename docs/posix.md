@@ -17,13 +17,16 @@ This page says what is there, what isn't, and why. `crates/shell/tests/posix.rs`
 
 | | |
 |---|---|
-| there | `awk` `basename` `cat` `cmp` `comm` `cp` `cut` `date` `df` `diff` `dirname` `du` `echo` `expr` `find` `fold` `grep` `head` `ls` `mkdir` `mktemp` `mv` `nl` `paste` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `tail` `tee` `touch` `tr` `uniq` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` |
+| there | `awk` `basename` `cat` `cmp` `comm` `cp` `cut` `date` `df` `diff` `dirname` `du` `echo` `expr` `find` `fold` `grep` `head` `ls` `mkdir` `mktemp` `mv` `nl` `paste` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `tail` `tar` `tee` `touch` `tr` `uniq` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` |
 | no users | `chmod` `chown` `chgrp` `umask` `id` `su`: everything belongs to whoever sits in front of it, and the card (FAT) couldn't remember more. In a script `chmod`, `chown`, `chgrp`, `umask` and `sync` do nothing and are content; who types them is told why |
 | no processes | `ps` `kill` `nice` `nohup` `ulimit`; `$$` is always 1. Ctrl+C stops what runs |
 | no links | `ln`: FAT has none, so `readlink -f` only tells the whole name |
-| not built | `ed` `join` `split` `od` (`hex` is there) `bc` (`awk` calculates) `make` `patch` `tar` `at` `cron` |
+| not built | `ed` `join` `split` `od` (`hex` is there) `bc` (`awk` calculates) `make` `patch` `at` `cron` |
 
 Options are the usual ones, not all: `help sort` tells which.
+
+- `gzip` `gunzip` `zcat` `zip` `unzip` are there, too. `tar` reads what GNU, POSIX and old systems write, but no files with holes. It asks before it replaces something (`-U` doesn't, `-k` keeps
+  what is there), except in scripts, and `zip` always makes a new file.
 
 - `sed` has all commands but `w`, and `-n -e -f -E -i`.
 - `awk` has the whole language but `system()`, `|` and `>` inside a program; put them behind it. `getline < file` works.

@@ -6,6 +6,7 @@ use crate::{
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
     history, marks, more,
+    pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
     path,
     regex::Regex,
@@ -150,6 +151,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
     };
     let command = row.name;
+    if command == "tar" {
+        pack::dashed(&mut words);
+    }
     let (flags, words) = row.take(words)?;
     if crate::net::COMMANDS.contains(&command) {
         return Ok(crate::net::start(ctx, row, flags, words, input, last));
@@ -411,6 +415,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "rm" => rm(ctx, args, input).await,
         "mkdisk" => return make_disk(ctx, args).await,
         "unzip" => return unzip(ctx, args).await,
+        "gzip" | "gunzip" | "zcat" => return gzip(ctx, args, input).await,
+        "tar" => return tar(ctx, args, input).await,
+        "zip" => return zip(ctx, args).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
@@ -1351,6 +1358,59 @@ async fn unzip(ctx: &Ctx, mut args: Args) -> Res<Input> {
     }
     let to = ctx.whole(args.value('d').unwrap_or_default());
     crate::unzip::unzip(ctx, file, Unzip { names, to, sure: args.has('f') || args.has('o') }).await
+}
+
+async fn gzip(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
+    let does = match args.command {
+        _ if args.has('t') => Does::Test,
+        "gzip" if !args.has('d') => Does::Pack,
+        _ => Does::Unpack,
+    };
+    let how = GzipHow { does, out: args.has('c') || args.command == "zcat", keep: args.has('k'), sure: args.has('f') };
+    if args.words.iter().all(|w| w.text == "-" && !w.quoted) {
+        let input = input.ok_or_else(|| format!("{}: which file? {}", args.command, args.usage()))?;
+        return pack::gzip(ctx, Vec::new(), Some(input), how).await;
+    }
+    pack::gzip(ctx, files(ctx, &args.words).await?, None, how).await
+}
+
+async fn tar(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
+    let does: Vec<char> = "cxt".chars().filter(|c| args.has(*c)).collect();
+    let [does] = does[..] else { return Err(format!("tar: one of -c, -x and -t. {}", args.usage())) };
+    // Where names begin. The .tar itself is named from where one is.
+    let base = ctx.find(&ctx.whole(args.value('C').unwrap_or_default())).await?;
+    if !base.is_folder() {
+        return Err(says(&base.path, &Fault::NotAFolder));
+    }
+    let file = args.value('f').filter(|f| *f != "-").map(|f| ctx.whole(f));
+    if does == 'c' {
+        if args.words.is_empty() {
+            return Err(format!("tar: which files? {}", args.usage()));
+        }
+        let there = Ctx { folder: base.path.clone(), ..ctx.clone() };
+        let files = files(&there, &args.words).await?;
+        let packed = args.has('z') || file.as_ref().is_some_and(|f| path::fits("*.gz", f) || path::fits("*.tgz", f));
+        return pack::make(ctx, Make { files, base: base.path, to: file, zip: false, packed, tells: args.has('v'), sure: args.has('U') }).await;
+    }
+    let (input, from) = match file {
+        Some(file) => {
+            let file = ctx.find(&file).await?;
+            (Files::large(ctx, &file)?, Some(file.path))
+        }
+        None => (input.ok_or_else(|| format!("tar: which file? {}", args.usage()))?, None),
+    };
+    let names = args.words.iter().map(|w| w.text.clone()).collect();
+    pack::take(ctx, input, Take { names, to: base.path, from, lists: does == 't', out: args.has('O'), keep: args.has('k'), tells: args.has('v'), sure: args.has('U') }).await
+}
+
+async fn zip(ctx: &Ctx, mut args: Args) -> Res<Input> {
+    if args.words.len() < 2 {
+        return Err(format!("zip: which .zip, and what into it? {}", args.usage()));
+    }
+    let name = args.words.remove(0);
+    let to = (name.text != "-").then(|| ctx.whole(&if path::name(&name.text).contains('.') { name.text } else { name.text + ".zip" }));
+    let files = files(ctx, &args.words).await?;
+    pack::make(ctx, Make { files, base: ctx.folder.clone(), to, zip: true, packed: false, tells: args.has('v'), sure: args.has('f') }).await
 }
 
 async fn hard_disk(ctx: &Ctx, args: Args) -> Res<Input> {

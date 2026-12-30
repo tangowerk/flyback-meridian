@@ -151,7 +151,7 @@ fn zip(files: &[(String, bool, Vec<u8>)]) -> Vec<u8> {
     let (mut zip, mut out) = (Zip::new(), Vec::new());
     for (name, is_folder, data) in files {
         // 2026-12-30 17:45:58
-        out.extend(zip.begin(name, *is_folder, 1_798_652_758).unwrap());
+        out.extend(zip.begin(name, *is_folder, [46 << 9 | 12 << 5 | 30, 17 << 11 | 45 << 5 | 29]).unwrap());
         data.chunks(4096).for_each(|d| out.extend(zip.add(d)));
         out.extend(zip.end().unwrap());
     }
@@ -202,24 +202,10 @@ fn a_zip_for_others() {
 #[test]
 fn a_zip_has_its_limits() {
     let mut zip = Zip::new();
-    assert_eq!(zip.begin(&"x".repeat(300), false, 0), Err(luneo_beam_zip::Fault::Name));
+    assert_eq!(zip.begin(&"x".repeat(300), false, [0; 2]), Err(luneo_beam_zip::Fault::Name));
     for i in 0..luneo_beam_zip::MOST {
-        zip.begin(&format!("{i}"), true, 0).unwrap();
+        zip.begin(&format!("{i}"), true, [0; 2]).unwrap();
     }
-    assert_eq!(zip.begin("a", true, 0), Err(luneo_beam_zip::Fault::TooMany));
+    assert_eq!(zip.begin("a", true, [0; 2]), Err(luneo_beam_zip::Fault::TooMany));
     assert_eq!(Zip::new().finish().unwrap().len(), 22);
-}
-
-/// Every day from 1980 to 2107, as Python knows it.
-#[test]
-fn days_of_a_zip() {
-    let times: Vec<u64> = (3000..51_000).map(|d| d * 86400 + 43_200).collect();
-    let mut zip = Zip::new();
-    let text: String = times.iter().map(|t| {
-        zip = Zip::new();
-        let head = zip.begin("a", true, *t).unwrap();
-        format!("{t} {}\n", u32::from_le_bytes(*head[10..].first_chunk().unwrap()))
-    }).collect();
-    let check = "import sys,datetime as d\nfor l in sys.stdin:\n t,n=map(int,l.split()); x=d.datetime(1970,1,1)+d.timedelta(seconds=t)\n assert n==((x.year-1980)<<25|x.month<<21|x.day<<16|x.hour<<11 if 1980<=x.year<=2107 else 1<<21|1<<16), (t,x)";
-    through(&["python3", "-Ic", check], text.as_bytes());
 }

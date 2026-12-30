@@ -62,6 +62,9 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
 | `hdimage cave.zip`, `hdimage -r play -s 100M folder my.img` | makes a hard disk for the PC from a DOS game in a folder or .zip: with DOS from the image in `/roms/pc` (or `-d dos.img`, FAT16), and it starts the game by itself; if several programs could, it asks. `-r` names the program for that, `-s` the size. Without a name it is `/games/pc/cave.img`. Long names are shortened as DOS wants them, and it tells which |
 | `unzip a.zip`, `unzip -l a.zip` | takes all files out of a .zip, or lists them; `unzip a.zip disk.img -d games/pc` only this one, and to there. It asks before it replaces something |
+| `zip saves.zip /saves` | packs files and folders into a new .zip |
+| `tar czf saves.tgz /saves`, `tar xf saves.tgz -C /home`, `tar tf saves.tgz` | the same with a .tar, which other systems like: makes it, takes it apart, lists it; `z` packs it with gzip. It works through a pipe, too: `ssh kim@pc cat a.tgz \| tar xz`. Links and names that a card can't have are left out, and told |
+| `gzip notes.txt`, `gunzip notes.txt.gz`, `zcat notes.txt.gz` | packs one file, unpacks it, shows it |
 | `find / -name "*.sid"` | looks everywhere |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |

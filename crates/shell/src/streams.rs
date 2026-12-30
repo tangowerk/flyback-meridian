@@ -6,8 +6,8 @@ use crate::{
     text,
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
-use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
-use core::{future::{Future, poll_fn}, pin::Pin, task::Poll::{Pending, Ready}};
+use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::String, vec, vec::Vec};
+use core::{cell::RefCell, future::{Future, poll_fn}, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_home::{Fault, Ink, Item, Kind, Line};
 
 pub enum Batch {
@@ -104,10 +104,21 @@ pub struct Files {
     ctx: Ctx,
     paths: VecDeque<String>,
     from: u64,
+    /// Bytes at a time.
+    piece: usize,
 }
 
 impl Files {
     pub fn of(ctx: &Ctx, files: Vec<Found>) -> Res<Input> {
+        Self::pieces(ctx, files, TEXT)
+    }
+
+    /// For whoever doesn't make lines of them.
+    pub fn large(ctx: &Ctx, file: &Found) -> Res<Input> {
+        Self::pieces(ctx, vec![file.clone()], 64 << 10)
+    }
+
+    fn pieces(ctx: &Ctx, files: Vec<Found>, piece: usize) -> Res<Input> {
         let (folders, files): (Vec<_>, Vec<_>) = files.into_iter().partition(Found::is_folder);
         let mut wrong: Vec<_> = folders.iter().map(|f| says(&f.path, &Fault::IsAFolder)).collect();
         if files.is_empty() && let Some(last) = wrong.pop() {
@@ -117,7 +128,7 @@ impl Files {
         wrong.into_iter().for_each(|why| ctx.fault(why));
         let paths: VecDeque<String> = files.into_iter().map(|f| f.path).collect();
         ctx.port.borrow_mut().reads.extend(paths.iter().cloned());
-        Ok(Box::new(Self { ctx: ctx.clone(), paths, from: 0 }))
+        Ok(Box::new(Self { ctx: ctx.clone(), paths, from: 0, piece }))
     }
 }
 
@@ -125,7 +136,7 @@ impl Stream for Files {
     fn next(&mut self) -> Step<'_> {
         Box::pin(async {
             while let Some(path) = self.paths.front() {
-                let data = self.ctx.read(path, self.from, TEXT).await?;
+                let data = self.ctx.read(path, self.from, self.piece).await?;
                 if !data.is_empty() {
                     self.from += data.len() as u64;
                     return Ok(Some(Batch::Bytes(data)));
@@ -142,6 +153,52 @@ impl Stream for Files {
             self.from = at;
         }
         self.paths.len() == 1
+    }
+}
+
+/// Where a [`Work`] puts what it says, one after the other.
+#[derive(Clone, Default)]
+pub struct Tap(Rc<RefCell<Option<Batch>>>);
+
+impl Tap {
+    /// Goes on once somebody has taken it.
+    pub async fn give(&self, batch: Batch) {
+        *self.0.borrow_mut() = Some(batch);
+        poll_fn(|_| if self.0.borrow().is_none() { Ready(()) } else { Pending }).await;
+    }
+
+    pub async fn rows(&self, rows: Vec<String>) {
+        self.give(Batch::Things(rows.into_iter().map(|words| Thing::Row(text::line(Ink::Normal, words), None)).collect())).await;
+    }
+}
+
+/// Work whose words come out while it is done. It goes on only as long as somebody wants them.
+pub struct Work {
+    going: Option<Pin<Box<dyn Future<Output = Res<()>>>>>,
+    tap: Tap,
+}
+
+impl Work {
+    pub fn on<F: Future<Output = Res<()>> + 'static>(make: impl FnOnce(Tap) -> F) -> Input {
+        let tap = Tap::default();
+        Box::new(Self { going: Some(Box::pin(make(tap.clone()))), tap })
+    }
+}
+
+impl Stream for Work {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(poll_fn(|cx| {
+            let Some(going) = &mut self.going else { return Ready(Ok(None)) };
+            let result = going.as_mut().poll(cx);
+            if result.is_ready() {
+                self.going = None;
+            }
+            match (self.tap.0.borrow_mut().take(), result) {
+                (Some(batch), _) => Ready(Ok(Some(batch))),
+                (None, Ready(result)) => Ready(result.map(|()| None)),
+                (None, Pending) => Pending,
+            }
+        }))
     }
 }
 

@@ -31,8 +31,8 @@ impl Zip {
         Self::default()
     }
 
-    /// The next file, whose bytes come with `add`, or a folder. `time`: seconds since 1970, as clocks show it here.
-    pub fn begin(&mut self, name: &str, is_folder: bool, time: u64) -> Result<Vec<u8>, Fault> {
+    /// The next file, whose bytes come with `add`, or a folder. `date` and `clock` as DOS had them.
+    pub fn begin(&mut self, name: &str, is_folder: bool, [date, clock]: [u16; 2]) -> Result<Vec<u8>, Fault> {
         if self.count == MOST {
             return Err(Fault::TooMany);
         }
@@ -44,7 +44,8 @@ impl Zip {
         let flags = flags | if name.is_ascii() { 0 } else { UTF8 };
         let mut head = Vec::new();
         [20, flags, method].iter().for_each(|n: &u16| head.extend(n.to_le_bytes()));
-        head.extend(dos(time).to_le_bytes());
+        // Unknown: the first day there is.
+        head.extend([clock, if date == 0 { 1 << 5 | 1 } else { date }].map(u16::to_le_bytes).as_flattened());
         head.extend([0; 12]);
         head.extend((len as u16).to_le_bytes());
         let named = |out: &mut Vec<u8>| {
@@ -104,23 +105,4 @@ impl Zip {
         out.extend([0, 0]);
         Ok(out)
     }
-}
-
-/// Time and date in two halves, as DOS had them: every two seconds from 1980 on.
-fn dos(time: u64) -> u32 {
-    let (days, rest) = (time / 86400, time % 86400);
-    if !(3652..=50_402).contains(&days) {
-        return 1 << 21 | 1 << 16;
-    }
-    // Years begin with March, so that the day more is at their end.
-    let n = days + 719_468;
-    let (era, n) = (n / 146_097, n % 146_097);
-    let y = (n - n / 1460 + n / 36_524 - n / 146_096) / 365;
-    let n = n - (365 * y + y / 4 - y / 100);
-    let m = (5 * n + 2) / 153;
-    let day = n - (153 * m + 2) / 5 + 1;
-    let month = if m < 10 { m + 3 } else { m - 9 };
-    let year = y + era * 400 + (month <= 2) as u64;
-    let (hour, minute, second) = (rest / 3600, rest / 60 % 60, rest % 60);
-    ((year - 1980) << 25 | month << 21 | day << 16 | hour << 11 | minute << 5 | (second / 2)) as u32
 }
