@@ -35,17 +35,18 @@ shown start+1.5 1
 
 # The ship lies dark before the lit edge. The sun runs along it, from the nose to the engines; they light up, and it glides away under us.
 shot space+0
-eye space+0 0 15 0
-eye ship_passes+0 2 13 -3
+eye space+0 0 7 0
+eye ship_passes+0 2 8 -3
 eye dive+0 3 6 -4
 planet space+0 -3409.2 -5107.6 2130.8
 planet dive+0 -3138.4 -5343.5 1961.5
-to space+0 -46 4 -14
+to space+0 -46 5 -14
 to ship_passes+0 -44 1 -12
 to ship_gone+0 -40 -9 4
 to dive+0 -40 -7 10
-ship space+0 -54 -3 -24
-ship ship_passes+0 -45 -4.5 -13
+ship space+0 -54 2 -24
+ship ship_far+1 -51 1.4 -20
+ship ship_passes+0 -45 -2 -13
 ship ship_passes+1.6 -30 -6 -4
 ship ship_gone+0 14 -10 14
 ship dive+0 90 -14 40

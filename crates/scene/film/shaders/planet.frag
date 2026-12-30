@@ -35,7 +35,9 @@ void main() {
         float shine = pow(max(dot(n, normalize(to_sun.xyz - v)), 0.), 90.) * (1. - land) * 1.6;
         c = (ground + shine) * light * (1. - cloud) + vec3(.62) * light * cloud;
         // Towns where there is land, as lines and points.
-        float town = smoothstep(.58, .74, texture(noise, p * 190.).r) * smoothstep(.50, .66, texture(noise, p * 23.).r) * smoothstep(.42, .6, texture(noise, p * 5.).r) * land;
+        // Two grids that never fit each other: no pattern that repeats.
+        float region = smoothstep(.46, .70, texture(noise, p * 19.).r * .6 + texture(noise, mat2(.8, .6, -.6, .8) * p * 47.).r * .4) * land;
+        float town = region * (.05 + smoothstep(.30, .52, texture(noise, p * 830.).r * texture(noise, mat2(.6, .8, -.8, .6) * p * 1370.).r));
         c += vec3(1., .60, .26) * (town * 1.1 * (1. - lit) * (1. - cloud * .8));
         float air = 1. - exp(-.16 / max(up, .05));
         c = c * (1. - air * .75) + vec3(.10, .24, .62) * sun.rgb * (.11 * air * smoothstep(-.12, .3, day));
