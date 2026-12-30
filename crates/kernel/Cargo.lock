@@ -626,7 +626,6 @@ dependencies = [
  "luneo-beam-record",
  "luneo-beam-remote",
  "luneo-beam-saves",
- "luneo-beam-scene",
  "luneo-beam-shell",
  "luneo-beam-signal",
  "luneo-beam-smb",
@@ -635,7 +634,6 @@ dependencies = [
  "luneo-beam-update",
  "luneo-beam-usb",
  "luneo-beam-zip",
- "nanomp3-core",
  "smoltcp",
 ]
 

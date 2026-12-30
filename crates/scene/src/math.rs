@@ -1,7 +1,7 @@
 //! Points, places and the camera. x is to the right, y up, z towards us, as seen by a camera that hasn't been turned.
 
 use core::ops::{Add, Mul, Neg, Sub};
-use libm::{cosf, floorf, sinf, sqrtf, tanf};
+use libm::{cosf, sinf, sqrtf, tanf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct V3 {
@@ -165,28 +165,6 @@ pub(crate) fn apply(row: [f32; 4], p: V3) -> f32 {
     row[0] * p.x + row[1] * p.y + row[2] * p.z + row[3]
 }
 
-/// The row for points of something at a place.
-pub(crate) fn through(row: [f32; 4], place: &Place) -> [f32; 4] {
-    let v = v3(row[0], row[1], row[2]);
-    [v.dot(place.x), v.dot(place.y), v.dot(place.z), v.dot(place.at) + row[3]]
-}
-
-/// Smooth hills between -1 and 1, one for about each unit.
-pub fn noise(x: f32, y: f32, seed: u32) -> f32 {
-    let (fx, fy) = (floorf(x), floorf(y));
-    let (ix, iy) = (fx as i32, fy as i32);
-    let at = |dx: i32, dy: i32| {
-        let mut h = (ix.wrapping_add(dx) as u32).wrapping_mul(0x9E37_79B1) ^ (iy.wrapping_add(dy) as u32).wrapping_mul(0x85EB_CA77) ^ seed.wrapping_mul(0xC2B2_AE3D);
-        h = (h ^ h >> 15).wrapping_mul(0x2C1B_3C6D);
-        h = (h ^ h >> 12).wrapping_mul(0x297A_2D39);
-        (h ^ h >> 15) as f32 / 2_147_483_648.0 - 1.0
-    };
-    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
-    let (tx, ty) = (ease(x - fx), ease(y - fy));
-    let row = |dy| at(0, dy) * (1.0 - tx) + at(1, dy) * tx;
-    row(0) * (1.0 - ty) + row(1) * ty
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,23 +195,5 @@ mod tests {
         let top = c.clip(v3(0.0, 10.0 * tanf(0.5), 0.0));
         assert!((top[1] / top[3] + 1.0).abs() < 1e-5);
         assert!(c.sees(V3::ZERO, 1.0) && !c.sees(v3(0.0, 0.0, 12.0), 1.0) && c.sees(v3(0.0, 6.0, 0.0), 1.0) && !c.sees(v3(0.0, 8.0, 0.0), 1.0));
-    }
-
-    #[test]
-    fn rows_go_through_places() {
-        let (place, c) = (Place::along(v3(3.0, 1.0, -2.0), v3(1.0, 0.5, 0.25), 0.7), Camera::looking(v3(0.0, 5.0, 10.0), V3::ZERO, 1.0, 0.5));
-        let p = v3(0.3, -2.0, 4.0);
-        for row in c.rows() {
-            assert!((apply(through(row, &place), p) - apply(row, place.point(p))).abs() < 1e-4);
-        }
-    }
-
-    #[test]
-    fn noise_is_smooth() {
-        for i in 0..1000 {
-            let (x, y) = (i as f32 * 0.37 - 100.0, i as f32 * 0.11 - 30.0);
-            let n = noise(x, y, 1);
-            assert!(n.abs() <= 1.0 && (noise(x + 0.001, y, 1) - n).abs() < 0.01);
-        }
     }
 }

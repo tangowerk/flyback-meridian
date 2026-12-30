@@ -133,6 +133,13 @@ impl Chip for Graphics {
             asm!("dsb sy", options(nostack));
         }
     }
+
+    fn micros(&self) -> u64 {
+        let (count, frequency): (u64, u64);
+        // SAFETY: only reads the counter, which guests may.
+        unsafe { asm!("isb", "mrs {}, cntpct_el0", "mrs {}, cntfrq_el0", out(reg) count, out(reg) frequency, options(nostack)) };
+        (u128::from(count) * 1_000_000 / u128::from(frequency)) as u64
+    }
 }
 
 struct Here {

@@ -107,11 +107,6 @@ impl Framebuffer {
         self.pixels.as_ptr() as usize
     }
 
-    #[cfg(feature = "film-test")]
-    pub fn bytes(&self) -> usize {
-        self.pixels.len() * 4
-    }
-
     pub fn page_address(&self, page: usize) -> usize {
         self.address() + self.start(page, 0) * 4
     }
@@ -203,12 +198,6 @@ impl Framebuffer {
         self.take(from, false);
         self.take(to, true);
         let (from, to) = (self.start(from, y), self.start(to, y));
-        self.pixels.copy_within(from..from + self.width, to);
-    }
-
-    #[cfg(feature = "film")]
-    pub fn copy_line_within(&mut self, page: usize, from: usize, to: usize) {
-        let (from, to) = (self.start(page, from), self.start(page, to));
         self.pixels.copy_within(from..from + self.width, to);
     }
 

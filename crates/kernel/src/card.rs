@@ -366,9 +366,6 @@ pub enum User {
     Files,
     /// A game or an app, for itself.
     Guest,
-    /// The data of a film.
-    #[cfg(feature = "film")]
-    Film,
     /// The settings of the games.
     Notes,
     /// The states of the game that starts, or goes back to one of them.

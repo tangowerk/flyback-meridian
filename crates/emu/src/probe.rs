@@ -115,9 +115,11 @@ mod trouble {
     /// data each four bytes are their own number.
     pub const DATA: u8 = 57;
     /// Lets the graphics chip draw, which only an app may that says so: first all is right, and it goes on; then the chip writes into the kernel's memory,
-    /// takes its list from there, never gets done, writes into the app's own program; the jobs are the kernel's; a processor that only helps asks for it.
+    /// takes its list from there, never gets done, writes into the app's own program; the jobs are the kernel's; it takes a tile that
+    /// it hasn't drawn, and nothing of whoever drew before may be in there; a processor that only helps asks for it.
     pub const DRAWS: u8 = 58;
-    pub const HELPER_DRAWS: u8 = 64;
+    pub const TAKES_TILES: u8 = 64;
+    pub const HELPER_DRAWS: u8 = 65;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
@@ -273,7 +275,7 @@ mod trouble {
                 }
                 jump(at);
             }
-            DRAWS..HELPER_DRAWS => draws(kind, KERNELS),
+            DRAWS..=TAKES_TILES => draws(kind, KERNELS),
             CACHES => unsafe { asm!("dc civac, {}", in(reg) KERNELS + 0x100) },
             _ => {}
         }
@@ -296,6 +298,8 @@ mod trouble {
         let mut room = alloc::vec![0u8; size_of::<Room>() + 4096];
         let skip = room.as_ptr().align_offset(4096);
         let room = &mut room[skip..skip + size_of::<Room>()];
+        // So it shows that the chip has written there.
+        room[PICTURE..PICTURE + 64 * 64 * 4].fill(0x11);
         // The chip sees the room as the lowest 32 bits of these addresses have it.
         let base = room.as_ptr() as u32;
         let mut put = |mut at: usize, packets: &[(u8, u128, usize)]| {
@@ -313,7 +317,9 @@ mod trouble {
         };
         // Codes as in `crates/scene/src/list.rs`: 64 x 64 pixels, no corners.
         let binned = put(BIN, &[(119, 0, 1), (120, 63 << 48 | 63 << 32 | 1 << 2, 8), (19, 0, 0), (92, 0, 4), (6, 0, 0), (4, 0, 0)]);
-        let tile = |store| [(124, 0, 3), (26, 0, 0), (29, store, 12), (25, 3, 1), (27, 0, 0)];
+        let takes = kind == TAKES_TILES;
+        // The last but one empties it.
+        let tile = |store| [(124, 0, 3), (26, 0, 0), (29, store, 12), if takes { (1, 0, 0) } else { (25, 3, 1) }, (27, 0, 0)];
         let mut render = alloc::vec![
             (121, 1 << 46 | 64 << 24 | 64 << 8, 8), (121, u128::from(COLOUR) << 8 | 3, 8), (121, 2 << 6 | 1, 8), (121, 2, 8), (126, 1 << 2 | 1, 1),
             (123, u128::from(base + LISTS as u32), 4), (122, 1 << 44 | 1 << 32 | 1 << 24 | 1 << 16, 8), (19, 0, 0),
@@ -344,8 +350,9 @@ mod trouble {
         // SAFETY: the kernel only reads the job, and whoever does it wrong is ended.
         unsafe { asm!("svc #2", in("x0") jobs, in("x1") 1, clobber_abi("C")) };
         share(room);
-        assert!(room[PICTURE..PICTURE + 64 * 64 * 4].as_chunks().0.iter().all(|p| u32::from_le_bytes(*p) == COLOUR), "the chip drew something else: {:x?}", &room[PICTURE..PICTURE + 16]);
-        panic!("the chip drew what it should");
+        let wanted = if takes { 0 } else { COLOUR };
+        let other = room[PICTURE..PICTURE + 64 * 64 * 4].as_chunks().0.iter().map(|p| u32::from_le_bytes(*p)).filter(|p| *p != wanted);
+        panic!("{} pixels aren't what the chip should have drawn", other.count());
     }
 
     #[cfg(not(target_os = "none"))]
@@ -388,7 +395,7 @@ mod trouble {
                     all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
                 }
             }
-            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM | CODE | CACHES | MADE | DRAWS..HELPER_DRAWS => wild(kind),
+            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM | CODE | CACHES | MADE | DRAWS..=TAKES_TILES => wild(kind),
             _ => {}
         }
     }

@@ -31,6 +31,9 @@ const WAITING: usize = 1 << 20;
 /// Metres the near materials reach.
 const NEAR: f32 = 250.0;
 /// Without the chip, and in words for a person.
+/// Microseconds that a picture takes at least, nearly as long as the longest ones: the sound comes with it, and after a cut from a picture of 6 ms to one of 18 it
+/// would come later than what is in reserve lasts.
+const STEADY: u64 = 17_000;
 const NO_CHIP: &str = "It needs the graphics chip of a Raspberry Pi 4";
 
 /// Memory that begins with a whole page.
@@ -181,6 +184,8 @@ struct Work {
     next: Option<Written>,
     /// The two pictures of the app, as it was given them: the next one goes into the one that isn't shown.
     pages: [u32; 2],
+    /// When this picture has begun.
+    begun: u64,
     trouble: Option<String>,
 }
 
@@ -294,7 +299,7 @@ fn split<'a>(file: &'a mut [u8], gap: &Range<usize>) -> (&'a mut [u8], &'a [u8],
 
 impl Work {
     fn new() -> Self {
-        Self { reading: Reading::new(), file: Pages::new(0), room: Pages::new(0), scenes: None, music: None, next: None, pages: [0; 2], trouble: None }
+        Self { reading: Reading::new(), file: Pages::new(0), room: Pages::new(0), scenes: None, music: None, next: None, pages: [0; 2], begun: 0, trouble: None }
     }
 
     /// Until it can begin. True: it can.
@@ -385,6 +390,9 @@ impl Work {
                 }
             },
         ]);
+        while chip.micros() < self.begun + STEADY {
+            core::hint::spin_loop();
+        }
         self.next = next.map(|n| n.ok_or_else(damaged)).transpose()?;
         unpacked.map(|_| ())
     }
@@ -424,6 +432,7 @@ impl Machine for Meridian {
             return;
         }
         let work = self.work.get_mut();
+        work.begun = crew.chip().map_or(0, Chip::micros);
         if let Some(why) = work.trouble.take() {
             return self.fail(why);
         }
@@ -573,6 +582,7 @@ mod tests {
     struct Fake {
         draws: AtomicUsize,
         lists: AtomicUsize,
+        clock: AtomicUsize,
     }
 
     impl Chip for Fake {
@@ -583,6 +593,10 @@ mod tests {
         }
 
         fn share(&self, _: Range<usize>) {}
+
+        fn micros(&self) -> u64 {
+            self.clock.fetch_add(1000, Ordering::Relaxed) as u64
+        }
     }
 
     impl Crew for Fake {

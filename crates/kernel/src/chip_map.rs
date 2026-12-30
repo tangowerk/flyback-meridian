@@ -162,8 +162,3 @@ pub fn violation() -> Option<Violation> {
     Some(Violation { at: at << wide.saturating_sub(32u32), by, number, kind: kind >> 3 })
 }
 
-/// For the log.
-#[cfg(feature = "film-test")]
-pub fn about() -> u32 {
-    read(ABOUT)
-}

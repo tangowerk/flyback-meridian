@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compiles the shaders of the film (crates/scene/film/shaders) for the Pi's graphics chip: tools/scene/film/make.py [PROGRAM...]
 
-As tools/scene/make.py, which see: Mesa draws a little for a chip that tools/shaders/shim.c pretends to be, and only the programs are kept, here together with how their
+As tools/shaders/make.py (what it needs is said there): Mesa draws a little for a chip that tools/shaders/shim.c pretends to be, and only the programs are kept, here together with how their
 textures are read. Writes crates/scene/film/programs/NAME.bin (format: crates/scene/src/film/program.rs) and `sources`, by which a test sees whether they are up to date.
 """
 import os
@@ -12,10 +12,9 @@ import sys
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import make as old  # noqa: E402
+sys.path.insert(0, str(HERE))
+import job  # noqa: E402
 
-old.LENGTHS |= {34: 14, 36: 10, 38: 14, 43: 9, 106: 9}
 FILM = HERE.parents[2] / "crates/scene/film"
 MESH, THING = "3n.w/24", "sbu/16"
 # Name: shaders (their parts), what comes before them, target, attributes of a corner and of an instance with the bytes from one to the next.
@@ -83,21 +82,21 @@ def inside(buffers, address):
 
 def make(tmp, name):
     numbers, textures, registers, buffers = record(tmp, name, FIRST)
-    flat, cache, head, _, parts = old.programs(name, registers, buffers)
+    flat, cache, head, _, parts = job.programs(name, registers, buffers)
     _, _, registers2, buffers2 = record(tmp, name, SECOND)
-    flat2, cache2, head2, _, parts2 = old.programs(name, registers2, buffers2)
+    flat2, cache2, head2, _, parts2 = job.programs(name, registers2, buffers2)
     assert (flat, cache, head) == (flat2, cache2, head2), name
     # The records of the attributes once more: those of the instance lie in another buffer.
     at, end, state = registers[0], registers[1], 0
     while at < end:
-        code = old.look(buffers, at, 1)[0]
+        code = job.look(buffers, at, 1)[0]
         if code == 64:
-            state = struct.unpack("<I", old.look(buffers, at + 1, 4))[0]
-        at += old.LENGTHS[code]
+            state = struct.unpack("<I", job.look(buffers, at + 1, 4))[0]
+        at += job.LENGTHS[code]
     corner = sum(c != "." for c in PROGRAMS[name][4].split("/")[0]) if int(PROGRAMS[name][4].split("/")[1]) else 0
     records, bases = b"", [None, None]
     for i in range(state & 31):
-        address, how, stride, last = struct.unpack("<4I", old.look(buffers, (state & ~31) + 36 + 16 * i, 16))
+        address, how, stride, last = struct.unpack("<4I", job.look(buffers, (state & ~31) + 36 + 16 * i, 16))
         if stride == 0 and not int(PROGRAMS[name][4].split("/")[1]):
             # Mesa gives a program without attributes one of zeros.
             records += struct.pack("<4I", 2 << 28, how, 0, last)
@@ -121,11 +120,11 @@ def make(tmp, name):
                 a[i] = 0
                 continue
             assert x == y, f"{name}: uniform {i} of shader {shader} is made of others: {value(x)} {value(y)}"
-            if value(x) in old.SCREEN:
-                patches.append((shader, i, count + old.SCREEN.index(value(x))))
+            if value(x) in job.SCREEN:
+                patches.append((shader, i, count + job.SCREEN.index(value(x))))
                 a[i] = 0
             elif shader == 0 and textures and inside(buffers, x) and x > 0x2000_0000:
-                state_ = old.look(buffers, x & ~15, 24)
+                state_ = job.look(buffers, x & ~15, 24)
                 width = int.from_bytes(state_, "little") >> 58 & 0x3FFF
                 if any(state_[8:16]) and width % 16 == 0 and width // 16 - 1 in textures:
                     units.append(width // 16 - 1), samplers.append(None)
@@ -133,7 +132,7 @@ def make(tmp, name):
                     a[i] = x & 15
                 else:
                     assert units and samplers[-1] is None, f"{name}: {x:#x}"
-                    samplers[-1] = old.look(buffers, x & ~7, 8)
+                    samplers[-1] = job.look(buffers, x & ~7, 8)
                     patches.append((shader, i, 1000 + 2 * (len(units) - 1) + 1))
                     a[i] = x & 7
         words.append(a)

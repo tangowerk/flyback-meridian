@@ -176,9 +176,8 @@ pub struct Gpu {
     /// Size of the picture in the texture.
     holds: (usize, usize),
     run: Option<Run>,
-    /// Of the last picture: all of it, only the binning, and how much memory its lists had to ask for.
+    /// Of the last picture, in microseconds.
     took: u64,
-    binned: (u64, u32),
     /// What an app sees of the RAM that has the chip now, and its room.
     lent: Option<(usize, Map)>,
 }
@@ -188,26 +187,13 @@ const PIECE: u32 = 256 << 10;
 
 impl Gpu {
     pub fn new() -> Self {
-        Self { works: None, failed: false, failures: 0, loaded: None, run: None, took: 0, holds: (0, 0), binned: (0, 0), lent: None }
+        Self { works: None, failed: false, failures: 0, loaded: None, run: None, took: 0, holds: (0, 0), lent: None }
     }
 
     /// Microseconds the last picture took.
-    #[cfg(any(feature = "test-keys", feature = "film"))]
+    #[cfg(feature = "test-keys")]
     pub fn took(&self) -> u64 {
         self.took
-    }
-
-    /// Of these, how many the binning took, and how many bytes the lists of tiles had to ask for.
-    #[cfg(feature = "film-test")]
-    pub fn binned(&self) -> (u64, u32) {
-        self.binned
-    }
-
-    /// Whether the chip is there; switches it on. The effect that was in its memory has to be loaded again: somebody else wants it.
-    #[cfg(feature = "film")]
-    pub fn take(&mut self) -> bool {
-        self.loaded = None;
-        self.run.is_none() && self.take_back() && *self.works.get_or_insert_with(power)
     }
 
     /// Begins to draw a picture of `picture` pixels to a page for a screen of `screen` pixels. False: not with this effect, on this screen or
@@ -253,7 +239,6 @@ impl Gpu {
             if let (None, Some(us)) = (before, run.binned) {
                 note(Part::Binned, us);
             }
-            self.binned = (run.binned.unwrap_or(0), run.work.more[1] - run.more[1]);
             match done {
                 Poll::Pending => return Progress::Busy,
                 Poll::Ready(Ok(us)) => {
@@ -341,58 +326,43 @@ impl Gpu {
     }
 }
 
-/// A list for the chip that goes through tiles, at the beginning of its memory: `clear` fills each with this colour, `store` (address, bytes of a line of 512 pixels) writes what
-/// is in it to RAM, as if it had been drawn. First and behind the last command. Packets as in Mesa's `v3d_packet.xml`.
-pub fn tiles(clear: Option<u32>, store: Option<(u32, u32)>) -> [u32; 2] {
+/// The chip still has the last tiles that it drew inside, and whoever stores one that it hasn't drawn gets those: nothing of that is for an app. So it goes
+/// through some that are only emptied, with a list at the beginning of its memory. Packets as in Mesa's `v3d_packet.xml`.
+fn empty_tiles() -> bool {
     const TILES: u32 = 8;
-    let (mut list, mut at) = ([0u8; 512], 0);
-    let mut packet = |code: u8, value: u128, len: usize| {
+    let (mut list, mut at) = ([0u8; 256], 0);
+    let mut packet = |code: u8, value: u64, len: usize| {
         list[at] = code;
         list[at + 1..at + 1 + len].copy_from_slice(&value.to_le_bytes()[..len]);
         at += 1 + len;
     };
-    // 8 tiles of 64 x 64, 32 bits for each colour; the colour, 8 bits each; depth and stencil 0.
-    packet(121, 1 << 46 | 64 << 24 | u128::from(TILES * 64) << 8, 8);
-    packet(121, u128::from(clear.unwrap_or(0)) << 8 | 3, 8);
+    // Side by side, each 64 x 64 with 32 bits for each colour; black, 8 bits each; depth and stencil 0.
+    packet(121, 1 << 46 | 64 << 24 | u64::from(TILES * 64) << 8, 8);
+    packet(121, 3, 8);
     packet(121, 2 << 6 | 1, 8);
     packet(121, 2, 8);
     packet(126, 1 << 2 | 1, 1);
-    packet(123, GPU_MEMORY.start as u128, 4);
-    packet(122, 1 << 44 | u128::from(TILES) << 32 | 1 << 24 | u128::from(TILES) << 16, 8);
+    packet(123, GPU_MEMORY.start as u64, 4);
+    packet(122, 1 << 44 | u64::from(TILES) << 32 | 1 << 24 | u64::from(TILES) << 16, 8);
     // Drops what is left of vertices.
     packet(19, 0, 0);
     for tile in 0..TILES {
-        packet(124, u128::from(tile), 3);
+        packet(124, tile.into(), 3);
         packet(26, 0, 0);
-        packet(29, match store {
-            // Line by line, 8 bits for each colour (27), colour 0.
-            Some((address, pitch)) => u128::from(address) << 64 | u128::from(pitch) << 28 | 27 << 12,
-            None => 8,
-        }, 12);
-        if clear.is_some() {
-            packet(25, 3, 1);
-        }
+        // Stores nothing, 12 bytes.
+        packet(29, 8, 8);
+        packet(0, 0, 3);
+        packet(25, 3, 1);
         packet(27, 0, 0);
     }
     packet(13, 0, 0);
-    let memory = memory(GPU_MEMORY.start, list.len());
-    memory.copy_from_slice(&list);
+    memory(GPU_MEMORY.start, list.len()).copy_from_slice(&list);
     mmu::clean(GPU_MEMORY.start, list.len());
-    [GPU_MEMORY.start as u32, (GPU_MEMORY.start + at) as u32]
-}
-
-/// Does a list of `tiles`. False: it isn't done in time.
-pub fn go_through([first, last]: [u32; 2]) -> bool {
     write(INTERRUPT_CLEAR, !0);
     forget_caches();
-    write(RENDER_FIRST, first);
-    write(RENDER_LAST, last);
+    write(RENDER_FIRST, GPU_MEMORY.start as u32);
+    write(RENDER_LAST, (GPU_MEMORY.start + at) as u32);
     wait(|| read(INTERRUPT_STATUS) & RENDERED != 0) && clean_caches()
-}
-
-/// The chip still has the last tiles that it drew inside, and whoever stores one that it hasn't drawn gets those: nothing of that is for an app.
-pub fn empty_tiles() -> bool {
-    go_through(tiles(Some(0), None))
 }
 
 /// For the log.
@@ -403,30 +373,11 @@ fn state() -> String {
 /// An app that draws keeps it so long after its last picture.
 const LENT_US: u64 = 500_000;
 
-/// Waits for the picture.
-#[cfg(feature = "film")]
-pub fn finish(gpu: &mut Gpu) -> bool {
-    loop {
-        match gpu.poll() {
-            Progress::Busy => {}
-            Progress::Done => return true,
-            Progress::Failed => return false,
-        }
-    }
-}
-
 /// Before another kernel starts: the chip must not write into it.
 pub fn stop() {
     if POWERED.load(Ordering::Relaxed) && !wait(|| THREAD_STATUS.iter().all(|&s| read(s) & THREAD_RUNS == 0)) {
         write(POWER_GRAFX, PASSWORD | read(POWER_GRAFX) & 0xFF_FFFF & !OUT_OF_RESET);
     }
-}
-
-/// Off and on again. False: it doesn't answer.
-#[cfg(feature = "film-test")]
-pub fn renew() -> bool {
-    off();
-    power()
 }
 
 /// As `bcm2835_asb_power_off`: first the bridge, then the reset. A chip that hangs may never say that its side is closed.

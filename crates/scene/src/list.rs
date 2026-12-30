@@ -77,7 +77,6 @@ pub(crate) const LIST_FORMAT: u8 = 56;
 pub(crate) const SHADER: u8 = 64;
 pub(crate) const CACHE: u8 = 71;
 pub(crate) const NO_FEEDBACK: u8 = 74;
-pub(crate) const STENCIL: u8 = 80;
 pub(crate) const BLENDS: u8 = 83;
 pub(crate) const BLEND: u8 = 84;
 pub(crate) const BLEND_COLOUR: u8 = 86;

@@ -26,8 +26,6 @@ luneo-beam-net = { path = "../net" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-record = { path = "../record" }
 luneo-beam-saves = { path = "../saves" }
-luneo-beam-scene = { path = "../scene", optional = true }
-nanomp3-core = { version = "0.2.0", default-features = false, optional = true }
 luneo-beam-shell = { path = "../shell" }
 luneo-beam-signal = { path = "../signal" }
 luneo-beam-smb = { path = "../smb" }
@@ -45,10 +43,6 @@ luneo-beam-zip = { path = "../zip" }
 [features]
 # Takes key presses as packets from the network, for tests (scripts/keys.py).
 test-keys = []
-# Plays films drawn by the graphics chip (film.rs). Nothing starts one yet but film-test.
-film = ["dep:luneo-beam-scene", "dep:nanomp3-core"]
-# Films, single pictures of them and trials of the graphics chip, asked for from the network: tools/scene/pi.py.
-film-test = ["film", "test-keys"]
 # The made-up system of crates/emu/src/probe.rs, to test with two systems.
 probe = ["luneo-beam-emu/probe"]
 # Shows made-up transcripts of the shell instead of everything else.

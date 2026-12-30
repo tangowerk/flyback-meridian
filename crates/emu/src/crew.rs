@@ -42,6 +42,9 @@ pub trait Chip: Sync {
 
     /// The chip sees what was written at these addresses, and whoever reads there sees what the chip has written.
     fn share(&self, memory: Range<usize>);
+
+    /// A clock.
+    fn micros(&self) -> u64;
 }
 
 pub const DRAWS: usize = 16;

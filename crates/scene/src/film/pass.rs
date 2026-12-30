@@ -1,4 +1,4 @@
-//! One pass: everything that is drawn to one surface, as the two control lists the chip runs for it (see `crate::chip`). Which packets, in which order: what Mesa wrote for
+//! One pass: everything that is drawn to one surface, as the two control lists the chip runs for it. Which packets, in which order: what Mesa wrote for
 //! such passes, recorded with tools/scene/effects.
 //!
 //! Depth is near / distance in a scene, so more is nearer; in a map of shadows it grows with the distance from the sun.

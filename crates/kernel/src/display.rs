@@ -611,13 +611,6 @@ impl Display {
         (0..PAGES).step_by(step).find(|&p| p != self.presented && self.seq.wrapping_sub(self.free_from[p]) as i32 >= 0)
     }
 
-    /// The same without some that are drawn but not shown yet.
-    #[cfg(feature = "film")]
-    pub fn free_page_but(&self, taken: &[usize]) -> Option<usize> {
-        let step = if self.hardware.is_some() { 1 } else { COLUMNS };
-        (0..PAGES).step_by(step).find(|p| *p != self.presented && !taken.contains(p) && self.seq.wrapping_sub(self.free_from[*p]) as i32 >= 0)
-    }
-
     pub fn presented(&self) -> usize {
         self.presented
     }

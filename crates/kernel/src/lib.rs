@@ -47,12 +47,6 @@ mod roms;
 mod scart;
 mod chip;
 mod chip_map;
-#[cfg(feature = "film")]
-mod film;
-#[cfg(feature = "film-test")]
-mod film_test;
-#[cfg(feature = "film-test")]
-mod trial;
 mod sd;
 mod seat;
 mod ssh;
