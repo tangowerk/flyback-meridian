@@ -201,6 +201,10 @@ fn is_forgotten(h: &mut House) {
 fn a_keyboard_without_keys_types_our_digits() {
     for quirk in [Quirk::WantsNoCode, Quirk::HasScreen, Quirk::SaysYesOrNo, Quirk::BeginsSimple, Quirk::StaysSimple] {
         let (mut h, shown) = asks_for_keys(quirk);
+        // The real one begins with three reports that its description knows nothing of.
+        for other in [&[0x90, 0, 80][..], &[0x90, 0, 80], &[0x9A; 63]] {
+            h.line.0.borrow_mut().type_on(0, other);
+        }
         // One slip, taken back; a shift; and the first digits at the side.
         let mut typed = keys(shown);
         typed[0] += 0x59 - 0x1E;
@@ -230,7 +234,7 @@ fn a_keyboard_without_keys_types_our_digits() {
         (0..100).for_each(|_| h.turn());
         assert_eq!(h.line.0.borrow().typists[0].told, if is_apples { vec![[0x71]; 3] } else { vec![] });
         let log = h.log.join("\n");
-        assert!(log.contains(&format!("it says it has {}", h.line.0.borrow().typists[0].has())) && log.contains("digits: ") && !log.contains(&format!("{shown:06}")));
+        assert!(log.contains(&format!("it says it has {}", h.line.0.borrow().typists[0].has())) && log.contains("digits: 23 reports, 3 of them of no known kind") && !log.contains(&format!("{shown:06}")));
     }
 }
 
