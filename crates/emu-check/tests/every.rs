@@ -262,6 +262,7 @@ fn pictures_ahead_leave_nothing() {
                 (0..n).for_each(|_| e.run_ahead(&input, &Alone));
                 let shown = picture(&e);
                 ring.back(0, &mut e).unwrap().unwrap_or_else(|e| panic!("{name}: {e}"));
+                plain.set_sound_rate(RATE);
                 plain.run_frame(&input, &mut without);
                 // Also to be written down does something to a machine: the drive of the C64 looks for its place on the disk again.
                 other.mark(1, &mut plain);
@@ -274,6 +275,7 @@ fn pictures_ahead_leave_nothing() {
                     // In a state there may be the last two pictures, which are of later here until there are new ones.
                     let [with, without] = [&e, &plain].map(|e| {
                         let mut next = e.clone();
+                        next.set_sound_rate(RATE);
                         (0..2).for_each(|_| next.run_frame(&input, &mut Vec::new()));
                         next.save_state()
                     });

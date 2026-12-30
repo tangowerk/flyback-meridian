@@ -72,7 +72,8 @@ pub struct Desk {
     ahead: usize,
     /// Of a sample, when only some of the pictures are heard, in ticks of the machine.
     samples: u64,
-    /// To draw a picture that is ahead, in microseconds.
+    /// One picture more, and to draw the last one, in microseconds.
+    step_us: u32,
     draw_us: u32,
     /// With pictures ahead the work for one takes longer than half its time.
     is_long: bool,
@@ -84,7 +85,7 @@ pub struct Desk {
 impl Desk {
     /// Of a guest that knows these systems.
     pub fn new(known: Known) -> Self {
-        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false, ring: None, ran: Ran::default(), since: 0, ahead: 0, samples: 0, draw_us: 0, is_long: false, heard: [0; 2], is_apart: false }
+        Self { known, machine: None, sound: Vec::new(), count: 0, wish: None, waits: false, content: false, ring: None, ran: Ran::default(), since: 0, ahead: 0, samples: 0, step_us: 0, draw_us: 0, is_long: false, heard: [0; 2], is_apart: false }
     }
 
     /// `out` is empty, and has the answer then.
@@ -146,7 +147,7 @@ impl Desk {
                 }
                 self.machine = Some(machine);
                 // Nobody goes back into another machine.
-                (self.ring, self.ran, self.since, self.ahead, self.is_long, self.is_apart) = (None, Ran::default(), 0, 0, false, false);
+                (self.ring, self.ran, self.since, self.ahead, self.step_us, self.is_long, self.is_apart) = (None, Ran::default(), 0, 0, 0, false, false);
                 return Ok(resumed);
             }
             Ask::Restore(state) => {
@@ -273,11 +274,15 @@ impl Desk {
             return Ok(self.is_long);
         }
         let begin = host.micros();
-        let quiet = if self.ran.quiet_us > 0 { self.ran.quiet_us } else { self.ran.loud_us };
-        let needs = self.ran.mark_us + run.ahead * quiet + self.ran.back_us + self.draw_us;
+        if self.step_us == 0 {
+            self.step_us = self.ran.loud_us;
+        }
+        // Soon forgotten: a single picture that takes long is no reason to do without for a second. One that is late is seen, but the sound has enough.
+        let shorter = self.step_us - self.step_us / 8;
+        let needs = self.ran.mark_us + run.ahead * self.step_us + self.ran.back_us + self.draw_us;
         if (begin - start) as u32 + needs > run.time {
             self.ran.is_short = true;
-            self.ran.quiet_us -= self.ran.quiet_us / 64;
+            self.step_us = shorter;
             return Ok(self.is_long);
         }
         let (Some(machine), Some(ring)) = (&mut self.machine, &mut self.ring) else { return Ok(false) };
@@ -290,10 +295,12 @@ impl Desk {
         let mut now = host.micros();
         let mut took = || (host.micros() - core::mem::replace(&mut now, host.micros())) as u32;
         (self.ran.can, self.ran.mark_us) = (CanGoBack::Yes, (host.micros() - begin) as u32);
+        let mut most = 0;
         for _ in 0..run.ahead {
             machine.run_ahead(&run.input, host.crew());
-            self.ran.quiet_us = took().max(self.ran.quiet_us - self.ran.quiet_us / 64);
+            most = most.max(took());
         }
+        self.step_us = most.max(shorter);
         self.draw(run.side, host);
         self.draw_us = took();
         let (Some(machine), Some(ring)) = (&mut self.machine, &mut self.ring) else { return Ok(false) };

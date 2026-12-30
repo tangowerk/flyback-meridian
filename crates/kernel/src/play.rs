@@ -2995,7 +2995,7 @@ impl Play {
                 println!("rewind: {} marks, {} KB, {} pictures back, {} us for the last one", ran.marks, ran.bytes >> 10, ran.pictures, ran.mark_us);
             }
             if self.was_ahead.0 > 0 {
-                println!("run-ahead: {} pictures, {} us of it, {} us for one and {} us for the way back", ran.ahead, ran.ahead_us, ran.quiet_us, ran.back_us);
+                println!("run-ahead: {} pictures, {} us of it, {} us for the mark and {} us for the way back", ran.ahead, ran.ahead_us, ran.mark_us, ran.back_us);
             }
             // Now and then from here on.
             self.stats.pictures = if pictures == 500 { 0 } else { 501 };

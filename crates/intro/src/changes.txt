@@ -19,6 +19,8 @@
  and one step of undo
 *Back in a game, or fast
  forward: Alt+Page Up/Down
+*Run-ahead: games answer
+ one or two pictures sooner
 *SSH and SFTP from a PC,
  after ssh pair
 *Summer time: zone cet
