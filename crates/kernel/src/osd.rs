@@ -31,7 +31,6 @@ const HARD_US: u64 = 10_000_000;
 const LINES: usize = 32;
 /// How often what is shown is looked at again without a key: a second counts down.
 const REFRESH_US: u64 = 200_000;
-/// Longer in the SD card's way than the sound can wait: only in silence.
 
 /// What is pressed for the menu and the shell.
 #[derive(Clone, Copy, Debug)]
