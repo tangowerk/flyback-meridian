@@ -132,6 +132,7 @@ pub fn start(address: usize, len: usize, tree: usize) -> ! {
     assert!(address.is_multiple_of(16));
     uart::flush();
     uart::drain();
+    crate::bluetooth::stop();
     eth::stop();
     sd::stop();
     pcie::stop();

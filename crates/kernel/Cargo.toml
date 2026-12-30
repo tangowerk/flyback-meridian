@@ -12,6 +12,7 @@ publish = false
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 linked_list_allocator = "0.10.6"
 luneo-beam-app = { path = "../app" }
+luneo-beam-bluetooth = { path = "../bluetooth" }
 luneo-beam-crew = { path = "../crew" }
 luneo-beam-emu = { path = "../emu" }
 luneo-beam-files = { path = "../files" }
@@ -192,3 +193,6 @@ opt-level = "s"
 
 [profile.release.package.luneo-beam-smb]
 opt-level = "s"
+
+[profile.release.package.luneo-beam-bluetooth]
+opt-level = "z"

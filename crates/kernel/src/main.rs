@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod audio;
 mod bench;
+mod bluetooth;
 mod browse;
 mod card;
 mod clock;
