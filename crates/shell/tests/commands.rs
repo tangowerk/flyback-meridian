@@ -652,7 +652,7 @@ fn a_stranger_is_helped() {
         ("cd /; dir -d /games", "/games"),
         ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
         ("man pwd", "pwd\nwhere you are\n-L -P  taken: there are no links"),
-        ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]"),
+        ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-d]"),
         ("clear --help", "clear\nempty the screen"),
         ("unset --help | head 1", "unset name ..."),
         ("sync", "sync: no such command. Here it is eject: store everything on a USB stick, so that it can be pulled out"),
@@ -669,6 +669,13 @@ fn a_stranger_is_helped() {
         d.run("cd /games");
     }
     assert_eq!((d.run("ls -xh list.txt"), d.run("ls list.txt")), ("ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]".into(), "list.txt (27)".into()));
+    // All of it in large letters: only an example may be longer.
+    let names: Vec<String> = d.run("help all").lines().filter(|l| !l.starts_with(' ')).filter_map(|l| l.split(' ').next().map(String::from)).collect();
+    for name in names {
+        for line in d.run(&format!("help {name}")).lines().filter(|l| !l.starts_with("> ")) {
+            assert!(line.chars().count() <= 40 || !line.trim().contains(' '), "{name}: {line}");
+        }
+    }
     assert!(d.run("help vi").starts_with("vi file\n") && d.run("help games").contains("\nstop "));
     d.run("run giana sis");
     assert!(d.world.guest.is_some());
