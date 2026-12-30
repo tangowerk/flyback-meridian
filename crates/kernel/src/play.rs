@@ -54,6 +54,10 @@ const JOURNAL_BLOCKS: usize = (8 << 20) / BLOCK + 1;
 const BESIDE: usize = 8;
 /// What a hard disk has still to write gets so much time at the end.
 const SETTLE_US: u64 = 8_000_000;
+/// An app hears of what it has asked for at once, if its next picture is at least so far away. What it does then may take a while.
+const SERVES_US: u64 = 1_000;
+/// So many times between two pictures it hears that nothing has come. Whoever asks again and again would keep core 1 busy with that.
+const MOST_IDLE: u32 = 24;
 /// How much of a game a power cut may cost.
 const KEEP_US: u64 = 60_000_000;
 /// A picture that was begun when somebody wants to get away gets so much time more. QEMU has a computer of its own to wait for.
@@ -1008,6 +1012,8 @@ pub struct Play {
     ending: Option<u64>,
     /// Those of the app in front.
     pub calls: Calls,
+    /// So often it has heard since its last picture that nothing has come.
+    idle: u32,
 }
 
 /// A wish on its way through the card.
@@ -1203,7 +1209,7 @@ impl Play {
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), idle: 0,
         }
     }
 
@@ -2182,7 +2188,7 @@ impl Play {
         let Some(bench) = self.bench.as_mut().filter(|b| b.told.is_none()) else { return };
         let Some(wish) = bench.wish.take_if(|w| w.is_call()) else { return };
         let calls = &mut self.calls;
-        bench.told = Some(match wish {
+        let told = match wish {
             _ if !self.system.may_call() => Told::Failed("it has no use for the network".to_string()),
             Wish::Call { host, port } => calls.call(&host, port, false, now).map_or_else(Told::Failed, Told::Call),
             Wish::Secure { host, port } => calls.call(&host, port, true, now).map_or_else(Told::Failed, Told::Call),
@@ -2196,7 +2202,9 @@ impl Play {
                 Told::HungUp
             }
             _ => return,
-        });
+        };
+        self.idle += (matches!(&told, Told::Said(0)) || matches!(&told, Told::Taken(data, _) if data.is_empty())) as u32;
+        bench.told = Some(told);
     }
 
     /// What an app has noted.
@@ -2271,7 +2279,7 @@ impl Play {
 
     /// Without pictures: what it wants of the card goes on until it wants nothing. True: there is more to do.
     fn settle(&mut self, shelf: &mut Shelf) -> bool {
-        if self.memory.own.is_none() || cores::has_failed() {
+        if cores::has_failed() {
             return false;
         }
         self.serve(shelf);
@@ -2627,8 +2635,11 @@ impl Play {
                 let passed = self.pace.follow(clock(display), paused);
                 self.stats.late += passed.is_late as u32;
                 self.watch(passed, paused);
-                // A hard disk needn't wait for the next picture, nor for somebody who comes back from the menu.
-                if self.memory.is_content() && (paused || !self.pace.begins_within(0, time::micros()) && self.bench.as_ref().is_some_and(|b| b.told.is_some())) {
+                // A hard disk needn't wait for the next picture, nor for somebody who comes back from the menu. An app hears of its calls and files as
+                // often as there is time, or a page out of the network would take a picture for each piece; only not right before its next one.
+                let has_time = |us| !self.pace.begins_within(us, time::micros()) && self.bench.as_ref().is_some_and(|b| b.told.is_some());
+                let settles = if self.memory.own.is_some() { paused || has_time(0) } else { self.system.about().app && !paused && self.idle < MOST_IDLE && has_time(SERVES_US) };
+                if self.memory.is_content() && settles {
                     self.settle(shelf);
                 }
                 // One that draws with the graphics chip has to have it before its next picture.
@@ -2655,6 +2666,7 @@ impl Play {
                     && let Some(mut bench) = self.bench.take()
                 {
                     self.pace.begin(self.is_even());
+                    self.idle = 0;
                     let binds = self.buttons().now(self.system);
                     let (input, turbo, together) = self.hands.input(self.system, &binds);
                     (bench.input, bench.rate) = (input, self.pace.rate(SAMPLE_RATE));
@@ -2730,7 +2742,7 @@ impl Play {
                 if !self.memory.last {
                     self.take_done(shelf);
                 }
-                if time::micros() < *self.ending.get_or_insert(time::micros() + SETTLE_US) && self.settle(shelf) {
+                if time::micros() < *self.ending.get_or_insert(time::micros() + SETTLE_US) && self.memory.own.is_some() && self.settle(shelf) {
                     return None;
                 }
                 if !self.memory.last && self.memory.own.is_some() && self.bench.as_ref().is_some_and(|b| !b.content) {
