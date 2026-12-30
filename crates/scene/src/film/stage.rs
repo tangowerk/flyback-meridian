@@ -35,6 +35,8 @@ pub struct Mood {
     /// Colour in what is dark, and 0 is black, 1 all of the picture.
     pub shadows: [f32; 3],
     pub shown: f32,
+    /// Cloud before the eye: how much of it, from 0 to 1, how bright, and how much of the evening is in it.
+    pub veil: [f32; 3],
     /// The screen only takes the upper six bits of each colour.
     pub six_bits: bool,
 }
@@ -384,6 +386,7 @@ fn numbers(n: &mut Numbers, shot: &Shot, still: &Shade) {
     n.set("grade", &m.grade);
     n.set("tint", &four(m.tint, m.streaks));
     n.set("shadows", &four(m.shadows, m.shown));
+    n.set("veil", &four(m.veil, 0.0));
     n.set("grain", &if m.six_bits { [252.0 / 255.0, 4.0 / 255.0, -0.5 / 255.0, 0.0] } else { [1.0, 1.0 / 255.0, -0.5 / 255.0, 0.0] });
     n.set("repeat", &land.repeat);
     n.set("fade", &[2.0 / land.near.max(1.0), land.near]);
@@ -404,7 +407,7 @@ mod tests {
     fn mood() -> Mood {
         Mood {
             to_sun: v3(-0.62, 0.28, 0.73).unit(), sun: [10.0, 5.3, 2.1], night: 0.0, sky: [0.24, 0.33, 0.52], air: 1.0, zenith: [0.1, 0.2, 0.4], cloud: 1.0, sea: [0.01, 0.03, 0.04],
-            calm: 9.0, glow: [1.0; 4], windows: 0.0, lamps: 1.0, stars: 0.0, grade: [0.4, 0.3, 1.2, 0.2], tint: [1.0; 3], streaks: 0.1, shadows: [0.0; 3], shown: 1.0, six_bits: false,
+            calm: 9.0, glow: [1.0; 4], windows: 0.0, lamps: 1.0, stars: 0.0, grade: [0.4, 0.3, 1.2, 0.2], tint: [1.0; 3], streaks: 0.1, shadows: [0.0; 3], shown: 1.0, veil: [0.0; 3], six_bits: false,
         }
     }
 

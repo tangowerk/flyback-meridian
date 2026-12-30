@@ -31,7 +31,7 @@ macro_rules! tracks {
 tracks! {
     Eye "eye" 3 To "to" 3 Angle "angle" 1 Tilt "tilt" 1 Ship "ship" 3 Roll "roll" 1 Engine "engine" 1 Air "air" 1 Cloud "cloud" 1 Exposure "exposure" 1 Contrast "contrast" 1
     Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1 Heading "heading" 1 Legs "legs" 1 Lamps "lamps" 1 Dust "dust" 3 Night "night" 1
-    Stars "stars" 1 Windows "windows" 1 Planet "planet" 3 Dawn "dawn" 1 Fire "fire" 1 Rush "rush" 1 Under "under" 1
+    Stars "stars" 1 Windows "windows" 1 Planet "planet" 3 Dawn "dawn" 1 Fire "fire" 1 Rush "rush" 1 Under "under" 1 Veil "veil" 3
 }
 
 /// Time and values.
@@ -156,6 +156,7 @@ impl Script {
         // Its only key says where the ship stands, and from when on.
         let dust = find(Track::Dust).and_then(|k| k.keys.first()).map(|(time, at)| (V3::from(*at), seconds - time));
         mood.shown = get(Track::Shown, mood.shown).clamp(0.0, 1.0);
+        mood.veil = find(Track::Veil).map_or(mood.veil, |k| k.at(seconds).map(|v| v.clamp(0.0, 1.0)));
         mood.glow[1] = get(Track::Engine, mood.glow[1]);
         for (value, track) in mood.grade.iter_mut().zip([Track::Exposure, Track::Contrast, Track::Saturation, Track::Bloom]) {
             *value = get(track, *value);
@@ -223,7 +224,7 @@ mod tests {
     fn mood() -> Mood {
         Mood {
             to_sun: V3::UP, sun: [1.0; 3], night: 0.0, sky: [1.0; 3], air: 0.5, zenith: [0.0; 3], cloud: 1.0, sea: [0.0; 3], calm: 1.0, glow: [1.0; 4], windows: 0.0, lamps: 0.0, stars: 0.0,
-            grade: [0.5, 0.4, 1.4, 0.2], tint: [1.0; 3], streaks: 0.1, shadows: [0.0; 3], shown: 1.0, six_bits: false,
+            grade: [0.5, 0.4, 1.4, 0.2], tint: [1.0; 3], streaks: 0.1, shadows: [0.0; 3], shown: 1.0, veil: [0.0; 3], six_bits: false,
         }
     }
 

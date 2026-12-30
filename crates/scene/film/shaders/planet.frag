@@ -1,6 +1,6 @@
 in vec3 ray;
 layout(location = 0) out vec4 pixel;
-uniform sampler2D noise;
+uniform sampler2D noise, towns;
 uniform vec4 planet; // middle and radius
 uniform vec4 zenith;
 // The world from outside: seas, land, clouds and the lights of its night, and the air that shows as a thin bright line at its edge.
@@ -34,11 +34,9 @@ void main() {
         vec3 ground = mix(vec3(.006, .022, .05), mix(vec3(.035, .06, .022), vec3(.16, .115, .07), hills(p * 5.1)), land);
         float shine = pow(max(dot(n, normalize(to_sun.xyz - v)), 0.), 90.) * (1. - land) * 1.6;
         c = (ground + shine) * light * (1. - cloud) + vec3(.62) * light * cloud;
-        // Towns where there is land, as lines and points.
-        // Two grids that never fit each other: no pattern that repeats.
-        float region = smoothstep(.46, .70, texture(noise, p * 19.).r * .6 + texture(noise, mat2(.8, .6, -.6, .8) * p * 47.).r * .4) * land;
-        float town = region * (.05 + smoothstep(.30, .52, texture(noise, p * 830.).r * texture(noise, mat2(.6, .8, -.8, .6) * p * 1370.).r));
-        c += vec3(1., .60, .26) * (town * 1.1 * (1. - lit) * (1. - cloud * .8));
+        // Its lights, drawn by tools/scene/film/towns.py: roots of warm and white ones. Through cloud they are dim and wide.
+        vec2 where = (p - vec2(.04, -.38)) / vec2(.24, .30), clear = texture(towns, where).rg, wide = texture(towns, where, 3.).rg, lamps = mix(clear * clear, wide * wide * .6, cloud);
+        c += (vec3(1., .47, .15) * lamps.x + vec3(.85, .82, .76) * lamps.y) * (1.9 * (1. - lit));
         float air = 1. - exp(-.16 / max(up, .05));
         c = c * (1. - air * .75) + vec3(.10, .24, .62) * sun.rgb * (.11 * air * smoothstep(-.12, .3, day));
         h = 0.;

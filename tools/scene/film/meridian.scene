@@ -112,8 +112,12 @@ stars dive_2+0 0
 exposure dive+0 0.30
 exposure dive_3+0 0.26
 bloom dive+0 0.24
-shown silence-0.25 1
-shown silence+0.1 0
+# Into a cloud, and out of it over the sea.
+veil dive_strokes+0 0 0.5 0
+veil dive_strokes+0.6 0.35 0.56 0
+veil silence-0.35 0.85 0.7 0
+veil silence-0.1 1 0.8 0
+veil silence+0.2 1 0.76 0.4
 
 
 # In from the open sea at dusk, low over the waves; the lighthouse on its headland ahead. Nobody else is there yet.
@@ -127,8 +131,10 @@ to  land+6.1    @lighthouse  -20 24 -40
 angle land+0    46
 angle land+6.1  40
 exposure land+0 0.44
-shown land+0    0
-shown land+1.2  1
+veil land+0     1    0.76 0.4
+veil land+0.35  0.92 0.62 0.85
+veil land+0.8   0.5  0.46 1
+veil land+1.5   0    0.36 1
 
 # Low along the river, beside the ship, to the city.
 shot city+0

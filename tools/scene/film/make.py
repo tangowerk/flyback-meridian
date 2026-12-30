@@ -156,10 +156,12 @@ def main():
         for name in sys.argv[1:] or PROGRAMS:
             print(make(tmp, name), flush=True)
     hash_ = 0xCBF29CE484222325
-    for f in sorted((FILM / "shaders").iterdir()):
+    for f in [*sorted((FILM / "shaders").iterdir()), HERE / "textures.h"]:
         for b in f.read_bytes():
             hash_ = (hash_ ^ b) * 0x100000001B3 % 2**64
-    (FILM / "programs/sources").write_text(f"{hash_:#x}\n")
+    # Only with all of them: their numbers of the textures change together.
+    if len(sys.argv) == 1:
+        (FILM / "programs/sources").write_text(f"{hash_:#x}\n")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ Tracks: eye, to (what it looks at), ship: metres; angle (upper to lower edge), t
 dust: one key, where and when the ship stands on the ground; lamps: how bright all of them are;
 night: 0 as the land was painted, 0.5 the sun is gone, 1 there is only the moon; windows, stars: how bright;
 planet: the shot is in space, and there is the middle of the world (radius 6000); dawn: how far the sun has come along the ship, -20 nose, 20 tail; fire around the ship and rush, clouds that
-pass the eye: 0 to 1; under: light from the ground on the ship's belly;
+pass the eye: 0 to 1; under: light from the ground on the ship's belly; veil: cloud before the eye, how much, how bright, how much evening in it, each 0 to 1;
 the others as in `Mood` of crates/scene/src/film/stage.rs. # begins a comment.
 """
 import json
@@ -17,7 +17,7 @@ import re
 import struct
 import sys
 
-TRACKS = "eye:3 to:3 angle:1 tilt:1 ship:3 roll:1 engine:1 air:1 cloud:1 exposure:1 contrast:1 saturation:1 bloom:1 tint:3 streaks:1 shown:1 heading:1 legs:1 lamps:1 dust:3 night:1 stars:1 windows:1 planet:3 dawn:1 fire:1 rush:1 under:1"
+TRACKS = "eye:3 to:3 angle:1 tilt:1 ship:3 roll:1 engine:1 air:1 cloud:1 exposure:1 contrast:1 saturation:1 bloom:1 tint:3 streaks:1 shown:1 heading:1 legs:1 lamps:1 dust:3 night:1 stars:1 windows:1 planet:3 dawn:1 fire:1 rush:1 under:1 veil:3"
 
 
 def names(cues):

@@ -12,6 +12,7 @@ static const struct texture textures[] = {
     {"glow", GL_TEXTURE_2D, ASTC(6, 0), 1, 1, 1, 0}, {"ship_colour", GL_TEXTURE_2D, ASTC(6, 1), 1, 1, 2, 0}, {"ship_bump", GL_TEXTURE_2D, ASTC(5, 0), 1, 1, 2, 0}, {"ship_stuff", GL_TEXTURE_2D, ASTC(6, 0), 1, 1, 2, 0},
     {"ship_glow", GL_TEXTURE_2D, ASTC(8, 1), 1, 1, 2, 0}, {"noise", GL_TEXTURE_2D, GL_R8, 1, 1, 1, 0}, {"waves", GL_TEXTURE_2D, GL_RG8, 1, 1, 2, 0},
     {"around", GL_TEXTURE_CUBE_MAP, GL_RGBA16F, 1, 0, 1, 0}, {"table", GL_TEXTURE_2D, GL_RGBA16F, 0, 0, 1, 0}, {"words", GL_TEXTURE_2D, GL_R8, 1, 0, 1, 0},
+    {"towns", GL_TEXTURE_2D, GL_RG8, 1, 0, 2, 0},
     // Drawn for each picture.
     {"near_shadow", GL_TEXTURE_2D, GL_DEPTH_COMPONENT16, 0, 0, 1, 1}, {"far_shadow", GL_TEXTURE_2D, GL_DEPTH_COMPONENT16, 0, 0, 1, 1},
     {"mirrored", GL_TEXTURE_2D, GL_R11F_G11F_B10F, 0, 0, 1, 0}, {"scene", GL_TEXTURE_2D, GL_RGBA16F, 0, 0, 1, 0}, {"soft", GL_TEXTURE_2D, GL_RGBA16F, 0, 0, 1, 0},

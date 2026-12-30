@@ -32,16 +32,16 @@ programs! {
 /// In the order of tools/scene/film/textures.h.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Texture {
-    Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table, Words,
+    Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table, Words, Towns,
     // Drawn for each picture.
     NearShadow, FarShadow, Mirrored, Scene, Soft, Bloom, Streaks,
 }
 
 impl Texture {
-    pub const ALL: [Texture; 28] = {
+    pub const ALL: [Texture; 29] = {
         use Texture::*;
         [
-            Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table, Words, NearShadow, FarShadow,
+            Baked, BakedNight, Fine, FineNight, Facing, Mask, Near0, Near1, Near2, Near3, Atlas, Glow, ShipColour, ShipBump, ShipStuff, ShipGlow, Noise, Waves, Around, Table, Words, Towns, NearShadow, FarShadow,
             Mirrored, Scene, Soft, Bloom, Streaks,
         ]
     };
@@ -178,6 +178,7 @@ mod tests {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/film/shaders");
         let mut files: Vec<_> = std::fs::read_dir(folder).unwrap().map(|f| f.unwrap().path()).collect();
         files.sort();
+        files.push(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/scene/film/textures.h").into());
         let hash = files.iter().flat_map(|f| std::fs::read(f).unwrap()).fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01B3));
         assert_eq!(format!("{hash:#x}"), include_str!("../../film/programs/sources").trim_end());
     }
