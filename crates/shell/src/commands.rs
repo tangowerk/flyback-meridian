@@ -150,7 +150,19 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
     };
     let command = row.name;
-    let (flags, words) = row.take(words)?;
+    let (flags, mut words) = row.take(words)?;
+    // The pipe by its name.
+    if input.is_some() && !matches!(command, "tr" | "ssh" | "awk") && !row.is_shell() {
+        let alone = !matches!(command, "cat" | "paste" | "comm" | "cmp" | "diff");
+        // What it looks for stands in front.
+        let behind = (matches!(command, "grep" | "sed") && !flags.iter().any(|f| matches!(f.0, 'e' | 'f'))) as usize;
+        let is_pipe = |w: &Word| w.text == "/dev/stdin" || w.text == "-" && !w.quoted;
+        if alone && words.len() == behind + 1 && is_pipe(&words[behind]) {
+            words.pop();
+        } else if !alone {
+            words.iter_mut().filter(|w| w.text == "/dev/stdin").for_each(|w| *w = Word { text: "-".into(), quoted: false });
+        }
+    }
     if crate::net::COMMANDS.contains(&command) {
         return Ok(crate::net::start(ctx, row, flags, words, input, last));
     }
@@ -382,10 +394,23 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(Fixed::of(filters::du(ctx, starts, !args.has('s'), args.has('k')).await?))
         }
         "history" => {
-            args.at_most(0)?;
-            Ok(match ctx.look(history::FILE).await? {
+            args.at_most(1)?;
+            let found = ctx.look(history::FILE).await?;
+            if args.has('c') {
+                ctx.port.borrow_mut().forgets = true;
+                if let Some(f) = found {
+                    ctx.remove(&f.path).await?;
+                }
+                return Ok(none());
+            }
+            let last = args.words.first().map(|w| text::number(&w.text).ok_or_else(|| format!("{} isn't a number", w.text))).transpose()?;
+            let all = match found {
                 Some(f) => Files::of(ctx, vec![f])?,
                 None => none(),
+            };
+            Ok(match last {
+                Some(n) => Tail::on(all, n as usize),
+                None => all,
             })
         }
         "wc" => {

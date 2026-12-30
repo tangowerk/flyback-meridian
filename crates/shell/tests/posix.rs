@@ -182,6 +182,35 @@ fn more_of_the_language() {
     ]);
 }
 
+/// What scripts from elsewhere need now and then.
+#[test]
+fn rarer_things() {
+    same(&[
+        "exec > log; echo a; cat fruit.txt | head -n 1; { echo b; echo c >&2; } 2>/dev/null; exec >> log2; echo d; cat log log2 >&2; exec > /dev/null; echo never",
+        "x=$(exec 2>&1; ls none); [ -n \"$x\" ] && echo told; x=$(exec 2>&1; ls none 2>/dev/null); echo \"[$x]\"; exec 2> err; cat none; wc -l < err | tr -d ' '",
+        "exec > log 2>&1; echo a; cat none; echo b; exec > /dev/null; test $(grep -c . log) = 3 || exit 3",
+        "exec < numbers.txt; read a; read b; echo $a $b; cat | wc -l | tr -d ' '; read c; echo $?",
+        "(exec > x; echo inside); echo outside; cat x; { exec > y; echo in; } > z; echo back; cat y z; f() { exec > w; echo f; }; f > v; echo again; cat v w",
+        "e=$(cat none 2>&1 >/dev/null); [ -n \"$e\" ] && echo told; e=$(cat fruit.txt 2>&1 >/dev/null); echo \"[$e]\"; { cat none > f; } 2>&1 | wc -l | tr -d ' '",
+        "{ echo a; echo b >&2; } 2>&1 >c | cat; cat c; { echo a >&2; } 2>&1 | wc -l | tr -d ' '; echo x 1>&1 | cat; echo y 2>&2 z",
+        "echo a > /dev/stdout; echo b > /dev/null; echo hidden > /dev/stderr; echo c | cat /dev/stdin; cat < /dev/null; echo d | cat - fruit.txt | head -n 2; [ -e /dev/null ] && echo e",
+        "head -c 5 /dev/zero | wc -c | tr -d ' '; printf '3\\n1\\n' | sort -; printf 'a\\nb\\n' | wc -l /dev/stdin | tr -dc 0-9; echo; printf 'x\\n' | grep x -; printf 'x\\n' | sed s/x/y/ -",
+        "x=$(cat <<E\nin $1\nE\n); echo \"$x\"; y=$(cat <<'E'\n$x (a) `b\nE\necho behind); echo \"$y\"; echo \"$(cat <<E | tr a-z A-Z\nup)\nE\n)\"",
+        "echo $LINENO; echo a\necho $LINENO\n\nif true; then\necho $LINENO; fi",
+        "A=1 sh -c 'echo \"[$A]\"'; echo \"[$A]\"; B=2; sh -c 'echo \"[$B]\"'; export B; sh -c 'echo $B; B=3'; echo $B; A=5 env | grep '^A='; env C=4 sh -c 'echo $C $B'; echo \"[$C]\"",
+        "export D=1; env -u D sh -c 'echo \"[$D]\"'; echo $D; env E=1 F=2 | grep '^[EF]='; env true; echo $?; env false; echo $?; env cat fruit.txt | head -n 1",
+        "printf 'a b\\nc d\\n' | { read x y; echo $y; read -r x; echo $x; read z; echo $?; }; command -p echo p; eval -- echo e 2>/dev/null || echo e",
+        "set a b c; echo $# $2; x='d e'; set $x; echo $1; set -- ; echo $#; set -a; G=7; set +a; H=8; sh -c 'echo $G [$H]'",
+        "sh -e -c 'false; echo never'; echo $?; sh -ec 'false; echo never'; echo $?; sh -u -c 'echo $none; echo never' 2>/dev/null; [ $? -ne 0 ] && echo ended; printf 'if\\n' > bad; sh -n bad 2>/dev/null; echo $?; printf 'echo never\\n' > good; sh -n good; echo $?; sh -f -c 'echo *.txt'",
+        "printf '#!/bin/sh -e\\nfalse\\necho never\\n' > s.sh; chmod +x s.sh; ./s.sh; echo $?",
+        "trap 'echo \"end\"' EXIT; trap; trap - EXIT; trap",
+        "alias ll='ls -l' x='echo hi'; alias | wc -l | tr -d ' '; unalias -a; alias | wc -l | tr -d ' '; unalias none 2>/dev/null; echo $?; alias none 2>/dev/null; echo $?",
+        "hash cat; echo $?; hash nosuchcommand 2>/dev/null; echo $?; [ fruit.txt -ef ./fruit.txt ] && echo same; [ fruit.txt -ef numbers.txt ] || echo other",
+        "for i in 1 2; do echo $i; done > o; cat o; case ab in a*) echo 1;; *) echo 2;; esac; ulimit -c 0; echo $?; echo x <&-; true | false | true; echo $?",
+        "while read -r a; do case $a in 2) read -r b; echo \"2 then $b\";; esac; done < numbers.txt; IFS=: read -r p q <<E\na:b:c\nE\necho $p $q",
+    ]);
+}
+
 /// What only bash has, but nearly everybody types.
 #[test]
 fn some_of_bash() {
@@ -204,6 +233,23 @@ fn some_of_bash() {
         "a='x y'; [[ $a == x* ]] && echo 1; [[ $a == 'x*' ]] || echo 2; [[ -n $a && ! -z $a ]] && echo 3; [[ $a != *z* ]] && echo 4; [[ a < b ]] && echo 5; [[ b > a ]] && echo 6; [[ 3 -gt 2 && ( 1 -eq 2 || 2 -eq 2 ) ]] && echo 7; [[ $a =~ ^x.(y|z)$ ]] && echo 8; [[ $none ]] || echo 9; [[ $a ]] && echo 10; [[ -f fruit.txt && -d sub ]] && echo 11",
         "[[ -e nosuch ]]; echo $?; [[ a == b || c == c ]]; echo $?; x='[ab]*'; [[ bcd == $x ]] && echo 1; [[ bcd == \"$x\" ]] || echo 2; [[ ! ( a == a ) ]] || echo 3; [[ abc =~ [0-9] ]] || echo 4; [[ a1 =~ [0-9] ]] && echo 5; [[ a == a ]] && [ b = b ] && echo 6; while [[ ${#a} -lt 3 ]]; do a+=x 2>/dev/null || a=${a}x; done; echo $a; [[ '' == '' &&\n x == x ]] && echo 7",
     ];
+    let gaps = [
+        "for ((i = 0; i < 3; i++)); do echo $i; done; for ((;;)); do break; done; n=3; for ((i=n, j=0; i>0; i--, j++)) do [ $i = 2 ] && continue; echo $i $j; done; echo $i; for ((i=0;i<2;i++)); do for ((k=0;k<9;k++)); do break 2; done; done; echo $i $k",
+        "x=a; x+=b; x+='c d'; echo \"$x\"; y+=1; echo $y; declare -i n=2*3; echo $n; n+=4; echo $n; n=n*2; echo $n; export z=1; z+=2; echo $z; f() { local l=a; l+=b; echo $l; }; f",
+        "let a=1+2 b=a*2; echo $a $b; let 'c = 0'; echo $?; let c++; echo $? $c; let 'a > 2' && echo more",
+        "f() { declare v=1; declare -g w=2; typeset u=3; echo $v $w $u; }; f; echo \"[$v][$w][$u]\"; declare -r c=5; echo $c; (c=6) 2>/dev/null; echo $?; declare -x q=9; sh -c 'echo $q'; declare -p none 2>/dev/null; echo $?; declare -F f; declare -f nosuch; echo $?",
+        "printf -v x '%03d' 7; echo $x; printf -v y 'a\\n'; echo \"$y\"; printf '%q\\n' plain; eval \"set -- $(printf '%q ' 'a b' 'c\\'\"'\"'d' '$x')\"; echo $#; echo \"$1|$2|$3\"",
+        "case a in a) echo 1 ;& b) echo 2 ;; c) echo 3 ;; esac; case ab in a*) echo 1 ;;& *b) echo 2 ;;& c) echo 3 ;;& *) echo 4 ;; esac; case x in x) ;& *) echo 5; esac",
+        "trap 'echo err $?' ERR; false; true; false || true; if false; then :; fi; ! true; (exit 3); f() { false; echo in; }; f; f2() { return 4; }; f2; echo end",
+        "set -E; trap 'echo err' ERR; f() { false; echo in; }; f; trap - ERR; false; set -e; trap 'echo last $?' ERR; false; echo never",
+        "set -Eeuo pipefail; trap 'echo bye' EXIT; x=1; echo ${x}; false | true; echo never",
+        "x=y; y=5; echo ${!x} ${!x:-none}; [[ -v x ]] && echo 1; [[ -v none ]] || echo 2; if [ -v y ]; then echo 3; fi",
+        "echo abcdef | { read -n 2 a; read -n 3 b; read c; echo \"$a|$b|$c\"; }; echo a,b,c | { read -d , x; read -d , y; read z; echo $x $y $z; }; read -r -d '' t <<E\none\ntwo\nE\necho $?; echo \"$t\"; read -t 1 a <<< hi; echo $? $a; read -s b <<< there; echo $b",
+        "find . -name '*.txt' -print0 | sort -z 2>/dev/null | while IFS= read -r -d '' f; do echo \"<$f>\"; done | sort",
+        "SECONDS=0; echo $SECONDS; echo a b > c; echo $_; cat none |& wc -l; ls none >& e; wc -l < e; [ \"$PPID\" -gt 0 ] && echo parent",
+        "mkdir -p q/r && cd $_ && pwd | sed 's/.*q/q/'; unalias x 2>/dev/null; alias e='echo $1'; alias e; hash -r; echo $?",
+        "f() { echo $LINENO; }\n\nf; echo $LINENO; x=$(\necho $LINENO); echo $x",
+    ];
     let braces = [
         "echo {a,b} x{1,2}y {a,b}{c,d} {a,b{c,d},e}f {1..5} {5..1} {01..10..3} {a..e} {-2..2} {0..10..5}x {e..a..2}",
         "echo {a} {} {a, b} x{,.bak} {a..} {1..b} {1..2..x} '{a,b}' \\{a,b} \"{a,b}\" {a\\,b} {a,'b c'} {'a,b',c} {x{a,b} {x{a,b}} {a,b}} {,} \"\"{,a}",
@@ -211,11 +257,16 @@ fn some_of_bash() {
         "for i in {1..3} {x,y}; do echo $i; done; echo {fruit,num*}.txt {no,fruit}.txt; touch f{1..3}; ls f{1,3}; { echo a,b; }; {echo,hi,you}",
         "cp fruit.txt{,.bak}; cat fruit.txt.bak | wc -l | tr -d ' '; mkdir -p d/{a,b}/{1,2}; find d | sort; echo {A..C}{1..2} {{a,b},c} {a,b,} {,a}b",
     ];
-    for script in scripts.into_iter().chain(braces) {
+    let mut wrong = 0;
+    for script in scripts.into_iter().chain(gaps).chain(braces) {
         let theirs = there("bash", &[], script);
         let (out, code, errors) = std::thread::Builder::new().stack_size(128 << 20).spawn(move || here(script)).unwrap().join().unwrap();
-        assert_eq!((out, code), theirs, "{script}\n{errors}");
+        if (&out, code) != (&theirs.0, theirs.1) {
+            wrong += 1;
+            eprintln!("--- {script}\nbash ({}): {:?}\nBeam ({code}): {out:?}\nand: {errors:?}", theirs.1, theirs.0);
+        }
     }
+    assert!(wrong == 0, "{wrong} differ");
 }
 
 #[test]

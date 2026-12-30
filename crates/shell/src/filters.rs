@@ -6,7 +6,7 @@ use crate::{
     streams::{Batch, Input, Lines, Step, Stream},
     text,
     walk::{MOST_FILES, Walk, Way},
-    work::{Ctx, Found, Res, Thing, pause, says},
+    work::{Ctx, Found, NULL, Res, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::cmp::Ordering;
@@ -320,7 +320,7 @@ enum Target {
 impl Tee {
     pub async fn on(ctx: &Ctx, input: Input, append: bool, names: &[&str]) -> Res<Input> {
         let mut files: Vec<Target> = Vec::new();
-        for name in names {
+        for name in names.iter().filter(|n| **n != NULL) {
             let whole = ctx.whole(name);
             let found = ctx.look(&whole).await?;
             let path = found.as_ref().map_or(whole, |f| f.path.clone());

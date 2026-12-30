@@ -82,6 +82,10 @@ pub struct Port {
     pub reading: bool,
     /// Nobody may see what is typed there.
     pub secret: bool,
+    /// So many letters are enough, without Enter.
+    pub enough: Option<usize>,
+    /// Nobody wants to know the lines from before any more.
+    pub forgets: bool,
     pub line: Option<String>,
     ask: Option<Ask>,
     pub out: Vec<Out>,
@@ -142,6 +146,10 @@ pub struct Ctx {
     /// The folder it went to.
     pub moved: Rc<RefCell<Option<String>>>,
 }
+
+/// What scripts expect everywhere: it takes all and has nothing, or has zeros without end.
+pub const NULL: &str = "/dev/null";
+pub const ZERO: &str = "/dev/zero";
 
 /// Lets the main loop have a turn.
 pub async fn pause() {
@@ -217,6 +225,10 @@ impl Ctx {
             let entry = Entry { name: "/".into(), kind: Kind::Folder, size: 0, time: 0 };
             return Ok(Some(Found::new(path.into(), entry)));
         }
+        if let NULL | ZERO = path {
+            let entry = Entry { name: path::name(path).into(), kind: Kind::File, size: 0, time: 0 };
+            return Ok(Some(Found::new(path.into(), entry)));
+        }
         match self.with(path, |w, p| w.entry(p)).await {
             Ok(entry) => Ok(Some(Found::new(path::join(path::parent(path), &entry.name), entry))),
             Err(Fault::NotFound) => Ok(None),
@@ -229,6 +241,14 @@ impl Ctx {
     }
 
     pub async fn read(&self, path: &str, from: u64, len: usize) -> Res<Vec<u8>> {
+        match path {
+            NULL => return Ok(Vec::new()),
+            ZERO => {
+                pause().await;
+                return Ok(vec![0; len]);
+            }
+            _ => (),
+        }
         let (p, mut buffer) = (String::from(path), vec![0; len]);
         let read = self.world(move |w| {
             w.read(&p, from, &mut buffer).map_ok(|n| {
@@ -290,8 +310,18 @@ impl Ctx {
 
     /// A line that somebody types.
     pub async fn ask_line(&self) -> String {
+        self.ask_until(u64::MAX).await.unwrap_or_default()
+    }
+
+    /// `None`: nobody typed one until then.
+    pub async fn ask_until(&self, end: u64) -> Option<String> {
         self.port.borrow_mut().reading = true;
-        let line = poll_fn(|_| self.port.borrow_mut().line.take().map_or(Pending, Ready)).await;
+        let line = poll_fn(|_| {
+            let mut port = self.port.borrow_mut();
+            let late = port.now >= end;
+            port.line.take().map(Some).or(late.then_some(None)).map_or(Pending, Ready)
+        })
+        .await;
         self.port.borrow_mut().reading = false;
         line
     }

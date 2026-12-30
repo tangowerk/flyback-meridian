@@ -3,6 +3,7 @@
 use crate::{
     calc,
     format::{self, Spec},
+    parse, path,
     purse::MOST_TEXT,
     streams::{Batch, Input, Step, Stream},
     text,
@@ -56,6 +57,10 @@ pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
             "-t" => Ok(ctx.screen && !ctx.elsewhere),
             _ => Err(format!("test: {what} isn't known")),
         },
+        [a, "-ef", b] => {
+            let (a, b) = (ctx.look(&ctx.whole(a)).await.ok().flatten(), ctx.look(&ctx.whole(b)).await.ok().flatten());
+            Ok(a.zip(b).is_some_and(|(a, b)| path::same(&a.path, &b.path)))
+        }
         [a, sign @ ("-nt" | "-ot"), b] => {
             let mut times = [None; 2];
             for (time, name) in times.iter_mut().zip([a, b]) {
@@ -155,6 +160,7 @@ pub fn printf(args: &[&str]) -> Res<String> {
                     out += &match spec.kind {
                         's' => spec.text(arg),
                         'b' => spec.text(&unescape(arg)),
+                        'q' => spec.text(&parse::quote(arg, false)),
                         'c' => spec.text(arg.get(..arg.chars().next().map_or(0, char::len_utf8)).unwrap_or("")),
                         'd' | 'i' | 'u' | 'x' | 'X' | 'o' => spec.whole(letter.or_else(|| calc::value(arg)).ok_or_else(wrong)?),
                         'e' | 'f' | 'g' | 'E' | 'F' | 'G' => {
@@ -286,7 +292,7 @@ mod tests {
         ] {
             assert_eq!(printf(args).as_deref(), Ok(text));
         }
-        assert!(printf(&["%d", "x"]).is_err() && printf(&["%q", "x"]).is_err() && printf(&[]).is_err());
+        assert!(printf(&["%d", "x"]).is_err() && printf(&["%y", "x"]).is_err() && printf(&[]).is_err());
         assert_eq!(date("%Y%m%d-%H%M%S %s%%", 1_798_416_061, Zone::Utc).as_deref(), Ok("20261228-000101 1798416061%"));
         assert_eq!(date("%F %T %Z %z", 1_798_416_061, Zone::Fixed(-210)).as_deref(), Ok("2026-12-27 20:31:01 UTC-3:30 -0330"));
     }

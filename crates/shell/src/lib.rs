@@ -636,6 +636,10 @@ impl Shell {
 
     /// Fetches the lines from before, and writes new ones when nothing else is to be done.
     fn keep(&mut self, context: &mut Context) {
+        if core::mem::take(&mut self.port.borrow_mut().forgets) {
+            self.editor.forget();
+            self.unwritten.clear();
+        }
         let ctx = || Ctx { port: self.port.clone(), ..Ctx::default() };
         match &mut self.past {
             Past::Unread => self.past = Past::Reading(Box::pin(history::load(ctx()))),
@@ -784,7 +788,7 @@ impl Shell {
         port.answer = None;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
-        (port.page, port.call, port.secret) = (None, None, false);
+        (port.page, port.call, port.secret, port.enough) = (None, None, false, None);
         port.scripts.clear();
         port.farewell.clear();
         if core::mem::take(&mut port.pairing) {
@@ -1022,6 +1026,12 @@ impl Shell {
             key => {
                 self.leave();
                 self.edit(key);
+                let port = self.port.borrow();
+                let is_enough = port.reading && port.enough.is_some_and(|n| self.editor.text().chars().count() >= n);
+                drop(port);
+                if is_enough {
+                    return self.told(self.editor.text());
+                }
             }
         }
         self.sync();

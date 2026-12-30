@@ -175,7 +175,8 @@ fn full() {
         d.last()
     };
     run("x=abcdefgh; for i in $(seq 12); do x=$x$x; done; for i in $(seq 200); do eval \"y$i=\\$x\"; done");
-    run("for i in $(seq 9000); do eval \"z$i=1\"; done");
+    // What is left then is too little for one more, so small ones fill it; the words of a `for` would need some of it themselves.
+    run("i=0; while [ $i -lt 700 ]; do i=$((i + 1)); eval \"z$i=1\"; done 2>/dev/null");
     let said = run("a=\"$x\"");
     assert!(said.contains("all values together have 3.5M"), "{said}");
     assert_eq!(run("unset y1 y2; a=\"$x\"; echo ${#a}"), "32768");

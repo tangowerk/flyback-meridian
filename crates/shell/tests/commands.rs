@@ -611,6 +611,13 @@ fn lines_from_before() {
         assert_eq!(d.shell.transcript().typing, line);
     }
     assert_eq!(d.world.data("/home/.history"), "echo one\necho two\nhistory\necho three\n");
+    d.press(0x29);
+    assert_eq!((d.run("history 2"), d.run("history -c")), ("history\necho three".into(), String::new()));
+    d.run("history");
+    d.press(0x52);
+    d.press(0x52);
+    assert_eq!(d.shell.transcript().typing, "history");
+    d.press(0x29);
     // Large ones become small again; long ones are read from their end.
     let large: String = (0..20_000).map(|i| format!("echo {i}\n")).collect();
     d.world.put("/home/.history", Kind::File, large.as_bytes());
@@ -650,7 +657,7 @@ fn the_rest() {
         assert_eq!(d.run(&format!("help {name}")), d.run(&format!("{name} --help")));
     }
     // What isn't an option is told in the same way by all.
-    for name in names.iter().filter(|n| !["echo", "printf", "expr", "test", "eval", "true", "false", "find", "set"].contains(n)) {
+    for name in names.iter().filter(|n| !["echo", "printf", "expr", "test", "eval", "let", "true", "false", "find", "set"].contains(n)) {
         let said = d.run(&format!("{name} -Q; echo $?"));
         assert!(said.starts_with(&format!("{name}: there is no -Q. Use: {name}")) && said.ends_with("\n2"), "{said}");
     }

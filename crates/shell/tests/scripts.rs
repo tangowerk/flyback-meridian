@@ -239,8 +239,7 @@ fn what_is_done_at_the_end() {
         ("( trap 'echo end' EXIT; ( echo in ) ) | cat", "in\nend"),
         ("( set -e; trap 'echo end' EXIT; false; echo no ); echo $?", "end\n1"),
         ("trap 'echo end' EXIT", "trap: only in a script or in ( )"),
-        ("( trap 'x' NONE )", "trap: NONE isn't known, only EXIT and INT"),
-        ("( trap )", "trap: what and when? Use: trap 'commands' EXIT INT"),
+        ("( trap 'x' NONE )", "trap: NONE isn't known, only EXIT, INT and ERR"),
     ]);
 }
 
@@ -393,7 +392,7 @@ fn the_path() {
         }
         for (name, text) in [
             ("/home/bin/hello.sh", "echo \"hello $1\""), ("/home/bin/plain", "echo plain $#"), ("/home/bin/ls.sh", "echo mine"), ("/home/bin/dir.sh", "echo my dir"), ("/home/bin/snake", "#!/usr/bin/env python3\nprint(1)"),
-            ("/home/bin/env", "#! /usr/bin/env bash\necho bash"), ("/home/bin/notes.txt", "a text"), ("/home/bin/some.data", "echo no"), ("/home/bin/both.sh", "echo first"), ("/home/tools/both.sh", "echo second"), ("/home/tools/tool", "echo tool"),
+            ("/home/bin/wrapped", "#! /usr/bin/env bash\necho bash"), ("/home/bin/notes.txt", "a text"), ("/home/bin/some.data", "echo no"), ("/home/bin/both.sh", "echo first"), ("/home/tools/both.sh", "echo second"), ("/home/tools/tool", "echo tool"),
             ("/programs/old.sh", "echo old"), ("/games/here.sh", "echo here"), ("/games/marked", "#!/bin/sh\necho marked"), ("/games/README", "read me"), ("/home/values.conf", "x=7"),
         ] {
             d.world.put(name, Kind::File, text.as_bytes());
@@ -405,7 +404,7 @@ fn the_path() {
         ("hello you; plain a b; HELLO", "hello you\nplain 2\nhello"),
         // Built-in commands go first, names of other systems last.
         ("ls -d /home; dir", "/home\nmy dir"),
-        ("env", "bash"),
+        ("wrapped", "bash"),
         ("snake; echo $?", "snake: is for python3, which isn't here\n126"),
         ("notes.txt", "notes.txt: no such command. help shows them all"),
         ("old; here; ./here.sh; ./here; ./marked; marked", "old\nhere\nhere\nhere\nmarked\nmarked"),
@@ -434,6 +433,62 @@ fn the_path() {
     assert_eq!(d.run("which ringlet"), "ringlet is an app: /apps/ringlet");
     d.run("export PATH=$PATH:/home/tools");
     assert_eq!(d.run("tool"), "tool", "it stays for the next line");
+}
+
+/// `read` in front of somebody: with one key, unseen, and not for ever.
+#[test]
+fn it_asks_somebody() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.run("read -n 1 -p 'Go on? ' x; echo \"<$x>\"");
+    d.shell.text("y");
+    d.settle();
+    assert!(d.last().ends_with("<y>"), "{}", d.last());
+    d.run("read -s -p 'Word? ' x; echo \"${#x}\"");
+    d.shell.text("abc");
+    d.settle();
+    assert_eq!(d.shell.transcript().typing, "***");
+    d.run("");
+    assert!(d.last().ends_with('3') && !d.last().contains("abc"), "{}", d.last());
+    d.run("read -t 2 x; echo \"$? <$x>\"");
+    (0..2100).for_each(|_| d.turn());
+    assert!(d.last().ends_with("142 <>"), "{}", d.last());
+    assert_eq!(d.run("echo free"), "free");
+    d.run("ls | while read -r f; do read -r x < /dev/tty; echo \"$f: $x\"; break; done");
+    d.run("mine");
+    assert!(d.last().ends_with(": mine"), "{}", d.last());
+}
+
+#[test]
+fn a_text_inside_of_something() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    for line in ["x=$(cat <<E", "hi", "E"] {
+        d.run(line);
+    }
+    d.run("); echo \"<$x>\"");
+    assert!(d.last().ends_with("<hi>"), "{}", d.last());
+}
+
+/// At the prompt it is only for its line.
+#[test]
+fn where_exec_leads() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    assert_eq!(d.run("exec > log; echo a; echo b > /dev/tty; echo c >&2; exec > /dev/tty; echo d"), "b\nc\nd");
+    assert_eq!(d.world.data("/home/log"), "a\n");
+    d.run("exec > log; echo b");
+    assert_eq!(d.run("cat log; exec 2>/dev/null; cat none"), "b");
+    assert_eq!(d.run("cat none"), "cat: ~/none: not found");
+    assert!(d.shell.exec("exec > log 2>&1; echo c; cat none"));
+    d.settle();
+    let heard = d.shell.hear();
+    assert!(heard.out.is_empty() && heard.errors.is_empty());
+    assert_eq!(d.world.data("/home/log"), "c\ncat: ~/none: not found\n");
+    // Whoever stops it is out of it, too.
+    d.world.put("/home/s.sh", Kind::File, b"trap 'echo bye' INT\nexec > log\nsleep 100\n");
+    d.run("./s.sh");
+    d.shell.key(0xE0, true);
+    d.press(0x06);
+    d.shell.key(0xE0, false);
+    assert!(d.last().ends_with("bye"), "{}", d.last());
 }
 
 /// Those in docs/shell.md do what it says.
