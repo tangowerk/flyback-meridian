@@ -227,12 +227,15 @@ impl Member {
     }
 }
 
+/// Folders first, then by the name in small letters.
+type Key = (bool, String);
+
 /// What is in this folder of the .zip at the path `zip`, `""`: in the .zip itself. Folders first, then by name. `None`: there is no such folder.
 pub fn members(all: &[Entry], zip: &str, folder: &str) -> Option<Vec<Member>> {
     let folder = folder.trim_matches('/');
-    // Folders first. The names in small letters are made once, not whenever two are compared.
-    let key = |m: &Member| (!m.is_folder, m.name.to_lowercase());
-    let (mut list, mut order): (Vec<((bool, String), Member)>, Vec<u16>) = (Vec::new(), Vec::new());
+    // Made once, not whenever two are compared.
+    let key = |m: &Member| -> Key { (!m.is_folder, m.name.to_lowercase()) };
+    let (mut list, mut order): (Vec<(Key, Member)>, Vec<u16>) = (Vec::new(), Vec::new());
     for e in all {
         let Some(rest) = inside(&e.name, folder) else { continue };
         let member = rest.split_once('/').map_or_else(|| Member::file(e, zip), |(name, _)| Member::folder(name));
