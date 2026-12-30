@@ -190,6 +190,7 @@ fn app_of_file(path: &str) -> Result<String, String> {
     match System::ALL.iter().find(|s| s.folder().eq_ignore_ascii_case(folder)) {
         Some(s) if s.about().alone => Ok(format!("/{APPS}/{folder}")),
         Some(_) => Err("this one starts with a file of its own".to_string()),
+        None if app::HELPERS.iter().any(|h| h.eq_ignore_ascii_case(folder)) => Err(format!("{name} is no app: Beam itself needs it")),
         None => Err(format!("this Beam doesn't know the app {name}")),
     }
 }
@@ -1271,6 +1272,62 @@ pub struct Test {
     bench: crate::measure::Bench,
     /// How much of a file is copied, and what is read of the rest.
     copied: (u64, Vec<u8>),
+    fetched: Option<Fetch>,
+}
+
+/// Some lines at once that ask a server for a page each.
+#[cfg(feature = "test-keys")]
+struct Fetch {
+    /// The line, whether the question is out, what came with its sum, and how it ended.
+    lines: Vec<(luneo_beam_home::LineId, bool, usize, u32, Option<String>)>,
+    page: String,
+    begin: u64,
+    open: u64,
+}
+
+#[cfg(feature = "test-keys")]
+impl Fetch {
+    fn new(net: &mut dyn Net, to: &str, host: &str, page: &str, lines: usize) -> Result<Self, Fault> {
+        use luneo_beam_home::Way;
+        let to = to.parse().map_err(|_| Fault::BadName)?;
+        let mut new = Self { lines: Vec::new(), page: page.to_string(), begin: time::micros(), open: 0 };
+        for _ in 0..lines {
+            let way = if host.is_empty() { Way::Tcp(to) } else { Way::Tls { to, host: host.to_string() } };
+            new.lines.push((net.open(way)?, false, 0, 0, None));
+        }
+        Ok(new)
+    }
+
+    fn poll(&mut self, net: &mut dyn Net) -> Poll<String> {
+        use luneo_beam_home::{News, Stage};
+        for (line, said, bytes, sum, end) in self.lines.iter_mut().filter(|l| l.4.is_none()) {
+            // As much as an app gets in a turn.
+            if let Some(News::Bytes(data, _)) = net.news(*line) {
+                *bytes += data.len();
+                *sum = data.iter().fold(*sum, |sum, b| sum.rotate_left(5) ^ *b as u32);
+                continue;
+            }
+            match net.stage(*line) {
+                Stage::Opening => {}
+                Stage::Open(_) if !*said => {
+                    self.open = self.open.max(time::micros() - self.begin);
+                    net.send(*line, format!("GET /{} HTTP/1.0\r\n\r\n", self.page).as_bytes());
+                    *said = true;
+                }
+                Stage::Ended(_) => *end = Some("ended".to_string()),
+                Stage::Failed(why) => *end = Some(why.to_string()),
+                _ => {}
+            }
+            if end.is_some() {
+                net.close(*line);
+            }
+        }
+        if self.lines.iter().any(|l| l.4.is_none()) {
+            return Poll::Pending;
+        }
+        let each: Vec<_> = self.lines.iter().map(|(_, _, bytes, sum, end)| format!("{} {bytes} {sum:08x}", end.as_deref().unwrap_or(""))).collect();
+        Poll::Ready(format!("{}; open after {} us, all after {} us", each.join(", "), self.open, time::micros() - self.begin))
+    }
 }
 
 #[cfg(feature = "test-keys")]
@@ -1283,6 +1340,9 @@ impl Test {
             (self.line, self.longest, self.turns) = (Some(line), 0, 0);
             self.bench = Default::default();
             self.copied = Default::default();
+            if let Some(old) = self.fetched.take() {
+                old.lines.iter().filter(|l| l.4.is_none()).for_each(|l| w.net().close(l.0));
+            }
         }
         let Some(line) = &self.line else { return };
         let begin = time::micros();
@@ -1428,6 +1488,26 @@ impl Test {
             "detour" => {
                 w.play.calls.detour = path.parse().ok();
                 Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
+            }
+            "now" => {
+                crate::date::set(path.parse().unwrap_or(0));
+                Poll::Ready(Ok(crate::date::now().to_string()))
+            }
+            // `fetch|IP:PORT|NAME|PAGE|LINES`; without a name there is no TLS.
+            "fetch" => {
+                let lines = parts.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+                let fetch = match &mut self.fetched {
+                    Some(fetch) => Ok(fetch),
+                    empty => Fetch::new(w.net(), path, a, b, lines).map(|new| empty.insert(new)),
+                };
+                match fetch.map(|f| f.poll(w.net())) {
+                    Ok(Poll::Pending) => Poll::Pending,
+                    Ok(Poll::Ready(said)) => {
+                        self.fetched = None;
+                        Poll::Ready(Ok(said))
+                    }
+                    Err(why) => Poll::Ready(Err(why)),
+                }
             }
             "passes" => Poll::Ready(Ok({ let door = w.door(); format!("{:?} {:?}", door.passes, door.app_asks) })),
             "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if o.picture.is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),

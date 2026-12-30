@@ -92,7 +92,7 @@ impl Tv {
                 self.notes.as_ref().map(|n| std::fs::write(n, text));
                 Told::Written
             }
-            Wish::Call { host, port } => {
+            Wish::Call { host, port } | Wish::Secure { host, port } => {
                 println!("call {host}:{port}");
                 let server = std::env::var("SERVER").unwrap_or("127.0.0.1:8099".into());
                 let call = TcpStream::connect(server).ok().inspect(|c| c.set_nonblocking(true).unwrap());

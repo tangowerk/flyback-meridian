@@ -23,6 +23,7 @@ mod heap;
 mod hdmi;
 mod heat;
 mod home;
+mod https;
 mod led;
 mod load;
 mod log;

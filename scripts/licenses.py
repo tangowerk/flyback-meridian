@@ -7,8 +7,8 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# Licenses that may be part of a program under GPL-3.0.
-FIT = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "ISC", "Zlib", "Unlicense", "CC0-1.0", "Unicode-3.0", "MIT-0", "GPL-3.0-only"}
+# Licenses that may be part of a program under GPL-3.0. CDLA-Permissive-2.0 is for data: whom https believes.
+FIT = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "ISC", "Zlib", "Unlicense", "CC0-1.0", "Unicode-3.0", "CDLA-Permissive-2.0", "MIT-0", "GPL-3.0-only"}
 RULE = "=" * 78
 # For what is under it but brings no text of its own.
 MIT = """MIT License
@@ -28,12 +28,15 @@ THE SOFTWARE."""
 
 
 def packages():
-    """All crates of the kernel that aren't ours."""
-    run = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "aarch64-unknown-none",
-                          "--manifest-path", ROOT / "crates/kernel/Cargo.toml"], check=True, stdout=subprocess.PIPE)
-    data = json.loads(run.stdout)
-    used = {node["id"] for node in data["resolve"]["nodes"]}
-    return sorted((p for p in data["packages"] if p["id"] in used and p["license"] != "GPL-3.0-only"), key=lambda p: (p["name"], p["version"]))
+    """All crates of the kernel and of its helpers that aren't ours."""
+    found = {}
+    for name in ("kernel", "https"):
+        run = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "aarch64-unknown-none",
+                              "--manifest-path", ROOT / f"crates/{name}/Cargo.toml"], check=True, stdout=subprocess.PIPE)
+        data = json.loads(run.stdout)
+        used = {node["id"] for node in data["resolve"]["nodes"]}
+        found |= {(p["name"], p["version"]): p for p in data["packages"] if p["id"] in used and p["license"] != "GPL-3.0-only"}
+    return [found[key] for key in sorted(found)]
 
 
 def packages_pc():

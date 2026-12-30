@@ -635,6 +635,7 @@ dependencies = [
  "luneo-beam-record",
  "luneo-beam-remote",
  "luneo-beam-saves",
+ "luneo-beam-secure",
  "luneo-beam-shell",
  "luneo-beam-signal",
  "luneo-beam-smb",
@@ -686,6 +687,7 @@ dependencies = [
  "getrandom",
  "luneo-beam-home",
  "luneo-beam-remote",
+ "luneo-beam-secure",
  "smoltcp",
 ]
 
@@ -765,6 +767,10 @@ dependencies = [
  "libm",
  "miniz_oxide",
 ]
+
+[[package]]
+name = "luneo-beam-secure"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-shell"

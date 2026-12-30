@@ -198,7 +198,7 @@ impl Weather {
                 Typed::Changed => self.desk.trouble.clear(),
                 Typed::Done => match search(&self.desk.entry.text) {
                     Ok(url) => {
-                        self.caller.get(0, url, "", 64 << 10);
+                        self.caller.get(0, url, "", 64 << 10, true);
                         self.searching = true;
                         self.desk.trouble.clear();
                     }
@@ -285,7 +285,7 @@ impl Weather {
         } else if !self.searching && self.read && self.timed && self.desk.wait == 0 && self.caller.at(0).is_none() && self.desk.screen == Screen::Main
             && let Some(url) = self.kept.place.as_ref().and_then(|p| p.question().ok())
         {
-            self.caller.get(0, url, "", 64 << 10);
+            self.caller.get(0, url, "", 64 << 10, true);
         }
         self.changed |= self.caller.at(0).map(|g| g.state.clone()) != before;
         if self.read && self.kept.place.is_none() && self.desk.screen == Screen::Main && !self.over {

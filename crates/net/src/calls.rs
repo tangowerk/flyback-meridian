@@ -31,7 +31,7 @@ pub struct Calls {
     later: bool,
     /// All calls are of an app that has gone back to an older state.
     gone: bool,
-    /// For tests: all calls go there, whatever they name.
+    /// For tests: all calls go there, whatever they name, and none with TLS.
     pub detour: Option<SocketAddrV4>,
 }
 
@@ -39,6 +39,8 @@ struct Call {
     id: u32,
     host: String,
     port: u16,
+    /// With TLS.
+    secure: bool,
     step: Step,
     /// When the app last did something with it.
     used: u64,
@@ -85,7 +87,7 @@ fn is_port(port: u16) -> bool {
 
 impl Calls {
     /// A number for `state`, `send`, `take` and `hang_up`.
-    pub fn call(&mut self, host: &str, port: u16, now: u64) -> Result<u32, String> {
+    pub fn call(&mut self, host: &str, port: u16, secure: bool, now: u64) -> Result<u32, String> {
         if !is_port(port) {
             return Err(format!("apps can't call port {port}"));
         }
@@ -98,7 +100,7 @@ impl Calls {
         }
         self.times.push(now);
         self.last += 1;
-        self.calls.push(Call { id: self.last, host: host.to_string(), port, step: Step::Asks(now), used: now, rest: Vec::new() });
+        self.calls.push(Call { id: self.last, host: host.to_string(), port, secure, step: Step::Asks(now), used: now, rest: Vec::new() });
         Ok(self.last)
     }
 
@@ -226,7 +228,7 @@ impl Call {
             Step::Finds(tries) => {
                 let tries = *tries;
                 if let Some(to) = detour {
-                    return self.open(net, to);
+                    return self.go(net, Way::Tcp(to));
                 }
                 if let Ok(address) = self.host.parse() {
                     return self.reach(net, &[address]);
@@ -293,7 +295,11 @@ impl Call {
     }
 
     fn open(&mut self, net: &mut dyn Net, to: SocketAddrV4) {
-        match net.open(Way::Tcp(to)) {
+        self.go(net, if self.secure { Way::Tls { to, host: self.host.clone() } } else { Way::Tcp(to) });
+    }
+
+    fn go(&mut self, net: &mut dyn Net, way: Way) {
+        match net.open(way) {
             Ok(line) => self.step = Step::Line(line),
             Err(why) => self.fail(why.to_string()),
         }

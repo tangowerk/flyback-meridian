@@ -225,7 +225,7 @@ impl Search {
         } else {
             format!("{}{}", question.fields, self.filter)
         };
-        Some(format!("http://all.api.radio-browser.info/json/stations/search?{}&codec=MP3&is_https=false&hidebroken=true&order=clickcount&reverse=true&limit={ANSWER}", country.trim_start_matches('&')))
+        Some(format!("https://all.api.radio-browser.info/json/stations/search?{}&codec=MP3&hidebroken=true&order=clickcount&reverse=true&limit={ANSWER}", country.trim_start_matches('&')))
     }
 
     pub fn answered(&mut self, body: Vec<u8>) {
@@ -273,7 +273,7 @@ impl Search {
     /// If it fits.
     fn hit(&self, s: &Json) -> Option<Hit> {
         let text = |name: &str| s.get(name).and_then(Json::text).unwrap_or("");
-        let url = [text("url_resolved"), text("url")].into_iter().find_map(|u| Url::parse(u).ok().filter(|u| !u.secure))?;
+        let url = [text("url_resolved"), text("url")].into_iter().find_map(|u| Url::parse(u).ok())?;
         let address = url.to_string();
         if address.len() > LONGEST {
             return None;

@@ -29,6 +29,12 @@ pub fn now() -> u64 {
     }
 }
 
+/// For tests, whose network has no clock.
+#[cfg(feature = "test-keys")]
+pub fn set(seconds: u64) {
+    START.store(seconds.saturating_sub(time::micros() / 1_000_000), Relaxed);
+}
+
 /// Minutes, or one of those with summer time.
 static ZONE: AtomicI32 = AtomicI32::new(0);
 const CENTRAL: i32 = 10_000;

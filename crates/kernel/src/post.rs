@@ -2,7 +2,7 @@
 //! was really looked at, most of it while the start screen was there: nobody waits longer for the shell because of it than the
 //! lines need to be read, and any key ends that, too.
 
-use crate::{card::{Shelf, User}, cores, date, display::Display, heap::{self, PICTURES}, mailbox, osd::Keys, println, record, seat, status::Status};
+use crate::{card::{Shelf, User}, cores, date, display::Display, heap::{self, CLERK}, mailbox, osd::Keys, println, record, seat, status::Status};
 use alloc::{format, string::{String, ToString}};
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -18,8 +18,8 @@ const LINE_US: u64 = 130_000;
 /// A line waits so long for what isn't known yet.
 const PATIENCE_US: u64 = 1_500_000;
 
-/// RAM that nothing else uses: behind the pages of the menu, the tray and the pictures of guests (heap.rs), and all behind the first GiB up to the peripherals.
-const FREE: [Range<usize>; 2] = [PICTURES.end..0x2000_0000, if cfg!(feature = "usb-sim") { 0x6000_0000 } else { 0x4000_0000 }..0xFC00_0000];
+/// RAM that nothing else uses: behind the pages of the menu, the tray, the pictures of guests and the helper (heap.rs), and all behind the first GiB up to the peripherals.
+const FREE: [Range<usize>; 2] = [CLERK.end..0x2000_0000, if cfg!(feature = "usb-sim") { 0x6000_0000 } else { 0x4000_0000 }..0xFC00_0000];
 /// In one go of core 1, a few milliseconds: a game that wants the core waits for it.
 const PIECE: usize = 4 << 20;
 /// The whole RAM, once `size` was asked.

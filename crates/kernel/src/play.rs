@@ -2155,7 +2155,8 @@ impl Play {
         let calls = &mut self.calls;
         bench.told = Some(match wish {
             _ if !self.system.may_call() => Told::Failed("it has no use for the network".to_string()),
-            Wish::Call { host, port } => calls.call(&host, port, now).map_or_else(Told::Failed, Told::Call),
+            Wish::Call { host, port } => calls.call(&host, port, false, now).map_or_else(Told::Failed, Told::Call),
+            Wish::Secure { host, port } => calls.call(&host, port, true, now).map_or_else(Told::Failed, Told::Call),
             Wish::Say { call, data } => Told::Said(calls.send(net, call, &data, now)),
             Wish::Take { call, len } => {
                 let (data, state) = calls.take(net, call, len, now);
@@ -2197,6 +2198,10 @@ impl Play {
         }
         let of_app = match self.asking.as_mut().filter(|a| a.answer.is_none()).map(|a| &mut a.wish) {
             Some(Wish::Time) => Some(Poll::Ready(Told::Time { now: date::now(), zone: date::zone().offset(date::now()) as i32 })),
+            Some(Wish::Noise) => {
+                let mut noise = [0; emu::NOISE];
+                Some(Poll::Ready(if crate::rng::fill(&mut noise) { Told::Noise(noise) } else { Told::Failed("the chip gives no random numbers".to_string()) }))
+            }
             Some(Wish::Notes) => Some(self.own_notes(shelf)),
             Some(Wish::Note(text)) => {
                 let (path, text) = (notes_file(self.system), core::mem::take(text));
@@ -3463,7 +3468,7 @@ impl Asking {
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
-            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) => bad(),
+            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
             Wish::Names => match core::task::ready!(shelf.list(User::Guest, if folder.is_empty() { "/" } else { folder })) {
                 Ok(list) => {

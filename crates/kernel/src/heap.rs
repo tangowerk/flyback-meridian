@@ -35,6 +35,8 @@ pub const TRAY: Range<usize> = 0x1400_0000..0x1800_0000;
 /// Two pictures for each guest, beside its room and as open to it: it draws one while the kernel shows the other. Whole blocks of the memory
 /// map, which never changes for them.
 pub const PICTURES: Range<usize> = 0x1800_0000..0x1A00_0000;
+/// The room of the kernel's helper (cores.rs, "clerk").
+pub const CLERK: Range<usize> = PICTURES.end..PICTURES.end + app::HELPER_ROOM;
 const PICTURE: usize = 2 << 20;
 const _: () = assert!(PICTURE == app::PICTURE && PICTURES.end - PICTURES.start == GUESTS * 2 * PICTURE && LARGEST_PICTURE.0 * LARGEST_PICTURE.1 * 4 <= PICTURE);
 
@@ -344,6 +346,23 @@ pub unsafe fn load(guest: usize, app: &App) {
     crate::mmu::make_code(at, parts.code.len());
     // SAFETY: nobody is there.
     unsafe { crate::mmu::open_app(guest, &plan) };
+}
+
+/// Puts the kernel's helper into its room, where nothing is left of the one before. Takes some 5 ms.
+///
+/// # Safety
+/// No core is there.
+pub unsafe fn load_clerk(app: &App) {
+    // SAFETY: RAM for this, and the caller's word.
+    let room = unsafe { core::slice::from_raw_parts_mut(CLERK.start as *mut u8, CLERK.len()) };
+    room.fill(0);
+    let (parts, plan) = (&app.parts, app.plan);
+    for (from, part) in [(0, parts.code), (plan.code * app::BLOCK, parts.constants), (plan.data, parts.data)] {
+        room[from..from + part.len()].copy_from_slice(part);
+    }
+    crate::mmu::make_code(CLERK.start, parts.code.len());
+    // SAFETY: nobody is there.
+    unsafe { crate::mmu::open_clerk(CLERK.start, &plan) };
 }
 
 fn on_tray(layout: Layout) -> *mut u8 {
