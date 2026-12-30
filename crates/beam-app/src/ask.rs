@@ -365,15 +365,15 @@ impl<'a> Look<'a> {
 
 impl Answer for Input {
     fn put(&self, out: &mut Vec<u8>) {
-        let Self { pads: [Pad(a), Pad(b)], keys, mouse: Mouse { x, y, left, right, middle } } = *self;
-        [a as u32 | (b as u32) << 16, x as u16 as u32 | (y as u16 as u32) << 16].put(out);
+        let Self { pads: [Pad(a), Pad(b)], keys, mouse: Mouse { x, y, wheel, left, right, middle } } = *self;
+        [a as u32 | (b as u32) << 16, x as u16 as u32 | (y as u16 as u32) << 16, wheel as u16 as u32].put(out);
         [left, right, middle].put(out);
         keys.words().put(out);
     }
 
     fn get(from: &mut Bytes) -> Option<Self> {
-        let ([pads, way], [left, right, middle]) = (<[u32; 2]>::get(from)?, <[bool; 3]>::get(from)?);
-        let mouse = Mouse { x: way as u16 as i16, y: (way >> 16) as u16 as i16, left, right, middle };
+        let ([pads, way, wheel], [left, right, middle]) = (<[u32; 3]>::get(from)?, <[bool; 3]>::get(from)?);
+        let mouse = Mouse { x: way as u16 as i16, y: (way >> 16) as u16 as i16, wheel: wheel as u16 as i16, left, right, middle };
         Some(Self { pads: [Pad(pads as u16), Pad((pads >> 16) as u16)], keys: Keys::of_words(Answer::get(from)?), mouse })
     }
 }

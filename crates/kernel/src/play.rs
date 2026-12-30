@@ -3829,6 +3829,7 @@ impl Hands {
     fn input(&mut self, system: System, binds: &[Bind; BUTTONS.len()]) -> (Input, u32, u32) {
         // Slow near the middle, to hit something, and fast at the end.
         let (way, clicked) = self.clicks.picture();
+        let wheel = way.wheel;
         self.mouse = (self.mouse.0.saturating_add(way.x.saturating_mul(256)), self.mouse.1.saturating_add(way.y.saturating_mul(256)));
         let speed = |v: i16| (v as i64 * v.unsigned_abs() as i64 * STICK >> 30) as i32;
         for stick in self.tilt {
@@ -3847,7 +3848,8 @@ impl Hands {
         (0..=u8::MAX).filter(|&u| self.tapped.has(u)).for_each(|u| keys.set(u, true));
         self.tapped = emu::Keys::default();
         let way = [whole(&mut self.mouse.0), whole(&mut self.mouse.1)];
-        let input = self.seen(system, &seen, keys, clicked, way);
+        let mut input = self.seen(system, &seen, keys, clicked, way);
+        input.mouse.wheel = wheel.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
         (input, seen[0].turbo | seen[1].turbo, seen[0].together | seen[1].together)
     }
 
@@ -3872,7 +3874,7 @@ impl Hands {
 
     fn seen(&self, system: System, seen: &[Seen; 2], keys: emu::Keys, clicked: u8, [x, y]: [i16; 2]) -> Input {
         let buttons = clicked | seen[0].mouse | seen[1].mouse;
-        let mouse = emu::Mouse { x, y, left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
+        let mouse = emu::Mouse { x, y, wheel: 0, left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
         let mut input = Input { pads: seen.map(|s| emu::Pad(s.pad)), keys, mouse };
         if self.alt {
             ALT.iter().for_each(|&k| input.keys.set(k, false));

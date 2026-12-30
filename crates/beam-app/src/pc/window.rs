@@ -124,7 +124,9 @@ pub(super) fn show<A: App>(player: &mut Player<A>, about: &About, args: &Args, s
         let way = now.zip(mouse).map_or((0.0, 0.0), |(now, before)| (now.0 - before.0, now.1 - before.1));
         mouse = now;
         let down = |b| window.get_mouse_down(b);
-        input.mouse = Mouse { x: way.0 as i16, y: way.1 as i16, left: down(MouseButton::Left), right: down(MouseButton::Right), middle: down(MouseButton::Middle) };
+        // How much a notch is depends on the desktop.
+        let wheel = window.get_scroll_wheel().map_or(0, |(_, y)| if y == 0.0 { 0 } else { y.signum() as i16 });
+        input.mouse = Mouse { x: way.0 as i16, y: way.1 as i16, wheel, left: down(MouseButton::Left), right: down(MouseButton::Right), middle: down(MouseButton::Middle) };
         if window.is_key_pressed(Key::F5, KeyRepeat::No) {
             kept = player.keep();
             println!("kept: {} KB", kept.as_ref().map_or(0, Vec::len).div_ceil(1024));

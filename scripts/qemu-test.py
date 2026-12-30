@@ -6468,10 +6468,10 @@ KEEPER_DO = """fn set_value(&mut self, _: &str, text: &str) -> bool {
 def keeper():
     main = (ROOT / "examples/hello-app/src/main.rs").read_text()
     told = main[main.index("    fn told("):main.index("    /// Beam keeps an app")]
-    return app_of_others("keeper", (told, KEEPER.lstrip("\n") + "\n"), ("    held: bool,\n}", "    held: bool,\n    says: String,\n    wants: Option<Wish>,\n}"), ("held: false })", "held: false, says: String::new(), wants: None })"),
-                         ("fn values(&mut self) -> Vec<(&'static str, String)> {\n", "fn values(&mut self) -> Vec<(&'static str, String)> {\n        if true { return [(\"do\", String::new()), (\"says\", self.says.clone())].into(); }\n"),
+    return app_of_others("keeper", (told, KEEPER.lstrip("\n") + "\n"), ("    held: bool,\n}", "    held: bool,\n    says: String,\n    wants: Option<Wish>,\n    wheel: i32,\n}"), ("held: false })", "held: false, says: String::new(), wants: None, wheel: 0 })"),
+                         ("fn values(&mut self) -> Vec<(&'static str, String)> {\n", "fn values(&mut self) -> Vec<(&'static str, String)> {\n        if true { return [(\"do\", String::new()), (\"says\", self.says.clone()), (\"wheel\", format!(\"{}\", self.wheel))].into(); }\n"),
                          ("fn set_value(&mut self, name: &str, text: &str) -> bool {\n", KEEPER_DO), ('        name == "bounces" && text.parse().map(|n| self.bounces = n).is_ok()\n', "        false\n"),
-                         ("        if input.keys.has(ESCAPE) {", "        self.wants.take().into_iter().for_each(|w| beam.ask(w));\n        if input.keys.has(ESCAPE) {"),
+                         ("        if input.keys.has(ESCAPE) {", "        self.wheel += input.mouse.wheel as i32;\n        self.wants.take().into_iter().for_each(|w| beam.ask(w));\n        if input.keys.has(ESCAPE) {"),
                          text=(("title: Hello", "title: Keeper"), ("author: Somebody", "author: Somebody else\nuses: files\nendings: txt")))
 
 
@@ -6576,6 +6576,8 @@ def others_files(qmp_path, wait, port):
     until("read|/first/says", 'Ok("')
     first = doer(ask, until, "first")
     first("layout", "Layout(German)")
+    press("~0,0,0,-2", "~0,0,0,-1", "@0.3")
+    until("read|/first/wheel", 'Ok("2 \\"-3')
     first("save ./a a text", "Written")
     first("append ./a , and more", "Written")
     first("read ./a", "a text, and more")

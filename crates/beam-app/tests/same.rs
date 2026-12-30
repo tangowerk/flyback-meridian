@@ -11,7 +11,7 @@ use luneo_beam_systems::Rom;
 fn input() -> emu::Input {
     let mut keys = emu::Keys::default();
     [0x04, 0x29, 0xE1].into_iter().for_each(|k| keys.set(k, true));
-    let mouse = emu::Mouse { x: -3, y: 300, left: true, middle: true, ..Default::default() };
+    let mouse = emu::Mouse { x: -3, y: 300, wheel: -2, left: true, middle: true, ..Default::default() };
     emu::Input { pads: [emu::Pad::UP | emu::Pad::START, emu::Pad(0xFFFF)], keys, mouse }
 }
 
@@ -79,7 +79,7 @@ fn bytes_stay_as_they_are() {
     let report = ours::Report { done: Ok(true), video: Some(Size::PAL), count: 1, sound: vec![[1, -1]; 9], wish: Some(Time), content: true, facts, used: 9 };
     let ran = ask::Ran { can: ask::CanGoBack::Never, ..Default::default() };
     assert_eq!([sum(wishes), sum(told), sum(errors), sum(faults), sum(vec![entries.to_vec()]), sum(vec![report]), sum(vec![input()]), sum(vec![ran])], [
-        4988981382754134212, 5655873008931139236, 4288910713091074819, 13910658302312977293, 10603451210031038087, 3642691073287853191, 291464905090619179, 11405438142946682455,
+        4988981382754134212, 5655873008931139236, 4288910713091074819, 13910658302312977293, 10603451210031038087, 3642691073287853191, 4857324585442205798, 11405438142946682455,
     ]);
     // What came later.
     let bytes = |one: &dyn Fn(&mut Vec<u8>)| {

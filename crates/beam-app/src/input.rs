@@ -14,6 +14,8 @@ pub struct Mouse {
     /// How far it went during the picture, in its own steps; right and down are positive.
     pub x: i16,
     pub y: i16,
+    /// Notches of its wheel during the picture; up, away from the person, is positive.
+    pub wheel: i16,
     pub left: bool,
     pub right: bool,
     pub middle: bool,
