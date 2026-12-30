@@ -139,7 +139,7 @@ Every system has a signal of its own over SCART, with exactly its lines, pixels 
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
 
 The NES has two controllers: the lower and the right button of yours are B and A, with Start and Select. On a keyboard the first one is the arrows, X or space for A, the key
-left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle and knows about ninety kinds of cartridges; another one is named when the game starts. A game with `(Europe)` in its name gets a
+left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle and knows 78 kinds of cartridges; another one is named when the game starts. A game with `(Europe)` in its name gets a
 PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
 because of more than eight figures in a line), `sound` (`famicom` has deeper basses) and `zapper` (`on`: the light gun in the place of the second controller, moved with the mouse, its left button shoots). What a cartridge keeps with a battery is kept with the game's states.
 
