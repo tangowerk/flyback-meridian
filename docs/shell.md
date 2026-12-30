@@ -120,6 +120,7 @@ states are in `/c64/states`, and `run` starts one from there.
 ## Network
 
 - **From a PC to here**: type `ssh pair`, then `ssh ADDRESS` on the PC, and say yes on the device. After that the same shell is on the PC, and `scp` and `sftp` bring files. A device without a screen: put the public key of the PC into the file `ssh/authorized_keys` on the card.
+  A question that the shell asked in a terminal ends with its connection. While one is open, `ssh ADDRESS COMMAND` says so after a second and ends with 1.
 - **From here to a computer**: `ssh user@name`. `ssh key` shows the key that has to be let in there.
 - **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
   `dial name` calls.

@@ -380,10 +380,11 @@ fn a_device_that_misbehaves_once_does_no_harm() {
             rig.device.tricks = (0..at).map(|_| None).chain([Some(trick)]).collect();
             let done = (|| {
                 let mut files = Files::new(rig.part().map_err(Trouble::Card)?);
+                // Later it may just be away.
+                let disk = files_disk(&mut rig, &mut files);
                 for (_, step) in steps() {
                     step(&mut rig, &mut files)?;
                 }
-                let disk = rig.line.drive.disks()[0].clone().ok_or(Trouble::Card(Error::Gone))?;
                 rig.stored(&disk).map_err(Trouble::Card)
             })();
             all += 1;
@@ -895,17 +896,19 @@ fn nobody_waits_for_ever() {
     }
 }
 
-/// One that is only busy is left alone.
+/// One that is only slow gets the time that it needs, once that is known.
 #[test]
 fn slow_but_there() {
     let image = prepared("slow", 16, 4);
     let mut rig = Rig::of(&image);
     let mut files = Files::new(rig.part().unwrap());
-    rig.slow = 15_000_000;
+    rig.slow = 12_000_000;
     rig.write(&mut files, "/slow.bin", &Random(1).bytes(3000), 3000).unwrap();
     let disk = files_disk(&mut rig, &mut files);
     rig.stored(&disk).unwrap();
-    assert!(rig.probes > 2 && rig.restarts == 0 && !rig.log.iter().any(|l| l.contains("Lost")), "{} probes: {:?}", rig.probes, rig.log);
+    assert!(rig.restarts == 1, "{} restarts: {:?}", rig.restarts, rig.log);
+    rig.device.units[0].cut(|_| false);
+    assert_eq!(tree(&image)["/slow.bin"], Some(Random(1).bytes(3000)));
 }
 
 /// A block that comes anew after the device has the old one, in the same round: it counts once.

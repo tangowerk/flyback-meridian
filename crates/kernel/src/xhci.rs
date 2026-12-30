@@ -868,23 +868,9 @@ impl<L: Listener> Xhci<L> {
 
     /// Like `control`, for what not every device knows. False: it refused or didn't answer, and can be asked other things.
     pub async fn try_control(&mut self, device: &mut Slot, setup: [u8; 8], answer: &mut [u8]) -> Result<bool, Error> {
-        self.try_request(device, setup, answer).await.map(|end| end.is_ok())
-    }
-
-    /// Whether a device says anything at all to a request, and be it no.
-    pub async fn is_alive(&mut self, device: &mut Slot, setup: [u8; 8], answer: &mut [u8]) -> Result<bool, Error> {
-        self.try_request(device, setup, answer).await.map(|end| matches!(end, Ok(()) | Err(Some(STALL))))
-    }
-
-    /// The inner error is the controller's completion code, or that there was none in time.
-    async fn try_request(&mut self, device: &mut Slot, setup: [u8; 8], answer: &mut [u8]) -> Result<Result<(), Option<u8>>, Error> {
-        let mut why = None;
         let halted = match self.request(device, setup, answer, TRY_US).await {
-            Ok(()) => return Ok(Ok(())),
-            Err(Error::Transfer(code)) => {
-                why = Some(code);
-                true
-            }
+            Ok(()) => return Ok(true),
+            Err(Error::Transfer(_)) => true,
             Err(_) => false,
         };
         let target = 1 << 16 | (device.id as u32) << 24;
@@ -902,7 +888,7 @@ impl<L: Listener> Xhci<L> {
         // Past what is left of the request.
         let next = device.control.base + device.control.index * ENTRY;
         self.command(next | device.control.cycle as usize, SET_DEQUEUE | target).await?;
-        Ok(Err(why))
+        Ok(false)
     }
 
     async fn request(&mut self, device: &mut Slot, setup: [u8; 8], answer: &mut [u8], us: u64) -> Result<(), Error> {

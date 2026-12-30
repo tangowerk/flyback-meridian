@@ -224,7 +224,8 @@ or a GPT one, up to eight volumes at once. Each is a folder with its name in `/u
 plugged in, `df` how much room is left. Files are copied to it and from it like anywhere else. `mv` reads the copy again before it removes the original.
 
 **Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several; in the menu: *USB disks*). It says when everything is stored. Whoever pulls it out too early loses at most what was
-written last: the files that were there before stay whole.
+written last: the files that were there before stay whole. If something wasn't stored yet, Beam says so: put it back within ten seconds, and it goes on where it was. The same happens by itself with a stick that
+hangs for a moment. Nothing goes to another disk, or to one that was changed meanwhile.
 
 - Games in `games/c64`, `games/amiga` and `games/nes` on a stick are in the list, with its name below them; the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
   can. States are on the SD card, not on the stick, unless the disk is Beam's home (below). The device's settings and keys are always on the card.

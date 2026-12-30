@@ -2,7 +2,7 @@
 
 use crate::disk::{About, Disk, Order};
 use crate::port::{Answer, BLOCK, Data, Job, MOST, PAGE, Port, pages};
-use crate::scsi::{Capacity, Fault, Inquiry, Scsi, Sense};
+use crate::scsi::{Capacity, Fault, Inquiry, Patience, Scsi, Sense};
 use crate::{Error, pause, words};
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
 use core::cell::{Cell, RefCell};
@@ -48,7 +48,7 @@ struct Shared {
 /// The media of a device that is away for a moment. Without a drive that takes them they are gone.
 pub struct Kept {
     pub(crate) disks: Vec<Option<Rc<Disk>>>,
-    patience: u64,
+    patience: [Patience; 2],
 }
 
 impl Drop for Kept {
@@ -66,7 +66,7 @@ pub struct Drive {
     most: Rc<Cell<usize>>,
     /// Media that were in it before, by their unit, until it is known whether they are the same.
     before: Rc<RefCell<Vec<Option<Rc<Disk>>>>>,
-    patience: u64,
+    patience: Rc<Cell<[Patience; 2]>>,
     flow: Pin<Box<dyn Future<Output = ()>>>,
 }
 
@@ -97,7 +97,7 @@ impl Default for Drive {
 
 impl Drive {
     pub fn new() -> Self {
-        Self::with(Vec::new(), 1)
+        Self::with(Vec::new(), Default::default())
     }
 
     /// For the same device, or one that looks like it. Its media go on where they were once they have proved to be the same.
@@ -105,11 +105,11 @@ impl Drive {
         Self::with(core::mem::take(&mut kept.disks), kept.patience)
     }
 
-    fn with(before: Vec<Option<Rc<Disk>>>, patience: u64) -> Self {
-        let before = Rc::new(RefCell::new(before));
+    fn with(before: Vec<Option<Rc<Disk>>>, patience: [Patience; 2]) -> Self {
+        let (before, patience) = (Rc::new(RefCell::new(before)), Rc::new(Cell::new(patience)));
         let (port, shared, disks, eject) = (Rc::new(Port::default()), Rc::new(Shared::default()), Rc::default(), Rc::default());
         let most = Rc::new(Cell::new(MOST));
-        let flow = Flow { most: Rc::clone(&most), scsi: Scsi::new(port.clone()), port: port.clone(), shared: shared.clone(), disks: Rc::clone(&disks), eject: Rc::clone(&eject), before: Rc::clone(&before) };
+        let flow = Flow { most: Rc::clone(&most), scsi: Scsi::new(port.clone(), Rc::clone(&patience)), port: port.clone(), shared: shared.clone(), disks: Rc::clone(&disks), eject: Rc::clone(&eject), before: Rc::clone(&before) };
         let over = shared.clone();
         let flow = async move {
             let _ = flow.run().await;
@@ -191,17 +191,7 @@ impl Drive {
             }
             disk.take_if(|d| d.why_dead().is_some());
         }
-        disks.iter().any(Option::is_some).then_some(Kept { disks, patience: self.patience })
-    }
-
-    /// How many times as long as usual it may be silent.
-    pub(crate) fn patience(&self) -> u64 {
-        self.patience
-    }
-
-    /// It was silent for too long. Perhaps it needs that.
-    pub(crate) fn be_patient(&mut self) {
-        self.patience = (self.patience * 2).min(8);
+        disks.iter().any(Option::is_some).then_some(Kept { disks, patience: self.patience.get() })
     }
 
     /// The device is gone.

@@ -39,8 +39,6 @@ pub enum Service {
     Reset,
     /// The request for the number of the last unit.
     Units,
-    /// Any question on the control endpoint: is anybody there? What is under way goes on. An answer is also a no.
-    Probe,
     /// The device begins anew from the reset of its port. The end of this line.
     Restart,
 }
@@ -55,22 +53,7 @@ struct Exchange {
     us: u64,
     /// Not known before the first look at the clock.
     end: Option<u64>,
-    /// When it is to be asked whether anybody is there, and how often there was no answer.
-    probe: u64,
-    silent: u8,
 }
-
-impl Exchange {
-    fn new(data: Option<Data>, after: Option<Data>, broken: Option<Broken>, us: u64, probe: u64) -> Self {
-        Self { data, after, got: 0, status: None, broken, us, end: None, probe, silent: 0 }
-    }
-}
-
-/// So long a command may take before the device is asked whether it is still there, and then as often as this in a row. One that is only busy
-/// answers, or gets a longer time with each reset that it didn't need.
-const QUIET_US: u64 = 4_000_000;
-const AGAIN_US: u64 = 700_000;
-const SILENT: u8 = 3;
 
 #[derive(Default)]
 pub struct Line {
@@ -83,7 +66,6 @@ pub struct Line {
     service: Option<Service>,
     /// Somebody does it.
     is_served: bool,
-    now: u64,
     command: Option<Buffer>,
     status: Option<Buffer>,
 }
@@ -94,22 +76,14 @@ impl Line {
         Self { drive: Drive::again(kept), ..Self::default() }
     }
 
-    /// Nothing is to be moved now.
-    fn is_blocked(&self) -> bool {
-        self.service.is_some_and(|s| s != Service::Probe)
-    }
-
     /// What the controller is to do next; ask until there is nothing more, in every turn.
     pub fn next(&mut self, now: u64) -> Option<Transfer> {
-        self.now = now;
         if self.service.is_none() {
             match &mut self.exchange {
                 Some(exchange) => {
                     let us = exchange.us;
                     if now > *exchange.end.get_or_insert(now + us) {
                         self.service = Some(Service::Stop);
-                    } else if now > exchange.probe {
-                        self.service = Some(Service::Probe);
                     }
                 }
                 None => {
@@ -119,16 +93,15 @@ impl Line {
                 }
             }
         }
-        if self.is_blocked() { None } else { self.out.pop_front() }
+        if self.service.is_some() { None } else { self.out.pop_front() }
     }
 
     fn begin(&mut self, job: Job, now: u64) {
-        let probe = now + QUIET_US * self.drive.patience();
         match job {
             Job::Exchange { command, data, us } => {
                 // An old status still under way would take what belongs to this one.
                 if !self.under_way.is_empty() {
-                    self.exchange = Some(Exchange::new(Some(data), None, Some(Broken { stage: Stage::Command, why: Why::Failed }), us, probe));
+                    self.exchange = Some(Exchange { data: Some(data), after: None, got: 0, status: None, broken: Some(Broken { stage: Stage::Command, why: Why::Failed }), us, end: None });
                     self.service = Some(Service::Stop);
                     return;
                 }
@@ -144,10 +117,10 @@ impl Line {
                     }
                     after => Some(after),
                 };
-                self.exchange = Some(Exchange { end: Some(now + us), ..Exchange::new(None, after, None, us, probe) });
+                self.exchange = Some(Exchange { data: None, after, got: 0, status: None, broken: None, us, end: Some(now + us) });
             }
             Job::Status { us } => {
-                self.exchange = Some(Exchange { end: Some(now + us), ..Exchange::new(Some(Data::None), None, None, us, probe) });
+                self.exchange = Some(Exchange { data: Some(Data::None), after: None, got: 0, status: None, broken: None, us, end: Some(now + us) });
                 if self.under_way.is_empty() {
                     self.ask_status();
                 }
@@ -191,14 +164,13 @@ impl Line {
                 exchange.broken.get_or_insert(Broken { stage, why });
             }
         }
-        let is_blocked = self.is_blocked();
         match (stage, &mut self.exchange) {
             (Stage::Command, exchange) => {
                 self.command = Some(data);
                 if let Some(exchange) = exchange
                     && let Some(after) = exchange.after.take()
                 {
-                    let goes_on = !is_blocked && exchange.broken.is_none();
+                    let goes_on = self.service.is_none() && exchange.broken.is_none();
                     match after {
                         Data::In(buffer, len) if goes_on => self.send(Way::In, Stage::Data, buffer, len),
                         after => {
@@ -217,7 +189,7 @@ impl Line {
             }
             (Stage::Data, None) => {}
         }
-        if stage == Stage::Data && !is_blocked && self.exchange.as_ref().is_some_and(|e| e.broken.is_none()) {
+        if stage == Stage::Data && self.service.is_none() && self.exchange.as_ref().is_some_and(|e| e.broken.is_none()) {
             self.ask_status();
         }
         self.settle();
@@ -225,10 +197,10 @@ impl Line {
 
     /// Ends the exchange if it is over.
     fn settle(&mut self) {
-        if self.is_blocked() {
+        let Some(exchange) = &mut self.exchange else { return };
+        if self.service.is_some() {
             return;
         }
-        let Some(exchange) = &mut self.exchange else { return };
         if exchange.broken.is_some() && (exchange.data.is_none() || exchange.broken.is_some_and(|b| b.stage == Stage::Command)) && !self.under_way.is_empty() {
             self.service = Some(Service::Stop);
             return;
@@ -265,17 +237,6 @@ impl Line {
         match self.service.take() {
             Some(Service::Stop) => self.settle(),
             Some(Service::Clear(_) | Service::Reset) => self.drive.answer(Answer::Done(ok)),
-            // Not if it was for one that is over meanwhile.
-            Some(Service::Probe) => {
-                let quiet = QUIET_US * self.drive.patience();
-                if let Some(exchange) = self.exchange.as_mut().filter(|e| self.now > e.probe) {
-                    (exchange.silent, exchange.probe) = if ok { (0, self.now + quiet) } else { (exchange.silent + 1, self.now + AGAIN_US) };
-                    if exchange.silent >= SILENT {
-                        self.drive.be_patient();
-                        self.service = Some(Service::Stop);
-                    }
-                }
-            }
             Some(Service::Units) => self.drive.answer(Answer::Units(last)),
             Some(Service::Restart) | None => {}
         }

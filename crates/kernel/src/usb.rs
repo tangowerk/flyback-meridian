@@ -461,10 +461,6 @@ impl Tree<'_> {
                         last = Some(answer[0]);
                     }
                 }
-                Service::Probe => {
-                    ok = usb.is_alive(&mut slot, setup(GET_STATUS, 0, 0, 2), &mut [0; 2]).await?;
-                    println!("usb: slot {}: storage: still at its command, {}", slot.id, if ok { "but answers" } else { "and doesn't answer" });
-                }
                 Service::Restart => println!("usb: slot {}: storage doesn't answer any more", slot.id),
                 Service::Stop | Service::Clear(_) | Service::Reset => {
                     println!("usb: slot {}: storage: {service:?}", slot.id);
@@ -482,7 +478,7 @@ impl Tree<'_> {
                     }
                 }
             }
-            if !ok && service != Service::Probe {
+            if !ok {
                 println!("usb: slot {}: storage: {service:?} didn't work, {} ms", slot.id, (time::micros() - begun) / 1000);
             }
             let Some(device) = &mut self.usb.listener.list[i] else { continue };

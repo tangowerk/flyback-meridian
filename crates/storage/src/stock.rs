@@ -19,8 +19,9 @@ const CALM_US: u64 = 3_000_000;
 /// So long after its last piece the folder is told of a file that has grown, and so often while it grows.
 const REST_US: u64 = 300_000;
 const BEHIND_US: u64 = 1_000_000;
-/// So long a device that is away in the middle of something may take to come back.
-const AWAY_US: u64 = 10_000_000;
+/// So long a device that was pulled out in the middle of something may take to come back, and one that has to begin anew.
+const OUT_US: u64 = 10_000_000;
+const ANEW_US: u64 = 20_000_000;
 /// All sockets of a Pi 4 together deliver so much.
 pub const MILLIAMPERES: u32 = 1200;
 
@@ -225,7 +226,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
     /// The driver's part: the end of a drive. `is_plugged`: its device only has to begin anew. What isn't stored yet waits for a moment, in
     /// case it comes back.
     pub fn part_with(&self, drive: &mut Drive, slot: u8, passport: Passport, is_plugged: bool, now: u64) {
-        let until = now + AWAY_US;
+        let until = now + if is_plugged { ANEW_US } else { OUT_US };
         let kept = drive.keep(is_plugged, until);
         self.attend(drive, slot);
         let Some(kept) = kept else { return };

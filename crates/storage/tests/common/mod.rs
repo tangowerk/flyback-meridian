@@ -121,10 +121,9 @@ pub struct Rig {
     pub device: Device<Image>,
     pub now: u64,
     pub jobs: u32,
-    /// Every command takes so long, though the device answers questions meanwhile.
+    /// Every command that writes blocks takes so long.
     pub slow: u64,
     ready: u64,
-    pub probes: u32,
     pub restarts: u32,
     /// Done to the device when its port is reset.
     pub while_away: Option<Change>,
@@ -137,7 +136,7 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(device: Device<Image>) -> Self {
-        Self { line: Line::default(), queue: VecDeque::new(), waiting: None, device, now: 0, jobs: 0, slow: 0, ready: 0, probes: 0, restarts: 0, while_away: None, away: 300_000, gone_at: None, log: Vec::new() }
+        Self { line: Line::default(), queue: VecDeque::new(), waiting: None, device, now: 0, jobs: 0, slow: 0, ready: 0, restarts: 0, while_away: None, away: 300_000, gone_at: None, log: Vec::new() }
     }
 
     pub fn of(image: &Image) -> Self {
@@ -165,7 +164,7 @@ impl Rig {
         } else if self.now < self.ready || self.device.hung && !self.queue.is_empty() {
             self.now += 100_000;
         } else if self.queue.front().is_some_and(|t| t.way == Way::Out && t.len == 31) {
-            if self.slow > 0 && self.ready == 0 {
+            if self.slow > 0 && self.ready == 0 && self.queue.front().is_some_and(|t| matches!(t.data[0].0[15], 0x2A | 0x8A)) {
                 self.ready = self.now + self.slow;
                 return;
             }
@@ -210,10 +209,6 @@ impl Rig {
                 Job::Reset
             }
             Service::Units => Job::Units,
-            Service::Probe => {
-                self.probes += 1;
-                return self.line.served(!self.device.hung, None);
-            }
             Service::Restart => {
                 // As the USB driver does it: a new line for the same device.
                 self.restarts += 1;
