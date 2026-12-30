@@ -196,7 +196,6 @@ fn rarer_things() {
         "echo a > /dev/stdout; echo b > /dev/null; echo hidden > /dev/stderr; echo c | cat /dev/stdin; cat < /dev/null; echo d | cat - fruit.txt | head -n 2; [ -e /dev/null ] && echo e",
         "head -c 5 /dev/zero | wc -c | tr -d ' '; printf '3\\n1\\n' | sort -; printf 'a\\nb\\n' | wc -l /dev/stdin | tr -dc 0-9; echo; printf 'x\\n' | grep x -; printf 'x\\n' | sed s/x/y/ -",
         "x=$(cat <<E\nin $1\nE\n); echo \"$x\"; y=$(cat <<'E'\n$x (a) `b\nE\necho behind); echo \"$y\"; echo \"$(cat <<E | tr a-z A-Z\nup)\nE\n)\"",
-        "echo $LINENO; echo a\necho $LINENO\n\nif true; then\necho $LINENO; fi",
         "A=1 sh -c 'echo \"[$A]\"'; echo \"[$A]\"; B=2; sh -c 'echo \"[$B]\"'; export B; sh -c 'echo $B; B=3'; echo $B; A=5 env | grep '^A='; env C=4 sh -c 'echo $C $B'; echo \"[$C]\"",
         "export D=1; env -u D sh -c 'echo \"[$D]\"'; echo $D; env E=1 F=2 | grep '^[EF]='; env true; echo $?; env false; echo $?; env cat fruit.txt | head -n 1",
         "printf 'a b\\nc d\\n' | { read x y; echo $y; read -r x; echo $x; read z; echo $?; }; command -p echo p; eval -- echo e 2>/dev/null || echo e",
@@ -234,6 +233,8 @@ fn some_of_bash() {
         "[[ -e nosuch ]]; echo $?; [[ a == b || c == c ]]; echo $?; x='[ab]*'; [[ bcd == $x ]] && echo 1; [[ bcd == \"$x\" ]] || echo 2; [[ ! ( a == a ) ]] || echo 3; [[ abc =~ [0-9] ]] || echo 4; [[ a1 =~ [0-9] ]] && echo 5; [[ a == a ]] && [ b = b ] && echo 6; while [[ ${#a} -lt 3 ]]; do a+=x 2>/dev/null || a=${a}x; done; echo $a; [[ '' == '' &&\n x == x ]] && echo 7",
     ];
     let gaps = [
+        // Not every dash is built with it.
+        "echo $LINENO; echo a\necho $LINENO\n\nif true; then\necho $LINENO; fi",
         "for ((i = 0; i < 3; i++)); do echo $i; done; for ((;;)); do break; done; n=3; for ((i=n, j=0; i>0; i--, j++)) do [ $i = 2 ] && continue; echo $i $j; done; echo $i; for ((i=0;i<2;i++)); do for ((k=0;k<9;k++)); do break 2; done; done; echo $i $k",
         "x=a; x+=b; x+='c d'; echo \"$x\"; y+=1; echo $y; declare -i n=2*3; echo $n; n+=4; echo $n; n=n*2; echo $n; export z=1; z+=2; echo $z; f() { local l=a; l+=b; echo $l; }; f",
         "let a=1+2 b=a*2; echo $a $b; let 'c = 0'; echo $?; let c++; echo $? $c; let 'a > 2' && echo more",
