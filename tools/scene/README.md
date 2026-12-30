@@ -73,3 +73,9 @@ What costs is **pixels, and textures read for each**, not triangles: 4 materials
 
 Seen from the camera in the first scenes: from west to east at 70 to 420 m, through the valley with its river (its water is the sea, y = 0) to the
 city at the head of the bay, and on to the pad on the headland east of it. The sun stands behind, over the sea in the south-west.
+
+## The film's own files
+- `film/meridian.scene`: shots and what moves in them, at the music's cues; `film/script.py` says how it is written. `film/meridian.words`: the lettering, set by `film/words.py`.
+- `film/air.py`: what the air does with the light, from `light.json`. `film/make.py`: the programs, after every change in `crates/scene/film/shaders`. `film/pack.py`: all of it into one file.
+- The ship is a folder: `ship.json` with its parts (body, doors, legs, engine, a simple one from far away), their `.mesh` files and four `.tex`.
+- From the first moment of `night` on, the ground is `dusk`: `baked` turns to `baked_night` and near materials are left out.
