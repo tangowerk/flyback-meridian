@@ -5611,6 +5611,28 @@ def bad_apps(good):
     }
 
 
+def crash_apps(wait, ask, press):
+    """Each ends the app, and nothing else."""
+    for kind, why in APP_CRASHES.items():
+        ask(f"start|{'/games/probe/' if kind in DISKS else '/'}crash{kind}{' (Disk 1 of 2)' if kind in DISKS else ''}.prb", "Err(Other(\"crashed: made to (" if kind == 8 else 'Ok("done")')
+        if kind == 7:
+            ask("read|/probe/memory", "Err(NoGuest)")
+        elif kind == 25:
+            ask("entry|/probe/boom", "Err(NoGuest)")
+        elif kind == 26:
+            ask("list|/probe/card", "Err(NoGuest)")
+        elif kind in DISKS:
+            ask("insert|1", 'Ok("done")')
+        elif kind != 8:
+            ask("read|/probe/video/red", 'Ok("2 \\"64')
+            press("=40", "@0.1", "=40")
+        assert wait(f"crash{kind} crashed: {why}", 1, 20), f"crash {kind} not seen"
+        ask("guest|", 'Ok("None ')
+        press("=2c", "@0.2", ENTER, *typed("clear"), ENTER, "@0.3")
+        ask("list|/", 'Ok("')
+        ask("read|/open/Probe/memory|0", 'Ok("64 ')
+
+
 def app_files(_, wait, port):
     """An app that is a file does all that one does that is built in, beside those, and can hurt nobody."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -5651,24 +5673,7 @@ def app_files(_, wait, port):
     # Those that are built in have their own.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     ask("read|/open/p3/video/red", 'Ok("2 \\"23')
-    for kind, why in APP_CRASHES.items():
-        ask(f"start|{'/games/probe/' if kind in DISKS else '/'}crash{kind}{' (Disk 1 of 2)' if kind in DISKS else ''}.prb", "Err(Other(\"crashed: made to (" if kind == 8 else 'Ok("done")')
-        if kind == 7:
-            ask("read|/probe/memory", "Err(NoGuest)")
-        elif kind == 25:
-            ask("entry|/probe/boom", "Err(NoGuest)")
-        elif kind == 26:
-            ask("list|/probe/card", "Err(NoGuest)")
-        elif kind in DISKS:
-            ask("insert|1", 'Ok("done")')
-        elif kind != 8:
-            ask("read|/probe/video/red", 'Ok("2 \\"64')
-            press("=40", "@0.1", "=40")
-        assert wait(f"crash{kind} crashed: {why}", 1, 20), f"crash {kind} not seen"
-        ask("guest|", 'Ok("None ')
-        press("=2c", "@0.2", ENTER, *typed("clear"), ENTER, "@0.3")
-        ask("list|/", 'Ok("')
-        ask("read|/open/Probe/memory|0", 'Ok("64 ')
+    crash_apps(wait, ask, press)
     ask("start|/p4.prb", 'Ok("done")')
     ask("read|/probe/video/red", 'Ok("2 \\"24')
     # One that makes code of its own runs it, in the memory that it has for that, and goes on.
@@ -5721,12 +5726,62 @@ def app_files(_, wait, port):
 
 
 def one_gigabyte(_, wait, port):
-    """Without room for files the app that is built in runs, although there is a file."""
+    """Without large rooms: apps that say so run in those that the others have, and nobody else's file does."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    assert wait("a core that hangs can be stopped"), "cores can't be stopped"
     answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
     ask("one gigabyte|", 'Ok("done")')
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+    until_said("remarks|/apps", 'Ok("neogeo.app needs a Pi with 2 GB or more | radio.app')
+    ask("start|/games/neogeo/none.zip", 'Err(Other("neogeo.app needs a Pi with 2 GB or more")')
+    ask("start|/apps/ringlet", 'Ok("done")')
+    assert wait("Ringlet comes from a file, version 1.0"), "not the file"
+    ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
+    # Beside one that is built in, in the same rooms.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    for n in range(1, 5):
+        ask(f"start|/p{n}.prb", 'Ok("done")')
+        ask("read|/probe/video/red", f'Ok("2 \\"{20 + n}')
+        ask("read|/probe/video/hands", 'Ok("1 \\"3')
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
+    ask("read|/open/p4/video/red", 'Ok("2 \\"24')
+    crash_apps(wait, ask, press)
+    ask("start|/made.prb", 'Ok("done")')
+    press("=40", "@0.5", "=40")
+    ask("read|/probe/video/red", 'Ok("2 \\"64')
+    ask("start|/own.prb", 'Ok("done")')
+    press("=40", "@0.1", "=40")
+    until_said("read|/probe/card/bytes", 'Ok("4 \\"5120')
+    # The PC has the memory here that it has when it is built in, and starts anew: its state is of a machine with more.
+    ask("start|/games/pc/Heavy.img", 'Ok("done")')
+    assert wait("IBM PC 486 comes from a file"), "not the file"
+    ask("entry|/pc/memory", f'Ok("Entry {{ name: \\"memory\\", kind: File, size: {8 << 20}')
+    end = time.monotonic() + 180
+    while "it has begun" not in wait.log().rsplit("play /games/pc/Heavy.img", 1)[1]:
+        assert time.monotonic() < end, "the PC never begins"
+        time.sleep(0.2)
+    # With all of its memory in use its state still finds room.
+    for mb in range(2, 8):
+        ask(f"write|/pc/memory|{mb << 20}|{mb:02} MB and more. |{1 << 16}", 'Ok("done")')
+    ask(f"write|/pc/memory|{7 << 20}|small room", 'Ok("done")')
+    states = wait.log().count("state Auto: ")
+    ask("keep|", 'Ok("false')
+    assert wait("state Auto: ", states + 1, 60), "never a file"
+    ask("freeze|", 'Ok("done")')
+    quiet(answered)
+    ask("end|", 'Ok("done")')
+    ask("start|/games/pc/Heavy.img", 'Ok("done")')
+    ask(f"read|/pc/memory|{7 << 20}", 'Ok("64 \\"small room')
+    ask("read|/pc/memory|" + str((8 << 20) - 16), 'Ok("16 \\"07 MB and more. ')
+    ask("end|", 'Ok("done")')
+    # One that is built in where a file has been before.
+    ask("start|/games/c64/Disk.d64", 'Ok("done")')
     quiet(answered)
 
 
@@ -5759,6 +5814,8 @@ def without_files(_, wait, port):
     """The same card without the files: the app that is built in goes on where the file has left off."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
+    ask("start|/games/pc/Heavy.img", 'Ok("done")')
+    ask(f"read|/pc/memory|{7 << 20}", 'Ok("64 \\"small room')
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
     quiet(answered)
@@ -5769,7 +5826,7 @@ def test_app_files():
     card = f"{FILES_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp:
         (apps := pathlib.Path(tmp, "apps")).mkdir()
-        for name in ("ringlet", "probe", "pc"):
+        for name in ("ringlet", "probe", "pc", "neogeo"):
             shutil.copy(ROOT / f"target/apps/{name}.app", apps)
         # Each four bytes are their number.
         own = b"".join(struct.pack("<I", n) for n in range((5 << 20) // 4 + 25))
@@ -5787,6 +5844,10 @@ def test_app_files():
         (pc := pathlib.Path(tmp, "pc")).mkdir()
         (pc / "Heavy.img").write_bytes((ROOT / "crates/pc/tests/heavy.bin").read_bytes().ljust(1 << 20, b"\0"))
         subprocess.run(["mcopy", "-s", "-i", card, pc, "::games/"], check=True)
+        (neogeo := pathlib.Path(tmp, "neogeo")).mkdir()
+        with zipfile.ZipFile(neogeo / "none.zip", "w") as file:
+            file.writestr("none", b"nothing")
+        subprocess.run(["mcopy", "-s", "-i", card, neogeo, "::games/"], check=True)
         (disks := pathlib.Path(tmp, "probe")).mkdir()
         for kind, n in itertools.product(DISKS, (1, 2)):
             (disks / f"crash{kind} (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, kind]))
@@ -5798,7 +5859,8 @@ def test_app_files():
     assert log.count("(its program or constants)") == 2 and log.count("(its data), which isn't code") == 3, "not for the right reason"
     check_card(FILES_CARD)
     log = run("app files with 1 GB", "systems", "ready", one_gigabyte, extra)
-    assert "too little memory for apps from files" in log and "comes from a file" not in log and "PANIC" not in log and "EXCEPTION" not in log
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the app"
+    assert log.count(" of memory wiped") == len(APP_CRASHES) and "makes room" in log, log.count(" of memory wiped")
     check_card(FILES_CARD)
     subprocess.run(["mdeltree", "-i", card, "::apps"], check=True)
     with tempfile.TemporaryDirectory() as tmp:

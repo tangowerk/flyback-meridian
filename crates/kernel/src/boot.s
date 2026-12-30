@@ -134,6 +134,7 @@ enter_guest:
     msr     tpidrro_el0, x5
     msr     tpidr_el0, xzr
     msr     elr_el1, x3
+    mov     x3, x6
     mov     x9, #0x340                  // EL0, only core 0's interrupt is open
     msr     spsr_el1, x9
     msr     fpcr, xzr
@@ -142,7 +143,7 @@ enter_guest:
     movi    v\n\().2d, #0
     .endr
     adr     x30, at_el0                 // which an app from a file can't even read
-    .irp n, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
+    .irp n, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
     mov     x\n, xzr
     .endr
     eret

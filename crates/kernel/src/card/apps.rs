@@ -1,7 +1,7 @@
 //! The apps that are files, for the `Shelf`: what there is on the card and in Beam's home, and which file of an app counts (crates/app, choice.rs).
 
 use super::{SETTLED_US, Shelf, User};
-use crate::{println, sd, sticks, time};
+use crate::{heap, println, sd, sticks, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_app::{ENDING, Error, HEAD, choice::{Choice, Chore, File, Parts, Place, Step, left_out}};
@@ -98,6 +98,9 @@ impl Shelf {
         if self.apps.known && self.apps.stays && let Some(chore) = self.apps.choice.chore(self.apps.first) {
             return self.do_chore(chore);
         }
+        // A test can change it.
+        let only_small = heap::large().is_empty();
+        self.apps.choice.only_small = only_small;
         // Whoever copies a file changes something again and again.
         if self.apps.known || !self.apps.asked && self.apps.told && time::micros() < self.apps.changed + SETTLED_US {
             return;
@@ -107,7 +110,7 @@ impl Shelf {
             match next {
                 Some(next) => self.apps.step = next,
                 None => {
-                    self.apps.choice = core::mem::take(&mut self.apps.new);
+                    self.apps.choice = Choice { only_small, ..core::mem::take(&mut self.apps.new) };
                     self.apps.entries = core::mem::take(&mut self.apps.new_entries);
                     (self.apps.known, self.apps.asked, self.apps.step) = (true, false, Reads::Folder(Place::Card));
                     if !core::mem::replace(&mut self.apps.told, true) {
@@ -203,7 +206,7 @@ impl Shelf {
         }
         self.apps.asked = false;
         let file = self.apps.choice.of(app);
-        Poll::Ready(Ok(file.and_then(|f| Some(AppFile { path: format!("{}/{}", self.apps_folder(f.place)?, f.name), fits: f.fits, parts: f.parts }))))
+        Poll::Ready(Ok(file.and_then(|f| Some(AppFile { path: format!("{}/{}", self.apps_folder(f.place)?, f.name), fits: self.apps.choice.fits(f), parts: f.parts }))))
     }
 
     /// For each app that has a file the one that counts, as it is called in `FOLDER`.

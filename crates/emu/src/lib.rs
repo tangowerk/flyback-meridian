@@ -364,8 +364,9 @@ impl Core {
     pub const PLAYER: Core = Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None };
     pub const VIEWER: Core = Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None };
     pub const NEOGEO: Core = Core { load: |game, _, changes| Ok(Box::new(neogeo::NeoGeo::load(game, changes)?)), changes_in: neogeo::changes_in, blank: |_| None };
-    /// As an app from a file: with more memory.
+    /// As an app from a file: with more memory, if there is a large room for it.
     pub const PC: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY_OF_APP)?)), changes_in: |_| None, blank: |_| None };
+    pub const PC_SMALL: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY)?)), changes_in: |_| None, blank: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
 }
@@ -382,7 +383,7 @@ fn core(system: System) -> Core {
     match system {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(amiga::blank::blank_disk(name)) },
-        System::Pc => Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY)?)), changes_in: |_| None, blank: |_| None },
+        System::Pc => Core::PC_SMALL,
         System::Nes => Core { load: |game, _, changes| Ok(Box::new(nes::Nes::load(game, changes)?)), changes_in: nes::changes_in, blank: |_| None },
         // Never in here: it needs more room than a guest of the kernel has.
         System::NeoGeo => Core { load: |_, _, _| Err(Error::Game("it needs /apps/neogeo.app, and a Pi with 2 GB or more".into())), changes_in: |_| None, blank: |_| None },

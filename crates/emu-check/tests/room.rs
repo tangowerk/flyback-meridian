@@ -57,6 +57,7 @@ mod inside {
     }
 }
 
+use luneo_beam_app::{BLOCK, MADE, SMALL_ROOM};
 use luneo_beam_emu::answer::{Answer, Bytes, MOST_STATE, Report};
 use luneo_beam_emu::ask::{Ask, Look, Start};
 use luneo_beam_emu::desk::{Desk, Host};
@@ -64,8 +65,9 @@ use luneo_beam_emu::{Alone, Crew, Input, JOURNAL, System, Told, Wish, all};
 use luneo_beam_emu_check::{roms, samples};
 use std::cell::Cell;
 
-/// As in the kernel's heap.rs: a room, without its head and the memory for code.
-const ROOM: usize = (32 << 20) - 4096 - (4 << 20);
+/// What a small room leaves to an app from a file: without its program, one block (crates/apps/small.ld), its data and the memory for code. One that is
+/// built in has nearly 2 MB more.
+const ROOM: usize = SMALL_ROOM - BLOCK - 4096 - MADE;
 
 struct Here {
     clock: Cell<u64>,
