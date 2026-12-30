@@ -109,8 +109,6 @@ pub struct Gpu {
     loaded: Option<(Effect, (usize, usize), Job)>,
     step: Step,
     started: u64,
-    /// Address and length of the picture being drawn.
-    target: (usize, usize),
     /// Size of the picture in the texture.
     holds: (usize, usize),
     /// Of the last picture.
@@ -119,7 +117,7 @@ pub struct Gpu {
 
 impl Gpu {
     pub fn new() -> Self {
-        Self { works: None, loaded: None, step: Step::Idle, started: 0, target: (0, 0), holds: (0, 0), took: 0 }
+        Self { works: None, loaded: None, step: Step::Idle, started: 0, holds: (0, 0), took: 0 }
     }
 
     /// Microseconds the last picture took.
@@ -129,7 +127,8 @@ impl Gpu {
     }
 
     /// Begins to draw a picture of `picture` pixels to a page for a screen of `screen` pixels. False: not with this effect, on this screen or
-    /// with this chip. Only when it isn't busy.
+    /// with this chip. Only when it isn't busy. Of the page nothing changed may be in the CPU's cache, it would go over the new picture later;
+    /// and what the CPU has read of it is old when it is done.
     pub fn start(&mut self, look: Look, picture: (usize, usize), screen: (usize, usize), page: (usize, usize), pixels: &[u32]) -> bool {
         assert!(self.step == Step::Idle);
         let Some(job) = Job::new(look.effect, screen) else { return false };
@@ -149,9 +148,6 @@ impl Gpu {
         timed(Part::Upload, || tiles::put(memory(job.texture(), tiles::LEN), picture, pixels));
         timed(Part::CleanTexture, || tiles::used(picture).for_each(|part| mmu::clean(job.texture() + part.start * 4, part.len() * 4)));
         let (address, pitch) = page;
-        self.target = (address, pitch * screen.1);
-        // Nothing may go from the cache over the new picture.
-        timed(Part::CleanBefore, || mmu::clean_invalidate(address, pitch * screen.1));
         job.target(address, pitch).into_iter().chain(job.controls(look.values(picture, screen))).for_each(patch);
 
         let ([first, last, ..], [lists, size, state]) = (job.commands(), job.tiles());
@@ -186,8 +182,6 @@ impl Gpu {
                 if !clean_caches() {
                     return self.fail();
                 }
-                // What the CPU read ahead meanwhile is old.
-                timed(Part::CleanAfter, || mmu::clean_invalidate(self.target.0, self.target.1));
             }
             (Step::Idle, _) => {}
             _ if time::micros() > self.started + PATIENCE_US => return self.fail(),

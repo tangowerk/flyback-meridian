@@ -943,7 +943,10 @@ impl Osd {
             let below = match view.look {
                 None => Below::Nothing,
                 // Without the display's hardware there is no such chip either: QEMU.
-                Some(look) if display.has_hardware() && self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), &demo::picture()) => Below::Waiting,
+                Some(look) if display.has_hardware() && {
+                    display.clean_overlay(page);
+                    self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), &demo::picture())
+                } => Below::Waiting,
                 Some(_) => Below::Plain,
             };
             self.private[page] = view.private();
@@ -955,6 +958,8 @@ impl Osd {
         self.drawing.take_if(|d| !d.view.fits(size));
         let Some(Drawing { page, line: first, view, below }) = &mut self.drawing else { return };
         if *below == Below::Waiting {
+            // What the CPU read ahead meanwhile is old.
+            display.clean_overlay(*page);
             *below = if progress == Progress::Done { Below::There } else { Below::Plain };
         }
         let last = (*first + LINES).min(size.1);

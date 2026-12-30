@@ -1,7 +1,7 @@
 //! How long the parts of a picture take, for kernels with the feature `bench` (scripts/bench.py). In all others `timed` only does its work.
 //!
 //! Such a kernel has games of our own in it, on a stick in RAM that is Beam's home: nothing is written to the card. Questions, sent as those of
-//! `world::Test`: `bench|mode|288p50`, `bench|effect|tube`, `bench|clear`, `bench|parts`, `bench|alone`, `bench|heat`.
+//! `world::Test`: `bench|mode|288p50`, `bench|effect|tube`, `bench|clear`, `bench|parts`, `bench|alone`, `bench|heat`, `bench|look|on`.
 
 #[derive(Clone, Copy)]
 pub enum Part {
@@ -100,6 +100,19 @@ mod on {
     pub fn mode() -> Option<Mode> {
         // SAFETY: only core 0 comes here, and nobody keeps the reference.
         unsafe { *MODE.get() }
+    }
+
+    /// Pictures looked at with the CPU, and wrong pixels: [all; those looked at carelessly]. Off below 1.
+    static LOOKS: [[AtomicU64; 2]; 2] = [const { [const { AtomicU64::new(0) }; 2] }; 2];
+    static LOOKING: AtomicU64 = AtomicU64::new(0);
+
+    /// A page is done by the graphics chip: whether the CPU sees it as it is, half of the time without the care of `fb::take`.
+    pub fn look(fb: &mut crate::fb::Framebuffer, page: usize) {
+        if LOOKING.load(Relaxed) > 0 {
+            let careless = LOOKING.fetch_add(1, Relaxed) / 16 % 2 == 0;
+            LOOKS[careless as usize][0].fetch_add(1, Relaxed);
+            LOOKS[careless as usize][1].fetch_add(fb.wrong(page, careless) as u64, Relaxed);
+        }
     }
 
     fn clear() {
@@ -280,6 +293,10 @@ mod on {
                 while gpu.poll() == Progress::Busy {}
                 alone(gpu, known.unwrap_or(Effect::Tube));
                 "done".into()
+            }
+            "look" => {
+                LOOKING.store((what == "on") as u64, Relaxed);
+                format!("[pages, wrong pixels] careful {:?}, careless {:?}", LOOKS[0], LOOKS[1])
             }
             "heat" => heat(),
             _ => "?".into(),

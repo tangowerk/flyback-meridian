@@ -278,6 +278,12 @@ impl Display {
         (OVERLAY + page * OVERLAY_PAGE, self.fb.width * 4)
     }
 
+    /// Nothing of a page is in the CPU's caches any more: before and after the graphics chip draws it.
+    pub fn clean_overlay(&self, page: usize) {
+        let (address, pitch) = self.overlay_page(page);
+        mmu::clean_invalidate(address, pitch * self.fb.height);
+    }
+
     pub fn overlay_line(&mut self, page: usize, y: usize) -> &mut [u32] {
         let width = self.fb.width;
         assert!(page < 2 && y < self.fb.height && width * self.fb.height * 4 <= OVERLAY_PAGE);
@@ -394,7 +400,7 @@ impl Display {
         match y.checked_sub(pulled.lines) {
             None => out.copy_from_slice(self.still_line(y)),
             Some(y) => {
-                out.copy_from_slice(self.fb.line(page, y));
+                out.copy_from_slice(self.fb.seen(page, y));
                 if let Some(over) = over {
                     let hidden = hidden.filter(|(_, lines)| lines.contains(&y)).map_or(0..0, |(across, _)| across.clone());
                     let line = self.overlay_line(over, y);

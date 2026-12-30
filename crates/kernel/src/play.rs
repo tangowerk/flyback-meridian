@@ -2761,6 +2761,8 @@ impl Play {
                 _ if m != mode => self.drawing = Drawing::None,
                 Drawn::Done => {
                     self.drawing = Drawing::None;
+                    #[cfg(feature = "bench")]
+                    crate::bench::look(&mut display.fb, page);
                     show(page, display, picture);
                 }
                 Drawn::Failed => self.drawing = Drawing::Lines(page, 0, mode),
@@ -2777,6 +2779,7 @@ impl Play {
             self.fresh = false;
             let target = (display.fb.page_address(page), display.fb.pitch);
             let chip = display.has_hardware() && !mode.is_scart() && {
+                timed(Part::CleanBefore, || display.fb.give_to_chip(page));
                 gpu.start(look, self.size, size, target, self.picture.pixels())
             };
             self.drawing = if chip { Drawing::Chip(page, mode) } else { Drawing::Lines(page, 0, mode) };
