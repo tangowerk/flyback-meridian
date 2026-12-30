@@ -5,7 +5,7 @@ use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::ops::Range;
 
 use luneo_beam_neogeo::board::Bios;
-use luneo_beam_neogeo::cart::{Cart, Target, is_guarded};
+use luneo_beam_neogeo::cart::{Cart, Part, Target};
 use luneo_beam_zip::{Entry, Fault, Look, Stream};
 
 use crate::wish::{MOST, Told, Wish};
@@ -23,6 +23,8 @@ const AHEAD: usize = 2 * MOST;
 /// All of a game, unpacked. The room has 128 MB for this, the program and what it needs besides.
 const ROOM: u64 = 112 << 20;
 const ENCRYPTED: &str = "The chips of this cartridge are encrypted. That isn't supported yet";
+/// One chip of each copy that begins, but shows nothing or nonsense, as its chips were wired in another way. No original has any of them.
+const COPIES: [u32; 7] = [0x6DBE_E4DF, 0x1376_F43C, 0xA559_5656, 0x16B4_4144, 0x013A_509D, 0xAB5C_4DE0, 0xBB76_02C1];
 
 /// The board's program, by country: the usual names, the usual one first.
 const PROGRAMS: [&[&str]; 4] = [
@@ -185,14 +187,18 @@ impl Loader {
             return Err(format!("too large: at most {} MB, unpacked", ROOM >> 20));
         }
         let locked = names.iter().any(|(n, _)| n.to_ascii_lowercase().ends_with("sma"));
-        if is_guarded(&names) {
-            return Err("This cartridge has a protection that isn't supported yet".to_string());
-        }
         let targets = self.cart.plan(&names).map_err(|what| format!("Not a game for the Neo Geo: {what} is missing"))?;
-        if locked || self.cart.fix.is_empty() {
+        if locked {
             return Err(ENCRYPTED.to_string());
         }
+        if all.iter().any(|e| COPIES.contains(&e.sum())) {
+            return Err("This is a copy whose chips are wired in a way of its own. That isn't supported".to_string());
+        }
         let mut files: Vec<(Entry, Target)> = all.into_iter().zip(targets).filter_map(|(e, t)| Some((e, t?))).collect();
+        if self.cart.fix.is_empty() {
+            // Its letters lie among encrypted sprites. The program may still say that it is for another machine.
+            files.retain(|(_, target)| matches!(target.part, Part::Program(_)));
+        }
         self.sum = files.iter().fold(0, |sum, (e, _)| sum ^ crate::sum(format!("{} {}", e.name, e.sum()).as_bytes()));
         self.all = files.iter().map(|(e, _)| e.size as u64).sum::<u64>() * 9 / 8;
         // As they lie in the .zip, so that it is read from its start to its end. The next one is the last.
@@ -219,7 +225,7 @@ impl Loader {
                         if self.cart.is_elsewhere() {
                             return Err("This is for another machine than the Neo Geo".to_string());
                         }
-                        if self.cart.is_locked() {
+                        if self.cart.fix.is_empty() || self.cart.is_locked() {
                             return Err(ENCRYPTED.to_string());
                         }
                         (self.data, self.stage) = (Vec::new(), Stage::Arrange(0));
