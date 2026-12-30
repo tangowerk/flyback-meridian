@@ -109,6 +109,12 @@ impl Place {
     }
 }
 
+impl From<[f32; 3]> for V3 {
+    fn from([x, y, z]: [f32; 3]) -> Self {
+        v3(x, y, z)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub place: Place,
