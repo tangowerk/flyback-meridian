@@ -19,6 +19,8 @@ pub const CLOCKS: usize = 227;
 /// Of a long picture; a short one has one less.
 pub const LINES: usize = 313;
 pub const NEVER: u64 = u64::MAX;
+/// Words of the memory for which is noted together whether they were written.
+pub const PAGE: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -82,6 +84,8 @@ pub struct Board {
     pub config: Config,
     /// Chip memory, then the slow one.
     pub(crate) memory: Vec<u16>,
+    /// Which pages of it were written since somebody asked, see [`Amiga::memory`]: not 0 for those.
+    pub(crate) touched: Vec<u8>,
     chip_mask: usize,
     rom: Arc<[u16]>,
     /// The ROM is at 0, too.
@@ -164,6 +168,7 @@ impl Board {
         let mut board = Self {
             config,
             memory: vec![0; (config.chip_kb + config.slow_kb) * 512],
+            touched: vec![1; ((config.chip_kb + config.slow_kb) * 512).div_ceil(PAGE)],
             chip_mask: config.chip_kb * 512 - 1,
             rom: words.into(),
             overlay: true,
@@ -271,8 +276,15 @@ impl Board {
     #[inline(always)]
     pub(crate) fn set_chip(&mut self, at: u32, value: u16) {
         let at = (at >> 1) as usize & self.chip_mask;
-        self.memory[at] = value;
+        self.store(at, value);
         self.floating = value;
+    }
+
+    /// All that is written to the memory comes through here.
+    #[inline(always)]
+    fn store(&mut self, i: usize, value: u16) {
+        self.memory[i] = value;
+        self.touched[i / PAGE] = 1;
     }
 
     pub(crate) fn last_line(&self) -> usize {
@@ -918,7 +930,7 @@ impl Board {
 
     pub fn poke(&mut self, at: u32, value: u16) {
         if let Some(i) = self.memory_at(at) {
-            self.memory[i] = value;
+            self.store(i, value);
         }
     }
 }
@@ -953,7 +965,7 @@ impl Bus for Board {
         if let Some(i) = self.memory_at(at) {
             self.wait_for_the_bus();
             self.floating = value;
-            self.memory[i] = self.memory[i] & !lanes | value & lanes;
+            self.store(i, self.memory[i] & !lanes | value & lanes);
         } else {
             self.write_elsewhere(at, value);
         }
@@ -985,8 +997,8 @@ impl Bus for Board {
 impl Board {
     /// All that changes while it runs; one that is forgotten doesn't compile.
     pub(crate) fn keep_chips(&mut self, k: &mut Keeper) {
-        let Self { memory, overlay, floating, now, h, v, long, laced, pictures, due, changes, waiting, slots, fixed, fixed_for, taken, taken_before, cpu_waits, dmacon, con0, fetch, plane_pt, plane_mod, sprite_pt, sprite_from, sprite_to, sprite_on, copper, blitter, intreq, intena, irq_at, chain, chained, adkcon, voices, mixer, serial, disk, drives, cias, hard, line_at, keyboard, joy, fire, second, potgo, pots, pot_waits, look, log, collisions, config: _, chip_mask: _, rom: _, shown: _ } = self;
-        k.words(memory); overlay.keep(k); floating.keep(k); now.keep(k); h.keep(k); v.keep(k); long.keep(k); laced.keep(k); pictures.keep(k); due.keep(k); changes.keep(k); waiting.keep(k); slots.keep(k); fixed.keep(k); fixed_for.keep(k); taken.keep(k); taken_before.keep(k); cpu_waits.keep(k); dmacon.keep(k); con0.keep(k); fetch.keep(k); plane_pt.keep(k); plane_mod.keep(k); sprite_pt.keep(k); sprite_from.keep(k); sprite_to.keep(k); sprite_on.keep(k); copper.keep(k); blitter.keep(k); intreq.keep(k); intena.keep(k); irq_at.keep(k); chain.keep(k); chained.keep(k); adkcon.keep(k); voices.keep(k); mixer.keep(k); serial.keep(k); disk.keep(k); drives.keep(k); cias.keep(k); if let Some(hard) = hard { hard.keep(k) } line_at.keep(k); keyboard.keep(k); joy.keep(k); fire.keep(k); second.keep(k); potgo.keep(k); pots.keep(k); pot_waits.keep(k); look.keep(k); log.keep(k); collisions.keep(k);
+        let Self { memory, touched: _, overlay, floating, now, h, v, long, laced, pictures, due, changes, waiting, slots, fixed, fixed_for, taken, taken_before, cpu_waits, dmacon, con0, fetch, plane_pt, plane_mod, sprite_pt, sprite_from, sprite_to, sprite_on, copper, blitter, intreq, intena, irq_at, chain, chained, adkcon, voices, mixer, serial, disk, drives, cias, hard, line_at, keyboard, joy, fire, second, potgo, pots, pot_waits, look, log, collisions, config: _, chip_mask: _, rom: _, shown: _ } = self;
+        if k.has_memory { k.words(memory); } overlay.keep(k); floating.keep(k); now.keep(k); h.keep(k); v.keep(k); long.keep(k); laced.keep(k); pictures.keep(k); due.keep(k); changes.keep(k); waiting.keep(k); slots.keep(k); fixed.keep(k); fixed_for.keep(k); taken.keep(k); taken_before.keep(k); cpu_waits.keep(k); dmacon.keep(k); con0.keep(k); fetch.keep(k); plane_pt.keep(k); plane_mod.keep(k); sprite_pt.keep(k); sprite_from.keep(k); sprite_to.keep(k); sprite_on.keep(k); copper.keep(k); blitter.keep(k); intreq.keep(k); intena.keep(k); irq_at.keep(k); chain.keep(k); chained.keep(k); adkcon.keep(k); voices.keep(k); mixer.keep(k); serial.keep(k); disk.keep(k); drives.keep(k); cias.keep(k); if let Some(hard) = hard { hard.keep(k) } line_at.keep(k); keyboard.keep(k); joy.keep(k); fire.keep(k); second.keep(k); potgo.keep(k); pots.keep(k); pot_waits.keep(k); look.keep(k); log.keep(k); collisions.keep(k);
     }
 
     /// Numbers that are used without another look.

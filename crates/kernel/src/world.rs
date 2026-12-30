@@ -1024,7 +1024,9 @@ impl World for Turn<'_> {
 
     fn options(&self) -> Vec<Choice> {
         let all = luneo_beam_emu::DRIVE_SOUNDS[self.menu.settings.drive_sound];
-        self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now, at_once: c.at_once(), means: (*c == luneo_beam_emu::DRIVE_SOUND).then_some(all) }).collect()
+        let ahead = self.play.run_ahead().map(|i| luneo_beam_emu::RUN_AHEADS[i]);
+        let means = |c: &luneo_beam_emu::Choice| if *c == luneo_beam_emu::DRIVE_SOUND { Some(all) } else { ahead.filter(|_| *c == luneo_beam_emu::RUN_AHEAD) };
+        self.play.options().map(|(c, now)| Choice { name: c.name, values: c.values, now, at_once: c.at_once(), means: means(c) }).collect()
     }
 
     fn set_option(&mut self, name: &str, value: usize) -> Result<(), Fault> {

@@ -289,10 +289,40 @@ pub fn hard_disk_user() -> Vec<u8> {
     c.mark("bad");
     c.w(&[0x7663]); // moveq #99,d3
     c.branch(BRA, "end");
-    let code = c.bytes();
+    bootable(&c.bytes())
+}
+
+/// A disk with what ../c64/lag.asm does: the border is red as long as fire is down, two pictures later. So it is in games that show one picture while they
+/// draw the next one. It starts with a real Kickstart, too.
+pub fn lag() -> Vec<u8> {
+    let mut c = Code::new(SECTORS + HEAD as u32);
+    c.w(&[0x4BF9]); // lea $DFF000,a5
+    c.at(0xDF_F000);
+    [(0x09A, 0x7FFF), (0x096, 0x7FFF)].into_iter().for_each(|(r, v)| c.set(r, v));
+    c.w(&[0x7800, 0x7A00]); // moveq #0,d4 ; moveq #0,d5
+    c.mark("picture");
+    c.w(&[0x082D, 5, 0x01F]); // btst #5,INTREQR+1(a5)
+    c.branch(BEQ, "picture");
+    c.set(0x09C, 0x0020);
+    c.w(&[0x3B44, 0x180, 0x3805, 0x7A00]); // move.w d4,COLOR00(a5) ; move.w d5,d4 ; moveq #0,d5
+    c.test(PORT_A, 7);
+    c.branch(BNE, "picture");
+    c.w(&[0x3A3C, 0xF00]); // move.w #$F00,d5
+    c.branch(BRA, "picture");
+    let mut disk = bootable(&c.bytes());
+    // All longs of the first two sectors together, with every carry, are $FFFFFFFF.
+    let sum = disk[..1024].as_chunks::<4>().0.iter().fold(0u32, |sum, long| {
+        let (sum, carry) = sum.overflowing_add(u32::from_be_bytes(*long));
+        sum + carry as u32
+    });
+    disk[4..8].copy_from_slice(&(!sum).to_be_bytes());
+    disk
+}
+
+fn bootable(code: &[u8]) -> Vec<u8> {
     let mut disk = vec![0; DISK_SIZE];
     disk[..4].copy_from_slice(b"DOS\0");
-    disk[HEAD..][..code.len()].copy_from_slice(&code);
+    disk[HEAD..][..code.len()].copy_from_slice(code);
     disk
 }
 

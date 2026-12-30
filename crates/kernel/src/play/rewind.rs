@@ -79,6 +79,7 @@ impl Rush {
 
     /// Another program is in front, or none.
     pub fn forget(&mut self) {
+        self.ends(time::micros());
         if self.way != Way::On {
             self.say = Some(Say::Nothing);
         }

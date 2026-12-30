@@ -38,7 +38,7 @@ pub struct About {
     /// Every picture its machine can start with, the usual one first. Each gets a signal of its own over SCART, which is in the list of
     /// modes and has a place of its own on the TV set.
     pub pictures: &'static [Picture],
-    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`]; what is changed
+    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`] and [`RUN_AHEAD`]; what is changed
     /// within an app holds at once and is kept, too. At most [`OPTIONS`].
     pub options: &'static [Choice],
     /// What a person can lay on the buttons of a controller, in the order of the menu, at most [`FUNCTIONS`]. Any key of a keyboard can be chosen
@@ -55,12 +55,24 @@ pub const FUNCTIONS: usize = 21;
 pub const DRIVE_SOUNDS: [&str; 4] = ["off", "soft", "normal", "loud"];
 pub const DRIVE_SOUND_STANDARD: usize = 3;
 
-/// The same for one game, which may differ: in the options of every system that has disk drives. The only option of an emulator that holds at once.
+/// The same for one game, which may differ: in the options of every system that has disk drives. It holds at once.
 pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["as set", "off", "soft", "normal", "loud"], standard: 0 };
 
 /// Which of [`DRIVE_SOUNDS`] holds in a game with this value of [`DRIVE_SOUND`], if `all` is set for all games.
 pub fn drive_sound(own: usize, all: usize) -> usize {
     own.checked_sub(1).unwrap_or(all).min(DRIVE_SOUNDS.len() - 1)
+}
+
+/// How many pictures ahead of the machine the one is that is shown: a game answers so much sooner. 0 if nobody has said anything.
+pub const RUN_AHEADS: [&str; 3] = ["off", "1", "2"];
+
+/// What a game says about it, in the options of every system that is quick enough and can go back exactly. Without a word of its own it is as for all games of
+/// the system. It holds at once.
+pub const RUN_AHEAD: Choice = Choice { name: "run-ahead", values: &["as set", "off", "1", "2"], standard: 0 };
+
+/// Which of [`RUN_AHEADS`] holds in a game with this value of [`RUN_AHEAD`], if `all` is set for all games of its system.
+pub fn run_ahead(own: usize, all: usize) -> usize {
+    own.checked_sub(1).unwrap_or(all).min(RUN_AHEADS.len() - 1)
 }
 
 /// Most options of a system.
@@ -93,9 +105,13 @@ impl Choice {
         self.name == DRIVE_SOUND.name
     }
 
+    fn is_run_ahead(&self) -> bool {
+        self.name == RUN_AHEAD.name
+    }
+
     /// Whether it holds at once in an emulator, not only from the next reset on.
     pub fn at_once(&self) -> bool {
-        self.is_drive_sound()
+        self.is_drive_sound() || self.is_run_ahead()
     }
 }
 
@@ -186,7 +202,7 @@ systems! {
         makes_code: false,
         home: "",
         shared: &[],
-        options: &[DRIVE_SOUND],
+        options: &[DRIVE_SOUND, RUN_AHEAD],
         endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
@@ -238,6 +254,7 @@ systems! {
             Choice { name: "floppy", values: &["normal", "fast"], standard: 0 },
             Choice { name: "drives", values: &["1", "2"], standard: 0 },
             DRIVE_SOUND,
+            RUN_AHEAD,
         ],
         endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }, Ending { name: "SCP", disk: true, whole: true }, Ending { name: "IPF", disk: true, whole: true }],
         roms: &[Rom {
@@ -324,6 +341,7 @@ systems! {
             Choice { name: "sound", values: &["nes", "famicom"], standard: 0 },
             // The light gun instead of the second controller, moved with the mouse.
             Choice { name: "zapper", values: &["off", "on"], standard: 0 },
+            RUN_AHEAD,
         ],
         endings: &[Ending { name: "NES", disk: false, whole: true }],
         roms: &[],
@@ -453,7 +471,7 @@ systems! {
     };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
-            Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND,
+            Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
         ], endings: &[Ending { name: "PRB", disk: true, whole: true }], roms: &[], state_kb: 16, zip_kb: 0,
         pictures: &[Picture { name: "PROBE", width: 256, height: 240, clock: 1_789_773, ticks: 29_781 }] };
 }
@@ -478,6 +496,11 @@ impl System {
     /// The place of [`DRIVE_SOUND`] in its options.
     pub fn drive_sound(self) -> Option<usize> {
         self.options().iter().position(Choice::is_drive_sound)
+    }
+
+    /// The same of [`RUN_AHEAD`].
+    pub fn run_ahead(self) -> Option<usize> {
+        self.options().iter().position(Choice::is_run_ahead)
     }
 
     /// What holds as long as nobody has said anything.
@@ -585,6 +608,10 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "probe"), "{}", s.name());
+            // Its value for all games is in the file of the buttons.
+            assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
+            assert!(RUN_AHEAD.values[1..] == RUN_AHEADS && (0..3).all(|i| run_ahead(0, i) == i && run_ahead(i + 1, 1) == i));
             for rom in s.roms() {
                 assert!(rom.size > 0 && !rom.files.is_empty() && rom.files.iter().all(|f| *f == f.to_ascii_lowercase()), "{}", rom.name);
                 assert!(rom.only.iter().all(|e| s.can_load(&std::format!("a.{e}"))), "{}", rom.name);

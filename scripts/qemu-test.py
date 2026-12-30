@@ -1146,6 +1146,14 @@ def through_time(what, qmp_path, wait, port):
         # Nor does it stay on for the next game.
         press("=4d+e2", "@1", "m6")
         counted(line, 4)
+        asker(wait, port)[1]("start|/games/c64/Probe.prg", 'Ok("done")')
+        assert wait("game in 384x272", 2) and wait("it has begun ", 2), "no second game"
+        time.sleep(2)
+        # So this switches it on. Were it on, it would end it.
+        press("=4d+e2", "@1")
+        assert len(re.findall(line, wait.log())) == 4, "the next game went fast, too"
+        press("=4d+e2")
+        counted(line, 5)
         return
     line = r"back: (\d+) pictures in \d+ ms, (\d+) more in (\d+) marks"
     time.sleep(3)
@@ -1214,6 +1222,67 @@ def test_rewind():
 
 def test_forward():
     in_time("forward")
+
+
+def ahead(_qmp_path, wait, port):
+    """A game that answers after two pictures does so after one, or at once, for this game or for all of its system."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    line = r"lag: (\d+) vsyncs, (\d+) pictures"
+
+    def lag():
+        """Of each of some presses and releases, in pictures."""
+        time.sleep(1)
+        before = len(re.findall(line, wait.log()))
+        for i in range(8):
+            press("^" if i % 2 else "^a")
+            assert wait("lag: ", before + i + 1), "the border stays as it is"
+            time.sleep(0.1 + 0.013 * i)
+        found = re.findall(line, wait.log())[before:]
+        print("lag: vsyncs", [int(v) for v, _ in found], "pictures", [int(p) for _, p in found])
+        return {int(p) for _, p in found}
+
+    ask("start|/games/c64/Lag.prg", 'Ok("done")')
+    assert wait("game in 384x272") and wait("it has begun "), "no game"
+    ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (off)")')
+    assert lag() == {2} and "run-ahead:" not in wait.log(), "it isn't off by default"
+    for value, pictures in ((2, 1), (3, 0)):
+        ask(f"option|run-ahead|{value}", 'Ok("done")')
+        assert wait(f"run-ahead: {value - 1} pictures"), "it doesn't hold at once"
+        assert lag() == {pictures}, f"{value - 1} ahead"
+    # A state is of the machine that isn't ahead, and so is what goes on from it.
+    press("m2", "@0.3", "o")
+    assert wait("S1: ") and wait("KB written"), "not saved"
+    press("m3", "@0.3", "o")
+    assert lag() == {0}, "after a state"
+    # Nothing is ahead while it goes fast or back, and it goes on after that.
+    press("[e2+4e", "@1", "]4e+e2", "[e2+4b", "@1", "]4b+e2")
+    assert wait("forward: ") and wait("back: "), "it doesn't go fast, or not back"
+    assert lag() == {0}, "after going back"
+    # For all games in the menu, where this one goes with them again: the row behind those of the game.
+    ask("option|run-ahead|0", 'Ok("done")')
+    assert wait("run-ahead: 0 pictures"), "it is still on"
+    press("m", "@0.3", "SS", "o", "@0.3", "ddo", "@0.3", "m")
+    ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (1)")')
+    assert lag() == {1}, "in all games"
+    quiet(answered)
+    ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1')
+    press("m6")
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    assert wait("game in 384x272", 2), "no other game"
+    end = time.monotonic() + 30
+    while "run-ahead: 1 pictures" not in wait.log().rsplit("game in 384x272", 1)[1]:
+        assert time.monotonic() < end, "not in another game"
+        time.sleep(0.2)
+
+
+def test_ahead():
+    fill_states(card := ROOT / "target/test-ahead-card.img")
+    subprocess.run(["mcopy", "-i", f"{card}@@1048576", ROOT / "crates/emu-check/c64/lag.prg", "::games/c64/Lag.prg"], check=True)
+    log = run("ahead", "keys", "ready", ahead, ("-drive", f"if=sd,format=raw,file={card}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crash" not in log
+    check_card(card)
 
 
 def is_whole_state(data):
@@ -2431,7 +2500,7 @@ def systems(again, qmp_path, wait, port):
         assert wait("goes on"), "didn't go on"
         ask("freeze|", 'Ok("done")')
         ask("read|/probe/video/red", 'Ok("2 \\"99')
-        ask("options|", 'Ok("tone high | drive-sound loud")')
+        ask("options|", 'Ok("tone high | drive-sound loud | run-ahead as set (off)")')
         ask("setting|drive-sound", 'Ok("Some(Setting { value: 0')
         return
     # From the list, where both are.
@@ -2473,25 +2542,25 @@ def systems(again, qmp_path, wait, port):
     ask("write|/probe/video/wide|0|0", 'Ok("done")')
     until("in the usual one", lambda width, height, _: (width, height) == (256, 240))
     # Its settings: from a reset on, and for this game alone.
-    ask("options|", 'Ok("tone low | drive-sound as set (loud)")')
+    ask("options|", 'Ok("tone low | drive-sound as set (loud) | run-ahead as set (off)")')
     ask("option|tone|1", 'Ok("done")')
     ask("option|tone|2", "Err(NotFound)")
     ask("write|/probe/video/red|0|5", 'Ok("done")')
     ask("reset|", 'Ok("done")')
     until_said("read|/probe/video/red", 'Ok("2 \\"64')
     # How loud its drives are: as for all games, at once, until it has a word of its own, which stays when that for all changes.
-    ask("options|", 'Ok("tone high | drive-sound as set (loud)")')
+    ask("options|", 'Ok("tone high | drive-sound as set (loud) | run-ahead as set (off)")')
     assert wait("drives: loud"), "not as loud as usual"
     ask("setting|drive-sound", 'Ok("Some(Setting { value: 3, min: 0, max: 3')
     ask("set|drive-sound|0", 'Ok("done")')
     assert wait("drives: off"), "still heard"
-    ask("options|", 'Ok("tone high | drive-sound as set (off)")')
+    ask("options|", 'Ok("tone high | drive-sound as set (off) | run-ahead as set (off)")')
     loud = wait.log().count("drives: loud")
     ask("option|drive-sound|4", 'Ok("done")')
     assert wait("drives: loud", loud + 1), "its own word isn't heard"
     ask("set|drive-sound|1", 'Ok("done")')
     ask("set|drive-sound|4", "Err(Other")
-    ask("options|", 'Ok("tone high | drive-sound loud")')
+    ask("options|", 'Ok("tone high | drive-sound loud | run-ahead as set (off)")')
     ask("set|drive-sound|0", 'Ok("done")')
     assert "drives: soft" not in wait.log(), "its own word doesn't hold"
     ask("write|/probe/video/red|0|99", 'Ok("done")')
@@ -3584,7 +3653,7 @@ def test_buttons():
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
         check_card(BUTTONS_CARD)
         text = lambda name: subprocess.run(["mtype", "-i", card, f"::saves/PROBE/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
-        assert text(names["One"]) == "tone high\ndrive-sound as set\nbutton-a fire auto-3\nbutton-x space\nbutton-y key-0a\nfuture-thing 7\nbutton-b dance\n", text(names["One"])
+        assert text(names["One"]) == "tone high\ndrive-sound as set\nrun-ahead as set\nbutton-a fire auto-3\nbutton-x space\nbutton-y key-0a\nfuture-thing 7\nbutton-b dance\n", text(names["One"])
         assert text("PROBE.CFG") == "button-rb mouse-left\n", text("PROBE.CFG")
 
 
@@ -4377,11 +4446,16 @@ def test_record():
     with tempfile.TemporaryDirectory() as folder:
         (game := pathlib.Path(folder, "games/probe/One.prb")).parent.mkdir(parents=True)
         game.write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 0]))
+        # It would run ahead, but a recording gets the pictures that belong to the sound.
+        (settings := pathlib.Path(folder, "saves/PROBE/PROBE.CFG")).parent.mkdir(parents=True)
+        settings.write_text("run-ahead 2\n")
         subprocess.run(["mcopy", "-s", "-i", f"{RECORD_CARD}@@1048576", game.parent, "::games/"], check=True)
+        subprocess.run(["mcopy", "-s", "-i", f"{RECORD_CARD}@@1048576", settings.parent.parent, "::"], check=True)
         results = []
         me = ssh_test.Pc(folder, "me", 0)
         log = run("record", "systems", "ready", lambda *a: results.extend(record(folder, me, *a)), ("-drive", f"if=sd,format=raw,file={RECORD_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+    assert "run-ahead: 0 pictures, as somebody records" in log and not re.search(r"run-ahead: [12] pictures", log), "a recording of pictures that aren't there yet"
     check_card(RECORD_CARD)
     for size in ("720x480", "256x240"):
         assert any(good for s, good in results if s == size), f"no picture of {size} is as on the screen"
@@ -5640,6 +5714,22 @@ def test_menu():
     assert "\nvolume 85\n" in text and "\nshift 480i60 2 1 -5 -4\n" in text, text
 
 
+def test_kept():
+    """What was set right before another kernel starts is there in that one: it isn't saved at once."""
+    def set_and_go(_, wait, port):
+        ask = asker(wait, port)[1]
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        ask("setting|volume", 'Ok("Some(Setting { value: 100')
+        ask("set|volume|40", 'Ok("done")')
+        assert update(port, "run", ROOT / "target/test.key", "keys").startswith("OK")
+        assert wait("address 10.0.2.15/24", 2), "the next kernel didn't start"
+        ask("setting|volume", 'Ok("Some(Setting { value: 40')
+
+    make_card(MENU_CARD)
+    log = run("settings before a restart", "keys", "ready", set_and_go, ("-drive", f"if=sd,format=raw,file={MENU_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+
+
 CLOCK_CARD = ROOT / "target/test-clock.sd"
 
 
@@ -5708,7 +5798,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "saved_cut", "menu", "broken_card", "late_card", "modes", "nas", "net")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "broken_card", "late_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -5784,7 +5874,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_clock, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
