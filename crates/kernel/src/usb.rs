@@ -12,7 +12,7 @@ use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use crate::global::Global;
 use alloc::{boxed::Box, string::String};
 use core::{fmt, future::Future, pin::Pin, sync::atomic::{AtomicBool, Ordering::Relaxed}, task::{Context, Waker}};
-use luneo_beam_storage::{Buffer, End, Hands, Line, MOST_FAST, Passport, Plugged, Service, Way};
+use luneo_beam_storage::{Buffer, End, Hands, Line, MOST_FAST, Passport, Plugged, Service, Way, share};
 use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Swap, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes};
 
 const DEVICE: u8 = 1;
@@ -256,6 +256,7 @@ impl Listener for Devices<'_> {
     }
 
     fn transfer(&mut self) -> Option<Transfer> {
+        share(self.list.iter_mut().flatten().filter(|d| !d.stopped).filter_map(|d| d.stick.as_mut()).map(|s| &mut s.line), time::micros());
         self.list.iter_mut().flatten().filter(|d| !d.stopped).find_map(|d| {
             let stick = d.stick.as_mut()?;
             let next = stick.line.next(time::micros());

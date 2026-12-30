@@ -194,6 +194,11 @@ impl Drive {
         disks.iter().any(Option::is_some).then_some(Kept { disks, patience: self.patience.get() })
     }
 
+    /// The command that is under way had to wait for its turn.
+    pub(crate) fn has_waited(&self, us: u64) {
+        self.port.waited.set(us);
+    }
+
     /// The device is gone.
     pub fn end(&mut self) {
         self.shared.over.set(true);
@@ -421,7 +426,7 @@ impl Flow {
                 (String::from("stopping"), done)
             }
         };
-        let ms = (self.port.now.get() - begun) / 1000;
+        let ms = (self.port.now.get() - begun).saturating_sub(self.port.waited.get()) / 1000;
         let Err(fault) = done else {
             if ms >= SLOW_MS {
                 self.say(format!("unit {i}: {what} took {ms} ms"));

@@ -227,6 +227,8 @@ plugged in, `df` how much room is left. Files are copied to it and from it like 
 written last: the files that were there before stay whole. If something wasn't stored yet, Beam says so: put it back within ten seconds, and it goes on where it was. The same happens by itself with a stick that
 hangs for a moment. Nothing goes to another disk, or to one that was changed meanwhile.
 
+At most two disks are written at the same time, a third one takes turns with them: three old sticks at once were too much for a Pi 4, one after the other hung.
+
 - Games in `games/c64`, `games/amiga` and `games/nes` on a stick are in the list, with its name below them; the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
   can. States are on the SD card, not on the stick, unless the disk is Beam's home (below). The device's settings and keys are always on the card.
 - On exFAT files may be larger than 4 GB. If an exFAT disk was pulled out of something in the middle of a change, Beam looks through all of it before it writes there for the first time, which takes a while on a

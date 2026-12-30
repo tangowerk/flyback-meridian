@@ -142,6 +142,7 @@ impl Scsi {
         self.tag = self.tag.wrapping_add(1);
         let (wanted, way) = (data.len(), if matches!(data, Data::Out(..)) { Way::Out } else { Way::In });
         let begun = self.port.now.get();
+        self.port.waited.set(0);
         let job = Job::Exchange { command: block(lun, self.tag, command, &data), data, us };
         let Some(mut outcome) = self.port.exchange(job).await else { return Err((Fault::Dead, Data::None)) };
         let (data, got) = (core::mem::replace(&mut outcome.data, Data::None), outcome.got.min(wanted));
@@ -173,7 +174,7 @@ impl Scsi {
             let got = if matches!(command[0], 0x28 | 0x2A | 0x88 | 0x8A) { got.min(done) } else { got };
             return Ok(Ended { data, got, good: b[12] == 0 });
         }
-        self.lost = Some(Lost { how: status, ms: (self.port.now.get() - begun) / 1000, got, of: wanted });
+        self.lost = Some(Lost { how: status, ms: ((self.port.now.get() - begun).saturating_sub(self.port.waited.get())) / 1000, got, of: wanted });
         // A device that hangs in the middle of blocks still answers what is asked beside them. But some that are told to reset themselves then
         // hang altogether, and not even the reset of their port helps any more: so that comes at once.
         if us > ASK_US && matches!(status, Err(Broken { why: Why::Timeout, .. })) {
@@ -267,7 +268,7 @@ impl Scsi {
         let patience = &mut both[writes as usize];
         let us = patience.next.min(if writes { WRITE_US } else { READ_US });
         let (data, done) = self.run(lun, &command[..len], data, us).await;
-        let took = self.port.now.get() - begun;
+        let took = (self.port.now.get() - begun).saturating_sub(self.port.waited.get());
         if took >= us {
             patience.next *= 2;
         } else if done.is_ok() {

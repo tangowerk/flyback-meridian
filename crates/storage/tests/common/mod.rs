@@ -3,7 +3,7 @@
 
 use luneo_beam_files::{Answer as Ask, Error as Trouble, Files, Found};
 use luneo_beam_home::Kind;
-use luneo_beam_storage::{Answer, Broken, Data, Disk, End, Error, Job, Line, Look, Outcome, Part, STATUS, Service, Stage, Transfer, Volume, Way, pages, What, Why, sim::{Device, Medium, Unit}};
+use luneo_beam_storage::{Answer, Broken, Data, Disk, End, Error, Job, Line, Look, Outcome, Part, STATUS, Service, Stage, Transfer, Volume, Way, pages, share, What, Why, sim::{Device, Medium, Unit}};
 use std::collections::VecDeque;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -148,6 +148,17 @@ impl Rig {
     }
 
     pub fn turn(&mut self) {
+        share([&mut self.line].into_iter(), self.now);
+        self.go_on();
+    }
+
+    /// A command that writes blocks is with the device.
+    pub fn is_writing(&self) -> bool {
+        self.queue.front().is_some_and(|t| t.way == Way::Out && t.len == 31 && matches!(t.data[0].0[15], 0x2A | 0x8A))
+    }
+
+    /// A turn of one among several, that have shared before.
+    pub fn go_on(&mut self) {
         self.now += 100;
         if self.is_gone() {
             self.line.drive.end();
@@ -164,7 +175,7 @@ impl Rig {
         } else if self.now < self.ready || self.device.hung && !self.queue.is_empty() {
             self.now += 100_000;
         } else if self.queue.front().is_some_and(|t| t.way == Way::Out && t.len == 31) {
-            if self.slow > 0 && self.ready == 0 && self.queue.front().is_some_and(|t| matches!(t.data[0].0[15], 0x2A | 0x8A)) {
+            if self.slow > 0 && self.ready == 0 && self.is_writing() {
                 self.ready = self.now + self.slow;
                 return;
             }

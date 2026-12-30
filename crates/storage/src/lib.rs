@@ -28,7 +28,7 @@ mod stock;
 
 pub use disk::{About, Disk, Stats};
 pub use drive::{Drive, Kept, State};
-pub use line::{End, Line, Service, Transfer};
+pub use line::{End, Line, Service, Transfer, share};
 pub use look::{Look, Volume, What};
 pub use names::{Identity, Names};
 pub use part::Part;

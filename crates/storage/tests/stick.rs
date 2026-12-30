@@ -4,7 +4,7 @@ mod common;
 
 use common::{EXFAT, Image, Random, Rig, fsck, mkfs};
 use luneo_beam_files::{Error as Trouble, Files};
-use luneo_beam_storage::{Error, State, What, sim::{Device, Trick, Unit}};
+use luneo_beam_storage::{Error, State, What, share, sim::{Device, Trick, Unit}};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 const START: u64 = 2048;
@@ -909,6 +909,40 @@ fn slow_but_there() {
     assert!(rig.restarts == 1, "{} restarts: {:?}", rig.restarts, rig.log);
     rig.device.units[0].cut(|_| false);
     assert_eq!(tree(&image)["/slow.bin"], Some(Random(1).bytes(3000)));
+}
+
+/// All sockets share one supply: two write at the same time, the others wait for their turn, and it isn't held against them.
+#[test]
+fn two_write_at_the_same_time() {
+    let images: Vec<Image> = ["one", "two", "three", "four"].iter().map(|n| prepared(&format!("share-{n}"), 16, 4)).collect();
+    let mut rigs: Vec<Rig> = images.iter().map(Rig::of).collect();
+    let disks: Vec<_> = rigs.iter_mut().map(|r| r.disk().unwrap()).collect();
+    let at = disks[0].about.blocks - 900;
+    for (disk, n) in disks.iter().zip(1..) {
+        for i in 0..900 {
+            disk.write(at + i, &[n; 512]).unwrap();
+        }
+    }
+    let mut now = rigs.iter().map(|r| r.now).max().unwrap();
+    rigs.iter_mut().for_each(|r| r.slow = 3_000_000);
+    let mut most = 0;
+    while !disks.iter().all(|d| d.is_stored().unwrap()) {
+        share(rigs.iter_mut().map(|r| &mut r.line), now);
+        for rig in &mut rigs {
+            rig.now = now;
+            rig.go_on();
+        }
+        most = most.max(rigs.iter().filter(|r| r.is_writing()).count());
+        now = rigs.iter().map(|r| r.now).max().unwrap();
+        assert!(now < 600_000_000, "{:?}", rigs.iter().map(|r| &r.log).collect::<Vec<_>>());
+    }
+    assert_eq!(most, 2);
+    for (rig, n) in rigs.iter_mut().zip(1..) {
+        assert!(rig.restarts == 0 && !rig.log.iter().any(|l| l.contains("Lost")), "{:?}", rig.log);
+        rig.device.units[0].cut(|_| false);
+        let data = images[n as usize - 1].0.borrow();
+        assert!(data[at as usize * 512..][..900 * 512].iter().all(|b| *b == n));
+    }
 }
 
 /// A block that comes anew after the device has the old one, in the same round: it counts once.
