@@ -19,7 +19,7 @@ run gal             # start the only game whose name begins like that
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes while the picture goes over HDMI.
+- `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included.
 
 ## With a mouse, or without
@@ -43,7 +43,7 @@ marked. `ls | clip` copies what a command says, `clip` alone says what was copie
 
 **Pull it down.** The whole picture can be pulled down at its bar, as on an Amiga: hold the left button on the bar between the titles, or on the clock, and pull. Without a mouse: *Pull down* in the menu
 (*View*, over a game in its own), then up and down, OK leaves it there, Back takes it back. What is behind it comes out: behind a game the next open one or the shell, behind the shell the last game. What is in front goes on where it
-was let go, with all keys; what is behind stands still. A click on what is behind brings it to the front, and so does letting go right at the bottom. This is only for a TV set over SCART; over HDMI the bar stays where it is.
+was let go, with all keys; what is behind stands still. A click on what is behind brings it to the front, and so does letting go right at the bottom. This is only for a CRT; over HDMI the bar stays where it is.
 
 Nothing is deleted or reset without a question. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. Behind the menus are pages: there a click chooses a
 row, the wheel or a click on `<` and `>` changes its value, and the right button goes back.
