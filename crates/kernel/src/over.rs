@@ -2,7 +2,7 @@
 //! menu key or by pushing the pointer on at the upper edge. osd.rs puts it into the page over the picture.
 
 use luneo_beam_home::{Bar, BarSpot};
-use luneo_beam_menu::{Pace, Push};
+use luneo_beam_menu::{Along, Pace, Push};
 use luneo_beam_proto::Mode;
 use luneo_beam_term::{Geometry, Strip, depth};
 use luneo_beam_usb::Way;
@@ -13,9 +13,11 @@ pub const POINTER_US: u64 = 4_000_000;
 pub struct Over {
     strip: Strip,
     of: (Mode, bool),
+    size: (i32, i32),
     bar: Option<Bar>,
     /// Tip of the pointer, also while nobody sees it.
     tip: (i32, i32),
+    along: Along,
     /// Until then it is seen.
     until: u64,
     /// As it is in the page that is being drawn.
@@ -28,11 +30,11 @@ pub struct Over {
 
 impl Over {
     pub fn new(mode: Mode) -> Self {
-        Self { strip: Strip::new(Geometry::new(mode, false)), of: (mode, false), bar: None, tip: (0, 0), until: 0, pointer: None, pace: Pace::default(), push: Push::default(), pulled: None }
+        Self { strip: Strip::new(Geometry::new(mode, false)), of: (mode, false), size: (mode.width() as i32, mode.height() as i32), bar: None, tip: (0, 0), along: Along::default(), until: 0, pointer: None, pace: Pace::default(), push: Push::default(), pulled: None }
     }
 
     fn size(&self) -> (i32, i32) {
-        (self.of.0.width() as i32, self.of.0.height() as i32)
+        self.size
     }
 
     /// The mouse went this way. True: it was pushed on at the upper edge for so many lines.
@@ -45,6 +47,19 @@ impl Over {
         self.tip = (self.tip.0.saturating_add(way.x).clamp(0, width - 1), y.clamp(0, height - 1));
         self.until = now + POINTER_US;
         self.push.go(-y, far * height, now)
+    }
+
+    /// With another mode the pointer stays in the same place of the picture.
+    pub fn go_along(&mut self, mode: Mode) {
+        let (from, to) = (self.size(), (mode.width() as i32, mode.height() as i32));
+        if from != to {
+            (self.tip, self.size) = (self.along.go(self.tip, from, to), to);
+        }
+    }
+
+    /// Down to these lines at least, up to those at most: a bar there still has it.
+    pub fn keep_within(&mut self, lines: (i32, i32)) {
+        self.tip.1 = self.tip.1.clamp(lines.0, lines.1);
     }
 
     /// Somebody goes on with keys.
@@ -104,6 +119,7 @@ impl Over {
 
     /// Before a new page. False: there is nothing to draw.
     pub fn begin(&mut self, mode: Mode, large: bool, now: u64) -> bool {
+        self.go_along(mode);
         if self.of != (mode, large) {
             (self.strip, self.of) = (Strip::new(Geometry::new(mode, large)), (mode, large));
         }

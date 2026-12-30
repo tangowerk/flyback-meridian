@@ -1797,6 +1797,11 @@ impl<'a> Panel<'a> {
         y + 3
     }
 
+    /// At the right of the title.
+    pub fn note(&mut self, colour: u32, text: core::fmt::Arguments) {
+        self.v.text_right(self.x + self.width - 12, self.y - 17, colour, text);
+    }
+
     /// One of several beside each other in a line, `spot` as a click has it: where its text begins, and how much room it has.
     pub fn cell(&mut self, spot: usize, (column, columns): (usize, usize), line: usize, marked: bool) -> (i32, i32, i32) {
         let width = (self.width - 12) / columns as i32;
