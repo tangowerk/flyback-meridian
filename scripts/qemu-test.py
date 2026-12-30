@@ -4621,6 +4621,7 @@ def pads(qmp_path, wait, port):
     says("B by radio", "not watched")
     # A keyboard beside it, with a list behind an id. Another one has a bit for each key, a mouse, and wasn't paired with a code.
     listed, bits = described("src/keys.rs", "WITH_A_LIST"), described("src/keys.rs", "WITH_BITS")
+    air(b"b", f"c{'02' * 6} {'00' * 16} 004c0321 {listed.hex()} Keyboard".encode())
     opened(1, 2, (0x4C, 0x321), b"Keyboard", listed)
     opened(2, 0, (1, 2), b"Both", bits)
     assert wait("bluetooth: keyboard 004c:0321") and wait("bluetooth: mouse 0001:0002"), "the kind wasn't seen"
@@ -4650,6 +4651,22 @@ def pads(qmp_path, wait, port):
     says("the key left of 1", ", watched")
     by_radio(1, ["=29"])
     says("and back", "not watched")
+    # How full it is stands in the list, once it has said so. Which reports nobody knows is for the log, once each, and what is in them isn't.
+    here = lambda text: press(*typed(f'bluetooth | grep "Keyboard, here{text}" && pads'), "=28")
+    here(", battery")
+    time.sleep(1)
+    says("it hasn't said anything", "not watched")
+    air(b"r", b"\1\0\x90\0\x50")
+    here(", battery 80 %")
+    says("its battery", ", watched")
+    press("=29")
+    says("and back again", "not watched")
+    for _ in range(3):
+        air(b"r", b"\1\0\x90\0\x50")
+        air(b"r", b"\1\0\x77\xAB\xCD")
+    assert wait("bluetooth: 004c:0321: report 77 with 3 bytes isn't known"), "an unknown report isn't in the log"
+    lines = [line for line in wait.log().splitlines() if "004c:0321: " in line and ("battery" in line or "known" in line)]
+    assert len(lines) == 2 and not re.search("ab, ?cd|abcd", wait.log()), lines
     # It goes away with a key held, and that ends: else the next letters would have shift.
     air(b"r", b"\1\0\1\2" + bytes(7))
     air(b"c", b"\1")

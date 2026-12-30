@@ -42,6 +42,8 @@ pub struct Paired {
     pub what: What,
     /// In use now.
     pub here: bool,
+    /// How full it is, in words, if it has said so since it came.
+    pub battery: Option<String>,
     /// As it is on the card, with its key, and the name at the end.
     pub line: String,
 }
@@ -50,7 +52,7 @@ impl Paired {
     /// A line of the file. What it means is known to the radio only.
     pub fn read(line: &str) -> Option<Self> {
         let name = line.splitn(5, ' ').nth(4)?;
-        Some(Self { name: name.into(), what: What::Unknown, here: false, line: line.into() })
+        Some(Self { name: name.into(), what: What::Unknown, here: false, battery: None, line: line.into() })
     }
 }
 
