@@ -16,12 +16,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (picture, picture_size) = picture(system)?;
     let elf = std::fs::read(program)?;
     let name = system.about().name.to_uppercase();
-    let parts = elf::parts(&elf, Parts { name: &name, title: system.about().title, version, picture: &picture, picture_size, licence: LICENCE, ..Parts::default() })?;
+    let parts = elf::parts(&elf, Parts { name: &name, title: system.about().title, version, picture: &picture, picture_size, licence: LICENCE, makes_code: system.about().makes_code, ..Parts::default() })?;
     let out = write(&parts)?;
     let App { parts, plan } = App::read(&out)?;
     println!(
         "{name} {version}: {} KB, code {}, constants {}, data {}, picture {}x{}, {} MB left for it", out.len().div_ceil(1024), parts.code.len(), parts.constants.len(), parts.data.len() + parts.zeros,
-        picture_size.0, picture_size.1, (luneo_beam_app::PICTURES - plan.heap) >> 20,
+        picture_size.0, picture_size.1, (plan.made().start * luneo_beam_app::BLOCK - plan.heap) >> 20,
     );
     Ok(std::fs::write(file, out)?)
 }

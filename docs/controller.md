@@ -1,6 +1,47 @@
-# The buttons of a controller
+# Controllers
 
-Each button does what is usual on its machine, and can do something else: in one game, or in all games of a system. What you choose holds for both controllers.
+By cable, one or two of them, of any kinds. Each button does what is usual on its machine, and can do something else: in one game, or in all games of a system.
+What you choose holds for both controllers.
+
+## Two players
+
+The first controller that is plugged in is player 1, the next one player 2. Both work the menu: Guide, Start and Select together, and all the rest.
+
+Who is pulled out and put back has the old place again, also when both were out and come back in the other order. Two of the same kind are told apart by their sockets.
+After a minute the place is forgotten: whoever is plugged in then gets the first one that is free. A third controller has no place until one of the two is pulled out and a button is
+pressed on the third.
+
+| Machine | Player 1 | Player 2 |
+|---|---|---|
+| C64 | port 2, where most games want it | port 1 |
+| Amiga | port 2 | port 1, which is the mouse's, too: whoever was used last has it |
+| NES | the first socket | the second one, where a game for the light gun has the gun |
+| PC | presses keys, see below | presses the same keys |
+
+*Joystick in port 2* in the menu of a game swaps the two ports, for games that want it the other way round. That stays until it is
+swapped back or Beam restarts, also in the next game. The arrows and right Ctrl of a keyboard are player 1.
+
+## Which ones work
+
+Buttons count by their place, not by their letter: the lowest of the four is A here, also where B is printed on it.
+
+| Controller | How | Tried with a real one |
+|---|---|---|
+| Xbox Series | its own protocol | **yes** |
+| Xbox One | the same protocol | no |
+| Xbox 360 by cable | its own protocol | no |
+| PlayStation 4 and 5 (DualShock 4, DualSense) | as it describes itself; without lights and touchpad | no |
+| Nintendo Switch Pro | is greeted first, then its own reports; the lights show the player. The middle of the sticks is the usual one, not the one measured in the factory | no |
+| Others made for the Switch, by cable | as they describe themselves | no |
+| 8BitDo | switch at X: as an Xbox 360 controller, at S: as a Switch Pro, at D: as it describes itself, with the buttons by a table | no |
+| Cheap ones like a Super Nintendo's (0079:0011, 081f:e401 and others) | as they describe themselves, with the buttons by a table | no |
+| Adapters for two old controllers | the second one has its place when a button on it is pressed | no |
+| Any other gamepad or joystick for a PC | as it describes itself; buttons may be in the wrong places | no |
+
+"No" means: only made-up reports, built after public descriptions of the real ones, were read (`crates/usb/tests/makers.rs`), and made-up devices for some of them were
+plugged into an emulated computer (`scripts/usb-qemu-test.py two alike broken`). If yours does something else, the log says what it sent (`usb: ... controller sent ...`).
+
+Not at all: Bluetooth and other radio, except with a receiver that behaves as one of these; the PlayStation 3's controller, and the Xbox 360's receiver.
 
 ## Choosing
 

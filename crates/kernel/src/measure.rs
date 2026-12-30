@@ -82,7 +82,7 @@ impl Bench {
                 }
                 "hop" => {
                     if self.size == 0 {
-                        self.size = ready!(shelf.at(User::Test, path, |t, p| t.find(p)))?.entry.size.clamp(1, 64 << 20);
+                        self.size = ready!(shelf.find(User::Test, path))?.entry.size.clamp(1, 64 << 20);
                     }
                     let (at, buffer) = (far(self.size), &mut self.buffer);
                     ready!(shelf.at(User::Test, path, |t, p| t.read(p, at, buffer)))?;

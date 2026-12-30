@@ -18,6 +18,8 @@ pub(crate) struct Keeper<'a> {
     bad: bool,
     /// Which kind of state it is: 0 before a disk could be fast, 1 before tracks had a length, 2 now.
     pub(crate) version: u8,
+    /// Not in a mark: there it is kept by its pages, see [`Amiga::memory`].
+    pub(crate) has_memory: bool,
 }
 
 impl Keeper<'_> {
@@ -199,9 +201,9 @@ impl Amiga {
         self.save_as(NOW)
     }
 
-    /// The same behind what is in `out`, without a copy of the machine.
-    pub fn save_behind(&mut self, out: Vec<u8>) -> Vec<u8> {
-        let mut k = Keeper { way: Way::Out(out), bad: false, version: NOW };
+    /// The same behind what is in `out`, but without the memory and without a copy of the machine. For [`Amiga::back_to`].
+    pub fn mark(&mut self, out: Vec<u8>) -> Vec<u8> {
+        let mut k = Keeper { way: Way::Out(out), bad: false, version: NOW, has_memory: false };
         // Written with what it has: nothing changes in it.
         self.cpu.keep(&mut k);
         self.board.keep(&mut k);
@@ -209,8 +211,21 @@ impl Amiga {
         out
     }
 
+    /// This machine goes back to its own mark. The memory is still to be put back. False: it is none any more.
+    pub fn back_to(&mut self, mark: &[u8]) -> bool {
+        let mut k = Keeper { way: Way::In(mark), bad: false, version: NOW, has_memory: false };
+        self.cpu.keep(&mut k);
+        self.board.keep(&mut k);
+        matches!(k.way, Way::In([])) && !k.bad
+    }
+
+    /// The memory, and for each [`PAGE`](crate::board::PAGE) of it whether it was written since the one who looks at it set that to 0.
+    pub fn memory(&mut self) -> (&mut [u16], &mut [u8]) {
+        (&mut self.board.memory, &mut self.board.touched)
+    }
+
     fn save_as(&self, version: u8) -> Vec<u8> {
-        let mut k = Keeper { way: Way::Out(Vec::with_capacity(self.board.memory_size() + (64 << 10))), bad: false, version };
+        let mut k = Keeper { way: Way::Out(Vec::with_capacity(self.board.memory_size() + (64 << 10))), bad: false, version, has_memory: true };
         // It is read only here, but both ways are one.
         let mut copy = self.clone();
         copy.cpu.keep(&mut k);
@@ -222,8 +237,9 @@ impl Amiga {
     /// The same machine as it was then, with the ROM and the disks that are in this one. `None`: it isn't one, or of a machine with
     /// another memory. `version`: up to [`NOW`].
     pub fn restored(&self, state: &[u8], version: u8) -> Option<Amiga> {
-        let mut k = Keeper { way: Way::In(state), bad: false, version };
+        let mut k = Keeper { way: Way::In(state), bad: false, version, has_memory: true };
         let mut new = self.clone();
+        new.board.touched.fill(1);
         new.cpu.keep(&mut k);
         new.board.keep(&mut k);
         let whole = matches!(k.way, Way::In([]));

@@ -38,6 +38,7 @@ smoltcp = { version = "0.14", default-features = false, features = [
 ] }
 getrandom = "0.4"
 luneo-beam-remote = { path = "../remote" }
+luneo-beam-zip = { path = "../zip" }
 
 [features]
 # Takes key presses as packets from the network, for tests (scripts/keys.py).
@@ -164,6 +165,9 @@ opt-level = "s"
 opt-level = "s"
 
 # Around the machines; what is quick is in crates of its own.
+[profile.release.package.luneo-beam-zip]
+opt-level = "s"
+
 [profile.release.package.luneo-beam-emu]
 opt-level = "s"
 

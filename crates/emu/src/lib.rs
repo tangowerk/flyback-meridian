@@ -44,6 +44,7 @@
 
 extern crate alloc;
 
+pub mod ahead;
 mod amiga;
 pub mod answer;
 pub mod ask;
@@ -76,9 +77,9 @@ use core::fmt;
 use core::ops::{Deref, DerefMut};
 
 pub use hard::journal::note as journal_note;
-pub use luneo_beam_systems::has_ending;
+pub use luneo_beam_systems::{has_ending, in_zip, is_zip};
 
-pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, drive_sound, INTERLACE, OPTIONS, app_of};
+pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, INTERLACE, RUN_AHEAD, RUN_AHEADS, drive_sound, run_ahead, OPTIONS, app_of};
 
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
@@ -96,6 +97,15 @@ pub struct Video {
     /// One picture lasts `ticks / clock` seconds, exactly.
     pub clock: u32,
     pub ticks: u32,
+}
+
+/// See [`Machine::memory`].
+pub struct Memory<'a> {
+    pub words: &'a mut [u16],
+    /// For each page whether it was written since the one who looks set this to 0.
+    pub touched: &'a mut [u8],
+    /// Words in a page: a multiple of 64.
+    pub page: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,7 +212,13 @@ pub trait Machine: Send {
         true
     }
 
-    /// Goes back to a mark that this machine made. Its picture is only right after the next `run_frame`.
+    /// Large memory that isn't in the marks, if the machine knows which parts of it were written: only those are looked at then.
+    fn memory(&mut self) -> Option<Memory<'_>> {
+        None
+    }
+
+    /// Goes back to a mark that this machine made; its `memory` is put back after that. Its picture is only right after the next `run_frame`.
+    /// After an error it is no machine any more.
     fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
         self.load_state(mark)
     }
@@ -332,6 +348,8 @@ impl Core {
     pub const RINGLET: Core = Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None };
     pub const PLAYER: Core = Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None };
     pub const VIEWER: Core = Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None };
+    /// As an app from a file: with more memory.
+    pub const PC: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY_OF_APP)?)), changes_in: |_| None, blank: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
 }
@@ -348,7 +366,7 @@ fn core(system: System) -> Core {
     match system {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(amiga::blank::blank_disk(name)) },
-        System::Pc => Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Pc => Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY)?)), changes_in: |_| None, blank: |_| None },
         System::Nes => Core { load: |game, _, changes| Ok(Box::new(nes::Nes::load(game, changes)?)), changes_in: nes::changes_in, blank: |_| None },
         System::Ringlet => Core::RINGLET,
         System::Player => Core::PLAYER,
@@ -372,6 +390,20 @@ pub struct Emulator {
     machine: Box<dyn Machine>,
     /// Of its drives. Outside of the machine, so that nothing in it depends on whether it is heard.
     noise: drives::Mixer,
+}
+
+impl rewind::Marked for Emulator {
+    fn mark(&mut self, out: &mut Vec<u8>) -> bool {
+        self.machine.mark(out)
+    }
+
+    fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        self.machine.back_to(mark)
+    }
+
+    fn memory(&mut self) -> Option<Memory<'_>> {
+        self.machine.memory()
+    }
 }
 
 impl Clone for Emulator {
@@ -432,6 +464,18 @@ impl Emulator {
         self.noise.add(&mut *self.machine, &mut sound[before..]);
     }
 
+    /// A picture of what will be if nothing changes, only to be looked at: nobody hears it, nor its drives. Whoever wants one goes back to a mark of just
+    /// before when it is drawn, and all is as if it had never been.
+    pub fn run_ahead(&mut self, input: &Input, crew: &dyn Crew) {
+        self.machine.set_sound_rate(0);
+        self.machine.run_frame_with(input, &mut Vec::new(), crew);
+    }
+
+    /// It is somewhere else than its drives were heard.
+    pub fn went_back(&mut self) {
+        self.noise.forget();
+    }
+
     /// See [`Machine::set_sound_rate`].
     pub fn set_sound_rate(&mut self, rate: u32) {
         self.machine.set_sound_rate(rate);
@@ -441,13 +485,6 @@ impl Emulator {
     /// See [`Machine::load_state`].
     pub fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
         self.machine.load_state(state)?;
-        self.noise.forget();
-        Ok(())
-    }
-
-    /// See [`Machine::back_to`].
-    pub fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
-        self.machine.back_to(mark)?;
         self.noise.forget();
         Ok(())
     }

@@ -1259,7 +1259,9 @@ impl Iec {
 
 impl crate::state::Field for DosRom {
     fn field(&mut self, s: &mut crate::state::Snap) {
-        self.0.field(s);
+        if !s.is_plain() {
+            self.0.field(s);
+        }
     }
 }
 

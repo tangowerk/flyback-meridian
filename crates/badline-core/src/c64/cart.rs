@@ -933,8 +933,12 @@ impl crate::state::Field for Cartridge {
         } = self;
         kind.field(s);
         name.field(s);
-        roml.field(s);
-        romh.field(s);
+        if !s.is_plain() {
+            roml.field(s);
+        }
+        if !s.is_plain() {
+            romh.field(s);
+        }
         init_game.field(s);
         init_exrom.field(s);
         game.field(s);

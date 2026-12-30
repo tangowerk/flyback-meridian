@@ -234,3 +234,36 @@ fn two_fields_become_a_whole_picture() {
     let (_, ran) = guest.run(Run { input: fire, ..whole() });
     assert_eq!((ran.field, guest.size), (None, (720, 285)));
 }
+
+/// The picture shown is of later and its machine goes back: field and lines are of what is shown, in the same order.
+#[test]
+fn a_picture_ahead_has_its_own_field() {
+    let mut guest = Guest::new();
+    let newest = |guest: &Guest, ran: &Ran| guest.marks(guest.side)[(ran.field == Some(Field::Lower)) as usize].1;
+    for ahead in [1, 2, 0, 2, 1] {
+        // One more or less is ahead: a field comes twice, or one is left out, and the lines are in their places all the time.
+        let ahead = Run { ahead, time: 1 << 30, ..whole() };
+        for _ in 0..4 {
+            let (_, ran) = guest.run(ahead.clone());
+            let [upper, lower] = guest.marks(guest.side);
+            assert!(upper == lower || (upper.0, lower.0) == (Field::Upper, Field::Lower), "{ran:?}");
+        }
+        let mut before = None;
+        for _ in 0..200 {
+            let (report, ran) = guest.run(ahead.clone());
+            assert_eq!((report.count, ran.ahead, ran.is_short), (1, ahead.ahead, false));
+            is_whole(&guest, &ran);
+            let (now, long) = (newest(&guest, &ran), ran.field == Some(Field::Upper));
+            assert!(before.replace(now).is_none_or(|b| (b + 1) % 16 == now));
+            assert_eq!(report.video.map(|v| v.ticks), Some(227 * (312 + long as u32)));
+        }
+        // Back, and on with whole ones.
+        for _ in 0..10 {
+            let (_, ran) = guest.run(Run { back: 2, ..ahead.clone() });
+            is_alone(&guest, &ran);
+        }
+        (0..2).for_each(|_| _ = guest.run(ahead.clone()));
+        let (_, ran) = guest.run(ahead);
+        is_whole(&guest, &ran);
+    }
+}

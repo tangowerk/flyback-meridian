@@ -1,0 +1,11 @@
+[package]
+name = "luneo-beam-zip"
+description = "Reads .zip files from memory in small steps, and the deflate that PNG has, too"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dev-dependencies]
+miniz_oxide = { version = "0.9", features = ["with-alloc"] }

@@ -35,6 +35,8 @@ pub const LEAST_HEAP: usize = 1 << 20;
 /// Its two pictures are at the end of the room: it draws one while the other is shown.
 pub const PICTURE: usize = 2 << 20;
 pub const PICTURES: usize = ROOM - 2 * PICTURE;
+/// What a program that makes code of its own gets for that, right before its pictures: only there it may run what it has written.
+pub const MADE: usize = 4 << 20;
 pub const ENDING: &str = "app";
 /// No file is larger: whoever reads one needs to know before.
 pub const MOST: usize = 32 << 20;
@@ -65,6 +67,8 @@ pub struct Parts<'a> {
     pub zeros: usize,
     /// Where in the code it begins.
     pub entry: usize,
+    /// Whether it makes code of its own.
+    pub makes_code: bool,
 }
 
 /// A file that can be loaded.
@@ -83,6 +87,8 @@ pub struct Plan {
     /// Beginning of the data, and the first byte behind its zeros.
     pub data: usize,
     pub heap: usize,
+    /// Blocks before the pictures for code that it makes: it may write to them and run them.
+    pub made: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,12 +116,18 @@ impl core::error::Error for Error {}
 
 impl Plan {
     /// `None`: it doesn't fit.
-    pub fn new(code: usize, constants: usize, data: usize, zeros: usize) -> Option<Self> {
+    pub fn new(code: usize, constants: usize, data: usize, zeros: usize, makes_code: bool) -> Option<Self> {
         let blocks = |bytes: usize| bytes.div_ceil(BLOCK);
         let (code, constants) = (blocks(code), blocks(constants));
         let start = code.checked_add(constants)?.checked_mul(BLOCK)?;
         let heap = start.checked_add(data)?.checked_add(zeros)?.checked_next_multiple_of(16)?;
-        (heap.checked_add(LEAST_HEAP)? <= PICTURES).then_some(Self { code, constants, data: start, heap })
+        let made = if makes_code { MADE } else { 0 };
+        (heap.checked_add(LEAST_HEAP)? <= PICTURES - made).then_some(Self { code, constants, data: start, heap, made: made / BLOCK })
+    }
+
+    /// The blocks that it may write to and run.
+    pub fn made(&self) -> Range<usize> {
+        PICTURES / BLOCK - self.made..PICTURES / BLOCK
     }
 }
 
@@ -179,7 +191,9 @@ impl<'a> App<'a> {
         let size = |at| number(head, at).map(|n| n as usize);
         let [entry, code, constants, data, zeros, licence, side] = [size(12)?, size(16)?, size(20)?, size(24)?, size(28)?, size(32)?, size(36)?];
         let (width, height) = (side & 0xFFFF, side >> 16);
-        if head[40..SUM.start].iter().chain(&head[SUM.end..NAMES]).any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
+        // 0 or 1; files from before this have zeros there.
+        let makes_code = number(head, 40)?;
+        if makes_code > 1 || head[44..SUM.start].iter().chain(&head[SUM.end..NAMES]).any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
             return None;
         }
         let names = &head[NAMES..];
@@ -187,12 +201,12 @@ impl<'a> App<'a> {
         let mut take = |n: usize| rest.split_off(..n);
         let parts = Parts {
             name, title, version, picture: take(width * height * 3)?, picture_size: (width as u16, height as u16), licence: core::str::from_utf8(take(licence)?).ok()?,
-            code: take(code)?, constants: take(constants)?, data: take(data)?, zeros, entry,
+            code: take(code)?, constants: take(constants)?, data: take(data)?, zeros, entry, makes_code: makes_code != 0,
         };
         if !is_name(name) || !rest.is_empty() || !entry.is_multiple_of(4) || entry.checked_add(4)? > code {
             return None;
         }
-        Some(Plan::new(code, constants, data, zeros).map(|plan| Self { parts, plan }).ok_or(Error::TooLarge))
+        Some(Plan::new(code, constants, data, zeros, parts.makes_code).map(|plan| Self { parts, plan }).ok_or(Error::TooLarge))
     }
 }
 
@@ -204,7 +218,7 @@ pub fn write(parts: &Parts) -> Result<Vec<u8>, Error> {
     if parts.picture.len() != width as usize * height as usize * 3 {
         return Err(Error::Damaged);
     }
-    for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16] {
+    for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16, parts.makes_code as u32] {
         file.extend(n.to_le_bytes());
     }
     file.resize(NAMES, 0);

@@ -25,7 +25,7 @@ use crate::hard;
 use crate::input::Keys;
 use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
-use crate::{Crew, Error, Field, Game, Input, Inside, Job, Machine, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
+use crate::{Crew, Error, Field, Game, Input, Inside, Job, Machine, Memory, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
 
 const STATE: &[u8; 4] = b"LBA4";
 /// Those before it that are still taken: without anything about written disks, then without settings and a second drive, then with tracks that
@@ -96,6 +96,8 @@ pub struct Amiga {
     away: Vec<Written>,
     /// Something may have been written that nobody has fetched with `save_changes`.
     altered: bool,
+    /// How often somebody has fetched it.
+    fetched: u32,
     /// Pictures since it was switched on, up to `START`, which is also set when it reads from a disk.
     started: u32,
     held: Keys,
@@ -179,6 +181,7 @@ impl Amiga {
             disks,
             away,
             altered: false,
+            fetched: 0,
             started: 0,
             held: Keys::default(),
             caps: false,
@@ -511,16 +514,22 @@ impl Machine for Amiga {
             out.extend(slot.empty.to_le_bytes());
         }
         out.extend([self.caps as u8, self.second as u8, self.counters[0], self.counters[1]]);
-        [self.started, self.way[0] as u32, self.way[1] as u32].iter().for_each(|n| out.extend(n.to_le_bytes()));
+        let altered = self.altered || self.core.board.drives.iter().any(|d| d.wrote);
+        [altered as u32, self.fetched, self.started, self.way[0] as u32, self.way[1] as u32].iter().for_each(|n| out.extend(n.to_le_bytes()));
         out.extend((0..32).map(|i| (0..8).fold(0u8, |b, bit| b | (self.held.has(i * 8 + bit) as u8) << bit)));
         let head = out.len();
         out.extend([0; 4]);
-        *out = self.core.save_behind(take(out));
+        *out = self.core.mark(take(out));
         let size = (out.len() - head - 4) as u32;
         out[head..head + 4].copy_from_slice(&size.to_le_bytes());
         out.extend(&marked.changes);
         self.marked = Some(marked);
         true
+    }
+
+    fn memory(&mut self) -> Option<Memory<'_>> {
+        let (words, touched) = self.core.memory();
+        Some(Memory { words, touched, page: luneo_beam_a500::board::PAGE })
     }
 
     fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
@@ -530,6 +539,9 @@ impl Machine for Amiga {
             *slot = Slot { disk: Some(r.byte()? as usize).filter(|d| *d < self.disks.len()), empty: r.number()? };
         }
         let (caps, second, counters) = (r.byte()? != 0, r.byte()? != 0, [r.byte()?, r.byte()?]);
+        // What somebody has kept since then is of later.
+        let (altered, fetched) = (r.number()? != 0, r.number()?);
+        let altered = altered || fetched != self.fetched;
         let (started, way) = (r.number()?, [r.number()? as i32, r.number()? as i32]);
         // What the machine knows of: it hears of a key that went up since then with the next picture.
         let mut held = Keys::default();
@@ -541,10 +553,16 @@ impl Machine for Amiga {
             None if self.disks.is_empty() => Vec::new(),
             None => disk::unpack(&self.disks, r.0).ok_or(Error::State)?,
         };
-        self.core = self.core.restored(core, NOW).ok_or(Error::State)?;
+        if !self.core.back_to(core) {
+            return Err(Error::State);
+        }
         self.marked = Some(Marked { disks: slots.map(|s| s.disk), written: away.clone(), changes: r.0.to_vec() });
         (self.slots, self.caps, self.second, self.counters) = (slots, caps, second, counters);
-        (self.started, self.way, self.held, self.away, self.altered, self.anew) = (started, way, held, away, true, None);
+        (self.started, self.way, self.held, self.away, self.altered, self.anew) = (started, way, held, away, altered, None);
+        for drive in &mut self.core.board.drives {
+            drive.wrote = false;
+            drive.moved.clear();
+        }
         (0..2).for_each(|drive| self.put_in(drive));
         Ok(())
     }
@@ -554,8 +572,9 @@ impl Machine for Amiga {
     }
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
-        let wrote = self.core.board.drives.iter_mut().fold(false, |any, d| any | take(&mut d.wrote));
-        ((take(&mut self.altered) || wrote) && self.has_disk()).then(|| self.changes())
+        let wrote = self.core.board.drives.iter_mut().fold(take(&mut self.altered), |any, d| any | take(&mut d.wrote));
+        self.fetched = self.fetched.wrapping_add(wrote as u32);
+        (wrote && self.has_disk()).then(|| self.changes())
     }
 
     fn drives(&self) -> usize {

@@ -5,6 +5,7 @@ use luneo_beam_emu::answer::{Answer, Bytes, Report};
 use luneo_beam_emu::ask::{Ask, CanGoBack, Look, Ran, Run, Start};
 use luneo_beam_emu::desk::{Desk, Host};
 use luneo_beam_emu::{Alone, Crew, Field, Input, Keys, Mouse, Pad, Roms, System, Told, all};
+use luneo_beam_emu_check::{LAG, amiga, roms};
 use luneo_beam_home::{Calling, Entry, Fault};
 use std::cell::{Cell, RefCell};
 use std::task::Poll;
@@ -43,7 +44,7 @@ fn asks() -> Vec<Ask<'static>> {
         Ask::Changes { system: System::Amiga, state: &[4; 6] }, Ask::Look(Look::List("")), Ask::Look(Look::Entry("a/ö")), Ask::Look(Look::Read { path: "memory", from: 1 << 33, len: 16 << 10 }),
         Ask::Look(Look::Write { path: "memory", from: 5, data: &[1, 2] }), Ask::Look(Look::Remove("disk/a")), Ask::Look(Look::Rename { from: "disk/a", to: "disk/b" }), Ask::Look(Look::Room("disk")),
     ];
-    all.extend(tolds().into_iter().flat_map(|told| [Ask::Serve(told.clone()), Ask::Picture { input, rate: 48_000, drive_sound: 3, side: 1, told: told.clone() }, Ask::Run(Run { input, later: vec![Input::default(), input], rate: 44_100, drive_sound: 2, side: 1, told, time: 17_000, fast: true, marks: false, back: 5, weave: true })]));
+    all.extend(tolds().into_iter().flat_map(|told| [Ask::Serve(told.clone()), Ask::Picture { input, rate: 48_000, drive_sound: 3, side: 1, told: told.clone() }, Ask::Run(Run { input, later: vec![Input::default(), input], rate: 44_100, drive_sound: 2, side: 1, told, time: 17_000, fast: true, marks: false, back: 5, ahead: 2, weave: true })]));
     all
 }
 
@@ -153,7 +154,7 @@ fn a_game_is_played_with_nothing_but_bytes() {
 #[test]
 fn what_is_said_of_a_run_arrives() {
     for (can, field) in [(CanGoBack::Unknown, None), (CanGoBack::Yes, Some(Field::Upper)), (CanGoBack::Never, Some(Field::Lower)), (CanGoBack::NoRoom, None)] {
-        let ran = Ran { can, pictures: 1, marks: 2, bytes: 3, back: 4, mark_us: 5, back_us: 6, quiet_us: 7, loud_us: u32::MAX, field };
+        let ran = Ran { can, pictures: 1, marks: 2, bytes: 3, back: 4, mark_us: 5, back_us: 6, quiet_us: 7, loud_us: u32::MAX, ahead: 8, ahead_us: 9, is_short: true, field };
         let mut bytes = Vec::new();
         ran.put(&mut bytes);
         assert_eq!(Bytes::new(&bytes).whole::<Ran>(), Some(ran));
@@ -251,6 +252,75 @@ fn it_goes_fast_and_back() {
     say(&mut desk, Ask::Load(start(System::Ringlet, None)));
     let (_, ran) = run(&mut desk, Run { back: 2, ..Run::default() });
     assert_eq!(ran, Ran { loud_us: ran.loud_us, ..Ran::default() });
+}
+
+/// A game that answers after two pictures seems to do so after one, or at once; what is heard and what is kept are of the machine that isn't ahead.
+#[test]
+fn a_button_is_seen_sooner() {
+    const RATE: u32 = 48_000;
+    const LONG: u32 = 1 << 30;
+    let roms = roms();
+    let begin = |system: System, name, disk| {
+        let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), canvas: RefCell::default() });
+        let start = Start { name, disks: vec![disk], roms: system.roms().iter().filter_map(|r| Some((r, roms.get(r)?))).collect(), ..start(system, None) };
+        desk.answer(&put(&Ask::Load(start)), &host, &mut Vec::new());
+        (desk, host)
+    };
+    let run = |(desk, host): &mut (Desk, Here), run: Run| {
+        let mut out = Vec::new();
+        desk.answer(&put(&Ask::Run(Run { rate: RATE, ..run })), host, &mut out);
+        let mut from = Bytes::new(&out);
+        let (report, ran) = (Report::get(&mut from).unwrap(), Ran::get(&mut from).unwrap());
+        // The top left corner.
+        let red = host.canvas.borrow().last().map(|p| unsafe { &**p }[0]).unwrap();
+        host.canvas.borrow_mut().drain(..).for_each(|p| drop(unsafe { Box::from_raw(p as *mut [u32]) }));
+        (report, ran, red >> 16 > 0x40)
+    };
+    let fire = |down: bool| Input { pads: [if down { Pad::FIRE } else { Pad(0) }, Pad(0)], ..Input::default() };
+    let state = |(desk, host): &mut (Desk, Here)| {
+        let mut out = Vec::new();
+        desk.answer(&put(&Ask::State), host, &mut out);
+        out
+    };
+    let disk = amiga::lag();
+    for (system, name, disk) in [(System::C64, "lag.prg", LAG), (System::Amiga, "lag.adf", &disk[..])] {
+        let mut heard: Vec<(Vec<_>, Vec<u8>)> = Vec::new();
+        for ahead in 0..=2 {
+            let mut it = begin(system, name, disk);
+            // Until it is loaded.
+            (0..100).for_each(|_| _ = run(&mut it, Run { time: LONG, marks: false, ..Run::default() }));
+            while run(&mut it, Run { ahead, time: LONG, ..Run::default() }).0.facts.starting {}
+            let mut sound = Vec::new();
+            let (mut before, mut late) = (false, Vec::new());
+            for i in 0..200u32 {
+                let down = i / 20 % 2 == 1;
+                let (report, ran, red) = run(&mut it, Run { input: fire(down), ahead, time: LONG, marks: true, ..Run::default() });
+                assert_eq!((report.count, ran.is_short), (1, false));
+                assert!(i < 3 || ran.ahead == ahead, "{i}: {ran:?}");
+                sound.extend(report.sound);
+                if red != before {
+                    (before, late) = (red, [late, vec![i % 20]].concat());
+                }
+            }
+            assert_eq!(late, [2 - ahead; 9], "{name}, {ahead} ahead");
+            // The last two pictures are in a state, too.
+            (0..2).for_each(|_| _ = run(&mut it, Run { marks: false, time: LONG, ..Run::default() }));
+            heard.push((sound, state(&mut it)));
+
+            // Forward and back there is nothing ahead, and with no time for it the picture is that of now.
+            let (report, ran, _) = run(&mut it, Run { ahead, fast: true, time: 60_000, ..Run::default() });
+            assert!(report.count > 1 && ran.ahead == 0 && !ran.is_short, "{ran:?}");
+            let (report, ran, _) = run(&mut it, Run { ahead, back: 10, time: LONG, ..Run::default() });
+            assert!(report.count == 1 && ran.back >= 10 && ran.ahead == 0, "{ran:?}");
+            // There it was held.
+            for i in 0..12 {
+                let (_, ran, red) = run(&mut it, Run { input: fire(i >= 6), ahead, time: 1, ..Run::default() });
+                assert_eq!((ran.ahead, ran.is_short), (0, ahead > 0));
+                assert!(i < 3 || red == (i >= 8), "{name}: {i}");
+            }
+        }
+        assert!(heard.iter().all(|h| *h == heard[0]), "{name}: it isn't the same machine");
+    }
 }
 
 #[test]
