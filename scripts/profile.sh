@@ -9,7 +9,7 @@ out=$PWD/crates/kernel/profile/kernel.profdata
 raw=$PWD/target/profile
 build=target/profile-build
 bin=$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin
-rm -rf "$raw"
+rm -rf "$raw" "$build"
 mkdir -p "$raw"
 # The kernel's own optimisation levels: the compiler counts after the first inlining, which depends on them.
 python3 - > "$raw/settings.toml" <<'PY'

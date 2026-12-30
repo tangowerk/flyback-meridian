@@ -1,7 +1,7 @@
 # The kernel's profile
 
 `kernel.profdata` says how often each branch is taken while the emulators run. With it the compiler puts together what runs together: on a Raspberry Pi 4 a
-C64's picture takes 22 % less time, a NES's 16 %, an Amiga's 7 %. `scripts/build.sh` uses it for every kernel: installed ones, those of the tests, those of CI.
+C64's picture takes 22 % less time, a NES's 15 %, an Amiga's 9 %, the player's 4 %, a PC's 2 %, and Ringlet's as long as before (`scripts/bench.py`, 2026-12-30). `scripts/build.sh` uses it for every kernel: installed ones, those of the tests, those of CI.
 
 ## What it is made from
 
@@ -20,6 +20,9 @@ forward, and then how core 0 draws them. In the file are names of functions and 
 2. Link it into a program for Linux, run it with `qemu-aarch64`. Its clock is made up, so the counts are the same each time.
 3. Take out the program's own functions, write the profile.
 4. Build the kernel with it and note in `made-by.txt` the compiler and how many of the functions are in the kernel by name.
+
+It ends with an error if a whole crate of the profile isn't in the kernel by name. The first profile was made with an old build of four crates, whose functions
+had other names: everything ran, but the NES and the player gained nothing. Only `scripts/profile.sh` looks for that, no build does.
 
 It is time for that when `scripts/build.sh` warns, and after a change to what takes most of an emulator's time.
 
