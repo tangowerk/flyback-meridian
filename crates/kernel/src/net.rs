@@ -326,6 +326,14 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             osd.tell(format_args!("The processor's clock stays"));
         }
         osd.clock = ota.clock();
+        if osd.beam.off.is_leaving() {
+            // Whoever is still connected hears that it is over.
+            for (_, socket) in sockets.iter_mut() {
+                if let smoltcp::socket::Socket::Tcp(socket) = socket {
+                    socket.close();
+                }
+            }
+        }
         parts.done("recording and clock");
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         https.turn(&mut osd.beam.lines, &mut shelf);

@@ -226,4 +226,7 @@ Four things leave it out:
 - Every command says what is wrong in the same way: its name, what it is about, and how it is used. `ls -Q` is answered with `ls: there is no -Q. Use: ls ...`; nothing that was typed is left out silently.
 - A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
 - "too much": there is no disk that memory could go to, so everything has a limit. One value, or the words of one command: 256 KB. All values, functions and running scripts together: 4 MB. A script: 64 KB. `sort` and `tail`: 10000 lines, about 3 MB. Files behind a pattern: 10000, with `rm -r`, `cp -r` and `find` 70000 at once.
+- `poweroff` (also `shutdown -h now`, `halt`), or *Switch off* in the first menu: games keep their states as with a restart, card, disks and shares are stored, connections and Bluetooth end. Then the screen
+  says that the plug can be pulled, for six seconds, and goes dark: the Pi halts. If something can't be stored, because a disk was pulled out, it says so and asks before anything ends. Not in a script. A Pi has no
+  switch: to have it back, pull the plug and put it in again.
 - Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost. With an imitated machine in front (C64, Amiga, PC ...) it only resets that: F12 first, then it is the device again, however hung the machine is.

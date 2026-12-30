@@ -786,6 +786,35 @@ fn it_restarts() {
     assert_eq!((heard.out, heard.done, d.world.restarts), (b"It restarts\n".to_vec(), Some(0), 2));
 }
 
+#[test]
+fn it_switches_off() {
+    let mut d = desk();
+    for (line, n) in [("poweroff", 1), ("halt", 2), ("shutdown now", 3), ("shutdown -h now", 4), ("shutdown -P", 5)] {
+        assert_eq!((d.run(line), d.world.offs.len()), ("Everything is stored. It switches off".into(), n), "{line}");
+    }
+    assert_eq!((d.run("shutdown -r now"), d.world.restarts), ("It restarts".into(), 1));
+    for line in ["shutdown -h +5", "poweroff now now", "shutdown -k now", "shutdown -r now now"] {
+        assert!(d.run(line).contains("Use: poweroff"), "{line}: {}", d.last());
+    }
+    d.world.put("/home/off.sh", Kind::File, b"poweroff\necho on\n");
+    assert_eq!(d.run("/home/off.sh"), "poweroff: not in a script: nobody could switch it on again from here\non");
+    assert_eq!(d.world.offs, [false; 5]);
+    // What would be lost: a person says so, and nobody else does.
+    d.world.offs.clear();
+    d.world.unstorable = Some("HOLIDAY isn't plugged in");
+    assert_eq!(d.run("poweroff"), "HOLIDAY isn't plugged in.\n<Not now> <Switch off anyway>");
+    d.push(Button::Ok);
+    assert!(d.world.offs.is_empty());
+    assert!(d.shell.exec("poweroff"));
+    d.settle();
+    let heard = d.shell.hear();
+    assert_eq!((heard.errors, heard.done, d.world.offs.len()), (b"poweroff: HOLIDAY isn't plugged in\n".to_vec(), Some(1), 0));
+    d.run("poweroff");
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    assert!(d.last().ends_with("It switches off") && d.world.offs == [true], "{}", d.last());
+}
+
 /// What somebody types who hasn't been here before.
 #[test]
 fn a_stranger_is_helped() {
@@ -794,7 +823,7 @@ fn a_stranger_is_helped() {
     assert!(all.lines().count() < 50 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat less edit vi cp\n         mv rm mkdir rmdir touch mkdisk\n         hdimage unzip"), "{all}");
     for (line, said) in [
         ("cd /; dir -d /games", "/games"),
-        ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
+        ("pause", "pause: no such command. Here it is freeze: stop the running game or app for a while"),
         ("man pwd | cat", "pwd\nwhere you are\n-L -P  taken: there are no links"),
         ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-R] [-d]"),
         ("clear --help", "clear\nempty the screen"),

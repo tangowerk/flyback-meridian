@@ -55,6 +55,7 @@ const APPS: &str = "/apps";
 /// Their entries are offered for `run`, too.
 pub const OFFERED: [&str; 3] = [APPS, GAMES[1], GAMES[2]];
 const GROW: &[&str] = &["Not now", "Restart and do it"];
+const LOSE: &[&str] = &["Not now", "Switch off anyway"];
 const ERASE: &[&str] = &["Remove", "Keep"];
 
 struct Args {
@@ -644,8 +645,15 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(0)?;
             grow(ctx).await
         }
-        "reboot" => {
-            args.at_most(0)?;
+        // As others type it: `shutdown -h now`, and `shutdown -r now`.
+        "poweroff" if !args.has('r') => {
+            if !matches!(args.texts()[..], [] | ["now"]) {
+                return Err(format!("poweroff: only at once. {}", args.usage()));
+            }
+            power_off(ctx).await
+        }
+        "reboot" | "poweroff" => {
+            args.at_most(if args.has('r') { 1 } else { 0 })?;
             // Unless somebody asked for just that from elsewhere.
             if ctx.sure && !ctx.elsewhere {
                 return Err("reboot: not in a script, it might never end".into());
@@ -2430,6 +2438,24 @@ pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
 
 /// The card's own speed is 12 MB/s.
 const BYTES_A_SECOND: u64 = 8_000_000;
+
+/// It asks before something is lost, if there is somebody to be asked.
+async fn power_off(ctx: &Ctx) -> Res<Input> {
+    if ctx.sure && !ctx.elsewhere {
+        return Err("poweroff: not in a script: nobody could switch it on again from here".into());
+    }
+    let mut anyway = false;
+    while let Err(why) = ctx.world(move |w| w.power_off(anyway)).await {
+        if anyway || ctx.sure || !is_seen(ctx) {
+            return Err(format!("poweroff: {why}"));
+        }
+        if ctx.ask(format!("{why}."), LOSE).await != 1 {
+            return Ok(none());
+        }
+        anyway = true;
+    }
+    Ok(say(if anyway { "It switches off" } else { "Everything is stored. It switches off" }))
+}
 
 async fn grow(ctx: &Ctx) -> Res<Input> {
     let plan = ctx.world(|w| w.growth()).await.map_err(|f| format!("grow: {f}"))?;

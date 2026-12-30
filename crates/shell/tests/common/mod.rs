@@ -42,6 +42,9 @@ pub struct Fake {
     /// Somebody has asked for it.
     pub grows: bool,
     pub restarts: u32,
+    /// Switched off, and whether something was lost by it; why something can't be stored.
+    pub offs: Vec<bool>,
+    pub unstorable: Option<&'static str>,
     /// Reading this fails.
     pub broken: Option<String>,
     /// What is to be known of a folder.
@@ -142,6 +145,8 @@ impl Fake {
             growth: None,
             grows: false,
             restarts: 0,
+            offs: Vec::new(),
+            unstorable: None,
             broken: None,
             remarks: Vec::new(), asked: 0,
             slow: 3,
@@ -552,6 +557,15 @@ impl World for Fake {
     fn restart(&mut self) -> Answer<()> {
         slowly!(self, "restart");
         self.restarts += 1;
+        Poll::Ready(Ok(()))
+    }
+
+    fn power_off(&mut self, anyway: bool) -> Answer<()> {
+        slowly!(self, "power_off");
+        if let Some(why) = self.unstorable.filter(|_| !anyway) {
+            return Poll::Ready(Err(Fault::Other(why.into())));
+        }
+        self.offs.push(anyway);
         Poll::Ready(Ok(()))
     }
 

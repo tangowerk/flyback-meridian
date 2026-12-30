@@ -379,6 +379,11 @@ pub trait World {
     fn restart(&mut self) -> Answer<()> {
         Poll::Ready(Err(Fault::Other("nothing here can restart".into())))
     }
+    /// Stores everything, as before a restart, and switches the device off, a moment after the answer. An error says what can't be stored, and nothing
+    /// is switched off then, unless that is to happen `anyway`.
+    fn power_off(&mut self, _anyway: bool) -> Answer<()> {
+        Poll::Ready(Err(Fault::Other("nothing here can switch it off".into())))
+    }
     /// What an empty disk of the kind that the name's ending says has in it: formatted with a name, or as it comes out of the box. `None`: there is
     /// no such kind.
     fn blank_disk(&self, _path: &str, _name: Option<&str>) -> Option<Vec<u8>> {

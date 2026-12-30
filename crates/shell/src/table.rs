@@ -193,6 +193,7 @@ const SAME: &[(&str, &str)] = &[
     ("settings", "set"),
     ("timezone", "zone"),
     ("restart", "reboot"),
+    ("shutdown halt", "poweroff"),
     ("cls", "clear"),
     ("info", "help"),
     ("md5", "md5sum"),
@@ -201,7 +202,6 @@ const SAME: &[(&str, &str)] = &[
 
 /// What others call it where it isn't quite the same: nobody is surprised by what it does here.
 pub const NEARLY: &[(&str, &str)] = &[
-    ("shutdown poweroff halt", "reboot"),
     ("sync", "eject"),
     ("smbclient cifs samba smb nas net", "mount"),
     ("mkfs fdisk parted sfdisk diskpart", "format"),
@@ -470,6 +470,9 @@ const DEVICE: &[Command] = &[
         .examples("history 20\nhistory | grep ssh"),
     row("clear", "clear", "empty the screen").how(NO_FILES),
     row("reboot", "reboot", "restart the device, as Ctrl+Alt+Del does").how(NO_FILES),
+    row("poweroff", "poweroff", "store everything and switch off").how(NO_FILES)
+        .options("!-h -P -r")
+        .more(&["Games keep their states, disks and shares are stored and ended. The screen says when the plug may be pulled, then it goes dark.", "If something can't be stored it asks first. The Pi has no switch: to have it back, pull the plug and put it in again."]),
     row("help", "help [command|group|all]", "what there is, and how it is used").examples("help cp\nhelp files"),
     row("man", "man [-k word] [command]", "the same page by page, as others call it").how(NO_FILES)
         .options("-k word  commands that have to do with it")

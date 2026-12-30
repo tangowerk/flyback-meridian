@@ -1,5 +1,9 @@
 //! The menu on the screen: keys in, settings to the card, the pages of `luneo-beam-menu` over the picture.
 
+mod off;
+
+pub use off::Off;
+
 use crate::browse::{Browse, Wish};
 use crate::far::Hand;
 use crate::over::Over;
@@ -410,6 +414,8 @@ pub struct Osd {
     leaving: Option<u64>,
     /// On their way to the card, since when, and whether they are written.
     saving: Option<(Settings, u64, card::Written)>,
+    /// Why they couldn't be written when there was no more time.
+    unwritten: Option<String>,
     /// To be done in the next turn.
     later: Option<Action>,
     /// Files for an app, and what the menu wants there next.
@@ -446,7 +452,7 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -598,7 +604,7 @@ impl Osd {
 
     /// Whether the radio is to be on.
     pub fn bluetooth(&self) -> bool {
-        self.menu.settings.bluetooth
+        self.menu.settings.bluetooth && !self.beam.off.is_leaving()
     }
 
     /// Whether the file of the start runs.
@@ -638,6 +644,7 @@ impl Osd {
             self.later = Some(Action::Restart);
         }
         self.act_later(audio, shelf);
+        self.switch_off(display, audio, shelf);
         self.browse(shelf);
         if let Some(name) = &self.eject
             && let Poll::Ready(done) = shelf.sticks.eject(name, now)
@@ -854,6 +861,8 @@ impl Osd {
             Action::Volume => audio.set_volume(if self.menu.muted { 0 } else { self.menu.settings.volume }),
             Action::Sound(tone) => audio.tone(tone),
             Action::Restart => self.reset = true,
+            Action::PowerOff { anyway } if matches!(self.beam.off, Off::Idle | Off::Refused(..)) => self.beam.off = Off::Wanted { anyway, by_shell: false },
+            Action::PowerOff { .. } => {}
             Action::ReadGames => shelf.read(),
             Action::Play(game) => {
                 self.menu.tell(format_args!("Loading ..."), time::micros());
@@ -1012,7 +1021,9 @@ impl Osd {
             if !cfg!(feature = "bench")
                 && let Some(settings) = self.menu.unsaved_now().or(begun)
             {
-                println!("settings {}, all at once: {:?}", settings.number, card::save(&settings));
+                let written = card::save(&settings);
+                println!("settings {}, all at once: {written:?}", settings.number);
+                self.unwritten = written.err().map(|e| format!("{e:?}"));
             }
         }
         done

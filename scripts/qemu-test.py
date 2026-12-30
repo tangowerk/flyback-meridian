@@ -1017,6 +1017,48 @@ def play(qmp_path, wait, port):
     screenshot(qmp_path, "qemu-play")
 
 
+OFF_CARD = ROOT / "target/test-off-card.img"
+
+
+def off(how, qmp_path, wait, port):
+    """Switches the device off with a game in front. QEMU ends when the firmware is told to halt."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    _, ask = asker(wait, port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    assert wait("game in 384x272", timeout=40), "no game"
+    assert how != "menu" or wait(", goes on"), "its state isn't there"
+    time.sleep(1)
+    if how == "menu":
+        # The last entry of the first menu, and not before a second look.
+        press("m", "B", "@0.4", "u", "@0.3", "o", "@0.5", "o", "@1")
+        assert "switching off" not in wait.log(), "it doesn't ask"
+        press("m", "B", "@0.4", "u", "@0.3", "o", "@0.5", "d", "o")
+    else:
+        ask("freeze|", 'Ok("done")')
+        press("@1", *typed("poweroff"), ENTER)
+    assert wait("off: the plug may be pulled", timeout=60), "it isn't switched off"
+    time.sleep(2)
+    screenshot(qmp_path, f"qemu-off-{how}")
+    began = time.monotonic()
+    assert not wait("never said", timeout=20) and time.monotonic() - began < 15, "it doesn't halt"
+
+
+def test_off():
+    fill_states(OFF_CARD)
+    for how in ("shell", "menu"):
+        log = run(f"off by the {how}", "keys", "ready", functools.partial(off, how), ("-drive", f"if=sd,format=raw,file={OFF_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+        assert "usb: everything stored" in log and "off: everything stored" in log and "card: all written" in log
+        assert log.count("luneo-beam 0") == 1, "it starts again"
+        check_card(OFF_CARD)
+        size, data = [(ROOT / f"target/qemu-off-{how}.ppm").read_bytes().split(b"\n", 3)[i] for i in (1, 3)]
+        lit = sum(1 for i in range(0, len(data), 3) if max(data[i:i + 3]) > 60) * 3 / len(data)
+        assert 0.002 < lit < 0.1, f"no words on black: {lit} of {size}"
+
+
 def test_play():
     make_card(PLAY_CARD)
     ours = ROOT / "crates/emu-check/c64"
@@ -3913,6 +3955,9 @@ def housed(folder, all, step, qmp_path, wait, port):
         ask("write|/saves/x.txt|0|text", 'Err(Other("Beam\'s home, the disk T7')
         ask("list|/card/saves", 'Ok("AMIGA')
         assert answered(f"save|{number}|4", "Err(", 60), "saved without its disk"
+        # Switched off now, what it has reached would be lost: that is asked before anything ends.
+        ask("off|", 'Err(Other("T7 isn\'t plugged in: ')
+        ask("opened|", f'Ok("{number} ')
         ask("end|", 'Ok("done")')
         time.sleep(3)
         ask(plug, 'Ok("done")')
@@ -8117,7 +8162,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -8198,7 +8243,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

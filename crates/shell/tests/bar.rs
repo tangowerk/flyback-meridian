@@ -248,7 +248,7 @@ fn without_a_mouse() {
     d.press(F2);
     assert!(d.menu().is_empty());
     d.press(F2);
-    for (key, marked) in [(DOWN, ("Beam", "Help")), (UP, ("Beam", "About Beam")), (UP, ("Beam", "Restart...")), (DOWN, ("Beam", "About Beam")), (LEFT, ("Apps", "Games...")), (RIGHT, ("Beam", "About Beam")), (RIGHT, ("File", "List folder")), (END, ("File", "Home folder"))] {
+    for (key, marked) in [(DOWN, ("Beam", "Help")), (UP, ("Beam", "About Beam")), (UP, ("Beam", "Switch off...")), (DOWN, ("Beam", "About Beam")), (LEFT, ("Apps", "Games...")), (RIGHT, ("Beam", "About Beam")), (RIGHT, ("File", "List folder")), (END, ("File", "Home folder"))] {
         d.press(key);
         assert_eq!(d.marked(), marked);
     }

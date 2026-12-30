@@ -128,13 +128,12 @@ fn tell(display: &mut Display, why: core::fmt::Arguments) {
     restart::watchdog();
 }
 
-fn page(display: &mut Display, percent: Option<i32>, text: &str) {
-    let mut v = View::new((display.fb.width, display.fb.height));
+/// A title and what there is to say about it: where the title is, and how wide the lines are.
+pub fn words(v: &mut View, title: &str, text: &str) -> (i32, i32, i32) {
     let (w, h) = v.size();
     // The edges of a TV set hide some of it.
     let (x, y, width) = (w / 12, h / 2 - 32, w - w / 6);
-    v.fill(0, 0, w + 1, h + 1, 0xFF00_0000);
-    v.text(x, y, ACCENT, format_args!("{}", if percent.is_some() { "LUNEO-BEAM MAKES ROOM" } else { "THE CARD STAYS AS IT IS" }));
+    v.text(x, y, ACCENT, format_args!("{title}"));
     v.fill(x, y + LETTER + 3, width, 1, LINE);
     // As many letters as fit in every mode, word by word.
     let (mut at, mut line) = (0, 0);
@@ -145,6 +144,14 @@ fn page(display: &mut Display, percent: Option<i32>, text: &str) {
         v.text(x + at as i32 * LETTER, y + 20 + line * 12, LIGHT, format_args!("{word}"));
         at += word.len() + 1;
     }
+    (x, y, width)
+}
+
+fn page(display: &mut Display, percent: Option<i32>, text: &str) {
+    let mut v = View::new((display.fb.width, display.fb.height));
+    let (w, h) = v.size();
+    v.fill(0, 0, w + 1, h + 1, 0xFF00_0000);
+    let (x, y, width) = words(&mut v, if percent.is_some() { "LUNEO-BEAM MAKES ROOM" } else { "THE CARD STAYS AS IT IS" }, text);
     if let Some(percent) = percent {
         v.fill(x, y + 50, width, 8, LINE);
         v.fill(x, y + 50, width * percent / 100, 8, WHITE);
