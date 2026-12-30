@@ -130,6 +130,10 @@ def models(file):
         rows = [struct.unpack_from("<H", data, at + 12 + i * 24 + 22)[0] / 65535 for i in range(corners)]
         flags.append((at + 8, flag, flag == 0 and .5 < min(rows) < .752))
         at += 12 + corners * 24 + triangles * 6
+    # Bridge, quay and crane have the sizes of buildings, which some files don't say.
+    for place, flag, _ in flags[9:12]:
+        if flag == 0:
+            struct.pack_into("<I", data, place, 1)
     if all(flag != 2 for _, flag, _ in flags):
         for place, _, holes in flags:
             if holes:

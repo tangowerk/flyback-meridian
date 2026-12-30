@@ -191,7 +191,10 @@ impl Keys {
 mod tests {
     use super::*;
 
-    fn file(shots: &[(f32, &[(u32, &[&[f32]])])]) -> Vec<u8> {
+    /// Number and keys.
+    type Tracks<'a> = &'a [(u32, &'a [&'a [f32]])];
+
+    fn file(shots: &[(f32, Tracks)]) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
         out.extend((shots.len() as u32).to_le_bytes());
         for (start, tracks) in shots {
