@@ -192,7 +192,7 @@ fn a_tar_of_others() {
     fs::write(room.0.join("in/what?.txt"), b"q").unwrap();
     std::os::unix::fs::symlink("b.txt", room.0.join("in/link")).unwrap();
     for (i, how) in ["-cf", "-czf"].into_iter().enumerate() {
-        d.world.put("/home/o.tar", Kind::File, &through(&room.0, &["tar", how, "-", "-C", "in", "."], b""));
+        d.world.put("/home/o.tar", Kind::File, &through(&room.0, &["tar", how, "-", "--sort=name", "-C", "in", "."], b""));
         let said = d.run(&format!("mkdir o{i}; tar xf o.tar -C o{i}; echo $?"));
         assert!(said.contains("tar: link: is a link, which there isn't here: left out") && said.contains("tar: what?.txt: no file here can have this name: left out") && said.contains("2 files, 292k") && said.ends_with("\n1"), "{said}");
         assert!(bytes(&d, &format!("/home/o{i}/sub/a.bin")) == data && d.world.has(&format!("/home/o{i}/sub/empty")));
