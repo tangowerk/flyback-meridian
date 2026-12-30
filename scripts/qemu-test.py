@@ -1791,9 +1791,10 @@ class Sticks:
         assert out.returncode == 0 and ": clean." in out.stdout and (files is None or f"files {files}" in out.stdout), out.stdout
 
     def check(self, n, cut=False):
+        """`cut`: it was pulled out while something was written. That may have been between the two tables."""
         whole = self.folder / "check.img"
         whole.write_bytes((b"" if self.at[n] else bytes(1 << 20)) + self.files[n].read_bytes())
-        check_card(whole, cut)
+        check_card(whole, cut, behind=cut)
 
 
 def sticks(all, big, qmp_path, wait, port):
