@@ -63,9 +63,11 @@ fn bytes_stay_as_they_are() {
     let wishes = vec![
         Names, Read { file: "|".into(), from: 5, len: 7 }, Write { file: "x".into(), from: 1, data: vec![1] }, Journal, Time, Notes, Note("n".into()), Call { host: "example.org".into(), port: 443 }, Say { call: 1, data: vec![2] },
         Take { call: 1, len: 16 }, HangUp(3), Secure { host: "example.org".into(), port: 443 }, Noise, List("./a".into()), Save { file: "./b".into(), data: vec![1; 300] }, Append { file: "/c".into(), data: vec![] }, Remove("d".into()),
+        Layout,
     ];
     let mut told = all_told();
     told.push(app::Told::Noise(core::array::from_fn(|i| i as u8)));
+    told.push(app::Told::Layout(app::Layout::Us));
     use app::{Error, Fault, Kind};
     let errors = vec![Error::Ending, Error::Roms(vec![3, 1]), Error::Game("why".into()), Error::Changes, Error::State, Error::OlderState, Error::NewerState];
     let faults = vec![

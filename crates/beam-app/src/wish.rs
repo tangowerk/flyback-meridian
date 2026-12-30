@@ -67,6 +67,8 @@ pub enum Wish {
     Append { file: String, data: Vec<u8> },
     /// A file, or a folder with nothing in it.
     Remove(String),
+    /// What is printed on the keys, for [`crate::Typing`].
+    Layout,
 }
 
 impl Wish {
@@ -118,6 +120,7 @@ pub enum Told {
     Taken(Vec<u8>, Calling),
     HungUp,
     Noise([u8; NOISE]),
+    Layout(crate::Layout),
     /// In words for a person.
     Failed(String),
 }

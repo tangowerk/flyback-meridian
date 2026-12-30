@@ -63,7 +63,9 @@ mod input;
 // Without a window nobody goes back to a state.
 #[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub mod pc;
+pub mod reach;
 pub mod state;
+pub mod typing;
 mod wish;
 
 use alloc::{collections::VecDeque, string::String, vec::Vec};
@@ -76,6 +78,7 @@ pub use desk::{Desk, Host};
 pub use field::Field;
 pub use folder::{Entry, Fault, Kind};
 pub use input::{Input, Keys, Mouse, Pad};
+pub use typing::{Key, Layout, Typing};
 pub use wish::{Calling, DATA, JOURNAL, MOST, NOISE, PIECE, Told, Wish};
 
 /// Left and right.
@@ -137,7 +140,7 @@ impl Start<'_> {
 }
 
 /// An app. Every function returns soon: it has a 50th of a second for a picture, and after five seconds Beam ends it.
-pub trait App: Sized + Send + 'static {
+pub trait App: Sized + 'static {
     /// `Err`: why it can't, in words for a person.
     fn start(start: &Start, beam: &mut Beam) -> Result<Self, String>;
 
@@ -265,6 +268,24 @@ impl Beam<'_> {
     pub fn memory(&self) -> (usize, usize) {
         (self.host.used(), self.host.all())
     }
+}
+
+/// [`Beam::micros`], for whoever has no `Beam` at hand: deep in a library, or while it draws. Only a program has it, not Beam itself.
+#[cfg(any(feature = "program", not(target_os = "none")))]
+pub fn micros() -> u64 {
+    #[cfg(target_os = "none")]
+    return guest::micros();
+    #[cfg(not(target_os = "none"))]
+    pc::micros()
+}
+
+/// [`Beam::memory`], the same way.
+#[cfg(any(feature = "program", not(target_os = "none")))]
+pub fn memory() -> (usize, usize) {
+    #[cfg(target_os = "none")]
+    return guest::memory();
+    #[cfg(not(target_os = "none"))]
+    pc::memory()
 }
 
 /// Makes the program: `app!(Hello);`. `app!(Hello, stack = 16);` gives it a stack of 16 MB instead of 2, out of its memory.

@@ -29,7 +29,8 @@ mod hdimage;
 mod help;
 mod history;
 mod info;
-mod keys;
+/// Apps have the same.
+use beam_app::typing as keys;
 mod less;
 mod marks;
 mod more;

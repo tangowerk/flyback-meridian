@@ -6257,6 +6257,8 @@ CALLER = """
             (Wish::Notes, Told::Notes(text)) => self.most = self.most.max(text.trim().parse().unwrap_or(0)),
             (Wish::Call { .. }, Told::Call(call)) => beam.ask(Wish::Say { call, data: b"GET /v1/search?name=berlin HTTP/1.1\\r\\nHost: a.example\\r\\n\\r\\n".into() }),
             (Wish::Call { .. }, Told::Failed(why)) => self.says = why,
+            // Not before it is open, and that takes as long as a person thinks.
+            (Wish::Say { call, data }, Told::Said(0)) if self.pictures < 100_000 => beam.ask(Wish::Say { call, data }),
             (Wish::Say { call, .. }, _) => beam.ask(Wish::Take { call, len: beam_app::PIECE }),
             (Wish::Take { call, .. }, Told::Taken(data, how)) => {
                 if data.starts_with(b"HTTP/1.1 200") {
@@ -6293,6 +6295,48 @@ def app_of_others(name, *changes, text=()):
     return folder / f"{name}.app"
 
 
+# An app that does with files what is written to its value `do`, and says in `says` what came of it.
+KEEPER = """
+    fn told(&mut self, wish: Wish, told: Told, _: &mut Beam) {
+        self.says = match (wish, told) {
+            (Wish::Notes, _) => return,
+            (_, Told::Read(data)) if data.len() > 99 => format!("{} bytes, the last one {}", data.len(), data[data.len() - 1]),
+            (_, Told::Read(data)) => String::from_utf8_lossy(&data).into(),
+            (_, Told::Names(names)) => names.iter().map(|(n, size)| format!("{n}={size}")).collect::<Vec<_>>().join(" "),
+            (_, Told::Failed(why)) => why,
+            (_, told) => format!("{told:?}"),
+        };
+    }
+"""
+KEEPER_DO = """fn set_value(&mut self, _: &str, text: &str) -> bool {
+        let words: Vec<&str> = text.trim().splitn(3, ' ').collect();
+        let file = String::from(*words.get(1).unwrap_or(&""));
+        let data = words.get(2).map_or(Vec::new(), |w| w.parse().map_or(w.as_bytes().to_vec(), |n| (0..n).map(|i: usize| (i / 7) as u8).collect()));
+        self.says.clear();
+        self.wants = Some(match words[0] {
+            "names" => Wish::Names,
+            "layout" => Wish::Layout,
+            "list" => Wish::List(file),
+            "read" => Wish::Read { file, from: 0, len: beam_app::MOST },
+            "save" => Wish::Save { file, data },
+            "append" => Wish::Append { file, data },
+            "remove" => Wish::Remove(file),
+            _ => return false,
+        });
+        if true { return true; }
+"""
+
+
+def keeper():
+    main = (ROOT / "examples/hello-app/src/main.rs").read_text()
+    told = main[main.index("    fn told("):main.index("    /// Beam keeps an app")]
+    return app_of_others("keeper", (told, KEEPER.lstrip("\n") + "\n"), ("    held: bool,\n}", "    held: bool,\n    says: String,\n    wants: Option<Wish>,\n}"), ("held: false })", "held: false, says: String::new(), wants: None })"),
+                         ("fn values(&mut self) -> Vec<(&'static str, String)> {\n", "fn values(&mut self) -> Vec<(&'static str, String)> {\n        if true { return [(\"do\", String::new()), (\"says\", self.says.clone())].into(); }\n"),
+                         ("fn set_value(&mut self, name: &str, text: &str) -> bool {\n", KEEPER_DO), ('        name == "bounces" && text.parse().map(|n| self.bounces = n).is_ok()\n', "        false\n"),
+                         ("        if input.keys.has(ESCAPE) {", "        self.wants.take().into_iter().for_each(|w| beam.ask(w));\n        if input.keys.has(ESCAPE) {"),
+                         text=(("title: Hello", "title: Keeper"), ("author: Somebody", "author: Somebody else\nuses: files\nendings: txt")))
+
+
 def callers(version):
     main = (ROOT / "examples/hello-app/src/main.rs").read_text()
     told = main[main.index("    fn told("):main.index("    /// Beam keeps an app")]
@@ -6310,10 +6354,7 @@ def others(server, qmp_path, wait, port):
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     answered, ask = asker(wait, port)
 
-    def until_said(line, want):
-        end = time.monotonic() + 40
-        while not answered(line, want, timeout=1):
-            assert time.monotonic() < end, f"{line}: never {want}"
+    until_said = until_of(answered)
 
     def shell(*lines):
         for line in lines:
@@ -6333,7 +6374,8 @@ def others(server, qmp_path, wait, port):
     ask("start|/apps/caller", 'Ok("done")')
     until_said("read|/caller/says", 'Ok("')
     ask("write|/caller/list|0|/music", 'Ok("done")')
-    until_said("read|/caller/says", 'Ok("26 \\"Failed')
+    until_said("read|/caller/says", 'Ok("')
+    until_said("read|/caller/says", 'Ok("45 \\"Failed')
     ask("write|/caller/call|0|a.example", 'Ok("done")')
     until_said("passes|", 'Ok("? caller internet")')
     time.sleep(1)
@@ -6341,7 +6383,7 @@ def others(server, qmp_path, wait, port):
     assert not web.asked, "it went into the network without asking"
     press("=51", "@0.3", "=28")
     until_said("passes|", 'Ok("caller internet yes ')
-    until_said("read|/caller/says", 'Ok("5 \"heard')
+    until_said("read|/caller/says", 'Ok("5 \\"heard')
     # This Ringlet came with an update, as the card says: it is Beam's own, and nobody is asked who made it.
     ask("start|/apps/ringlet", 'Ok("done")')
     assert wait("Ringlet comes from a file"), "it doesn't start"
@@ -6372,6 +6414,74 @@ def others(server, qmp_path, wait, port):
     screenshot(qmp_path, "qemu-others-apps")
     time.sleep(4)
     quiet(answered)
+
+
+def others_files(qmp_path, wait, port):
+    """What an app of others gets of the files: the one that it was given, its own folder, and the rest if a person says so."""
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    until = until_of(answered)
+
+    def do(what, want):
+        ask(f"write|/keeper/do|0|{what}", 'Ok("done")')
+        until("read|/keeper/says", f'Ok("{len(want)} \\"{want}\\"')
+    until("remarks|/apps", 'Ok("')
+    ask("start|/texts/a.txt", 'Ok("done")')
+    until("read|/keeper/says", 'Ok("')
+    do("read a.txt", "the first text")
+    do("names", "a.txt=14")
+    do("read b.txt", "no such file")
+    do("layout", "Layout(German)")
+    # Its own folder, which is there with the first file.
+    do("list .", "")
+    do("read ./x/one", "not found")
+    do("save ./x/one one", "Written")
+    do("append ./x/one +two", "Written")
+    do("append ./x/new three", "Written")
+    do("read ./x/one", "one+two")
+    do("list .", "x/=0")
+    do("list ./x", "new=5 one=7")
+    do("save ./large 200000", "Written")
+    do("append ./large 100001", "Written")
+    do("read ./large", f"{256 << 10} bytes, the last one {((256 << 10) - 1 - 200000) // 7 & 0xFF}")
+    do("save ./large 5000", "Written")
+    do("read ./large", f"5000 bytes, the last one {4999 // 7 & 0xFF}")
+    do("remove ./x", "not empty")
+    do("remove ./x/new", "Written")
+    do("read ./../caller/x", "no such file")
+    # The rest a person has to allow.
+    ask("write|/keeper/do|0|read /texts/b.txt", 'Ok("done")')
+    until("passes|", 'Ok("? keeper files")')
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-others-files")
+    ask("read|/keeper/says", 'Ok("0 ')
+    press("=51", "@0.3", "=28")
+    until("read|/keeper/says", 'Ok("15 \\"the second text')
+    do("names", "a.txt=14 b.txt=15")
+    do("list /texts", "a.txt=14 b.txt=15 c.key=3")
+    for closed in ("read /system/programs", "read /SYSTEM/programs", "read /home/apps/caller/x", "list /home/apps", "list /saves", "read /card/system/programs"):
+        do(closed, "nobody gets to see this" if "card" not in closed else "not found")
+    for closed in ("save /config.txt x", "save /new.txt x", "remove /apps/hello.app", "save /home/apps/caller/x x"):
+        do(closed, "can't be changed")
+    do("save /texts/more/d.txt four", "Written")
+    do("read /texts/more/d.txt", "four")
+    do("save a.txt changed", "Written")
+    ask("write|/keeper/do|0|list /", 'Ok("done")')
+    until("read|/keeper/says", 'Ok("')
+    time.sleep(1)
+    ask("read|/keeper/says", 'Ok("')
+    root = wait.log().rpartition("WORLD read|/keeper/says = ")[2].splitlines()[0]
+    assert "texts/=0" in root and "apps/=0" in root and "system" not in root and "saves" not in root, root
+    time.sleep(4)
+    quiet(answered)
+
+
+def until_of(answered):
+    def until(line, want):
+        end = time.monotonic() + 40
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+    return until
 
 
 def others_anew(server, qmp_path, wait, port):
@@ -6413,6 +6523,11 @@ def test_others():
         shutil.copy(hello, apps)
         shutil.copy(hello, apps / "ghost.app")
         (apps / "caller.app").write_bytes(caller)
+        shutil.copy(keeper(), apps)
+        (texts := pathlib.Path(tmp, "texts")).mkdir()
+        for name, text in {"a.txt": "the first text", "b.txt": "the second text", "c.key": "key"}.items():
+            (texts / name).write_text(text)
+        subprocess.run(["mcopy", "-s", "-i", card, texts, "::"], check=True)
         # Another number of the build is another program.
         (apps / "weather.app").write_bytes(changed_app("weather", build=7))
         later = changed_app("ringlet", build=8000000000)
@@ -6429,6 +6544,13 @@ def test_others():
     log = run("others", "systems", "ready", functools.partial(others, server), extra)
     assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
     check_card(OTHERS_CARD)
+    log = run("files of others", "systems", "ready", others_files, extra)
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(OTHERS_CARD)
+    content = lambda path: subprocess.run(["mtype", "-i", card, f"::{path}"], stdout=subprocess.PIPE, check=True).stdout
+    assert (content("home/apps/keeper/x/one"), content("texts/a.txt"), content("texts/more/d.txt")) == (b"one+two", b"changed", b"four")
+    assert b"keeper files yes " in content("system/permissions")
+    assert ".beam-new" not in subprocess.run(["mdir", "-/", "-i", card, "::"], stdout=subprocess.PIPE, text=True, check=True).stdout.lower(), "something unfinished is left"
     new = callers("0.2.0")
     subprocess.run(["mcopy", "-o", "-i", card, new, "::apps/"], check=True)
     log = run("others anew", "systems", "ready", functools.partial(others_anew, server), extra)

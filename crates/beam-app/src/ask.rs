@@ -435,6 +435,7 @@ impl Answer for Told {
                 out.push(11);
                 out.extend(noise);
             }
+            Told::Layout(layout) => out.extend([12, *layout as u8]),
             Told::Failed(why) => {
                 out.push(10);
                 put_text(why, out);
@@ -465,6 +466,7 @@ impl Answer for Told {
                 }
                 Told::Noise(noise)
             }
+            12 => Told::Layout(if from.byte()? == crate::Layout::Us as u8 { crate::Layout::Us } else { crate::Layout::German }),
             _ => return None,
         })
     }

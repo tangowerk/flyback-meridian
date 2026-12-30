@@ -169,6 +169,11 @@ impl Passes {
         may
     }
 
+    /// Whether a person has already allowed the app in front to do this. Nobody is asked.
+    pub fn has(&self, what: Use) -> bool {
+        self.of(&self.front, what) == Some(true)
+    }
+
     /// Nobody needs an answer to this any more.
     pub fn forget(&mut self, what: Use) {
         if self.asks.as_ref().is_some_and(|q| q.what == what) {

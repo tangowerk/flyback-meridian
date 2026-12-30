@@ -1,7 +1,9 @@
-//! From the usages of a USB keyboard to letters and keys for the line. Knows what is held, and repeats it.
+//! From the usages of a USB keyboard to letters and keys, as the person's keyboard has them. Knows what is held, and repeats it.
 
+use crate::Keys;
 use alloc::{vec, vec::Vec};
 
+/// What is printed on the keys.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layout {
     #[default]
@@ -175,7 +177,7 @@ impl Keyboard {
             _ => {
                 let Some(c) = letter(self.layout, usage, shift, alt_gr) else { return vec![] };
                 if ctrl && !alt_gr {
-                    return vec![Key::Ctrl(crate::path::low(c))];
+                    return vec![Key::Ctrl(low(c))];
                 }
                 if self.raw && self.is_alt() && !alt_gr {
                     return vec![Key::Alt(c)];
@@ -209,8 +211,12 @@ impl Keyboard {
     }
 }
 
+fn low(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
 fn other_case(c: char) -> char {
-    if c.is_uppercase() { crate::path::low(c) } else { c.to_uppercase().next().unwrap_or(c) }
+    if c.is_uppercase() { low(c) } else { c.to_uppercase().next().unwrap_or(c) }
 }
 
 fn with_accent(accent: char, c: char) -> Option<char> {
@@ -257,6 +263,46 @@ fn letter(layout: Layout, usage: u8, shift: bool, alt_gr: bool) -> Option<char> 
         0x64 if german => pick(0x64, "<", ">", "|"),
         0x64 => pick(0x64, "\\", "|", ""),
         _ => None,
+    }
+}
+
+/// What a person types, out of the keys that are held in each picture: `for key in self.typing.follow(&input.keys, beam.micros())`.
+/// Ask for [`crate::Wish::Layout`] at the start, and set what comes back.
+#[derive(Clone, Debug)]
+pub struct Typing {
+    keyboard: Keyboard,
+    held: Keys,
+}
+
+impl Default for Typing {
+    fn default() -> Self {
+        Self::new(Layout::default())
+    }
+}
+
+impl Typing {
+    pub fn new(layout: Layout) -> Self {
+        Self { keyboard: Keyboard { raw: true, ..Keyboard::new(layout) }, held: Keys::default() }
+    }
+
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.keyboard.layout = layout;
+    }
+
+    /// `now`: microseconds of any clock that only goes on. Whoever leaves pictures out goes on with what is held then.
+    pub fn follow(&mut self, held: &Keys, now: u64) -> Vec<Key> {
+        let before = core::mem::replace(&mut self.held, held.clone());
+        let repeated = self.keyboard.time(now);
+        let changed = |usage: &u8| held.has(*usage) != before.has(*usage);
+        // Shift goes down before the letter that came in the same picture.
+        let mut out = Vec::new();
+        for usage in (0xE0..=0xE7).chain(0..0xE0).filter(changed) {
+            out.extend(self.keyboard.change(usage, held.has(usage)));
+        }
+        if let Some(Held::Usage(usage)) = repeated.filter(|r| matches!(r, Held::Usage(u) if held.has(*u))) {
+            out.extend(self.keyboard.press(usage));
+        }
+        out
     }
 }
 
@@ -312,6 +358,24 @@ mod tests {
         assert_eq!(k.change(0x14, true), [Key::Char('@')]);
         k.release();
         assert_eq!(k.change(6, true), [Key::Char('c')]);
+    }
+
+    #[test]
+    fn follows_pictures() {
+        let mut t = Typing::new(Layout::German);
+        let keys = |all: &[u8]| {
+            let mut keys = Keys::default();
+            all.iter().for_each(|k| keys.set(*k, true));
+            keys
+        };
+        assert_eq!(t.follow(&keys(&[0xE1, 0x1C]), 0), [Key::Char('Z')]);
+        assert_eq!(t.follow(&keys(&[0xE1, 0x1C]), 20_000), []);
+        assert_eq!(t.follow(&keys(&[0x1C, 0x04]), 40_000), [Key::Char('a')]);
+        assert_eq!(t.follow(&keys(&[0x04]), 500_000), [Key::Char('a')]);
+        assert_eq!(t.follow(&keys(&[]), 900_000), []);
+        assert_eq!(t.follow(&keys(&[0xE0, 0x19, 0x3E]), 920_000), [Key::Ctrl('v'), Key::F(5)]);
+        t.set_layout(Layout::Us);
+        assert_eq!(t.follow(&keys(&[0x1D]), 940_000), [Key::Char('z')]);
     }
 
     #[test]

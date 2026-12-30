@@ -2,7 +2,7 @@
 
 use std::io::{BufRead, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, TcpStream, ToSocketAddrs};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::os::{fd::OwnedFd, unix::net::UnixStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -10,7 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{collections::VecDeque, format, fs, print, println, string::{String, ToString}, thread, vec, vec::Vec};
 
 use super::About;
-use crate::{Calling, DATA, MOST, PIECE, NOISE, Told, Wish};
+use crate::reach::{self, Reach};
+use crate::{Calling, DATA, Layout, MOST, PIECE, NOISE, Told, Wish};
 
 /// At a time, as in Beam.
 const MOST_CALLS: usize = 6;
@@ -49,8 +50,8 @@ pub struct World {
     title: String,
     endings: Vec<String>,
     card: PathBuf,
-    /// The folder of the file it was started with.
-    beside: Option<PathBuf>,
+    /// The file it was started with.
+    given: Option<PathBuf>,
     near: bool,
     files: Leave,
     internet: Leave,
@@ -74,9 +75,8 @@ fn no<T>(why: impl ToString) -> Result<T, String> {
 impl World {
     pub fn new(about: &About, card: &Path, file: Option<&Path>, yes: bool, near: bool) -> Self {
         let leave = |word: &'static str, what| if !about.uses.iter().any(|u| u == word) { Leave::Never(word) } else if yes { Leave::Said(true) } else { Leave::Ask(what) };
-        let beside = file.map(|f| f.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf());
         Self {
-            name: about.name.clone(), title: about.title.clone(), endings: about.endings.clone(), card: card.to_path_buf(), beside, near, files: leave("files", "read and change your files"),
+            name: about.name.clone(), title: about.title.clone(), endings: about.endings.clone(), card: card.to_path_buf(), given: file.map(Path::to_path_buf), near, files: leave("files", "read and change your files"),
             internet: leave("internet", "reach the internet"), calls: Vec::new(), last: 0, told: VecDeque::new(),
         }
     }
@@ -125,22 +125,28 @@ impl World {
     }
 
     /// Where a file is on this PC.
-    fn place(&mut self, file: &str) -> Result<PathBuf, String> {
+    fn place(&mut self, file: &str, changes: bool) -> Result<PathBuf, String> {
         let bad = "no such file";
-        let (root, inside) = if let Some(path) = file.strip_prefix('/') {
-            self.may(|w| &mut w.files)?;
-            (self.card.clone(), path)
-        } else if file == "." || file.starts_with("./") {
-            (self.own(), file.strip_prefix("./").unwrap_or(""))
-        } else {
-            let opens = Path::new(file).extension().is_some_and(|e| self.endings.iter().any(|o| e.eq_ignore_ascii_case(o)));
-            (self.beside.clone().filter(|_| !file.contains('/') && opens).ok_or(bad)?, file)
-        };
-        let path = Path::new(inside);
-        if path.components().any(|c| !matches!(c, Component::Normal(_))) || file.contains(['\\', ':', '\0']) {
-            return no(bad);
-        }
-        Ok(root.join(path))
+        Ok(match Reach::of(file) {
+            None | Some(Reach::Data) => return no(bad),
+            Some(Reach::Own(path)) => self.own().join(path),
+            Some(Reach::Anywhere(path)) => {
+                self.may(|w| &mut w.files)?;
+                if !reach::is_open(path, changes) {
+                    return no(if changes { "can't be changed" } else { "nobody gets to see this" });
+                }
+                self.card.join(path.trim_start_matches('/'))
+            }
+            Some(Reach::Beside(name)) => {
+                let given = self.given.as_deref().ok_or("it has no folder")?;
+                let opens = Path::new(name).extension().is_some_and(|e| self.endings.iter().any(|o| e.eq_ignore_ascii_case(o)));
+                // Only the one that it was given, or all that it can open once it may see everything.
+                if !(given.file_name().is_some_and(|g| g.eq_ignore_ascii_case(name)) || opens && matches!(self.files, Leave::Said(true))) {
+                    return no(bad);
+                }
+                given.with_file_name(name)
+            }
+        })
     }
 
     /// Those in a folder, by name.
@@ -149,8 +155,7 @@ impl World {
         for entry in fs::read_dir(folder).map_err(why)? {
             let (entry, name) = entry.map(|e| (e.metadata(), e.file_name().to_string_lossy().into_owned())).map_err(why)?;
             match entry {
-                Ok(e) if e.is_dir() && folders => names.push((name + "/", 0)),
-                Ok(e) if e.is_file() => names.push((name, e.len())),
+                Ok(e) if e.is_dir() && folders || e.is_file() => names.extend(reach::shown(name, e.is_dir(), e.len())),
                 _ => {}
             }
         }
@@ -161,22 +166,22 @@ impl World {
     fn grant(&mut self, wish: Wish) -> Result<Told, String> {
         Ok(match wish {
             Wish::Names => {
-                let folder = self.beside.clone().ok_or("no such folder")?;
+                let folder = self.given.as_deref().ok_or("it has no folder")?.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
                 let mut names = Self::names(&folder, false)?;
-                names.retain(|(name, _)| self.place(name).is_ok());
+                names.retain(|(name, _)| self.place(name, false).is_ok());
                 Told::Names(names)
             }
             Wish::Read { len, .. } if len > MOST => return no("too much at once"),
             Wish::Read { file, .. } if file == DATA => return no("there is no data of its own on a PC yet"),
             Wish::Read { file, from, len } => {
-                let mut file = fs::File::open(self.place(&file)?).map_err(why)?;
+                let mut file = fs::File::open(self.place(&file, false)?).map_err(why)?;
                 file.seek(SeekFrom::Start(from)).map_err(why)?;
                 let mut data = Vec::new();
                 file.take(len as u64).read_to_end(&mut data).map_err(why)?;
                 Told::Read(data)
             }
             Wish::Write { file, from, data } => {
-                let path = self.place(&file)?;
+                let path = self.place(&file, true)?;
                 let mut file = fs::OpenOptions::new().write(true).open(path).map_err(why)?;
                 if from + data.len() as u64 > file.metadata().map_err(why)?.len() {
                     return no("beyond its end");
@@ -185,26 +190,30 @@ impl World {
                 Told::Written
             }
             Wish::List(path) => {
-                let folder = self.place(&path)?;
+                let folder = self.place(&path, false)?;
                 // Its own is there from the beginning.
                 let own = folder == self.own() && !folder.exists();
-                Told::Names(if own { Vec::new() } else { Self::names(&folder, true)? })
+                {
+                    let mut names = if own { Vec::new() } else { Self::names(&folder, true)? };
+                    names.retain(|(name, _)| !path.starts_with('/') || reach::is_open(&format!("{path}/{name}"), false));
+                    Told::Names(names)
+                }
             }
             Wish::Save { data, .. } | Wish::Append { data, .. } if data.len() > MOST => return no("too much at once"),
             Wish::Save { file, data } => {
-                let path = self.place(&file)?;
+                let path = self.place(&file, true)?;
                 make_folder(&path)?;
                 fs::write(path, data).map_err(why)?;
                 Told::Written
             }
             Wish::Append { file, data } => {
-                let path = self.place(&file)?;
+                let path = self.place(&file, true)?;
                 make_folder(&path)?;
                 fs::OpenOptions::new().append(true).create(true).open(path).and_then(|mut f| f.write_all(&data)).map_err(why)?;
                 Told::Written
             }
             Wish::Remove(path) => {
-                let path = self.place(&path)?;
+                let path = self.place(&path, true)?;
                 if path.is_dir() { fs::remove_dir(path) } else { fs::remove_file(path) }.map_err(why)?;
                 Told::Written
             }
@@ -213,6 +222,8 @@ impl World {
                 fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut noise)).map_err(why)?;
                 Told::Noise(noise)
             }
+            // A window hands keys over by their names, and those are an American keyboard's.
+            Wish::Layout => Told::Layout(Layout::Us),
             Wish::Journal => return no("no journal"),
             Wish::Time => {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -390,9 +401,9 @@ mod tests {
     #[test]
     fn sees_what_it_was_given_and_its_own() {
         let (mut w, card) = world("own", &[], "texts/a.txt");
-        assert_eq!(ask(&mut w, Wish::Names), Told::Names(vec![("a.txt".into(), 11), ("b.TXT".into(), 11)]));
-        assert_eq!(read(&mut w, "b.TXT").unwrap(), b"texts/b.TXT");
-        for bad in ["c.key", "/other.txt", "../other.txt", "deep/../../other.txt", "./../../../other.txt", "./a\\b", ".", "", "/"] {
+        assert_eq!(ask(&mut w, Wish::Names), Told::Names(vec![("a.txt".into(), 11)]));
+        assert_eq!(read(&mut w, "A.txt").or(read(&mut w, "a.txt")).unwrap(), b"texts/a.txt");
+        for bad in ["b.TXT", "c.key", "/other.txt", "../other.txt", "deep/../../other.txt", "./../../../other.txt", "./a\\b", ".", "", "/"] {
             assert_eq!(read(&mut w, bad), None, "{bad}");
         }
         assert_eq!(ask(&mut w, Wish::List(".".into())), Told::Names(vec![]));
@@ -415,6 +426,12 @@ mod tests {
     fn sees_all_files_if_it_may() {
         let (mut w, card) = world("all", &["files"], "texts/a.txt");
         assert_eq!(read(&mut w, "/other.txt").unwrap(), b"other.txt");
+        assert_eq!(read(&mut w, "b.TXT").unwrap(), b"texts/b.TXT");
+        fs::create_dir_all(card.join("home/apps/x")).unwrap();
+        for closed in [Wish::Save { file: "/new.txt".into(), data: vec![] }, Wish::Remove("/other.txt".into()), Wish::List("/home/apps".into())] {
+            assert!(matches!(ask(&mut w, closed), Told::Failed(_)));
+        }
+        assert_eq!(ask(&mut w, Wish::List("/home".into())), Told::Names(vec![]));
         assert_eq!(read(&mut w, "/../other.txt"), None);
         assert_eq!(ask(&mut w, Wish::List("/texts".into())), Told::Names(vec![("a.txt".into(), 11), ("b.TXT".into(), 11), ("c.key".into(), 11), ("deep/".into(), 0)]));
         fs::remove_dir_all(card).unwrap();

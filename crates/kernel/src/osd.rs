@@ -624,6 +624,7 @@ impl Osd {
         // Only a test changes it.
         self.output = display.output();
         self.play(keys, sender, display, picture, audio, shelf);
+        self.play.keyboard = if self.typing().1 { beam_app::Layout::Us } else { beam_app::Layout::German };
         self.play.network(&mut self.beam.lines, &mut self.beam.door);
         if core::mem::replace(&mut self.beam.apps_read, shelf.apps.times) != shelf.apps.times {
             self.beam.door.passes.apps = wants(shelf);
@@ -1313,7 +1314,8 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
 
 /// The apps on the card that want something of a person.
 fn wants(shelf: &Shelf) -> Vec<Wants> {
-    let uses = |s: System| if s.may_call() { [Use::Internet].into() } else { Vec::new() };
+    let has = |s: System, what| if what == Use::Internet { s.may_call() } else { s.other().is_some_and(|o| o.uses.files) };
+    let uses = |s| Use::ALL.into_iter().filter(|u| has(s, *u)).collect();
     System::every().filter(|s| shelf.has_app(*s)).map(|s| Wants { app: s.folder().to_string(), uses: uses(s), is_other: s.is_other() }).filter(|w| !w.uses.is_empty()).collect()
 }
 

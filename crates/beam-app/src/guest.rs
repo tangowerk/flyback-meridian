@@ -178,7 +178,11 @@ impl Chip for Graphics {
     }
 }
 
-fn micros() -> u64 {
+pub(crate) fn memory() -> (usize, usize) {
+    (HEAP.used(), HEAP.all())
+}
+
+pub(crate) fn micros() -> u64 {
     let (count, frequency): (u64, u64);
     // SAFETY: only reads the counter, which everybody may.
     unsafe { asm!("isb", "mrs {}, cntpct_el0", "mrs {}, cntfrq_el0", out(reg) count, out(reg) frequency, options(nostack)) };

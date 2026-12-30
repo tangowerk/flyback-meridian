@@ -382,6 +382,7 @@ impl Answer for Wish {
                 (*port as u32).put(out);
             }
             Wish::Noise => out.push(12),
+            Wish::Layout => out.push(20),
         }
     }
 
@@ -405,6 +406,7 @@ impl Answer for Wish {
             19 => Wish::Remove(String::get(from)?),
             11 => Wish::Secure { host: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), port: u32::get(from)?.try_into().ok()? },
             12 => Wish::Noise,
+            20 => Wish::Layout,
             _ => return None,
         })
     }

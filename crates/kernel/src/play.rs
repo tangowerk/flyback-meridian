@@ -3,6 +3,7 @@
 //! The display sets the pace. For every vsync core 1 gets what is held and computes the next picture, so late that it is just ready in time
 //! (`luneo_beam_emu::pace`). The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
+mod files;
 mod lace;
 #[cfg(feature = "test-keys")]
 mod lag;
@@ -35,6 +36,7 @@ use luneo_beam_usb::Clicks;
 use sha2::{Digest, Sha256};
 use later::Later;
 pub use rewind::{BACK, FORWARD, KEEP, Say};
+use files::{Pass, Steps};
 use lace::Fields;
 use rewind::Rush;
 
@@ -1012,6 +1014,8 @@ pub struct Play {
     ending: Option<u64>,
     /// Those of the app in front.
     pub calls: Calls,
+    /// What is printed on the person's keys.
+    pub keyboard: beam_app::Layout,
     /// So often it has heard since its last picture that nothing has come.
     idle: u32,
 }
@@ -1031,6 +1035,8 @@ struct Asking {
     sweep: Option<(Sweep, Vec<String>)>,
     /// Its part of the journal is on its way.
     ticket: Option<u32>,
+    pass: Pass,
+    steps: Steps,
 }
 
 /// A state that a command wants in one of the places.
@@ -1209,7 +1215,7 @@ impl Play {
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), idle: 0,
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0,
         }
     }
 
@@ -2185,6 +2191,7 @@ impl Play {
             return self.calls.end(net, door);
         }
         self.calls.poll(net, door, &self.memory.caller, now);
+        Pass::poll(self.asking.as_mut().map(|a| &mut a.pass), door, now);
         let Some(bench) = self.bench.as_mut().filter(|b| b.told.is_none()) else { return };
         let Some(wish) = bench.wish.take_if(|w| w.is_call()) else { return };
         let calls = &mut self.calls;
@@ -2231,10 +2238,12 @@ impl Play {
             && let Some(wish) = bench.wish.take_if(|w| !w.is_call())
         {
             let sweep = (wish == Wish::Journal).then(|| (Sweep::default(), self.parked.iter().filter_map(|p| Some(p.memory.own.as_ref()?.journal.clone())).collect()));
-            self.asking = Some(Asking { wish, data: Vec::new(), done: 0, answer: None, same: false, sweep, ticket: None });
+            let pass = Pass::of(&wish, self.system, &self.memory.caller);
+            self.asking = Some(Asking { wish, data: Vec::new(), done: 0, answer: None, same: false, sweep, ticket: None, pass, steps: Steps::default() });
         }
         let of_app = match self.asking.as_mut().filter(|a| a.answer.is_none()).map(|a| &mut a.wish) {
             Some(Wish::Time) => Some(Poll::Ready(Told::Time { now: date::now(), zone: date::zone().offset(date::now()) as i32 })),
+            Some(Wish::Layout) => Some(Poll::Ready(Told::Layout(self.keyboard))),
             Some(Wish::Noise) => {
                 let mut noise = [0; emu::NOISE];
                 Some(Poll::Ready(if crate::rng::fill(&mut noise) { Told::Noise(noise) } else { Told::Failed("the chip gives no random numbers".to_string()) }))
@@ -2253,13 +2262,13 @@ impl Play {
             _ if asking.answer.is_some() => Poll::Pending,
             _ if let Some(answer) = of_app => answer,
             _ if matches!(&asking.wish, Wish::Read { file, .. } if file == emu::DATA) => asking.own_data(self.memory.data.as_ref(), shelf),
-            Some(Choice::File(path)) => {
-                let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-                // One by others has only the file that it was given.
-                asking.poll(folder, self.memory.caller.by.as_ref().map(|_| name), self.system, &self.memory, shelf)
-            }
             // Its place on the card is being looked for.
             Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
+            Some(choice) if self.system.about().app => {
+                let given = if let Choice::File(path) = choice { path.rsplit_once('/') } else { None };
+                asking.app_file(given, self.system, &self.memory.caller, shelf)
+            }
+            Some(Choice::File(path)) => asking.poll(path.rsplit_once('/').unwrap_or(("", path)).0, self.system, &self.memory, shelf),
             _ => Poll::Ready(Told::Failed("it has no folder".to_string())),
         };
         if let Poll::Ready(told) = answer {
@@ -3506,8 +3515,8 @@ impl Own {
 }
 
 impl Asking {
-    /// `only`: of the files in the folder it gets to see no other one.
-    fn poll(&mut self, folder: &str, only: Option<&str>, system: System, memory: &Memory, shelf: &mut Shelf) -> Poll<Told> {
+    /// Of an emulator, with the folder of its file. Apps have `app_file`.
+    fn poll(&mut self, folder: &str, system: System, memory: &Memory, shelf: &mut Shelf) -> Poll<Told> {
         if let Some(own) = &memory.own {
             if shelf.volume(&own.path) != own.volume {
                 return Poll::Ready(Told::Failed("the storage with its hard disk isn't there any more".to_string()));
@@ -3527,17 +3536,17 @@ impl Asking {
             }
         }
         // Only names, no ways to other folders, and nothing that isn't its business.
-        let is_seen = |file: &str| system.can_load(file) && only.is_none_or(|o| o.eq_ignore_ascii_case(file));
+        let is_seen = |file: &str| system.can_load(file);
         let path = |file: &str| match () {
-            _ if only.is_none() && system.about().shared.contains(&file) && matches!(self.wish, Wish::Read { .. }) => Some(file.to_string()),
+            _ if system.about().shared.contains(&file) && matches!(self.wish, Wish::Read { .. }) => Some(file.to_string()),
             _ => (!file.contains('/') && is_seen(file)).then(|| format!("{folder}/{file}")),
         };
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
-            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise => bad(),
+            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Layout => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
-            // Until apps have a folder of their own.
+            // Only apps have a folder of their own.
             Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),
             Wish::Names => match core::task::ready!(shelf.list(User::Guest, if folder.is_empty() { "/" } else { folder })) {
                 Ok(list) => {

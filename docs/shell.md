@@ -127,7 +127,7 @@ states are in `/c64/states`, and `run` starts one from there.
   https isn't there yet. Whoever types an address may call devices at home, too; a server out there can't lead to them.
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
-- **Apps in the internet**: an app that wants to go there asks once, at the TV set, and Beam keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`
+- **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Beam keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`
   changes it. Apps never reach the devices at home, only the world outside. An app by others asks again when there is a new version of it.
 - `receive` shows the picture of a PC that sends one.
 

@@ -9,7 +9,7 @@ use std::fmt::Display;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use std::{format, fs, println, string::{String, ToString}, thread, vec, vec::Vec};
 
@@ -109,6 +109,17 @@ impl Args {
     }
 }
 
+/// Since somebody asked first.
+pub(crate) fn micros() -> u64 {
+    static BEGIN: OnceLock<Instant> = OnceLock::new();
+    BEGIN.get_or_init(Instant::now).elapsed().as_micros() as u64
+}
+
+/// Nobody counts what is in use here; there is about as much as a large room has.
+pub(crate) fn memory() -> (usize, usize) {
+    (0, 120 << 20)
+}
+
 /// As many as on the Pi.
 struct Three;
 const HANDS: usize = 3;
@@ -131,13 +142,12 @@ impl Crew for Three {
 
 struct Pc {
     pictures: [*mut u32; 2],
-    begin: Instant,
 }
 
 impl Pc {
     fn new() -> Self {
         let picture = || Vec::leak(vec![0u32; LARGEST_PICTURE.0 * LARGEST_PICTURE.1]).as_mut_ptr();
-        Self { pictures: [picture(), picture()], begin: Instant::now() }
+        Self { pictures: [picture(), picture()] }
     }
 }
 
@@ -150,17 +160,15 @@ impl Host for Pc {
     }
 
     fn micros(&self) -> u64 {
-        self.begin.elapsed().as_micros() as u64
+        micros()
     }
 
-    /// Nobody counts it here.
     fn used(&self) -> usize {
-        0
+        memory().0
     }
 
-    /// About what a large room has.
     fn all(&self) -> usize {
-        120 << 20
+        memory().1
     }
 
     fn crew(&self) -> &dyn Crew {

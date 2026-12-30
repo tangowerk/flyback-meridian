@@ -1081,6 +1081,7 @@ version = "0.1.0"
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
+ "beam-app",
  "luneo-beam-files",
  "luneo-beam-home",
  "luneo-beam-pc",
