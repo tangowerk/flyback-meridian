@@ -1213,6 +1213,7 @@ def through_time(what, qmp_path, wait, port):
     until("reset", lambda at: at == start)
     press("[e2+4b", "@2", "]4b+e2")
     assert still() == start
+    quiet(asker(wait, port)[0])
 
 
 def in_time(what):
@@ -1284,6 +1285,7 @@ def ahead(_qmp_path, wait, port):
     while "run-ahead: 1 pictures" not in wait.log().rsplit("game in 384x272", 1)[1]:
         assert time.monotonic() < end, "not in another game"
         time.sleep(0.2)
+    quiet(answered)
 
 
 def test_ahead():
@@ -4729,6 +4731,7 @@ def game_modes(again, qmp_path, wait, port):
     # Any other mode for a moment, with whole lines.
     press("m", "@0.3", "ll", "@0.3", "M", "o", "@0.3", "8", "@0.5", "o", "@0.3", "m")
     until("cut at the border", cut)
+    quiet(asker(wait, port)[0])
 
 
 def test_game_modes():
@@ -4899,6 +4902,7 @@ def interlace(qmp_path, wait, port):
     right()
     ask("end|", 'Ok("done")')
     until("the end", (720, 480))
+    quiet(answered)
 
 
 def test_interlace():
@@ -4965,6 +4969,7 @@ def crashes(qmp_path, wait, port):
     ask("freeze|", 'Ok("done")')
     ask("end|", 'Ok("done")')
     ask("guest|", 'Ok("None ')
+    quiet(asker(wait, port)[0])
 
 
 # Far too much sound, and a wrong byte in every answer: nobody can say what comes of that, but the kernel goes on.
@@ -4997,6 +5002,7 @@ def odd(_, wait, port):
         ask("start|/good.prb", 'Ok("done")')
         ask("read|/probe/video/red", 'Ok("2 \\"32')
         ask("list|/", 'Ok("')
+    quiet(answered)
 
 
 def leaves(_, wait, port):
@@ -5345,6 +5351,7 @@ def hostile(_, wait, port):
         ask("opened|", 'Ok("')
         for number in re.findall(rf"(\d+) \S*hurt{kind}\b", re.findall(r"WORLD opened\| = .*", wait.log())[-1]):
             ask(f"shut|{number}", 'Ok("done")')
+    quiet(answered)
 
 
 def test_hostile():
