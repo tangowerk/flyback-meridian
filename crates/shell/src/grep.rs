@@ -11,6 +11,8 @@ use luneo_beam_home::{Ink, Line};
 
 /// More places in a line aren't marked.
 const MOST_MARKS: usize = 100;
+/// The path of the pipe, if it stands among files.
+pub const PIPE: &str = "-";
 /// Lines around a hit.
 pub const MOST_AROUND: usize = 100;
 
@@ -37,6 +39,8 @@ pub struct Grep {
     how: How,
     /// What comes through the pipe, or files.
     input: Option<Lines>,
+    /// The pipe, if it has its turn among them.
+    pipe: Option<Input>,
     files: VecDeque<Found>,
     now: Option<Found>,
     /// Lines and hits of this one.
@@ -57,7 +61,8 @@ type Places = Vec<(usize, usize)>;
 
 impl Grep {
     pub fn on(ctx: &Ctx, input: Option<Input>, files: Vec<Found>, how: How, last: bool) -> Input {
-        Box::new(Self { ctx: ctx.clone(), how, input: input.map(Lines::on), files: files.into(), now: None, n: 0, hits: 0, around: VecDeque::new(), after: 0, said: 0, any: false, desk: Desk::default(), last })
+        let (input, pipe) = if files.is_empty() { (input, None) } else { (None, input) };
+        Box::new(Self { ctx: ctx.clone(), how, input: input.map(Lines::on), pipe, files: files.into(), now: None, n: 0, hits: 0, around: VecDeque::new(), after: 0, said: 0, any: false, desk: Desk::default(), last })
     }
 
     /// `None`: it doesn't fit.
@@ -208,7 +213,10 @@ impl Stream for Grep {
                         }
                         return Ok(None);
                     };
-                    self.input = Some(Lines::on(Files::of(&self.ctx, [found.clone()].into())?));
+                    self.input = Some(Lines::on(match self.pipe.take_if(|_| found.path == PIPE) {
+                        Some(pipe) => pipe,
+                        None => Files::of(&self.ctx, [found.clone()].into())?,
+                    }));
                     self.now = Some(found);
                     continue;
                 };

@@ -1,15 +1,16 @@
 //! Runs a line or a script. One thing at a time: only what is in front runs, so everything here stands still while a game does.
 
 use crate::{
-    commands::{self, FILTERS},
+    commands,
     expand::{self, assign, letters, matches, one, words},
     parse, path,
     regex::{Desk, Regex},
     purse::{Args, EACH, Held, Kept, MOST_TEXT, Purse},
     streams::{self, Batch, Files, Fixed, Input, Lines, Step, Stream},
-    syntax::{self, Command, Function, LARGEST, List, Pipeline, Redirect, Stage, bare},
+    table,
+    syntax::{self, After, Command, Function, LARGEST, List, Pipeline, Redirect, Stage, bare},
     text, tools,
-    work::{Ctx, Out, Port, Res, Thing, pause, says},
+    work::{Ctx, Found, NULL, Out, Port, Res, Thing, pause, says},
 };
 use alloc::{
     boxed::Box,
@@ -43,7 +44,10 @@ const LONGEST_ERROR: usize = 500;
 /// Names that one function keeps for itself.
 const MOST_LOCALS: usize = 1000;
 const PROGRAMS: &str = "/programs";
-const NULL: &str = "/dev/null";
+/// `$PATH` until somebody changes it: own scripts, and the apps.
+const PATH: &str = "/home/bin:/apps";
+/// Folders of it that count.
+const MOST_PLACES: usize = 20;
 
 type Value = Rc<Kept<String>>;
 /// Names and what they were.
@@ -60,6 +64,10 @@ pub struct State {
     exported: BTreeSet<String>,
     readonly: BTreeSet<String>,
     functions: BTreeMap<String, Rc<Kept<Rc<Function>>>>,
+    /// Those of them that are short names, and what for.
+    aliases: BTreeMap<String, Value>,
+    /// `declare -i`: what they get is calculated.
+    pub numbers: BTreeSet<String>,
     /// For the names, which every one of them has for itself.
     _names: Option<Rc<Held>>,
     /// `$0`
@@ -67,12 +75,24 @@ pub struct State {
     pub args: Args,
     pub status: i32,
     pub settings: &'static [&'static str],
+    /// `$LINENO`
+    pub line: u32,
+    /// `$_`: the last word of the command before.
+    pub last: String,
+    /// Where `$SECONDS` counts from.
+    pub begun: u64,
     /// `set -e`, `set -u`, `set -f`, `set -x`, `set -o pipefail`
     fails: bool,
     pub strict: bool,
     pub plain: bool,
     traced: bool,
     all_count: bool,
+    /// `set -a`: whatever gets a value is exported.
+    exports: bool,
+    /// `set -E`: functions have the `trap` for errors, too.
+    inherits: bool,
+    /// Where `exec` led all that follows.
+    turned: Option<Rc<Turned>>,
     /// Where `getopts` is: the word, and the letter in it.
     getopts: (usize, usize),
     /// An error that ends the script.
@@ -89,12 +109,45 @@ pub struct State {
 
 #[derive(Clone, Default)]
 struct Traps {
-    exit: Option<Program>,
+    exit: Option<Trap>,
     /// When somebody stops it.
-    stop: Option<Program>,
+    stop: Option<Trap>,
+    /// When a command fails.
+    error: Option<Trap>,
+}
+
+/// The commands, and how they were typed.
+#[derive(Clone)]
+struct Trap {
+    text: Value,
+    list: Program,
+}
+
+/// `exec > file` and the like.
+struct Turned {
+    sink: Option<Pipe>,
+    file: Option<String>,
+    input: Option<Source>,
+    errors: Errors,
 }
 
 impl State {
+    /// For the prompt: with what every line may count on.
+    pub fn new() -> Self {
+        let mut s = Self::default();
+        // There is room for it at the start.
+        let _ = s.set("PATH", PATH.into());
+        s.exported.insert("PATH".into());
+        s
+    }
+
+    /// The folders where names of scripts and apps are looked for.
+    pub fn places(&self) -> Vec<String> {
+        let all = self.vars.get("PATH").map_or("", |p| &p.it);
+        // An empty one is the folder one is in, as elsewhere.
+        all.split(':').filter(|_| !all.is_empty()).take(MOST_PLACES).map(|p| path::whole(&self.folder, p)).collect()
+    }
+
     pub fn random(&mut self) -> u32 {
         self.seed = self.seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
         self.seed >> 16 & 0x7FFF
@@ -120,8 +173,16 @@ impl State {
             return Err(format!("{name}: too much text for a value"));
         }
         self.may_change(name)?;
+        if self.exports && self.exported.len() < MOST_LOCALS {
+            self.exported.insert(name.into());
+        }
         let held = self.purse.keep(name.len() + value.len() + EACH).map_err(|why| format!("{name}: {why}"))?;
         Ok(self.vars.insert(name.into(), Kept::new(value, held)))
+    }
+
+    /// Whether `set` with this word means the values of the script, not a setting.
+    fn is_words(&self, word: &str) -> bool {
+        self.traps.is_some() && !self.settings.iter().any(|s| path::same(s, word))
     }
 
     pub fn may_change(&self, name: &str) -> Res<()> {
@@ -134,6 +195,23 @@ impl State {
         let names = self.purse.take(names.map(|n| n.len() + EACH / 2).sum())?;
         // What the functions around it were before is theirs.
         Ok(Self { _names: Some(Rc::new(names)), traps: None, locals: vec![Vec::new(); self.locals.len().min(1)], ..self.clone() })
+    }
+
+    /// `set -e`, or `set +e` if not `on`. `name`: that of `set -o name`.
+    fn switch(&mut self, letter: char, name: &str, on: bool) -> Res<()> {
+        *match (letter, name) {
+            ('e', _) | ('o', "errexit") => &mut self.fails,
+            ('u', _) | ('o', "nounset") => &mut self.strict,
+            ('f', _) | ('o', "noglob") => &mut self.plain,
+            ('x', _) | ('o', "xtrace") => &mut self.traced,
+            ('a', _) | ('o', "allexport") => &mut self.exports,
+            ('E', _) | ('o', "errtrace") => &mut self.inherits,
+            ('o', "pipefail") => &mut self.all_count,
+            ('o', "posix") => return Ok(()),
+            ('o', _) => return Err(format!("set: -o {name} isn't known")),
+            _ => return Err(format!("set: there is no -{letter}. {}", table::how_to("set"))),
+        } = on;
+        Ok(())
     }
 
     fn local(&mut self, name: &str) {
@@ -170,6 +248,8 @@ enum Errors {
     Null,
     File(String),
     Out,
+    /// Into this one, wherever the words go.
+    Pipe(Pipe),
     /// The screen, and back to where the line came from.
     Elsewhere,
 }
@@ -189,8 +269,12 @@ pub struct Env {
     port: Rc<RefCell<Port>>,
     pub columns: usize,
     pub state: Rc<RefCell<State>>,
-    /// `None`: the screen.
+    /// `None`: the screen, or `file`.
     sink: Option<Pipe>,
+    /// Where `exec` led the words: they go behind what is there.
+    file: Option<String>,
+    /// What of that it has seen.
+    turned: Option<Rc<Turned>>,
     input: Option<Source>,
     errors: Errors,
     /// The line came from there, wherever its errors go.
@@ -222,8 +306,10 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
         (s.folder, s.fatal, s.steps) = (ctx.folder.clone(), false, 0);
         s.seed ^= ctx.port.borrow().now as u32;
         s.locals.clear();
+        // At the prompt it only counts for its line.
+        s.turned = None;
     }
-    let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, input: None, errors: Errors::Screen, elsewhere: false, apart: false, talks, asked: false, depth: 0 };
+    let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, file: None, turned: None, input: None, errors: Errors::Screen, elsewhere: false, apart: false, talks, asked: false, depth: 0 };
     run(env, Rc::new(list)).await;
     Ok(())
 }
@@ -236,8 +322,8 @@ const MOST_SHOWN: usize = 200;
 /// A line from elsewhere: it changes nothing for the prompt, asks nobody, and its words go back as text. The screen shows them, too.
 pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> {
     let list = Rc::new(syntax::parse(&line, true)?);
-    let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, fatal: false, steps: 0, status: 0, locals: Vec::new(), ..state.borrow().copy()? }));
-    let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, input: None, errors: Errors::Elsewhere, elsewhere: true, apart: true, talks: false, asked: false, depth: 0 };
+    let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, fatal: false, steps: 0, status: 0, locals: Vec::new(), turned: None, ..state.borrow().copy()? }));
+    let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Elsewhere, elsewhere: true, apart: true, talks: false, asked: false, depth: 0 };
     let mut running = Running::new(env, |env| run(env, list));
     // Bytes may end within a line.
     let (mut begun, mut shown) = (String::new(), 0);
@@ -289,6 +375,10 @@ pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res
 }
 
 impl Env {
+    pub fn now(&self) -> u64 {
+        self.port.borrow().now
+    }
+
     pub fn ctx(&self) -> Ctx {
         let s = self.state.borrow();
         Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, before: false, elsewhere: self.elsewhere, sure: s.sure, moved: Rc::default() }
@@ -312,6 +402,15 @@ impl Env {
         env
     }
 
+    /// Goes where the last `exec` led.
+    fn follow(&mut self) {
+        let Some(new) = self.state.borrow().turned.clone() else { return };
+        if self.turned.as_ref().is_none_or(|old| !Rc::ptr_eq(old, &new)) {
+            (self.sink, self.file, self.input, self.errors) = (new.sink.clone(), new.file.clone(), new.input.clone(), new.errors.clone());
+            self.turned = Some(new);
+        }
+    }
+
     /// Between two commands: lets the main loop have its turn, and waits while a game is in front.
     async fn step(&self) {
         let steps = {
@@ -333,6 +432,10 @@ impl Env {
 
     /// Among the errors, but none.
     async fn complain(&self, why: String) {
+        // `grep -s`: only the code says it.
+        if why.is_empty() {
+            return;
+        }
         let ctx = self.ctx();
         let line = text::line(Ink::Normal, text::short(why, LONGEST_ERROR));
         match (&self.errors, &self.sink) {
@@ -342,7 +445,7 @@ impl Env {
                 let _ = streams::store(&ctx, Fixed::row(line), path, true).await;
                 self.port.borrow_mut().reads = reads;
             }
-            (Errors::Out, Some(pipe)) => pump(pipe, Fixed::row(line)).await.unwrap_or(()),
+            (Errors::Pipe(pipe), _) | (Errors::Out, Some(pipe)) => pump(pipe, Fixed::row(line)).await.unwrap_or(()),
             (Errors::Elsewhere, _) => {
                 poll_fn(|_| if self.port.borrow().heard.errors.len() < MOST_HEARD { Poll::Ready(()) } else { Poll::Pending }).await;
                 self.port.borrow_mut().heard.errors.extend((text::flat(&line) + "\n").bytes());
@@ -418,7 +521,7 @@ impl Running {
     /// `make` gets the environment whose words come out here.
     fn new(env: Env, make: impl FnOnce(Env) -> Going) -> Self {
         let pipe = Pipe::default();
-        let env = Env { sink: Some(pipe.clone()), talks: false, ..env };
+        let env = Env { sink: Some(pipe.clone()), file: None, talks: false, ..env };
         Self { going: Some(make(env)), pipe, end: Rc::new(Cell::new(Flow::Next)), waits: false, late: None }
     }
 }
@@ -487,8 +590,18 @@ impl Stream for Shared {
     }
 }
 
+/// A reader that somebody has taken out: it goes back also if nobody waits for it any more.
+struct Taken<'a>(&'a Source, Option<Reader>);
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        *self.0.borrow_mut() = self.1.take();
+    }
+}
+
 async fn read_line(source: &Source) -> Res<Option<Thing>> {
-    let Some(mut reader) = source.borrow_mut().take() else { return Ok(None) };
+    let mut taken = Taken(source, source.borrow_mut().take());
+    let Some(reader) = &mut taken.1 else { return Ok(None) };
     let mut result = Ok(None);
     if reader.ready.is_empty() {
         match reader.lines.next().await {
@@ -500,7 +613,6 @@ async fn read_line(source: &Source) -> Res<Option<Thing>> {
     if result.is_ok() {
         result = Ok(reader.ready.pop_front());
     }
-    *source.borrow_mut() = Some(reader);
     result
 }
 
@@ -526,6 +638,7 @@ pub async fn capture(env: &Env, list: Rc<List>) -> Res<String> {
     Ok(text::decode(&bytes).trim_end_matches('\n').into())
 }
 
+#[inline(never)]
 fn run(mut env: Env, list: Rc<List>) -> Going {
     Box::pin(async move {
         env.depth += 1;
@@ -535,14 +648,17 @@ fn run(mut env: Env, list: Rc<List>) -> Going {
         }
         for chain in list.iter() {
             env.step().await;
-            let looked_at = |last: bool| Env { asked: env.asked || !last, ..env.clone() };
-            let mut flow = pipeline(&looked_at(chain.rest.is_empty()), &chain.first).await;
+            // How all but the last one ends is looked at.
+            let looked_at = |env: &Env, last: bool| Env { asked: env.asked || !last, ..env.clone() };
+            env.follow();
+            let mut flow = pipeline(&looked_at(&env, chain.rest.is_empty()), &chain.first).await;
             for (i, (and, next)) in chain.rest.iter().enumerate() {
                 if flow != Flow::Next {
                     break;
                 }
                 if (env.state.borrow().status == 0) == *and {
-                    flow = pipeline(&looked_at(i + 1 == chain.rest.len()), next).await;
+                    env.follow();
+                    flow = pipeline(&looked_at(&env, i + 1 == chain.rest.len()), next).await;
                 }
             }
             if flow == Flow::Next && env.state.borrow().fatal {
@@ -568,11 +684,39 @@ async fn pipeline(env: &Env, p: &Pipeline) -> Flow {
         }
     };
     env.port.borrow_mut().reads = reads;
-    let mut s = env.state.borrow_mut();
     if p.not {
+        let mut s = env.state.borrow_mut();
         s.status = (s.status == 0) as i32;
     }
-    if flow == Flow::Next && s.fails && !asked && s.status != 0 { Flow::Exit } else { flow }
+    if flow != Flow::Next || asked || env.state.borrow().status == 0 {
+        return flow;
+    }
+    let is_one = p.stages.last().is_some_and(|s| matches!(s.command, Command::Simple { .. } | Command::Sub(_) | Command::Math(_) | Command::Test(_)));
+    if is_one && let Some(flow) = failed(env).await {
+        return flow;
+    }
+    if env.state.borrow().fails { Flow::Exit } else { flow }
+}
+
+/// `trap '...' ERR`. It isn't there while it runs, and what fails counts afterwards as it did.
+async fn failed(env: &Env) -> Option<Flow> {
+    let (trap, status) = {
+        let mut s = env.state.borrow_mut();
+        if !s.locals.is_empty() && !s.inherits {
+            return None;
+        }
+        (s.traps.as_mut()?.error.take()?, s.status)
+    };
+    let flow = run(env.clone(), trap.list.it.clone()).await;
+    let mut s = env.state.borrow_mut();
+    if let Some(traps) = &mut s.traps {
+        traps.error.get_or_insert(trap);
+    }
+    if flow != Flow::Next {
+        return Some(flow);
+    }
+    s.status = status;
+    None
 }
 
 async fn stages(env: &Env, p: &Pipeline) -> Res<Flow> {
@@ -608,9 +752,19 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>, late: &Late) ->
         && !all.iter().filter_map(bare).any(|w| RUNS.contains(&w))
     {
         env.port.borrow_mut().code = None;
-        let (words, held) = words(env, all, commands::finds_files).await?;
+        let (mut words, held) = words(env, all, commands::finds_files).await?;
+        let known = table::resolve(&mut words, false).ok_or("a command is missing")?;
         let input = input.or_else(|| shared(env, &words[0].text));
-        return Ok(Box::new(Holds(stream(env, words, input, false, false).await?, held)));
+        let result = stream(env, words, input, false, false).await;
+        Box::pin(told(env, known)).await;
+        let input = match result {
+            Ok(input) => input,
+            Err(why) => {
+                env.report(blamed(env, known, known.name, why)).await;
+                return Ok(commands::none());
+            }
+        };
+        return Ok(Box::new(Holds(Box::new(Told { env: env.clone(), known, input }), held)));
     }
     let input = input.map(|i| env.with_input(Some(i)).input).unwrap_or(env.input.clone());
     let env = Env { input, ..env.clone() };
@@ -630,7 +784,7 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>, late: &Late) ->
 }
 
 fn shared(env: &Env, command: &str) -> Option<Input> {
-    let source = env.input.clone().filter(|_| FILTERS.iter().any(|f| path::same(f, command)))?;
+    let source = env.input.clone().filter(|_| table::find(command).is_some_and(|c| c.is_filter()))?;
     Some(Box::new(Shared(source)))
 }
 
@@ -656,14 +810,36 @@ struct Ways {
     out: Option<(String, bool)>,
 }
 
+/// Names that aren't files: 0, 1 and 2 as they are, and whoever sits there.
+fn device(name: &str) -> Option<u8> {
+    Some(match name.strip_prefix("/dev/")? {
+        "stdin" | "fd/0" => 0,
+        "stdout" | "fd/1" => 1,
+        "stderr" | "fd/2" => 2,
+        "tty" | "console" => 3,
+        _ => return None,
+    })
+}
+
 async fn ways(env: &mut Env, all: &[Redirect]) -> Res<Ways> {
     let mut ways = Ways::default();
+    // `2>&1` from outside means what was there, not the file that this one writes.
+    if matches!(env.errors, Errors::Out) && !all.is_empty() {
+        errors_to_out(env, &ways);
+    }
     for r in all {
         match r {
             Redirect::In(word) => {
                 let name = one(env, word).await?;
                 let ctx = env.ctx();
-                ways.input = Some(if name == NULL { Fixed::of([]) } else { Files::of(&ctx, vec![ctx.find(&ctx.whole(&name)).await?])? });
+                match device(&name) {
+                    Some(3) => {
+                        env.input = None;
+                        ways.input = Some(Box::new(Person(ctx)));
+                    }
+                    Some(_) => (),
+                    None => ways.input = Some(Files::of(&ctx, vec![ctx.find(&ctx.whole(&name)).await?])?),
+                }
             }
             Redirect::Here(word) => {
                 let text = one(env, word).await?;
@@ -671,50 +847,97 @@ async fn ways(env: &mut Env, all: &[Redirect]) -> Res<Ways> {
                 ways.input = Some(Box::new(Holds(tools::raw(text), held)));
             }
             Redirect::Out(word, append) => {
-                // Two files get something: the last one all, the others are only made.
-                let old = ways.out.replace((one(env, word).await?, *append));
-                if let Some((old, append)) = old {
-                    store(env, Fixed::of([]), &old, append).await?;
-                }
+                let name = one(env, word).await?;
+                out_to(env, &mut ways, name, *append).await?;
             }
             Redirect::Error(word, append) => {
                 let name = one(env, word).await?;
-                env.errors = if name == NULL {
-                    Errors::Null
-                } else {
-                    let whole = env.ctx().whole(&name);
-                    if !append {
-                        store(env, Fixed::of([]), &whole, false).await?;
+                match device(&name) {
+                    Some(1) => errors_to_out(env, &ways),
+                    Some(3) => env.errors = if env.elsewhere { Errors::Elsewhere } else { Errors::Screen },
+                    Some(_) => (),
+                    None if name == NULL => env.errors = Errors::Null,
+                    None => {
+                        let whole = env.ctx().whole(&name);
+                        if !append {
+                            store(env, Fixed::of([]), &whole, false).await?;
+                        }
+                        env.errors = Errors::File(whole);
                     }
-                    Errors::File(whole)
-                };
+                }
             }
             Redirect::Both(word, append) => {
-                let old = ways.out.replace((one(env, word).await?, *append));
-                if let Some((old, append)) = old {
-                    store(env, Fixed::of([]), &old, append).await?;
-                }
-                env.errors = Errors::Out;
+                let name = one(env, word).await?;
+                out_to(env, &mut ways, name, *append).await?;
+                errors_to_out(env, &ways);
             }
             Redirect::NoErrors => env.errors = Errors::Null,
             Redirect::NoOut => ways.out = Some((NULL.into(), false)),
-            Redirect::ErrorToOut => env.errors = Errors::Out,
-            Redirect::OutToError => match env.errors.clone() {
-                Errors::Screen | Errors::Elsewhere => env.sink = None,
-                Errors::Null => ways.out = Some((NULL.into(), false)),
-                Errors::File(name) => ways.out = Some((name, true)),
-                Errors::Out => (),
-            },
+            Redirect::ErrorToOut => errors_to_out(env, &ways),
+            Redirect::OutToError => out_to_errors(env, &mut ways),
+            Redirect::Same => (),
         }
+    }
+    if ways.out.is_none() {
+        ways.out = env.file.clone().map(|f| (f, true));
     }
     Ok(ways)
 }
 
-async fn store(env: &Env, mut input: Input, file: &str, append: bool) -> Res<()> {
-    if file == NULL {
-        while input.next().await?.is_some() {}
-        return Ok(());
+async fn out_to(env: &mut Env, ways: &mut Ways, name: String, append: bool) -> Res<()> {
+    match device(&name) {
+        Some(2) => out_to_errors(env, ways),
+        Some(3) => (env.sink, env.file, ways.out) = (None, None, None),
+        Some(_) => (),
+        None => {
+            // Two files get something: the last one all, the others are only made.
+            if let Some((old, append)) = ways.out.replace((name, append)) {
+                store(env, Fixed::of([]), &old, append).await?;
+                if matches!(env.errors, Errors::Out) {
+                    env.errors = Errors::File(old);
+                }
+            }
+        }
     }
+    Ok(())
+}
+
+fn out_to_errors(env: &mut Env, ways: &mut Ways) {
+    match env.errors.clone() {
+        Errors::Screen | Errors::Elsewhere => (env.sink, env.file, ways.out) = (None, None, None),
+        Errors::Null => ways.out = Some((NULL.into(), false)),
+        Errors::File(name) => ways.out = Some((name, true)),
+        Errors::Pipe(pipe) => (env.sink, env.file, ways.out) = (Some(pipe), None, None),
+        Errors::Out => (),
+    }
+}
+
+/// `2>&1`: where the words go now, whatever comes behind it.
+fn errors_to_out(env: &mut Env, ways: &Ways) {
+    env.errors = match (&ways.out, &env.sink, &env.file) {
+        (Some((file, _)), ..) if file == NULL => Errors::Null,
+        (Some(_), ..) => Errors::Out,
+        (None, Some(pipe), _) => Errors::Pipe(pipe.clone()),
+        (None, None, Some(file)) if file == NULL => Errors::Null,
+        (None, None, Some(file)) => Errors::File(file.clone()),
+        // What comes back from elsewhere knows the difference between both.
+        _ => Errors::Out,
+    };
+}
+
+/// `< /dev/tty`: what somebody types, although something else comes through the pipe.
+struct Person(Ctx);
+
+impl Stream for Person {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            let line = self.0.ask_line().await;
+            Ok(Some(Batch::Things(vec![Thing::Row(text::line(Ink::Normal, line), None)])))
+        })
+    }
+}
+
+async fn store(env: &Env, input: Input, file: &str, append: bool) -> Res<()> {
     streams::store(&env.ctx(), input, file, append).await
 }
 
@@ -722,6 +945,7 @@ async fn store(env: &Env, mut input: Input, file: &str, append: bool) -> Res<()>
 fn close<'a>(env: &'a Env, stage: Rc<Stage>, input: Option<Input>) -> Pin<Box<dyn Future<Output = Res<Flow>> + 'a>> {
     Box::pin(async move {
         let mut env = env.clone();
+        env.state.borrow_mut().line = stage.line;
         // What an error says goes where this stage has it.
         let mut out = None;
         let result = match ways(&mut env, &stage.redirects).await {
@@ -753,12 +977,22 @@ fn with_ways<'a>(env: &'a Env, stage: Rc<Stage>, input: Option<Input>, ways: Way
         if let Command::Simple { .. } = &stage.command {
             return simple(env, &stage, input, ways.out).await;
         }
+        // An `exec` in there leads elsewhere only as long as it is all led somewhere.
+        let before = (input.is_some() || !stage.redirects.is_empty()).then(|| env.state.borrow().turned.clone());
         let env = env.with_input(input);
-        let Some((file, append)) = ways.out else { return Ok(compound(env, stage).await) };
-        let running = Running::new(env.clone(), |env| compound(env, stage));
-        let end = running.end.clone();
-        store(&env, Box::new(running), &file, append).await?;
-        Ok(end.get())
+        let state = env.state.clone();
+        let result = match ways.out {
+            None => Ok(compound(env, stage).await),
+            Some((file, append)) => {
+                let running = Running::new(env.clone(), |env| compound(env, stage));
+                let end = running.end.clone();
+                store(&env, Box::new(running), &file, append).await.map(|()| end.get())
+            }
+        };
+        if let Some(before) = before {
+            state.borrow_mut().turned = before;
+        }
+        result
     })
 }
 
@@ -773,6 +1007,7 @@ fn turn(flow: Flow) -> Option<Flow> {
     }
 }
 
+#[inline(never)]
 fn compound(env: Env, stage: Rc<Stage>) -> Going {
     Box::pin(async move {
         match inside(&env, &stage.command).await {
@@ -827,6 +1062,25 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
                 }
             }
         }
+        Command::Count { parts: [start, when, step], body } => {
+            let work = async |word: &syntax::Word| -> Res<bool> {
+                let text = one(env, word).await?;
+                // Nothing is a yes.
+                Ok(text.trim().is_empty() || expand::math(env, &text).await? != 0)
+            };
+            work(start).await?;
+            env.status(0);
+            loop {
+                env.step().await;
+                if !work(when).await? {
+                    break;
+                }
+                if let Some(flow) = turn(run(env.clone(), body.clone()).await) {
+                    return Ok(flow);
+                }
+                work(step).await?;
+            }
+        }
         Command::While { until, test: when, body } => {
             let mut status = 0;
             loop {
@@ -849,12 +1103,19 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
         Command::Case { word, arms } => {
             let text: Vec<char> = one(env, word).await?.chars().collect();
             env.status(0);
-            for (patterns, list) in arms {
+            let mut goes_on = false;
+            for (patterns, list, after) in arms {
                 for p in patterns {
-                    if matches(&letters(env, p).await?, &text, false) {
-                        return Ok(run(env.clone(), list.clone()).await);
-                    }
+                    goes_on = goes_on || matches(&letters(env, p).await?, &text, false);
                 }
+                if !goes_on {
+                    continue;
+                }
+                let flow = run(env.clone(), list.clone()).await;
+                if flow != Flow::Next || *after == After::End {
+                    return Ok(flow);
+                }
+                goes_on = *after == After::Through;
             }
         }
         Command::Math(word) => {
@@ -871,6 +1132,7 @@ async fn inside(env: &Env, command: &Command) -> Res<Flow> {
         Command::Function(name, function) => {
             let mut s = env.state.borrow_mut();
             let held = s.purse.keep(function.size + name.len() + EACH)?;
+            s.aliases.remove(name);
             s.functions.insert(name.clone(), Kept::new(function.clone(), held));
             drop(s);
             env.status(0);
@@ -901,8 +1163,16 @@ fn fits<'a>(env: &'a Env, test: &'a syntax::Test) -> Pin<Box<dyn Future<Output =
         for w in all {
             words.push(one(env, w).await?);
         }
-        tools::test(&env.ctx(), &words.iter().map(String::as_str).collect::<Vec<_>>()).await
+        is_true(env, &words.iter().map(String::as_str).collect::<Vec<_>>()).await
     })
+}
+
+/// Of the shell itself it has one question: whether there is such a value.
+async fn is_true(env: &Env, words: &[&str]) -> Res<bool> {
+    match words {
+        ["-v", name] => Ok(expand::find(env, name).await.is_some()),
+        _ => tools::test(&env.ctx(), words).await,
+    }
 }
 
 /// `name = value`: Beam's way to change a setting or a value of a guest.
@@ -959,8 +1229,8 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
     env.status(if all.is_empty() { 0 } else { env.state.borrow().status });
     let (words, _held) = words(env, all, commands::finds_files).await?;
     let Some(first) = words.first().map(|w| w.text.clone()) else {
-        for (name, word) in assigns {
-            let value = one(env, word).await?;
+        for a in assigns {
+            let (name, value) = (&a.name, expand::given(env, a).await?);
             if env.state.borrow().traced {
                 env.complain(format!("+ {name}={}", parse::quote(&value, false))).await;
             }
@@ -971,52 +1241,148 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
         }
         return Ok(Flow::Next);
     };
-    // Only for this command.
-    let mut before = Vec::new();
-    for (name, word) in assigns {
-        let value = one(env, word).await?;
-        let old = env.state.borrow_mut().change(name, value);
-        match old {
+    if words.len() == 1 && first == "exec" && !env.state.borrow().functions.contains_key("exec") {
+        let file = out.as_ref().map(|o| o.0.clone());
+        if let Some((file, append)) = out {
+            store(env, Fixed::of([]), &file, append).await?;
+        }
+        if !stage.redirects.is_empty() {
+            let env = env.with_input(input);
+            let turned = Turned { sink: env.sink.filter(|_| file.is_none()), file, input: env.input, errors: env.errors };
+            env.state.borrow_mut().turned = Some(Rc::new(turned));
+        }
+        env.status(0);
+        return Ok(Flow::Next);
+    }
+    let last = words.last().map(|w| w.text.clone()).unwrap_or_default();
+    let mut given = Vec::new();
+    for a in assigns {
+        given.push((a.name.clone(), expand::given(env, a).await?));
+    }
+    let result = only_here(env, given, boxed(env, &first, words, input, out)).await;
+    env.state.borrow_mut().last = last;
+    result
+}
+
+/// Runs a command that has these values, and nobody afterwards.
+async fn only_here(env: &Env, given: Vec<(String, String)>, going: impl Future<Output = Res<Flow>>) -> Res<Flow> {
+    let (mut before, mut exported, mut result) = (Vec::new(), Vec::new(), Ok(Flow::Next));
+    for (name, value) in given {
+        let mut s = env.state.borrow_mut();
+        match s.change(&name, value) {
             Ok(old) => before.push((name.clone(), old)),
             Err(why) => {
-                env.state.borrow_mut().restore(before);
-                return Err(why);
+                result = Err(why);
+                break;
             }
         }
+        if s.exported.insert(name.clone()) {
+            exported.push(name);
+        }
     }
-    let result = command(env, &first, words, input, out).await;
-    env.state.borrow_mut().restore(before);
+    if result.is_ok() {
+        result = going.await;
+    }
+    let mut s = env.state.borrow_mut();
+    for name in &exported {
+        s.exported.remove(name);
+    }
+    s.restore(before);
     result
+}
+
+/// It is made here, so that nobody who only waits for it has the room for that on the stack.
+#[inline(never)]
+fn boxed<'a>(env: &'a Env, first: &'a str, words: Vec<parse::Word>, input: Option<Input>, out: Option<(String, bool)>) -> Pin<Box<dyn Future<Output = Res<Flow>> + 'a>> {
+    Box::pin(command(env, first, words, input, out))
 }
 
 async fn command(env: &Env, first: &str, mut words: Vec<parse::Word>, input: Option<Input>, out: Option<(String, bool)>) -> Res<Flow> {
     if env.state.borrow().traced {
         env.complain(format!("+ {}", words.iter().map(|w| parse::quote(&w.text, false)).collect::<Vec<_>>().join(" "))).await;
     }
-    let mut first = first;
     let mut function = env.state.borrow().functions.get(first).cloned();
     let mut ends = false;
-    // These only stand in front of another one.
-    let name;
-    while function.is_none() && matches!(first, "command" | "exec" | "builtin") && words.get(1).is_some_and(|w| !w.text.starts_with('-')) {
-        ends |= first == "exec";
-        words.remove(0);
-        if !matches!(&*words[0].text, "command" | "exec" | "builtin") {
-            name = words[0].text.clone();
-            first = &name;
+    while function.is_none() {
+        table::resolve(&mut words, false);
+        // These only stand in front of another one.
+        if words.len() > 2 && words[0].text == "command" && words[1].text == "-p" {
+            words.remove(1);
+        }
+        if !matches!(&*words[0].text, "command" | "exec") || words.get(1).is_none_or(|w| w.text.starts_with('-')) {
             break;
         }
+        ends |= words.remove(0).text == "exec";
     }
-    if let Some(option) = [("egrep", "-E"), ("fgrep", "-F")].iter().find(|o| o.0 == first && function.is_none()) {
-        words[0].text = "grep".into();
-        words.insert(1, parse::Word { text: option.1.into(), quoted: false });
-        first = "grep";
+    let name = words[0].text.clone();
+    let known = table::find(if name == "[" { "test" } else { &name }).filter(|_| function.is_none());
+    let result = Box::pin(known_command(env, function.take(), words, input, out)).await;
+    let Some(known) = known else { return result };
+    // It went on with the rest, but not all is well.
+    let faults = Box::pin(told(env, known)).await;
+    let flow = result.map_err(|why| blamed(env, known, &name, why))?;
+    if faults && env.state.borrow().status == 0 {
+        env.status(known.trouble());
     }
-    let flow = Box::pin(known_command(env, first, function.take(), words, input, out)).await?;
     Ok(if ends && flow == Flow::Next { Flow::Exit } else { flow })
 }
 
-async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Function>>>>, mut words: Vec<parse::Word>, input: Option<Input>, mut out: Option<(String, bool)>) -> Res<Flow> {
+/// An error of a command begins with its name, and says by its code whether it was used wrongly.
+fn blamed(env: &Env, known: &table::Command, name: &str, why: String) -> String {
+    env.port.borrow_mut().failure.get_or_insert(if why.contains("Use: ") { 2 } else { known.trouble() });
+    // Also by the one before it in the pipe.
+    let is_named = why.split_once(':').is_some_and(|(first, _)| first == name || table::find(first).is_some());
+    if is_named || why.is_empty() { why } else { format!("{name}: {why}") }
+}
+
+/// Says what a command couldn't do of all it was to do. True: there was something.
+async fn told(env: &Env, known: &table::Command) -> bool {
+    let faults = take(&mut env.port.borrow_mut().faults);
+    let any = !faults.is_empty();
+    for why in faults {
+        let why = blamed(env, known, known.name, why);
+        env.complain(why).await;
+    }
+    if any {
+        env.port.borrow_mut().failure = None;
+    }
+    any
+}
+
+/// A command whose words go on through a pipe. An error on the way isn't its end for the next one: a file that is written from it stays as it was.
+struct Told {
+    env: Env,
+    known: &'static table::Command,
+    input: Input,
+}
+
+impl Stream for Told {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            let batch = self.input.next().await;
+            told(&self.env, self.known).await;
+            batch.map_err(|why| blamed(&self.env, self.known, self.known.name, why))
+        })
+    }
+
+    fn seek(&mut self, at: u64) -> bool {
+        self.input.seek(at)
+    }
+
+    fn address(&mut self, at: u64) -> bool {
+        self.input.address(at)
+    }
+
+    fn is_open(&self) -> bool {
+        self.input.is_open()
+    }
+
+    fn is_talk(&self) -> bool {
+        self.input.is_talk()
+    }
+}
+
+async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut words: Vec<parse::Word>, input: Option<Input>, mut out: Option<(String, bool)>) -> Res<Flow> {
     let purse = env.state.borrow().purse.clone();
     let args = |words: &[parse::Word]| words[1..].iter().map(|w| w.text.clone()).collect::<Vec<_>>();
     if let Some(f) = function {
@@ -1024,23 +1390,27 @@ async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Funct
         let going = |env: Env| call(env, f, args);
         return through(env.with_input(input), out, going).await;
     }
-    if matches!(first, "sh" | "bash" | "dash") {
+    let name = words[0].text.clone();
+    let first = name.as_str();
+    // Those of the shell itself: their options are taken out here.
+    let mut flags = Vec::new();
+    if let Some(row) = table::find(first).filter(|c| c.is_shell()) {
+        let rest;
+        (flags, rest) = row.take(words.split_off(1))?;
+        words.extend(rest);
+    }
+    let flags = &flags[..];
+    if first == "sh" {
         // Any text is a script then, whatever its name is.
-        let read = |text: &str| syntax::sized(text, false).and_then(|(list, size)| Ok(Kept::new(Rc::new(list), purse.take(size)?)));
+        let read = |text: &str| sized(env, text, false).and_then(|(list, size)| Ok(Kept::new(Rc::new(list), purse.take(size)?)));
         words.remove(0);
-        let (name, body) = match words.first().map(|w| w.text.as_str()) {
-            Some("-c") => {
-                words.remove(0);
-                let text = words.first().ok_or("sh: -c what?")?.text.clone();
-                if words.len() > 1 {
-                    words.remove(0);
-                }
-                (if words[0].text == text { first.into() } else { words[0].text.clone() }, Some(read(&text)?))
-            }
-            Some(option) if option.starts_with('-') => return Err(format!("sh: there is no {option}, only -c. set {option} in the script does it")),
-            Some(name) => (env.ctx().find(&env.ctx().whole(name)).await?.path, None),
-            None => {
-                let mut input = input.or_else(|| env.input.clone().map(|s| Box::new(Shared(s)) as Input)).ok_or("sh: which script? Use: sh file [word ...], or sh -c text")?;
+        let how: table::Flags = flags.iter().filter(|f| f.0 != 'c').cloned().collect();
+        let text = flags.iter().rfind(|f| f.0 == 'c').map(|f| &f.1);
+        let (name, body) = match (text, words.first()) {
+            (Some(text), name) => (name.map_or("sh".into(), |w| w.text.clone()), Some(read(text)?)),
+            (None, Some(name)) => (env.ctx().find(&env.ctx().whole(&name.text)).await?.path, None),
+            (None, None) => {
+                let mut input = input.or_else(|| env.input.clone().map(|s| Box::new(Shared(s)) as Input)).ok_or_else(|| format!("sh: which script? {}", table::how_to("sh")))?;
                 let mut text = Vec::new();
                 while let Some(batch) = input.next().await? {
                     text.extend(batch.bytes());
@@ -1050,37 +1420,29 @@ async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Funct
                 }
                 let args = Args::new(&purse, Vec::new())?;
                 let body = Some(read(&text::decode(&text))?);
-                return through(env.clone(), out, |env| script(env, first.into(), body, args)).await;
+                return through(env.clone(), out, |env| script(env, first.into(), body, args, how)).await;
             }
         };
-        let args = Args::new(&purse, args(&words))?;
-        return through(env.with_input(input), out, |env| script(env, name, body, args)).await;
+        let args = Args::new(&purse, words.iter().skip(1).map(|w| w.text.clone()).collect())?;
+        return through(env.with_input(input), out, |env| script(env, name, body, args, how)).await;
     }
-    if matches!(first, "eval" | "." | "source" | "alias") {
-        let list = if matches!(first, "eval" | "alias") {
+    if matches!(first, "eval" | ".") {
+        let list = if first == "eval" {
             let mut text = args(&words);
-            if first == "alias" {
-                if text.is_empty() {
-                    return Err("alias: which one? Use: alias ll='ls -l'".into());
-                }
-                for a in &mut text {
-                    let (name, what) = a.split_once('=').filter(|(n, _)| syntax::is_name(n)).ok_or_else(|| format!("alias: {a} isn't like ll='ls -l'"))?;
-                    // `alias ls='ls -a'` means the command, not itself.
-                    let own = if what.split(' ').next() == Some(name) { "command " } else { "" };
-                    *a = format!("{name}() {{ {own}{what} \"$@\"; }};");
-                }
+            if text.first().is_some_and(|t| t == "--") {
+                text.remove(0);
             }
-            let (list, size) = syntax::sized(&text.join(" "), true)?;
+            let (list, size) = sized(env, &text.join(" "), true)?;
             Kept::new(Rc::new(list), purse.take(size)?)
         } else {
-            let name = &words.get(1).ok_or(". which file?")?.text;
-            let file = script_file(env, name).await?.ok_or_else(|| says(&env.ctx().whole(name), &Fault::NotFound))?;
-            load(env, &file).await?
+            let name = &words.get(1).ok_or_else(|| format!(".: which file? {}", table::how_to(".")))?.text;
+            let file = Box::pin(text_file(env, name)).await.ok_or_else(|| says(&env.ctx().whole(name), &Fault::NotFound))?;
+            load(env, &file).await?.0
         };
         if list.it.is_empty() {
             env.status(0);
         }
-        let ends = !matches!(first, "eval" | "alias");
+        let ends = first == ".";
         let going = |env| -> Going {
             Box::pin(async move {
                 let flow = run(env, list.it.clone()).await;
@@ -1093,84 +1455,177 @@ async fn known_command(env: &Env, first: &str, function: Option<Rc<Kept<Rc<Funct
         let start = env.port.borrow().now;
         words.remove(0);
         let name = words[0].text.clone();
-        let flow = Box::pin(command(env, &name, words, input, out)).await?;
+        let flow = boxed(env, &name, words, input, out).await?;
         let time = env.port.borrow().now - start;
         env.complain(format!("{}.{:02} seconds", time / 1_000_000, time / 10_000 % 100)).await;
         return Ok(flow);
     }
-    let runs = first == "xargs" || path::same(first, "find") && words.iter().any(|w| !w.quoted && RUNS.contains(&w.text.as_str()));
+    if first == "env" {
+        words.remove(0);
+        let split = |w: &parse::Word| w.text.split_once('=').filter(|(n, _)| syntax::is_name(n)).map(|(n, v)| (n.into(), v.into()));
+        let mut given: Vec<(String, String)> = Vec::new();
+        while let Some(one) = words.first().and_then(split) {
+            words.remove(0);
+            given.push(one);
+        }
+        // Only for what it starts.
+        let old = env.state.borrow().exported.clone();
+        {
+            let mut s = env.state.borrow_mut();
+            for (option, name) in flags {
+                match option {
+                    'i' => s.exported.clear(),
+                    _ => _ = s.exported.remove(name),
+                }
+            }
+        }
+        let going = async {
+            if words.is_empty() {
+                let bare = flags.iter().any(|f| f.0 == 'i');
+                return say(env, exported(env, !bare), out).await;
+            }
+            // A command, a script or an app: functions and aliases are nobody else's.
+            words.insert(0, parse::Word { text: "command".into(), quoted: false });
+            boxed(env, "command", words, input, out).await
+        };
+        let result = only_here(env, given, Box::pin(going)).await;
+        env.state.borrow_mut().exported = old;
+        return result;
+    }
+    let runs = first == "xargs" || first == "find" && words.iter().any(|w| !w.quoted && RUNS.contains(&w.text.as_str()));
     if runs {
         let own = env.with_input(input);
         let words = Rc::new(words);
-        return through(own, out, |env| Box::pin(for_each(env, words))).await;
+        let flags = flags.to_vec();
+        return through(own, out, |env| Box::pin(for_each(env, words, flags))).await;
     }
-    if let Some((said, status)) = Box::pin(tells(env, first, &words)).await? {
-        let said = Fixed::of(said.into_iter().map(|l| Thing::Row(text::line(Ink::Normal, l), None)));
-        match out {
-            Some((file, append)) => store(env, said, &file, append).await?,
-            None => env.deliver(said, "").await?,
-        }
+    if let Some((said, status)) = Box::pin(tells(env, first, flags, &words, out.is_none() && env.sink.is_none())).await? {
+        say(env, said, out).await?;
         env.status(status);
         return Ok(Flow::Next);
     }
     if first == "cd" && let [_, word] = &mut words[..] && word.text == "-" && !word.quoted {
         let old = env.state.borrow().vars.get("OLDPWD").map(|v| v.it.clone()).ok_or("cd: there is no folder from before")?;
-        let said = Fixed::row(text::line(Ink::Normal, old.clone()));
-        match out.take() {
-            Some((file, append)) => store(env, said, &file, append).await?,
-            None => env.deliver(said, "").await?,
-        }
+        say(env, vec![old.clone()], out.take()).await?;
         *word = parse::Word { text: old, quoted: true };
     }
+    // What only this `read` has it may take as a whole.
+    let own = input.is_some();
     let (env, input) = if first == "read" { (&env.with_input(input), None) } else { (env, input) };
-    if let Some(flow) = Box::pin(quick(env, first, &words)).await? {
+    if first == "read" {
+        Box::pin(read(env, flags, &words[1..], own)).await?;
+        return Ok(Flow::Next);
+    }
+    if let Some(flow) = Box::pin(quick(env, first, flags, &words)).await? {
         if let Some((file, append)) = out {
             store(env, Fixed::of([]), &file, append).await?;
         }
         return Ok(flow);
     }
-    if !commands::is_known(first)
-        && !env.state.borrow().settings.iter().any(|s| path::same(s, first))
-        && let Some(file) = script_file(env, first).await?
-    {
-        let args = Args::new(&purse, args(&words))?;
-        let going = |env: Env| script(env, file, None, args);
-        return through(env.with_input(input), out, going).await;
+    let is_known = commands::is_known(first) || env.state.borrow().settings.iter().any(|s| path::same(s, first));
+    if !is_known {
+        match Box::pin(place(env, first, words.len() > 1)).await? {
+            Some(Place::Script(file)) => {
+                let args = Args::new(&purse, args(&words))?;
+                let going = |env: Env| script(env, file, None, args, Vec::new());
+                return through(env.with_input(input), out, going).await;
+            }
+            Some(Place::App(_)) if words.len() > 1 => {
+                env.port.borrow_mut().failure = Some(2);
+                return Err(format!("{first}: is an app and takes no words. Use: {first}"));
+            }
+            Some(Place::App(file)) => {
+                // The command, whatever functions there are.
+                let line = [("command", false), ("run", false), (&file, true)].map(|(text, quoted)| parse::Word { text: text.into(), quoted });
+                return boxed(env, "command", line.into(), input, out).await;
+            }
+            None => (),
+        }
     }
-    if path::same(first, "run")
+    if first == "run"
         && let Some(name) = words.get(1)
-        && let Some(file) = script_file(env, &name.text).await?
+        && let Some(file) = Box::pin(script_file(env, &name.text)).await?
     {
         let args = Args::new(&purse, args(&words[1..]))?;
-        return through(env.with_input(input), out, |env| script(env, file, None, args)).await;
+        return through(env.with_input(input), out, |env| script(env, file, None, args, Vec::new())).await;
+    }
+    // Nobody here has this name: what another system calls it. One that is there in the folder is meant itself.
+    if !is_known
+        && (words.len() > 1 || env.ctx().look(&env.ctx().whole(first)).await.ok().flatten().is_none())
+        && table::resolve(&mut words, true).is_some()
+    {
+        let name = words[0].text.clone();
+        return boxed(env, &name, words, input, out).await;
     }
     let nothing = match first {
-        w if path::same(w, "grep") => "nothing found",
-        w if path::same(w, "ls") => "empty",
+        "grep" => "nothing found",
+        "ls" => "empty",
         _ => "",
     };
     env.port.borrow_mut().code = None;
     let input = input.or_else(|| shared(env, first));
     let screen = out.is_none() && env.sink.is_none() && !env.state.borrow().sure;
+    let known = table::find(first);
     let said = Box::pin(stream(env, words, input, true, screen)).await?;
+    let mut faults = false;
+    if let Some(known) = known {
+        faults = Box::pin(told(env, known)).await;
+    }
     match out {
         Some((file, append)) => store(env, said, &file, append).await?,
         None => env.deliver(said, nothing).await?,
     }
-    let code = env.port.borrow_mut().code.take().unwrap_or(0);
-    env.status(code);
+    let code = env.port.borrow_mut().code.take();
+    // An answer that is there already (grep -q) counts more than a file that isn't.
+    env.status(match (code, known) {
+        (None, Some(known)) if faults => known.trouble(),
+        (Some(1), Some(known)) if faults => known.trouble(),
+        (code, _) => code.unwrap_or(0),
+    });
     Ok(Flow::Next)
+}
+
+/// Lines of the shell itself.
+async fn say(env: &Env, lines: Vec<String>, out: Option<(String, bool)>) -> Res<Flow> {
+    let said = commands::say_all(lines);
+    match out {
+        Some((file, append)) => store(env, said, &file, append).await?,
+        None => env.deliver(said, "").await?,
+    }
+    env.status(0);
+    Ok(Flow::Next)
+}
+
+/// What scripts get, as `name=value`. `all`: also what everybody has.
+fn exported(env: &Env, all: bool) -> Vec<String> {
+    let s = env.state.borrow();
+    let mut lines: BTreeMap<&str, &str> = BTreeMap::new();
+    if all {
+        lines.extend(expand::FIXED.iter().copied().filter(|f| f.0 != "PPID"));
+        lines.insert("PWD", &s.folder);
+    }
+    lines.extend(s.exported.iter().filter_map(|n| Some((n.as_str(), s.vars.get(n)?.it.as_str()))));
+    lines.into_iter().map(|(name, value)| format!("{name}={value}")).collect()
+}
+
+/// What can't be read as a script ends with 2, as elsewhere.
+fn sized(env: &Env, text: &str, typed: bool) -> Res<(List, usize)> {
+    syntax::sized(text, typed).inspect_err(|_| env.port.borrow_mut().failure = Some(2))
 }
 
 /// Runs what has an environment of its own, into a file if there is one.
 async fn through(env: Env, out: Option<(String, bool)>, make: impl FnOnce(Env) -> Going) -> Res<Flow> {
     let Some((file, append)) = out else { return Ok(make(env).await) };
+    // An `exec` in there leads elsewhere only as long as it runs.
+    let before = env.state.borrow().turned.clone();
     let running = Running::new(env.clone(), make);
     let end = running.end.clone();
-    store(&env, Box::new(running), &file, append).await?;
-    Ok(end.get())
+    let result = store(&env, Box::new(running), &file, append).await;
+    env.state.borrow_mut().turned = before;
+    result.map(|()| end.get())
 }
 
+#[inline(never)]
 fn call(env: Env, function: Rc<Kept<Rc<Function>>>, args: Args) -> Going {
     Box::pin(async move {
         let env = Env { depth: env.depth + 1, ..env };
@@ -1200,6 +1655,81 @@ fn call(env: Env, function: Rc<Kept<Rc<Function>>>, args: Args) -> Going {
     })
 }
 
+/// What a name stands for that is no command.
+enum Place {
+    Script(String),
+    App(String),
+}
+
+/// What a word means as a command: with a stroke in it the file itself, else what is in the folders of `$PATH`. The folder one is in and that of
+/// the programs come behind them. `takes`: there are words behind it.
+async fn place(env: &Env, typed: &str, takes: bool) -> Res<Option<Place>> {
+    let ctx = env.ctx();
+    if typed.contains('/') {
+        // With words behind it it can't be meant to be shown.
+        if takes
+            && let Some(found) = ctx.look(&ctx.whole(typed)).await.ok().flatten()
+            && found.entry.kind == Kind::File
+            && is_for_shell(&ctx, typed, &found, true).await?
+        {
+            return Ok(Some(Place::Script(found.path)));
+        }
+        return Ok(script_file(env, typed).await?.map(Place::Script));
+    }
+    // These are folders everywhere.
+    let folders = if matches!(typed, "" | "." | "..") { Vec::new() } else { env.state.borrow().places() };
+    for folder in folders {
+        for name in [typed.into(), format!("{typed}.sh")] {
+            // A folder that isn't there has nothing in it.
+            let Some(found) = ctx.look(&path::join(&folder, &name)).await.ok().flatten() else { continue };
+            match found.entry.kind {
+                Kind::Game | Kind::State => return Ok(Some(Place::App(found.path))),
+                Kind::File if is_for_shell(&ctx, typed, &found, true).await? => return Ok(Some(Place::Script(found.path))),
+                _ => (),
+            }
+        }
+    }
+    Ok(script_file(env, typed).await?.map(Place::Script))
+}
+
+/// By its ending, or by its first line. `any`: also a text without an ending that doesn't say what it is.
+async fn is_for_shell(ctx: &Ctx, typed: &str, found: &Found, any: bool) -> Res<bool> {
+    let name = path::name(&found.path);
+    if commands::is_script(name) {
+        return Ok(true);
+    }
+    let start = ctx.read(&found.path, 0, 200).await?;
+    if let Some(rest) = start.strip_prefix(b"#!") {
+        let line = text::decode(rest.split(|b| matches!(b, b'\r' | b'\n')).next().unwrap_or_default());
+        let mut words = line.split_whitespace().map(path::name).filter(|w| *w != "env");
+        let by = words.next().unwrap_or("sh");
+        if matches!(by, "sh" | "bash" | "dash" | "ash" | "ksh" | "zsh") {
+            return Ok(true);
+        }
+        ctx.port.borrow_mut().failure = Some(126);
+        return Err(format!("{typed}: is for {by}, which isn't here"));
+    }
+    Ok(any && !name.contains('.') && !start.is_empty() && !streams::is_binary(&start))
+}
+
+/// What `.` reads: any text, from the folders of `$PATH` or from here.
+async fn text_file(env: &Env, typed: &str) -> Option<String> {
+    let ctx = env.ctx();
+    let mut folders = if typed.contains('/') { Vec::new() } else { env.state.borrow().places() };
+    folders.push(ctx.folder.clone());
+    if !typed.contains('/') {
+        folders.push(PROGRAMS.into());
+    }
+    for folder in folders {
+        for name in [typed.into(), format!("{typed}.sh")] {
+            if let Some(found) = ctx.look(&path::whole(&folder, &name)).await.ok().flatten().filter(|f| f.entry.kind == Kind::File) {
+                return Some(found.path);
+            }
+        }
+    }
+    None
+}
+
 /// The script that a word means: a file, also without its ending, here or below the programs.
 async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
     let ctx = env.ctx();
@@ -1215,7 +1745,7 @@ async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
         }
         // A folder that isn't there has no script in it.
         if let Ok(Some(f)) = ctx.look(place).await {
-            if f.entry.kind == Kind::File && commands::is_script(&f.entry.name) {
+            if f.entry.kind == Kind::File && is_for_shell(&ctx, typed, &f, false).await? {
                 return Ok(Some(f.path));
             }
             // Its name says what it is: a folder, a game.
@@ -1227,7 +1757,8 @@ async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
     Ok(None)
 }
 
-async fn load(env: &Env, path: &str) -> Res<Program> {
+/// With the options of its first line: `#!/bin/sh -e`.
+async fn load(env: &Env, path: &str) -> Res<(Program, String)> {
     let ctx = env.ctx();
     let mut bytes = Vec::new();
     loop {
@@ -1241,12 +1772,16 @@ async fn load(env: &Env, path: &str) -> Res<Program> {
         }
     }
     let named = |why| format!("{}, {why}", path::name(path));
-    let (list, size) = syntax::sized(&text::decode(&bytes), false).map_err(named)?;
+    let text = text::decode(&bytes);
+    let (list, size) = sized(env, &text, false).map_err(named)?;
     let held = env.state.borrow().purse.take(size).map_err(named)?;
-    Ok(Kept::new(Rc::new(list), held))
+    let first = text.strip_prefix("#!").and_then(|t| t.lines().next()).unwrap_or_default();
+    let own = first.split_whitespace().skip(1).filter_map(|w| w.strip_prefix('-')).flat_map(str::chars).filter(|c| "eufxaE".contains(*c));
+    Ok((Kept::new(Rc::new(list), held), own.collect()))
 }
 
 /// A script or `( )`, and what it wanted to be done at its end.
+#[inline(never)]
 fn run_to_end(env: Env, list: Rc<List>) -> Going {
     Box::pin(async move {
         env.state.borrow_mut().traps = Some(Traps::default());
@@ -1266,7 +1801,7 @@ async fn at_exit(env: &Env) {
         s.status
     };
     // How the script went stays, unless it says `exit` once more.
-    if run(env.clone(), list.it.clone()).await != Flow::Exit {
+    if run(env.clone(), list.list.it.clone()).await != Flow::Exit {
         env.status(status);
     }
 }
@@ -1285,10 +1820,10 @@ pub fn stopped(port: &Rc<RefCell<Port>>) -> Option<Pin<Box<dyn Future<Output = R
             let list = env.state.borrow().traps.as_ref().and_then(|t| t.stop.clone());
             {
                 let mut s = env.state.borrow_mut();
-                (s.status, s.fatal, s.fails) = (130, false, false);
+                (s.status, s.fatal, s.fails, s.turned) = (130, false, false, None);
             }
             if let Some(list) = list {
-                run(env.clone(), list.it.clone()).await;
+                run(env.clone(), list.list.it.clone()).await;
             }
             at_exit(&env).await;
         }
@@ -1297,12 +1832,16 @@ pub fn stopped(port: &Rc<RefCell<Port>>) -> Option<Pin<Box<dyn Future<Output = R
 }
 
 /// Runs a file. It has values of its own, and only gets those that are exported.
-/// `body`: it is known already, and `path` only its name.
-fn script(env: Env, path: String, body: Option<Program>, args: Args) -> Going {
+/// `body`: it is known already, and `path` only its name. `how`: `-e` and the like.
+#[inline(never)]
+fn script(env: Env, path: String, body: Option<Program>, args: Args, mut how: table::Flags) -> Going {
     Box::pin(async move {
         let body = match body {
             Some(body) => Ok(body),
-            None => load(&env, &path).await,
+            None => load(&env, &path).await.map(|(body, own)| {
+                how.extend(own.chars().map(|c| (c, String::new())));
+                body
+            }),
         };
         let list = match body {
             Ok(list) => list,
@@ -1311,12 +1850,24 @@ fn script(env: Env, path: String, body: Option<Program>, args: Args) -> Going {
                 return Flow::Next;
             }
         };
-        let state = {
+        let only_reads = how.iter().any(|f| f.0 == 'n');
+        let begun = env.port.borrow().now;
+        let mut state = {
             let mut s = env.state.borrow_mut();
             let vars = s.exported.iter().filter_map(|n| Some((n.clone(), s.vars.get(n)?.clone()))).collect();
             let seed = s.random();
-            State { purse: s.purse.clone(), folder: s.folder.clone(), vars, exported: s.exported.clone(), name: path, args, settings: s.settings, sure: true, seed, ..State::default() }
+            State { purse: s.purse.clone(), folder: s.folder.clone(), vars, exported: s.exported.clone(), name: path, args, settings: s.settings, sure: true, seed, begun, ..State::default() }
         };
+        let wrong = how.iter().filter(|f| f.0 != 'n').find_map(|(c, name)| state.switch(*c, name, true).err());
+        if let Some(why) = wrong {
+            env.port.borrow_mut().failure = Some(2);
+            env.report(why).await;
+            return Flow::Next;
+        }
+        if only_reads {
+            env.status(0);
+            return Flow::Next;
+        }
         let state = Rc::new(RefCell::new(state));
         run_to_end(Env { state: state.clone(), apart: true, talks: false, asked: false, ..env.clone() }, list.it.clone()).await;
         env.status(state.borrow().status);
@@ -1331,8 +1882,8 @@ const MOST_AT_ONCE: usize = 5000;
 const RUNS: &[&str] = &["-exec", "-ok", "-delete"];
 
 /// `xargs` and `find -exec`: a command for all that comes, or once for each.
-async fn for_each(env: Env, words: Rc<Vec<parse::Word>>) -> Flow {
-    match each(&env, &words).await {
+async fn for_each(env: Env, words: Rc<Vec<parse::Word>>, flags: table::Flags) -> Flow {
+    match each(&env, &words, flags).await {
         Ok(flow) => flow,
         Err(why) => {
             env.report(why).await;
@@ -1341,39 +1892,27 @@ async fn for_each(env: Env, words: Rc<Vec<parse::Word>>) -> Flow {
     }
 }
 
-async fn each(env: &Env, words: &[parse::Word]) -> Res<Flow> {
+async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow> {
     let quoted = |text: String| parse::Word { text, quoted: true };
     let (mut most, mut put, mut told, mut always, mut lines) = (MOST_AT_ONCE, None::<String>, false, true, false);
     let (all, mut command) = if words[0].text == "xargs" {
-        const USE: &str = "Use: xargs [-n 1] [-I {}] command";
-        let mut rest = &words[1..];
-        while let Some((w, behind)) = rest.split_first().filter(|(w, _)| w.text.starts_with('-') && !w.quoted) {
-            rest = behind;
-            let mut value = |short: &str| match &w.text[short.len()..] {
-                "" => rest.split_first().map(|(v, behind)| {
-                    rest = behind;
-                    v.text.clone()
-                }).ok_or_else(|| format!("xargs: {short} what? {USE}")),
-                v => Ok(v.into()),
-            };
-            match w.text.get(..2) {
-                Some("-n" | "-L") => {
-                    lines |= w.text.starts_with("-L");
-                    most = value("-n")?.parse().ok().filter(|n| *n > 0).ok_or("xargs: -n how many?")?;
+        let rest = &words[1..];
+        for (option, value) in flags {
+            match option {
+                'n' | 'L' => {
+                    lines |= option == 'L';
+                    most = value.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("xargs: -{option} how many?"))?;
                 }
-                Some("-I") => (put, lines) = (Some(value("-I")?), true),
-                Some("-t") => told = true,
+                'I' => (put, lines) = (Some(value), true),
+                't' => told = true,
+                'r' => always = false,
                 // -0: a name is a line here, or came as one from find.
-                Some("-r" | "-0") => {
-                    always &= !w.text.contains('r');
-                    lines |= w.text.contains('0');
-                }
-                _ => return Err(format!("xargs: there is no {}. {USE}", w.text)),
+                _ => lines = true,
             }
         }
         let input: Input = match &env.input {
             Some(source) => Box::new(Shared(source.clone())),
-            None => return Err(format!("xargs: takes words out of a pipe. {USE}")),
+            None => return Err(format!("xargs: takes words out of a pipe. {}", table::how_to("xargs"))),
         };
         (crate::more::Words::on(&env.ctx(), input, lines), if rest.is_empty() { vec![quoted("echo".into())] } else { rest.to_vec() })
     } else {
@@ -1465,42 +2004,84 @@ async fn each(env: &Env, words: &[parse::Word]) -> Res<Flow> {
 /// What a name stands for: how it is told, and where it is.
 async fn meaning(env: &Env, name: &str) -> Res<Option<(&'static str, String)>> {
     let same = || String::from(name);
+    if let Some(text) = env.state.borrow().aliases.get(name) {
+        return Ok(Some(("an alias", text.it.clone())));
+    }
     if env.state.borrow().functions.contains_key(name) {
         return Ok(Some(("a function", same())));
     }
     if syntax::is_reserved(name) {
         return Ok(Some(("a word of the shell", same())));
     }
-    if QUICK.iter().any(|q| q.0 == name) || matches!(name, ":" | "[" | ".") || commands::is_known(name) {
-        return Ok(Some(("a command", same())));
+    if matches!(name, ":" | "[") || table::find(name).is_some() {
+        return Ok(Some(("built in", same())));
     }
     if env.state.borrow().settings.iter().any(|s| path::same(s, name)) {
         return Ok(Some(("a setting", same())));
     }
-    Ok(script_file(env, name).await?.map(|path| ("a script", path)))
+    Ok(match Box::pin(place(env, name, true)).await? {
+        Some(Place::Script(path)) => Some(("a script", path)),
+        Some(Place::App(path)) => Some(("an app", path)),
+        None => table::other(name).map(|(means, _)| ("known here", means.into())),
+    })
 }
 
 /// Commands of the shell that say something, and how that went. `None`: it is none of them.
-async fn tells(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<(Vec<String>, i32)>> {
+async fn tells(env: &Env, first: &str, flags: &[(char, String)], words: &[parse::Word], screen: bool) -> Res<Option<(Vec<String>, i32)>> {
     let args: Vec<&str> = words[1..].iter().map(|w| w.text.as_str()).collect();
     let list = |what: &str, names: &BTreeSet<String>| {
         let s = env.state.borrow();
         names.iter().map(|n| s.vars.get(n).map_or_else(|| format!("{what} {n}"), |v| format!("{what} {n}={}", parse::quote(&v.it, false)))).collect::<Vec<_>>()
     };
-    let (short, names) = match (first, &args[..]) {
-        ("export", [] | ["-p"]) => return Ok(Some((list("export", &env.state.borrow().exported), 0))),
-        ("readonly", [] | ["-p"]) => return Ok(Some((list("readonly", &env.state.borrow().readonly), 0))),
-        ("mktemp", args) => return Ok(Some((vec![temporary(env, args).await?], 0))),
-        ("realpath", names) | ("readlink", ["-f", names @ ..]) => return Ok(Some((names.iter().map(|n| env.ctx().whole(n)).collect(), 0))),
-        ("command", ["-v", names @ ..]) => (true, names),
-        ("which", names) => (true, names),
-        ("command", ["-V", names @ ..]) => (false, names),
-        ("type", names) => (false, names),
-        ("command", [option, ..]) => return Err(format!("command: there is no {option}, only -v and -V")),
+    let has = |c: char| flags.iter().any(|f| f.0 == c);
+    if first == "alias" {
+        return alias(env, &args).map(Some);
+    }
+    let short = match first {
+        "printenv" if args.is_empty() => return Ok(Some((exported(env, true), 0))),
+        "printenv" => {
+            let mut said = Vec::new();
+            for name in &args {
+                let known = env.state.borrow().exported.contains(*name) || *name == "PWD" || expand::FIXED.iter().any(|f| f.0 == *name);
+                said.extend(if known { expand::find(env, name).await } else { None });
+            }
+            let status = (said.len() < args.len()) as i32;
+            return Ok(Some((said, status)));
+        }
+        "trap" if args.is_empty() => {
+            let s = env.state.borrow();
+            let all = s.traps.iter().flat_map(|t| [("EXIT", &t.exit), ("INT", &t.stop), ("ERR", &t.error)]);
+            return Ok(Some((all.filter_map(|(when, t)| Some(format!("trap -- {} {when}", parse::quote(&t.as_ref()?.text.it, false)))).collect(), 0)));
+        }
+        "declare" if has('f') || has('F') => {
+            let s = env.state.borrow();
+            let there = |n: &&str| s.functions.contains_key(*n) && !s.aliases.contains_key(*n);
+            let names: Vec<&str> = if args.is_empty() { s.functions.keys().map(String::as_str).filter(there).collect() } else { args.iter().copied().filter(there).collect() };
+            return Ok(Some((names.iter().map(|n| String::from(*n)).collect(), (names.len() < args.len()) as i32)));
+        }
+        "declare" if args.is_empty() || has('p') => {
+            let s = env.state.borrow();
+            let only = |n: &&String| args.is_empty() || args.contains(&n.as_str());
+            let all: Vec<String> = s.vars.iter().filter(|v| only(&v.0)).map(|(n, v)| {
+                let how: String = [('i', &s.numbers), ('r', &s.readonly), ('x', &s.exported)].iter().filter(|h| h.1.contains(n)).map(|h| h.0).collect();
+                format!("declare -{} {n}={}", if how.is_empty() { "-" } else { &how }, parse::quote(&v.it, false))
+            }).collect();
+            let status = (all.len() < args.len()) as i32;
+            return Ok(Some((all, status)));
+        }
+        "export" if args.is_empty() => return Ok(Some((list("export", &env.state.borrow().exported), 0))),
+        "readonly" if args.is_empty() => return Ok(Some((list("readonly", &env.state.borrow().readonly), 0))),
+        "mktemp" => return Ok(Some((vec![temporary(env, has('d'), &args).await?], 0))),
+        "realpath" | "readlink" => return Ok(Some((args.iter().map(|n| env.ctx().whole(n)).collect(), 0))),
+        "command" if args.is_empty() => return Err(format!("command: which one? {}", table::how_to("command"))),
+        "command" => !has('V'),
+        // For a person in words, for a script what it can use.
+        "which" => !screen,
+        "type" => false,
         _ => return Ok(None),
     };
     let (mut said, mut status) = (Vec::new(), 0);
-    for name in names {
+    for name in &args {
         match meaning(env, name).await? {
             Some((_, whole)) if short => said.push(whole),
             Some((what, whole)) if whole == *name => said.push(format!("{name} is {what}")),
@@ -1517,14 +2098,13 @@ async fn tells(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<(Vec
 }
 
 /// `mktemp`: a new file, or a folder with `-d`.
-async fn temporary(env: &Env, args: &[&str]) -> Res<String> {
+async fn temporary(env: &Env, folder: bool, args: &[&str]) -> Res<String> {
     let ctx = env.ctx();
-    let (folder, args) = if args.first() == Some(&"-d") { (true, &args[1..]) } else { (false, args) };
     let place = env.state.borrow().vars.get("TMPDIR").map_or("/tmp".into(), |v| v.it.clone());
     let pattern = match args {
         [] => path::join(&ctx.whole(&place), "tmp.XXXXXX"),
         [pattern] if pattern.ends_with("XXX") => ctx.whole(pattern),
-        _ => return Err("mktemp: Use: mktemp [-d] [name.XXXXXX]".into()),
+        _ => return Err(format!("mktemp: a name that ends in XXX. {}", table::how_to("mktemp"))),
     };
     if args.is_empty() && ctx.look(path::parent(&pattern)).await?.is_none() {
         ctx.make_folder(path::parent(&pattern)).await.map_err(|f| says(path::parent(&pattern), &f))?;
@@ -1549,7 +2129,7 @@ async fn temporary(env: &Env, args: &[&str]) -> Res<String> {
 
 /// One option of `$@`, or of the words behind the name. False: there are no more.
 fn getopts(env: &Env, args: &[&str]) -> Res<bool> {
-    let [known, name, own @ ..] = args else { return Err("getopts: which ones? Use: while getopts ab:c x; do".into()) };
+    let [known, name, own @ ..] = args else { return Err(format!("getopts: which ones? {}", table::how_to("getopts"))) };
     if !syntax::is_name(name) {
         return Err(format!("getopts: {name} can't be a name"));
     }
@@ -1614,13 +2194,161 @@ fn getopts(env: &Env, args: &[&str]) -> Res<bool> {
     }
 }
 
+/// One more name in one of these lists.
+fn declared(first: &str, all: &mut BTreeSet<String>, name: &str) -> Res<()> {
+    if all.len() >= MOST_LOCALS {
+        return Err(format!("{first}: more than {MOST_LOCALS} names"));
+    }
+    all.insert(name.into());
+    Ok(())
+}
+
+/// `alias ll='ls -l'`; without `=` it says what they stand for.
+fn alias(env: &Env, args: &[&str]) -> Res<(Vec<String>, i32)> {
+    let shown = |name: &str, text: &str| format!("alias {name}={}", parse::quote(text, false));
+    let (mut said, mut status) = (Vec::new(), 0);
+    let mut s = env.state.borrow_mut();
+    if args.is_empty() {
+        return Ok((s.aliases.iter().map(|(name, text)| shown(name, &text.it)).collect(), 0));
+    }
+    for a in args {
+        let Some((name, what)) = a.split_once('=') else {
+            match s.aliases.get(*a) {
+                Some(text) => said.push(shown(a, &text.it)),
+                None => {
+                    env.port.borrow_mut().faults.push(format!("{a}: isn't a short name. alias {a}='ls -l' makes one"));
+                    status = 1;
+                }
+            }
+            continue;
+        };
+        if name.is_empty() || name.contains(|c: char| c.is_whitespace() || "/$`\"'\\|&;<>(){}*?[]#=".contains(c)) {
+            return Err(format!("{name:?} can't be a name"));
+        }
+        // `alias ls='ls -a'` means the command, not itself.
+        let own = if what.split(' ').next() == Some(name) { "command " } else { "" };
+        let (list, size) = syntax::sized(&format!("{{ {own}{what} \"$@\"; }}"), true)?;
+        let body = match &list[..] {
+            [chain] if chain.rest.is_empty() => chain.first.stages[0].clone(),
+            _ => return Err(format!("{name}: {what} isn't whole")),
+        };
+        let held = s.purse.keep(size + 2 * (name.len() + EACH) + what.len())?;
+        s.functions.insert(name.into(), Kept::new(Rc::new(Function { names: Vec::new(), body, size }), held));
+        let held = s.purse.keep(0)?;
+        s.aliases.insert(name.into(), Kept::new(what.into(), held));
+    }
+    Ok((said, status))
+}
+
+/// `read`: a line for one or more names. `own`: what it reads is only for it.
+async fn read(env: &Env, flags: &[(char, String)], words: &[parse::Word], own: bool) -> Res<()> {
+    let value = |c: char| flags.iter().rfind(|f| f.0 == c).map(|f| f.1.as_str());
+    let raw = value('r').is_some();
+    let most = value('n').map(|n| n.parse::<usize>().map_err(|_| format!("-n {n}: how many letters?"))).transpose()?;
+    let end = match value('t') {
+        None => u64::MAX,
+        Some(t) => env.port.borrow().now.saturating_add(expand::seconds(t).ok_or_else(|| format!("-t {t}: how many seconds?"))?),
+    };
+    // `-d ''` is for names out of `find -print0`: here each is a line. A text that is only for it is taken as a whole.
+    let until = value('d').map(|d| d.chars().next()).filter(|d| d.is_some() || own).map(|d| d.unwrap_or('\0'));
+    if let Some(words) = value('p').filter(|_| env.input.is_none()) {
+        env.ctx().out(Out::Lines(vec![text::line(Ink::Normal, words)]));
+    }
+    let mut names: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+    if let Some(a) = names.iter().find(|a| !syntax::is_name(a)) {
+        return Err(format!("{a} can't be a name"));
+    }
+    if names.is_empty() {
+        names.push("REPLY");
+    }
+    let (mut line, mut status): (Vec<(char, bool)>, i32) = (Vec::new(), 0);
+    loop {
+        let next = match &env.input {
+            Some(source) => in_time(env, end, read_line(source)).await.transpose()?.map(|t| t.map(|t| t.text())),
+            None => {
+                {
+                    let mut port = env.port.borrow_mut();
+                    (port.secret, port.enough) = (value('s').is_some(), most);
+                }
+                let line = env.ctx().ask_until(end).await;
+                let mut port = env.port.borrow_mut();
+                (port.secret, port.enough) = (false, None);
+                line.map(Some)
+            }
+        };
+        let Some(next) = next else {
+            // Too late, as if a signal had come.
+            status = 142;
+            break;
+        };
+        let Some(mut next) = next else {
+            status = (line.is_empty() || until.is_some()) as i32;
+            break;
+        };
+        let mut ends = until.is_none();
+        if let (Some(until), Some(source)) = (until, &env.input) {
+            next.push('\n');
+            if let Some((this, rest)) = next.clone().split_once(until) {
+                (next, ends) = (this.into(), true);
+                let rest = rest.strip_suffix('\n').unwrap_or(rest);
+                put_back(source, rest.into());
+            }
+        }
+        let left = most.map_or(usize::MAX, |m| m.saturating_sub(line.len()));
+        if let Some(source) = &env.input && let Some((at, _)) = next.char_indices().nth(left).or((most == Some(next.chars().count())).then_some((next.len(), ' '))) {
+            put_back(source, next.split_off(at));
+            ends = true;
+        }
+        let mut goes_on = false;
+        let mut rest = next.chars();
+        while let Some(c) = rest.next() {
+            if c != '\\' || raw {
+                line.push((c, false));
+            } else if let Some(c) = rest.next() {
+                line.push((c, true));
+            } else {
+                goes_on = true;
+            }
+        }
+        if ends && !goes_on || line.len() > MOST_TEXT {
+            break;
+        }
+    }
+    let at = env.state.borrow().vars.get("IFS").map_or(" \t\n".into(), |v| v.it.clone());
+    let parts = expand::parts(&line, &at, names.len());
+    for (name, part) in names.into_iter().zip(parts) {
+        assign(env, name, part).await?;
+    }
+    env.status(status);
+    Ok(())
+}
+
+/// `None`: it took too long.
+async fn in_time<T>(env: &Env, end: u64, going: impl Future<Output = T>) -> Option<T> {
+    let mut going = core::pin::pin!(going);
+    poll_fn(|cx| match going.as_mut().poll(cx) {
+        Poll::Ready(value) => Poll::Ready(Some(value)),
+        Poll::Pending if env.port.borrow().now >= end => Poll::Ready(None),
+        Poll::Pending => Poll::Pending,
+    })
+    .await
+}
+
+/// The rest of a line, for the next one who reads.
+fn put_back(source: &Source, rest: String) {
+    if let Some(reader) = source.borrow_mut().as_mut() {
+        reader.ready.push_front(Thing::Row(text::line(Ink::Normal, rest), None));
+    }
+}
+
 /// Commands that change how it goes on, or only say yes or no. `None`: it is none of them.
-async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow>> {
+async fn quick(env: &Env, first: &str, flags: &[(char, String)], words: &[parse::Word]) -> Res<Option<Flow>> {
     let args: Vec<&str> = words[1..].iter().map(|w| w.text.as_str()).collect();
     let number = |default: i64| match args.first() {
         None => Ok(default),
         Some(n) => crate::calc::value(n).ok_or_else(|| format!("{first}: {n} isn't a number")),
     };
+    let has = |c: char| flags.iter().any(|f| f.0 == c);
     let mut status = 0;
     let mut flow = Flow::Next;
     match first {
@@ -1632,7 +2360,7 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
                 ("[", _) => return Err("[: ] is missing".into()),
                 _ => &args[..],
             };
-            status = !tools::test(&env.ctx(), args).await? as i32;
+            status = !is_true(env, args).await? as i32;
         }
         "break" => flow = Flow::Break(number(1)?.max(1) as u32),
         "continue" => flow = Flow::Continue(number(1)?.max(1) as u32),
@@ -1644,66 +2372,116 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
             let n = number(1)?.max(0) as usize;
             if n > env.state.borrow().args.list().len() { status = 1 } else { env.state.borrow_mut().args.shift(n) }
         }
-        "exec" => return Err("exec: which command? { a; b; } > file: a file for several".into()),
         "time" => return Err("time: of which command? date says what time it is".into()),
         "getopts" => status = !getopts(env, &args)? as i32,
-        "local" | "export" | "readonly" => {
-            for a in args.iter().filter(|a| **a != "-p") {
-                let (name, new) = a.split_once('=').map_or((*a, None), |(n, v)| (n, Some(v)));
-                if !syntax::is_name(name) {
+        "local" | "export" | "readonly" | "declare" => {
+            if has('a') || has('A') {
+                return Err(format!("{first}: there are no arrays here. set -- a b c has several values"));
+            }
+            for word in &args {
+                let (name, new) = word.split_once('=').map_or((*word, None), |(n, v)| (n, Some(v)));
+                let bare = name.strip_suffix('+').filter(|_| new.is_some()).unwrap_or(name);
+                if !syntax::is_name(bare) {
                     return Err(format!("{first}: {name} can't be a name"));
                 }
+                let adds = bare.len() < name.len();
+                let mut new = new.map(String::from);
+                if has('i') {
+                    declared(first, &mut env.state.borrow_mut().numbers, bare)?;
+                }
+                if let Some(value) = new.take() {
+                    let value = if adds { expand::more(env, bare, value).await? } else { value };
+                    let counts = env.state.borrow().numbers.contains(bare);
+                    new = Some(if counts { format!("{}", expand::math(env, &value).await?) } else { value });
+                }
                 let mut s = env.state.borrow_mut();
-                if first == "local" {
+                if first == "local" || first == "declare" && !s.locals.is_empty() && !has('g') {
                     if s.locals.is_empty() {
                         return Err("local: only inside a function".into());
                     }
                     if s.locals.last().is_some_and(|l| l.len() == MOST_LOCALS) {
-                        return Err(format!("local: more than {MOST_LOCALS} names"));
-                    }
-                    s.local(name);
-                    s.set(name, new.unwrap_or_default().into())?;
-                } else {
-                    if s.exported.len().max(s.readonly.len()) == MOST_LOCALS {
                         return Err(format!("{first}: more than {MOST_LOCALS} names"));
                     }
-                    if let Some(new) = new {
-                        s.set(name, new.into())?;
-                    }
-                    if first == "export" { &mut s.exported } else { &mut s.readonly }.insert(name.into());
+                    s.local(bare);
+                    new.get_or_insert_default();
+                }
+                if let Some(new) = new {
+                    s.set(bare, new)?;
+                }
+                if first == "export" && has('n') {
+                    s.exported.remove(bare);
+                } else if first == "export" || has('x') {
+                    declared(first, &mut s.exported, bare)?;
+                }
+                if first == "readonly" || has('r') {
+                    declared(first, &mut s.readonly, bare)?;
+                }
+            }
+        }
+        "let" => {
+            if args.is_empty() {
+                return Err(format!("let: which one? {}", table::how_to("let")));
+            }
+            for text in &args {
+                status = (expand::math(env, text).await? == 0) as i32;
+            }
+        }
+        "printf" if args.first() == Some(&"-v") => {
+            let name = args.get(1).filter(|n| syntax::is_name(n)).ok_or("printf: -v which name?")?;
+            assign(env, name, tools::printf(&args[2..])?).await?;
+        }
+        // Nothing is remembered: it only asks whether they are there.
+        "hash" => {
+            for name in &args {
+                if meaning(env, name).await?.is_none() {
+                    env.ctx().fault(format!("{name}: not found"));
                 }
             }
         }
         // Scripts from elsewhere say it, and there is nothing to do. Who types it is told why.
-        "chmod" | "chown" | "chgrp" | "umask" | "sync" if env.state.borrow().sure => (),
+        "chmod" | "chown" | "chgrp" | "umask" | "ulimit" | "sync" if env.state.borrow().sure => (),
         "rmdir" => {
             let ctx = env.ctx();
             for a in &args {
-                let f = ctx.find(&ctx.whole(a)).await?;
-                if !f.is_folder() {
-                    return Err(says(&f.path, &Fault::NotAFolder));
-                }
-                if !ctx.list(&f.path).await?.is_empty() {
-                    return Err(format!("{}: isn't empty. rm -r removes it and all in it", path::shown(&f.path)));
-                }
-                ctx.remove(&f.path).await?;
+                let remove = async {
+                    let f = ctx.find(&ctx.whole(a)).await?;
+                    if !f.is_folder() {
+                        return Err(says(&f.path, &Fault::NotAFolder));
+                    }
+                    if !ctx.list(&f.path).await?.is_empty() {
+                        return Err(format!("{}: isn't empty. rm -r removes it and all in it", path::shown(&f.path)));
+                    }
+                    ctx.remove(&f.path).await
+                };
+                remove.await.unwrap_or_else(|why| ctx.fault(why));
             }
         }
-        "unset" | "unalias" => {
+        "unalias" => {
             let mut s = env.state.borrow_mut();
-            let (only, args) = match &args[..] {
-                all if first == "unalias" => ("-f", all),
-                [only @ ("-f" | "-v"), rest @ ..] => (*only, rest),
-                all => ("", all),
-            };
-            for a in args {
+            let all: Vec<String> = if has('a') { s.aliases.keys().cloned().collect() } else { args.iter().map(|a| String::from(*a)).collect() };
+            for name in all {
+                if s.aliases.remove(&name).is_none() {
+                    env.port.borrow_mut().faults.push(format!("{name}: isn't a short name"));
+                    continue;
+                }
+                s.functions.remove(&name);
+            }
+        }
+        "unset" => {
+            let mut s = env.state.borrow_mut();
+            for a in &args {
                 s.may_change(a)?;
-                if (only == "-f" || s.vars.remove(*a).is_none()) && only != "-v" {
+                if (has('f') || s.vars.remove(*a).is_none()) && !has('v') {
                     s.functions.remove(*a);
+                    s.aliases.remove(*a);
+                }
+                if !has('f') {
+                    s.numbers.remove(*a);
                 }
             }
         }
-        "set" if args.first().is_some_and(|a| a.starts_with(['-', '+'])) => {
+        // `set $x` in a script means $1 and the rest, unless it is one of the settings.
+        "set" if args.first().is_some_and(|a| a.starts_with(['-', '+']) || env.state.borrow().is_words(a)) => {
             let mut s = env.state.borrow_mut();
             let mut i = 0;
             while let Some(a) = args.get(i) {
@@ -1721,121 +2499,40 @@ async fn quick(env: &Env, first: &str, words: &[parse::Word]) -> Res<Option<Flow
                     } else {
                         ""
                     };
-                    match (c, name) {
-                        ('e', _) | (_, "errexit") => s.fails = on,
-                        ('u', _) | (_, "nounset") => s.strict = on,
-                        ('f', _) | (_, "noglob") => s.plain = on,
-                        ('x', _) | (_, "xtrace") => s.traced = on,
-                        (_, "pipefail") => s.all_count = on,
-                        ('o', _) => return Err(format!("set: -o {name} isn't known")),
-                        _ => return Err(format!("set: there is no -{c}, only -e, -u, -f, -x, -o and --")),
-                    }
+                    s.switch(c, name, on)?;
                 }
             }
         }
         "trap" => {
-            let (what, when) = args.split_first().filter(|(_, w)| !w.is_empty()).ok_or("trap: what and when? Use: trap 'rm x' EXIT")?;
+            let (what, when) = args.split_first().filter(|(_, w)| !w.is_empty()).ok_or_else(|| format!("trap: what and when? {}", table::how_to("trap")))?;
             // Nothing can be left out here: whoever stops it always does.
-            let list = if matches!(*what, "-" | "") {
+            let trap = if matches!(*what, "-" | "") {
                 None
             } else {
                 let (list, size) = syntax::sized(what, true)?;
-                Some(Kept::new(Rc::new(list), env.state.borrow().purse.take(size)?))
+                let purse = env.state.borrow().purse.clone();
+                Some(Trap { text: Kept::new(String::from(*what), purse.keep(what.len())?), list: Kept::new(Rc::new(list), purse.take(size)?) })
             };
             let mut s = env.state.borrow_mut();
             let traps = s.traps.as_mut().ok_or("trap: only in a script or in ( )")?;
             for when in when {
                 match when.strip_prefix("SIG").unwrap_or(when) {
-                    "EXIT" | "0" => traps.exit.clone_from(&list),
-                    "INT" | "2" => traps.stop.clone_from(&list),
+                    "EXIT" | "0" => traps.exit.clone_from(&trap),
+                    "INT" | "2" => traps.stop.clone_from(&trap),
+                    "ERR" => traps.error.clone_from(&trap),
                     // Never sent here.
                     "HUP" | "1" | "QUIT" | "3" | "TERM" | "15" | "PIPE" | "13" | "USR1" | "USR2" | "ALRM" => (),
-                    _ => return Err(format!("trap: {when} isn't known, only EXIT and INT")),
+                    _ => return Err(format!("trap: {when} isn't known, only EXIT, INT and ERR")),
                 }
             }
         }
         "sleep" => {
-            let time = args.first().and_then(|a| expand::seconds(a)).ok_or("sleep: how many seconds?")?;
+            let time = args.first().and_then(|a| expand::seconds(a)).ok_or_else(|| format!("sleep: how many seconds? {}", table::how_to("sleep")))?;
             let end = env.port.borrow().now.saturating_add(time);
             poll_fn(|_| if env.port.borrow().now >= end { Poll::Ready(()) } else { Poll::Pending }).await;
-        }
-        "read" => {
-            let (mut names, mut args, mut raw) = (Vec::new(), args.into_iter(), false);
-            while let Some(a) = args.next() {
-                match a {
-                    "-r" => raw = true,
-                    "-p" => env.ctx().out(Out::Lines(vec![text::line(Ink::Normal, args.next().unwrap_or_default())])),
-                    a if syntax::is_name(a) => names.push(a),
-                    a => return Err(format!("read: {a} can't be a name")),
-                }
-            }
-            if names.is_empty() {
-                names.push("REPLY");
-            }
-            let mut line: Vec<(char, bool)> = Vec::new();
-            loop {
-                let next = match &env.input {
-                    Some(source) => read_line(source).await?.map(|t| t.text()),
-                    None => Some(env.ctx().ask_line().await),
-                };
-                let Some(next) = next else {
-                    status = line.is_empty() as i32;
-                    break;
-                };
-                let mut goes_on = false;
-                let mut rest = next.chars();
-                while let Some(c) = rest.next() {
-                    if c != '\\' || raw {
-                        line.push((c, false));
-                    } else if let Some(c) = rest.next() {
-                        line.push((c, true));
-                    } else {
-                        goes_on = true;
-                    }
-                }
-                if !goes_on || line.len() > MOST_TEXT {
-                    break;
-                }
-            }
-            let at = env.state.borrow().vars.get("IFS").map_or(" \t\n".into(), |v| v.it.clone());
-            let parts = expand::parts(&line, &at, names.len());
-            for (name, part) in names.into_iter().zip(parts) {
-                assign(env, name, part).await?;
-            }
         }
         _ => return Ok(None),
     }
     env.status(status);
     Ok(Some(flow))
 }
-
-/// Names of these, for whoever finishes a word.
-pub const QUICK: &[(&str, &str, &str)] = &[
-    ("test", "test a = b, [ -e file ]", "says yes or no: -e -f -d -s, -z -n, = != -eq -ne -lt -le -gt -ge, -nt -ot"),
-    ("read", "read [-r] [-p text] name ...", "takes a line, from the pipe or typed; -r: \\ is a letter like others"),
-    ("sleep", "sleep seconds", "waits"),
-    ("set", "set -e, -u, -x, -f, -o pipefail, set -- a b", "ends at an error, at a name without value; shows each line; no patterns; new $1 $2"),
-    ("command", "command name [word ...] | -v name", "the command, not a function of that name; -v: what a name is"),
-    ("type", "type name ...", "what a name is: a command, a function, a script"),
-    ("exec", "exec name [word ...]", "the last command of a script"),
-    ("time", "time name [word ...]", "how long a command takes"),
-    ("xargs", "xargs [-n 1] [-I {}] command", "a command for all names that come through the pipe"),
-    ("getopts", "while getopts ab:c x; do", "options of a script, one after the other: $x, $OPTARG, $OPTIND"),
-    ("readonly", "readonly name[=value]", "a value that stays as it is"),
-    ("sh", "sh file [word ...] | -c text", "runs a script, whatever its name is"),
-    ("alias", "alias ll='ls -l'", "a short name; unalias forgets it"),
-    ("mktemp", "mktemp [-d]", "makes a new file or folder in /tmp and tells its name"),
-    ("rmdir", "rmdir folder ...", "away with an empty folder"),
-    ("eval", "eval text", "runs a text as a line"),
-    ("trap", "trap 'commands' EXIT INT", "at the end of a script, or when it is stopped"),
-    ("local", "local name[=value]", "a value only of this function"),
-    ("export", "export name[=value]", "a value that scripts get, too"),
-    ("unset", "unset name", "forgets a value or a function"),
-    ("shift", "shift [n]", "$2 becomes $1"),
-    ("return", "return [n]", "leaves a function"),
-    ("exit", "exit [n]", "leaves a script"),
-    ("break", "break [n]", "leaves a loop"),
-    ("continue", "continue [n]", "goes on with the next round of a loop"),
-    ("true", "true", "says yes"),
-    ("false", "false", "says no"),
-];
