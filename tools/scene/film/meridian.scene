@@ -192,8 +192,8 @@ eye last_curve+5.7  @pad  30 2.0 -18
 eye last_curve+12   @pad  35 2.3 -22
 to  last_curve+0    @pad -70 30  32
 to  last_curve+3    @pad  -6 18   2
-to  last_curve+5.7  @pad   0  6.2 0
-to  last_curve+12   @pad  -2  7.0 0
+to  last_curve+5.7  @pad   0  7.6 0
+to  last_curve+12   @pad  -2  8.6 0
 ship last_curve+0   @pad -115 36 52
 ship last_curve+2.2 @pad  -28 25 12
 ship last_curve+4   @pad   -1 10  0
