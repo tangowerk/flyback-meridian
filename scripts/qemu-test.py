@@ -2704,15 +2704,31 @@ def test_harddisk():
         assert (tmp / "new.adf").read_bytes().startswith(b"DOS\0") and b"\5Games" in (tmp / "new.adf").read_bytes() and (tmp / "new.hdf").read_bytes() == bytes(1 << 20)
 
 
+def bring_app(card, name):
+    """Puts the app on the card as a file, which goes before the one that is built in."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        shutil.copy(ROOT / f"target/apps/{name}.app", apps)
+        subprocess.run(["mcopy", "-s", "-i", f"{card}@@1048576", apps, "::"], check=True)
+
+
 def test_viewer():
+    for from_file in (False, True):
+        views(from_file)
+
+
+def views(from_file):
     make_card(VIEWER_CARD)
+    if from_file:
+        bring_app(VIEWER_CARD, "viewer")
     with tempfile.TemporaryDirectory() as tmp:
         (folder := pathlib.Path(tmp, "pictures")).mkdir()
         for name, picture in {"c.bmp": (1000, 700, (0, 0, 0xC0)), "B.bmp": (320, 200, (0, 0xC0, 0)), "a.bmp": (1200, 900, (0xC0, 0, 0))}.items():
             (folder / name).write_bytes(bitmap(*picture))
         (folder / "notes.txt").write_text("no picture")
         subprocess.run(["mcopy", "-s", "-i", f"{VIEWER_CARD}@@1048576", folder, "::"], check=True)
-    log = run("viewer", "systems", "ready", viewer, ("-drive", f"if=sd,format=raw,file={VIEWER_CARD}"))
+    log = run("viewer from a file" if from_file else "viewer", "systems", "ready", viewer, ("-drive", f"if=sd,format=raw,file={VIEWER_CARD}"))
+    assert ("Pictures comes from a file, version" in log) == from_file, "the wrong viewer"
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(VIEWER_CARD)
 
@@ -3165,7 +3181,11 @@ def test_player():
         subprocess.run(["mcopy", "-s", "-i", f"{PLAYER_CARD}@@1048576", songs.parent, music, "::"], check=True)
     extra = ("-drive", f"if=sd,format=raw,file={PLAYER_CARD}")
     for again in (False, True):
+        # The second time the player is a file, and goes on where the one that is built in was.
+        if again:
+            bring_app(PLAYER_CARD, "player")
         log = run("player again" if again else "player", "systems", "ready", functools.partial(player, again), extra)
+        assert ("Music player comes from a file, version" in log) == again, "the wrong player"
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
         check_card(PLAYER_CARD)
     text = subprocess.run(["mtype", "-i", f"{PLAYER_CARD}@@1048576", "::saves/PLAYER/PLAYER.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
@@ -3850,8 +3870,6 @@ def without_files(_, wait, port):
 
 
 def test_app_files():
-    subprocess.run([ROOT / "scripts/apps.sh"], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run([ROOT / "scripts/apps.sh", "probe"], check=True, stdout=subprocess.DEVNULL)
     fill_states(FILES_CARD)
     card = f"{FILES_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp:
@@ -4769,7 +4787,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "saved_cut", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "pull", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "pull", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed")}
@@ -4777,6 +4795,9 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 for name, features in KERNELS.items():
     if name in wanted:
         build(name, features)
+if not sys.argv[1:] or {"viewer", "player", "app_files"} & set(sys.argv[1:]):
+    for which in ([], ["probe"]):
+        subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 
 
 def test_updates():
