@@ -7637,7 +7637,10 @@ def test_tidy():
 
     def ram(_, wait, port):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
-        asker(wait, port)[1]("entry|/tmp/a.txt", 'Ok("Entry')
+        answered, ask = asker(wait, port)
+        ask("entry|/tmp/a.txt", 'Ok("Entry')
+        # The first start writes a little: the power going in the middle of that may leave a cluster nobody has.
+        quiet(answered)
 
     def go(_, wait, port):
         assert wait("tidy: 2 things in /tmp go") and wait("tidy: /programs/one.sh is in /home/bin now") and wait("tidy: /programs/more is in"), "not tidy"
@@ -7659,6 +7662,7 @@ def test_tidy():
 
     log = run("tidy, from RAM", "keys", "ready", ram, extra)
     assert "tidy:" not in log
+    check_card(TIDY_CARD, behind=True)
     log += run("tidy", "keys", "ready", go, (*extra, *device_tree(0, 1700000000)))
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(TIDY_CARD, behind=True)
