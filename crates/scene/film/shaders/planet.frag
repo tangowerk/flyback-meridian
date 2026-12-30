@@ -50,7 +50,7 @@ void main() {
     if (close > 0.) {
         vec3 light = sun.rgb * .36, haze = vec3(.20, .33, .56) * light;
         vec4 one = layer(o, v, high, b, 3., .0048, .17, light, haze), two = layer(o, v, high, b, 34., .0013, .11, light, haze), three = layer(o, v, high, b, 95., .0006, .10, light, haze);
-        c = mix(c, haze, close * (root > 0. && b < 0. ? .75 : 0.));
+        c = mix(c, haze, close * (root > 0. && b < 0. ? mix(.97, .75, smoothstep(60., 330., over)) : 0.));
         c = mix(c, one.rgb, one.a * close * step(3., over));
         c = mix(c, two.rgb, two.a * close * .92);
         c = mix(c, three.rgb, three.a * close * .8);
