@@ -30,16 +30,16 @@ pub async fn bluetooth(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
             return Ok(Vec::from(["Bluetooth is off".into()]));
         }
         ["pair"] => return pair(ctx).await.map(|name| Vec::from([format!("{name} is paired. It comes back by itself when it is switched on.")])),
-        ["forget", number] => {
+        ["remove" | "forget", number] => {
             let count = air(ctx, |a| a.paired.len()).await;
-            let place = number.parse::<usize>().ok().filter(|n| (1..=count).contains(n)).ok_or("bluetooth: forget which one? bluetooth shows their numbers")? - 1;
+            let place = number.parse::<usize>().ok().filter(|n| (1..=count).contains(n)).ok_or("bluetooth: remove which one? bluetooth shows their numbers")? - 1;
             let name = air(ctx, move |a| {
                 a.seek = Some(Seek::Forget(place));
                 a.paired[place].name.clone()
             });
             return Ok(Vec::from([format!("{} is forgotten", name.await)]));
         }
-        _ => return Err(format!("bluetooth: {}", crate::commands::usage("bluetooth"))),
+        _ => return Err(format!("bluetooth: {}: what about it? {}", words.join(" "), crate::table::how_to("bluetooth"))),
     }
     let (state, paired) = air(ctx, |a| (a.state.clone(), a.paired.iter().map(|p| (p.name.clone(), p.here)).collect::<Vec<_>>())).await;
     let mut said = Vec::from([format!("Bluetooth {}", if !state.is_empty() { &state } else if words.is_empty() { "is off" } else { "starts" })]);

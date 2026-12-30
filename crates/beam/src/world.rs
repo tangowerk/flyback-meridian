@@ -123,7 +123,6 @@ pub struct Open {
     pub front: bool,
     /// False: it had to make room, and is loaded again when it is brought.
     pub whole: bool,
-    pub picture: Option<Arc<Picture>>,
 }
 
 /// Something that can be set for the game in front, one of a few words.
@@ -276,6 +275,10 @@ pub trait World {
     /// Whether everything that was written at this path is there for good: a stick may still be busy with it.
     fn settle(&mut self, _path: &str) -> Answer<()> {
         Poll::Ready(Ok(()))
+    }
+    /// What the memory is given to: a name for people, how much of it is used, and all of it, in bytes.
+    fn memory(&self) -> Vec<(&'static str, u64, u64)> {
+        Vec::new()
     }
     fn volumes(&self) -> Vec<Volume> {
         Vec::new()

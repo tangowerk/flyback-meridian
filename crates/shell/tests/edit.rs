@@ -199,14 +199,14 @@ fn what_is_no_text() {
     d.world.put("/home/latin", Kind::File, b"Gr\xFC\xDFe");
     for (line, says) in [
         ("edit", "edit: which file? Use: edit file"),
-        ("edit saves", "~/saves: is a folder"),
-        ("edit large", "~/large: is too large, edit takes up to 256k"),
-        ("edit bytes", "~/bytes: isn't a text in UTF-8"),
-        ("edit latin", "~/latin: isn't a text in UTF-8"),
-        ("edit /games/c64/Galaga.d64", "/games/c64/Galaga.d64: isn't a text in UTF-8"),
-        ("edit no/x", "~/no: not found"),
-        ("edit notes.txt/x", "~/notes.txt: not a folder"),
-        ("edit a:b", "~/a:b: a name can't be like this"),
+        ("edit saves", "edit: ~/saves: is a folder"),
+        ("edit large", "edit: ~/large: is too large, edit takes up to 256k"),
+        ("edit bytes", "edit: ~/bytes: isn't a text in UTF-8"),
+        ("edit latin", "edit: ~/latin: isn't a text in UTF-8"),
+        ("edit /games/c64/Galaga.d64", "edit: /games/c64/Galaga.d64: isn't a text in UTF-8"),
+        ("edit no/x", "edit: ~/no: not found"),
+        ("edit notes.txt/x", "edit: ~/notes.txt: not a folder"),
+        ("edit a:b", "edit: ~/a:b: a name can't be like this"),
     ] {
         assert_eq!(d.run(line), says);
         assert_eq!(d.focus(), None);
@@ -219,7 +219,7 @@ fn on_the_disk_of_a_guest() {
     d.run("run /games/c64/gal");
     d.world.freeze();
     d.settle();
-    assert_eq!(d.run("edit /c64/video/border"), "/c64/video/border: is a value. border = something changes it");
+    assert_eq!(d.run("edit /c64/video/border"), "edit: /c64/video/border: is a value. border = something changes it");
     d.run("edit /c64/disk/scores.seq");
     assert_eq!(text(d.page()), ["AAA 100", "BBB 90", ""]);
     d.shell.text("x\n");

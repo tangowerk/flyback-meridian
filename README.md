@@ -90,10 +90,10 @@ In an Amiga the Windows keys are the Amiga keys. Ctrl and both of them restart i
 On a keyboard without a right one the menu key does it, pressed last.
 
 It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends
-in `.sh` is a program: its name starts it, from the same folder or from `/programs`. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
+in `.sh` is a program: its name starts it, from the same folder, and from `/home/bin` or another folder in `$PATH` anywhere. The name of an app starts it as well. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script
 that starts a game goes on when the game is frozen or ends. Not there: `&`. `help script` tells more.
 
-- `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
+- `ls`, `cd`, `cat`, `less`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card, and `man cp` tells how. What the Raspberry Pi starts from can't be changed there.
 - `mkdisk save.adf Games` makes an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. `mkdisk work.hdf 20M` makes
   a hard disk for the Amiga.
 - `hdimage game.zip` makes a hard disk for the PC from a DOS game in a .zip or a folder, which starts by itself. DOS comes from the image of a hard disk of yours in `/roms/pc`.
@@ -119,7 +119,7 @@ The same shell answers over SSH, with the same picture of it on the screen and i
 
 From then on `ssh ADDRESS` gives the shell, `ssh ADDRESS 'ls /games'` the answer of a single line as text with its exit status, and `scp`, `sftp` and file managers (`sftp://ADDRESS/games`) reach the
 files. What the device starts from (files in `/`, `overlays`, `ssh`) can only be read there. A running game goes on meanwhile; `freeze` stops it, `go` lets it go on. There is one shell, so a second PC takes the place of the first
-one; files can be copied beside it. `ssh` alone tells who may come in, `ssh forget 1` takes that back, `ssh off` closes the door until `ssh on`.
+one; files can be copied beside it. `ssh` alone tells who may come in, `ssh remove 1` takes that back, `ssh off` closes the door until `ssh on`.
 
 ### By an AI
 

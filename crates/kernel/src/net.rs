@@ -344,6 +344,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     a.clear();
                     let _ = a.push(IpCidr::Ipv4(lease.address));
                 });
+                osd.beam.door.name.clone_from(&name);
                 osd.beam.door.address = Some(format!("{}", lease.address.address()));
                 names = lease.dns_servers.to_vec();
                 osd.beam.lines.set_link(Some(Link {
