@@ -119,9 +119,17 @@ fn build(folder: &Path, out: Option<PathBuf>, data: Option<PathBuf>) -> Result<(
     // Not a word of who has built it, and where.
     let root = fs::canonicalize(folder)?;
     let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
+    let mut names = Vec::from_iter(home.map(|h| (h, "/home/user".to_string())));
+    // A library may lie beside the app, outside of home.
+    for package in meta["packages"].as_array().into_iter().flatten() {
+        let folder = package["manifest_path"].as_str().and_then(|p| Path::new(p).parent()).ok_or("cargo doesn't say where a library is")?;
+        names.push((folder.display().to_string(), format!("/{}", package["name"].as_str().unwrap_or_default())));
+    }
+    names.push((root.display().to_string(), "/app".into()));
+    // Of several that fit the last one counts.
+    names.sort_by_key(|(folder, _)| folder.len());
     let mut flags = vec!["-Ctarget-cpu=cortex-a72".to_string(), "-Ctarget-feature=-aes,-sha2".into(), format!("-Clink-arg=-T{}", link.display())];
-    flags.extend(home.map(|h| format!("--remap-path-prefix={h}=/home/user")));
-    flags.push(format!("--remap-path-prefix={}=/app", root.display()));
+    flags.extend(names.iter().map(|(folder, name)| format!("--remap-path-prefix={folder}={name}")));
     flags.extend(std::env::var("BEAM_APP_RUSTFLAGS").iter().flat_map(|f| f.split_whitespace()).map(String::from));
     // The first of these that is set is the only one that counts.
     let done = cargo(folder).args(["build", "--release", "--target", TARGET]).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")).env("CARGO_TARGET_DIR", &target).status()?;
