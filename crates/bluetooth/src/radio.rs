@@ -1,6 +1,6 @@
 //! Commands to the chip and what comes back.
 
-use crate::{desk::Desk, link::Link, packet::{Packet, Packets}};
+use crate::{desk::{Desk, News}, link::Link, packet::{Packet, Packets}};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::RefCell, fmt, future::poll_fn, task::Poll};
 
@@ -14,6 +14,9 @@ const PATIENCE_US: u64 = 1_000_000;
 const PIECE: usize = 256;
 /// Events that are kept; the oldest go first.
 const NEWS: usize = 32;
+
+/// Lines for the log from one wish to the next: pairing and a first look at a device take about 120.
+pub(crate) const LINES: u16 = 250;
 
 /// The serial line to the chip. Nothing in it waits.
 pub trait Wire {
@@ -75,13 +78,25 @@ pub struct Radio {
     pub(crate) links: Vec<Link>,
     /// Packets that the chip has room for.
     pub(crate) room: u16,
+    /// Lines that may still go to the log, which keeps the last 32 KB: a device that comes and goes mustn't push out what matters.
+    pub(crate) lines: u16,
     pub(crate) desk: Rc<RefCell<Desk>>,
 }
 
 // Whatever waits is compiled once, not for each kind of answer: it counts in the kernel's size.
 impl Radio {
     pub fn new(wire: Box<dyn Wire>, desk: Rc<RefCell<Desk>>) -> Self {
-        Self { wire, packets: Packets::default(), news: Vec::new(), links: Vec::new(), room: 1, desk }
+        Self { wire, packets: Packets::default(), news: Vec::new(), links: Vec::new(), room: 1, lines: 0, desk }
+    }
+
+    /// A line for the log, with the time in ms.
+    #[inline(never)]
+    pub(crate) fn say(&mut self, what: fmt::Arguments) {
+        if self.lines > 0 {
+            self.lines -= 1;
+            let ms = self.wire.now() / 1000;
+            self.desk.borrow_mut().tell(News::Step(alloc::format!("{ms}: {what}")));
+        }
     }
 
     /// Takes what has come. True: something has.
@@ -187,7 +202,10 @@ impl Radio {
             (COMPLETE, [_, a, b, ..]) | (STATUS, [_, _, a, b, ..]) => (*a, *b) == (low, high),
             (code, _) => code == HARDWARE_ERROR,
         };
-        let mut answer = self.await_event(PATIENCE_US, &is).await.ok_or(Error::Silent(command))?;
+        let answer = self.await_event(PATIENCE_US, &is).await;
+        // Without the rest of it: answers may be anything.
+        self.say(format_args!("command {command:04x}: {:02x?}", answer.as_deref().map(|a| &a[..a.len().min(4)])));
+        let mut answer = answer.ok_or(Error::Silent(command))?;
         // The status alone comes as status, room, command; an answer as room, command, status, answer.
         let why = match answer[..] {
             [_, a, b, why, ..] if (a, b) == (low, high) => {

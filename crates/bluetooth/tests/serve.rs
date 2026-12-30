@@ -13,13 +13,15 @@ struct House {
     line: Line,
     desk: Rc<RefCell<Desk>>,
     flow: Pin<Box<dyn Future<Output = ()>>>,
+    /// What the log would have.
+    log: Vec<String>,
 }
 
 impl House {
     fn new(pads: Vec<Pad>) -> Self {
         let (line, desk) = (Line::default(), Rc::<RefCell<Desk>>::default());
         line.0.borrow_mut().pads = pads;
-        let mut h = Self { flow: run(Box::new(line.clone()), chip::PATCH.to_vec(), OURS, desk.clone()), line, desk };
+        let mut h = Self { flow: run(Box::new(line.clone()), chip::PATCH.to_vec(), OURS, desk.clone()), line, desk, log: Vec::new() };
         assert!(matches!(h.next(), News::Ready(_)));
         h
     }
@@ -32,7 +34,12 @@ impl House {
     fn news(&mut self, turns: u32) -> Option<News> {
         (0..turns).find_map(|_| {
             self.turn();
-            self.desk.borrow_mut().take_news()
+            let news = self.desk.borrow_mut().take_news();
+            if let Some(News::Step(text)) = news {
+                self.log.push(text);
+                return None;
+            }
+            news
         })
     }
 
@@ -267,4 +274,24 @@ fn a_bond_comes_back_from_its_line() {
         assert!(Bond::read(&line[..end]).is_none(), "{end}");
     }
     assert!(Bond::read(&line.replace('0', "+")).is_none() && Bond::read(&line.replace('0', "ä")).is_none());
+}
+
+/// The log of an attempt says at each step what went and what came, but nothing that somebody could pretend to be one of both with.
+#[test]
+fn the_log_has_every_step_and_no_secrets() {
+    let mut h = House::new(one(Trick::None));
+    h.pair();
+    opened(h.next());
+    let bond = h.desk.borrow().bonds[0].clone();
+    let log = h.log.join("\n");
+    println!("{log}");
+    for step in ["heard: 1 controllers", "connected: 0x0", "to it: 6, 7 bytes: [01, ", "from it: 6, 7 bytes: [02, ", "to it: 6, 17 bytes: [04]", "command 2019", "event 08", "from it: 4, "] {
+        assert!(log.contains(step), "{step}");
+    }
+    for secret in [&bond.key[..], &bond.name, &bond.identity, &bond.peer.address, &PAD, &OURS] {
+        // Four bytes in a row, wherever they are cut off.
+        assert!(secret.windows(4).all(|w| w == [0; 4] || !log.contains(format!("{w:02x?}").trim_matches(['[', ']']))), "{secret:02x?}");
+    }
+    // The log of the system keeps the last 32 KB.
+    assert!(h.log.len() < 150 && log.len() < 12 << 10, "{} lines, {} bytes", h.log.len(), log.len());
 }

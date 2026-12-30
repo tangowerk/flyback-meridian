@@ -34,6 +34,8 @@ pub enum News {
     Bonds,
     /// `Desk::found` has.
     Found,
+    /// What went to a device or came from it, for the log: no addresses, and of keys only that they came.
+    Step(String),
     /// Pairing went wrong.
     NotPaired(Error),
     /// What the chip says it can: questions and answers.

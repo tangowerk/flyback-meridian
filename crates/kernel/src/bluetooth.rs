@@ -132,7 +132,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
 
     #[inline(never)]
     fn hear(&mut self, news: News, keys: &Keys, air: &mut Air) {
-        let is_report = matches!(news, News::Report { .. });
+        let is_report = matches!(news, News::Report { .. } | News::Step(_));
         self.take(news, keys, air);
         if !is_report {
             self.show(air);
@@ -178,7 +178,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
                 let kind = Kind::Hid { protocol: Protocol::Other, boot: false, descriptor: 0 };
                 let id = (input.vendor, input.product);
                 let Some(reader) = Reader::new(kind, &input.description, id, 0) else {
-                    println!("bluetooth: {:04x}:{:04x} isn't a controller", id.0, id.1);
+                    println!("bluetooth: {:04x}:{:04x} isn't a controller; its description: {:02x?}", id.0, id.1, input.description);
                     return;
                 };
                 let who = Who { id, socket: who, number: 0 };
@@ -216,6 +216,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
                     air.near.push(Near { kind: "controller", name: f.name.clone(), strength: f.strength });
                 }
             }
+            News::Step(what) => println!("bluetooth: {what}"),
             News::NotPaired(why) => {
                 println!("bluetooth: {why}");
                 air.why = Some(format!("{why}"));

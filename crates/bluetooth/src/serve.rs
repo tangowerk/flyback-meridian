@@ -4,7 +4,7 @@ use crate::attributes::Input;
 use crate::desk::{Desk, Found, News, Wish, first};
 use crate::link::Peer;
 use crate::pairing::Bond;
-use crate::radio::{Error, Radio, Wire};
+use crate::radio::{Error, LINES, Radio, Wire};
 use crate::scan::{Kind, LE_EVENT, LE_REPORT, LE_SCAN, LE_SCAN_HOW, name};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{cell::RefCell, future::Future, pin::Pin};
@@ -70,6 +70,7 @@ impl Servant {
         let about = crate::start(&mut self.radio, patch, address).await?;
         (self.ears, self.look) = (Ears::Closed, 0);
         self.radio.desk.borrow_mut().tell(News::Ready(about));
+        self.radio.lines = LINES;
         loop {
             self.bury();
             self.radio.answer_signals().await?;
@@ -79,6 +80,7 @@ impl Servant {
             match wish {
                 Some(Wish::Look(seconds)) => {
                     self.radio.desk.borrow_mut().found.clear();
+                    self.radio.lines = LINES;
                     self.look = self.radio.wire.now() + u64::from(seconds) * 1_000_000;
                 }
                 Some(Wish::Pair(place)) => {
@@ -142,6 +144,11 @@ impl Servant {
     async fn listen(&mut self, ears: Ears) -> Result<(), Error> {
         if ears == self.ears {
             return Ok(());
+        }
+        if self.ears == Ears::Asking {
+            let count = |kind| self.radio.desk.borrow().found.iter().filter(|f| f.kind == kind).count();
+            let (pads, inputs, others) = (count(Kind::Pad), count(Kind::Input), count(Kind::Other));
+            self.radio.say(format_args!("heard: {pads} controllers, {inputs} other inputs, {others} others"));
         }
         if self.ears != Ears::Closed {
             self.radio.command(LE_SCAN, &[0, 0]).await?;

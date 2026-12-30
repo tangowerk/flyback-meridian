@@ -3,6 +3,7 @@
 
 use crate::{attributes::{self, Use}, desk::News, radio::{Error, Radio}};
 use alloc::vec::Vec;
+use core::fmt;
 
 pub const ATTRIBUTES: u16 = 4;
 const SIGNALS: u16 = 5;
@@ -50,11 +51,26 @@ pub struct Link {
     /// Once it is in use: who it is by the name we know it by, and its reports.
     pub peer: Option<Peer>,
     pub reports: Vec<(u16, u8, Use)>,
+    /// How many of its reports the log has.
+    shown: u8,
+}
+
+/// Channel and message for the log. Of pairing only what is agreed on: the rest are keys, and what they are made of.
+struct Shown<'a>(u16, &'a [u8]);
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        const MOST: usize = 20;
+        let Self(channel, message) = *self;
+        let is_open = channel != PAIRING || matches!(message.first(), Some(1 | 2 | 5 | 0x0B));
+        let most = if is_open { MOST } else { 1 };
+        write!(f, "{channel}, {} bytes: {:02x?}", message.len(), &message[..message.len().min(most)])
+    }
 }
 
 impl Link {
     pub fn new(handle: u16) -> Self {
-        Self { handle, bytes: Vec::new(), came: Vec::new(), on_way: 0, is_gone: false, peer: None, reports: Vec::new() }
+        Self { handle, bytes: Vec::new(), came: Vec::new(), on_way: 0, is_gone: false, peer: None, reports: Vec::new(), shown: 0 }
     }
 
     /// `head`: the handle with its flags.
@@ -129,6 +145,7 @@ impl Radio {
         let mut packet = Vec::from([2, low, high, a, b, c, d, e, f]);
         packet.extend_from_slice(message);
         self.wait(PATIENCE_US, &mut |r| r.links.iter().map(|l| l.on_way).sum::<u16>() < r.room).await;
+        self.say(format_args!("to it: {}", Shown(channel, message)));
         if let Some(link) = self.links.iter_mut().find(|l| l.handle == handle && !l.is_gone) {
             link.on_way += 1;
             self.send(&packet).await;
@@ -157,7 +174,20 @@ impl Radio {
     /// Takes a packet of a link. `head`: its handle, with flags.
     pub(crate) fn take(&mut self, head: u16, data: &[u8]) {
         let Some(link) = self.links.iter_mut().find(|l| l.handle == head & 0xFFF) else { return };
+        let before = link.came.len();
         link.take(head, data);
+        if link.came.len() > before
+            && let Some((channel, message)) = link.came.last()
+        {
+            let (channel, message) = (*channel, message.clone());
+            // Of reports only the first ones.
+            let is_report = channel == ATTRIBUTES && attributes::report(&message).is_some();
+            if !is_report || link.shown < 5 {
+                link.shown += is_report as u8;
+                self.say(format_args!("from it: {}", Shown(channel, &message)));
+            }
+        }
+        let Some(link) = self.links.iter_mut().find(|l| l.handle == head & 0xFFF) else { return };
         // Reports go on at once, whatever else the radio is at.
         if let Some((ATTRIBUTES, message)) = link.came.last()
             && let Some((at, data)) = attributes::report(message)
@@ -171,6 +201,13 @@ impl Radio {
 
     /// Whether somebody may wait for this event. What only is about links is done here.
     pub(crate) fn is_of_use(&mut self, code: u8, data: &[u8]) -> bool {
+        match (code, data) {
+            // Behind the first bytes comes its address, then the rhythm.
+            (LE_EVENT, [LE_CONNECTED, why, ..]) => self.say(format_args!("connected: {why:#x}, rhythm {:02x?}", data.get(12..18))),
+            (LE_EVENT, [3, why, ..]) => self.say(format_args!("rhythm: {why:#x}, {:02x?}", data.get(4..10))),
+            (DISCONNECTED | 0x08 | 0x30, _) => self.say(format_args!("event {code:02x}: {data:02x?}")),
+            _ => {}
+        }
         match (code, data) {
             (DISCONNECTED, [0, a, b, ..]) => {
                 self.links.iter_mut().filter(|l| l.handle == u16::from_le_bytes([*a, *b])).for_each(|l| (l.is_gone, l.on_way) = (true, 0));
