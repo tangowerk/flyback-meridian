@@ -3509,7 +3509,7 @@ def test_buttons():
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
         check_card(BUTTONS_CARD)
         text = lambda name: subprocess.run(["mtype", "-i", card, f"::saves/PROBE/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
-        assert text(names["One"]) == "tone high\ndrive-sound as set\nbutton-a fire auto-3\nbutton-x space\nbutton-y key-0a\nfuture-thing 7\nbutton-b dance\n", text(names["One"])
+        assert text(names["One"]) == "tone high\ndrive-sound as set\nrun-ahead as set\nbutton-a fire auto-3\nbutton-x space\nbutton-y key-0a\nfuture-thing 7\nbutton-b dance\n", text(names["One"])
         assert text("PROBE.CFG") == "button-rb mouse-left\n", text("PROBE.CFG")
 
 
