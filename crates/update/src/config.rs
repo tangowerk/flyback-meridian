@@ -9,6 +9,10 @@ const BUILD: &[u8] = b"# build ";
 const START: &[u8] = b"# start ";
 const RECEIVE: &[u8] = b"# receive";
 const NAME: &[u8] = b"# name ";
+/// The lines for 1800 MHz: as the maker of the board allows it, and against that.
+pub const FASTER: [&str; 2] = ["arm_boost=1", "arm_freq=1800"];
+/// Whoever writes one of these by hand knows better.
+const BY_HAND: [&[u8]; 4] = [b"arm_boost", b"arm_freq", b"over_voltage", b"force_turbo"];
 
 fn lines(config: &[u8]) -> impl Iterator<Item = &[u8]> {
     config.split(|&b| b == b'\n').map(<[u8]>::trim_ascii)
@@ -45,14 +49,41 @@ pub fn name(config: &[u8]) -> Option<&str> {
     core::str::from_utf8(name).ok().filter(|_| good && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'-'))
 }
 
+/// Which of `FASTER` a board with this revision code needs. `None`: it isn't a Pi 4 B, and nobody has looked.
+pub fn faster(revision: u32) -> Option<usize> {
+    // The newer way to write it, the kind of board, and how often that was changed.
+    let is_4b = revision >> 23 & 1 == 1 && revision >> 4 & 0xFF == 0x11;
+    is_4b.then_some((revision & 15 < 4) as usize)
+}
+
+/// Whether this config has one of `FASTER`.
+pub fn is_fast(config: &[u8]) -> bool {
+    lines(config).any(|l| FASTER.iter().any(|f| f.as_bytes() == l))
+}
+
+/// Whether somebody has set the clock or the voltage: nobody else changes it then.
+pub fn is_by_hand(config: &[u8]) -> bool {
+    lines(config).any(|l| !is_fast(l) && BY_HAND.iter().any(|b| l.starts_with(b)))
+}
+
+/// Copies a config with this one of `FASTER`, or without any. `None` as with `make`, and if `is_by_hand`.
+pub fn with_clock(from: &[u8], faster: Option<usize>, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
+    if is_by_hand(from) {
+        return None;
+    }
+    let (kernel, build, clock) = (self::kernel(from)?, self::build(from), Some(faster.map(|i| FASTER[i])));
+    copy(from, kernel, build, None, clock, true, out).or_else(|| copy(from, kernel, build, None, clock, false, out))
+}
+
 /// Copies a config, with another kernel and build, and with another mode after power on if `start` is given. Leaves out
 /// comments if it would get too long otherwise. `None` if that isn't enough, or without a line for the kernel.
 pub fn make(from: &[u8], kernel: usize, build: u64, start: Option<&str>, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
     self::kernel(from)?;
-    copy(from, kernel, build, start, true, out).or_else(|| copy(from, kernel, build, start, false, out))
+    copy(from, kernel, build, start, None, true, out).or_else(|| copy(from, kernel, build, start, None, false, out))
 }
 
-fn copy(from: &[u8], kernel: usize, build: u64, start: Option<&str>, comments: bool, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
+/// `clock`: this line instead of those of `FASTER`.
+fn copy(from: &[u8], kernel: usize, build: u64, start: Option<&str>, clock: Option<Option<&str>>, comments: bool, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
     let mut len = 0;
     let mut add = |part: &[u8]| {
         out.get_mut(len..len + part.len())?.copy_from_slice(part);
@@ -63,12 +94,20 @@ fn copy(from: &[u8], kernel: usize, build: u64, start: Option<&str>, comments: b
         if line.starts_with(BUILD) || start.is_some() && line.starts_with(START) {
             continue;
         }
+        if clock.is_some() && is_fast(line) {
+            continue;
+        }
         if !comments && (line.is_empty() || line.starts_with(b"#") && !line.starts_with(START) && !line.starts_with(NAME) && line != RECEIVE) {
             continue;
         }
         if line.starts_with(KERNEL) {
             add(KERNEL)?;
             add(KERNELS[kernel].as_bytes())?;
+            // Here and not at the end: whatever part of the file that is, it counts for this board.
+            if let Some(Some(clock)) = clock {
+                add(b"\n")?;
+                add(clock.as_bytes())?;
+            }
         } else {
             add(line)?;
         }

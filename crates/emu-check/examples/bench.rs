@@ -15,10 +15,13 @@ fn main() {
     write("roms/amiga/free.rom", &amiga::rom());
     write("games/c64/heavy.prg", include_bytes!("../c64/heavy.prg"));
     write("games/amiga/heavy.adf", &amiga::disk(amiga::Kind::Heavy));
-    // As small as a disk may be.
-    let mut disk = vec![0; 1 << 20];
-    disk[..512].copy_from_slice(include_bytes!("../../pc/tests/heavy.bin"));
+    let mut disk = include_bytes!("../pc/heavy.bin").to_vec();
+    disk.resize(1 << 20, 0);
     write("games/pc/heavy.img", &disk);
+    // What games of 32 bits do most, in protected mode.
+    let mut disk = include_bytes!("../../pc/tests/heavy.bin").to_vec();
+    disk.resize(1 << 20, 0);
+    write("games/pc/heavy32.img", &disk);
     let (_, song) = songs::all().pop().expect("songs");
     write("music/heavy.xm", &song);
 }

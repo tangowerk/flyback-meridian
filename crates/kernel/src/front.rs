@@ -4,7 +4,7 @@
 use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{Facts, Post}, println, pull::{self, Behind, Pull, Source}, status::Status, time};
 use alloc::boxed::Box;
 use luneo_beam_home::{BarSpot, World};
-use luneo_beam_menu::{Button, Pace, Push};
+use luneo_beam_menu::{Along, Button, Pace, Push};
 use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_usb::{Key, Way};
 use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseButton, NOTCH, Shell};
@@ -47,6 +47,13 @@ pub struct Front {
     pressed: Option<(i32, i32)>,
     /// Where the pointer was last, also while it is hidden.
     tip: Option<(i32, i32)>,
+    /// Of the picture that this is in.
+    size: (i32, i32),
+    along: Along,
+    /// It was on the bar when the mode changed, and hasn't moved since.
+    on_bar: bool,
+    /// Buttons of the mouse that went down when they couldn't hit anything: left, right, middle.
+    lost: u8,
     pace: Pace,
     push: Push,
     /// Something else than the shell has the screen, a program or a sender: then only the bar is here for keys.
@@ -66,7 +73,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            shell, post: Post::default(), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
             pull: Pull::new(),
             there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
@@ -210,6 +217,16 @@ impl Front {
             _ if shown => pull::Front::Shell,
             _ => pull::Front::Other,
         };
+        let size = (display.mode().width() as i32, display.mode().height() as i32);
+        let before = core::mem::replace(&mut self.size, size);
+        if before != size {
+            // Where it is of the picture, and also if the lines don't come out even: on the bar.
+            let bar = self.pull.at()..self.pull.at() + self.pull.room().bar;
+            let y = if free { self.tip } else { osd.over.pointer(now) }.map(|(_, y)| y);
+            self.on_bar |= self.pull.is_there() && y.is_some_and(|y| bar.contains(&y));
+            self.tip = self.tip.map(|tip| self.along.go(tip, before, size));
+            osd.over.go_along(display.mode());
+        }
         let bar = &self.shell.transcript().bar;
         let tip = if !free { osd.over.pointer(now) } else { self.tip.filter(|_| now < self.moved + POINTER_US) };
         let state = pull::Now {
@@ -230,6 +247,18 @@ impl Front {
         if up != 0 {
             osd.over.shift(-up);
             self.tip = self.tip.map(|(x, y)| (x, (y - up).max(0)));
+        }
+        // Not before the picture is there: until then the bar is somewhere else.
+        if self.on_bar && !self.pull.is_there() {
+            self.on_bar = false;
+        }
+        if self.on_bar && self.pull.is_placed() {
+            self.on_bar = false;
+            let lines = (self.pull.at(), self.pull.at() + self.pull.room().bar - 1);
+            match free {
+                true => self.tip = self.tip.map(|(x, y)| (x, y.clamp(lines.0, lines.1))),
+                false => osd.over.keep_within(lines),
+            }
         }
         let is_there = self.pull.is_there();
         let at_now = self.pull.at();
@@ -341,8 +370,9 @@ impl Front {
         let mine = is_mine(self, osd);
         self.hand_over(mine, keys);
         // The buttons are the game's only within its picture.
-        let is_beside = osd.over.pointer(now).is_some_and(|(_, y)| y < self.pull.at()) || osd.over.hit().is_some();
-        keys.set_beside(self.over && self.pull.is_there() && (is_beside && osd.over.is_seen(now) || self.pull.way.has_mouse()));
+        let y = osd.over.pointer(now).map(|(_, y)| y);
+        let is_beside = y.is_some_and(|y| y < self.pull.at()) || osd.over.hit().is_some();
+        keys.set_beside(self.over && self.pull.is_there() && (is_beside && osd.over.is_seen(now) || self.pull.way.has_mouse() || self.pull.swallows(y)));
     }
 
     /// The picture stays there, or what is behind it comes.
@@ -393,6 +423,7 @@ impl Front {
             return;
         }
         let far = if sender { NEAR } else { FAR };
+        self.on_bar &= (way.x, way.y) == (0, 0);
         if osd.over.go(way, far, now) && !self.afar && !self.pull.is_there() {
             self.shell.call_bar();
         }
@@ -421,9 +452,30 @@ impl Front {
     /// The left button on the bar between the titles, or on what is behind. True: it is for nobody else.
     fn grips(&mut self, button: Button, down: bool, spot: Option<Option<BarSpot>>, tip: Option<(i32, i32)>, osd: &mut Osd) -> bool {
         let is_left = matches!(button, Button::Ok | Button::Click);
+        // What a test wants to know when something else happens than it wanted.
+        #[cfg(feature = "test-keys")]
+        if is_left && self.pull.is_there() {
+            println!("press: down {down}, over {}, pointer {tip:?} on {spot:?}, picture at {}, settles {}", self.over, self.pull.at(), self.pull.swallows(tip.map(|(_, y)| y)));
+        }
         if self.pull.way.has_mouse() {
             if is_left && !down {
                 self.let_go(osd);
+            }
+            return true;
+        }
+        // It would hit what is there for a moment only, or what is behind. Nobody hears that it is let go, either.
+        let bit = match button {
+            Button::Ok | Button::Click => 1,
+            Button::Context => 2,
+            Button::Middle => 4,
+            _ => 0,
+        };
+        if down {
+            self.lost = if self.pull.swallows(tip.map(|(_, y)| y)) { self.lost | bit } else { self.lost & !bit };
+        }
+        if self.lost & bit != 0 {
+            if !down {
+                self.lost &= !bit;
             }
             return true;
         }
@@ -596,7 +648,7 @@ impl Front {
         let (width, height) = self.home.size();
         // The mode may be another one since.
         let (x, y) = self.tip.unwrap_or((width / 2, height / 2));
-        self.moved = now;
+        (self.moved, self.on_bar) = (now, false);
         let step = self.pace.down(mouse.y, (width as usize, height as usize));
         self.tip = Some((x.saturating_add(mouse.x).clamp(0, width - 1), y.saturating_add(step).clamp(0, height - 1)));
         self.home.pointer = self.tip;

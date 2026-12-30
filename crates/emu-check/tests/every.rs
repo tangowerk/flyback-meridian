@@ -50,7 +50,7 @@ fn held(i: u32) -> Input {
 fn picture(e: &Emulator) -> Vec<u32> {
     let video = e.video();
     let mut all = vec![0xFFFF_FFFF; video.width * video.height];
-    all.chunks_exact_mut(video.width).enumerate().for_each(|(y, line)| e.line(y, line));
+    e.whole(&mut all, &luneo_beam_emu::Alone);
     all
 }
 
@@ -166,6 +166,43 @@ fn goes_on_from_a_state() {
         fresh.load_state(&state).unwrap();
         fresh.set_sound_rate(RATE);
         assert_eq!(play(&mut fresh, 60..160), after, "{name}: in a new one");
+    }
+}
+
+fn mark(e: &mut Emulator) -> Option<Vec<u8>> {
+    let mut mark = Vec::new();
+    e.mark(&mut mark).then_some(mark)
+}
+
+/// As a state, but quick, and only within the same machine.
+#[test]
+fn goes_back_to_a_mark() {
+    let mut able = Vec::new();
+    for (name, mut e) in running() {
+        play(&mut e, 0..60);
+        let mut without = e.clone();
+        let Some(first) = mark(&mut e) else { continue };
+        able.push(name.clone());
+        assert!(mark(&mut e).as_ref() == Some(&first), "{name}: another mark without a picture between");
+        let after = play(&mut e, 60..90);
+        assert_eq!(after, play(&mut without, 60..90), "{name}: making a mark changed something");
+        let second = mark(&mut e).unwrap();
+        let state = e.save_state();
+        let later = play(&mut e, 90..160);
+        for (mark, from, to, want) in [(&second, 90, 160, later), (&first, 60, 90, after), (&second, 90, 160, later), (&first, 60, 90, after)] {
+            e.back_to(mark).unwrap();
+            e.set_sound_rate(RATE);
+            assert_eq!(play(&mut e, from..to), want, "{name}: from picture {from}");
+        }
+        // It is the machine of then, and nothing else. Ringlet remembers that somebody went back, for its scores.
+        mark(&mut e);
+        assert!(e.save_state() == state || name.starts_with("Ringlet"), "{name}: another state");
+        for size in [0, 1, 8, first.len() / 2] {
+            assert!(e.back_to(&first[..size]).is_err(), "{name}: cut off");
+        }
+    }
+    for system in ["C64", "Amiga", "Ringlet"] {
+        assert!(able.iter().any(|name| name.starts_with(system)), "{able:?}");
     }
 }
 
@@ -369,6 +406,31 @@ fn amiga(disks: &[&[u8]], set: &[(&str, &str)], changes: Option<&[u8]>) -> Emula
     Emulator::load_game(System::Amiga, &Game { name: "a.adf", disks, first: 0, options: &options }, &roms(), RATE, changes).unwrap()
 }
 
+/// What was written after a mark is on no disk any more, and what was before still is.
+#[test]
+fn going_back_takes_back_what_was_written() {
+    let (mut tried, mut took_back) = (0, 0);
+    for (name, mut e) in running() {
+        if !e.has_disk() {
+            continue;
+        }
+        let mut marks = Vec::new();
+        for i in 0..40 {
+            let Some(mark) = mark(&mut e) else { break };
+            let changes = |e: &mut Emulator| Emulator::changes_in(e.system(), &e.save_state()).map(<[u8]>::to_vec);
+            marks.push((mark, changes(&mut e)));
+            play(&mut e, 10 * i..10 * i + 10);
+        }
+        tried += marks.len();
+        took_back += marks.windows(2).filter(|m| m[0].1 != m[1].1).count();
+        for (mark, changes) in marks.iter().rev().chain(&marks) {
+            e.back_to(mark).unwrap();
+            assert!(Emulator::changes_in(e.system(), &e.save_state()) == changes.as_deref(), "{name}");
+        }
+    }
+    assert!(tried > 0 && took_back > 0, "{tried} {took_back}");
+}
+
 #[test]
 fn an_amigas_state_is_of_one_machine() {
     let (_, data) = &samples(System::Amiga)[0];
@@ -473,6 +535,16 @@ fn disks_can_be_changed() {
             assert_eq!(other.disk(0), Some(1), "{name}");
             [&mut e, &mut other].into_iter().for_each(|e| e.set_drive_sound(0));
             assert_eq!(play(&mut other, 30..60), play(&mut e, 30..60), "{name}");
+            // So does a mark: with it the disk of then is in the drive again, whatever was put there since.
+            if let Some(there) = mark(&mut e) {
+                let after = play(&mut e, 60..90);
+                assert!(e.insert(0, Some(0)), "{name}");
+                (0..70).for_each(|i| e.run_frame(&held(i), &mut Vec::new()));
+                assert!(mark(&mut e).unwrap() != there);
+                e.back_to(&there).unwrap();
+                e.set_sound_rate(RATE);
+                assert_eq!((e.disk(0), play(&mut e, 60..90)), (Some(1), after), "{name}: back to a mark before the disk was changed");
+            }
             // What is on them outlives the state, and it begins with the first one.
             if e.has_disk() {
                 assert_eq!(start(&disks, 0, Emulator::changes_in(system, &state)).disk(0), Some(0), "{name}");

@@ -55,12 +55,14 @@ pub mod drives;
 mod hard;
 mod input;
 mod inside;
+mod nes;
 mod page;
 mod pc;
 mod player;
 #[cfg(feature = "probe")]
 mod probe;
 mod radio;
+pub mod rewind;
 mod ringlet;
 mod rom;
 mod state;
@@ -159,6 +161,14 @@ pub trait Machine: Send {
     /// Writes line `y` of the last picture as 0x00RRGGBB to the start of `out`.
     fn line(&self, y: usize, out: &mut [u32]);
 
+    /// The whole of it, line by line, `video`'s width times its height. For machines whose picture is work of its own: it is only done when somebody
+    /// wants to see it, at its place at once, and others help.
+    fn whole(&self, out: &mut [u32], crew: &dyn Crew) {
+        let _ = crew;
+        let width = self.video().width;
+        out.chunks_exact_mut(width).enumerate().for_each(|(y, line)| self.line(y, line));
+    }
+
     /// Samples per second; 0: none, which is faster. A change clicks.
     fn set_sound_rate(&mut self, rate: u32);
 
@@ -181,6 +191,19 @@ pub trait Machine: Send {
 
     /// Goes on from a state of the same game. After an error the machine is as before.
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error>;
+
+    /// The same for going back a few seconds in the running game: made many times a second beside its pictures, so it has to be quick, and never
+    /// kept anywhere else. Written behind what is in `out`; what is the same as a moment ago should be at the same place, as only the
+    /// difference is kept. What the next picture makes anew needn't be in it. False: this machine can't go back so.
+    fn mark(&mut self, out: &mut Vec<u8>) -> bool {
+        out.extend(self.save_state());
+        true
+    }
+
+    /// Goes back to a mark that this machine made. Its picture is only right after the next `run_frame`.
+    fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        self.load_state(mark)
+    }
 
     /// Whether there is something that the game writes and that stays when it is switched off, a disk or a battery's memory: then
     /// a reset can keep it or not.
@@ -318,6 +341,7 @@ fn core(system: System) -> Core {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(amiga::blank::blank_disk(name)) },
         System::Pc => Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Nes => Core { load: |game, _, changes| Ok(Box::new(nes::Nes::load(game, changes)?)), changes_in: nes::changes_in, blank: |_| None },
         System::Ringlet => Core::RINGLET,
         System::Player => Core::PLAYER,
         System::Viewer => Core::VIEWER,
@@ -409,6 +433,13 @@ impl Emulator {
     /// See [`Machine::load_state`].
     pub fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
         self.machine.load_state(state)?;
+        self.noise.forget();
+        Ok(())
+    }
+
+    /// See [`Machine::back_to`].
+    pub fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
+        self.machine.back_to(mark)?;
         self.noise.forget();
         Ok(())
     }

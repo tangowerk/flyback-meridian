@@ -431,6 +431,11 @@ impl Machine for Weather {
         if self.over { &Progress::Over } else { &Progress::Running }
     }
 
+    /// What it shows is of now.
+    fn mark(&mut self, _: &mut Vec<u8>) -> bool {
+        false
+    }
+
     fn save_state(&mut self) -> Vec<u8> {
         let mut out = state::begin(STATE, 0);
         self.put(&mut out);

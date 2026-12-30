@@ -1021,6 +1021,7 @@ impl World for Turn<'_> {
             menus.port = (!is_app).then(|| 2 - self.play.swapped() as u8);
             (menus.disks, menus.options) = (self.play.drives().is_some(), self.play.options().next().is_some());
             menus.buttons = self.play.layout().is_some();
+            menus.hurry = self.play.hurries();
         }
         menus
     }
@@ -1177,6 +1178,11 @@ impl Test {
             }
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
+            // The next so many starts of the card go wrong, and it has to be started now.
+            "refuse" => {
+                crate::sd::REFUSE.store(path.parse().unwrap_or(0), core::sync::atomic::Ordering::Relaxed);
+                Poll::Ready(Ok(format!("{:?}", crate::sd::Card::new().map(|_| ()))))
+            }
             // `firmware|COMMAND`, those of vcgencmd.
             #[cfg(feature = "probe")]
             "firmware" => Poll::Ready(crate::mailbox::ask(path).map_err(|e| Fault::Other(format!("{e:?}")))),

@@ -4,12 +4,15 @@
 Starts target/bench.img from RAM (feature `bench`, crates/kernel/src/bench.rs): games of our own on a stick in RAM that is Beam's home, so nothing is
 written to the card or a disk. PARTS: `alone` (each step with made-up pictures), or GAME:MODE[:EFFECT], for example c64:576i50 or amiga:720p60:tube.
 Without any: `alone` and all games over SCART in 288p50 and 576i50 and in the mode of their own (`own`), with --hdmi also in 720p60. Each takes about
-8 s. All times are microseconds per picture of the game. In the end the kernel of the card is started again.
+8 s. All times are microseconds per picture of the game. With --places also the functions in which core 1 spends its time. In the end the kernel of the card is started again.
 """
 import argparse
+import bisect
+import collections
 import os
 import pathlib
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -20,7 +23,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IMAGE, STICK = ROOT / "target/bench.img", ROOT / "target/bench-stick.bin"
 TOOL = ROOT / "target/release/beam-update"
-GAMES = {"c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img"}
+GAMES = {"c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img", "pc32": "/games/pc/heavy32.img"}
 SECONDS = 5
 
 
@@ -48,6 +51,7 @@ def build(*features):
     subprocess.run([ROOT / "scripts/build.sh", "--features", ",".join(["bench", *features])], check=True,
                    env=os.environ | {"LUNEO_BEAM_BENCH": str(STICK), "LUNEO_BEAM_SONG": ""})
     (ROOT / "target/kernel8.img").replace(IMAGE)
+    shutil.copy(ROOT / "target/aarch64-unknown-none/release/luneo-beam-kernel", IMAGE.with_suffix(".elf"))
 
 
 class Pi:
@@ -116,6 +120,27 @@ def table(rows):
         print("  ".join(cell.ljust(widths[0]) if i == 0 else cell.rjust(widths[i]) for i, cell in enumerate(line)))
 
 
+def places(pi, elf, part):
+    """Core 0 asks in each of its turns where core 1 is. Waiting for the next picture is no function of a game."""
+    pi.ask("bench|samples|on")
+    time.sleep(40)
+    print(part, pi.ask("bench|samples|off"))
+    found = []
+    while words := pi.ask(f"bench|samples|{len(found)}").split():
+        found += [(int(at, 16), int(n)) for at, n in (word.split(":") for word in words)]
+        if len(found) >= 3000:
+            break
+    (ROOT / f"target/places-{part.replace(':', '-')}.txt").write_text("".join(f"{at:x} {n}\n" for at, n in found))
+    nm = sorted((pathlib.Path.home() / ".rustup/toolchains").glob("*/lib/rustlib/*/bin/llvm-nm"))[0]
+    names = [line.split(" ", 2) for line in subprocess.run([nm, "-C", "-n", "--defined-only", elf], capture_output=True, text=True, check=True).stdout.splitlines()]
+    starts = [int(at, 16) for at, _, _ in names]
+    sums = collections.Counter()
+    for at, n in found:
+        sums[names[bisect.bisect(starts, at) - 1][2]] += n
+    for name, n in sums.most_common(25):
+        print(f"{100 * n / sums.total():5.1f} %  {name[:150]}")
+
+
 def values(text):
     return {" ".join(words[:-1]): words[-1] for part in text.split(" | ") if (words := part.split())}
 
@@ -129,6 +154,7 @@ def main():
     parser.add_argument("--stay", action="store_true", help="leave the kernel running")
     parser.add_argument("--features", nargs="*", default=[])
     parser.add_argument("--soak", type=int, default=0, metavar="MINUTES", help="only play the first part that long, and say how warm the chip gets")
+    parser.add_argument("--places", action="store_true", help="also where core 1 is while it computes: the functions, and target/places-PART.txt for llvm-objdump")
     parser.add_argument("parts", nargs="*")
     args = parser.parse_args()
     if args.build:
@@ -168,6 +194,8 @@ def main():
             row["gaps"] = re.search(r"gaps (\d+)", pi.ask("turns|"))[1]
             rows.append((f"{part} ({shown[1]} in {shown[0]})", row))
             print(f"  {rows[-1][0]}", file=sys.stderr, flush=True)
+            if args.places:
+                places(pi, args.kernel.with_suffix(".elf"), part)
             pi.ask("end|")
             time.sleep(3)
         print(pi.ask("bench|heat"))

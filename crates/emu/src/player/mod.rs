@@ -704,6 +704,11 @@ impl Machine for Player {
         if self.over { &Progress::Over } else { &Progress::Running }
     }
 
+    /// Nobody goes back in a song by its marks: it has keys for that.
+    fn mark(&mut self, _: &mut Vec<u8>) -> bool {
+        false
+    }
+
     fn save_state(&mut self) -> Vec<u8> {
         let mut out = state::begin(STATE, self.id);
         let (name, mark) = match &self.resume {

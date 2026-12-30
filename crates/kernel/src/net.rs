@@ -68,7 +68,11 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     );
     date_socket.bind(date::PORT).expect("a valid port");
     let mut asking = date::Asking::default();
-    let name = card::name(boot.origin == restart::Origin::Trial).unwrap_or_else(|| status::NAME.into());
+    let name = card::name(boot.origin == restart::Origin::Trial).map_or_else(
+        // What it is called is on the card: it must not answer to another one's name.
+        |_| format!("beam-{:02x}{:02x}{:02x}", mac[3], mac[4], mac[5]),
+        |name| name.unwrap_or_else(|| status::NAME.into()),
+    );
     println!("called {name}");
     let options = [DhcpOption { kind: HOST_NAME, data: name.as_bytes() }];
     let mut dhcp = dhcpv4::Socket::new();
@@ -117,6 +121,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut names = Vec::new();
     loop {
         let turn = time::micros();
+        #[cfg(feature = "bench")]
+        crate::bench::sample();
         longest = longest.max(turn - last_turn);
         #[cfg(feature = "test-keys")]
         crate::world::PARTS[0].fetch_max(turn - last_turn, core::sync::atomic::Ordering::Relaxed);
@@ -271,7 +277,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         if tape.take_restart() {
             ota.restart();
         }
-        ota.trial(interface.ipv4_addr().is_some(), &mut audio);
+        if ota.trial(interface.ipv4_addr().is_some(), &mut audio) {
+            osd.tell(format_args!("The processor's clock stays"));
+        }
+        osd.clock = ota.clock();
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);

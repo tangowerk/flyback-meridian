@@ -246,11 +246,11 @@ fn missing_roms_are_named() {
 
 #[test]
 fn games_are_told_by_their_ending() {
-    for (name, system) in [("A.D64", Some(System::C64)), ("a.b.prg", Some(System::C64)), ("a.crt", Some(System::C64)), ("a.nes", None), ("prg", None)] {
+    for (name, system) in [("A.D64", Some(System::C64)), ("a.b.prg", Some(System::C64)), ("a.crt", Some(System::C64)), ("a.gb", None), ("prg", None)] {
         assert_eq!(System::of_file(name), system, "{name}");
     }
     let load = |name, data| Emulator::load(System::C64, name, data, &roms(), RATE, None).err();
-    assert_eq!(load("a.nes", PROBE), Some(Error::Ending));
+    assert_eq!(load("a.gb", PROBE), Some(Error::Ending));
     for (name, data) in [("a.d64", PROBE), ("a.crt", PROBE), ("a.prg", &[1, 8]), ("a.prg", &[0xff, 0xff, 1, 2])] {
         assert!(matches!(load(name, data), Some(Error::Game(_))), "{name}");
     }

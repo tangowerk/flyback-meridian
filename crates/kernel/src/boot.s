@@ -21,6 +21,11 @@
 .section .text.boot, "ax"
 .global _start
 _start:
+.if FOR_QEMU
+    b       1f
+    .ascii  "QEMU"                      // luneo_beam_update::is_for_qemu
+1:
+.endif
     mov     x19, x0                     // device tree
     mrs     x0, mpidr_el1
     tst     x0, #3
@@ -172,10 +177,40 @@ from_el0:
     b       fatal
 .endm
 
+// In kernels that measure (bench.rs) core 0 may only want to know where the other core is.
+.macro interrupt kind
+    .balign 0x80
+.if samples
+    stp     x0, x1, [sp, #-32]!
+    str     x2, [sp, #16]
+    ldr     x0, =0xff842000             // gic.rs
+    ldr     w1, [x0, #0xc]
+    str     w1, [x0, #0x10]
+    and     w1, w1, #0x3ff
+    cmp     w1, #1
+    b.ne    1f
+    ldr     x0, =sampled
+    mrs     x1, elr_el1
+    str     x1, [x0]
+    dsb     sy
+    ldr     x2, [sp, #16]
+    ldp     x0, x1, [sp], #32
+    eret
+1:  ldr     x2, [sp, #16]
+    ldp     x0, x1, [sp], #32
+.endif
+    mov     x0, #\kind
+    b       fatal
+.endm
+
 .section .text.vectors, "ax"
 .balign 0x800
 vectors:
-    .irp kind, 0, 1, 2, 3, 4, 5, 6, 7
+    .irp kind, 0, 1, 2, 3, 4
+    vector \kind
+    .endr
+    interrupt 5
+    .irp kind, 6, 7
     vector \kind
     .endr
     .balign 0x80                        // 8: from a guest
@@ -187,7 +222,8 @@ vectors:
     mov     x5, x1
     mov     x0, #8
     b       fatal
-    .irp kind, 9, 10, 11, 12, 13, 14, 15
+    interrupt 9
+    .irp kind, 10, 11, 12, 13, 14, 15
     vector \kind
     .endr
 fatal:
