@@ -25,6 +25,7 @@ mod voice;
 
 use alloc::vec::Vec;
 
+use lz4_flex::block::decompress_into;
 use luneo_beam_pc486::Cpu;
 use luneo_beam_pc486::keep::{Keep, Keeper};
 
@@ -35,8 +36,11 @@ pub use sound::Event;
 pub use draw::{HEIGHT, WIDTH};
 pub use voice::Voice;
 
-static BIOS: &[u8] = include_bytes!("../bios/bios.bin");
-static VGA_BIOS: &[u8] = include_bytes!("../bios/vgabios.bin");
+/// Packed (build.rs), and how long they are.
+static BIOS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bios.bin"));
+const BIOS_LEN: usize = include_bytes!("../bios/bios.bin").len();
+static VGA_BIOS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vgabios.bin"));
+const VGA_BIOS_LEN: usize = include_bytes!("../bios/vgabios.bin").len();
 
 /// Instructions for one tick of the timer chip: this times 1.193 is the speed in million instructions a second. A 486 DX2/66 does some 30 to 50.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,9 +99,10 @@ impl Pc {
     fn with(config: &Config, mut mem: Vec<u8>) -> Self {
         let size = Self::ram(config);
         let rom = size + vga::SIZE;
-        mem[rom..rom + VGA_BIOS.len()].copy_from_slice(VGA_BIOS);
-        mem[rom + ROMS - BIOS.len()..].copy_from_slice(BIOS);
-        mem[TOP..TOP + BIOS.len()].copy_from_slice(BIOS);
+        let unpack = |packed, to: &mut [u8]| assert_eq!(decompress_into(packed, to).ok(), Some(to.len()), "a ROM that build.rs has packed");
+        unpack(VGA_BIOS, &mut mem[rom..rom + VGA_BIOS_LEN]);
+        unpack(BIOS, &mut mem[rom + ROMS - BIOS_LEN..]);
+        mem.copy_within(rom + ROMS - BIOS_LEN.., TOP);
         Self { cpu: Cpu::new(Board::new(config, size), mem), voice: Voice::new() }
     }
 

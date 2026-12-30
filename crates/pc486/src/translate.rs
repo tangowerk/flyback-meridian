@@ -241,7 +241,7 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
         0xB8..=0xBF => of(MovImm, z, false),
         0xA4 | 0xA5 | 0xAA..=0xAD if o.x == ONCE => of(Once(match b & 0xFE { 0xA4 => MOVS, 0xAA => STOS, _ => LODS }), s, false),
         0xC0 | 0xC1 | 0xD0 | 0xD1 if matches!(o.reg, 4 | 5 | 7) && fixed(1) => of(Shift(o.reg), s, m),
-        0xC0 | 0xC1 | 0xD0 | 0xD1 if o.reg < 4 && fixed(1) && o.imm.get() & 31 == 1 => of(Turn(o.reg), s, m),
+        0xC0 | 0xC1 | 0xD0 | 0xD1 if o.reg < 2 && fixed(1) || o.reg < 4 && fixed(1) && o.imm.get() & 31 == 1 => of(Turn(o.reg), s, m),
         0xD2 | 0xD3 if matches!(o.reg, 4 | 5 | 7) && !m => of(ShiftBy(o.reg), s, false),
         0xC4 | 0xC5 => of(LoadPointer, z, true),
         0xC8 if !o.loose.get() && o.imm.get() >> 16 & 31 == 0 => of(Enter, z, false),
@@ -1371,7 +1371,7 @@ impl Translator {
                 self.settle::<B>();
                 self.modify(o, k, i, |t, a, to| {
                     let a = t.in_reg(a, FA);
-                    t.turn::<B>(op, size, a);
+                    t.turn::<B>(op, size, a, (o.imm.get() & 31) as u8);
                     match to {
                         Some(n) => t.set_reg(n, size, Reg(8)),
                         None => t.a.mov(W, VALUE, Reg(8)),
@@ -2051,9 +2051,30 @@ impl Translator {
         self.a.place(done);
     }
 
-    /// By one: only carry and overflow change, which are in `Cpu::flags`. Register 8 becomes the result.
-    fn turn<B: Bus>(&mut self, op: u8, size: u8, a: Reg) {
+    /// By a number, through the carry only by one: only carry and overflow change, which are in `Cpu::flags`. Register 8 becomes the result.
+    fn turn<B: Bus>(&mut self, op: u8, size: u8, a: Reg, by: u8) {
         let (x, top, f) = (|n| Reg(n), bits(size) - 1, field!(flags));
+        if by > 1 {
+            // To the right by this. The shorter ones are twice in the register for it.
+            let right = if op == 0 { (32 - by) % bits(size) } else { by % bits(size) };
+            if size == 2 {
+                self.a.extr(W, x(8), a, a, right);
+            } else {
+                self.a.ubfx(W, x(6), a, 0, bits(size));
+                self.a.orr_by(W, x(6), x(6), x(6), Shift::Lsl(bits(size)));
+                self.a.lsr_num(W, x(8), x(6), right);
+            }
+            if op == 0 {
+                self.a.ubfx(W, x(12), x(8), 0, 1);
+                self.a.eor_by(W, x(2), x(12), x(8), Shift::Lsr(top));
+            } else {
+                self.a.ubfx(W, x(12), x(8), top, 1);
+                self.a.eor_by(W, x(2), x(12), x(8), Shift::Lsr(top - 1));
+            }
+            self.a.lsl_num(W, x(2), x(2), 31);
+            self.a.stp(W, x(12), x(2), CPU, (f + CARRY) as isize);
+            return;
+        }
         // What comes in at the other end.
         if op > 1 {
             self.a.ldr(2, x(6), CPU, f + CARRY);
