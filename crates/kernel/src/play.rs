@@ -1900,7 +1900,8 @@ impl Play {
     fn note_common(&mut self) {
         let Some(common) = self.common() else { return };
         let mut text = String::new();
-        if self.system.run_ahead().is_some() {
+        // Off is what holds without a word.
+        if self.system.run_ahead().is_some() && common.ahead > 0 {
             text += &format!("{} {}\n", emu::RUN_AHEAD.name, emu::RUN_AHEADS[common.ahead]);
         }
         _ = common.buttons.write(self.system, &mut text);

@@ -1145,8 +1145,8 @@ def through_time(what, qmp_path, wait, port):
         # Nor does it stay on for the next game.
         press("=4d+e2", "@1", "m6")
         counted(line, 4)
-        press("m0", "@1", "P", "o")
-        assert wait("game in 384x272", 2), "no second game"
+        asker(wait, port)[1]("start|/games/c64/Probe.prg", 'Ok("done")')
+        assert wait("game in 384x272", 2) and wait("it has begun ", 2), "no second game"
         time.sleep(2)
         # So this switches it on. Were it on, it would end it.
         press("=4d+e2", "@1")
