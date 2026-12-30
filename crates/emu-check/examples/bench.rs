@@ -15,6 +15,10 @@ fn main() {
     write("roms/amiga/free.rom", &amiga::rom());
     write("games/c64/heavy.prg", include_bytes!("../c64/heavy.prg"));
     write("games/amiga/heavy.adf", &amiga::disk(amiga::Kind::Heavy));
+    // As small as a disk may be.
+    let mut disk = vec![0; 1 << 20];
+    disk[..512].copy_from_slice(include_bytes!("../../pc/tests/heavy.bin"));
+    write("games/pc/heavy.img", &disk);
     let (_, song) = songs::all().pop().expect("songs");
     write("music/heavy.xm", &song);
 }
