@@ -744,6 +744,7 @@ dependencies = [
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-files",
  "luneo-beam-home",
  "luneo-beam-tty",
  "luneo-beam-zip",

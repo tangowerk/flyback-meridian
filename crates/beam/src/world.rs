@@ -348,6 +348,10 @@ pub trait World {
     fn grow(&mut self) -> Answer<()> {
         self.growth().map_ok(|_| ())
     }
+    /// The system restarts from its card or disk, a moment from now: the answer still gets to whoever is connected. Games keep their states.
+    fn restart(&mut self) -> Answer<()> {
+        Poll::Ready(Err(Fault::Other("nothing here can restart".into())))
+    }
     /// What an empty disk of the kind that the name's ending says has in it: formatted with a name, or as it comes out of the box. `None`: there is
     /// no such kind.
     fn blank_disk(&self, _path: &str, _name: Option<&str>) -> Option<Vec<u8>> {

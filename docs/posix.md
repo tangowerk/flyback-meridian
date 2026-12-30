@@ -10,8 +10,8 @@ This page says what is there, what isn't, and why. `crates/shell/tests/posix.rs`
 | there | `if` `while` `until` `for` `case` `{ }` `( )` functions, `&&` `\|\|` `!` `;` pipes, `$( )` and `` ` ` ``, `$(( ))`, quotes, here documents, `>` `>>` `<` `2>` `2>&1` `>\|`, patterns `* ? [a-z]` |
 | values | `$1` `$#` `$@` `$*` `$?` `$-` `$RANDOM`, `${x:-a}` `${x:=a}` `${x:?a}` `${x:+a}` `${#x}` `${x#a}` `${x##a}` `${x%a}` `${x%%a}`, `IFS` |
 | commands of the shell | `.` `:` `break` `cd` `alias` `command` `continue` `eval` `exit` `export` `getopts` `local` `read` `readonly` `return` `set -e -u -x -f` `shift` `test` `[` `time` `trap` `type` `unalias` `unset`; `sh file` and `sh -c` |
-| from bash | `[[ ]]` with `==` `=~` `<` `&&` `\|\|`, `(( ))`, `$((2 ** 8))`, `function name { }`, `source`, `cd -`, `set -o pipefail`, `${x/a/b}` `${x//a/b}` `${x:1:2}` `${x^^}`, `$'\n'`, `&>`, `<<<` |
-| not there | `&` `jobs` `fg` `bg` (one thing runs at a time), `exec 3>file` (only 0, 1 and 2 are known), `{a,b}`, arrays and `for ((;;))` (bash's own; `for x in a b`, `set -- a b` and `while` do it), `&` at the end of an arm of `case` |
+| from bash | `[[ ]]` with `==` `=~` `<` `&&` `\|\|`, `(( ))`, `$((2 ** 8))`, `function name { }`, `source`, `cd -`, `set -o pipefail`, `${x/a/b}` `${x//a/b}` `${x:1:2}` `${x^^}`, `$'\n'`, `&>`, `<<<`, `{a,b}` `{1..9}` |
+| not there | `&` `jobs` `fg` `bg` (one thing runs at a time), `exec 3>file` (only 0, 1 and 2 are known), arrays and `for ((;;))` (bash's own; `for x in a b`, `set -- a b` and `while` do it), `&` at the end of an arm of `case` |
 
 ## The tools
 
@@ -29,7 +29,7 @@ Options are the usual ones, not all: `help sort` tells which.
 - `awk` has the whole language but `system()`, `|` and `>` inside a program; put them behind it. `getline < file` works.
 - `find` has `-name -path -type -size -mtime -newer -empty -mindepth -maxdepth -prune -print`, `!`, `-o` and `( )`. `-exec` and `-delete` stand at the end.
 - `xargs` takes names out of `ls` and `find` as whole ones, whatever spaces they have.
-- `tail -f` isn't there. `cp -p`, `cp -a` and `mkdir -m` are taken, but a copy has the time it was made.
+- `tail -f` follows one file, and looks every second. `cp -p`, `cp -a` and `mkdir -m` are taken, but a copy has the time it was made.
 
 ## Different on purpose
 

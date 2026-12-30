@@ -60,24 +60,19 @@ pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["as set"
 
 /// Whether the signal over SCART becomes an interlaced one while the machine makes two fields of a picture. The kernel's business, so it holds at
 /// once, too, and the machine knows nothing of it.
-pub const INTERLACE: Choice = Choice { name: "interlace", values: &["auto", "off"], standard: 0 };
+pub const INTERLACE: Choice = Choice { name: "interlace", values: &["as set", "auto", "off"], standard: 0 };
+
+/// Options that can be set for all games of a system as well, by the same words without the first one: that says that a game goes with the others.
+pub const FOR_ALL: [&Choice; 2] = [&RUN_AHEAD, &INTERLACE];
 
 /// Which of [`DRIVE_SOUNDS`] holds in a game with this value of [`DRIVE_SOUND`], if `all` is set for all games.
 pub fn drive_sound(own: usize, all: usize) -> usize {
     own.checked_sub(1).unwrap_or(all).min(DRIVE_SOUNDS.len() - 1)
 }
 
-/// How many pictures ahead of the machine the one is that is shown: a game answers so much sooner. 0 if nobody has said anything.
-pub const RUN_AHEADS: [&str; 3] = ["off", "1", "2"];
-
-/// What a game says about it, in the options of every system that is quick enough and can go back exactly. Without a word of its own it is as for all games of
+/// How many pictures ahead of the machine the one is that is shown: a game answers so much sooner. In the options of every system that is quick enough and can go back exactly. Without a word of its own it is as for all games of
 /// the system. It holds at once.
 pub const RUN_AHEAD: Choice = Choice { name: "run-ahead", values: &["as set", "off", "1", "2"], standard: 0 };
-
-/// Which of [`RUN_AHEADS`] holds in a game with this value of [`RUN_AHEAD`], if `all` is set for all games of its system.
-pub fn run_ahead(own: usize, all: usize) -> usize {
-    own.checked_sub(1).unwrap_or(all).min(RUN_AHEADS.len() - 1)
-}
 
 /// Most options of a system.
 pub const OPTIONS: usize = 8;
@@ -551,6 +546,11 @@ impl System {
         self.options().iter().position(Choice::is_run_ahead)
     }
 
+    /// Which of its options is this one of [`FOR_ALL`].
+    pub fn for_all(self, which: usize) -> Option<usize> {
+        self.options().iter().position(|o| o.name == FOR_ALL[which].name)
+    }
+
     /// What holds as long as nobody has said anything.
     pub fn standard(self) -> impl Iterator<Item = usize> {
         self.options().iter().map(|o| o.standard)
@@ -680,7 +680,7 @@ mod tests {
             assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
-            assert!(RUN_AHEAD.values[1..] == RUN_AHEADS && (0..3).all(|i| run_ahead(0, i) == i && run_ahead(i + 1, 1) == i));
+            assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));
             for rom in s.roms() {
                 assert!(rom.size > 0 && !rom.files.is_empty() && rom.files.iter().all(|f| *f == f.to_ascii_lowercase()), "{}", rom.name);
                 assert!(rom.only.iter().all(|e| s.can_load(&std::format!("a.{e}"))), "{}", rom.name);

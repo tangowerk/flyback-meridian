@@ -16,6 +16,7 @@ mod exdir;
 pub mod exfat;
 mod exwork;
 mod folder;
+pub mod image;
 mod name;
 mod work;
 

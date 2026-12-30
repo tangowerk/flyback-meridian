@@ -15,8 +15,8 @@ const MOST: u32 = 256;
 const BEGINS: [u32; 3] = [12, 48, 112];
 /// Places in memory that a round writes to.
 const NOTES: usize = 128;
-/// The last notes are found again by their address in a table this large.
-const FOUND: usize = 64;
+/// They are found again by their address in a table this large, of which half stays free.
+const FOUND: usize = 2 * NOTES;
 /// After that many failures in a row it is tried only at every so many calls.
 const SELDOM: u32 = 16;
 /// Whoever asks something outside so often isn't waiting, or at least not in a way that is seen here.
@@ -48,7 +48,7 @@ pub(crate) struct Patience {
     failures: u32,
     /// Places in `mem`, 4 bytes each, and what was there.
     notes: Vec<(u32, u32)>,
-    /// Addresses of some of them.
+    /// Their addresses, each at the first free place from its own on.
     noted: Noted,
     /// Blocks of a round when it waited the last time, else 0. Then it still does so most of the time.
     round: u32,
@@ -129,18 +129,18 @@ impl<B: Bus> Cpu<B> {
     /// Before something is written there.
     pub(crate) fn note(&mut self, at: u32, bytes: u32) {
         for at in [at & !3, (at + bytes - 1) & !3] {
-            let place = at as usize / 4 % FOUND;
-            if self.patience.noted.0[place] == at {
-                continue;
+            let mut place = at as usize / 4 % FOUND;
+            while ![at, !0].contains(&self.patience.noted.0[place]) {
+                place = (place + 1) % FOUND;
             }
-            self.patience.noted.0[place] = at;
-            if self.patience.notes.iter().any(|n| n.0 == at) {
+            if self.patience.noted.0[place] == at {
                 continue;
             }
             if self.patience.notes.len() == NOTES {
                 self.touched = true;
                 return;
             }
+            self.patience.noted.0[place] = at;
             let was = self.word(at);
             self.patience.notes.push((at, was));
         }

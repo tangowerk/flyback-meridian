@@ -21,6 +21,7 @@ mod expand;
 mod filters;
 mod format;
 mod grep;
+mod hdimage;
 mod history;
 mod keys;
 mod marks;

@@ -46,6 +46,22 @@ pub fn laced(mode: Mode) -> Option<Mode> {
     (!s.interlaced && laced.is_safe()).then_some(Mode::Scart(laced))
 }
 
+/// Where the sound comes out. Over SCART, and if a display takes no sound, that is the jack whatever is set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SoundOut {
+    #[default]
+    Both,
+    Jack,
+    Hdmi,
+}
+
+impl SoundOut {
+    pub const ALL: [Self; 3] = [Self::Both, Self::Jack, Self::Hdmi];
+}
+
+/// The same in words.
+pub const SOUND_OUTS: [&str; 3] = ["both", "jack", "hdmi"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Counts the times it was written: of two files the one with the higher number is right.
@@ -60,6 +76,8 @@ pub struct Settings {
     pub zone: Zone,
     /// How loud disk drives are, one of `DRIVE_SOUNDS`, in all games that don't say something else.
     pub drive_sound: usize,
+    /// With a picture over HDMI.
+    pub sound_out: SoundOut,
     /// What pictures over HDMI go through.
     pub effect: Effect,
     /// How each effect is set, in the order of `Effect::ALL`.
@@ -81,7 +99,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -205,6 +223,9 @@ impl Settings {
         if self.drive_sound != DRIVE_SOUND_STANDARD {
             let _ = writeln!(t, "drive-sound {}", DRIVE_SOUNDS[self.drive_sound]);
         }
+        if self.sound_out != SoundOut::Both {
+            let _ = writeln!(t, "sound-out {}", SOUND_OUTS[self.sound_out as usize]);
+        }
         pictures().zip(self.made_places).for_each(|(p, place)| write_place(&mut t, p.name, place));
         close(t, &mut out[2 * PART..]);
         out
@@ -231,6 +252,7 @@ impl Settings {
             further(part, PICTURES)?.for_each(|line| match line.split_once(' ') {
                 Some(("zone", zone)) => s.zone = Zone::parse(zone).unwrap_or_default(),
                 Some(("drive-sound", word)) => s.drive_sound = DRIVE_SOUNDS.iter().position(|w| *w == word).unwrap_or(DRIVE_SOUND_STANDARD),
+                Some(("sound-out", word)) => s.sound_out = SOUND_OUTS.iter().position(|w| *w == word).map_or(SoundOut::Both, |i| SoundOut::ALL[i]),
                 _ => _ = s.read_place(line),
             });
         }
@@ -339,7 +361,8 @@ mod tests {
             assert_eq!((a.clock_khz, a.h, a.v[3] - a.v[2], a.v[2] - a.v[1]), (b.clock_khz, b.h, b.v[3] - b.v[2], b.v[2] - b.v[1]), "{name}");
             // Half a line less than the longer of the machine's fields.
             assert_eq!(whole.period_ns().abs_diff(two.period_ns()), whole.period_ns() - two.period_ns(), "{name}");
-            assert!((whole.period_ns() - two.period_ns()) * 600 < whole.period_ns(), "{name}");
+            let half = whole.period_ns() / (2 * a.v[3] as u64);
+            assert!((whole.period_ns() - two.period_ns()).abs_diff(half) < 100, "{name}");
             assert_eq!((laced(two), s.name(two)), (None, Some(name)), "{name}");
             assert!(s.set_place(two, at(3, 2)), "{name}");
             assert_eq!((s.place(whole), s.place(two)), (at(3, 2), at(3, 2)), "{name}");
@@ -360,7 +383,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }
