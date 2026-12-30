@@ -12,7 +12,7 @@ use crate::{
     streams::{Batch, Input, Tap, Work},
     table::{Flags, how_to},
     text,
-    work::{Ctx, Res},
+    work::{Ctx, Res, pause},
 };
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_files::is_name;
@@ -23,6 +23,8 @@ const NAME: &str = concat!("luneo-beam/", env!("CARGO_PKG_VERSION"));
 /// So long until somebody is there, and without a word from there.
 const OPEN_US: u64 = 30 * SECOND;
 const SILENT_US: u64 = 60 * SECOND;
+/// So much of what came is looked at in one turn: a game beside it needs its sound.
+const PART: usize = 16 << 10;
 /// How often it tells how far it is.
 const TELL_US: u64 = SECOND / 4;
 /// So often an answer may lead to another address.
@@ -54,7 +56,13 @@ impl Line {
     /// Sends what it can; how much that was, what came, and how it stands.
     async fn turn(&self, out: &[u8]) -> (usize, Vec<u8>, Stage) {
         let (sent, news, stage) = self.0.turn(out[..out.len().min(PIECE)].to_vec()).await;
-        (sent, news.into_iter().filter_map(|n| if let News::Bytes(bytes, _) = n { Some(bytes) } else { None }).flatten().collect(), stage)
+        let mut all = Vec::new();
+        for news in news {
+            if let News::Bytes(bytes, _) = news {
+                if all.is_empty() { all = bytes } else { all.extend_from_slice(&bytes) }
+            }
+        }
+        (sent, all, stage)
     }
 }
 
@@ -158,9 +166,17 @@ async fn once(ask: &Ask, url: &Url, line: Line, sink: &mut Sink<'_>) -> Try<Opti
     let (out, mut at) = (ask.bytes(url), 0);
     let (mut reader, mut any, mut seen) = (Reader::default(), false, false);
     let mut quiet = sink.ctx.port.borrow().now;
+    let (mut came, mut used, mut stage) = (Vec::new(), 0, Stage::Opening);
     loop {
-        let (sent, data, stage) = line.turn(&out[at..]).await;
-        at += sent;
+        let mut sent = 0;
+        if used < came.len() {
+            pause().await;
+        } else {
+            (sent, came, stage) = line.turn(&out[at..]).await;
+            (at, used) = (at + sent, 0);
+        }
+        let data = &came[used..came.len().min(used + PART)];
+        used += data.len();
         let now = sink.ctx.port.borrow().now;
         if now > ask.until {
             return wrong(28, "it took too long");
@@ -168,7 +184,7 @@ async fn once(ask: &Ask, url: &Url, line: Line, sink: &mut Sink<'_>) -> Try<Opti
         let mut body = Vec::new();
         if !data.is_empty() {
             any = true;
-            reader.feed(&data, &mut body).map_err(|why| Wrong(if seen { 56 } else { 1 }, why.into()))?;
+            reader.feed(data, &mut body).map_err(|why| Wrong(if seen { 56 } else { 1 }, why.into()))?;
         }
         if sent > 0 || !data.is_empty() {
             quiet = now;
@@ -195,7 +211,7 @@ async fn once(ask: &Ask, url: &Url, line: Line, sink: &mut Sink<'_>) -> Try<Opti
         if reader.is_done() {
             return Ok(None);
         }
-        match stage {
+        match &stage {
             _ if !data.is_empty() => (),
             Stage::Ended(_) if seen && reader.end() => return Ok(None),
             Stage::Ended(_) if seen => return wrong(18, "the server has hung up, and the end is missing"),
