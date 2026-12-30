@@ -14,9 +14,9 @@ vec4 layer(vec3 o, vec3 v, float high, float b, float up, float k, vec3 light, v
     vec2 p = (o + v * t).xz * k, s = to_sun.xz * .035;
     float d = texture(noise, p).r * .62 + texture(noise, p * 3.1 + .37).r * .27 + texture(noise, p * 9.7 + .11).r * .11;
     // Thinner towards the sun: it is lit; thicker: another part of it stands before the sun.
-    float n = texture(noise, p + s).r * .62 + texture(noise, (p + s) * 3.1 + .37).r * .27 + .055, lit = clamp(.5 + (d - n) * 5., 0., 1.) * (high > r ? 1. : .45);
-    float much = smoothstep(.44, .66, d), far = 1. - exp(-t / (18. * up + 500.));
-    vec3 c = mix(vec3(.10, .15, .25), vec3(.72, .70, .67), lit) * light * mix(1., .72, much * much);
+    float n = texture(noise, p + s).r * .62 + texture(noise, (p + s) * 3.1 + .37).r * .27 + .055, lit = clamp(.45 + (d - n) * 9., 0., 1.) * (high > r ? 1. : .45);
+    float much = smoothstep(.46, .66, d) * smoothstep(.015, .08, sqrt(root) / r), far = 1. - exp(-t / (18. * up + 500.));
+    vec3 c = mix(vec3(.07, .12, .23), vec3(.70, .68, .65), lit) * light * mix(1., .72, much * much);
     return vec4(mix(c, haze, far), much);
 }
 void main() {
@@ -48,9 +48,9 @@ void main() {
     // Near it the clouds have height: three layers, the lowest first.
     float over = high - planet.w, close = smoothstep(430., 330., over);
     if (close > 0.) {
-        vec3 light = sun.rgb * .55, haze = vec3(.30, .42, .62) * light;
+        vec3 light = sun.rgb * .36, haze = vec3(.20, .33, .56) * light;
         vec4 one = layer(o, v, high, b, 6., .0016, light, haze), two = layer(o, v, high, b, 34., .0011, light, haze), three = layer(o, v, high, b, 95., .0006, light, haze);
-        c = mix(c, haze, close * (root > 0. && b < 0. ? .35 : 0.));
+        c = mix(c, haze, close * (root > 0. && b < 0. ? .75 : 0.));
         c = mix(c, one.rgb, one.a * close * step(6., over));
         c = mix(c, two.rgb, two.a * close * .92);
         c = mix(c, three.rgb, three.a * close * .8);
