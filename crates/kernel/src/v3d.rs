@@ -15,6 +15,8 @@ use luneo_beam_gpu::{Effect, Job, Look, Patch, tiles};
 pub const GPU_MEMORY: Range<usize> = 0x2000_0000..0x2100_0000;
 
 const HUB: usize = 0xFEC0_0000;
+/// Its version: what is before the point in the lowest 4 bits, what is behind it in the next ones.
+const HUB_VERSION: usize = HUB + 0xC;
 const HUB_MMU_CONTROL: usize = HUB + 0x1200;
 const HUB_MMU_CACHE_CONTROL: usize = HUB + 0x1000;
 const CORE: usize = 0xFEC0_4000;
@@ -188,6 +190,23 @@ const PIECE: u32 = 256 << 10;
 impl Gpu {
     pub fn new() -> Self {
         Self { works: None, failed: false, failures: 0, loaded: None, run: None, took: 0, holds: (0, 0), lent: None }
+    }
+
+    /// Version and MHz of the chip, `None`: it doesn't answer, as in QEMU. It is off again after that if it was before, so whoever needs it
+    /// finds it as if nobody had asked. Takes milliseconds.
+    pub fn about(&mut self) -> Option<([u32; 2], u32)> {
+        let was_on = self.works == Some(true);
+        if !*self.works.get_or_insert_with(power) {
+            return None;
+        }
+        let version = read(HUB_VERSION);
+        let about = ([version & 15, version >> 4 & 15], rate() / 1_000_000);
+        if !was_on {
+            off();
+            let _ = mailbox::property(SET_CLOCK_STATE, [CLOCK, 0]);
+            self.works = None;
+        }
+        Some(about)
     }
 
     /// Microseconds the last picture took.
@@ -391,9 +410,12 @@ fn off() {
     println!("graphics chip: reset, bridge closed {closed:?}");
 }
 
+fn rate() -> u32 {
+    mailbox::property(mailbox::CLOCK_RATE, [CLOCK, 0]).map_or(0, |[_, hz]| hz)
+}
+
 fn power() -> bool {
     let start = time::micros();
-    let rate = || mailbox::property(mailbox::CLOCK_RATE, [CLOCK, 0]).map_or(0, |[_, hz]| hz);
     let clock = |on: u32| mailbox::property(SET_CLOCK_STATE, [CLOCK, on]).is_ok();
     let max = mailbox::property(mailbox::MAX_CLOCK_RATE, [CLOCK, 0]).map_or(0, |[_, hz]| hz);
     // The clock has to be there while the bridge opens, but not while the reset ends.

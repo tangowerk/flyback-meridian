@@ -142,7 +142,7 @@ pub fn plug(sticks: &Sticks, n: usize, kb: u64) -> Option<()> {
     }
     let ram = Ram::new(n, kb);
     *socket = Some(Stick { device: Device::new([Unit::new(Some(ram))].into()), drive: Drive::new(), job: None });
-    sticks.plug(Plugged { slot: slot(n), name: format!("Test Stick {n}"), storage: true, speed: "USB 3", milliamperes: 224 });
+    sticks.plug(Plugged { slot: slot(n), name: format!("Test Stick {n}"), storage: true, speed: "5 Gbit/s", milliamperes: 224, ..Plugged::default() });
     Some(())
 }
 
