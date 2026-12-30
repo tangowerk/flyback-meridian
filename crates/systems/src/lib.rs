@@ -38,7 +38,7 @@ pub struct About {
     /// Every picture its machine can start with, the usual one first. Each gets a signal of its own over SCART, which is in the list of
     /// modes and has a place of its own on the TV set.
     pub pictures: &'static [Picture],
-    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`] and [`RUN_AHEAD`]; what is changed
+    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`], [`RUN_AHEAD`] and [`INTERLACE`]; what is changed
     /// within an app holds at once and is kept, too. At most [`OPTIONS`].
     pub options: &'static [Choice],
     /// What a person can lay on the buttons of a controller, in the order of the menu, at most [`FUNCTIONS`]. Any key of a keyboard can be chosen
@@ -57,6 +57,10 @@ pub const DRIVE_SOUND_STANDARD: usize = 3;
 
 /// The same for one game, which may differ: in the options of every system that has disk drives. It holds at once.
 pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["as set", "off", "soft", "normal", "loud"], standard: 0 };
+
+/// Whether the signal over SCART becomes an interlaced one while the machine makes two fields of a picture. The kernel's business, so it holds at
+/// once, too, and the machine knows nothing of it.
+pub const INTERLACE: Choice = Choice { name: "interlace", values: &["auto", "off"], standard: 0 };
 
 /// Which of [`DRIVE_SOUNDS`] holds in a game with this value of [`DRIVE_SOUND`], if `all` is set for all games.
 pub fn drive_sound(own: usize, all: usize) -> usize {
@@ -111,7 +115,7 @@ impl Choice {
 
     /// Whether it holds at once in an emulator, not only from the next reset on.
     pub fn at_once(&self) -> bool {
-        self.is_drive_sound() || self.is_run_ahead()
+        self.is_drive_sound() || self.is_run_ahead() || self.name == INTERLACE.name
     }
 }
 
@@ -255,6 +259,7 @@ systems! {
             Choice { name: "drives", values: &["1", "2"], standard: 0 },
             DRIVE_SOUND,
             RUN_AHEAD,
+            INTERLACE,
         ],
         endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }, Ending { name: "SCP", disk: true, whole: true }, Ending { name: "IPF", disk: true, whole: true }],
         roms: &[Rom {

@@ -4,7 +4,7 @@
 use luneo_beam_emu::answer::{Answer, Bytes, Report};
 use luneo_beam_emu::ask::{Ask, CanGoBack, Look, Ran, Run, Start};
 use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_emu::{Alone, Crew, Input, Keys, Mouse, Pad, Roms, System, Told, all};
+use luneo_beam_emu::{Alone, Crew, Field, Input, Keys, Mouse, Pad, Roms, System, Told, all};
 use luneo_beam_emu_check::{LAG, amiga, roms};
 use luneo_beam_home::{Calling, Entry, Fault};
 use std::cell::{Cell, RefCell};
@@ -44,7 +44,7 @@ fn asks() -> Vec<Ask<'static>> {
         Ask::Changes { system: System::Amiga, state: &[4; 6] }, Ask::Look(Look::List("")), Ask::Look(Look::Entry("a/ö")), Ask::Look(Look::Read { path: "memory", from: 1 << 33, len: 16 << 10 }),
         Ask::Look(Look::Write { path: "memory", from: 5, data: &[1, 2] }), Ask::Look(Look::Remove("disk/a")), Ask::Look(Look::Rename { from: "disk/a", to: "disk/b" }), Ask::Look(Look::Room("disk")),
     ];
-    all.extend(tolds().into_iter().flat_map(|told| [Ask::Serve(told.clone()), Ask::Picture { input, rate: 48_000, drive_sound: 3, side: 1, told: told.clone() }, Ask::Run(Run { input, later: vec![Input::default(), input], rate: 44_100, drive_sound: 2, side: 1, told, time: 17_000, fast: true, marks: false, back: 5, ahead: 2 })]));
+    all.extend(tolds().into_iter().flat_map(|told| [Ask::Serve(told.clone()), Ask::Picture { input, rate: 48_000, drive_sound: 3, side: 1, told: told.clone() }, Ask::Run(Run { input, later: vec![Input::default(), input], rate: 44_100, drive_sound: 2, side: 1, told, time: 17_000, fast: true, marks: false, back: 5, ahead: 2, weave: true })]));
     all
 }
 
@@ -149,6 +149,19 @@ fn a_game_is_played_with_nothing_but_bytes() {
     // Damage is no crash.
     assert!(whole(say(&mut other, Ask::Restore(&state[..50]))).done.is_err());
     assert_eq!(whole(say(&mut other, Ask::Load(start(System::Ringlet, Some(&state[..50]))))).done, Ok(false));
+}
+
+#[test]
+fn what_is_said_of_a_run_arrives() {
+    for (can, field) in [(CanGoBack::Unknown, None), (CanGoBack::Yes, Some(Field::Upper)), (CanGoBack::Never, Some(Field::Lower)), (CanGoBack::NoRoom, None)] {
+        let ran = Ran { can, pictures: 1, marks: 2, bytes: 3, back: 4, mark_us: 5, back_us: 6, quiet_us: 7, loud_us: u32::MAX, ahead: 8, ahead_us: 9, is_short: true, field };
+        let mut bytes = Vec::new();
+        ran.put(&mut bytes);
+        assert_eq!(Bytes::new(&bytes).whole::<Ran>(), Some(ran));
+        // There are only two fields.
+        *bytes.last_mut().unwrap() = 1;
+        assert_eq!(Bytes::new(&bytes).whole::<Ran>(), None);
+    }
 }
 
 /// Its clock goes on by a millisecond whenever somebody looks.

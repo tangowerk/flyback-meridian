@@ -142,6 +142,12 @@ joystick port, fast forward, ten seconds back, disks, reset, end. For systems wi
 Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
 
+An Amiga program may make a picture of two fields, one after the other, with twice the lines (interlace: Workbench with 512 lines, many drawings). Then the signal over SCART has two fields as well, with the
+same lines, pixels and place, and each of them shows its own half. It changes 0.2 seconds after the program did, and back in the same way; a TV set may need a moment for it, while the sound goes on. Who switches
+again soon waits longer, 2 seconds and then 10: a program that does it all the time never makes the signal jump, and shown is everything meanwhile. Where machine and signal begin with different fields, a picture is seen
+one field later (20 ms). With fast forward and back only one half is shown, each line twice. A mode that you have chosen yourself stays: 576i50 shows both fields, too, 720p50 both at once unless there is an effect.
+`option interlace off` (or *Settings* on the game's page) keeps whole pictures for this game, at once; `auto` is as usual.
+
 The NES has two controllers: the lower and the right button of yours are B and A, with Start and Select. On a keyboard the first one is the arrows, X or space for A, the key
 left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle and knows 78 kinds of cartridges; another one is named when the game starts. A game with `(Europe)` in its name gets a
 PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
