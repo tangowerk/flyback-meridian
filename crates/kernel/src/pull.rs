@@ -14,6 +14,8 @@ const TURN_US: u64 = 400;
 const LINES: usize = 4;
 /// So long may it take until what was behind is in front.
 const LATE_US: u64 = 5_000_000;
+/// After a change of the mode the picture is back in its place in this time, or it is taken as it is.
+const SETTLE_US: u64 = 500_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Behind {
@@ -65,6 +67,8 @@ pub struct Pull {
     leaving: Option<Leaving>,
     /// It can be done now.
     can: bool,
+    /// The signal is a new one since then, and the picture isn't back in its place yet.
+    settles: Option<u64>,
     /// What the rest was made for: start of the signal, and the size of the letters.
     of: Option<(u32, bool)>,
     room: Room,
@@ -88,7 +92,7 @@ pub struct Now {
 
 impl Pull {
     pub fn new() -> Self {
-        Self { way: Way::default(), at: 0, lift: 0, front: Front::Other, still: None, leaving: None, can: false, of: None, room: Room { height: 0, bar: 0 }, image: None, longest: 0 }
+        Self { way: Way::default(), at: 0, lift: 0, front: Front::Other, still: None, leaving: None, can: false, settles: None, of: None, room: Room { height: 0, bar: 0 }, image: None, longest: 0 }
     }
 
     pub fn at(&self) -> i32 {
@@ -97,6 +101,11 @@ impl Pull {
 
     pub fn room(&self) -> Room {
         self.room
+    }
+
+    /// The mouse can't hit anything just now: what is seen isn't where it will be.
+    pub fn settles(&self) -> bool {
+        self.settles.is_some_and(|since| time::micros() < since + SETTLE_US)
     }
 
     /// Whether there is something behind, and a way to show it.
@@ -119,6 +128,7 @@ impl Pull {
 
     fn end(&mut self, display: &mut Display) {
         (self.way, self.at, self.lift, self.still, self.leaving) = (Way::default(), 0, 0, None, None);
+        self.settles = None;
         display.pull(Pulled::default());
     }
 
@@ -140,16 +150,19 @@ impl Pull {
             let before = core::mem::replace(&mut self.room, Room { height: g.height as i32, bar: (g.bar() + g.top) as i32 });
             self.way.fit(before.height, self.room);
             (self.still, self.at, self.image) = (None, display.pulled().lines as i32, None);
+            self.settles = Some(start);
             if self.leaving.is_some() {
                 self.end(display);
             }
         }
         if !self.is_there() {
+            self.settles = None;
             self.front = now.front;
             return 0;
         }
         // It stays pulled as far as it was: with the new signal comes a new still, and then the picture goes down to there again.
         if display.is_changing() {
+            self.settles = Some(start);
             return 0;
         }
         if now.front != self.front && now.front != Front::Changes {
@@ -189,6 +202,7 @@ impl Pull {
         self.way.turn(start, self.room);
         let mut shift = 0;
         if is_ready {
+            self.settles = None;
             let (lines, most) = (self.way.lines(), self.room.height - now.menu.unwrap_or(0) as i32);
             let lift = if now.page { lines } else { (lines - most.max(0)).max(0) };
             shift = core::mem::replace(&mut self.lift, lift) - lift;

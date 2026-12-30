@@ -56,6 +56,22 @@ class QemuCrashed(Exception):
     """QEMU itself, with a segmentation fault. No fault of the kernel."""
 
 
+# Those that run, with their folders.
+running = {}
+
+
+def end_all(*_):
+    """Somebody ends this from outside: QEMU would go on for ever, and take processors and memory from whoever tests next."""
+    for qemu, folder in list(running.items()):
+        qemu.kill()
+        shutil.rmtree(folder, ignore_errors=True)
+    os._exit(1)
+
+
+signal.signal(signal.SIGTERM, end_all)
+signal.signal(signal.SIGHUP, end_all)
+
+
 def run(name, kernel, until, after=None, extra=(), network=True):
     """Boots target/test-KERNEL.img, waits until the log has `until`, calls after(qmp, wait, port), returns the log."""
     port = ssh_test.free_port()
@@ -67,6 +83,7 @@ def run(name, kernel, until, after=None, extra=(), network=True):
              "-serial", "stdio", "-qmp", f"unix:{qmp_path},server=on,wait=off", *extra, "-nic",
              f"user,hostfwd=udp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{port}-:24198,hostfwd=tcp:127.0.0.1:{ssh_ports[port]}-:22,hostfwd=tcp:127.0.0.1:{record_ports[port]}-:24199" if network else "none"],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        running[qemu] = tmp
         log = bytearray()
 
         def read():
@@ -98,6 +115,7 @@ def run(name, kernel, until, after=None, extra=(), network=True):
             ended = qemu.poll()
             qemu.kill()
             qemu.wait()
+            del running[qemu]
             reader.join()
             text = log.decode(errors="replace").replace("\r", "")
             print(f"--- {name}\n{text.strip()}")
@@ -3363,17 +3381,42 @@ def pull(qmp_path, wait, port):
             ask(f"mode|{name}", 'Ok("asked")')
         assert wait(f"\nmode {names[-1]} after", ends + 1), f"no {names[-1]}"
 
+    # By the height of each: half of it, as before.
+    half = lambda now, height: len(now) == 1 and 0.4 < now[0] / height < 0.7
+    presses = lambda: re.findall(r"\npress: down true, .*?pointer Some\(\(\d+, (\d+)\)\) on (.*?), picture at (\d+), settles (true|false)", wait.log())
     for names in (("288p50",), ("576i50",), ("240p60",), ("576i50", "288p50", "240p60", "576i50", "480i60")):
         change(*names)
-        # By the height of each: half of it, as before.
-        seen(lambda now, height: len(now) == 1 and 0.4 < now[0] / height < 0.7, f"{names}: it isn't where it was")
         # Drawn after the last change, in many turns.
         end = time.monotonic() + 15
         while "pull: Program(1) is behind" not in wait.log().rsplit(f"\nmode {names[-1]} after", 1)[1]:
             assert time.monotonic() < end, f"{names}: the old still"
             time.sleep(0.1)
+        # Before it goes there: for a moment the page of the mode before may be seen, and the picture right at the top.
+        seen(half, f"{names}: it isn't where it was")
+    # The pointer goes along: on the bar before is on the bar after a change, and whoever presses there at any time isn't in the game.
+    for name in ("288p50", "576i50", "240p60", "480i60"):
+        whole = seen(half, "no bar")
+        corner()
+        # In a mode of 720x288 or 720x240 a step is half a line.
+        height = rules()[1]
+        move((whole[0] - 8 * height // 480 - 3) * (2 if height < 300 else 1), 0)
+        ends = wait.log().count(f"\nmode {name} after")
+        ask(f"mode|{name}", 'Ok("asked")')
+        press(*["~0,0,1", "~0,0"] * 8)
+        assert wait(f"\nmode {name} after", ends + 1), f"no {name}"
+        time.sleep(0.5)
+        seen(half, f"pressed while it changes to {name}, and it isn't there")
+        # Sideways: it hides after a while.
+        press("~-1,0")
+        press("~0,0,1", "@0.2")
+        y, spot, at_line, settles = presses()[-1]
+        assert spot == "Some(Some(Ground))" and settles == "false", f"{name}: the pointer isn't on the bar: {presses()[-1]}"
+        press("~0,0", "@0.2")
+        seen(half, f"{name}: it was let go, and isn't there")
+        ask("guest|", 'Ok("Some')
+        assert "frozen: true" in wait.log().rsplit("WORLD guest|", 1)[1], "the game has come"
     # While it is dragged: the mouse lets go of it. The button is still down then, and that is no click on what is behind, nor does it pull any more.
-    whole = seen(lambda now, _: len(now) == 1, "no bar")
+    whole = seen(half, "no bar")
     corner()
     move(whole[0] - 12, 0)
     press("~0,0,1", "@0.1")
