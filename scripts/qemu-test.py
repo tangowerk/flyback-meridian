@@ -5162,7 +5162,8 @@ def mcp(me, other, qmp_path, wait, port):
     assert wait("post: over"), "the start was never told to its end"
     stranger = ssh_test.Mcp(other, program)
     # Nobody is known: it isn't even at the door.
-    assert "`ssh pair` there" in stranger.call("screenshot", fails=True)
+    said = stranger.call("screenshot", fails=True)
+    assert "`ssh pair` there" in said, said
     press(*typed("ssh pair"), ENTER)
     time.sleep(1)
     with concurrent.futures.ThreadPoolExecutor() as pool:
