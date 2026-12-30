@@ -1,7 +1,7 @@
 //! One device at a socket, with one medium or several: a card reader has a unit for each kind of card.
 
 use crate::disk::{About, Disk, Order};
-use crate::port::{Answer, BLOCK, Data, Job, MOST, Port};
+use crate::port::{Answer, BLOCK, Data, Job, MOST, PAGE, Port, pages};
 use crate::scsi::{Capacity, Fault, Inquiry, Scsi, Sense};
 use crate::{Error, pause, words};
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
@@ -17,6 +17,8 @@ const LOOK_US: u64 = 1_500_000;
 const START_US: u64 = 20_000_000;
 /// Commands that take longer are worth a line in the log.
 const SLOW_MS: u64 = 1000;
+/// Blocks of a command that compares: every device can do that.
+const PROOF: u32 = 128;
 /// More aren't believed: 2^48 blocks.
 const LARGEST: u64 = 1 << 48;
 
@@ -35,10 +37,24 @@ pub enum State {
 struct Shared {
     /// Media that nobody has fetched yet.
     found: RefCell<Vec<Rc<Disk>>>,
+    /// And those that are there again.
+    back: RefCell<Vec<Rc<Disk>>>,
     units: RefCell<Vec<State>>,
     name: RefCell<String>,
     over: Cell<bool>,
     log: RefCell<Vec<String>>,
+}
+
+/// The media of a device that is away for a moment. Without a drive that takes them they are gone.
+pub struct Kept {
+    pub(crate) disks: Vec<Option<Rc<Disk>>>,
+    patience: u64,
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.disks.iter().flatten().for_each(|d| d.die(Error::Gone));
+    }
 }
 
 /// Poll it all the time: a turn does very little.
@@ -48,6 +64,9 @@ pub struct Drive {
     disks: Rc<RefCell<Vec<Option<Rc<Disk>>>>>,
     eject: Rc<RefCell<Vec<usize>>>,
     most: Rc<Cell<usize>>,
+    /// Media that were in it before, by their unit, until it is known whether they are the same.
+    before: Rc<RefCell<Vec<Option<Rc<Disk>>>>>,
+    patience: u64,
     flow: Pin<Box<dyn Future<Output = ()>>>,
 }
 
@@ -67,6 +86,7 @@ struct Flow {
     eject: Rc<RefCell<Vec<usize>>>,
     /// Bytes in one command.
     most: Rc<Cell<usize>>,
+    before: Rc<RefCell<Vec<Option<Rc<Disk>>>>>,
 }
 
 impl Default for Drive {
@@ -77,15 +97,25 @@ impl Default for Drive {
 
 impl Drive {
     pub fn new() -> Self {
+        Self::with(Vec::new(), 1)
+    }
+
+    /// For the same device, or one that looks like it. Its media go on where they were once they have proved to be the same.
+    pub fn again(mut kept: Kept) -> Self {
+        Self::with(core::mem::take(&mut kept.disks), kept.patience)
+    }
+
+    fn with(before: Vec<Option<Rc<Disk>>>, patience: u64) -> Self {
+        let before = Rc::new(RefCell::new(before));
         let (port, shared, disks, eject) = (Rc::new(Port::default()), Rc::new(Shared::default()), Rc::default(), Rc::default());
         let most = Rc::new(Cell::new(MOST));
-        let flow = Flow { most: Rc::clone(&most), scsi: Scsi::new(port.clone()), port: port.clone(), shared: shared.clone(), disks: Rc::clone(&disks), eject: Rc::clone(&eject) };
+        let flow = Flow { most: Rc::clone(&most), scsi: Scsi::new(port.clone()), port: port.clone(), shared: shared.clone(), disks: Rc::clone(&disks), eject: Rc::clone(&eject), before: Rc::clone(&before) };
         let over = shared.clone();
         let flow = async move {
             let _ = flow.run().await;
             over.over.set(true);
         };
-        Self { port, shared, disks, eject, most, flow: Box::pin(flow) }
+        Self { port, shared, disks, eject, most, before, patience, flow: Box::pin(flow) }
     }
 
     /// So many bytes in one command, for media that are found from now on.
@@ -99,7 +129,6 @@ impl Drive {
         if !self.shared.over.get() {
             let _ = self.flow.as_mut().poll(&mut Context::from_waker(Waker::noop()));
             if self.shared.over.get() {
-                self.end();
                 return Some(Job::Restart);
             }
         }
@@ -113,6 +142,11 @@ impl Drive {
     /// A new medium, once for each.
     pub fn take_found(&mut self) -> Option<Rc<Disk>> {
         self.shared.found.borrow_mut().pop()
+    }
+
+    /// One that was away and goes on, once for each time.
+    pub fn take_back(&mut self) -> Option<Rc<Disk>> {
+        self.shared.back.borrow_mut().pop()
     }
 
     pub fn take_log(&mut self) -> Vec<String> {
@@ -139,9 +173,41 @@ impl Drive {
         }
     }
 
+    /// The device isn't there, or has to begin anew: the end of this drive. What of its media is kept until `until` for another one: all if it is
+    /// still plugged in, else only those of which something is wanted.
+    pub fn keep(&mut self, is_plugged: bool, until: u64) -> Option<Kept> {
+        self.shared.over.set(true);
+        let mut disks = core::mem::take(&mut *self.disks.borrow_mut());
+        let before = core::mem::take(&mut *self.before.borrow_mut());
+        disks.resize(disks.len().max(before.len()), None);
+        for (disk, before) in disks.iter_mut().zip(before) {
+            *disk = disk.take().or(before);
+        }
+        for disk in &mut disks {
+            if disk.as_ref().is_some_and(|d| is_plugged || !d.is_idle()) {
+                disk.iter().for_each(|d| d.leave(until));
+            } else if let Some(disk) = disk.take() {
+                disk.die(Error::Gone);
+            }
+            disk.take_if(|d| d.why_dead().is_some());
+        }
+        disks.iter().any(Option::is_some).then_some(Kept { disks, patience: self.patience })
+    }
+
+    /// How many times as long as usual it may be silent.
+    pub(crate) fn patience(&self) -> u64 {
+        self.patience
+    }
+
+    /// It was silent for too long. Perhaps it needs that.
+    pub(crate) fn be_patient(&mut self) {
+        self.patience = (self.patience * 2).min(8);
+    }
+
     /// The device is gone.
     pub fn end(&mut self) {
         self.shared.over.set(true);
+        self.before.borrow_mut().iter_mut().filter_map(Option::take).for_each(|d| d.die(Error::Gone));
         self.disks.borrow_mut().iter_mut().filter_map(Option::take).for_each(|d| d.die(Error::Gone));
     }
 }
@@ -190,6 +256,36 @@ impl Flow {
 
     fn disk(&self, unit: usize) -> Option<Rc<Disk>> {
         self.disks.borrow().get(unit).cloned().flatten()
+    }
+
+    fn before(&self, unit: usize) -> Option<Rc<Disk>> {
+        self.before.borrow().get(unit).cloned().flatten()
+    }
+
+    /// What was there before is gone for good.
+    fn refuse(&self, unit: usize, why: &str) {
+        if let Some(disk) = self.before.borrow_mut().get_mut(unit).and_then(Option::take) {
+            self.say(format!("unit {unit}: what was in it before {why}"));
+            disk.die(Error::Gone);
+        }
+    }
+
+    /// Whether the medium has what `disk` knows of it: the same one, and nobody else has written to it, nor has it lost anything.
+    async fn is_same(&mut self, lun: u8, disk: &Disk) -> Result<bool, Fault> {
+        let mut proof = disk.proof();
+        let any = !proof.is_empty();
+        while let Some((at, count)) = proof.run(0, PROOF) {
+            let len = count as usize * BLOCK;
+            let (data, done) = self.scsi.blocks(lun, at, Data::In(pages(len), len)).await;
+            done?;
+            let data = data.into_buffer();
+            let read = |at: usize| data.get(at / (PAGE / BLOCK)).and_then(|p| p.0.as_chunks::<BLOCK>().0.get(at % (PAGE / BLOCK)));
+            if proof.take(at, count).blocks().any(|(here, block)| read((here - at) as usize) != Some(block)) {
+                self.say(format!("something else is in one of {count} blocks at {at}"));
+                return Ok(false);
+            }
+        }
+        Ok(any)
     }
 
     fn lose(&self, unit: usize, why: Error, state: State) {
@@ -241,6 +337,11 @@ impl Flow {
                 busy |= self.work(&mut units[unit], unit).await?;
             }
             turn = turn.wrapping_add(1);
+            let now = self.port.now.get();
+            let late = self.before.borrow().iter().position(|d| d.as_ref().is_some_and(|d| d.is_overdue(now)));
+            if let Some(i) = late {
+                self.refuse(i, "didn't get ready in time");
+            }
             // After a command the next one goes at once: it has waited for its device already.
             if !busy {
                 pause().await;
@@ -412,7 +513,30 @@ impl Flow {
             }
         };
         let Ok(protected) = survives(self.scsi.is_protected(unit.lun).await)? else { return Ok(()) };
-        let disk = Rc::new(Disk::new(About { name: words(&unit.inquiry.name), blocks, protected }, self.most.get()));
+        let about = About { name: words(&unit.inquiry.name), blocks, protected };
+        if let Some(before) = self.before(i) {
+            let is_same = before.about == about && match survives(self.is_same(unit.lun, &before).await)? {
+                Ok(is_same) => is_same,
+                Err(_) => {
+                    // Until it is overdue.
+                    unit.next_look = now + 100_000;
+                    return Ok(());
+                }
+            };
+            if is_same && before.why_dead().is_none() {
+                self.say(format!("unit {i}: the same as before, goes on with {} KB that aren't stored yet", before.unsaved().div_ceil(2)));
+                before.come_back();
+                self.before.borrow_mut()[i] = None;
+                if let Some(place) = self.disks.borrow_mut().get_mut(i) {
+                    *place = Some(before.clone());
+                }
+                self.state(i, State::Ready);
+                self.shared.back.borrow_mut().push(before);
+                return Ok(());
+            }
+            self.refuse(i, "isn't there any more");
+        }
+        let disk = Rc::new(Disk::new(about, self.most.get()));
         self.say(format!("unit {i}: {} MB{}", blocks * BLOCK as u64 / 1_000_000, if protected { ", write protected" } else { "" }));
         self.state(i, State::Ready);
         if let Some(place) = self.disks.borrow_mut().get_mut(i) {

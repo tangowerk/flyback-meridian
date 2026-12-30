@@ -12,7 +12,7 @@ use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use crate::global::Global;
 use alloc::{boxed::Box, string::String};
 use core::{fmt, future::Future, pin::Pin, task::{Context, Waker}};
-use luneo_beam_storage::{Buffer, End, Hands, Line, MOST_FAST, Plugged, Service, Way};
+use luneo_beam_storage::{Buffer, End, Hands, Line, MOST_FAST, Passport, Plugged, Service, Way};
 use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes};
 
 const DEVICE: u8 = 1;
@@ -94,6 +94,7 @@ struct Stick {
     /// Of the endpoints in and out, as the controller numbers them.
     input: usize,
     output: usize,
+    passport: Passport,
     line: Line,
 }
 
@@ -155,9 +156,7 @@ impl Devices<'_> {
     fn remove(&mut self, slot: u8) {
         let Some(mut device) = self.list.iter_mut().find_map(|d| d.take_if(|d| d.slot == slot)) else { return };
         if let Some(stick) = &mut device.stick {
-            // Whoever uses its volumes hears of it at once.
-            stick.line.drive.end();
-            self.sticks.attend(&mut stick.line.drive, slot);
+            self.sticks.part_with(&mut stick.line.drive, slot, stick.passport.clone(), device.stopped, time::micros());
         }
         for (_, mut decoder) in device.keys.into_iter().flatten() {
             decoder.release(|key, down| self.keys.push(key, down));
@@ -462,6 +461,10 @@ impl Tree<'_> {
                         last = Some(answer[0]);
                     }
                 }
+                Service::Probe => {
+                    ok = usb.is_alive(&mut slot, setup(GET_STATUS, 0, 0, 2), &mut [0; 2]).await?;
+                    println!("usb: slot {}: storage: still at its command, {}", slot.id, if ok { "but answers" } else { "and doesn't answer" });
+                }
                 Service::Restart => println!("usb: slot {}: storage doesn't answer any more", slot.id),
                 Service::Stop | Service::Clear(_) | Service::Reset => {
                     println!("usb: slot {}: storage: {service:?}", slot.id);
@@ -479,7 +482,7 @@ impl Tree<'_> {
                     }
                 }
             }
-            if !ok {
+            if !ok && service != Service::Probe {
                 println!("usb: slot {}: storage: {service:?} didn't work, {} ms", slot.id, (time::micros() - begun) / 1000);
             }
             let Some(device) = &mut self.usb.listener.list[i] else { continue };
@@ -897,11 +900,16 @@ impl Tree<'_> {
             device.name = self.name(slot, about[14], about[15]).await?;
             println!("usb: slot {}: storage {:?} at {speed}, up to {power} mA, serial number {}", slot.id, device.name, if about[16] > 0 { "yes" } else { "no" });
             let (input, output) = (storage.input.number as usize * 2 + 1, storage.output.number as usize * 2);
-            let line = Line::default();
+            let mut serial = [0; 255];
+            if about[16] > 0 && !self.usb.try_control(slot, setup(GET_DESCRIPTOR, (STRING as u16) << 8 | about[16] as u16, ENGLISH, 255), &mut serial).await? {
+                serial = [0; 255];
+            }
+            let passport = Passport { id: (id.0, id.1, word(12)), serial: luneo_beam_usb::text(&serial), socket: (root, path.route) };
+            let line = self.usb.listener.sticks.meet(&passport).map_or_else(Line::default, Line::again);
             if slot.speed >= SUPER {
                 line.drive.set_most(MOST_FAST);
             }
-            device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, line });
+            device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, passport, line });
         }
         let hands = Hands {
             keyboard: keyboards.iter().any(Option::is_some),

@@ -4,7 +4,7 @@ mod common;
 
 use common::{Image, Random, Rig, fsck, mkfs};
 use luneo_beam_files::Error as Trouble;
-use luneo_beam_storage::{Error, Media, Part, Plugged, Stock, format::{Kind, Plan}};
+use luneo_beam_storage::{Error, Line, Media, Part, Passport, Plugged, Stock, format::{Kind, Plan}};
 use std::task::Poll;
 
 type Files = luneo_beam_files::Files<Part>;
@@ -313,5 +313,114 @@ fn formatting_is_cut_short() {
             turns += 7;
         }
         assert!(seen.iter().all(|n| *n > 0), "{seen:?}");
+    }
+}
+
+fn passport(serial: &str, port: u8) -> Passport {
+    Passport { id: (1, 2, 3), serial: serial.into(), socket: (port, 0) }
+}
+
+impl Table {
+    /// Pulled out as it is, with what the device has in its cache gone or not.
+    fn snatch(&mut self, i: usize, passport: Passport, keeps: bool) {
+        let mut rig = self.rigs[i].take().unwrap();
+        self.stock.part_with(&mut rig.line.drive, i as u8, passport, false, self.now);
+        rig.device.units[0].cut(|_| keeps);
+    }
+
+    fn put_back(&mut self, image: &Image, passport: &Passport) {
+        let mut rig = Rig::of(image);
+        rig.now = self.now;
+        if let Some(kept) = self.stock.meet(passport) {
+            rig.line = Line::again(kept);
+        }
+        self.rigs.push(Some(rig));
+    }
+
+    fn wait(&mut self, us: u64) {
+        let end = self.now + us;
+        while self.now < end {
+            self.turn();
+        }
+    }
+}
+
+/// Pulled out while it is written to, and put back at once: whoever writes only has to wait.
+#[test]
+fn put_back_in_time() {
+    for keeps in [false, true] {
+        let a = image("snatch", "SNATCH", "1");
+        let mut table = Table::new(&[&a]);
+        let mount = table.stock.mounts.borrow()[0].mount;
+        let data = Random(5).bytes(900_000);
+        for (i, piece) in data.chunks(30_000).enumerate() {
+            table.ask("SNATCH", |f| f.write("/a.bin", i as u64 * 30_000, piece)).unwrap();
+            if i % 7 == 3 {
+                let last = table.rigs.len() - 1;
+                table.snatch(last, passport("S1", 1), keeps);
+                assert!(std::iter::from_fn(|| table.stock.take_notice()).any(|n| n.contains("put it back")));
+                // Nobody is told that it is gone, or gets something wrong, while it is away.
+                table.wait(2_000_000);
+                assert_eq!(table.names(), ["SNATCH"]);
+                // Into another socket, as it has a serial number.
+                table.put_back(&a, &passport("S1", 2));
+                // The next time it is pulled out before or after it has proved to be the same.
+                table.wait(if i % 2 == 0 { 500_000 } else { 0 });
+            }
+        }
+        table.until(|t| t.stock.is_quiet().then_some(()));
+        let log = table.log();
+        assert!((2..=4).contains(&log.matches("nothing is lost").count()) && log.ends_with("nothing is lost"), "{log}");
+        assert_eq!(table.stock.mounts.borrow()[0].mount, mount);
+        let mut now = vec![0; data.len()];
+        for (i, piece) in now.chunks_mut(30_000).enumerate() {
+            let n = piece.len();
+            assert_eq!(table.ask("SNATCH", |f| f.read("/a.bin", i as u64 * 30_000, piece)), Ok(n));
+        }
+        assert!(now == data);
+        assert_eq!(table.eject("SNATCH"), Ok(vec!["SNATCH".to_string()]));
+        assert_eq!(fsck("snatch-look", &a.0.borrow()), "");
+    }
+}
+
+#[test]
+fn put_back_too_late_or_another_one() {
+    let data = Random(6).bytes(60_000);
+    for how in ["late", "never", "another", "no serial, another socket", "changed", "formatted"] {
+        let (a, b) = (image("late-a", "STICK", "1"), image("late-b", "STICK", "2"));
+        let mut table = Table::new(&[&a]);
+        table.ask("STICK", |f| f.write("/a.bin", 0, &data)).unwrap();
+        let serial = if how.starts_with("no serial") { "" } else { "S1" };
+        table.snatch(0, passport(serial, 1), true);
+        table.wait(1_000_000);
+        let target = match how {
+            "never" => None,
+            "late" => {
+                table.wait(10_000_000);
+                Some((&a, passport("S1", 1)))
+            }
+            // Of the same make, and with the same number, as cheap ones have.
+            "another" => Some((&b, passport("S1", 1))),
+            "no serial, another socket" => Some((&a, passport("", 2))),
+            "changed" => {
+                a.0.borrow_mut()[43] ^= 1;
+                Some((&a, passport("S1", 1)))
+            }
+            _ => {
+                *a.0.borrow_mut() = mkfs("late-new", 16, 4, 5000, "NEW", "3");
+                Some((&a, passport("S1", 1)))
+            }
+        };
+        let before = target.as_ref().map(|t| t.0.0.borrow().clone());
+        if let Some((image, passport)) = &target {
+            table.put_back(image, passport);
+        }
+        table.wait(12_000_000);
+        let log = table.log();
+        assert!(log.contains("were not stored yet") && !log.contains("nothing is lost"), "{how}: {log}");
+        assert_eq!(table.names().len(), target.is_some() as usize, "{how}: {log}");
+        if let (Some((image, _)), Some(before)) = (target, before) {
+            assert!(*image.0.borrow() == before, "{how}: something was written");
+        }
     }
 }

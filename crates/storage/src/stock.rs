@@ -1,6 +1,6 @@
 //! All volumes that are plugged in, with their names. The USB driver brings media here and takes them away, everybody else finds the files.
 
-use crate::{format::{self, Plan}, Disk, Drive, Error, Identity, Look, Names, Part, Stats, Volume, What};
+use crate::{format::{self, Plan}, Disk, Drive, Error, Identity, Kept, Look, Names, Part, Stats, Volume, What};
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::pin::Pin;
@@ -19,6 +19,8 @@ const CALM_US: u64 = 3_000_000;
 /// So long after its last piece the folder is told of a file that has grown, and so often while it grows.
 const REST_US: u64 = 300_000;
 const BEHIND_US: u64 = 1_000_000;
+/// So long a device that is away in the middle of something may take to come back.
+const AWAY_US: u64 = 10_000_000;
 /// All sockets of a Pi 4 together deliver so much.
 pub const MILLIAMPERES: u32 = 1200;
 
@@ -85,6 +87,23 @@ pub struct Plugged {
     pub hands: Hands,
     /// What it may take, 0: unknown, or it has its own supply.
     pub milliamperes: u32,
+}
+
+/// By this a device is known again, together with what is on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Passport {
+    /// Vendor, product and version.
+    pub id: (u16, u16, u16),
+    /// Many have none, and then only the socket says something.
+    pub serial: String,
+    /// Port of the controller, and the way from there.
+    pub socket: (u8, u32),
+}
+
+impl Passport {
+    fn fits(&self, other: &Self) -> bool {
+        self.id == other.id && self.serial == other.serial && (!self.serial.is_empty() || self.socket == other.socket)
+    }
 }
 
 /// One medium, whatever is on it.
@@ -161,6 +180,10 @@ pub struct Stock<D: Device> {
     /// The one that somebody else has a volume of: nobody formats or ejects it.
     kept: RefCell<Option<Rc<Disk>>>,
     next_media: Cell<u32>,
+    /// Devices that begin anew or were pulled out in the middle of something, and until when they may.
+    away: RefCell<Vec<(Passport, Kept, u64)>>,
+    /// Of these somebody was told that they are missing.
+    missed: RefCell<Vec<Rc<Disk>>>,
     /// Ejected: the drive is to let go of them.
     out: RefCell<Vec<Rc<Disk>>>,
     plugged: RefCell<Vec<Plugged>>,
@@ -173,7 +196,7 @@ impl<D: Device> Default for Stock<D> {
     fn default() -> Self {
         Self {
             new: RefCell::default(), mounts: RefCell::new(Vec::new()), others: RefCell::default(), names: RefCell::default(), next_mount: Cell::new(1), changes: Cell::new(0),
-            leaving: RefCell::default(), making: RefCell::default(), media: RefCell::default(), kept: RefCell::default(), next_media: Cell::new(1), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(),
+            leaving: RefCell::default(), making: RefCell::default(), media: RefCell::default(), kept: RefCell::default(), next_media: Cell::new(1), away: RefCell::default(), missed: RefCell::default(), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(),
         }
     }
 }
@@ -184,6 +207,12 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         for line in drive.take_log() {
             self.say(format!("slot {slot}: {line}"));
         }
+        while let Some(disk) = drive.take_back() {
+            self.media.borrow_mut().iter_mut().filter(|m| Rc::ptr_eq(&m.1, &disk)).for_each(|m| m.2 = slot);
+            if self.missed.borrow_mut().extract_if(.., |d| Rc::ptr_eq(d, &disk)).count() > 0 {
+                self.names_on(&disk).iter().for_each(|name| self.tell(format!("/usb/{name} is back, nothing is lost")));
+            }
+        }
         while let Some(disk) = drive.take_found() {
             self.new.borrow_mut().push((slot, Look::new(disk)));
         }
@@ -191,6 +220,33 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             drive.eject(disk);
             disk.why_dead().is_none()
         });
+    }
+
+    /// The driver's part: the end of a drive. `is_plugged`: its device only has to begin anew. What isn't stored yet waits for a moment, in
+    /// case it comes back.
+    pub fn part_with(&self, drive: &mut Drive, slot: u8, passport: Passport, is_plugged: bool, now: u64) {
+        let until = now + AWAY_US;
+        let kept = drive.keep(is_plugged, until);
+        self.attend(drive, slot);
+        let Some(kept) = kept else { return };
+        for disk in kept.disks.iter().flatten().filter(|d| !is_plugged && d.unsaved() > 0) {
+            for name in self.names_on(disk) {
+                self.tell(format!("/usb/{name} was pulled out too early, put it back at once: {} KB aren't stored yet", disk.unsaved().div_ceil(2)));
+            }
+            self.missed.borrow_mut().push(disk.clone());
+        }
+        self.away.borrow_mut().push((passport, kept, until));
+    }
+
+    /// The driver's part: what an earlier drive has left for this device.
+    pub fn meet(&self, passport: &Passport) -> Option<Kept> {
+        let away = &mut *self.away.borrow_mut();
+        let i = away.iter().position(|a| a.0.fits(passport))?;
+        Some(away.remove(i).1)
+    }
+
+    fn names_on(&self, disk: &Rc<Disk>) -> Vec<String> {
+        self.mounts.borrow().iter().filter(|m| Rc::ptr_eq(&m.disk, disk)).map(|m| m.name.clone()).collect()
     }
 
     /// The driver's part: what is at the sockets now.
@@ -244,6 +300,9 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
 
     /// In every turn, by whoever uses the files: looks at what is new, and forgets what is gone.
     pub fn poll(&self, now: u64) {
+        self.away.borrow_mut().retain(|a| now <= a.2);
+        self.media.borrow().iter().filter(|m| m.1.is_overdue(now)).for_each(|m| m.1.die(Error::Gone));
+        self.missed.borrow_mut().retain(|d| d.why_dead().is_none());
         self.measure(now);
         for m in self.mounts.borrow_mut().iter_mut() {
             if m.leaves || !(m.files.is_behind() || m.files.is_settling()) {

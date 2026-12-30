@@ -4,6 +4,9 @@
 //! for a long command. When the round is ended and all of it is gone, the device is told to empty its cache, and only then the next round
 //! begins. So the medium never has something of a round without all of those before it, whatever the device does with its cache, and nobody has
 //! to wait for that.
+//!
+//! A device may stop answering in the middle, or lose its connection for a moment. Then nothing is lost: what isn't stored waits for some seconds
+//! until it is back. But nothing goes to one that isn't the same any more, so what was stored last is remembered, to be compared (`proof`).
 
 use crate::port::{BLOCK, Buffer, PAGE, pages};
 use crate::Error;
@@ -31,6 +34,8 @@ const CACHED: usize = 16 << 10;
 /// know whether it is stored hasn't to wait for that.
 const PATIENCE_US: u64 = 10_000;
 const STORE_US: u64 = 200_000;
+/// So many blocks of those that were stored last are remembered.
+const PROOF: usize = 1024;
 /// How often a round is written anew after the connection was lost.
 const TRIES: u8 = 4;
 
@@ -123,6 +128,11 @@ struct State {
     /// It is to park when it has nothing else to do, and it has.
     park: bool,
     parked: bool,
+    /// Blocks that were read to find out what is on the medium, and those that were stored last, the newest at the end.
+    marks: Extents,
+    stored: VecDeque<Extents>,
+    /// The device isn't there. So long everybody waits for it.
+    away: Option<u64>,
     dead: Option<Error>,
     /// Somebody was told to wait.
     waits: bool,
@@ -207,6 +217,29 @@ impl State {
         self.rounds.clear();
         self.runs.clear();
         self.spare.clear();
+        self.stored.clear();
+    }
+
+    /// The newest that is on the medium, as far as the device has said the truth.
+    fn remember(&mut self, stored: Extents) {
+        for (at, block) in self.marks.clone().blocks() {
+            if let Some(new) = stored.get(at).filter(|new| *new != block) {
+                self.marks.put(at, 1, Rc::from(&new[..]), 0);
+            }
+        }
+        self.stored.push_back(stored);
+        let mut more = self.stored.iter().map(Extents::len).sum::<usize>().saturating_sub(PROOF);
+        while more > 0
+            && let Some(oldest) = self.stored.front_mut()
+        {
+            if oldest.len() <= more {
+                more -= oldest.len();
+                self.stored.pop_front();
+            } else if let Some((at, count)) = oldest.run(0, more as u32) {
+                more -= count as usize;
+                oldest.take(at, count);
+            }
+        }
     }
 }
 
@@ -343,6 +376,55 @@ impl Disk {
         s.dead.is_some() || s.parked && !s.hurry
     }
 
+    /// By what is in this block the medium is known again. It was just read.
+    pub(crate) fn mark(&self, at: u64) {
+        let s = &mut *self.state.borrow_mut();
+        if let Some(block) = s.runs.iter().find_map(|r| r.get(at)).copied() {
+            s.marks.put(at, 1, Rc::from(&block[..]), 0);
+        }
+    }
+
+    /// The device doesn't answer any more, or isn't there: whoever uses this waits until then, if they don't wait already.
+    pub(crate) fn leave(&self, until: u64) {
+        let s = &mut *self.state.borrow_mut();
+        if s.dead.is_some() || s.away.is_some() {
+            return;
+        }
+        (s.reading, s.busy, s.parked, s.away) = (None, None, false, Some(until));
+        // One that vanishes whenever it is to write something is as bad as one that says no.
+        if s.cached > 0 { s.again() } else { s.doubt() }
+    }
+
+    /// What has to be there if it is the same medium and nobody else has written to it. Empty: nothing is known.
+    pub(crate) fn proof(&self) -> Extents {
+        let s = self.state.borrow();
+        let mut all = s.marks.clone();
+        s.stored.iter().for_each(|new| all.cover(new.clone()));
+        // Of these nobody knows whether they are there.
+        if let Some(round) = s.rounds.front() {
+            all.remove(&round.blocks);
+            all.remove(&round.cached);
+        }
+        all
+    }
+
+    /// It is there again, and the same.
+    pub(crate) fn come_back(&self) {
+        let s = &mut *self.state.borrow_mut();
+        (s.away, s.ahead) = (None, None);
+        s.runs.clear();
+    }
+
+    pub(crate) fn is_overdue(&self, now: u64) -> bool {
+        self.state.borrow().away.is_some_and(|until| now > until)
+    }
+
+    /// Blocks that would be lost if it didn't come back.
+    pub(crate) fn unsaved(&self) -> usize {
+        let s = self.state.borrow();
+        s.waiting + s.cached
+    }
+
     pub fn why_dead(&self) -> Option<Error> {
         self.state.borrow().dead
     }
@@ -394,7 +476,7 @@ impl Disk {
     /// Whether nothing is to be done, not even soon.
     pub(crate) fn is_idle(&self) -> bool {
         let s = self.state.borrow();
-        s.wanted.is_none() && s.ahead.is_none() && s.waiting + s.cached == 0
+        s.wanted.is_none() && s.ahead.is_none() && s.reading.is_none() && s.waiting + s.cached == 0
     }
 
     pub(crate) fn has_read(&self, at: u64, count: u32, data: Buffer, ok: bool) {
@@ -487,6 +569,7 @@ impl Disk {
                 fill(&mut run.data, (first - at) as usize, bytes);
             }
         }
+        s.remember(stored);
     }
 }
 

@@ -5,7 +5,7 @@ mod common;
 use common::{EXFAT, Image, Random, Rig, fsck, mkfs};
 use luneo_beam_files::{Error as Trouble, Files};
 use luneo_beam_storage::{Error, State, What, sim::{Device, Trick, Unit}};
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 const START: u64 = 2048;
 
@@ -722,6 +722,190 @@ fn one_long_command_that_goes_wrong() {
     let mut rig = Rig::of(&image);
     let mut files = Files::new(rig.part().unwrap());
     assert!(rig.read(&mut files, "/a.bin", 512 << 10).unwrap() == data[..10 << 20] && rig.read(&mut files, "/b.bin", 512 << 10).unwrap() == data);
+}
+
+/// All steps, with something done to the device at one command. The error, if it doesn't get to the end, and the rig.
+fn all_steps(image: &Image, set: impl FnOnce(&mut Rig)) -> (Result<(), Trouble<Error>>, Rig) {
+    let mut rig = Rig::of(image);
+    let done = (|| {
+        let mut files = Files::new(rig.part().map_err(Trouble::Card)?);
+        let disk = files_disk(&mut rig, &mut files);
+        set(&mut rig);
+        for (_, step) in steps() {
+            step(&mut rig, &mut files)?;
+        }
+        rig.wait(|| files.settle())?;
+        rig.stored(&disk).map_err(Trouble::Card)
+    })();
+    (done, rig)
+}
+
+/// It stops answering at any command, in the middle of what is written, and only a reset of its port helps: nobody notices, and nothing is lost.
+fn hangs(name: &str, fat: u32, per_cluster: u32) {
+    let image = prepared(name, fat, per_cluster);
+    let whole = image.copy();
+    let (done, rig) = all_steps(&whole, |r| r.device.seen.clear());
+    done.unwrap();
+    let (want, count) = (tree(&whole), rig.device.seen.len());
+    assert!(count > 50);
+    let mut random = Random(99);
+    for at in 0..count {
+        // Its cache survives, or it has none that would.
+        for no_sync in [false, true] {
+            let image = image.copy();
+            let (done, mut rig) = all_steps(&image, |r| {
+                r.device.no_sync = no_sync;
+                let hang = Trick::Hang(random.below(240));
+                r.device.tricks = (0..at).map(|_| None).chain([Some(hang)]).collect();
+            });
+            assert_eq!(done, Ok(()), "{name}: hangs at {at}: {:?}", rig.log);
+            assert_eq!(rig.restarts, 1, "{:?}", rig.log);
+            rig.device.units[0].cut(|_| false);
+            assert!(tree(&image) == want, "{name}: hangs at {at}: {:?}", rig.log);
+        }
+    }
+}
+
+#[test]
+fn hangs_at_every_command_fat16() {
+    hangs("hangs16", 16, 4);
+}
+
+#[test]
+fn hangs_at_every_command_fat32() {
+    hangs("hangs32", 32, 1);
+}
+
+#[test]
+fn hangs_at_every_command_exfat() {
+    hangs("hangsex", EXFAT, 8);
+}
+
+/// Without its cache it has only what it has stored: that is enough if it told the truth about that, and else nothing more is written to it.
+#[test]
+fn hangs_and_loses_its_cache() {
+    let image = prepared("hangs-cache", 16, 4);
+    let whole = image.copy();
+    let (done, rig) = all_steps(&whole, |r| r.device.seen.clear());
+    done.unwrap();
+    let (want, count) = (tree(&whole), rig.device.seen.len());
+    let mut refused = 0;
+    for at in 0..count {
+        for lies in [false, true] {
+            let image = image.copy();
+            let left = Rc::new(RefCell::new(Vec::new()));
+            let (there, keeps) = (left.clone(), image.clone());
+            let (done, mut rig) = all_steps(&image, |r| {
+                r.device.units[0].lies = lies;
+                r.device.tricks = (0..at).map(|_| None).chain([Some(Trick::Hang(3))]).collect();
+                r.while_away = Some(Box::new(move |d| {
+                    d.units[0].cut(|_| false);
+                    *there.borrow_mut() = keeps.0.borrow().clone();
+                }));
+            });
+            if done.is_ok() {
+                rig.device.units[0].sync();
+                assert!(tree(&image) == want, "hangs at {at}, lies {lies}: {:?}", rig.log);
+            } else {
+                assert!(lies, "hangs at {at}: {done:?}, {:?}", rig.log);
+                refused += 1;
+                rig.device.units[0].sync();
+                assert!(*image.0.borrow() == *left.borrow(), "hangs at {at}: something was written after all: {:?}", rig.log);
+            }
+        }
+    }
+    assert!(refused * 2 > count, "only {refused} of {count}");
+}
+
+/// Something else is in one block when it comes back, any of those that were written, or of the beginning, or it has another size. Then nothing is
+/// written to it. Only those that weren't stored yet don't matter: they are written anew.
+#[test]
+fn another_one_in_its_place_gets_nothing() {
+    let image = prepared("hangs-other", 16, 4);
+    let whole = image.copy();
+    all_steps(&whole, |_| {}).0.unwrap();
+    let want = tree(&whole);
+    // What is done to it: the size, a byte, or a block that is as it was before.
+    enum Change {
+        Size,
+        Byte(usize),
+        Old(usize),
+    }
+    let run = |change: Change| {
+        let changed = image.copy();
+        let left = Rc::new(RefCell::new(Vec::new()));
+        let written = Rc::new(RefCell::new(Vec::new()));
+        let (there, all, keeps, before) = (left.clone(), written.clone(), changed.clone(), image.copy());
+        let (done, mut rig) = all_steps(&changed, |r| {
+            r.device.tricks = (0..60).map(|_| None).chain([Some(Trick::Hang(0))]).collect();
+            r.while_away = Some(Box::new(move |d| {
+                d.units[0].sync();
+                let (mut now, old) = (keeps.0.borrow_mut(), before.0.borrow());
+                *all.borrow_mut() = (0..now.len() / 512).filter(|i| now[i * 512..][..512] != old[i * 512..][..512]).collect();
+                match change {
+                    Change::Size => {
+                        let len = now.len();
+                        now.truncate(len - 512);
+                    }
+                    Change::Byte(at) => now[at] ^= 1,
+                    Change::Old(block) => now[block * 512..][..512].copy_from_slice(&old[block * 512..][..512]),
+                }
+                *there.borrow_mut() = now.clone();
+            }));
+        });
+        let is_refused = done.is_err();
+        rig.device.units[0].sync();
+        if is_refused {
+            assert_eq!(done, Err(Trouble::Card(Error::Gone)));
+            assert!(*changed.0.borrow() == *left.borrow(), "something was written after all: {:?}", rig.log);
+            // It is simply a new one, and can be used.
+            assert!(rig.part().is_ok(), "{:?}", rig.log);
+        } else {
+            assert!(tree(&changed) == want, "{:?}", rig.log);
+        }
+        (is_refused, written.take())
+    };
+    let (is_refused, written) = run(Change::Size);
+    assert!(is_refused && written.len() > 20);
+    assert!(run(Change::Byte(40)).0);
+    let refused = written.iter().filter(|block| run(Change::Old(**block)).0).count();
+    println!("{refused} of {} refused", written.len());
+    assert!(refused * 4 > written.len() * 3);
+}
+
+#[test]
+fn nobody_waits_for_ever() {
+    let image = prepared("hangs-long", 16, 4);
+    // It is away for too long, hangs with every command, or never gets ready.
+    for how in ["long", "always", "never ready"] {
+        let image = image.copy();
+        let (done, rig) = all_steps(&image, |r| {
+            r.device.tricks = (0..40).map(|_| None).chain([Some(Trick::Hang(1))]).collect();
+            r.while_away = Some(Box::new(move |d| match how {
+                "long" => d.tricks.clear(),
+                "always" => d.tricks = (0..6).map(|_| None).chain([Some(Trick::Hang(1)); 100]).collect(),
+                _ => d.tricks = [Some(Trick::Refuse(2, 4, 1)); 3000].into(),
+            }));
+            if how == "long" {
+                r.away = 11_000_000;
+            }
+        });
+        assert!(done.is_err() && rig.restarts < 12, "{how}: {done:?}, {} restarts: {:?}", rig.restarts, rig.log);
+        println!("{how}: {} s, {} restarts", rig.now / 1_000_000, rig.restarts);
+    }
+}
+
+/// One that is only busy is left alone.
+#[test]
+fn slow_but_there() {
+    let image = prepared("slow", 16, 4);
+    let mut rig = Rig::of(&image);
+    let mut files = Files::new(rig.part().unwrap());
+    rig.slow = 15_000_000;
+    rig.write(&mut files, "/slow.bin", &Random(1).bytes(3000), 3000).unwrap();
+    let disk = files_disk(&mut rig, &mut files);
+    rig.stored(&disk).unwrap();
+    assert!(rig.probes > 2 && rig.restarts == 0 && !rig.log.iter().any(|l| l.contains("Lost")), "{} probes: {:?}", rig.probes, rig.log);
 }
 
 /// A block that comes anew after the device has the old one, in the same round: it counts once.

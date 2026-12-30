@@ -43,6 +43,8 @@ pub enum Trick {
     Residue(u32),
     /// No answer at all, and to a reset only this many later.
     Silent(u32),
+    /// It takes so many blocks of what is to be written, and then says nothing any more, whatever it is asked, until its port is reset.
+    Hang(usize),
     /// Key and codes, for a command that it doesn't do.
     Refuse(u8, u8, u8),
     /// It was reset by itself: its cache is empty.
@@ -81,6 +83,8 @@ pub struct Device<M> {
     pub no_sync: bool,
     /// It can't do more bytes in one command.
     pub most: usize,
+    /// Nothing but a reset of its port helps.
+    pub hung: bool,
     /// Jobs that are ignored.
     deaf: u32,
     status: Option<[u8; STATUS]>,
@@ -99,6 +103,11 @@ impl<M: Medium> Unit<M> {
             (None, Some(m)) => m.read(at, to),
             _ => {}
         }
+    }
+
+    fn take(&mut self, at: u64, block: &Block) {
+        self.newest.insert(at, self.cache.len());
+        self.cache.push((at, Box::new(*block)));
     }
 
     pub fn sync(&mut self) {
@@ -209,8 +218,7 @@ impl<M: Medium> Unit<M> {
                 let Data::Out(pages, _) = data else { return Err(ILLEGAL) };
                 for i in 0..count {
                     let block = pages[i / (PAGE / BLOCK)].0.as_chunks::<BLOCK>().0[i % (PAGE / BLOCK)];
-                    self.newest.insert(at + i as u64, self.cache.len());
-                    self.cache.push((at + i as u64, Box::new(block)));
+                    self.take(at + i as u64, &block);
                 }
                 if no_sync {
                     self.sync();
@@ -224,12 +232,24 @@ impl<M: Medium> Unit<M> {
 
 impl<M: Medium> Device<M> {
     pub fn new(units: Vec<Unit<M>>) -> Self {
-        Self { units, tricks: VecDeque::new(), no_sync: false, most: usize::MAX, deaf: 0, status: None, seen: Vec::new() }
+        Self { units, tricks: VecDeque::new(), no_sync: false, most: usize::MAX, hung: false, deaf: 0, status: None, seen: Vec::new() }
     }
 
     /// Does what a USB driver would do with this device at its other end, at once.
     pub fn run(&mut self, job: Job) -> Answer {
         let broken = |stage, why| Err(Broken { stage, why });
+        if matches!(job, Job::Restart) {
+            (self.hung, self.deaf) = (false, 0);
+            self.units.iter_mut().for_each(|u| u.attention = Some((6, 0x29, 0)));
+        }
+        if self.hung {
+            return match job {
+                Job::Exchange { data, .. } => Answer::Outcome(Outcome { data, got: 0, status: broken(Stage::Command, Why::Timeout) }),
+                Job::Status { .. } => Answer::Outcome(Outcome { data: Data::None, got: 0, status: broken(Stage::Status, Why::Timeout) }),
+                Job::Units => Answer::Units(None),
+                _ => Answer::Done(false),
+            };
+        }
         if let Some(less) = self.deaf.checked_sub(1) {
             self.deaf = less;
             return match job {
@@ -266,6 +286,17 @@ impl<M: Medium> Device<M> {
         if let Some(Trick::Silent(n)) = trick {
             self.deaf = n;
             return Outcome { data, got: 0, status: broken(Stage::Data, Why::Timeout) };
+        }
+        if let Some(Trick::Hang(n)) = trick {
+            self.hung = true;
+            let n = n.min(len / BLOCK);
+            if let (0x2A | 0x8A, Some(unit), Data::Out(pages, _)) = (command[15], self.units.get_mut(command[13] as usize), &data) {
+                let at = if command[15] == 0x2A { u32::from_be_bytes([command[17], command[18], command[19], command[20]]) } else { u32::from_be_bytes([command[21], command[22], command[23], command[24]]) };
+                for i in 0..n {
+                    unit.take(at as u64 + i as u64, &pages[i / (PAGE / BLOCK)].0.as_chunks::<BLOCK>().0[i % (PAGE / BLOCK)]);
+                }
+            }
+            return Outcome { data, got: n * BLOCK, status: broken(Stage::Data, Why::Timeout) };
         }
         let mut status = [0; STATUS];
         status[..4].copy_from_slice(b"USBS");

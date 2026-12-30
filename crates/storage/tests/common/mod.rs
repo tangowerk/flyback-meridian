@@ -110,6 +110,8 @@ pub fn fsck(name: &str, data: &[u8]) -> String {
     text.lines().filter(|l| !l.trim().is_empty() && !l.trim().starts_with('/') && !fine.iter().any(|f| l.contains(f))).collect::<Vec<_>>().join("\n")
 }
 
+pub type Change = Box<dyn FnMut(&mut Device<Image>)>;
+
 pub struct Rig {
     pub line: Line,
     /// What the controller has.
@@ -119,6 +121,15 @@ pub struct Rig {
     pub device: Device<Image>,
     pub now: u64,
     pub jobs: u32,
+    /// Every command takes so long, though the device answers questions meanwhile.
+    pub slow: u64,
+    ready: u64,
+    pub probes: u32,
+    pub restarts: u32,
+    /// Done to the device when its port is reset.
+    pub while_away: Option<Change>,
+    /// How long a reset of the port takes.
+    pub away: u64,
     /// From this job on the device is gone.
     pub gone_at: Option<u32>,
     pub log: Vec<String>,
@@ -126,7 +137,7 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(device: Device<Image>) -> Self {
-        Self { line: Line::default(), queue: VecDeque::new(), waiting: None, device, now: 0, jobs: 0, gone_at: None, log: Vec::new() }
+        Self { line: Line::default(), queue: VecDeque::new(), waiting: None, device, now: 0, jobs: 0, slow: 0, ready: 0, probes: 0, restarts: 0, while_away: None, away: 300_000, gone_at: None, log: Vec::new() }
     }
 
     pub fn of(image: &Image) -> Self {
@@ -151,7 +162,14 @@ impl Rig {
         }
         if let Some(service) = self.line.service() {
             self.serve(service);
+        } else if self.now < self.ready || self.device.hung && !self.queue.is_empty() {
+            self.now += 100_000;
         } else if self.queue.front().is_some_and(|t| t.way == Way::Out && t.len == 31) {
+            if self.slow > 0 && self.ready == 0 {
+                self.ready = self.now + self.slow;
+                return;
+            }
+            self.ready = 0;
             self.exchange();
         } else if self.queue.front().is_some_and(|t| t.way == Way::In && t.len == STATUS) {
             if let Some(status) = self.waiting.take() {
@@ -192,11 +210,21 @@ impl Rig {
                 Job::Reset
             }
             Service::Units => Job::Units,
+            Service::Probe => {
+                self.probes += 1;
+                return self.line.served(!self.device.hung, None);
+            }
             Service::Restart => {
                 // As the USB driver does it: a new line for the same device.
+                self.restarts += 1;
+                let kept = self.line.drive.keep(true, self.now + 10_000_000);
+                self.now += self.away;
+                if let Some(change) = &mut self.while_away {
+                    change(&mut self.device);
+                }
                 self.device.run(Job::Restart);
                 self.queue.clear();
-                self.line = Line::default();
+                self.line = kept.map_or_else(Line::default, Line::again);
                 return;
             }
         };
@@ -273,6 +301,7 @@ impl Rig {
             }
             self.turn();
         }
+        eprintln!("{:?} at {} s, {} restarts, hung {}", self.log, self.now / 1_000_000, self.restarts, self.device.hung);
         None
     }
 
