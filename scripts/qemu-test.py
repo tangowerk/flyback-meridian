@@ -3244,7 +3244,11 @@ def pull(qmp_path, wait, port):
 
     frames = lambda: int(re.findall(r"WORLD guest\| = Ok\(\"Some\(Guest .*?frame: (\d+)", wait.log())[-1])
     # Far beyond the edge: in a mode of 720x288 a step is only half a line, and over a game the bar wants to be called.
-    corner = lambda: press("~" + ";".join(["120,-120"] * 16), "@0.3")
+    def corner():
+        press("~" + ";".join(["120,-120"] * 16))
+        # What comes in one turn is one way: with the next steps in it, all of them would go into what is beyond the edge. The answer comes after it.
+        ask("guest|", 'Ok("')
+        time.sleep(0.3)
 
     def move(down, buttons):
         """So many lines in steps of a mouse."""
