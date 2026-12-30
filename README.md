@@ -48,6 +48,8 @@ retro games. The emulators on the Pi itself are a C64 and an Amiga 500; more are
    `# start 480p60` to `# start 576i50` (PAL) or `# start 480i60` (NTSC). It is a comment for the Raspberry Pi and a setting for luneo-beam.
    Two of them in one network need different names: a line `# name beam-2` makes it one (else it is `luneo-beam`).
    If it is to be nothing but a screen for a PC, add a line `# receive`: then pictures from the network are shown without anybody asking for them.
+   How fast the processor runs is in the menu under System, Processor: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
+   Beam writes that line itself and tries it for a minute first; whoever sets the clock or the voltage by hand is left alone.
 3. Put the card in, connect the network, switch on. The start screen stays until a key is pressed; then the device tells how it is, with its address, and then there is a shell.
 4. In luneo, enter it in `~/.config/luneo/luneo.toml`; it appears as a monitor:
 

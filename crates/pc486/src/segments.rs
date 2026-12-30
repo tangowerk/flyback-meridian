@@ -170,6 +170,17 @@ struct Stack {
     user: usize,
 }
 
+/// Every instruction counts as one, which is about two clocks of a 486. These take so many more there, and programs that go in and out of
+/// protected mode while they wait would do nothing else. What is counted twice (an interrupt also enters code) is a part of it each time.
+pub(crate) mod cost {
+    pub const SEGMENT: u64 = 4;
+    pub const CODE: u64 = 9;
+    pub const INTERRUPT: u64 = 12;
+    pub const RETURN: u64 = 7;
+    pub const CONTROL: u64 = 8;
+    pub const TABLE: u64 = 5;
+}
+
 impl<B: Bus> Cpu<B> {
     fn table(&self, selector: u16) -> (u32, u32) {
         match selector & 4 {
@@ -217,6 +228,7 @@ impl<B: Bus> Cpu<B> {
         }
         let code = selector & !3;
         if i == SS {
+            self.count += cost::SEGMENT;
             let s = self.stack_segment(selector, self.cpl, 13)?;
             self.set_segment(i, s);
             return Some(());
@@ -225,6 +237,7 @@ impl<B: Bus> Cpu<B> {
             self.set_segment(i, Segment { selector, ..Segment::default() });
             return Some(());
         }
+        self.count += cost::SEGMENT;
         let d = self.descriptor(selector, 13)?;
         let least = self.cpl.max((selector & 3) as u8);
         if !d.is_normal() || d.is_code() && !d.is_open() || !d.conforms() && d.privilege() < least {
@@ -261,6 +274,7 @@ impl<B: Bus> Cpu<B> {
     }
 
     fn enter_code(&mut self, selector: u16, d: Descriptor, eip: u32, privilege: u8) {
+        self.count += cost::CODE;
         self.set_segment(CS, Segment::new(selector & !3 | privilege as u16, d));
         self.set_privilege(privilege);
         self.eip = eip;
@@ -423,6 +437,7 @@ impl<B: Bus> Cpu<B> {
 
     /// An interrupt or exception, `soft`: by an instruction. EIP is where to come back to.
     pub(crate) fn deliver(&mut self, vector: u8, code: Option<u16>, soft: bool) -> Done {
+        self.count += cost::INTERRUPT;
         let old = self.flags.get();
         if !self.protected() {
             let at = vector as u32 * 4;
@@ -568,6 +583,7 @@ impl<B: Bus> Cpu<B> {
     }
 
     pub(crate) fn interrupt_return<const S: u8>(&mut self) -> Done {
+        self.count += cost::RETURN;
         if self.protected() && self.flags.has(NT) && !self.virtual_8086() {
             return self.return_from_task();
         }

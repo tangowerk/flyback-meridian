@@ -95,7 +95,7 @@ impl<'a> Keeper<'a> {
     }
 
     /// How many there are of something, each at least a byte.
-    fn count(&mut self, now: usize) -> usize {
+    pub fn count(&mut self, now: usize) -> usize {
         let mut n = now as u32;
         n.keep(self);
         if let Way::In(rest) = &self.way
