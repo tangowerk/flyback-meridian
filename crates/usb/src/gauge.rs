@@ -21,6 +21,9 @@ const SECOND: u64 = 1_000_000;
 const SILENT_US: u64 = SECOND;
 /// Held for so long, B leaves the page, and so does what opens the menu elsewhere.
 const LEAVE_US: u64 = SECOND;
+/// Squares of ways of a stick from one report to the next: more than a hand that rests, and more than the first one after a rest.
+const STEP: i64 = 600 * 600;
+const JUMP: i64 = 10_000 * 10_000;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Piece {
@@ -40,20 +43,21 @@ pub struct Gauge {
     /// How often each button went down, by its bit.
     pub presses: [u16; Buttons::COUNT],
     last: Option<u64>,
+    /// The square of the way that a stick went with the last report, and in which time, in 100 us.
+    step: (i64, i64),
     pieces: [Piece; PIECES],
     leaves: Option<u64>,
 }
 
-/// Whether a stick was moving in the time between these two, so that there was something to tell all the while. No hand holds one still that is halfway;
-/// at rest or at its edge it may, but then it doesn't come out somewhere else.
-fn moves(before: &Pad, after: &Pad) -> bool {
-    const HALFWAY: core::ops::Range<i64> = DEAD_ZONE as i64..28_000;
-    const JUMP: i64 = 6000;
-    let is_in = |x: i64, y: i64, from: i64, to: i64| (from * from..to * to).contains(&(x * x + y * y));
-    [(before.left, after.left), (before.right, after.right)].into_iter().any(|(a, b)| {
-        let (x, y) = (a.x as i64, a.y as i64);
-        is_in(x, y, HALFWAY.start, HALFWAY.end) || is_in(x - b.x as i64, y - b.y as i64, JUMP, 1 << 20)
-    })
+/// The square of the longer way that one of the sticks went between these two.
+fn way(before: &Pad, after: &Pad) -> i64 {
+    [(before.left, after.left), (before.right, after.right)].into_iter().map(|(a, b)| (a.x as i64 - b.x as i64).pow(2) + (a.y as i64 - b.y as i64).pow(2)).max().unwrap_or(0)
+}
+
+/// No hand holds a stick still that is halfway: there is something to tell all the while. At rest or at its edge it may.
+fn is_halfway(pad: &Pad) -> bool {
+    const HALFWAY: core::ops::Range<i64> = (DEAD_ZONE as i64).pow(2)..28_000i64.pow(2);
+    [pad.left, pad.right].into_iter().any(|s| HALFWAY.contains(&((s.x as i64).pow(2) + (s.y as i64).pow(2))))
 }
 
 fn leaves(held: Buttons) -> bool {
@@ -70,6 +74,7 @@ impl Gauge {
         self.leaves = self.leaves.or((!leaves(self.pad.buttons)).then_some(now)).filter(|_| leaves(pad.buttons));
         self.stick = pad.left.directions(self.stick);
         let before = core::mem::replace(&mut self.pad, pad);
+        let way = way(&before, &pad);
         let number = now / PIECE_US;
         let piece = &mut self.pieces[number as usize % PIECES];
         if piece.number != number {
@@ -77,7 +82,12 @@ impl Gauge {
         }
         piece.reports += 1;
         if let Some(gap) = self.last.map(|last| now.saturating_sub(last)).filter(|gap| *gap < SILENT_US) {
-            let longest = if moves(&before, &pad) { &mut piece.gap } else { &mut piece.quiet };
+            // It went on as fast as before, or half as fast, or it came out far away: then it wasn't still in between. Whoever flicks a stick to its edge and
+            // holds it there comes back later, but not farther away.
+            let (before_way, before_gap) = core::mem::replace(&mut self.step, (way, (gap / 100) as i64));
+            let went_on = before_way > STEP && way > STEP && 4 * way * before_gap.pow(2) >= before_way * self.step.1.pow(2);
+            let is_busy = is_halfway(&before) || went_on || way > JUMP;
+            let longest = if is_busy { &mut piece.gap } else { &mut piece.quiet };
             *longest = (*longest).max(gap as u32);
         }
         self.last = Some(now);
@@ -167,7 +177,7 @@ impl Seats {
         let Some(place) = self.seats.get_mut(player) else { return };
         if let Some(seat) = place.as_mut().filter(|_| self.looked_at) {
             seat.gone = Some(now);
-            (seat.gauge.pad, seat.gauge.stick, seat.gauge.last, seat.gauge.leaves) = Default::default();
+            (seat.gauge.pad, seat.gauge.stick, seat.gauge.last, seat.gauge.leaves, seat.gauge.step) = Default::default();
         } else {
             *place = None;
         }
@@ -291,6 +301,23 @@ mod tests {
             let (gap, quiet) = (g.gap(2 * SECOND), g.quiet(2 * SECOND));
             assert_eq!((gap, quiet), if moved { (Some(200_000), None) } else { (None, Some(200_000)) }, "{before:?} {after:?}");
         }
+    }
+
+    /// In circles along the edge, where it could rest, too.
+    #[test]
+    fn around_the_edge_it_moves() {
+        let mut s = seats();
+        let at = |i: i64| Pad { left: Stick { x: (32_000 - i * 1500) as i16, y: 30_000 }, ..Pad::default() };
+        (0..10).for_each(|i| s.report(0, at(i), SECOND + i as u64 * 10 * MS));
+        assert_eq!(gauge(&s).gap(2 * SECOND), Some(10_000));
+        // One is missing.
+        s.report(0, at(11), SECOND + 110 * MS);
+        assert_eq!(gauge(&s).gap(2 * SECOND), Some(20_000));
+        // It slows down, rests, and begins slowly: nothing was missing.
+        for (x, t) in [(15_400, 120), (15_200, 130), (15_100, 430), (14_000, 440)] {
+            s.report(0, Pad { left: Stick { x, y: 30_000 }, ..Pad::default() }, SECOND + t * MS);
+        }
+        assert_eq!((gauge(&s).gap(2 * SECOND), gauge(&s).quiet(2 * SECOND)), (Some(20_000), Some(300_000)));
     }
 
     #[test]
