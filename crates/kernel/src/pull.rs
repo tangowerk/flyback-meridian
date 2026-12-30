@@ -13,8 +13,9 @@ use luneo_beam_term::{Geometry, Image, Screen, pointer};
 const TURN_US: u64 = 400;
 const LINES: usize = 4;
 /// So long may it take until what was behind is in front.
+/// The same for what is to be behind it: without that it isn't pulled down any more.
 const LATE_US: u64 = 5_000_000;
-/// After a change of the mode the picture is back in its place in this time, or it is taken as it is.
+/// After a change of the mode the picture is back in its place in this time, or it is taken as it is: but for what will be behind it.
 const SETTLE_US: u64 = 500_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,9 +104,14 @@ impl Pull {
         self.room
     }
 
-    /// The mouse can't hit anything just now: what is seen isn't where it will be.
-    pub fn settles(&self) -> bool {
-        self.settles.is_some_and(|since| time::micros() < since + SETTLE_US)
+    /// The picture is where it stays, also after a change of the mode.
+    pub fn is_placed(&self) -> bool {
+        self.settles.is_none()
+    }
+
+    /// A button of the mouse can't hit anything in this line just now: what is seen isn't where it will be.
+    pub fn swallows(&self, y: Option<i32>) -> bool {
+        self.settles.is_some_and(|since| time::micros() < since + SETTLE_US || y.is_some_and(|y| y < self.way.lines()))
     }
 
     /// Whether there is something behind, and a way to show it.
@@ -207,6 +213,10 @@ impl Pull {
             let lift = if now.page { lines } else { (lines - most.max(0)).max(0) };
             shift = core::mem::replace(&mut self.lift, lift) - lift;
             self.at = lines - lift;
+        } else if self.settles.is_some_and(|since| start > since + LATE_US) {
+            println!("pull: nothing is behind, given up");
+            self.end(display);
+            return 0;
         }
         if display.has_hardware() && display.pulled().lines as i32 == self.at && now.tip.is_none() && display.pulled().pointer.is_none() {
             return -shift;
