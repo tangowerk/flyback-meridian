@@ -11,6 +11,7 @@ image=target/luneo-beam.img
 sectors=131072 # 64 MiB
 start=2048
 config=target/config.txt
+mkdir -p target
 
 case ${HDMI:=0} in
     0) cp boot/config.txt $config ;;
