@@ -233,6 +233,9 @@ fn some_of_bash() {
         "[[ -e nosuch ]]; echo $?; [[ a == b || c == c ]]; echo $?; x='[ab]*'; [[ bcd == $x ]] && echo 1; [[ bcd == \"$x\" ]] || echo 2; [[ ! ( a == a ) ]] || echo 3; [[ abc =~ [0-9] ]] || echo 4; [[ a1 =~ [0-9] ]] && echo 5; [[ a == a ]] && [ b = b ] && echo 6; while [[ ${#a} -lt 3 ]]; do a+=x 2>/dev/null || a=${a}x; done; echo $a; [[ '' == '' &&\n x == x ]] && echo 7",
     ];
     let gaps = [
+        "false; [[ $? -eq 1 ]] && echo 1; false; (( $? == 1 )) && echo 2; (exit 3); [[ $? == 3 ]]; echo $?; (exit 3); let a=$?; echo $a; (exit 3); declare b=$?; echo $b; (exit 3); ((c = $?)); echo $c; (exit 3); a+=$?; echo $a; (exit 3); for ((i = $?; i < 5; i++)); do echo $i $?; done",
+        "(exit 2); case x in x) ;& y) echo $?;; esac; case x in x) (exit 3) ;& y) ;; esac; echo $?; (exit 2); case x in x) ;;& y) ;; esac; echo $?; false; for ((; 0; )); do :; done; echo $?; for ((i = 0; i < 2; i++)); do (exit 4); done; echo $?",
+        "false; echo $? | { read a; echo $a; }; (exit 3); read a <<< $?; echo $a; set -o pipefail; false | true; a=$?; echo $a; (exit 3) | cat; a=$? b=$?; echo $a $b; case x in x) (exit 4) ;& y) echo $?;; esac; trap 'a=$?; echo err $a' ERR; (exit 6); echo $?; a=$(exit 5); echo $?",
         // Not every dash is built with it.
         "echo $LINENO; echo a\necho $LINENO\n\nif true; then\necho $LINENO; fi",
         "for ((i = 0; i < 3; i++)); do echo $i; done; for ((;;)); do break; done; n=3; for ((i=n, j=0; i>0; i--, j++)) do [ $i = 2 ] && continue; echo $i $j; done; echo $i; for ((i=0;i<2;i++)); do for ((k=0;k<9;k++)); do break 2; done; done; echo $i $k",
@@ -319,6 +322,37 @@ fn what_is_missing() {
         "echo none fruit.txt | xargs cat; echo $?; echo a | xargs nosuchcommand; echo $?; echo a | xargs false; echo $?",
         "(eval 'if'); echo $?; if cat none; then echo a; else echo b; fi; cat none || echo c; ! cat none; echo $?",
         "cat none fruit.txt | head -n 1; echo $?; set -e; cat fruit.txt none >/dev/null; echo never",
+    ]);
+}
+
+/// `$?` is what came before, until the command that reads it has ended.
+#[test]
+fn the_code_before() {
+    same(&[
+        "false; a=$?; echo $a $?; (exit 7); a=$?; echo $a; true; a=$?; echo $a; (exit 3); a=x$?y; echo $a; (exit 3); a=\"<$?>\"; echo \"$a\"; (exit 3); a=${none:-$?}; echo $a",
+        "a=$(false); echo $? \"[$a]\"; a=$(exit 5); echo $?; a=$(echo x; exit 4); echo $? $a; a=$(true); echo $?; false; a=1; echo $?; false; a=; echo $?; a=`exit 6`; echo $?; a=$(exit 5)$(exit 2); echo $?; a=$(exit 5)b; echo $?",
+        "(exit 3); a=$? b=$?; echo $a $b; (exit 3); a=$(exit 4) b=$?; echo $? $a $b; (exit 3); a=$? b=$(exit 5); echo $? $a $b; (exit 3); a=$(echo $?); echo $a $?; (exit 3); a=$(echo $?; exit 2)$?; echo $a $?; a=$(exit 5) b=1; echo $?",
+        "(exit 3); a=$? sh -c 'echo $a $?'; (exit 3); a=$? env | grep '^a='; (exit 3); a=$? true; echo $? \"[$a]\"; (exit 3); a=$? false; echo $?; (exit 3); a=$? eval 'echo $a $?'; f() { echo \"$a $? $1\"; }; (exit 3); a=$? f $?",
+        "f() { local a=$?; echo $a $?; }; false; f; g() { false; local a=$?; echo $a; }; g; h() { local a=$(false); echo $?; local b; b=$(false); echo $?; }; h; i() { local a=1; local b=$? c=$?; echo $b $c; false; local d=$? e; echo $d; }; i",
+        "false; export a=$?; echo $a $?; sh -c 'echo $a'; export b=$(false); echo $?; (exit 4); readonly c=$?; echo $c $?; false; export d; echo $?",
+        "(exit 2); for i in $? b$?; do echo $i; done; (exit 2); for i in a b; do echo $?; done; (exit 2); for i in; do :; done; echo $?; (exit 2); for i in $none; do :; done; echo $?; for i in a b; do false; done; echo $?; for i in $(exit 3); do :; done; echo $?",
+        "(exit 2); case $? in 2) echo two $?;; *) echo other;; esac; (exit 2); case x in x) echo $?;; esac; (exit 2); case x in y) ;; esac; echo $?; (exit 2); case x in x) ;; esac; echo $?; (exit 2); case 2 in $?) echo pattern;; esac; case $(exit 4) in '') echo $?;; esac; false; case a in a) a=$?; echo $a;; esac",
+        "false; [ $? -eq 1 ] && echo 1; false; test $? = 1 && echo 2; false; if [ $? -ne 0 ]; then echo 3; fi; (exit 5); [ $? -eq 5 ]; echo $?; false; echo $(($? + 1)) $?; false; a=$(($? * 5)); echo $a; (exit 3); : $((b = $?)); echo $b",
+        "if false; then :; else echo $?; fi; if false; then :; elif echo $?; then echo in $?; fi; if (exit 4); then :; elif (exit $?); then :; else echo $?; fi; if false; then :; fi; echo $?; if true; then echo $?; false; fi; echo $?; if (exit 3); then :; else a=$?; echo $a; fi",
+        "(exit 3); while a=$?; echo $a; [ $a -eq 3 ]; do echo in $?; (exit 4); done; echo $?; i=0; until [ $? -eq 7 ]; do i=$((i+1)); (exit $((i+5))); done; echo $i $?; while false; do :; done; echo $?; false; while [ $? = 1 ]; do echo once; done; while true; do false; break; done; echo $?",
+        "true | false; echo $?; true | false; a=$?; echo $a; false | true; a=$?; echo $a; (exit 3) | (exit 4); a=$?; echo $a; false; echo $? | cat; (exit 3); { a=$?; echo $a; } | cat; (exit 3); echo x | { cat; echo $?; }; echo 1 | grep -q 2; a=$?; echo $a; echo 1 | (read x; exit 5); a=$? b=$?; echo $a $b",
+        "f() { return $?; }; (exit 3); f; echo $?; f() { return; }; (exit 3); f; echo $?; f() { false; return; }; f; a=$?; echo $a; f() { a=$?; return $((a + 1)); }; (exit 3); f; echo $?; f() { echo $? $1; }; (exit 3); f $?; f() { :; }; (exit 3); f; echo $?; f() { x=$?; }; (exit 3); f; echo $? $x",
+        "(exit 3); (exit); echo $?; (exit 3); (exit $?); echo $?; (false; a=$?; exit $a); echo $?; (exit 3); (echo $?); (exit 3); { echo $?; }; (exit 3); ! a=$?; echo $a $?; ! false; a=$?; echo $a; ! true; a=$?; echo $a",
+        "(exit 3); eval 'echo $?; false'; echo $?; (exit 3); eval ''; echo $?; (exit 3); eval 'a=$?'; echo $a $?; echo 'echo in $?; a=$?; (exit 6)' > s.sh; (exit 3); . ./s.sh; echo $? $a; (exit 3); sh -c 'echo $?'; (exit 3); sh s.sh; a=$?; echo $a",
+        "trap 'echo end $?' EXIT; false; a=$?; (exit 4)",
+        "(exit 2); for i in a$(exit 3); do echo $?; done; (exit 2); for i in a b; do echo $?; (exit 5); done; echo $?; (exit 2); case a$(exit 3) in a) echo $?;; esac; (exit 2); case a in b$(exit 3)) ;; a) echo $?;; esac; (exit 2); case $(exit 3) in x) ;; esac; echo $?",
+        "(exit 3); echo $(exit 4) $?; (exit 3); echo $(exit 4)$(echo $?); (exit 3); [ x$(exit 4) = x ] && echo $?; (exit 3); f() { echo $? $1; }; f $(exit 4)$?; (exit 3); : $(exit 4); echo $?; (exit 3); : ${n:=$(exit 4)$?}; echo $n; (exit 3); $none a$(exit 4)b 2>/dev/null; echo $?; $none$(exit 4); echo $?; a=$(b=$(exit 6)); echo $?; a=$(b=$(exit 6); echo $?); echo $? $a",
+        "trap 'a=$?; echo end $a' EXIT; exit 5",
+        "false || a=$?; echo $a $?; (exit 4) || { a=$?; echo $a; }; true && a=$?; echo $a; (exit 4) && echo no || a=$?; echo $a; a=$(false) || echo failed; a=$(true) && echo well; if a=$(exit 3); then echo no; else echo $?; fi; if ! a=$(exit 3); then echo $?; fi",
+        "set -e; a=$(true); echo 1; false || a=$?; echo $a; a=$(exit 3) || echo $?; b=$(echo x; false); echo never",
+        "false; $none; echo $?; false; $(true); echo $?; $(exit 3); echo $?; false; > x; echo $?; false; a=$? > y; echo $a; ls y; $none a=$?; echo $?; false; $none echo $?",
+        "(exit 3); cat <<E\n$? $((1 + $?)) $(echo $?)\nE\necho $?; (exit 3); echo x > f$?; ls f3; (exit 3); cat < f3 | cat; (exit 3); shift $? && echo $#; set -- a b; (exit 1); shift $?; echo $1; (exit 3); set -- $?; echo $1 $?; (exit 3); printf '%s\\n' $? \"$?\"; (exit 3); unset a; echo $?; false; :; echo $?",
+        "(exit 3); read a <<E\n$?\nE\necho $a $?; false; f() { echo hi; }; echo $?; false; alias q=ls; echo $?; false; cd .; echo $?; false; x=$PWD; echo $?; nosuch 2>/dev/null; a=$?; echo $a; cat none 2>/dev/null; a=$?; echo $a; grep x none 2>/dev/null; a=$? b=$?; echo $a $b",
     ]);
 }
 
