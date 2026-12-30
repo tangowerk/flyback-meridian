@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod audio;
+mod bench;
 mod browse;
 mod card;
 mod clock;
@@ -19,6 +20,7 @@ mod gic;
 mod global;
 mod grow;
 mod heap;
+mod heat;
 mod home;
 mod led;
 mod load;

@@ -294,6 +294,8 @@ pub struct Core {
 
 impl Core {
     pub const RINGLET: Core = Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None };
+    pub const PLAYER: Core = Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None };
+    pub const VIEWER: Core = Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
 }
@@ -312,8 +314,8 @@ fn core(system: System) -> Core {
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(amiga::blank::blank_disk(name)) },
         System::Pc => Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game)?)), changes_in: |_| None, blank: |_| None },
         System::Ringlet => Core::RINGLET,
-        System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None },
-        System::Viewer => Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Player => Core::PLAYER,
+        System::Viewer => Core::VIEWER,
         System::Weather => Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None },
         System::Radio => Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]

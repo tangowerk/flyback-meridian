@@ -36,6 +36,8 @@ import ssh_test
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TIMEOUT = 6
+# On a computer that is short of memory it takes long until QEMU says its first word. That isn't the kernel's time.
+FIRST_WORD = 30
 
 
 def build(name, features=""):
@@ -81,6 +83,10 @@ def run(name, kernel, until, after=None, extra=(), network=True):
                 return log.count(text.encode()) >= count
 
             wait.log = lambda: log.decode(errors="replace")
+            begin = time.monotonic()
+            while not log and qemu.poll() is None and time.monotonic() < begin + FIRST_WORD:
+                time.sleep(0.02)
+            silent = time.monotonic() - begin
             if wait(until) and after:
                 after(qmp_path, wait, port)
         except (ConnectionError, json.JSONDecodeError):
@@ -98,7 +104,7 @@ def run(name, kernel, until, after=None, extra=(), network=True):
             if ended == -signal.SIGSEGV:
                 raise QemuCrashed(name)
     if until not in text:
-        raise AssertionError(f"FAILED {name}: no {until!r} within {TIMEOUT} s")
+        raise AssertionError(f"FAILED {name}: no {until!r} within {TIMEOUT} s, the first word after {silent:.1f} s")
     return text
 
 
@@ -1099,13 +1105,21 @@ def test_saved_cut():
     assert "not written" not in log
     old, seen = state()[0], set()
     assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
-    for i in range(8):
-        run("saved, power cut", "keys", "ready", functools.partial(saves, True, 0.2 + i * 0.15), ("-drive", drive))
+    # When it is written depends on the computer: too early and too late come closer to each other until a cut is in the middle.
+    early, late, cuts = 0.1, 2.5, 0
+    while cuts < 8 or "half" not in seen and cuts < 20:
+        after = random.Random(cuts).uniform(early, late)
+        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after), ("-drive", drive))
         now, half = state()
-        assert is_whole_state(now), f"cut {i}: neither the old nor the new one"
-        seen.add("new" if now != old else "half" if half else "old")
-        old = now
-    print("saved_cut:", sorted(seen))
+        assert is_whole_state(now), f"cut {cuts}: neither the old nor the new one"
+        was = "new" if now != old else "half" if half else "old"
+        if "half" not in seen:
+            early, late = (after if was == "old" else early), (after if was == "new" else late)
+            if late - early < 0.1:
+                early, late = 0.1, 2.5
+        print(f"saved_cut: after {after:.2f} s: {was}")
+        seen.add(was)
+        old, cuts = now, cuts + 1
     assert "half" in seen, "never cut in the middle"
     # A cut may leave two names for the same contents. The next one that is written brings that in order.
     log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None), ("-drive", drive))
@@ -2923,15 +2937,31 @@ def test_harddisk():
         assert (tmp / "new.adf").read_bytes().startswith(b"DOS\0") and b"\5Games" in (tmp / "new.adf").read_bytes() and (tmp / "new.hdf").read_bytes() == bytes(1 << 20)
 
 
+def bring_app(card, name):
+    """Puts the app on the card as a file, which goes before the one that is built in."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        shutil.copy(ROOT / f"target/apps/{name}.app", apps)
+        subprocess.run(["mcopy", "-s", "-i", f"{card}@@1048576", apps, "::"], check=True)
+
+
 def test_viewer():
+    for from_file in (False, True):
+        views(from_file)
+
+
+def views(from_file):
     make_card(VIEWER_CARD)
+    if from_file:
+        bring_app(VIEWER_CARD, "viewer")
     with tempfile.TemporaryDirectory() as tmp:
         (folder := pathlib.Path(tmp, "pictures")).mkdir()
         for name, picture in {"c.bmp": (1000, 700, (0, 0, 0xC0)), "B.bmp": (320, 200, (0, 0xC0, 0)), "a.bmp": (1200, 900, (0xC0, 0, 0))}.items():
             (folder / name).write_bytes(bitmap(*picture))
         (folder / "notes.txt").write_text("no picture")
         subprocess.run(["mcopy", "-s", "-i", f"{VIEWER_CARD}@@1048576", folder, "::"], check=True)
-    log = run("viewer", "systems", "ready", viewer, ("-drive", f"if=sd,format=raw,file={VIEWER_CARD}"))
+    log = run("viewer from a file" if from_file else "viewer", "systems", "ready", viewer, ("-drive", f"if=sd,format=raw,file={VIEWER_CARD}"))
+    assert ("Pictures comes from a file, version" in log) == from_file, "the wrong viewer"
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(VIEWER_CARD)
 
@@ -3384,7 +3414,11 @@ def test_player():
         subprocess.run(["mcopy", "-s", "-i", f"{PLAYER_CARD}@@1048576", songs.parent, music, "::"], check=True)
     extra = ("-drive", f"if=sd,format=raw,file={PLAYER_CARD}")
     for again in (False, True):
+        # The second time the player is a file, and goes on where the one that is built in was.
+        if again:
+            bring_app(PLAYER_CARD, "player")
         log = run("player again" if again else "player", "systems", "ready", functools.partial(player, again), extra)
+        assert ("Music player comes from a file, version" in log) == again, "the wrong player"
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
         check_card(PLAYER_CARD)
     text = subprocess.run(["mtype", "-i", f"{PLAYER_CARD}@@1048576", "::saves/PLAYER/PLAYER.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
@@ -4069,8 +4103,6 @@ def without_files(_, wait, port):
 
 
 def test_app_files():
-    subprocess.run([ROOT / "scripts/apps.sh"], check=True, stdout=subprocess.DEVNULL)
-    subprocess.run([ROOT / "scripts/apps.sh", "probe"], check=True, stdout=subprocess.DEVNULL)
     fill_states(FILES_CARD)
     card = f"{FILES_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp:
@@ -4988,7 +5020,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "saved_cut", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "pull", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "pull", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk")}
@@ -4997,6 +5029,9 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 for name, features in KERNELS.items():
     if name in wanted:
         build(name, features)
+if not sys.argv[1:] or {"viewer", "player", "app_files"} & set(sys.argv[1:]):
+    for which in ([], ["probe"]):
+        subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 
 
 def test_updates():

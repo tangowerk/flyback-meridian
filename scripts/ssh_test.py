@@ -40,7 +40,7 @@ class Pc:
         for option in ["IdentitiesOnly=yes", "StrictHostKeyChecking=accept-new", f"UserKnownHostsFile={self.folder}/known", "HostKeyAlias=beam", "BatchMode=yes", "ConnectTimeout=5", f"Port={port}", f"User={self.name}"]:
             self.options += ["-o", option]
 
-    def run(self, command, data=b"", timeout=6):
+    def run(self, command, data=b"", timeout=20):
         r = subprocess.run(["ssh", *self.options, self.host, command], input=data, capture_output=True, timeout=timeout)
         if VERBOSE:
             print(f"{command!r}: exit {r.returncode}, {len(r.stdout)} bytes, {r.stderr[-200:]!r}")

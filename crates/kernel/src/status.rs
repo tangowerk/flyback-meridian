@@ -1,6 +1,6 @@
 //! The start screen (crates/intro), a small demo, and what there is to say about the network and this device.
 
-use crate::{audio::Audio, card, display::Display, mailbox, picture::Picture, println, time};
+use crate::{audio::Audio, card, display::Display, heat::Heat, mailbox, picture::Picture, println, time};
 use alloc::{format, string::String};
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -122,10 +122,8 @@ impl Status {
         }
         line("Running", format_args!("{}d {:02}:{:02}:{:02}", up / 86_400, up / 3600 % 24, up / 60 % 60, up % 60));
         // Not behind a change of the mode, which takes the firmware long.
-        if !mailbox::is_busy()
-            && let Ok([_, t1000]) = mailbox::property(mailbox::TEMPERATURE, [0, 0])
-        {
-            line("Chip", format_args!("{} C", t1000 / 1000));
+        if !mailbox::is_busy() {
+            line("Chip", format_args!("{}", Heat::now()));
         }
     }
 

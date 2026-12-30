@@ -58,6 +58,8 @@ qemu-card = []
 usb-sim = []
 # As if the Pi had been started from USB, with a disk that has SEATTEST.TXT (its config.txt) in the place of the card. Never to be installed.
 seat-test = []
+# Measures the parts of a picture, with games of our own on a stick in RAM: scripts/bench.py.
+bench = ["test-keys", "usb-sim", "probe"]
 # A trial without a network fails after 3 s, not 60 s, to test the way back.
 short-trial = []
 
