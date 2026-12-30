@@ -71,6 +71,15 @@ pub struct Cart {
     pub sprites: Vec<u8>,
 }
 
+/// Whether these files are of a cartridge that checks for a chip of its own, or has its program in another order. Only the maker's number of the
+/// game and the size of the first chip tell.
+pub fn is_guarded(files: &[(&str, usize)]) -> bool {
+    files.iter().any(|(name, size)| {
+        let number = name.rsplit('/').next().and_then(|n| n.split_once('-')).map(|n| n.0);
+        Part::of(name) == Some(Part::Program(1)) && (number == Some("250") || number == Some("242") && *size == 2 * BANK)
+    })
+}
+
 /// Where a file goes: into which memory, from where on, and how far its bytes are from each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -317,6 +326,7 @@ mod tests {
         cart.put(targets[8].unwrap(), 0, &[7]);
         assert_eq!((&cart.sprites[..6], cart.sprites[257], cart.program[BANK / 2 + 1], cart.long[1]), (&[1, 0, 3, 2, 5, 4][..], 7, 0x1234, 9));
         assert_eq!(cart.plan(&files[2..4]), Err("the sound's program (m1)"));
+        assert_eq!([("250-p1.p1", BANK), ("a/242-p1.p1", 2 * BANK), ("242-pn1.p1", BANK), ("250-c1.c1", BANK), ("999-p1.p1", 2 * BANK)].map(|f| is_guarded(&[f])), [true, true, false, false, false]);
         // A small chip has the new beginning of a large one, wherever it is in the .zip.
         let files = [("a-ep1.ep1", 4), ("a-p1.p1", BANK), ("a-m1.m1", 2), ("52-c1.c1", 128), ("52-c2.c2", 128)];
         let targets: Vec<Target> = cart.plan(&files).unwrap().into_iter().flatten().collect();
