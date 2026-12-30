@@ -254,6 +254,20 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         let before = time::micros();
         osd.poll(&keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio, &mut shelf);
         part(2, before);
+        // The film, if one was asked for: as long as it plays, only the network and the keys get their turn, and any key ends it.
+        #[cfg(feature = "test-keys")]
+        {
+            keys.any.set(false);
+            osd.play_film(&mut display, &mut audio, &mut || {
+                while let PollIngressSingleResult::PacketProcessed | PollIngressSingleResult::SocketStateChanged = interface.poll_ingress_single(now(), &mut eth, &mut sockets) {}
+                while let Ok((data, _)) = sockets.get_mut::<udp::Socket>(socket).recv() {
+                    osd::test_key(&keys, data);
+                }
+                let _ = interface.poll_egress(now(), &mut eth, &mut sockets);
+                let _ = usb.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+                keys.any.take()
+            });
+        }
         let before = time::micros();
         let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), zone: osd.zone() };
         front.poll(facts, &keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);

@@ -68,6 +68,9 @@ pub struct Keys {
     pressed: Cell<u8>,
     #[cfg(feature = "test-keys")]
     asked: Cell<Option<alloc::string::String>>,
+    /// A key went down, whichever.
+    #[cfg(feature = "test-keys")]
+    pub any: Cell<bool>,
 }
 
 impl Keys {
@@ -80,11 +83,17 @@ impl Keys {
             pressed: Cell::new(0),
             #[cfg(feature = "test-keys")]
             asked: Cell::new(None),
+            #[cfg(feature = "test-keys")]
+            any: Cell::new(false),
         }
     }
 
     pub fn push(&self, key: Key, down: bool) {
         self.person_presses(down);
+        #[cfg(feature = "test-keys")]
+        if down {
+            self.any.set(true);
+        }
         if let Key::Button(n @ 0..8) = key {
             self.clicks.borrow_mut().push((n, down), !down);
         }
@@ -359,6 +368,12 @@ impl Osd {
         self.type_in.take()
     }
 
+    /// Plays the film if one is loaded; see `film::Show::play`.
+    #[cfg(feature = "test-keys")]
+    pub fn play_film(&mut self, display: &mut Display, audio: &mut Audio, stop: &mut dyn FnMut() -> bool) {
+        self.film.play(&mut self.gpu, display, audio, stop);
+    }
+
     /// A line over the picture, for a moment.
     pub fn tell(&mut self, message: core::fmt::Arguments) {
         self.menu.tell(message, time::micros());
@@ -596,7 +611,7 @@ impl Osd {
             let asked = keys.asked.take();
             let drawn = asked.as_deref().is_some_and(|line| crate::scene::ask(line, &mut self.gpu, display));
             let drawn = drawn || asked.as_deref().is_some_and(|line| self.film.ask(line));
-            self.film.poll(self.play.has_any(), shelf, &mut self.gpu, display, audio);
+            self.film.poll(self.play.has_any(), shelf, &mut self.gpu);
             test.poll(asked.filter(|_| !drawn), &mut self.world(crate::card::User::Test, shelf, audio));
             self.test = test;
         }

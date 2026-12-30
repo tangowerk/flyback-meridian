@@ -34,6 +34,8 @@ pub struct Show {
     reel: bool,
     /// Instead: from where on and how long it plays, in 1/100 s, and whether one hears it.
     playing: Option<(usize, usize, bool)>,
+    /// The file lies there, so many bytes: `play` may begin.
+    ready: Option<usize>,
     line: String,
 }
 
@@ -63,7 +65,22 @@ impl Show {
         true
     }
 
-    pub fn poll(&mut self, games: bool, shelf: &mut Shelf, gpu: &mut Gpu, display: &mut Display, audio: &mut Audio) {
+    /// Plays what `poll` has loaded, to its end or until `stop`, which is asked about once a millisecond and has the network and the keys meanwhile.
+    pub fn play(&mut self, gpu: &mut Gpu, display: &mut Display, audio: &mut Audio, stop: &mut dyn FnMut() -> bool) {
+        let (Some(file), Some(what)) = (self.ready.take(), self.playing) else { return };
+        // In the mode it is made for, and then back.
+        let before = display.mode();
+        let fits = before == Mode::SCART_576I50 || display.set_mode(Mode::SCART_576I50);
+        let answer = if fits { play(file, what, gpu, display, audio, stop) } else { Some("no 576i50") };
+        if before != display.mode() && !display.set_mode(before) {
+            println!("SCENE play: the mode before doesn't come back");
+        }
+        // SAFETY: nobody runs there, and all that was in it is over.
+        (FIRST..heap::GUESTS).for_each(|n| unsafe { heap::wipe(n) });
+        println!("SCENE {} = {}", self.line, answer.unwrap_or("not drawn"));
+    }
+
+    pub fn poll(&mut self, games: bool, shelf: &mut Shelf, gpu: &mut Gpu) {
         let Some((path, done, view, count, began)) = &mut self.loading else { return };
         let answer = if games || heap::guests() < heap::GUESTS {
             "a game is open, or there is too little memory"
@@ -85,15 +102,10 @@ impl Show {
                     let us = time::micros() - *began;
                     println!("SCENE film: {} KB in {} ms", *done >> 10, us / 1000);
                     match self.playing {
-                        Some(what) => {
-                            // In the mode it is made for, and then back.
-                            let before = display.mode();
-                            let fits = before == Mode::SCART_576I50 || display.set_mode(Mode::SCART_576I50);
-                            let answer = if fits { play(*done, what, gpu, display, audio) } else { Some("no 576i50") };
-                            if before != display.mode() && !display.set_mode(before) {
-                                println!("SCENE play: the mode before doesn't come back");
-                            }
-                            answer
+                        Some(_) => {
+                            self.ready = Some(*done);
+                            self.loading = None;
+                            return;
                         }
                         None => draw(*done, *view, *count, self.look, (self.weave, self.reel), gpu),
                     }
@@ -291,7 +303,7 @@ struct Drawing {
 }
 
 /// Plays a part of the film to its music: each field is drawn for the moment in which it is seen. Nothing else runs meanwhile.
-fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, display: &mut Display, audio: &mut Audio) -> Option<&'static str> {
+fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, display: &mut Display, audio: &mut Audio, stop: &mut dyn FnMut() -> bool) -> Option<&'static str> {
     let mode = display.mode();
     let interlaced = mode.timing().interlaced;
     let (width, height) = (display.fb.width, display.fb.height);
@@ -336,13 +348,20 @@ fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, 
     let mut slow: Vec<(u32, u32)> = Vec::new();
     let mut waiting: VecDeque<(u32, usize)> = VecDeque::new();
     let mut drawing: Option<Drawing> = None;
-    let mut failed = false;
+    let (mut failed, mut stopped, mut asked) = (false, false, 0);
     // Time of the first and of the last picture, by the music and by the clock of the chip.
     let mut times: Option<[(f64, u64); 2]> = None;
     while time::micros() < end {
         restart::watchdog();
         music.poll(audio);
         audio.poll();
+        if time::micros() >= asked {
+            asked = time::micros() + 1000;
+            if stop() {
+                stopped = true;
+                break;
+            }
+        }
         let mut now = false;
         if let Some(v) = display.vsync() {
             (sync, now) = (v, true);
@@ -441,5 +460,5 @@ fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, 
         let most = second.iter().map(|s| s.1).max().unwrap_or(0);
         println!("SCENE play: at {:.1} s {} pictures over 16 ms, up to {most} us", from + second[0].0 as f32 / 50.0, second.len());
     }
-    Some(if failed { "the graphics chip gave up" } else { "played" })
+    Some(if failed { "the graphics chip gave up" } else if stopped { "stopped" } else { "played" })
 }
