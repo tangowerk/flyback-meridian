@@ -26,6 +26,9 @@ const OLD_STATE: &[u8; 4] = b"LBP2";
 const START: u32 = 300;
 /// So many pictures of another kind, and the signal changes.
 const SURE: u32 = 12;
+/// Ctrl, Alt and Del, one of each two, and the pictures the machine has to start again then.
+const CHORD: [[u8; 2]; 3] = [[0xE0, 0xE4], [0xE2, 0xE6], [0x4C, 0x63]];
+const PATIENCE: u32 = 60;
 /// More than that in one picture is no way of a mouse.
 const FAR: i32 = 1000;
 /// Pictures of a VGA in 1000 seconds.
@@ -76,6 +79,11 @@ pub struct Pc {
     on: bool,
     started: u32,
     held: Keys,
+    /// Ctrl+Alt+Del is held: one that is so from the start on was meant for the machine before.
+    chord: bool,
+    /// Since it was pressed: complete pictures, and how often the machine had started again by then.
+    waits: Option<(u32, u32)>,
+    stuck: bool,
     /// The way of the mouse that isn't told yet.
     way: [i32; 2],
     screen: usize,
@@ -119,6 +127,9 @@ impl Pc {
             on: false,
             started: 0,
             held: Keys::default(),
+            chord: true,
+            waits: None,
+            stuck: false,
             way: [0; 2],
             screen: FINE,
             other: (FINE, 0),
@@ -135,21 +146,32 @@ impl Pc {
         let sectors = self.image.size.filter(|_| self.image.broken.is_none()).unwrap_or(0) / SECTOR as u64;
         self.core.start_again(&config(&self.settings, self.memory, sectors));
         (self.on, self.started, self.halfway, self.held) = (true, 0, false, Keys::default());
+        self.forget_chord();
+    }
+
+    fn forget_chord(&mut self) {
+        (self.chord, self.waits, self.stuck) = (true, None, false);
     }
 
     fn take_input(&mut self, input: &Input) {
         if input.keys != self.held {
-            // What is let go comes first.
+            // What is let go comes first, and of what goes down Shift, Ctrl and Alt, for the others to go with them.
             for down in [false, true] {
-                for usage in 0..=u8::MAX {
+                for usage in (0xE0..=0xE7).filter(|_| down).chain(0..=u8::MAX) {
                     let now = input.keys.has(usage);
                     if now == down && now != self.held.has(usage) {
                         self.core.key(usage, down);
+                        self.held.set(usage, down);
                     }
                 }
             }
             self.held = input.keys;
         }
+        let chord = CHORD.iter().all(|two| two.iter().any(|&k| input.keys.has(k)));
+        if chord && !self.chord {
+            self.waits.get_or_insert((0, self.core.restarts));
+        }
+        self.chord = chord;
         let m = input.mouse;
         let [x, y] = take(&mut self.way);
         self.core.mouse(x, y, m.left as u8 | (m.right as u8) << 1 | (m.middle as u8) << 2);
@@ -252,6 +274,14 @@ impl Machine for Pc {
         self.core.voice = voice;
         if complete {
             self.started = START.min(self.started + 1);
+            if let Some((pictures, before)) = &mut self.waits {
+                *pictures += 1;
+                if self.core.restarts != *before {
+                    self.waits = None;
+                } else if *pictures > PATIENCE {
+                    (self.waits, self.stuck) = (None, true);
+                }
+            }
             self.choose();
         }
     }
@@ -287,6 +317,10 @@ impl Machine for Pc {
             None if self.started < START => &Progress::Starting,
             None => self.anew.as_ref().unwrap_or(&Progress::Running),
         }
+    }
+
+    fn is_stuck(&self) -> bool {
+        self.stuck
     }
 
     fn save_state(&mut self) -> Vec<u8> {
@@ -361,6 +395,7 @@ impl Machine for Pc {
         self.memory = memory;
         (self.image, self.on, self.end, self.rest, self.time) = (image, on, end, rest, time);
         (self.screen, self.other, self.started, self.way, self.held, self.anew) = (screen, (other, sure), started, way, held, None);
+        self.forget_chord();
         Ok(())
     }
 

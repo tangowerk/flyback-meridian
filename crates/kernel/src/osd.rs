@@ -70,7 +70,7 @@ pub struct Keys {
     /// Held to go forward or back in a game: bits as in play/rewind.rs. And those that went down since somebody asked.
     rush: Cell<u8>,
     rushed: Cell<u8>,
-    /// Ctrl+Alt+Del was pressed.
+    /// Ctrl+Alt+Del was pressed, once however long it is held.
     reset: Cell<bool>,
     /// The pointer is beside the picture of the game, or on the bar: the buttons of the mouse aren't the game's. As bits those that went down then.
     beside: Cell<bool>,
@@ -134,7 +134,7 @@ impl Keys {
             if self.shell.get() {
                 self.events.borrow_mut().push(Did::Key, !down);
             }
-            if down && change(&self.typed, |typed| typed.is_reset()) {
+            if change(&self.typed, Typed::resets) {
                 self.reset.set(true);
             }
         }
@@ -229,6 +229,11 @@ impl Keys {
     /// The menu gets its keys all the same.
     pub fn typed(&self, tell: impl FnMut(u8, bool)) {
         change(&self.typed, |typed| typed.take(tell));
+    }
+
+    /// Ctrl+Alt+Del is held.
+    pub fn is_reset(&self) -> bool {
+        self.typed.get().is_reset()
     }
 
     /// Call before the first `typed`: what was typed before is not meant for it.
@@ -545,7 +550,9 @@ impl Osd {
             }
             None => {}
         }
-        if keys.reset.take() && !self.reset {
+        // With an imitated machine in front it is meant for that one. The bar and the pages are Beam's, also over a game: from there a restart is
+        // always possible.
+        if keys.reset.take() && !self.reset && !(keys.game.get() && !self.is_used() && self.play.chord()) {
             println!("restart by Ctrl+Alt+Del");
             self.reset = true;
         }

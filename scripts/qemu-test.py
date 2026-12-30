@@ -3156,8 +3156,8 @@ def harddisk(folder, step, qmp_path, wait, port):
         while value("d5") >= held:
             assert time.monotonic() < end, "not loaded"
         until(60)
-        # In the middle of its work: Ctrl+Alt+Del.
-        press("=4c+e0+e2")
+        # In the middle of its work: Ctrl+Alt+Del, which is Beam's own over the bar.
+        press("=45", "@0.5", "=4c+e0+e2")
         assert wait("restart by Ctrl+Alt+Del"), "no restart"
         assert wait("luneo-beam 0.", 2, timeout=30), "it doesn't restart"
     elif step == 1:
@@ -3932,6 +3932,11 @@ def ringlet(again, qmp_path, wait, port):
     press("=29", "@0.5", "=29")
     until_said("guest|", 'Ok("None')
     quiet(answered)
+    # It is no imitated machine: Ctrl+Alt+Del is Beam's own there.
+    ask("start|/apps/ringlet", 'Ok("done")')
+    until_said("read|/ringlet/memory|0", 'Ok("64 ')
+    press("=4c+e0+e2")
+    assert wait("restart by Ctrl+Alt+Del") and wait("card: all written") and wait("luneo-beam 0", 2, timeout=20), "no restart"
 
 
 def test_ringlet():
@@ -4066,6 +4071,16 @@ def joysticks(qmp_path, wait, port):
     press("m5", "@0.3", "2")
     assert wait("it has begun ", begun + 1), "no reset"
     sees("swapped after a reset", "peek|/c64/memory|1536", both(1, 4 | 16))
+    # By Ctrl+Alt+Del, too: once, however long it is held and Del is pressed, and only this machine. It can be undone.
+    ask("write|/c64/memory|49152|here", 'Ok("done")')
+    begun = wait.log().count("it has begun ")
+    press("[e0+e2+4c", "@0.3", "]4c", "[4c", "@1", "]4c", "[4c")
+    assert wait(": reset by Ctrl+Alt+Del") and wait("it has begun ", begun + 1), "no reset by Ctrl+Alt+Del"
+    sees("another memory", "peek|/c64/memory|49152", lambda text: text[:8] != b"here".hex(), 60)
+    press("]4c+e2+e0", "@1")
+    assert wait.log().count("it has begun ") == begun + 1 and "restart by" not in wait.log(), "more than one reset"
+    press("m3", "@0.3", "9")
+    sees("the reset undone", "peek|/c64/memory|49152", lambda text: text[:8] == b"here".hex(), 60)
     press("m2", "@0.3", "o")
     assert wait("S1: ") and wait("KB written"), "not saved"
     press("m3", "@0.3", "o", "@1")
@@ -4126,6 +4141,22 @@ def joysticks(qmp_path, wait, port):
     sees("A of a controller", f"peek|/pc/memory|{0x417}", lambda text: int(text[:2], 16) & 4)
     press("^", "^up", "@0.2", "^")
     sees("up of a controller", f"peek|/pc/memory|{0x41E}", lambda text: text[34:36] == "48")
+    # Ctrl+Alt+Del is for its BIOS, which reads the first sector again.
+    begun = wait.log().count("it has begun ")
+    ask(f"write|/pc/memory|{0x7D00}|here", 'Ok("done")')
+    press("[4c+e0+e2", "@1.5", "]4c+e2+e0")
+    sees("started again by its BIOS", f"peek|/pc/memory|{0x7D00}", lambda text: text[:8] == "0" * 8, 60)
+    sees("the program again", f"peek|/pc/memory|{0x7C00}", lambda text: text.startswith("fbf4ebfd"), 60)
+    assert wait.log().count("it has begun ") == begun and "restart by" not in wait.log(), "not by its BIOS"
+    # One that hangs with its interrupts off is reset from outside.
+    ask("start|/games/pc/Hung.img", 'Ok("done")')
+    sees("the hung one", f"peek|/pc/memory|{0x7C00}", lambda text: text.startswith("faebfe"), 90)
+    begun = wait.log().count("it has begun ")
+    ask(f"write|/pc/memory|{0x7D00}|here", 'Ok("done")')
+    press("[4c+e0+e2", "@1", "]4c+e2+e0")
+    assert wait("reset, as Ctrl+Alt+Del didn't start it again", timeout=60) and wait("it has begun ", begun + 1, timeout=30), "it stays hung"
+    sees("the hung one anew", f"peek|/pc/memory|{0x7D00}", lambda text: text[:8] == "0" * 8, 60)
+    assert "restart by" not in wait.log(), "all of Beam"
 
 
 def test_joysticks():
@@ -4134,10 +4165,11 @@ def test_joysticks():
     card = f"{JOYSTICKS_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.DEVNULL)
-        # A disk to start from which only waits, with interrupts: sti; hlt; jmp back.
-        pathlib.Path(tmp, "Keys.img").write_bytes((b"\xfb\xf4\xeb\xfd".ljust(510, b"\0") + b"\x55\xaa").ljust(4 << 20, b"\0"))
+        # Disks to start from which only wait, with interrupts: sti; hlt; jmp back, and without: cli; jmp there.
+        for name, program in (("Keys.img", b"\xfb\xf4\xeb\xfd"), ("Hung.img", b"\xfa\xeb\xfe")):
+            pathlib.Path(tmp, name).write_bytes((program.ljust(510, b"\0") + b"\x55\xaa").ljust(4 << 20, b"\0"))
         subprocess.run(["mmd", "-i", card, "::games/amiga", "::games/pc", "::roms/amiga"], check=True)
-        for name, folder in (("free.rom", "roms/amiga"), ("plain.adf", "games/amiga"), ("Keys.img", "games/pc")):
+        for name, folder in (("free.rom", "roms/amiga"), ("plain.adf", "games/amiga"), ("Keys.img", "games/pc"), ("Hung.img", "games/pc")):
             subprocess.run(["mcopy", "-i", card, f"{tmp}/{name}", f"::{folder}/"], check=True)
     log = run("joysticks", "systems", "ready", joysticks, ("-drive", f"if=sd,format=raw,file={JOYSTICKS_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
@@ -4766,9 +4798,9 @@ def mcp(me, other, qmp_path, wait, port):
     ai.call("run", command="run one")
     assert wait("game in 240p60-256 of 256x240"), "no game"
     value = lambda name: int(ai.call("run", command=f"cat /probe/video/{name}"))
-    x = value("x")
+    start = value("x")
     ai.call("pad", buttons=["right"], ms=300)
-    assert value("x") > x, "the pad does nothing"
+    assert value("x") > start, "the pad does nothing"
     ai.call("mouse", from_corner=True, dx=40, dy=30)
     assert value("x") == 40, "the mouse went somewhere else"
     ai.call("mouse", action="down", button="right", look=True)
@@ -4813,6 +4845,13 @@ def mcp(me, other, qmp_path, wait, port):
     ai.call("press", keys=["escape", "escape"])
     ai.call("open", name="ONE")
     assert "a game" in ai.call("status")
+    # The game alone starts from the beginning.
+    ai.call("mouse", from_corner=True, dx=90, dy=30)
+    assert value("x") == 90
+    begun = wait.log().count("game in 240p60-256")
+    ai.call("press", keys=["ctrl+alt+delete"], hold_ms=1000)
+    assert wait("One: reset by Ctrl+Alt+Del") and wait("game in 240p60-256", begun + 1), "no reset"
+    assert value("x") == start and "restart by" not in wait.log(), "not from the beginning"
     ai.call("open", name="shell")
     said = ai.call("run", command="run '/games/probe/Two (Disk 1 of 2).prb'")
     assert "Disk 1 of 2" in ai.call("status"), said
