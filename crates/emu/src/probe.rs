@@ -102,6 +102,11 @@ mod trouble {
     /// its own room where that is in RAM.
     pub const CONSTANT: u8 = 49;
     pub const OWN_RAM: u8 = 52;
+    /// Runs code that it has written into the end of its room: only a room with memory for code lets it,
+    pub const CODE: u8 = 53;
+    /// throws what isn't its own out of the caches, and its own all the time (that crashes nobody).
+    pub const CACHES: u8 = 54;
+    pub const FLUSHES: u8 = 55;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
@@ -173,6 +178,28 @@ mod trouble {
         }
     }
 
+    /// Its own memory out of all caches, and instructions out of theirs, most of a picture on every core.
+    pub fn flush(crew: &dyn crate::Crew) {
+        let mut all = alloc::vec![[1u64; 8]; 3 << 12];
+        let end = micros() + if cfg!(target_os = "none") { 14_000 } else { 0 };
+        let mut parts: alloc::vec::Vec<_> = all.chunks_mut(1 << 12).map(|part| {
+            move || {
+                while micros() < end {
+                    for line in part.iter_mut() {
+                        line[0] += 1;
+                        #[cfg(target_os = "none")]
+                        #[allow(unsafe_code)]
+                        // SAFETY: caches change nothing that a program sees.
+                        unsafe {
+                            core::arch::asm!("dc civac, {0}", "ic ivau, {0}", in(reg) line.as_ptr(), options(nostack))
+                        };
+                    }
+                }
+            }
+        }).collect();
+        crew.work(&mut parts.iter_mut().map(|p| p as crate::Job).collect::<alloc::vec::Vec<_>>());
+    }
+
     /// All that there is, and back again.
     pub fn whole_room() {
         let mut all = alloc::vec::Vec::new();
@@ -225,6 +252,16 @@ mod trouble {
             50 => jump(&raw const RET as usize),
             51 => read(0x8_0000),
             OWN_RAM => read(0x6000_0000),
+            CODE => {
+                let at = mine + room - 64;
+                // SAFETY: `ret`, in a room that is lost if it isn't allowed.
+                unsafe {
+                    (at as *mut u32).write_volatile(0xD65F_03C0);
+                    asm!("dc cvau, {0}", "dsb ish", "ic ivau, {0}", "dsb ish", "isb", in(reg) at, options(nostack));
+                }
+                jump(at);
+            }
+            CACHES => unsafe { asm!("dc civac, {}", in(reg) KERNELS + 0x100) },
             _ => {}
         }
     }
@@ -269,7 +306,7 @@ mod trouble {
                     all.push(core::hint::black_box(alloc::vec![1u8; 1 << 20]));
                 }
             }
-            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM => wild(kind),
+            WILD..=HELPER_WILD | CONSTANT..=OWN_RAM | CODE | CACHES => wild(kind),
             _ => {}
         }
     }
@@ -393,6 +430,7 @@ impl Probe {
             trouble::MODES => self.chips.wide ^= true,
             trouble::SIZES => self.chips.small ^= true,
             trouble::ROOM => trouble::whole_room(),
+            trouble::FLUSHES => trouble::flush(crew),
             _ => {}
         }
     }
@@ -452,7 +490,7 @@ impl Machine for Probe {
             trouble::memory_at_once(crew);
         }
         if trouble == trouble::SOUND {
-            *sound = vec![[0; 2]; 2_000_000];
+            *sound = vec![[0; 2]; 1_000_000];
         }
         self.spoils |= trouble != 0;
         self.hurt(sound, crew);
