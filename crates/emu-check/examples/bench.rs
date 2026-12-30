@@ -15,6 +15,7 @@ fn main() {
     write("roms/amiga/free.rom", &amiga::rom());
     write("games/c64/heavy.prg", include_bytes!("../c64/heavy.prg"));
     write("games/amiga/heavy.adf", &amiga::disk(amiga::Kind::Heavy));
+    write("games/nes/heavy.nes", include_bytes!("../nes/heavy.nes"));
     let mut disk = include_bytes!("../pc/heavy.bin").to_vec();
     disk.resize(1 << 20, 0);
     write("games/pc/heavy.img", &disk);
