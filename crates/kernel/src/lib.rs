@@ -67,6 +67,10 @@ mod zipped;
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 use luneo_beam_proto::Mode;
+use luneo_beam_signal::adapter::Found;
+#[cfg(feature = "test-keys")]
+use luneo_beam_signal::output::Output;
+use luneo_beam_signal::output::{Said, choose};
 
 // In one piece: `.if` has to know the constants.
 global_asm!(".equ FOR_QEMU, {}", ".equ samples, {}", include_str!("boot.s"), const cfg!(feature = "qemu-card") as u32, const cfg!(feature = "bench") as u32);
@@ -85,6 +89,8 @@ extern "C" fn main(tree: usize) -> ! {
     unsafe { mmu::init() };
     log::init();
     led::init();
+    // QEMU has no such pins. Before the log, which uses two of them.
+    let found = if display::port().is_some() { scart::look() } else { Found::Other };
     uart::init();
     println!();
     println!("luneo-beam {} (Raspberry Pi 4, EL{})", env!("CARGO_PKG_VERSION"), current_el());
@@ -117,17 +123,27 @@ extern "C" fn main(tree: usize) -> ! {
     let settings = card::settings().unwrap_or_default();
     println!("settings {}", settings.number);
     display.set_places(settings);
-    let chosen = settings.start.and_then(Mode::from_name);
-    match chosen.map_or_else(|| card::start_mode(start.origin == restart::Origin::Trial), |mode| Ok(Some(mode))) {
-        Ok(Some(mode)) if mode != MODE => {
-            display.set_mode(mode);
-            let done = display.finish();
-            pattern::draw(&mut display.fb, 0);
-            println!("start mode {mode}{} after {} ms", if done { "" } else { " failed" }, (time::micros() - before) / 1000);
-        }
-        Ok(_) => {}
-        // Better the wrong output than none.
-        Err(e) => println!("no start mode from the card: {e:?}"),
+    let (output, first) = card::output(start.origin == restart::Origin::Trial).unwrap_or_else(|e| {
+        println!("no output or start mode from the card: {e:?}");
+        (None, None)
+    });
+    // A kernel for a test in RAM may have another output than the card says.
+    #[cfg(feature = "test-keys")]
+    let output = option_env!("LUNEO_BEAM_OUTPUT").and_then(Output::from_name).or(output);
+    let said = Said { output, start: first, chosen: settings.start.and_then(Mode::from_name) };
+    let (chosen, mut mode) = choose(said, found);
+    println!("output {chosen}: {found:?} on the pins, {said:?}");
+    if display::port().is_some() || output.is_some() {
+        display.set_output(Some(chosen));
+    } else {
+        // Both in QEMU, which has neither.
+        mode = said.chosen.or(first).unwrap_or(MODE);
+    }
+    if mode != MODE {
+        display.set_mode(mode);
+        let done = display.finish();
+        pattern::draw(&mut display.fb, 0);
+        println!("start mode {mode}{} after {} ms", if done { "" } else { " failed" }, (time::micros() - before) / 1000);
     }
     grow::start(&mut display, &start);
     println!("all set up {} ms after the reset", time::since_reset() / 1000);

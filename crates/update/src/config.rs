@@ -7,6 +7,7 @@ pub const KERNELS: [&str; 2] = ["kernel8.img", "kernelb.img"];
 const KERNEL: &[u8] = b"kernel=";
 const BUILD: &[u8] = b"# build ";
 const START: &[u8] = b"# start ";
+const OUTPUT: &[u8] = b"# output ";
 const RECEIVE: &[u8] = b"# receive";
 const NAME: &[u8] = b"# name ";
 /// The lines for 1800 MHz: as the maker of the board allows it, and against that.
@@ -35,6 +36,11 @@ pub fn build(config: &[u8]) -> u64 {
 /// Name of the mode after power on, if one is set.
 pub fn start(config: &[u8]) -> Option<&str> {
     lines(config).find_map(|l| l.strip_prefix(START)).and_then(|l| core::str::from_utf8(l).ok())
+}
+
+/// Which output the device has, in whatever words, if a line says so.
+pub fn output(config: &[u8]) -> Option<&str> {
+    lines(config).find_map(|l| l.strip_prefix(OUTPUT)).and_then(|l| core::str::from_utf8(l).ok())
 }
 
 /// Whether pictures from the network are shown from the start, without anybody asking for it.
@@ -72,18 +78,38 @@ pub fn with_clock(from: &[u8], faster: Option<usize>, out: &mut [u8; MAX_CONFIG]
         return None;
     }
     let (kernel, build, clock) = (self::kernel(from)?, self::build(from), Some(faster.map(|i| FASTER[i])));
-    copy(from, kernel, build, None, clock, true, out).or_else(|| copy(from, kernel, build, None, clock, false, out))
+    copy(from, kernel, build, Change { clock, ..Change::default() }, out)
+}
+
+/// Copies a config with a line for this output, or with none: then what is on the pins decides. A mode to start with goes with it, as it would
+/// say something about the output, too. `None` as with `make`.
+pub fn with_output(from: &[u8], output: Option<&str>, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
+    copy(from, self::kernel(from)?, self::build(from), Change { output: Some(output), ..Change::default() }, out)
 }
 
 /// Copies a config, with another kernel and build, and with another mode after power on if `start` is given. Leaves out
 /// comments if it would get too long otherwise. `None` if that isn't enough, or without a line for the kernel.
 pub fn make(from: &[u8], kernel: usize, build: u64, start: Option<&str>, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
     self::kernel(from)?;
-    copy(from, kernel, build, start, None, true, out).or_else(|| copy(from, kernel, build, start, None, false, out))
+    copy(from, kernel, build, Change { start, ..Change::default() }, out)
 }
 
-/// `clock`: this line instead of those of `FASTER`.
-fn copy(from: &[u8], kernel: usize, build: u64, start: Option<&str>, clock: Option<Option<&str>>, comments: bool, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
+#[derive(Clone, Copy, Default)]
+struct Change<'a> {
+    /// A mode to start with. It says which output it is for, so another line about that goes.
+    start: Option<&'a str>,
+    /// This line instead of those of `FASTER`.
+    clock: Option<Option<&'a str>>,
+    /// Another output, or none.
+    output: Option<Option<&'a str>>,
+}
+
+fn copy(from: &[u8], kernel: usize, build: u64, change: Change, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
+    copy_with(from, kernel, build, change, true, out).or_else(|| copy_with(from, kernel, build, change, false, out))
+}
+
+fn copy_with(from: &[u8], kernel: usize, build: u64, change: Change, comments: bool, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
+    let Change { start, clock, output } = change;
     let mut len = 0;
     let mut add = |part: &[u8]| {
         out.get_mut(len..len + part.len())?.copy_from_slice(part);
@@ -91,13 +117,13 @@ fn copy(from: &[u8], kernel: usize, build: u64, start: Option<&str>, clock: Opti
         Some(())
     };
     for line in from.trim_ascii_end().split(|&b| b == b'\n').map(<[u8]>::trim_ascii) {
-        if line.starts_with(BUILD) || start.is_some() && line.starts_with(START) {
+        if line.starts_with(BUILD) || (start.is_some() || output.is_some()) && (line.starts_with(START) || line.starts_with(OUTPUT)) {
             continue;
         }
         if clock.is_some() && is_fast(line) {
             continue;
         }
-        if !comments && (line.is_empty() || line.starts_with(b"#") && !line.starts_with(START) && !line.starts_with(NAME) && line != RECEIVE) {
+        if !comments && (line.is_empty() || line.starts_with(b"#") && ![START, OUTPUT, NAME].iter().any(|ours| line.starts_with(ours)) && line != RECEIVE) {
             continue;
         }
         if line.starts_with(KERNEL) {
@@ -113,10 +139,12 @@ fn copy(from: &[u8], kernel: usize, build: u64, start: Option<&str>, clock: Opti
         }
         add(b"\n")?;
     }
-    if let Some(start) = start {
-        add(START)?;
-        add(start.as_bytes())?;
-        add(b"\n")?;
+    for (name, value) in [(START, start), (OUTPUT, output.flatten())] {
+        if let Some(value) = value {
+            add(name)?;
+            add(value.as_bytes())?;
+            add(b"\n")?;
+        }
     }
     add(BUILD)?;
     let (mut digits, mut at, mut rest) = ([0; 20], 20, build);

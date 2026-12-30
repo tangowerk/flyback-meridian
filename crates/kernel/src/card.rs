@@ -15,6 +15,7 @@ use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
 use luneo_beam_storage::home::{self, Home, Mark, Moved};
+use luneo_beam_signal::output::Output;
 use luneo_beam_update::{MAX_CONFIG, Update, config};
 
 const CONFIG: &str = if cfg!(feature = "seat-test") { "SEATTEST.TXT" } else { "CONFIG.TXT" };
@@ -282,29 +283,50 @@ fn write_settings(root: &Directory, settings: &Settings) -> Result<(), Error> {
 /// Makes the kernel on trial the one that always starts. Returns its build.
 pub fn confirm() -> Result<u64, Error> {
     with_card(|root| {
-        let mut trial = Config::read(root, TRIAL)?;
+        let trial = Config::read(root, TRIAL)?;
         config::kernel(trial.text()).ok_or(Error::Config)?;
-        let file = root.open_file_in_dir(CONFIG, Mode::ReadWriteAppend)?;
-        // Never shorter, so that a single sector is all that has to change.
-        let len = trial.len.max(file.length() as usize);
-        if len > MAX_CONFIG {
-            return Err(Error::Config);
-        }
-        trial.data[trial.len..len].fill(b'\n');
-        trial.len = len;
-        file.seek_from_start(0)?;
-        file.write(trial.text())?;
-        file.close()?;
-        verify(root, CONFIG, trial.text())?;
-        Ok(config::build(trial.text()))
+        let build = config::build(trial.text());
+        write_config(root, trial)?;
+        Ok(build)
     })
 }
 
-/// The mode to begin with, if one is set. A kernel on trial has its own config.
-pub fn start_mode(trial: bool) -> Result<Option<proto::Mode>, Error> {
+/// The one that the firmware reads.
+fn write_config(root: &Directory, mut config: Config) -> Result<(), Error> {
+    let file = root.open_file_in_dir(CONFIG, Mode::ReadWriteAppend)?;
+    // Never shorter, so that a single sector is all that has to change.
+    let len = config.len.max(file.length() as usize);
+    if len > MAX_CONFIG {
+        return Err(Error::Config);
+    }
+    config.data[config.len..len].fill(b'\n');
+    config.len = len;
+    file.seek_from_start(0)?;
+    file.write(config.text())?;
+    file.close()?;
+    verify(root, CONFIG, config.text())
+}
+
+/// The output and the mode to begin with, if there are lines for them. A kernel on trial has its own config. Words that nobody knows are none.
+pub fn output(trial: bool) -> Result<(Option<Output>, Option<proto::Mode>), Error> {
     with_card(|root| {
         let config = Config::read(root, if trial { TRIAL } else { CONFIG })?;
-        config::start(config.text()).map(|name| proto::Mode::from_name(name).ok_or(Error::Config)).transpose()
+        let (output, start) = (config::output(config.text()), config::start(config.text()));
+        let said = (output.and_then(Output::from_name), start.and_then(proto::Mode::from_name));
+        if output.is_some() != said.0.is_some() || start.is_some() != said.1.is_some() {
+            println!("config.txt has an output or a mode that isn't known: {output:?}, {start:?}");
+        }
+        Ok(said)
+    })
+}
+
+/// From the next start on; `None`: what is on the pins decides then.
+pub fn set_output(output: Option<Output>) -> Result<(), Error> {
+    with_card(|root| {
+        let current = Config::read(root, CONFIG)?;
+        let mut data = [0; MAX_CONFIG];
+        let len = config::with_output(current.text(), output.map(Output::name), &mut data).ok_or(Error::Config)?;
+        write_config(root, Config { data, len })
     })
 }
 

@@ -38,6 +38,10 @@ The layouts are in `crates/proto/src/packet.rs`, the modes in `mode.rs`.
 
 The receiver refuses signals that could harm a TV set (`Scart::is_safe`).
 
+It has one output, for a CRT or over HDMI, and only the modes of that one. A **SetMode** for the other one gets a report that names the mode there is, as always, and that never becomes the one asked for.
+Such a sender doesn't get the display: the screen stays as it is, and the receiver tells its user why. A sender that hears another mode for longer than a second or two should tell its user the same: over
+SCART modes are for a CRT, the others for HDMI.
+
 ## Versions
 
 - Sender and receiver must have the **same version**. It has nothing to do with the version of the crate or of a release.

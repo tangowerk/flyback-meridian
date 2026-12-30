@@ -16,6 +16,7 @@ use core::task::Poll;
 use core::ptr::{read_volatile, write_volatile};
 use luneo_beam_menu::{Cover, Settings, mix};
 use luneo_beam_proto::{Mode, Place, Signal};
+use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_signal::{Chip, End, Switch};
 
 const HVS: usize = PERIPHERALS + 0x40_0000;
@@ -110,6 +111,8 @@ struct Hardware {
 pub struct Display {
     pub fb: Framebuffer,
     mode: Mode,
+    /// The one there is until the next start; `None`: both.
+    output: Option<Chosen>,
     hardware: Option<Hardware>,
     seq: u32,
     reported: u32,
@@ -170,6 +173,7 @@ impl Display {
         let mut display = Self {
             fb,
             mode,
+            output: None,
             hardware: None,
             // Not from 0: the clock goes on when a kernel starts from RAM, and a sender would take a count behind that of
             // the kernel before for old reports. Faster than any mode, so always ahead.
@@ -478,6 +482,18 @@ impl Display {
             let line = unsafe { core::slice::from_raw_parts(from as *const u32, cut.width) };
             out[cut.x..].iter_mut().zip(line).for_each(|(p, o)| *p = mix(*o, *p));
         }
+    }
+
+    pub fn set_output(&mut self, output: Option<Chosen>) {
+        self.output = output;
+    }
+
+    pub fn output(&self) -> Option<Chosen> {
+        self.output
+    }
+
+    pub fn has(&self, output: Output) -> bool {
+        self.output.is_none_or(|o| o.output == output)
     }
 
     /// If the mode only differs in the place of the picture: moves it and goes on.
@@ -792,7 +808,7 @@ impl Chip for Display {
         if let Some((_, valve)) = port() {
             scart::take_over(valve);
         }
-        self.adapter = Some(uart::is_connected());
+        self.adapter = Some(scart::cable());
     }
 
     fn clock_stands(&self) -> bool {

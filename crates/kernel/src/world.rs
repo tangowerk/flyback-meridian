@@ -15,6 +15,7 @@ use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
 use luneo_beam_net::Lines;
 use luneo_beam_remote::{FOLDER, SECRETS};
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
+use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
 
 /// Reading in the machine: more takes too long for one turn.
@@ -90,6 +91,7 @@ pub struct Turn<'a> {
     pub shelf: &'a mut Shelf,
     pub play: &'a mut Play,
     pub menu: &'a mut Menu,
+    pub output: Option<Chosen>,
     pub audio: &'a mut Audio,
     /// Who asks.
     pub user: User,
@@ -1142,6 +1144,9 @@ impl World for Turn<'_> {
 
     fn setting(&self, name: &str) -> Option<Setting> {
         let settings = &self.menu.settings;
+        if matches!(name, "effect" | "sound-out") && !self.outputs().1 {
+            return None;
+        }
         match name {
             "volume" => Some(Setting { value: if self.menu.muted { 0 } else { settings.volume.into() }, min: 0, max: 100, words: &[] }),
             "letters" => Some(Setting { value: 1 + settings.large as i32, min: 1, max: 2, words: &[] }),
@@ -1179,6 +1184,11 @@ impl World for Turn<'_> {
 
     fn settings(&self) -> &'static [&'static str] {
         &SETTINGS
+    }
+
+    fn outputs(&self) -> (bool, bool) {
+        let has = |output| self.output.is_none_or(|o| o.output == output);
+        (has(Output::Crt), has(Output::Hdmi))
     }
 
     fn now(&self) -> u64 {
@@ -1233,7 +1243,11 @@ impl Parts {
     }
 }
 
-/// A mode that a test wants, whatever is on the screen: for a TV set only one over SCART.
+/// A test wants both outputs from now on: with an adapter that takes the picture from the TV set.
+#[cfg(feature = "test-keys")]
+pub static BOTH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// A mode that a test wants, whatever is on the screen: only one of the output there is.
 #[cfg(feature = "test-keys")]
 pub static MODE: AskedMode = AskedMode(core::cell::Cell::new(None));
 
@@ -1356,6 +1370,12 @@ impl Test {
             "turns" => {
                 let [all, net, game, shell, usb, radio] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
                 Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, radio {radio}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
+            }
+            "output" => {
+                if path == "both" {
+                    BOTH.store(true, core::sync::atomic::Ordering::Relaxed);
+                }
+                Poll::Ready(Ok(w.output.map_or("both".to_string(), |o| o.to_string())))
             }
             "mode" => Poll::Ready(luneo_beam_proto::Mode::from_name(path).ok_or(Fault::NotFound).map(|mode| {
                 MODE.0.set(Some(mode));
