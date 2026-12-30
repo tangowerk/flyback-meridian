@@ -59,7 +59,7 @@ By Bluetooth: the Xbox controllers since 2021 with their current firmware (tried
    For a keyboard Beam shows six digits: type them on it, then Enter.
    If it says that the device doesn't answer: take the power from it for 10 seconds (battery out, cable off), hold the button again until the light blinks fast, and try once more. An Xbox controller needed that after Beam had lost its pairing.
 3. From then on it comes back by itself when it is switched on or a key is pressed. `bluetooth` shows those that are paired, `bluetooth remove 1` ends it for the first. `pads` shows how good the radio is, see [below](#trying-one).
-   Behind what is connected stands how full its battery is (`battery 80 %`, or `medium`), if it says so and Beam knows how to read it: some say it only when it changes. **Not tried with real ones yet.**
+   Behind what is connected stands how full its battery is (`battery 80 %`, or `medium`), if it says so and Beam knows how to read it: some say it only when it changes. Tried with an Xbox controller by Bluetooth, no other one yet.
 
 `bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/system/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller, or read what a keyboard types.
 `bootdisk` asks whether they come along to a disk that Beam is to start from.

@@ -86,7 +86,7 @@ Every game and app runs in a room of its own, guarded by the processor. One that
 - No Wi-Fi.
 - https works, for `curl`, `wget`, the weather, the radio and other apps. But its cryptography is a pre-release that nobody has audited: don't put passwords through it that matter. [More about it](docs/https.md#what-it-doesnt-promise).
 - HDMI had far less testing than SCART. Its effects and its sound were measured, but hardly seen and heard on a real display.
-- Shares were only tried with Samba, not yet with a NAS or with Windows.
+- Shares were only tried with Samba and one NAS, not yet with Windows.
 - By Bluetooth an Xbox controller and Apple's keyboard, which is paired with a code, were tried. Others should work, too, also those with Low Energy, and mice; no real one was tried yet.
 - Of the controllers by cable or with a receiver few were tried with a real one: [the list](docs/controller.md#which-ones-work).
 - Neo Geo cartridges with encrypted chips don't run. The PC has no joystick: a controller presses keys there.
