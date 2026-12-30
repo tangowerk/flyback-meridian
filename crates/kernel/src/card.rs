@@ -2,7 +2,7 @@
 //! the firmware reads instead of config.txt after a restart with a flag. Only a kernel that works then puts itself
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
-use crate::{date, global::Global, nas::{self, At, Nets}, println, restart, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
+use crate::{date, global::Global, nas::{self, At, Nets}, println, restart, seat, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
 use alloc::{collections::VecDeque, rc::Rc, string::String, sync::Arc, vec, vec::Vec};
 use core::cell::Cell;
 use core::task::{Poll, ready};
@@ -17,7 +17,7 @@ use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, 
 use luneo_beam_storage::home::{self, Home, Mark, Moved};
 use luneo_beam_update::{MAX_CONFIG, Update, config};
 
-const CONFIG: &str = "CONFIG.TXT";
+const CONFIG: &str = if cfg!(feature = "seat-test") { "SEATTEST.TXT" } else { "CONFIG.TXT" };
 const TRIAL: &str = "TRYBOOT.TXT";
 /// Written in turn, so that one is whole when the power goes.
 const SETTINGS: [&str; 2] = ["BEAM-A.CFG", "BEAM-B.CFG"];
@@ -70,7 +70,9 @@ fn with_card<T>(f: impl FnOnce(&Directory) -> Result<T, Error>) -> Result<T, Err
     let manager = VolumeManager::new(Card::new().map_err(Error::Card)?, Clock);
     let volume = manager.open_volume(VolumeIdx(0))?;
     let root = volume.open_root_dir()?;
-    f(&root)
+    let done = f(&root);
+    seat::store().map_err(Error::Card)?;
+    done
 }
 
 struct Config {
@@ -757,6 +759,7 @@ impl Shelf {
             }
         }
         println!("card: {}", if self.saves.is_empty() && !self.tree.as_ref().is_some_and(|t| t.is_changing() || t.is_untidy()) { "all written" } else { "not all written" });
+        seat::park();
     }
 
     fn known(&self, name: &str, blocks: usize) -> Option<&Room> {
@@ -1056,7 +1059,14 @@ impl Shelf {
         }
         let Some((name, _)) = sticks::split(path).filter(|(name, _)| !name.is_empty()) else {
             // What the card has taken it has stored.
-            return if self.tree.as_ref().is_some_and(|t| t.is_behind() || t.is_settling()) { self.tree(user, |t| t.settle()) } else { Poll::Ready(Ok(())) };
+            if self.tree.as_ref().is_some_and(|t| t.is_behind() || t.is_settling()) {
+                ready!(self.tree(user, |t| t.settle()))?;
+            }
+            return match sd::is_stored() {
+                Ok(true) => Poll::Ready(Ok(())),
+                Ok(false) => Poll::Pending,
+                Err(_) => Poll::Ready(Err(Fault::NoCard)),
+            };
         };
         // The folder knows of all of it.
         ready!(self.at(user, path, |t, p| t.settle(p)))?;

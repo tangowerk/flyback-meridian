@@ -853,6 +853,87 @@ fn sticks() {
 }
 
 #[test]
+fn a_disk_to_start_from() {
+    let mut d = desk();
+    let yes = |d: &mut common::Desk| {
+        d.push(Button::Right);
+        d.push(Button::Ok);
+        d.last()
+    };
+    assert!(d.run("bootdisk").contains("erases nothing"));
+    for name in ["T7", "SYS"] {
+        d.world.plug(name);
+    }
+    d.world.exfat.push("T7".into());
+    let said = d.run("bootdisk /usb/T7");
+    assert!(said.contains("can't start from exFAT, only from FAT32. /usb/T7 stays as it is") && said.contains("small stick"), "{said}");
+    let system = ["update.pub", "BEAM-A.CFG", "BEAM-B.CFG", "bcm2711-rpi-4-b.dtb", "fixup4.dat", "kernelb.img", "start4.elf", "licenses.txt", "LICENCE.broadcom"];
+    for name in system {
+        d.world.put(&format!("/{name}"), Kind::File, name.repeat(9000).as_bytes());
+    }
+    d.world.put("/kernel8.img", Kind::File, b"the one before");
+    d.world.put("/tryboot.txt", Kind::File, b"kernel=kernel8.img");
+    d.world.put("/config.txt", Kind::File, b"arm_64bit=1\n");
+    assert!(d.run("bootdisk SYS").contains("doesn't say which kernel"));
+    d.world.put("/config.txt", Kind::File, b"arm_64bit=1\nkernel=kernelb.img\n");
+    d.world.put("/apps", Kind::Folder, b"");
+    d.world.put("/apps/radio", Kind::Folder, b"");
+    d.world.put("/apps/radio/list.txt", Kind::File, b"stations");
+    d.world.put("/ssh", Kind::Folder, b"");
+    d.world.put("/ssh/host", Kind::File, b"secret");
+    d.world.put("/usb/SYS/mine.txt", Kind::File, b"mine");
+    let start = d.world.nodes.remove("/start4.elf").unwrap();
+    assert!(d.run("bootdisk SYS").contains("start4.elf isn't there"));
+    d.world.nodes.insert("/start4.elf".into(), start);
+    let before = d.world.nodes.keys().cloned().collect::<Vec<_>>();
+    // Not wanted.
+    assert!(d.run("bootdisk sys").contains("Games and states stay on the card."));
+    d.push(Button::Ok);
+    assert_eq!(d.world.nodes.keys().cloned().collect::<Vec<_>>(), before);
+    // A copy that is another one: nothing gets a name that the bootloader looks for.
+    d.world.garbles = true;
+    d.run("bootdisk SYS");
+    let said = yes(&mut d);
+    assert!(said.contains("the copy isn't the same") && d.world.fitted.is_empty(), "{said}");
+    d.world.garbles = false;
+    // Beside an exFAT home.
+    d.world.home = Where::Disk("T7".into());
+    d.world.put("/beam-home.txt", Kind::File, b"id: 7");
+    let said = d.run("bootdisk SYS");
+    assert!(said.contains("Beam's home stays the disk T7"), "{said}");
+    let said = yes(&mut d);
+    assert!(said.contains("The system is on /usb/SYS") && said.contains("take the card out"), "{said}");
+    assert_eq!(d.world.fitted.len(), system.len() + 1);
+    assert_eq!(d.world.fitted[system.len() - 1..], ["config.txt", "start4.elf"]);
+    for name in system.iter().chain(&["config.txt", "apps/radio/list.txt"]) {
+        assert_eq!(d.world.data(&format!("/usb/SYS/{name}")), d.world.data(&format!("/{name}")), "{name}");
+    }
+    assert_eq!((d.world.data("/usb/SYS/beam-start.txt"), d.world.data("/usb/SYS/mine.txt")), ("id: 7".into(), "mine".into()));
+    for name in ["kernel8.img", "tryboot.txt", "ssh", "beam-home.txt"] {
+        assert!(!d.world.has(&format!("/usb/SYS/{name}")), "{name}");
+    }
+    assert!(d.world.nodes.keys().all(|k| !k.contains(".new")));
+    // Another order of the bootloader.
+    d.world.order = Some(0xf14);
+    assert!(d.run("bootdisk SYS").contains("also with the card in"));
+    let said = yes(&mut d);
+    assert!(said.contains("The next start is from it") && said.contains("pull it out"), "{said}");
+    for (order, never) in [(Some(0xf1), true), (Some(0xf21), true), (Some(0xf241), false), (None, false)] {
+        d.world.order = order;
+        assert_eq!(d.run("bootdisk SYS").contains("doesn't start from USB"), never, "{order:x?}");
+        d.push(Button::Ok);
+    }
+    // Once more: all is there. And one with another system isn't overwritten.
+    d.world.fitted.clear();
+    d.run("bootdisk SYS");
+    let said = yes(&mut d);
+    assert!(said.contains("The system is on /usb/SYS") && d.world.fitted.is_empty(), "{said}");
+    d.world.put("/usb/SYS/kernelb.img", Kind::File, b"another");
+    let said = d.run("bootdisk SYS");
+    assert!(said.contains("/usb/SYS/kernelb.img is there already and is another one"), "{said}");
+}
+
+#[test]
 fn moves_home() {
     let mut d = desk();
     let yes = |d: &mut common::Desk| {
