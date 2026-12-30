@@ -323,7 +323,8 @@ fn ask(address: &str, length: u32, package: &[u8], seconds: u64) -> Result<Strin
     let mut answer = String::new();
     stream.read_to_string(&mut answer)?;
     if !answer.starts_with("OK") {
-        return Err(format!("receiver: {}", answer.trim()).into());
+        let why = if answer.trim() == "ERROR wrong signature" { ": this update isn't signed with the key in update.pub on its card" } else { "" };
+        return Err(format!("receiver: {}{why}", answer.trim()).into());
     }
     Ok(answer.trim().into())
 }
