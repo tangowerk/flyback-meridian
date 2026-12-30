@@ -1,6 +1,7 @@
 //! The film as a kernel uses it: it gets the data file and a room in memory, says where everything goes, and writes what the chip has to do for a picture.
 
 use super::data::{Data, Kind, Part, SIDE};
+use super::dust;
 use super::ground::{self, Ground};
 use super::pass::Commands;
 use super::program::{Name, Texture};
@@ -81,6 +82,8 @@ pub struct Moment {
     pub ship: Option<Place>,
     /// From 0, inside behind their doors, to 1, all out.
     pub legs: f32,
+    /// Where the ship lands, and how many seconds ago it did (before that: less than 0).
+    pub dust: Option<(V3, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -208,13 +211,18 @@ impl Film {
         let from = self.plan.pictures + which * PICTURE;
         let at = which * PICTURE;
         let mut w = Writer { memory: rest.get_mut(at..at + PICTURE)?, base: self.room + from as u32, at: 0, full: false };
+        let puffs = moment.dust.map_or(Vec::new(), |(place, since)| dust::puffs(place, since, moment.camera.place.at));
+        let first = w.align(64);
+        puffs.iter().for_each(|p| w.bytes(p));
+        let count = Count::Plain { corners: 6, instances: puffs.len() as u32 };
+        let smoke = [Item { corners: self.quad, instances: first, count, ..Item::full(Name::Puff) }];
         let lists = self.room + self.plan.lists as u32;
         let stage = Stage {
             code: &self.code, defaults: self.defaults, textures: &self.textures, surfaces: self.surfaces, still: self.still, lists, room: [TILES, LISTS],
             still_view: Shade { middle: V3::ZERO, wide: 1000.0, before: 2000.0, behind: 2000.0 },
         };
         let shot = Shot {
-            camera: moment.camera, seconds: moment.seconds, mood: moment.mood, land, ship: ship.map_or(V3::ZERO, |s| s.at), casts: &casts, items: &items, smoke: &[],
+            camera: moment.camera, seconds: moment.seconds, mood: moment.mood, land, ship: ship.map_or(V3::ZERO, |s| s.at), casts: &casts, items: &items, smoke: if puffs.is_empty() { &[] } else { &smoke },
         };
         let passes = stage.write(&mut w, &shot, page)?;
         let tasks = passes.into_iter().map(|(commands, _)| Task {
@@ -264,7 +272,7 @@ mod tests {
         for i in 0..4 {
             let ship = Place::at(v3(2535.0, 335.0, 4240.0));
             let camera = Camera::looking(v3(2600.0 + i as f32 * 40.0, 330.0, 4300.0), v3(-900.0, 260.0, 0.0), 0.75, 0.5);
-            let (tasks, written, counts) = film.write(&file, &mut room, &Moment { camera, seconds: i as f32, mood, land: Land::default(), ship: Some(ship), legs: 0.0 }, page).expect("a picture");
+            let (tasks, written, counts) = film.write(&file, &mut room, &Moment { camera, seconds: i as f32, mood, land: Land::default(), ship: Some(ship), legs: 0.0, dust: Some((ship.at, i as f32 - 1.0)) }, page).expect("a picture");
             assert_eq!(tasks.len(), 13);
             assert!(counts.missing == 0 && counts.squares > 5 && counts.triangles - counts.things.triangles < 150_000, "{counts:?}");
             assert!(written.iter().all(|(from, len)| from + len <= room.len()) && (i == 0 || counts.made < 20), "{counts:?}");

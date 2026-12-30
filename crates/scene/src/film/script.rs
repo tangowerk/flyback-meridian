@@ -25,7 +25,7 @@ macro_rules! tracks {
 
 tracks! {
     Eye "eye" 3 To "to" 3 Angle "angle" 1 Tilt "tilt" 1 Ship "ship" 3 Roll "roll" 1 Engine "engine" 1 Air "air" 1 Cloud "cloud" 1 Exposure "exposure" 1 Contrast "contrast" 1
-    Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1 Heading "heading" 1 Legs "legs" 1
+    Saturation "saturation" 1 Bloom "bloom" 1 Tint "tint" 3 Streaks "streaks" 1 Shown "shown" 1 Heading "heading" 1 Legs "legs" 1 Lamps "lamps" 1 Dust "dust" 3
 }
 
 /// Time and values.
@@ -139,6 +139,9 @@ impl Script {
         mood.air = get(Track::Air, mood.air);
         mood.cloud = get(Track::Cloud, mood.cloud);
         mood.streaks = get(Track::Streaks, mood.streaks);
+        mood.lamps = get(Track::Lamps, mood.lamps).clamp(0.0, 100.0);
+        // Its only key says where the ship stands, and from when on.
+        let dust = find(Track::Dust).and_then(|k| k.keys.first()).map(|(time, at)| (V3::from(*at), seconds - time));
         mood.shown = get(Track::Shown, mood.shown).clamp(0.0, 1.0);
         mood.glow[1] = get(Track::Engine, mood.glow[1]);
         for (value, track) in mood.grade.iter_mut().zip([Track::Exposure, Track::Contrast, Track::Saturation, Track::Bloom]) {
@@ -147,7 +150,7 @@ impl Script {
         if let Some(tint) = find(Track::Tint) {
             mood.tint = tint.at(seconds);
         }
-        Moment { camera, seconds, mood, land: *land, ship, legs: get(Track::Legs, 0.0).clamp(0.0, 1.0) }
+        Moment { camera, seconds, mood, land: *land, ship, legs: get(Track::Legs, 0.0).clamp(0.0, 1.0), dust }
     }
 }
 

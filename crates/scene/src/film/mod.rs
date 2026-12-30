@@ -2,6 +2,7 @@
 //! screen of it. The shaders are in crates/scene/film/shaders, tools/scene/film/make.py makes the programs, tools/scene/README.md says what there is to draw.
 
 mod data;
+mod dust;
 pub mod ground;
 mod pass;
 mod program;

@@ -5,6 +5,7 @@
   eye CUE+SECONDS X Y Z       a key of a track, at a cue of the music and some seconds (+ or -) or at plain seconds
   eye CUE+SECONDS @pad X Y Z  the same, counted from a place of places.json: the land may still move it
 Tracks: eye, to (what it looks at), ship: metres; angle (upper to lower edge), tilt, roll, heading (by the compass, without it the way it flies): degrees; legs: 0 inside, 1 out;
+dust: one key, where and when the ship stands on the ground; lamps: how bright all of them are;
 the others as in `Mood` of crates/scene/src/film/stage.rs. # begins a comment.
 """
 import json
@@ -13,7 +14,7 @@ import re
 import struct
 import sys
 
-TRACKS = "eye:3 to:3 angle:1 tilt:1 ship:3 roll:1 engine:1 air:1 cloud:1 exposure:1 contrast:1 saturation:1 bloom:1 tint:3 streaks:1 shown:1 heading:1 legs:1"
+TRACKS = "eye:3 to:3 angle:1 tilt:1 ship:3 roll:1 engine:1 air:1 cloud:1 exposure:1 contrast:1 saturation:1 bloom:1 tint:3 streaks:1 shown:1 heading:1 legs:1 lamps:1 dust:3"
 
 
 def names(cues):
@@ -50,7 +51,7 @@ def main():
             place = [0, 0, 0]
             if words[2].startswith("@"):
                 place = places.get(words.pop(2)[1:])
-                if not place or words[0] not in ("eye", "to", "ship"):
+                if not place or words[0] not in ("eye", "to", "ship", "dust"):
                     sys.exit(f"line {n}: no such place, or not a track of places")
             values = [float(v) for v in words[2:]]
             if any(place):

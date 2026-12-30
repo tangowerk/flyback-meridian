@@ -85,6 +85,9 @@ ship last_curve+4   @pad   -1 10  0
 ship last_curve+5.7 @pad    0 2.93 0
 legs last_curve+0.6 0
 legs last_curve+3.6 1
+dust last_curve+5.7 @pad 0 0 0
+lamps last_curve+0   0.5
+lamps last_curve+6   2
 heading last_curve+0   64
 heading last_curve+5.7 38
 engine last_curve+0   12
