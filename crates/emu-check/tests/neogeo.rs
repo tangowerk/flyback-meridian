@@ -2,7 +2,7 @@
 //! says if something is wrong.
 
 use luneo_beam_emu::{Core, Crew, Emulator, Error, Game, Input, Job, Pad, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::neogeo::{board, cartridge, plain, zip};
+use luneo_beam_emu_check::neogeo::{board, busy, cartridge, plain, zip};
 
 fn start(changes: Option<&[u8]>) -> Emulator {
     start_as(changes, &[])
@@ -98,6 +98,24 @@ impl Crew for Backwards {
 }
 
 /// A crew changes nothing.
+/// The one for the profile does something all the time: pictures are counted, everything moves, and there is a sound.
+#[test]
+fn is_busy() {
+    let (board, game) = (board(), busy());
+    let mut e = start(None);
+    run(&mut e, 100, Some(&board), &game);
+    assert_eq!(*e.progress(), Progress::Running);
+    let look = |e: &mut Emulator| (word(e, 0x10_0002), (0..96).map(|i| word(e, 0x10_1000 + 16 * i)).collect::<Vec<_>>());
+    let (then, places) = look(&mut e);
+    let mut sound = Vec::new();
+    (0..60).for_each(|_| e.run_frame(&Input::default(), &mut sound));
+    let (now, others) = look(&mut e);
+    assert_eq!(now, then + 60);
+    assert_eq!(places.iter().zip(&others).filter(|(a, b)| a == b).count(), 0, "{places:?}");
+    assert!(others.iter().all(|x| *x <= 310), "{others:?}");
+    assert!(sound.iter().any(|s| s[0].unsigned_abs() > 1000));
+}
+
 #[test]
 fn others_help() {
     let (board, game) = (board(), cartridge(plain));
