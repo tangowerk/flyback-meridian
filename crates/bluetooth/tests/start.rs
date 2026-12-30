@@ -50,8 +50,7 @@ fn says_what_got_no_answer() {
 }
 
 fn call(address: u8, kind: u8, parts: &[u8]) -> Vec<u8> {
-    let body = [&[2, 1, kind, 1, address, 0, 0, 0, 0, 0xC0, parts.len() as u8], parts, &[0xC8]].concat();
-    [&[4, 0x3E, body.len() as u8], &body[..]].concat()
+    chip::call_of([address, 0, 0, 0, 0, 0xC0], kind, parts)
 }
 
 fn look(around: Vec<Vec<u8>>) -> Around {

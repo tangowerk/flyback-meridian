@@ -1,6 +1,11 @@
 //! A made-up chip at the other end of the wire.
 
+#![allow(dead_code)]
+
+pub mod pad;
+
 use luneo_beam_bluetooth::Wire;
+use pad::Pad;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use std::task::{Context, Poll, Waker};
 
@@ -19,6 +24,8 @@ pub struct Chip {
     pub deaf_to: Option<u16>,
     /// Sent as soon as it scans.
     pub around: Vec<Vec<u8>>,
+    pub pads: Vec<Pad>,
+    listens: bool,
     bytes: Vec<u8>,
     out: VecDeque<u8>,
     /// Bytes that fit into our end per turn, both ways.
@@ -41,6 +48,9 @@ impl Chip {
     fn obey(&mut self, command: u16, with: &[u8]) {
         self.got.push((command, with.to_vec()));
         if self.deaf_to == Some(command) {
+            return;
+        }
+        if self.link(command, with) {
             return;
         }
         match command {
@@ -79,10 +89,100 @@ impl Chip {
         self.answer(command, 0, &[]);
     }
 
-    fn turn(&mut self) {
+    /// From a pad, in pieces as old chips make them.
+    pub fn deliver(&mut self, pad: usize, messages: Vec<(u16, Vec<u8>)>) {
+        for (channel, m) in messages {
+            let whole = [&(m.len() as u16).to_le_bytes(), &channel.to_le_bytes(), &m[..]].concat();
+            for (i, piece) in whole.chunks(27).enumerate() {
+                let head = (0x40 + pad as u16) | if i == 0 { 0x2000 } else { 0x1000 };
+                self.say(&[&[2], &head.to_le_bytes()[..], &(piece.len() as u16).to_le_bytes(), piece].concat());
+            }
+        }
+    }
+
+    pub fn press(&mut self, pad: usize, report: &[u8]) {
+        assert!(self.pads[pad].sends);
+        self.deliver(pad, vec![(4, [&[0x1B, 31, 0], report].concat())]);
+    }
+
+    pub fn lose(&mut self, pad: usize) {
+        (self.pads[pad].connected, self.pads[pad].sends) = (false, false);
+        self.say(&[4, 5, 4, 0, 0x40 + pad as u8, 0, 8]);
+    }
+
+    fn data(&mut self, head: u16, m: &[u8]) {
+        let pad = (head & 0xFFF) as usize - 0x40;
+        assert!(m.len() == 4 + u16::from_le_bytes([m[0], m[1]]) as usize);
+        // On its way when it was lost.
+        if !self.pads[pad].connected {
+            return;
+        }
+        let central = self.address;
+        let answers = self.pads[pad].hear(central, u16::from_le_bytes([m[2], m[3]]), &m[4..]);
+        self.deliver(pad, answers);
+        self.say(&[4, 0x13, 5, 1, 0x40 + pad as u8, 0, 1, 0]);
+    }
+
+    /// Commands for links. False: not one of them.
+    fn link(&mut self, command: u16, with: &[u8]) -> bool {
+        let [low, high] = command.to_le_bytes();
+        let taken = [4, 0x0F, 4, 0, 1, low, high];
+        match command {
+            0x200C => self.listens = with[0] == 1,
+            0x200D => {
+                assert!(!self.listens && with.len() == 25);
+                self.say(&taken);
+                if let Some(i) = self.pads.iter().position(|p| p.address == with[6..12] && !p.connected && p.calls) {
+                    self.say(&[&[4, 0x3E, 19, 1, 0, 0x40 + i as u8, 0, 0, 0], &with[6..12], &[9, 0, 0, 0, 200, 0, 0]].concat());
+                    let said = self.pads[i].connect();
+                    self.deliver(i, said);
+                }
+                return true;
+            }
+            0x200E => {
+                self.answer(command, 0, &[]);
+                self.say(&[&[4, 0x3E, 19, 1, 2][..], &[0; 17]].concat());
+                return true;
+            }
+            0x2013 => {
+                self.say(&taken);
+                return true;
+            }
+            0x2019 => {
+                self.say(&taken);
+                let pad = with[0] as usize - 0x40;
+                let said = self.pads[pad].encrypt(&with[12..], &with[2..12]);
+                self.say(&[4, 8, 4, if said.is_some() { 0 } else { 6 }, with[0], 0, said.is_some() as u8]);
+                self.deliver(pad, said.unwrap_or_default());
+                return true;
+            }
+            0x0406 => {
+                self.say(&taken);
+                self.lose(with[0] as usize - 0x40);
+                return true;
+            }
+            _ => return false,
+        }
+        self.answer(command, 0, &[]);
+        true
+    }
+
+    pub fn turn(&mut self) {
         self.now += 100;
+        if self.listens && self.now.is_multiple_of(20_000) {
+            let calls: Vec<_> = self.pads.iter().filter(|p| p.calls && !p.connected).map(Pad::call).collect();
+            calls.iter().for_each(|c| self.say(c));
+        }
         self.taken = 0;
         self.room = 32;
+        while let [2, a, b, c, d, ..] = self.bytes[..]
+            && let len = 5 + u16::from_le_bytes([c, d]) as usize
+            && self.bytes.len() >= len
+        {
+            let rest = self.bytes.split_off(len);
+            let all = std::mem::replace(&mut self.bytes, rest);
+            self.data(u16::from_le_bytes([a, b]), &all[5..]);
+        }
         while let [1, low, high, len, ..] = self.bytes[..]
             && self.bytes.len() >= 4 + len as usize
         {
@@ -130,6 +230,12 @@ impl Wire for Line {
             chip.say(&[0, 0xFF]);
         }
     }
+}
+
+/// An LE device's call, as the chip passes it on.
+pub fn call_of(address: [u8; 6], kind: u8, parts: &[u8]) -> Vec<u8> {
+    let body = [&[2, 1, kind, 0], &address[..], &[parts.len() as u8], parts, &[0xC8]].concat();
+    [&[4, 0x3E, body.len() as u8], &body[..]].concat()
 }
 
 /// Runs a flow as the main loop does. It has to end by itself.

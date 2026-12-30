@@ -120,7 +120,7 @@ async fn run(patch: Option<Vec<u8>>, address: [u8; 6]) {
                 println!("bluetooth: ready after {} ms, patch {}, {about:?}", (time::micros() - since) / 1000, patch.is_some());
                 serve(&mut radio).await;
             }
-            Err(why) => println!("bluetooth: {why}, {} bytes made no sense, {} arrived damaged", radio.strange(), radio.wire.damaged),
+            Err(why) => println!("bluetooth: {why}, {} bytes made no sense, {} arrived damaged", radio.strange(), radio.wire.damaged()),
         }
         radio.wire.power(false);
         time::pause(AGAIN_US).await;
@@ -128,7 +128,7 @@ async fn run(patch: Option<Vec<u8>>, address: [u8; 6]) {
 }
 
 #[cfg(not(feature = "test-keys"))]
-async fn serve(_: &mut Radio<Line>) {
+async fn serve(_: &mut Radio) {
     core::future::pending().await
 }
 
@@ -161,7 +161,7 @@ mod trial {
         Poll::Pending
     }
 
-    pub async fn serve(radio: &mut Radio<Line>) {
+    pub async fn serve(radio: &mut Radio) {
         loop {
             // SAFETY: as above.
             let seconds = time::until(u64::MAX / 2, || unsafe { ASKED.get() }.0.take()).await.unwrap_or(1);
@@ -173,7 +173,7 @@ mod trial {
                 Err(why) => format!("{why}, "),
             };
             // SAFETY: as above.
-            unsafe { ASKED.get() }.1 = Some(format!("{found}{} bytes without sense, {} damaged", radio.strange(), radio.wire.damaged));
+            unsafe { ASKED.get() }.1 = Some(format!("{found}{} bytes without sense, {} damaged", radio.strange(), radio.wire.damaged()));
         }
     }
 }
@@ -246,5 +246,9 @@ impl Wire for Line {
 
     fn power(&mut self, on: bool) {
         power(on);
+    }
+
+    fn damaged(&self) -> u32 {
+        self.damaged
     }
 }

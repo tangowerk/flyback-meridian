@@ -1,8 +1,8 @@
 //! Commands to the chip and what comes back.
 
-use crate::packet::{Packet, Packets};
-use alloc::{collections::VecDeque, vec::Vec};
-use core::{fmt, future::poll_fn, task::Poll};
+use crate::{desk::Desk, link::Link, packet::{Packet, Packets}};
+use alloc::{boxed::Box, collections::VecDeque, rc::Rc, vec::Vec};
+use core::{cell::RefCell, fmt, future::poll_fn, task::Poll};
 
 const COMMAND: u8 = 1;
 const COMPLETE: u8 = 0x0E;
@@ -27,6 +27,10 @@ pub trait Wire {
     /// Bits per second.
     fn set_speed(&mut self, speed: u32);
     fn power(&mut self, on: bool);
+    /// Bytes that arrived wrong, or behind lost ones.
+    fn damaged(&self) -> u32 {
+        0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,6 +45,10 @@ pub enum Error {
     Patch,
     /// The chip gave up.
     Broken(u8),
+    /// With a device that is new.
+    Pairing(&'static str),
+    /// The device went away.
+    Gone,
 }
 
 impl fmt::Display for Error {
@@ -51,19 +59,24 @@ impl fmt::Display for Error {
             Self::Short(command) => write!(f, "the radio's answer to {command:04x} is too short"),
             Self::Patch => write!(f, "the radio's firmware file is damaged"),
             Self::Broken(why) => write!(f, "the radio has stopped, error {why:#x}"),
+            Self::Pairing(why) => write!(f, "pairing: {why}"),
+            Self::Gone => write!(f, "the device is gone"),
         }
     }
 }
 
-pub struct Radio<W> {
-    pub wire: W,
+/// Not made for a kind of wire: its code would be in the kernel's own crate then, which is compiled for speed.
+pub struct Radio {
+    pub wire: Box<dyn Wire>,
     packets: Packets,
     news: VecDeque<Packet>,
+    pub(crate) links: Vec<Link>,
+    pub(crate) desk: Rc<RefCell<Desk>>,
 }
 
-impl<W: Wire> Radio<W> {
-    pub fn new(wire: W) -> Self {
-        Self { wire, packets: Packets::default(), news: VecDeque::new() }
+impl Radio {
+    pub fn new(wire: impl Wire + 'static) -> Self {
+        Self { wire: Box::new(wire), packets: Packets::default(), news: VecDeque::new(), links: Vec::new(), desk: Rc::default() }
     }
 
     /// Bytes from the wire that belonged to nothing.
@@ -71,12 +84,12 @@ impl<W: Wire> Radio<W> {
         self.packets.strange
     }
 
-    fn hear(&mut self) -> Option<Packet> {
-        (0..PIECE).map_while(|_| self.wire.receive()).find_map(|byte| self.packets.take(byte))
+    pub(crate) fn hear(&mut self) -> Option<Packet> {
+        (0..PIECE).map_while(|_| self.wire.receive()).find_map(|byte| self.packets.take(byte)).and_then(|p| self.sort(p))
     }
 
     /// Asks once per turn until there is an answer; `None` after `us`.
-    async fn until<T>(&mut self, us: u64, mut answer: impl FnMut(&mut Self) -> Option<T>) -> Option<T> {
+    pub(crate) async fn wait<T>(&mut self, us: u64, mut answer: impl FnMut(&mut Self) -> Option<T>) -> Option<T> {
         let end = self.wire.now() + us;
         poll_fn(|_| match answer(self) {
             None if self.wire.now() < end => Poll::Pending,
@@ -86,7 +99,41 @@ impl<W: Wire> Radio<W> {
     }
 
     pub async fn pause(&mut self, us: u64) {
-        self.until::<()>(us, |_| None).await;
+        self.wait::<()>(us, |_| None).await;
+    }
+
+    /// Until the next turn of the main loop.
+    pub(crate) async fn turn(&mut self) {
+        let mut done = false;
+        poll_fn(|_| if core::mem::replace(&mut done, true) { Poll::Ready(()) } else { Poll::Pending }).await;
+    }
+
+    /// Waits for an event that `answer` knows; the others stay for later.
+    pub(crate) async fn event<T>(&mut self, us: u64, answer: impl Fn(u8, &[u8]) -> Option<T>) -> Option<T> {
+        self.wait(us, |r| {
+            if let Some(packet) = r.hear() {
+                r.keep(packet);
+            }
+            let (at, found) = r.news.iter().enumerate().find_map(|(i, p)| match p {
+                Packet::Event { code, data } => Some((i, answer(*code, data)?)),
+                Packet::Data { .. } => None,
+            })?;
+            r.news.remove(at);
+            Some(found)
+        })
+        .await
+    }
+
+    pub(crate) async fn send(&mut self, packet: &[u8]) {
+        let mut sent = 0;
+        self.wait(PATIENCE_US, |r| {
+            sent += r.wire.send(&packet[sent..]);
+            if let Some(packet) = r.hear() {
+                r.keep(packet);
+            }
+            (sent == packet.len()).then_some(())
+        })
+        .await;
     }
 
     /// Forgets what is on its way.
@@ -94,16 +141,17 @@ impl<W: Wire> Radio<W> {
         while self.wire.receive().is_some() {}
         self.packets.clear();
         self.news.clear();
+        self.links.clear();
     }
 
     /// The next packet that isn't an answer, for so long.
     pub async fn next(&mut self, us: u64) -> Option<Packet> {
-        self.until(us, |r| r.news.pop_front().or_else(|| r.hear())).await
+        self.wait(us, |r| r.news.pop_front().or_else(|| r.hear())).await
     }
 
     /// Changes the speed at our end, once everything has left.
     pub async fn set_speed(&mut self, speed: u32) {
-        self.until(PATIENCE_US, |r| r.wire.is_sent().then_some(())).await;
+        self.wait(PATIENCE_US, |r| r.wire.is_sent().then_some(())).await;
         self.wire.set_speed(speed);
     }
 
@@ -114,7 +162,7 @@ impl<W: Wire> Radio<W> {
         message.extend([COMMAND, low, high, with.len() as u8]);
         message.extend(with);
         let mut sent = 0;
-        let answer = self.until(PATIENCE_US, |r| {
+        let answer = self.wait(PATIENCE_US, |r| {
             sent += r.wire.send(&message[sent..]);
             let packet = r.hear()?;
             let Packet::Event { code, data } = &packet else {
@@ -141,7 +189,7 @@ impl<W: Wire> Radio<W> {
         self.command(command, with).await?.first_chunk().copied().ok_or(Error::Short(command))
     }
 
-    fn keep(&mut self, packet: Packet) {
+    pub(crate) fn keep(&mut self, packet: Packet) {
         if self.news.len() == NEWS {
             self.news.pop_front();
         }

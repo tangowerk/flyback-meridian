@@ -1,0 +1,66 @@
+//! What the system wants of the radio, and what it hears of it. The radio's flow and the main loop share it.
+
+use crate::{attributes::Input, link::Peer, pairing::Bond, radio::Error, scan::Kind, start::About};
+use alloc::{collections::VecDeque, string::String, vec::Vec};
+
+/// Reports that nobody has fetched; the oldest go first.
+const MOST: usize = 64;
+
+pub enum Wish {
+    /// Shows for so many seconds what is around and could be paired.
+    Look(u8),
+    /// One of those that were found, by its place.
+    Pair(usize),
+    /// A device that is known, by its place.
+    Forget(usize),
+    /// Counts what is around for so many seconds.
+    #[cfg(feature = "count")]
+    Count(u8),
+}
+
+pub enum News {
+    /// The chip works.
+    Ready(About),
+    /// It doesn't, or not any more.
+    Failed(Error),
+    /// A device is in use. `link` is its number as long as it is.
+    Opened { link: u16, input: Input },
+    Report { link: u16, number: u8, data: Vec<u8> },
+    Closed { link: u16 },
+    /// The list of those that are known has changed: it wants to be kept.
+    Bonds,
+    /// Pairing went wrong.
+    NotPaired(Error),
+    #[cfg(feature = "count")]
+    Counted(Result<crate::scan::Around, Error>),
+}
+
+/// Something that could be paired: for the person before the screen, and for nobody else.
+pub struct Found {
+    pub(crate) peer: Peer,
+    pub kind: Kind,
+    pub name: String,
+    /// In dBm: near is -40, far away -90.
+    pub strength: i8,
+}
+
+#[derive(Default)]
+pub struct Desk {
+    pub wish: Option<Wish>,
+    pub bonds: Vec<Bond>,
+    pub found: Vec<Found>,
+    /// For the device in use with this number: handle and report.
+    pub messages: VecDeque<(u16, u16, Vec<u8>)>,
+    pub news: VecDeque<News>,
+}
+
+impl Desk {
+    pub(crate) fn tell(&mut self, news: News) {
+        if self.news.len() >= MOST
+            && let Some(at) = self.news.iter().position(|n| matches!(n, News::Report { .. }))
+        {
+            self.news.remove(at);
+        }
+        self.news.push_back(news);
+    }
+}

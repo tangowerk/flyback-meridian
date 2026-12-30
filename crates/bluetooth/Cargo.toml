@@ -5,3 +5,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+
+# Counts what is around, also classic devices: for tests.
+[features]
+count = []
+
+[dependencies]
+aes = "0.9"
+getrandom = "0.4"
+
+[dev-dependencies]
+luneo-beam-bluetooth = { path = ".", features = ["count"] }

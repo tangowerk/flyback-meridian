@@ -12,12 +12,24 @@
 
 extern crate alloc;
 
+mod attributes;
+mod desk;
+mod link;
 mod packet;
+mod pairing;
 mod radio;
 mod scan;
+mod serve;
 mod start;
 
+pub use attributes::{Input, Use};
+pub use desk::{Desk, Found, News, Wish};
+pub use link::Peer;
+pub use pairing::Bond;
 pub use packet::{Packet, Packets};
 pub use radio::{Error, Radio, Wire};
-pub use scan::{Around, Kind, scan};
+pub use scan::Kind;
+#[cfg(feature = "count")]
+pub use scan::{Around, scan};
+pub use serve::run;
 pub use start::{About, own_address, start};

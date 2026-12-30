@@ -1,0 +1,209 @@
+//! Whole ways: looking, pairing, playing, coming back.
+
+mod chip;
+
+use chip::{Line, pad::{self, Pad, Trick}};
+use luneo_beam_bluetooth::{Desk, Error, Kind, News, Use, Wish, run};
+use std::{cell::RefCell, pin::Pin, rc::Rc, task::{Context, Waker}};
+
+const OURS: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];
+const PAD: [u8; 6] = [1, 2, 3, 4, 5, 6];
+
+struct House {
+    line: Line,
+    desk: Rc<RefCell<Desk>>,
+    flow: Pin<Box<dyn Future<Output = ()>>>,
+}
+
+impl House {
+    fn new(pads: Vec<Pad>) -> Self {
+        let (line, desk) = (Line::default(), Rc::<RefCell<Desk>>::default());
+        line.0.borrow_mut().pads = pads;
+        let mut h = Self { flow: run(line.clone(), None, OURS, desk.clone()), line, desk };
+        assert!(matches!(h.next(), News::Ready(_)));
+        h
+    }
+
+    fn turn(&mut self) {
+        self.line.0.borrow_mut().turn();
+        assert!(self.flow.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+    }
+
+    fn news(&mut self, turns: u32) -> Option<News> {
+        (0..turns).find_map(|_| {
+            self.turn();
+            self.desk.borrow_mut().news.pop_front()
+        })
+    }
+
+    fn next(&mut self) -> News {
+        self.news(200_000).expect("some news")
+    }
+
+    fn pair(&mut self) -> News {
+        self.desk.borrow_mut().wish = Some(Wish::Look(1));
+        (0..5000).for_each(|_| self.turn());
+        assert!(!self.desk.borrow().found.is_empty());
+        self.desk.borrow_mut().wish = Some(Wish::Pair(0));
+        self.next()
+    }
+}
+
+fn one(trick: Trick) -> Vec<Pad> {
+    vec![Pad { address: PAD, calls: true, trick, ..Pad::default() }]
+}
+
+fn opened(news: News) -> u16 {
+    let News::Opened { link, input } = news else { panic!("not opened") };
+    assert_eq!((input.name.as_bytes(), input.vendor, input.product), (pad::LE_NAME, 0x45E, 0xB13));
+    assert!(input.description == pad::MAP);
+    assert_eq!(input.reports, [(31, 1, Use::Input), (35, 3, Use::Output)]);
+    link
+}
+
+#[test]
+fn pairs_plays_and_comes_back() {
+    let mut h = House::new(one(Trick::None));
+    // Nobody is looked for as long as nobody is known.
+    assert!(h.news(2000).is_none());
+    assert!(!h.line.0.borrow().got.iter().any(|c| c.0 == 0x200C));
+    assert!(matches!(h.pair(), News::Bonds));
+    let link = opened(h.next());
+    (0..100).for_each(|_| h.turn());
+    {
+        let desk = h.desk.borrow();
+        assert_eq!((desk.found[0].kind, desk.found[0].name.as_bytes(), desk.found[0].strength), (Kind::Pad, pad::LE_NAME, -56));
+        assert!(desk.bonds[0].key == pad::KEY && desk.bonds[0].name == pad::KEY_NAME);
+        let chip = h.line.0.borrow();
+        // It knows who we are, and has its rhythm.
+        assert_eq!(chip.pads[0].ours, [0, 0x55, 0x44, 0x33, 0x22, 0x11, 2]);
+        assert_eq!(chip.pads[0].granted, Some(0));
+    }
+    h.line.0.borrow_mut().press(0, &[1, 2, 3]);
+    let News::Report { link: from, number: 1, data } = h.next() else { panic!() };
+    assert_eq!((from, &data[..]), (link, &[1, 2, 3][..]));
+    // Rumble goes the other way.
+    h.desk.borrow_mut().messages.push_back((link, 35, vec![9; 8]));
+    (0..20).for_each(|_| h.turn());
+    assert_eq!(h.line.0.borrow().pads[0].written.last(), Some(&(35, vec![9; 8])));
+
+    h.line.0.borrow_mut().lose(0);
+    assert!(matches!(h.next(), News::Closed { link: l } if l == link));
+    opened(h.next());
+    // This time without pairing.
+    assert!(h.line.0.borrow().got.iter().filter(|c| c.0 == 0x2019).count() == 2);
+
+    h.desk.borrow_mut().wish = Some(Wish::Forget(0));
+    assert!(matches!((h.next(), h.next()), (News::Bonds, News::Closed { .. })));
+    assert!(h.news(50_000).is_none() && !h.line.0.borrow().pads[0].connected);
+}
+
+#[test]
+fn four_play_at_once_and_nobody_waits() {
+    let mut h = House::new((0..5).map(|i| Pad { address: [i, 2, 3, 4, 5, 6], ..Pad::default() }).collect());
+    for i in 0..4 {
+        h.line.0.borrow_mut().pads[i].calls = true;
+        assert!(matches!(h.pair(), News::Bonds));
+        // While the next one is being asked about everything, the others play.
+        for old in 0..i {
+            h.line.0.borrow_mut().press(old, &[old as u8]);
+        }
+        let mut reports = 0;
+        loop {
+            match h.next() {
+                News::Report { .. } => reports += 1,
+                other => break assert_eq!((opened(other), reports), (0x40 + i as u16, i)),
+            }
+        }
+    }
+    // There is no place for a fifth.
+    h.line.0.borrow_mut().pads[4].calls = true;
+    h.desk.borrow_mut().wish = Some(Wish::Look(1));
+    assert!(h.news(20_000).is_none());
+}
+
+#[test]
+fn what_goes_wrong_is_said_and_nothing_stays() {
+    for (trick, why) in [
+        (Trick::Lies, "it broke its promise"),
+        (Trick::Refuses, "it says no"),
+        (Trick::Stops, "it doesn't go on"),
+    ] {
+        let mut h = House::new(one(trick));
+        assert!(matches!(h.pair(), News::NotPaired(Error::Pairing(w)) if w == why), "{trick:?}");
+        assert!(h.desk.borrow().bonds.is_empty() && !h.line.0.borrow().pads[0].connected);
+    }
+    let mut h = House::new(one(Trick::IsEmpty));
+    assert!(matches!((h.pair(), h.next()), (News::Bonds, News::NotPaired(Error::Pairing("it has no reports")))));
+}
+
+#[test]
+fn a_device_that_has_forgotten_us_is_left_alone_for_a_while() {
+    let mut h = House::new(one(Trick::None));
+    h.pair();
+    opened(h.next());
+    h.line.0.borrow_mut().pads[0].bonded = false;
+    h.line.0.borrow_mut().lose(0);
+    assert!(matches!(h.next(), News::Closed { .. }));
+    assert!(h.news(100_000).is_none());
+    let tries = h.line.0.borrow().got.iter().filter(|c| c.0 == 0x200D).count();
+    assert!((2..=5).contains(&tries), "{tries} in 10 s");
+    // The chip isn't started anew for that.
+    assert_eq!(h.line.0.borrow().got.iter().filter(|c| c.0 == 0x0C03).count(), 1);
+}
+
+#[test]
+fn a_device_that_went_away_meanwhile() {
+    let mut h = House::new(one(Trick::None));
+    h.desk.borrow_mut().wish = Some(Wish::Look(1));
+    (0..5000).for_each(|_| h.turn());
+    h.line.0.borrow_mut().pads[0].calls = false;
+    h.desk.borrow_mut().wish = Some(Wish::Pair(0));
+    assert!(matches!(h.next(), News::NotPaired(Error::Gone)));
+}
+
+#[test]
+fn a_chip_that_falls_silent_is_started_again() {
+    let mut h = House::new(one(Trick::None));
+    h.pair();
+    opened(h.next());
+    h.line.0.borrow_mut().deaf_to = Some(0x200B);
+    h.line.0.borrow_mut().lose(0);
+    assert!(matches!((h.next(), h.next()), (News::Closed { .. }, News::Failed(Error::Silent(0x200B)))));
+    assert!(!h.line.0.borrow().is_on);
+    h.line.0.borrow_mut().deaf_to = None;
+    assert!(matches!(h.news(700_000), Some(News::Ready(_))));
+    opened(h.next());
+}
+
+#[test]
+fn nonsense_from_a_device_does_no_harm() {
+    let mut x = 77u32;
+    let mut random = move || {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x as u8
+    };
+    let mut h = House::new(one(Trick::None));
+    h.pair();
+    opened(h.next());
+    for _ in 0..3000 {
+        let len = random() as usize % 40;
+        let mut message: Vec<u8> = (0..len).map(|_| random()).collect();
+        // Our answers go to a pad that knows no such questions.
+        if let Some(first) = message.first_mut()
+            && *first == 0x12
+        {
+            *first = 0x1B;
+        }
+        let channel = [4, 4, 5, 6, 9][random() as usize % 5];
+        if channel != 5 {
+            h.line.0.borrow_mut().deliver(0, vec![(channel, message)]);
+        }
+        h.turn();
+    }
+    h.desk.borrow_mut().news.clear();
+    h.line.0.borrow_mut().press(0, &[5]);
+    while !matches!(h.next(), News::Report { data, .. } if data == [5]) {}
+}

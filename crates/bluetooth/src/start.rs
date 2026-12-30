@@ -1,6 +1,6 @@
 //! From no power to a chip that works.
 
-use crate::radio::{Error, Radio, Wire};
+use crate::radio::{Error, Radio};
 
 const RESET: u16 = 0x0C03;
 const SET_EVENTS: u16 = 0x0C01;
@@ -49,7 +49,7 @@ pub fn own_address(mut mac: [u8; 6]) -> [u8; 6] {
 }
 
 /// Starts the chip. `patch`: its firmware file, a list of commands. `address`: ours, as it is written.
-pub async fn start<W: Wire>(radio: &mut Radio<W>, patch: Option<&[u8]>, address: [u8; 6]) -> Result<About, Error> {
+pub async fn start(radio: &mut Radio, patch: Option<&[u8]>, address: [u8; 6]) -> Result<About, Error> {
     if patch.is_some_and(|p| commands(p).any(|c| c.is_none())) {
         return Err(Error::Patch);
     }
@@ -105,7 +105,7 @@ pub async fn start<W: Wire>(radio: &mut Radio<W>, patch: Option<&[u8]>, address:
     })
 }
 
-async fn speed_up<W: Wire>(radio: &mut Radio<W>) -> Result<(), Error> {
+async fn speed_up(radio: &mut Radio) -> Result<(), Error> {
     let [a, b, c, d] = FAST.to_le_bytes();
     radio.command(SET_SPEED, &[0, 0, a, b, c, d]).await?;
     radio.set_speed(FAST).await;
