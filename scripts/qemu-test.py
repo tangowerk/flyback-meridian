@@ -3349,6 +3349,15 @@ def neogeo(turn, qmp_path, wait, port):
         assert wait("are encrypted"), "nothing said"
         ask(f"start|{game}", 'Ok("done")')
         shows("the game once more", (0.003, 0.02))
+        # Four rooms of that size in 2 GB, one has the locked one: the game used longest ago makes room, and goes on from its state later.
+        for n in range(1, 5):
+            ask(f"start|/games/neogeo/g{n}.zip", 'Ok("done")')
+            until_said("read|/neogeo/memory|13631504", 'Ok("64 \\"\\\\u{12}4')
+        assert wait("game makes room"), "no room was made"
+        ask(f"start|{game}", 'Ok("done")')
+        until_said("read|/neogeo/memory|13631504", 'Ok("64 \\"\\\\u{12}4')
+        assert wait("g1 makes room"), "no room was made"
+        shows("the game from its state", (0.003, 0.02))
     quiet(answered)
 
 
@@ -3362,6 +3371,8 @@ def test_neogeo():
         (roms := pathlib.Path(tmp, "roms/neogeo")).mkdir(parents=True)
         for name in ("game.zip", "locked.zip"):
             shutil.copy(made / name, games)
+        for n in range(1, 5):
+            shutil.copy(made / "game.zip", games / f"g{n}.zip")
         shutil.copy(made / "board.zip", roms / "neogeo.zip")
         for turn in range(4):
             bring = [[games.parent], None, [roms.parent], []][turn]
@@ -3371,7 +3382,7 @@ def test_neogeo():
                 subprocess.run(["mcopy", "-s", "-i", f"{NEOGEO_CARD}@@1048576", *bring, "::"], check=True)
             log = run(f"neogeo {turn}", "systems", "ready", functools.partial(neogeo, turn), ("-drive", f"if=sd,format=raw,file={NEOGEO_CARD}"))
             assert "PANIC" not in log and "EXCEPTION" not in log
-            assert (", goes on\n" in log) == (turn == 3), "it began anew"
+            assert (", goes on\n" in log) == (turn >= 2), "it began anew"
             check_card(NEOGEO_CARD)
 
 
