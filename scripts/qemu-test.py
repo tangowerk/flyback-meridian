@@ -3761,9 +3761,25 @@ def joysticks(qmp_path, wait, port):
     swap = lambda: press("m", "@0.4", "J", "@0.2", "o", "@0.3", "m", "@0.5")
     swap()
     sees("the ports swapped", "peek|/c64/memory|1536", both(1, 4 | 16))
-    # It would stay so for the next game.
+    # It stays so in this game, whatever happens to it.
+    begun = wait.log().count("it has begun ")
+    press("m5", "@0.3", "2")
+    assert wait("it has begun ", begun + 1), "no reset"
+    sees("swapped after a reset", "peek|/c64/memory|1536", both(1, 4 | 16))
+    press("m2", "@0.3", "o")
+    assert wait("S1: ") and wait("KB written"), "not saved"
+    press("m3", "@0.3", "o", "@1")
+    sees("swapped after a state", "peek|/c64/memory|1536", both(1, 4 | 16))
     swap()
     sees("and back", "peek|/c64/memory|1536", both(4 | 16, 1))
+    swap()
+    sees("swapped again", "peek|/c64/memory|1536", both(1, 4 | 16))
+    # The same one started anew is a new game, and so is any other.
+    ask("end|", 'Ok("done")')
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    sees("as usual", "peek|/c64/memory|1536", both(4 | 16, 1), 60)
+    swap()
+    sees("swapped before the next one", "peek|/c64/memory|1536", both(1, 4 | 16))
     press("^", "^2:", "@0.3")
     sees("both let go", "peek|/c64/memory|1536", both(0, 0))
 
