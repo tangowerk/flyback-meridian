@@ -162,6 +162,16 @@ mod tests {
     use super::*;
 
     /// After a change of a shader: tools/scene/film/make.py.
+    /// Where in a corner and in a thing the programs read; the second half is marked as the instances' buffer.
+    #[test]
+    fn things_are_read_where_the_file_has_them() {
+        for name in [Name::Building, Name::Plant, Name::Leaves] {
+            let record = name.program().record();
+            let places: Vec<u32> = record[RECORD..].as_chunks::<ATTRIBUTE>().0.iter().map(|a| u32::from_le_bytes([a[0], a[1], a[2], a[3]])).collect();
+            assert_eq!(places, [0, 12, 20, 1 << 28, 1 << 28 | 8, 1 << 28 | 12], "{name:?}");
+        }
+    }
+
     #[test]
     fn programs_are_those_of_the_shaders() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/film/shaders");

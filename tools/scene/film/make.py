@@ -36,7 +36,7 @@ PROGRAMS = {
     "star": ("star.vert", "lamp.frag", "", "hdr", "2/8", "Su/12"),
     "puff": ("puff.vert", "puff.frag", "", "half", "2/8", "4uu/24"),
     "cast": ("cast.vert", "none.frag", "", "map", "3/24", "/0"),
-    "still": ("put.glsl still.vert", "none.frag", "", "map", "3../24", THING),
+    "still": ("put.glsl still.vert", "none.frag", "", "map", MESH, THING),
     "down": ("full.vert", "down.frag", "", "small", "/0", "/0"),
     "up": ("full.vert", "up.frag", "", "small", "/0", "/0"),
     "streak": ("full.vert", "streak.frag", "", "small", "/0", "/0"),

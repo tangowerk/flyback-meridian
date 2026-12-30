@@ -1,7 +1,7 @@
 // Draws a little with one program of crates/scene/film, for film/make.py to record what Mesa makes of it:
 //   draw VERT FRAG TARGET VERTEX/STRIDE INSTANCE/STRIDE FIRST STEP
 // VERT and FRAG are whole texts. TARGET: hdr (half floats, 4 samples, depth), half (half floats), small (11 11 10 bit floats, depth), page (bytes), map (only depth).
-// Attributes, a letter each: 2 3 4 floats, n three times ten bits from -1 to 1, w two u16 from 0 to 1, s four i16, S four i16 from -1 to 1, b four u8, u four u8 from 0 to 1.
+// Attributes, a letter each: 2 3 4 floats, n three times ten bits from -1 to 1, w two u16 from 0 to 1, s four i16, S four i16 from -1 to 1, b four u8, u four u8 from 0 to 1; a dot skips 4 bytes.
 // Every float in every uniform gets a number of its own: FIRST + i * STEP. Prints "number NAME FIRST_INDEX COUNT" and "texture NAME UNIT"; the texture of unit u is 16 * (u + 1) wide.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -118,9 +118,11 @@ int main(int argc, char **argv) {
         GLuint b;
         glGenBuffers(1, &b), glBindBuffer(GL_ARRAY_BUFFER, b);
         glBufferData(GL_ARRAY_BUFFER, stride * 6, calloc(6, stride), GL_STATIC_DRAW);
-        for (; letters < slash; letters++, at++) {
+        for (; letters < slash; letters++) {
+            // Bytes that no program reads take no place in the shader either.
+            if (*letters == '.') { offset += 4; continue; }
             offset += attribute(at, *letters, stride, offset);
-            glVertexAttribDivisor(at, part);
+            glVertexAttribDivisor(at++, part);
             // One that the program doesn't use would have no record.
         }
         CHECK(offset <= stride);
