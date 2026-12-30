@@ -18,7 +18,7 @@ use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Wish as Asked, Zone};
 use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Settings, Sign, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
-use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way};
+use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way, Who};
 
 /// How long a restart by the keyboard waits for the game.
 const RESET_US: u64 = 1_500_000;
@@ -237,8 +237,8 @@ impl Keys {
     }
 
     /// A number for a new controller, if there is one left.
-    pub fn plug_pad(&self) -> Option<usize> {
-        change(&self.players, Players::plug)
+    pub fn plug_pad(&self, who: Who) -> Option<usize> {
+        change(&self.players, |players| players.plug(who, time::micros()))
     }
 
     pub fn update_pad(&self, player: usize, pad: Pad) {
@@ -250,7 +250,7 @@ impl Keys {
 
     pub fn unplug_pad(&self, player: usize) {
         self.person_plays(player, &Pad::default());
-        change(&self.players, |players| players.unplug(player, |key, down| self.push(key, down)));
+        change(&self.players, |players| players.unplug(player, time::micros(), |key, down| self.push(key, down)));
     }
 
     /// Vendor and product of the remote or keyboard, and what it calls itself.
@@ -532,9 +532,6 @@ impl Osd {
         }
         self.reset |= core::mem::take(&mut self.beam.restart);
         if self.reset && self.leave(shelf, true) {
-            if let Some(settings) = self.menu.unsaved_now() {
-                let _ = card::save(&settings);
-            }
             self.later = Some(Action::Restart);
         }
         self.act_later(audio, shelf);
@@ -563,7 +560,7 @@ impl Osd {
         let options = if opens { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
         let system = self.play.system_shown();
         let frozen = self.play.title().is_none();
-        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, layout: self.play.layout().filter(|_| opens), disk, states: &states, now: date::now() });
+        let game = (!frozen || self.play.guest().is_some()).then(|| Running { system, frozen, drives: self.play.drives(), options: &options, ahead: self.play.run_ahead(), layout: self.play.layout().filter(|_| opens), disk, states: &states, now: date::now() });
         #[cfg(feature = "test-keys")]
         if display.has_hardware() {
             self.watch.poll(display.period_ns() * 2 / 1000, display.count());
@@ -796,6 +793,7 @@ impl Osd {
             Action::Bind { all, button, bind } => self.play.set_button(all, button, bind),
             Action::ResetButtons { all } => self.play.reset_buttons(all),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
+            Action::RunAhead(value) => self.play.set_run_ahead(value.into()),
             // What is on trial would become permanent under another name.
             Action::PreviousKernel | Action::Clock { .. } if self.clock.is_some_and(|c| c.trial) => self.menu.tell(format_args!("On trial: it is decided in a minute"), time::micros()),
             Action::Clock { fast } => {
@@ -876,6 +874,12 @@ impl Osd {
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;
+            // What was set a moment ago still waits to be saved.
+            if !cfg!(feature = "bench")
+                && let Some(settings) = self.menu.unsaved_now()
+            {
+                save(&settings);
+            }
         }
         done
     }
@@ -1131,12 +1135,15 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         return true;
     }
     // All that is held on a controller, which is plugged in with the first of these.
-    if let Some(held) = data.strip_prefix(b"LB-KEY^").and_then(|d| d.try_into().ok()) {
-        const PLAYER: usize = 0;
-        if keys.players.get().look(PLAYER).is_none() {
-            _ = keys.plug_pad();
+    // Behind them a second one's number: 1.
+    if let Some((held, number)) = data.strip_prefix(b"LB-KEY^").and_then(<[u8]>::split_first_chunk) {
+        let player = number.first().map_or(0, |n| *n as usize % 2);
+        for socket in 0..=player {
+            if keys.players.get().look(socket).is_none() {
+                _ = keys.plug_pad(Who { socket: socket as u32, ..Who::default() });
+            }
         }
-        keys.update_pad(PLAYER, Pad { buttons: luneo_beam_usb::Buttons(u32::from_le_bytes(held)), ..Pad::default() });
+        keys.update_pad(player, Pad { buttons: luneo_beam_usb::Buttons(u32::from_le_bytes(*held)), ..Pad::default() });
         return true;
     }
     // A question for the world.

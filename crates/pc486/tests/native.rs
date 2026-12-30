@@ -629,7 +629,7 @@ fn the_memory_for_code_is_full() {
     let mut code = Vec::new();
     for n in 0..600u32 {
         code.extend([0xB9, 40, 0, 0, 0, 0xEB, 0, 0x35]);
-        code.extend((n.wrapping_mul(0x1234567)).to_le_bytes());
+        code.extend(n.wrapping_mul(0x1234567).to_le_bytes());
         code.extend([0xEB, 0, 0x49, 0x75, 0xF4]);
     }
     code.push(0xE9);

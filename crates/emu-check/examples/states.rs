@@ -36,7 +36,7 @@ fn main() {
                 continue;
             }
             let mut can = true;
-            timed(&mut mark, &mut || can = ring.mark(every, |out| e.mark(out)));
+            timed(&mut mark, &mut || can = ring.mark(every, &mut e));
             if !can {
                 return println!("no marks; a state has {} KB", e.save_state().len() >> 10);
             }
@@ -44,7 +44,7 @@ fn main() {
         let marks = ring.len() as u128;
         let (bytes, pictures) = (ring.bytes(), pictures as u128);
         while !ring.is_empty() {
-            timed(&mut back, &mut || e.back_to(ring.back(1).unwrap().0).unwrap());
+            timed(&mut back, &mut || _ = ring.back(1, &mut e).unwrap().unwrap());
         }
         e.mark(&mut first);
         println!(

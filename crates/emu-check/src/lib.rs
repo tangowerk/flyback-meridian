@@ -8,6 +8,7 @@
 extern crate alloc;
 
 pub mod amiga;
+pub mod ipf;
 pub mod songs;
 
 mod cipher;
@@ -24,6 +25,8 @@ pub const KERNAL: &[u8] = include_bytes!("../c64/kernal.bin");
 pub const DOS: &[u8] = include_bytes!("../c64/dos.bin");
 /// Shows both joysticks at $0600 and $0601, the number of pictures at $0608, the keyboard from $0610.
 pub const PROBE: &[u8] = include_bytes!("../c64/probe.prg");
+/// The border is red as long as the fire button is down, two pictures later: to see how long that takes.
+pub const LAG: &[u8] = include_bytes!("../c64/lag.prg");
 const HEAVY: &[u8] = include_bytes!("../c64/heavy.prg");
 /// Another cartridge for the machine: what is never used is different.
 fn nes_of_its_own() -> Vec<u8> {
@@ -105,6 +108,7 @@ pub fn samples(system: System) -> Vec<(&'static str, Vec<u8>)> {
 let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf", Writes)].map(|(name, kind)| (name, amiga::disk(kind))).into();
             all.push(("bits.adf", amiga::extended(&amiga::disk(Writes))));
             all.push(("flux.scp", amiga::scp(&amiga::disk(Plain))));
+            all.push(("original.ipf", amiga::ipf(&amiga::disk(Writes), crate::ipf::SPS)));
             all
         },
         System::Pc => vec![("boot.img", pc_disk())],

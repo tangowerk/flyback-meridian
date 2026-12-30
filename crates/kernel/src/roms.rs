@@ -28,7 +28,7 @@ impl Finder {
         }
         let Some(loads) = &mut self.loads else {
             let volume = shelf.volume(&self.folder);
-            let list = match shelf.at(user, &self.folder, |t, p| t.list(p)) {
+            let list = match shelf.list(user, &self.folder) {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Err(Fault::NotFound)) => Vec::new(),
                 Poll::Ready(Err(why)) => return Poll::Ready(Err(format!("{}: {why}", self.folder))),

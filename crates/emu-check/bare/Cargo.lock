@@ -207,6 +207,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-pictures"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-zip",
+]
 
 [[package]]
 name = "luneo-beam-proto"
@@ -237,6 +240,10 @@ version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-web"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-zip"
 version = "0.1.0"
 
 [[package]]
