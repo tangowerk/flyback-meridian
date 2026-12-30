@@ -103,6 +103,22 @@ def land(folder):
     return struct.pack("<25f", *(1 / m for m in near), *fine, *colours)
 
 
+def models(file):
+    """The third number of a model: 0 solid, 1 a building, 2 its alpha in the atlas counts. Older files don't have the 2: there it is what lies in the rows of the atlas with holes."""
+    data = bytearray(pathlib.Path(file).read_bytes())
+    at, flags = 4, []
+    for _ in range(struct.unpack_from("<I", data)[0]):
+        corners, triangles, flag = struct.unpack_from("<3I", data, at)
+        rows = [struct.unpack_from("<H", data, at + 12 + i * 24 + 22)[0] / 65535 for i in range(corners)]
+        flags.append((at + 8, flag, flag == 0 and .5 < min(rows) < .752))
+        at += 12 + corners * 24 + triangles * 6
+    if all(flag != 2 for _, flag, _ in flags):
+        for place, _, holes in flags:
+            if holes:
+                struct.pack_into("<I", data, place, 2)
+    return bytes(data)
+
+
 def things(file, cell=64):
     """Plants near by are drawn with many triangles: smaller groups, so that fewer of them are taken for near. Neighbours that look the same are one drawing again in things.rs."""
     data = pathlib.Path(file).read_bytes()
@@ -122,7 +138,7 @@ def things(file, cell=64):
 
 
 whole = lambda file: pathlib.Path(file).read_bytes()
-OTHERS = {"heights": (100, heights), "ship": (101, ship), "scene": (102, whole), "music": (103, whole), "land": (104, land), "models": (105, whole),
+OTHERS = {"heights": (100, heights), "ship": (101, ship), "scene": (102, whole), "music": (103, whole), "land": (104, land), "models": (105, models),
           "things": (106, things), "lamps": (107, whole)}
 
 

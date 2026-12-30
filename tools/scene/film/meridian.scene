@@ -16,20 +16,24 @@ exposure land+0 0.44
 shown land+0    0
 shown land+1.2  1
 
-# Low along the river, beside the ship.
+# Low along the river, beside the ship, to the city.
 shot city+0
-eye city+0      -3440  84 -742
-eye city+3      -2390  58 -560
-eye city+5.8    -1310  96 -430
-to  city+0      -3300  78 -790
-to  city+3      -2240  62 -640
-to  city+5.8    -1130  84 -430
-ship city+0     -3392  80 -760
-ship city+3     -2336  58 -596
-ship city+5.8   -1256  90 -430
-roll city+0     10
-roll city+3     -14
-roll city+5.8   4
+eye city+0      -1050  78 -590
+eye city+2      -690   56 -372
+eye city+4      -330   54 -428
+eye city+5.8     -20   74 -350
+to  city+0      -930   70 -650
+to  city+2      -570   58 -438
+to  city+4      -225   60 -470
+to  city+5.8      58   80 -384
+ship city+0     -985   72 -640
+ship city+2     -625   55 -424
+ship city+4     -262   56 -484
+ship city+5.8     78   84 -372
+roll city+0     12
+roll city+2     -12
+roll city+4     8
+roll city+5.8   -4
 angle city+0    46
 
 # A turn around the lighthouse, against the light.
@@ -52,9 +56,9 @@ eye landing+0     @pad -705  -9 318
 eye landing+1.8   @pad -440   0 226
 eye landing+3.5   @pad -236   8 158
 eye landing+5.1   @pad -150  17 112
-to  landing+0     @pad -730   2 236
-to  landing+1.8   @pad -442  10 152
-to  landing+3.5   @pad -178  21  62
+to  landing+0     @pad -748   1 238
+to  landing+1.8   @pad -462   9 157
+to  landing+3.5   @pad -200  21  68
 to  landing+5.1   @pad  -44  29  16
 ship landing+0    @pad -760   0 240
 ship landing+1.8  @pad -470   9 160

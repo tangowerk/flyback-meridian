@@ -28,6 +28,8 @@ struct Model {
     indices: usize,
     count: u32,
     building: bool,
+    /// The atlas' alpha counts.
+    leaves: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,7 +96,7 @@ impl Things {
             if own.as_chunks::<2>().0.iter().any(|c| usize::from(u16::from_le_bytes(*c)) >= corners) {
                 return None;
             }
-            out.models.push(Model { corners: start + at + 12, indices: start + indices, count: triangles as u32 * 3, building: building? != 0 });
+            out.models.push(Model { corners: start + at + 12, indices: start + indices, count: triangles as u32 * 3, building: building? == 1, leaves: building? == 2 });
             at = indices + triangles * 6;
         }
         let (bytes, start) = things;
@@ -158,7 +160,7 @@ impl Things {
                 solid.push(Item {
                     corners: address + m.corners as u32, instances, first: g.first, unit: [x, y, z, g.end.max(1.0)], in_mirror: m.building,
                     count: Count::Indexed { indices: address + m.indices as u32, corners: m.count, base: 0, instances: g.count },
-                    ..Item::full(if m.building { Name::Building } else if far { Name::Plant } else { Name::Leaves })
+                    ..Item::full(if m.building { Name::Building } else if m.leaves { Name::Leaves } else { Name::Plant })
                 });
                 seen.groups += 1;
             }
@@ -182,7 +184,7 @@ mod tests {
             m.extend([0u16, 1, 2].map(u16::to_le_bytes).concat());
             m
         };
-        let models = [2u32.to_le_bytes().to_vec(), model(1), model(0)].concat();
+        let models = [2u32.to_le_bytes().to_vec(), model(1), model(2)].concat();
         let group = |near: u16, far: u16, change: f32, first: u32, count: u32| {
             [&near.to_le_bytes()[..], &far.to_le_bytes(), &change.to_le_bytes(), &2000f32.to_le_bytes(), &first.to_le_bytes(), &count.to_le_bytes()].concat()
         };

@@ -41,7 +41,7 @@ Texel (0, 0) of the large ones begins at x = z = -8192.
 - Under the sea at least 3 m deep from 40 m off the shore on, or it flickers. Flat (within 0.1 m) for 60 m around `pad` and under each building.
 
 ## Things: buildings, plants, rocks
-`models.bin`: `u32` count, then for each `u32` corners, triangles, 1 if it glows at night (buildings), corners * 24 bytes, triangles * 3 `u16`. At most 65,000 corners each.
+`models.bin`: `u32` count, then for each `u32` corners, triangles, what it is (0 solid, 1 a building, glows at night, 2 its alpha in the atlas counts: near plants, crossed cards), corners * 24 bytes, triangles * 3 `u16`. At most 65,000 corners each.
 Corner, the same as for the ship: 3 `f32` place; `u32` direction, 10 bits signed each, x lowest; `u32` tangent in the same way, its highest 2 bits the sign of the third axis;
 2 `u16` in the picture, 65535 is 1. Counterclockwise from outside. Buildings fill -0.5 to 0.5 in x and z and 0 to 1 in y; plants and rocks are in metres, y = 0 is the ground.
 
@@ -51,7 +51,7 @@ plants and rocks; `u8` kind; `u8` red, green, blue as a factor * 128; `u8` chanc
 Things shrink into the ground over the last 15 % before `ends`, and the painted ground shows them behind it: so `baked` and `fine` need them painted there.
 **A group is what is drawn or left out together**: one kind of thing within one square of 256 m. Things in it: best the tallest first.
 
-`atlas.tex`: 2048², ASTC 6x6 sRGB with alpha, for all models. Alpha is cut at 0.5 and costs dearly (the chip can't sort out hidden pixels early): leaves only, and solid far models.
+`atlas.tex`: 2048², ASTC 6x6 sRGB with alpha, for all models. Alpha says how many of a pixel's four samples are covered, 0.5 is the edge: let it go through that over 2 to 3 texels, and scale each level so that the covered share stays the same. It costs dearly (the chip can't sort out hidden pixels early): leaves only, and solid far models.
 
 `lamps.bin`: `u32` count, then 12 bytes each: `i16` x * 4, y * 8, z * 4; `u16` radius in cm; `u8` red, green, blue (sRGB), brightness (128 is as bright as a street lamp). Sorted by squares of 256 m.
 

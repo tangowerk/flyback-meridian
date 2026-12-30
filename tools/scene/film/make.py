@@ -29,7 +29,7 @@ PROGRAMS = {
     "ship": ("ship.vert", "lit.glsl ship.frag", "", "hdr", "3nnw/24", "/0"),
     "building": ("put.glsl thing.vert", "lit.glsl building.frag", "", "hdr", "3n.w/24", THING),
     "plant": ("put.glsl thing.vert", "lit.glsl plant.frag", "", "hdr", "3n.w/24", THING),
-    "leaves": ("put.glsl thing.vert", "lit.glsl plant.frag", "#define LEAVES\n", "hdr", "3n.w/24", THING),
+    "leaves": ("put.glsl thing.vert", "lit.glsl plant.frag", "#define LEAVES\n", "leaves", "3n.w/24", THING),
     "water": ("water.vert", "lit.glsl water.frag", "", "hdr", "2/8", "/0"),
     "sky": ("full.vert", "sky.frag", "", "hdr", "/0", "/0"),
     "lamp": ("lamp.vert", "lamp.frag", "", "hdr", "2/8", "su/12"),

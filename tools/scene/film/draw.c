@@ -1,6 +1,6 @@
 // Draws a little with one program of crates/scene/film, for film/make.py to record what Mesa makes of it:
 //   draw VERT FRAG TARGET VERTEX/STRIDE INSTANCE/STRIDE FIRST STEP
-// VERT and FRAG are whole texts. TARGET: hdr (half floats, 4 samples, depth), half (half floats), small (11 11 10 bit floats, depth), page (bytes), map (only depth).
+// VERT and FRAG are whole texts. TARGET: hdr (half floats, 4 samples, depth), leaves (the same, alpha says how many samples), half (half floats), small (11 11 10 bit floats, depth), page (bytes), map (only depth).
 // Attributes, a letter each: 2 3 4 floats, n three times ten bits from -1 to 1, w two u16 from 0 to 1, s four i16, S four i16 from -1 to 1, b four u8, u four u8 from 0 to 1; a dot skips 4 bytes.
 // Every float in every uniform gets a number of its own: FIRST + i * STEP. Prints "number NAME FIRST_INDEX COUNT" and "texture NAME UNIT"; the texture of unit u is 16 * (u + 1) wide.
 #include <EGL/egl.h>
@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
     CHECK(c && eglMakeCurrent(d, 0, 0, c));
     PFNGLFRAMEBUFFERTEXTURE2DMULTISAMPLEEXTPROC multisampled = (void *)eglGetProcAddress("glFramebufferTexture2DMultisampleEXT");
     PFNGLRENDERBUFFERSTORAGEMULTISAMPLEEXTPROC store_multisampled = (void *)eglGetProcAddress("glRenderbufferStorageMultisampleEXT");
-    int samples = !strcmp(kind, "hdr") ? 4 : 0, map = !strcmp(kind, "map"), deep = samples || map || !strcmp(kind, "small");
+    int leaves = !strcmp(kind, "leaves"), samples = leaves || !strcmp(kind, "hdr") ? 4 : 0, map = !strcmp(kind, "map"), deep = samples || map || !strcmp(kind, "small");
     GLuint buffer, colour, depth;
     glGenFramebuffers(1, &buffer), glBindFramebuffer(GL_FRAMEBUFFER, buffer);
     glActiveTexture(GL_TEXTURE0 + 40);
@@ -132,6 +132,7 @@ int main(int argc, char **argv) {
     glDisable(GL_DITHER);
     glDepthRangef(.25, 1.);
     if (deep) glEnable(GL_DEPTH_TEST);
+    if (leaves) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
     glDepthFunc(GL_GEQUAL);
     glClearDepthf(0);
     glClear((map ? 0 : GL_COLOR_BUFFER_BIT) | (deep ? GL_DEPTH_BUFFER_BIT : 0));
