@@ -57,7 +57,7 @@ fn main() {
             shell.report("Memory", &fit(&memory.pieces(), width), memory.is_good());
             shell.report("Display", &texts(&["SD PAL", "SCART", "720x576i", "50.00 Hz"]), true);
             let (disks, hands) = devices(name);
-            for (name, all, after) in [("Storage", &disks, hands.len() + 4), ("HID", &hands, 4)] {
+            for (name, all, after) in [("Storage", &disks, hands.len() + 3), ("HID", &hands, 3)] {
                 let used = shell.transcript().blocks[0].parts.iter().map(|p| if let luneo_beam_home::Part::Text(lines) = p { lines.len() } else { 0 }).sum::<usize>();
                 for (i, text) in section(all, width, rows.saturating_sub(used + after)).iter().enumerate() {
                     shell.report(if i == 0 { name } else { "" }, text, all.get(i).is_none_or(|r| r.good));

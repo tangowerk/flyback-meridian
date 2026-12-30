@@ -8,6 +8,8 @@ const LINK: usize = 10;
 const SHORT_LINK: usize = 7;
 /// Between two of the others.
 const GAP: usize = 2;
+/// So many lines a section has in any case, or the home would be missing beside the card.
+const LEAST: usize = 3;
 /// A name is never cut to less.
 const LEAST_NAME: usize = 8;
 
@@ -129,7 +131,7 @@ pub fn section(rows: &[Row], width: usize, most: usize) -> Vec<String> {
     for (text, row) in texts.iter_mut().zip(rows).filter(|(t, r)| t.lines().any(|l| len(l) > r.width(width))) {
         *text = text.lines().map(|l| cut(l, row.width(width))).collect::<Vec<_>>().join("\n");
     }
-    let most = most.max(2);
+    let most = most.max(LEAST);
     if texts.len() > most {
         texts.truncate(most - 1);
         texts.push(format!("and {} more", rows.len() + 1 - most));
@@ -183,7 +185,7 @@ fn pairs(rows: &[Row], width: usize) -> Vec<String> {
     rows.iter().map(|row| {
         let head = headed(row, width, &row.marks());
         let mut pieces: Vec<String> = row.cells.iter().filter(|c| !c.is_empty()).cloned().collect();
-        pieces.extend((!row.words.is_empty()).then(|| row.words.clone()));
+        pieces.extend(row.words.split(", ").filter(|w| !w.is_empty()).map(String::from));
         if pieces.is_empty() {
             return head;
         }
@@ -259,6 +261,8 @@ mod tests {
             "USB 2  Kingston DataTraveler\u{2026}\n       16 GB, NTFS,\n       can't be read yet",
         ]);
         assert_eq!(section(&hands(), 31, 20)[2], "BT     Xbox Wireless Controller\n       paired, not connected");
+        let pad = hand(Link::Usb(false), "Pad", "gamepad, player 1, XInput", "player 1");
+        assert_eq!(section(&[pad], 31, 20), ["USB    Pad\n       gamepad player 1 XInput"]);
     }
 
     #[test]
@@ -268,7 +272,7 @@ mod tests {
         let texts = section(&many, 31, 4);
         assert_eq!((texts.len(), texts[3].as_str()), (4, "and 6 more"));
         assert_eq!(section(&many, 71, 9).len(), 9);
-        assert_eq!(section(&many, 71, 0).len(), 2);
+        assert_eq!(section(&many, 71, 0).len(), LEAST);
     }
 
     #[test]
