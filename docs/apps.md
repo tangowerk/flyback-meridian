@@ -17,7 +17,8 @@ beam-app build                           # hello.app
 ```
 
 If `qemu-aarch64` is there (package `qemu-user`), `beam-app build` also starts the program for the Pi as Beam would, and says what goes wrong. `beam-app check hello.app --shots
-FOLDER 1,50` writes what it shows in these pictures.
+FOLDER 1,50` writes what it shows in these pictures. `cargo run -- --shots FOLDER 1,50 --press 10=28,30=fire+left` does so on the PC, without a window, and presses keys and
+buttons of a controller meanwhile; `cargo run -- --help` has all of it.
 
 Copy the file to `/apps` on the card (`scp hello.app beam:/apps/`, or put the card into a PC). It is there at once: in the menu, and in the shell as `/apps/hello`. A newer file with the
 same name takes its place. `cat /hello/bounces` reads one of its values while it runs, which is the best way to look into an app on a real Pi.

@@ -65,6 +65,11 @@ def main():
     run(TOOL, "new", "ball", good=False)
     numbers = "1,60,200"
     subprocess.run(["cargo", "run", "--quiet", "--release", "--", "--shots", WORK / "pc", numbers, "--wav", WORK / "pc.wav"], cwd=hello, check=True)
+    # Space, and a button of a controller that nobody has: both turn the word round.
+    for folder, held in (("space", "2c"), ("fire", "fire")):
+        subprocess.run(["cargo", "run", "--quiet", "--release", "--", "--shots", WORK / folder, "60", "--press", f"10={held}"], cwd=hello, check=True)
+    turned = [(WORK / f"{folder}/60.ppm").read_bytes() for folder in ("pc", "space", "fire")]
+    assert turned[0] != turned[1] == turned[2], "--press"
     text = run(TOOL, "build", "ball")
     said("Hello 0.1.0 (ball)", text)
     said("tried as on a Pi: it starts, and made 50 pictures", text)

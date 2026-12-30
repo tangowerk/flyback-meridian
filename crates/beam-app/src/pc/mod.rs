@@ -15,7 +15,7 @@ use std::{format, fs, println, string::{String, ToString}, thread, vec, vec::Vec
 
 use crate::answer::{Bytes, LARGEST_PICTURE, Report};
 use crate::ask::{Ask, Start};
-use crate::{App, Crew, Desk, Host, Input, Job, Sample, Told, Video};
+use crate::{App, Crew, Desk, Host, Input, Job, Pad, Sample, Told, Video};
 use world::World;
 
 const HELP: &str = "\
@@ -28,7 +28,8 @@ cargo run -- [FILE] [...]     opens a window. F5 keeps the app as it is, F9 goes
   --mute                      without sound. That needs pw-cat, pacat or aplay
   --wav FILE                  writes the sound to a file
   --shots FOLDER N,N,...      no window: writes these pictures, the first one is 1, as FOLDER/N.ppm and ends
-  --press N=KEYS,N=KEYS,...   from picture N on these keys are held for five pictures, USB numbers like 28 or e1+04 (hexadecimal)";
+  --press N=KEYS,N=KEYS,...   from picture N on these are held for five pictures: keys by their USB numbers, like 28 or e1+04 (hexadecimal), and
+                              the first controller's fire, east, west, north, up, down, left, right, l, r, start, select";
 const RATE: u32 = 48_000;
 /// Programs that play what they are given: PipeWire's, PulseAudio's, ALSA's.
 const PLAYERS: [&str; 3] = [
@@ -60,6 +61,32 @@ impl About {
     }
 }
 
+/// One of those that `--press` holds.
+enum Held {
+    Key(u8),
+    Button(Pad),
+}
+
+impl Held {
+    fn read(word: &str) -> Option<Self> {
+        Some(Self::Button(match word {
+            "fire" => Pad::FIRE,
+            "east" => Pad::EAST,
+            "west" => Pad::WEST,
+            "north" => Pad::NORTH,
+            "up" => Pad::UP,
+            "down" => Pad::DOWN,
+            "left" => Pad::LEFT,
+            "right" => Pad::RIGHT,
+            "l" => Pad::L,
+            "r" => Pad::R,
+            "start" => Pad::START,
+            "select" => Pad::SELECT,
+            _ => return u8::from_str_radix(word, 16).ok().map(Self::Key),
+        }))
+    }
+}
+
 #[derive(Default)]
 struct Args {
     file: Option<PathBuf>,
@@ -71,7 +98,7 @@ struct Args {
     mute: bool,
     wav: Option<PathBuf>,
     shots: Option<(PathBuf, Vec<u32>)>,
-    press: Vec<(u32, Vec<u8>)>,
+    press: Vec<(u32, Vec<Held>)>,
 }
 
 impl Args {
@@ -95,7 +122,7 @@ impl Args {
                 }
                 "--press" => {
                     for one in next()?.split(',') {
-                        let press = one.split_once('=').and_then(|(n, keys)| Some((n.parse().ok()?, keys.split('+').map(|k| u8::from_str_radix(k, 16).ok()).collect::<Option<_>>()?)));
+                        let press = one.split_once('=').and_then(|(n, keys)| Some((n.parse().ok()?, keys.split('+').map(Held::read).collect::<Option<_>>()?)));
                         out.press.push(press.ok_or(bad(one))?);
                     }
                 }
@@ -323,9 +350,12 @@ fn run<A: App>(about: &About, folder: &Path, args: Args) -> Result<(), String> {
 }
 
 /// Presses what `--press` says for this picture.
-fn press(press: &[(u32, Vec<u8>)], n: u32, input: &mut Input) {
+fn press(press: &[(u32, Vec<Held>)], n: u32, input: &mut Input) {
     const LONG: u32 = 5;
-    press.iter().filter(|(from, _)| (*from..from + LONG).contains(&n)).flat_map(|(_, keys)| keys).for_each(|k| input.keys.set(*k, true));
+    press.iter().filter(|(from, _)| (*from..from + LONG).contains(&n)).flat_map(|(_, keys)| keys).for_each(|held| match held {
+        Held::Key(k) => input.keys.set(*k, true),
+        Held::Button(b) => input.pads[0] = input.pads[0] | *b,
+    });
 }
 
 fn shots<A: App>(player: &mut Player<A>, args: &Args, to: &Path, numbers: &[u32], sound: &mut Sound) -> Result<(), String> {
