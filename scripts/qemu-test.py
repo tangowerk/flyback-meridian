@@ -4528,6 +4528,34 @@ def app_files(_, wait, port):
         ask("read|/open/Probe/memory|0", 'Ok("64 ')
     ask("start|/p4.prb", 'Ok("done")')
     ask("read|/probe/video/red", 'Ok("2 \\"24')
+    # One that makes code of its own runs it, in the memory that it has for that, and goes on.
+    ask("start|/made.prb", 'Ok("done")')
+    press("=40", "@0.5", "=40")
+    ask("read|/probe/video/red", 'Ok("2 \\"64')
+    # So does the PC, which translates its programs. It has 16 MB here, and a state brings all of it back.
+    ask("start|/games/pc/Heavy.img", 'Ok("done")')
+    assert wait("IBM PC 486 comes from a file"), "not the file"
+
+    def said(line):
+        ask(line, 'Ok("')
+        return wait.log().rsplit(f"WORLD {line} = Ok(", 1)[1].split("\n", 1)[0]
+    assert f"size: {16 << 20}" in said("entry|/pc/memory"), said("entry|/pc/memory")
+
+    def screen():
+        return [said(f"peek|/pc/memory|{0x20000 + 320 * y + 100}") for y in range(40, 160, 20)]
+    before, end = screen(), time.monotonic() + 90
+    while screen() == before:
+        assert time.monotonic() < end, "the PC stands still"
+    while "it has begun" not in wait.log().rsplit("play /games/pc/Heavy.img", 1)[1]:
+        assert time.monotonic() < end + 90, "the PC never begins"
+        time.sleep(0.2)
+    ask(f"write|/pc/memory|{10 << 20}|still there", 'Ok("done")')
+    # Standing still it is saved.
+    ask("freeze|", 'Ok("done")')
+    quiet(answered)
+    ask("end|", 'Ok("done")')
+    ask("start|/games/pc/Heavy.img", 'Ok("done")')
+    ask(f"read|/pc/memory|{10 << 20}", 'Ok("64 \\"still there')
     quiet(answered)
 
 
@@ -4573,7 +4601,7 @@ def test_app_files():
     card = f"{FILES_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp:
         (apps := pathlib.Path(tmp, "apps")).mkdir()
-        for name in ("ringlet", "probe"):
+        for name in ("ringlet", "probe", "pc"):
             shutil.copy(ROOT / f"target/apps/{name}.app", apps)
         for name, (data, _, _) in bad_apps((apps / "ringlet.app").read_bytes()).items():
             (apps / f"{name}.app").write_bytes(data)
@@ -4581,10 +4609,13 @@ def test_app_files():
         for name in ("a.png", "a.mod", "strange.app"):
             (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
-        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES}
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56)}
         for name, (red, kind) in games.items():
             (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
+        (pc := pathlib.Path(tmp, "pc")).mkdir()
+        (pc / "Heavy.img").write_bytes((ROOT / "crates/pc/tests/heavy.bin").read_bytes().ljust(1 << 20, b"\0"))
+        subprocess.run(["mcopy", "-s", "-i", card, pc, "::games/"], check=True)
         (disks := pathlib.Path(tmp, "probe")).mkdir()
         for kind, n in itertools.product(DISKS, (1, 2)):
             (disks / f"crash{kind} (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, kind]))

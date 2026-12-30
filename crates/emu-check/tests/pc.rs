@@ -1,7 +1,7 @@
 //! The PC with its hard disk on the card: however long the card takes, the program does the same. It is that of crates/pc/tests/boot.asm:
 //! a key, a sector read and written the other way round, colours, a key, mode X.
 
-use luneo_beam_emu::{Crew, Emulator, Error, Game, Input, JOURNAL, Job, MOST, Progress, System, Told, Wish};
+use luneo_beam_emu::{Core, Crew, Emulator, Error, Game, Input, JOURNAL, Job, MOST, Progress, Roms, System, Told, Wish};
 use luneo_beam_emu_check::{roms, samples};
 
 const NAME: &str = "Game.IMG";
@@ -124,10 +124,75 @@ fn what_is_no_disk_is_told() {
     assert_eq!(start().load_state(b"nonsense"), Err(Error::State));
     // The fourth letter is the version.
     let state = start().save_state();
-    for (by, why) in [(-1, Error::OlderState), (1, Error::NewerState)] {
+    for (by, why) in [(-2, Error::OlderState), (1, Error::NewerState)] {
         let mut other = state.clone();
         other[3] = other[3].wrapping_add_signed(by);
         assert_eq!(start().load_state(&other), Err(why));
+    }
+}
+
+/// The one that is an app from a file: more memory.
+fn start_large() -> Emulator {
+    let known = |system| (system == System::Pc).then_some(Core::PC);
+    Emulator::load_known(known, System::Pc, &Game { name: NAME, disks: &[], first: 0, options: &[] }, &Roms::default(), 48_000, None).unwrap()
+}
+
+fn memory(e: &mut Emulator) -> u64 {
+    let std::task::Poll::Ready(Ok(entry)) = e.inside().entry("memory") else { panic!("no memory") };
+    entry.size
+}
+
+#[test]
+fn a_state_brings_its_memory_along() {
+    let run_for = |e: &mut Emulator, card: &mut Card, n: u32| run(e, card, 0..n);
+    let (mut small, mut small_card) = (start(), Card::new(0));
+    let (mut large, mut large_card) = (start_large(), Card::new(0));
+    assert_eq!((memory(&mut small), memory(&mut large)), (8 << 20, 16 << 20));
+    run_for(&mut small, &mut small_card, 200);
+    run_for(&mut large, &mut large_card, 200);
+    let (of_small, of_large) = (small.save_state(), large.save_state());
+    // No place for that much: nothing changes.
+    assert_eq!(small.load_state(&of_large), Err(Error::State));
+    assert!(small.save_state() == of_small);
+    // A bad one of the other size, while it runs. The end is memory, so the sum has to find it, or its length.
+    let mut bad = of_small.clone();
+    bad.pop();
+    assert!(large.load_state(&bad).is_err());
+    assert!(large.save_state() == of_large && memory(&mut large) == 16 << 20);
+    // One that runs, one that hasn't begun, and back again.
+    for mut e in [large, start_large()] {
+        e.load_state(&of_small).unwrap();
+        assert_eq!(memory(&mut e), 8 << 20);
+        assert!(e.save_state() == of_small);
+        let mut card = small_card.clone();
+        card.wish = None;
+        run_for(&mut e, &mut card, 900);
+        assert!(card.is_written() && is_at_the_end(&e));
+        e.load_state(&of_large).unwrap();
+        assert!(memory(&mut e) == 16 << 20 && e.save_state() == of_large);
+    }
+}
+
+/// A state that was written by the first version that people had, in the middle of its program: `pc/state2.lz4`, never to be made anew. Its size
+/// comes first.
+#[test]
+fn a_state_of_the_version_before() {
+    let packed = include_bytes!("../pc/state2.lz4");
+    let (size, packed) = packed.split_first_chunk().unwrap();
+    let old = lz4_flex::block::decompress(packed, u32::from_le_bytes(*size) as usize).unwrap();
+    assert_eq!(&old[..4], b"LBP2");
+    for mut e in [start(), start_large()] {
+        e.load_state(&old).unwrap();
+        assert_eq!(memory(&mut e), 8 << 20);
+        // Nothing is lost or made up: what it writes now is the same, but for the size of the memory behind the two settings.
+        let mut new = e.save_state();
+        assert_eq!(new.remove(20 + 2), 8);
+        assert_eq!(&new[..4], b"LBP3");
+        assert!(new[20..] == old[20..]);
+        // The key is still to come, and the sector is written after it.
+        let mut card = Card::new(0);
+        run(&mut e, &mut card, 0..900);
+        assert!(card.is_written() && is_at_the_end(&e));
     }
 }
 

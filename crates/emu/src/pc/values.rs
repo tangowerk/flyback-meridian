@@ -38,7 +38,10 @@ static VIDEO: [Value<Core>; 1] = [Value::words("size", |c: &Core| {
 impl Values for Pc {
     type Chips = Core;
     const FOLDERS: &'static [(&'static str, &'static [Value<Core>])] = &[("cpu", &CPU), ("video", &VIDEO)];
-    const MEMORY: usize = super::MEMORY << 20;
+
+    fn memory(&self) -> usize {
+        (self.memory as usize) << 20
+    }
 
     fn chips(&self) -> &Core {
         &self.core
