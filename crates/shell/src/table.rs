@@ -38,7 +38,7 @@ const FRONT: u16 = 4;
 const RAW: u16 = 8;
 /// A word of the shell's language: `script` runs it.
 const SHELL: u16 = 16;
-/// 1 is an answer, so that whatever goes wrong is 2.
+/// Whatever goes wrong is 2, as others have it: mostly because 1 is an answer.
 const ANSWERS: u16 = 32;
 /// Takes no files, for Tab.
 const NO_FILES: u16 = 64;
@@ -267,7 +267,7 @@ pub static TABLE: &[(&str, &[Command])] = &[
 ];
 
 const FILES: &[Command] = &[
-    row("ls", "ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]", "what is in a folder").how(FINDS)
+    row("ls", "ls [-l] [-a] [-t] [-S] [-r] [-d] [folder ...]", "what is in a folder").how(FINDS | ANSWERS)
         .options("-l  with size and time\n-a -A  hidden ones, too: their names begin with a .\n-t  the newest first\n-S  the largest first\n-r  the other way round\n-d  the folder itself, not what is in it\n-1 -h -F  taken, it is always so")
         .examples("ls -lt /home\nls *.txt"),
     row("cd", "cd [folder]", "go to a folder").examples("cd /games/c64\ncd -  # back to the last one"),
@@ -408,7 +408,7 @@ const TEXTS: &[Command] = &[
         .options("-i  large and small letters are the same\n-v  lines without it\n-n  with numbers\n-c  how many\n-l  only names of files; -L: those without it\n-L  names of files without it\n-r -R  all folders below\n-w  whole words\n-x  whole lines\n-o  only what fits\n-q  says nothing: did it find any?\n-m n  so many at most\n-A n  lines behind it\n-B n  lines before it\n-C n  both\n-e text  one of several\n-E  a pattern with + ? | ( )\n-F  the text as it stands\n-H -h  with names of files, or without\n-G -s  taken")
         .examples("grep -i giana list.txt\nls | grep -E \"d64|g64\"")
         .more(&["Patterns: . any letter, [a-z], x* any number of x, ^ start, $ end."]),
-    row("sed", "sed [-n] [-E] [-i] 's/old/new/g' [file ...]", "change lines on their way").how(FILTER)
+    row("sed", "sed [-n] [-E] [-i] 's/old/new/g' [file ...]", "change lines on their way").how(FILTER | ANSWERS)
         .options("-n  shows only what p says\n-E -r  a pattern with + ? | ( )\n-i  changes the file itself\n-e text  one of several\n-f file  what to do is in there\n-s  taken")
         .examples("sed 's/colour/color/g' a.txt\nsed -n '2,5p' a.txt")
         .more(&["s/old/new/ the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = n N D P h H g G x r b t { }"]),

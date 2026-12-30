@@ -55,6 +55,9 @@ pub struct Heard {
     pub done: Option<i32>,
 }
 
+/// So many of them are kept until they are said.
+const MOST_FAULTS: usize = 100;
+
 #[derive(Default)]
 pub struct Port {
     /// Microseconds that only grow.
@@ -73,6 +76,8 @@ pub struct Port {
     pub code: Option<i32>,
     /// How a command ends that fails now, if that isn't 1.
     pub failure: Option<i32>,
+    /// What didn't work of a command that goes on with the rest: a file that isn't there, of several. Somebody says it soon.
+    pub faults: Vec<String>,
     /// `read` waits for a line from a person.
     pub reading: bool,
     /// Nobody may see what is typed there.
@@ -296,6 +301,16 @@ impl Ctx {
         let line = self.ask_line().await;
         self.port.borrow_mut().secret = false;
         line
+    }
+
+    /// Something didn't work, but the command goes on.
+    pub fn fault(&self, why: String) {
+        let faults = &mut self.port.borrow_mut().faults;
+        if faults.len() < MOST_FAULTS {
+            faults.push(why);
+        } else if faults.len() == MOST_FAULTS {
+            faults.push("and more like these".into());
+        }
     }
 
     pub fn code(&self, code: i32) {

@@ -610,9 +610,18 @@ async fn open(env: &Env, stage: Rc<Stage>, input: Option<Input>, late: &Late) ->
     {
         env.port.borrow_mut().code = None;
         let (mut words, held) = words(env, all, commands::finds_files).await?;
-        table::resolve(&mut words, false);
+        let known = table::resolve(&mut words, false).ok_or("a command is missing")?;
         let input = input.or_else(|| shared(env, &words[0].text));
-        return Ok(Box::new(Holds(stream(env, words, input, false, false).await?, held)));
+        let result = stream(env, words, input, false, false).await;
+        told(env, known).await;
+        let input = match result {
+            Ok(input) => input,
+            Err(why) => {
+                env.report(blamed(env, known, known.name, why)).await;
+                return Ok(commands::none());
+            }
+        };
+        return Ok(Box::new(Holds(Box::new(Told { env: env.clone(), known, input }), held)));
     }
     let input = input.map(|i| env.with_input(Some(i)).input).unwrap_or(env.input.clone());
     let env = Env { input, ..env.clone() };
@@ -1007,18 +1016,70 @@ async fn command(env: &Env, first: &str, mut words: Vec<parse::Word>, input: Opt
     }
     let name = words[0].text.clone();
     let known = table::find(if name == "[" { "test" } else { &name }).filter(|_| function.is_none());
-    let flow = Box::pin(known_command(env, function.take(), words, input, out)).await.map_err(|why| match known {
-        Some(known) => blamed(env, known, &name, why),
-        None => why,
-    })?;
+    let result = Box::pin(known_command(env, function.take(), words, input, out)).await;
+    let Some(known) = known else { return result };
+    // It went on with the rest, but not all is well.
+    let faults = told(env, known).await;
+    let flow = result.map_err(|why| blamed(env, known, &name, why))?;
+    if faults && env.state.borrow().status == 0 {
+        env.status(known.trouble());
+    }
     Ok(if ends && flow == Flow::Next { Flow::Exit } else { flow })
 }
 
 /// An error of a command begins with its name, and says by its code whether it was used wrongly.
 fn blamed(env: &Env, known: &table::Command, name: &str, why: String) -> String {
     env.port.borrow_mut().failure.get_or_insert(if why.contains("Use: ") { 2 } else { known.trouble() });
-    let is_named = [name, known.name].iter().any(|n| why.strip_prefix(n).is_some_and(|rest| rest.starts_with(':')));
+    // Also by the one before it in the pipe.
+    let is_named = why.split_once(':').is_some_and(|(first, _)| first == name || table::find(first).is_some());
     if is_named { why } else { format!("{name}: {why}") }
+}
+
+/// Says what a command couldn't do of all it was to do. True: there was something.
+async fn told(env: &Env, known: &table::Command) -> bool {
+    let faults = take(&mut env.port.borrow_mut().faults);
+    let any = !faults.is_empty();
+    for why in faults {
+        let why = blamed(env, known, known.name, why);
+        env.complain(why).await;
+    }
+    if any {
+        env.port.borrow_mut().failure = None;
+    }
+    any
+}
+
+/// A command whose words go on through a pipe. An error on the way isn't its end for the next one: a file that is written from it stays as it was.
+struct Told {
+    env: Env,
+    known: &'static table::Command,
+    input: Input,
+}
+
+impl Stream for Told {
+    fn next(&mut self) -> Step<'_> {
+        Box::pin(async {
+            let batch = self.input.next().await;
+            told(&self.env, self.known).await;
+            batch.map_err(|why| blamed(&self.env, self.known, self.known.name, why))
+        })
+    }
+
+    fn seek(&mut self, at: u64) -> bool {
+        self.input.seek(at)
+    }
+
+    fn address(&mut self, at: u64) -> bool {
+        self.input.address(at)
+    }
+
+    fn is_open(&self) -> bool {
+        self.input.is_open()
+    }
+
+    fn is_talk(&self) -> bool {
+        self.input.is_talk()
+    }
 }
 
 async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut words: Vec<parse::Word>, input: Option<Input>, mut out: Option<(String, bool)>) -> Res<Flow> {
@@ -1041,7 +1102,7 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
     let flags = &flags[..];
     if first == "sh" {
         // Any text is a script then, whatever its name is.
-        let read = |text: &str| syntax::sized(text, false).and_then(|(list, size)| Ok(Kept::new(Rc::new(list), purse.take(size)?)));
+        let read = |text: &str| sized(env, text, false).and_then(|(list, size)| Ok(Kept::new(Rc::new(list), purse.take(size)?)));
         words.remove(0);
         let text = flags.iter().rfind(|f| f.0 == 'c').map(|f| &f.1);
         let (name, body) = match (text, words.first()) {
@@ -1078,7 +1139,7 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
                     *a = format!("{name}() {{ {own}{what} \"$@\"; }};");
                 }
             }
-            let (list, size) = syntax::sized(&text.join(" "), true)?;
+            let (list, size) = sized(env, &text.join(" "), true)?;
             Kept::new(Rc::new(list), purse.take(size)?)
         } else {
             let name = &words.get(1).ok_or_else(|| format!(".: which file? {}", table::how_to(".")))?.text;
@@ -1170,14 +1231,29 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
     env.port.borrow_mut().code = None;
     let input = input.or_else(|| shared(env, first));
     let screen = out.is_none() && env.sink.is_none() && !env.state.borrow().sure;
+    let known = table::find(first);
     let said = Box::pin(stream(env, words, input, true, screen)).await?;
+    let mut faults = false;
+    if let Some(known) = known {
+        faults = told(env, known).await;
+    }
     match out {
         Some((file, append)) => store(env, said, &file, append).await?,
         None => env.deliver(said, nothing).await?,
     }
-    let code = env.port.borrow_mut().code.take().unwrap_or(0);
-    env.status(code);
+    let code = env.port.borrow_mut().code.take();
+    // An answer that is there already (grep -q) counts more than a file that isn't.
+    env.status(match (code, known) {
+        (None, Some(known)) if faults => known.trouble(),
+        (Some(1), Some(known)) if faults => known.trouble(),
+        (code, _) => code.unwrap_or(0),
+    });
     Ok(Flow::Next)
+}
+
+/// What can't be read as a script ends with 2, as elsewhere.
+fn sized(env: &Env, text: &str, typed: bool) -> Res<(List, usize)> {
+    syntax::sized(text, typed).inspect_err(|_| env.port.borrow_mut().failure = Some(2))
 }
 
 /// Runs what has an environment of its own, into a file if there is one.
@@ -1685,14 +1761,17 @@ async fn quick(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
         "rmdir" => {
             let ctx = env.ctx();
             for a in &args {
-                let f = ctx.find(&ctx.whole(a)).await?;
-                if !f.is_folder() {
-                    return Err(says(&f.path, &Fault::NotAFolder));
-                }
-                if !ctx.list(&f.path).await?.is_empty() {
-                    return Err(format!("{}: isn't empty. rm -r removes it and all in it", path::shown(&f.path)));
-                }
-                ctx.remove(&f.path).await?;
+                let remove = async {
+                    let f = ctx.find(&ctx.whole(a)).await?;
+                    if !f.is_folder() {
+                        return Err(says(&f.path, &Fault::NotAFolder));
+                    }
+                    if !ctx.list(&f.path).await?.is_empty() {
+                        return Err(format!("{}: isn't empty. rm -r removes it and all in it", path::shown(&f.path)));
+                    }
+                    ctx.remove(&f.path).await
+                };
+                remove.await.unwrap_or_else(|why| ctx.fault(why));
             }
         }
         "unset" | "unalias" => {
