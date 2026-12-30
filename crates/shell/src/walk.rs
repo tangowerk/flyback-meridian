@@ -4,7 +4,7 @@ use crate::{
     path,
     streams::{Batch, Input, Step, Stream},
     text,
-    work::{Found, Res, Thing, pause},
+    work::{Found, Res, Tag, Thing, pause},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use luneo_beam_home::{Entry, Ink, Kind, Zone};
@@ -137,7 +137,7 @@ impl Stream for Listed {
                         let time = zone.local(e.time);
                         let time = if time == 0 { String::new() } else { format!("  {} {}", text::date(time), text::clock(time)) };
                         let size = if e.kind == Kind::Folder { "folder".into() } else { text::size(e.size) };
-                        Thing::Row(vec![text::span(Ink::Normal, format!("{:longest$}  ", e.name)), text::span(Ink::Dim, format!("{size}{time}"))], None)
+                        Thing::Row(vec![text::span(Ink::Normal, format!("{:longest$}  ", e.name)), text::span(Ink::Dim, format!("{size}{time}"))], Some(Tag::File { size: e.size, time: e.time }))
                     }
                 });
             }

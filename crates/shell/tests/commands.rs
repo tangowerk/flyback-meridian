@@ -444,6 +444,32 @@ fn songs_and_pictures_are_found_from_anywhere() {
 }
 
 #[test]
+fn ls_l_is_sorted_by_what_it_shows() {
+    let mut d = Desk::new(Fake::new(), "/", 80);
+    d.run("mkdir /s; cd /s");
+    // 1.9 KB and 2 KB both begin with a small digit, 900 with a large one.
+    for (name, size) in [("b.txt", 1900), ("a.txt", 900), ("C.txt", 150_000), ("d.txt", 2100)] {
+        d.world.put(&format!("/s/{name}"), Kind::File, &vec![b'x'; size]);
+    }
+    // Through a file, where each has a line of its own.
+    let run = |d: &mut Desk, line: &str| {
+        d.run(&format!("{line} > /out"));
+        d.run("cat /out")
+    };
+    let names = |text: String| text.lines().map(|l| l.split(' ').next().unwrap().to_string()).collect::<Vec<_>>().join(" ");
+    for (command, want) in [("sort size", "a.txt b.txt d.txt C.txt"), ("sort -r size", "C.txt d.txt b.txt a.txt"), ("grep txt | sort size", "a.txt b.txt d.txt C.txt"), ("sort size | head -n 2", "a.txt b.txt")] {
+        assert_eq!((names(run(&mut d, &format!("ls | {command}"))), names(run(&mut d, &format!("ls -l | {command}")))), (want.into(), want.into()), "{command}");
+    }
+    assert_eq!(names(d.run("ls -l | sort time")), names(run(&mut d, "ls | sort time")));
+    // Text as ever for all others: capitals first, and the same letters.
+    assert_eq!(names(d.run("ls -l | sort")), "C.txt a.txt b.txt d.txt");
+    let shown = d.run("ls -l");
+    assert_eq!(d.run("ls -l | cat"), shown);
+    d.run("ls -l > /list");
+    assert_eq!((d.run("cat /list"), d.run("ls -l | grep b.txt")), (shown.clone(), shown.lines().find(|l| l.starts_with("b.txt")).unwrap().to_string()));
+}
+
+#[test]
 fn games() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
     assert_eq!(d.run("go"), "go: nothing is frozen");
