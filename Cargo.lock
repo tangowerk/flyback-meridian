@@ -613,6 +613,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-memory"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-menu"
 version = "0.1.0"
 dependencies = [
@@ -643,6 +647,7 @@ version = "0.1.0"
 name = "luneo-beam-proto"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-memory",
  "lz4_flex 0.11.7",
 ]
 

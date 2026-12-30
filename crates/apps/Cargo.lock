@@ -79,12 +79,19 @@ name = "luneo-beam-home"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-memory"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-pictures"
 version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-memory",
+]
 
 [[package]]
 name = "luneo-beam-ringlet"

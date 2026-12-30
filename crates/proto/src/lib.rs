@@ -18,7 +18,7 @@ mod signal;
 
 pub use assemble::{Assembler, Block};
 pub use audio::*;
-pub use dither::dither;
+pub use dither::{dither, dithers_alike};
 pub use mode::{Mode, Scart, Timing};
 pub use pacer::{OVERTAKEN, Pacer, RESERVE_US, Start};
 pub use packet::*;
