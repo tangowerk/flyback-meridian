@@ -12,6 +12,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOL = ROOT / "target/release/beam-app"
+# Made on the first day of contract 2, and never again as long as that is the number: whatever people have made must run in every later Beam.
+FIRST = ROOT / "crates/beam-app/tests/files/first.app"
 WORK = ROOT / "target/app-test"
 HOME = str(pathlib.Path.home())
 
@@ -78,6 +80,9 @@ def main():
     print(f"ok  no path of this PC in it, and all licences: {len(file) >> 10} KB")
     (WORK / "cut.app").write_bytes(file[:-1])
     said("damaged", run(TOOL, "check", "cut.app", good=False))
+
+    said("tried as on a Pi: it starts, and made 50 pictures", run(TOOL, "check", FIRST))
+    print("ok  the first app of this contract still runs")
 
     main_rs = "src/main.rs"
     begin = "        if input.keys.has(ESCAPE) {"

@@ -6416,16 +6416,33 @@ def others(server, qmp_path, wait, port):
     quiet(answered)
 
 
+def doer(ask, until, app):
+    """Has an app like `keeper` do something, and waits until it says this."""
+    def do(what, want):
+        ask(f"write|/{app}/do|0|{what}", 'Ok("done")')
+        until(f"read|/{app}/says", f'Ok("{len(want)} \\"{want}\\"')
+    return do
+
+
 def others_files(qmp_path, wait, port):
     """What an app of others gets of the files: the one that it was given, its own folder, and the rest if a person says so."""
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     answered, ask = asker(wait, port)
     until = until_of(answered)
 
-    def do(what, want):
-        ask(f"write|/keeper/do|0|{what}", 'Ok("done")')
-        until("read|/keeper/says", f'Ok("{len(want)} \\"{want}\\"')
+    do = doer(ask, until, "keeper")
     until("remarks|/apps", 'Ok("')
+    # A file from the first day of this contract. It is never made anew: what people have made must run in every later Beam.
+    ask("start|/apps/first", 'Ok("done")')
+    until("read|/first/says", 'Ok("')
+    first = doer(ask, until, "first")
+    first("layout", "Layout(German)")
+    first("save ./a a text", "Written")
+    first("append ./a , and more", "Written")
+    first("read ./a", "a text, and more")
+    first("list .", "a=16")
+    first("remove ./a", "Written")
+    first("read ./a", "not found")
     ask("start|/texts/a.txt", 'Ok("done")')
     until("read|/keeper/says", 'Ok("')
     do("read a.txt", "the first text")
@@ -6530,6 +6547,7 @@ def test_others():
         shutil.copy(hello, apps / "ghost.app")
         (apps / "caller.app").write_bytes(caller)
         shutil.copy(keeper(), apps)
+        shutil.copy(ROOT / "crates/beam-app/tests/files/first.app", apps)
         (texts := pathlib.Path(tmp, "texts")).mkdir()
         for name, text in {"a.txt": "the first text", "b.txt": "the second text", "c.key": "key"}.items():
             (texts / name).write_text(text)
