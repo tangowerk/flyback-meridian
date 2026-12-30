@@ -6,7 +6,7 @@ uniform vec4 zenith;
 // The world from outside: seas, land, clouds and the lights of its night, and the air that shows as a thin bright line at its edge.
 float hills(vec2 p) { return texture(noise, p).r * .6 + texture(noise, p * 3.7 + .31).r * .28 + texture(noise, p * 13.3 + .73).r * .12; }
 // A layer of clouds, `up` over the ground: its colour in the light, and how much it covers. It can be seen from above and from below.
-vec4 layer(vec3 o, vec3 v, float high, float b, float up, float k, vec3 light, vec3 haze) {
+vec4 layer(vec3 o, vec3 v, float high, float b, float up, float k, float soft, vec3 light, vec3 haze) {
     float r = planet.w + up, root = b * b - (high - r) * (high + r);
     if (root < 0.) return vec4(0.);
     float t = high > r ? -b - sqrt(root) : -b + sqrt(root);
@@ -15,7 +15,7 @@ vec4 layer(vec3 o, vec3 v, float high, float b, float up, float k, vec3 light, v
     float d = texture(noise, p).r * .62 + texture(noise, p * 3.1 + .37).r * .27 + texture(noise, p * 9.7 + .11).r * .11;
     // Thinner towards the sun: it is lit; thicker: another part of it stands before the sun.
     float n = texture(noise, p + s).r * .62 + texture(noise, (p + s) * 3.1 + .37).r * .27 + .055, lit = clamp(.45 + (d - n) * 9., 0., 1.) * (high > r ? 1. : .45);
-    float much = smoothstep(.46, .66, d) * smoothstep(.015, .08, sqrt(root) / r), far = 1. - exp(-t / (18. * up + 500.));
+    float much = smoothstep(.55 - soft, .57 + soft, d) * smoothstep(.015, .08, sqrt(root) / r), far = 1. - exp(-t / (18. * up + 500.));
     vec3 c = mix(vec3(.07, .12, .23), vec3(.70, .68, .65), lit) * light * mix(1., .72, much * much);
     return vec4(mix(c, haze, far), much);
 }
@@ -49,9 +49,9 @@ void main() {
     float over = high - planet.w, close = smoothstep(430., 330., over);
     if (close > 0.) {
         vec3 light = sun.rgb * .36, haze = vec3(.20, .33, .56) * light;
-        vec4 one = layer(o, v, high, b, 6., .0016, light, haze), two = layer(o, v, high, b, 34., .0011, light, haze), three = layer(o, v, high, b, 95., .0006, light, haze);
+        vec4 one = layer(o, v, high, b, 3., .0048, .17, light, haze), two = layer(o, v, high, b, 34., .0013, .11, light, haze), three = layer(o, v, high, b, 95., .0006, .10, light, haze);
         c = mix(c, haze, close * (root > 0. && b < 0. ? .75 : 0.));
-        c = mix(c, one.rgb, one.a * close * step(6., over));
+        c = mix(c, one.rgb, one.a * close * step(3., over));
         c = mix(c, two.rgb, two.a * close * .92);
         c = mix(c, three.rgb, three.a * close * .8);
     }

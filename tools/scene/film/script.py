@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Makes the film's scene file of a text: tools/scene/film/script.py TEXT CUES.json PLACES.json OUT
+"""Makes the film's scene file of a text: tools/scene/film/script.py TEXT CUES.json PLACES.json SHIP.json OUT
 
   shot CUE+SECONDS            a hard cut; everything below belongs to it, until the next one
   eye CUE+SECONDS X Y Z       a key of a track, at a cue of the music and some seconds (+ or -) or at plain seconds
-  eye CUE+SECONDS @pad X Y Z  the same, counted from a place of places.json: the land may still move it
+  eye CUE+SECONDS @pad X Y Z  the same, counted from a place of places.json: the land may still move it. `soles` as a number: the ship's axis when it stands
 Tracks: eye, to (what it looks at), ship: metres; angle (upper to lower edge), tilt, roll, heading (by the compass, without it the way it flies): degrees; legs: 0 inside, 1 out;
 dust: one key, where and when the ship stands on the ground; lamps: how bright all of them are;
 night: 0 as the land was painted, 0.5 the sun is gone, 1 there is only the moon; windows, stars: how bright;
@@ -33,7 +33,8 @@ def names(cues):
 
 
 def main():
-    text, cues, places, out = sys.argv[1:]
+    text, cues, places, ship, out = sys.argv[1:]
+    soles = -json.loads(pathlib.Path(ship).read_text())["ground"]
     places = json.loads(pathlib.Path(places).read_text())
     known, tracks = names(json.loads(pathlib.Path(cues).read_text())), dict(t.split(":") for t in TRACKS.split())
     order, shots = list(tracks), []
@@ -56,7 +57,7 @@ def main():
                 place = places.get(words.pop(2)[1:])
                 if not place or words[0] not in ("eye", "to", "ship", "dust"):
                     sys.exit(f"line {n}: no such place, or not a track of places")
-            values = [float(v) for v in words[2:]]
+            values = [soles if v == "soles" else float(v) for v in words[2:]]
             if any(place):
                 values = [v + p for v, p in zip(values, place)]
             if len(values) != int(tracks[words[0]]):
