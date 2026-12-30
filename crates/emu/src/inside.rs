@@ -41,7 +41,12 @@ pub(crate) trait Values: 'static {
     /// Folders with values. Both in the order of their names, like all folders.
     const FOLDERS: &'static [(&'static str, &'static [Value<Self::Chips>])];
     /// Bytes that the processor sees.
-    const MEMORY: usize;
+    const MEMORY: usize = 0;
+
+    /// The same of one that has more or less of it.
+    fn memory(&self) -> usize {
+        Self::MEMORY
+    }
 
     fn chips(&self) -> &Self::Chips;
 
@@ -175,7 +180,7 @@ impl<M: Values> Inside for M {
             Place::Root => {
                 let mut folders: Vec<&str> = M::FOLDERS.iter().map(|f| f.0).chain(self.disk().map(|_| DISK)).collect();
                 folders.sort_unstable();
-                Ok(folders.into_iter().map(|f| entry(f, Kind::Folder, 0)).chain([entry("memory", Kind::File, M::MEMORY)]).collect())
+                Ok(folders.into_iter().map(|f| entry(f, Kind::Folder, 0)).chain([entry("memory", Kind::File, self.memory())]).collect())
             }
             Place::Values(values) => Ok(values.iter().map(|v| v.entry(self.chips())).collect()),
             Place::Disk => return disk(self)?.list(),
@@ -187,7 +192,7 @@ impl<M: Values> Inside for M {
     fn entry(&mut self, path: &str) -> Answer<Entry> {
         Poll::Ready(match place(self, path)? {
             Place::Root | Place::Disk | Place::Values(_) => Ok(entry(path.trim_matches('/').rsplit('/').next().unwrap_or(""), Kind::Folder, 0)),
-            Place::Memory => Ok(entry("memory", Kind::File, M::MEMORY)),
+            Place::Memory => Ok(entry("memory", Kind::File, self.memory())),
             Place::Value(value) => Ok(value.entry(self.chips())),
             Place::OnDisk(name) => return disk(self)?.entry(name),
         })
@@ -204,8 +209,8 @@ impl<M: Values> Inside for M {
             Place::Root | Place::Disk | Place::Values(_) => Err(Fault::IsAFolder),
             Place::Value(value) => Ok(give(value.text(self.chips()).as_bytes())),
             Place::Memory => {
-                let from = from.min(M::MEMORY as u64) as usize;
-                let n = buffer.len().min(M::MEMORY - from);
+                let from = from.min(self.memory() as u64) as usize;
+                let n = buffer.len().min(self.memory() - from);
                 self.look(from, &mut buffer[..n]);
                 Ok(n)
             }
@@ -221,7 +226,7 @@ impl<M: Values> Inside for M {
             Place::Root | Place::Disk | Place::Values(_) => Err(Fault::IsAFolder),
             Place::Value(value) if from == 0 => value.write(self.chips_mut(), data),
             Place::Value(_) => Err(Fault::Other("a value is written in one piece".to_string())),
-            Place::Memory if from.saturating_add(data.len() as u64) > M::MEMORY as u64 => Err(Fault::Full),
+            Place::Memory if from.saturating_add(data.len() as u64) > self.memory() as u64 => Err(Fault::Full),
             Place::Memory => {
                 (from as usize..).zip(data).for_each(|(address, b)| self.poke(address, *b));
                 Ok(())
@@ -247,7 +252,7 @@ impl<M: Values> Inside for M {
     fn room(&mut self, path: &str) -> Answer<(u64, u64)> {
         match place(self, path)? {
             Place::Disk | Place::OnDisk(_) => disk(self)?.room(),
-            _ => Poll::Ready(Ok((0, M::MEMORY as u64))),
+            _ => Poll::Ready(Ok((0, self.memory() as u64))),
         }
     }
 }

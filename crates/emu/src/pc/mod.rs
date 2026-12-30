@@ -19,7 +19,9 @@ use crate::input::Keys;
 use crate::state::{self, Reader};
 use crate::{Alone, Crew, Error, Game, Input, Inside, Machine, Progress, System, Told, Video, Wish, Zone};
 
-const STATE: &[u8; 4] = b"LBP2";
+const STATE: &[u8; 4] = b"LBP3";
+/// The same without the size of its memory, which was always `MEMORY`.
+const OLD_STATE: &[u8; 4] = b"LBP2";
 /// Pictures until it runs, whatever it does.
 const START: u32 = 300;
 /// So many pictures of another kind, and the signal changes.
@@ -65,6 +67,9 @@ impl Screen {
 #[derive(Clone)]
 pub struct Pc {
     core: Core,
+    /// MB that there is room for, and that it has.
+    most: u8,
+    memory: u8,
     settings: Settings,
     image: Image,
     /// It has its disk and is switched on.
@@ -86,24 +91,29 @@ pub struct Pc {
     time: u64,
 }
 
-/// In MB. A guest has 32 MB for everything: 16 would leave nothing for a state.
-const MEMORY: usize = 8;
+/// In MB. A guest that is built in has 32 MB for everything: 16 would leave nothing for a state.
+pub(crate) const MEMORY: u8 = 8;
+/// The same in the larger room of an app from a file.
+pub(crate) const MEMORY_OF_APP: u8 = 16;
 /// Pieces of 64 KB of its disk: with more of them a state wouldn't find room.
 const PIECES: usize = 16;
 
-fn config(settings: &Settings, sectors: u64) -> Config {
+fn config(settings: &Settings, memory: u8, sectors: u64) -> Config {
     let speed = SPEEDS[settings[SPEED] as usize & 3];
-    Config { speed, memory_mb: MEMORY as u32, sectors: sectors.min(u32::MAX as u64) as u32, ..Config::default() }
+    Config { speed, memory_mb: memory as u32, sectors: sectors.min(u32::MAX as u64) as u32, ..Config::default() }
 }
 
 impl Pc {
-    pub fn load(game: &Game) -> Result<Self, Error> {
+    /// `most`: MB of memory, at most. One from a state has what it had then.
+    pub fn load(game: &Game, most: u8) -> Result<Self, Error> {
         let settings: Settings = core::array::from_fn(|i| game.option(System::Pc, i) as u8);
         let usable = |_: &[u8]| None;
         let mut image = if game.data().is_empty() { Image::new(game.name, usable) } else { Image::whole(game.name, usable, game.data()) };
         image.room = PIECES;
         Ok(Self {
-            core: Core::new(&config(&settings, 0)),
+            core: Core::new(&config(&settings, most, 0)),
+            most,
+            memory: most,
             settings,
             image,
             on: false,
@@ -123,7 +133,7 @@ impl Pc {
 
     fn switch_on(&mut self) {
         let sectors = self.image.size.filter(|_| self.image.broken.is_none()).unwrap_or(0) / SECTOR as u64;
-        self.core.start_again(&config(&self.settings, sectors));
+        self.core.start_again(&config(&self.settings, self.memory, sectors));
         (self.on, self.started, self.halfway, self.held) = (true, 0, false, Keys::default());
     }
 
@@ -282,6 +292,7 @@ impl Machine for Pc {
     fn save_state(&mut self) -> Vec<u8> {
         let mut out = state::begin(STATE, self.image.id());
         out.extend(self.settings);
+        out.push(self.memory);
         out.extend([self.on as u8, self.halfway as u8, self.screen as u8, self.other.0 as u8]);
         [self.other.1, self.started, self.way[0] as u32, self.way[1] as u32].iter().for_each(|n| out.extend(n.to_le_bytes()));
         [self.end, self.rest, self.time].iter().for_each(|n| out.extend(n.to_le_bytes()));
@@ -295,9 +306,17 @@ impl Machine for Pc {
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
-        let mut r = Reader(state::open(state, STATE, self.image.id())?);
+        let (old, inside) = match state::open(state, OLD_STATE, self.image.id()) {
+            Ok(inside) => (true, inside),
+            Err(_) => (false, state::open(state, STATE, self.image.id())?),
+        };
+        let mut r = Reader(inside);
         let long = |r: &mut Reader| Ok::<_, Error>(r.number()? as u64 | (r.number()? as u64) << 32);
         if r.take(self.settings.len())? != self.settings {
+            return Err(Error::State);
+        }
+        let memory = if old { MEMORY } else { r.byte()? };
+        if ![MEMORY, MEMORY_OF_APP].contains(&memory) || memory > self.most {
             return Err(Error::State);
         }
         let (on, halfway, screen, other) = (r.byte()? != 0, r.byte()? != 0, r.byte()? as usize, r.byte()? as usize);
@@ -312,21 +331,29 @@ impl Machine for Pc {
         // The machine is the last that can be bad, and stays as it is then.
         if on {
             let sectors = r.number()? as u64;
+            let config = config(&self.settings, memory, sectors);
+            // One that runs with another memory stays until it is sure that the new one is good. Only an app has both sizes, and room for both.
+            let before = (self.on && memory != self.memory).then(|| core::mem::replace(&mut self.core, Core::new(&config)));
             if !self.on {
                 // Nothing has run in it yet.
-                self.core.start_again(&config(&self.settings, sectors));
+                self.core.start_again(&config);
             }
             if !self.core.restore(r.0) {
+                before.into_iter().for_each(|core| self.core = core);
                 return Err(Error::State);
+            }
+            if let Some(zone) = before.and_then(|mut core| core.cpu.take_apart().1) {
+                self.core.cpu.translate_into(zone);
             }
             // The end of a picture isn't far.
             self.halfway = halfway && end.saturating_sub(self.core.cpu.count) < self.core.rate();
         } else if r.0.is_empty() {
-            self.core.start_again(&config(&self.settings, 0));
+            self.core.start_again(&config(&self.settings, memory, 0));
             self.halfway = false;
         } else {
             return Err(Error::State);
         }
+        self.memory = memory;
         (self.image, self.on, self.end, self.rest, self.time) = (image, on, end, rest, time);
         (self.screen, self.other, self.started, self.way, self.held, self.anew) = (screen, (other, sure), started, way, held, None);
         Ok(())

@@ -27,7 +27,7 @@ fn program(entry: usize, pieces: &[Piece]) -> Vec<u8> {
     file
 }
 
-const REST: Parts = Parts { name: "TEST", title: "Test", version: "1", picture: &[], picture_size: (0, 0), licence: "", code: &[], constants: &[], data: &[], zeros: 0, entry: 0 };
+const REST: Parts = Parts { name: "TEST", title: "Test", version: "1", picture: &[], picture_size: (0, 0), licence: "", code: &[], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false };
 
 #[test]
 fn a_program_becomes_an_app() {
