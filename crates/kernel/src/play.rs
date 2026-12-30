@@ -61,6 +61,8 @@ const SCREEN_US: u64 = 3_000_000;
 const SCREENS: u64 = 4;
 /// Settings of games are written this often at most: they may come from the game itself, with every picture.
 const NOTES_US: u64 = 1_000_000;
+/// Without guards nobody runs code of its own: the machines are slower then, and do the same.
+const CODE: bool = !cfg!(feature = "unguarded");
 
 /// What core 1 is to do with a machine, and what came of it. All of this is the kernel's; the machine itself is in its room (`Desk`).
 struct Bench {
@@ -210,6 +212,10 @@ impl Host for Here {
     fn crew(&self) -> &dyn emu::Crew {
         &cores::Helpers
     }
+
+    fn zone(&self) -> Option<emu::Zone> {
+        heap::zone()
+    }
 }
 
 /// What a state is for.
@@ -239,7 +245,7 @@ impl Bench {
                 match &start.program {
                     Some(file) => start.move_in(self.room, file).map(Some),
                     None => {
-                        heap::scrub(self.room);
+                        heap::scrub(self.room, CODE && start.system.about().makes_code);
                         Ok(None)
                     }
                 }
@@ -2153,7 +2159,7 @@ impl Play {
                 }
                 let (resumed, changed) = (bench.resumed, bench.changed);
                 if let Some(version) = &bench.version {
-                    println!("{} comes from a file, {version}", self.title);
+                    println!("{} comes from a file, {version}", self.system.about().title);
                 }
                 let video = bench.video?;
                 self.memory.disk = bench.now.has_disk;

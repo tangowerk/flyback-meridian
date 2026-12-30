@@ -15,6 +15,8 @@ badline-core = { path = "../badline-core" }
 luneo-beam-a500 = { path = "../a500" }
 luneo-beam-home = { path = "../beam" }
 luneo-beam-nes = { path = "../nes" }
+luneo-beam-pc = { path = "../pc" }
+luneo-beam-pc486 = { path = "../pc486" }
 luneo-beam-pictures = { path = "../pictures" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-ringlet = { path = "../ringlet" }

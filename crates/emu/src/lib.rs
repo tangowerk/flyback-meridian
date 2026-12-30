@@ -52,10 +52,12 @@ mod caller;
 mod crew;
 pub mod desk;
 pub mod drives;
+mod hard;
 mod input;
 mod inside;
 mod nes;
 mod page;
+mod pc;
 mod player;
 #[cfg(feature = "probe")]
 mod probe;
@@ -71,7 +73,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
-pub use amiga::journal::note as journal_note;
+pub use hard::journal::note as journal_note;
 pub use luneo_beam_systems::has_ending;
 
 pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, drive_sound, OPTIONS, app_of};
@@ -79,6 +81,7 @@ pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DR
 pub use crew::{Alone, Crew, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
+pub use luneo_beam_pc486::Zone;
 pub use luneo_beam_systems::{Choice, Rom, System};
 pub use rom::{Roms, Search};
 pub use wish::{Calling, JOURNAL, MOST, PIECE, Told, Wish};
@@ -156,6 +159,11 @@ pub trait Machine: Send {
     fn set_sound_rate(&mut self, rate: u32);
 
     fn progress(&self) -> &Progress;
+
+    /// Memory that code may run from, for a machine that makes some of its program: it is quicker then, and does the same.
+    fn translate_into(&mut self, zone: Zone) {
+        let _ = zone;
+    }
 
     /// For the probe: damages what the kernel is answered.
     #[cfg(feature = "probe")]
@@ -287,6 +295,8 @@ pub struct Core {
 
 impl Core {
     pub const RINGLET: Core = Core { load: |_, _, changes| Ok(Box::new(ringlet::Ringlet::load(changes)?)), changes_in: ringlet::changes_in, blank: |_| None };
+    pub const PLAYER: Core = Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None };
+    pub const VIEWER: Core = Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
 }
@@ -303,10 +313,11 @@ fn core(system: System) -> Core {
     match system {
         System::C64 => Core { load: |game, roms, changes| Ok(Box::new(c64::C64::load(game, roms, changes)?)), changes_in: c64::changes_in, blank: c64::blank_disk },
         System::Amiga => Core { load: |game, roms, changes| Ok(Box::new(amiga::Amiga::load(game, roms, changes)?)), changes_in: amiga::changes_in, blank: |name| Some(amiga::blank::blank_disk(name)) },
+        System::Pc => Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game)?)), changes_in: |_| None, blank: |_| None },
         System::Nes => Core { load: |game, _, changes| Ok(Box::new(nes::Nes::load(game, changes)?)), changes_in: nes::changes_in, blank: |_| None },
         System::Ringlet => Core::RINGLET,
-        System::Player => Core { load: |game, _, _| Ok(Box::new(player::Player::load(game)?)), changes_in: |_| None, blank: |_| None },
-        System::Viewer => Core { load: |game, _, _| Ok(Box::new(viewer::Viewer::load(game)?)), changes_in: |_| None, blank: |_| None },
+        System::Player => Core::PLAYER,
+        System::Viewer => Core::VIEWER,
         System::Weather => Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None },
         System::Radio => Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None },
         #[cfg(feature = "probe")]

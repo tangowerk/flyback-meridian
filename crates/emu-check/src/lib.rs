@@ -107,6 +107,7 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
             all.push(("flux.scp", amiga::scp(&amiga::disk(Plain))));
             all
         },
+        System::Pc => vec![("boot.img", pc_disk())],
         System::Nes => vec![("probe.nes", NES_PROBE.to_vec()), ("probe (Europe).nes", nes_of_its_own()), ("heavy.nes", NES_HEAVY.to_vec())],
         // Without a file.
         System::Ringlet | System::Weather => vec![("", Vec::new())],
@@ -115,6 +116,13 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         System::Viewer => vec![("screen.bmp", bitmap(320, 200)), ("small.jpg", JPEG.to_vec()), ("photo.bmp", bitmap(1500, 1000))],
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
     }
+}
+
+/// A small hard disk with a program in its first sector, that of crates/pc/tests/boot.asm: letters, colours, and it waits for keys.
+fn pc_disk() -> Vec<u8> {
+    let mut disk = include_bytes!("../../pc/tests/boot.bin").to_vec();
+    disk.resize(1 << 20, 0);
+    disk
 }
 
 /// A picture with a circle, as a BMP.

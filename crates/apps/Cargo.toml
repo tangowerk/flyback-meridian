@@ -29,6 +29,16 @@ test = false
 bench = false
 
 [[bin]]
+name = "player"
+test = false
+bench = false
+
+[[bin]]
+name = "viewer"
+test = false
+bench = false
+
+[[bin]]
 name = "probe"
 required-features = ["probe"]
 test = false
