@@ -5943,17 +5943,23 @@ def slow_settings(qmp_path, wait, port):
     # The first time makes the file.
     press("-")
     assert wait("settings 1 saved", timeout=20), "not saved"
-    command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=2)
-    for n, (way, there) in enumerate((("m11", "mode 240p60 after"), ("bb", "mode 480p60 after"))):
-        press("-")
-        # Written 3 s after the last change: in the middle of that.
-        time.sleep(3.2)
-        assert f"settings {n + 2} saved" not in wait.log(), "saved too soon"
+    command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=6)
+
+    def meanwhile(before, way, there, count=1):
+        n = wait.log().count("saved in") + 1
+        press(*before)
+        assert f"settings {n} saved" not in wait.log(), "saved too soon"
         press(way)
-        during = f"settings {n + 2} saved" not in wait.log()
-        assert wait(f"settings {n + 2} saved", timeout=20), "not saved"
+        during = f"settings {n} saved" not in wait.log()
+        assert wait(f"settings {n} saved", timeout=20), "not saved"
         print("stall", way, "pressed while it wrote:", during, re.findall(r"settings \d+ saved in \d+ us", wait.log())[-1], flush=True)
-        assert wait(there), f"keys pressed meanwhile are lost: {way}"
+        assert wait(there, count), f"keys pressed meanwhile are lost: {way}"
+
+    # Written 3 s after the last change, or once the page is left that shows it.
+    meanwhile(["-", "@3.2"], "m11", "mode 240p60 after")
+    meanwhile(["-", "@3.2"], "bb", "mode 480p60 after")
+    press("m9", "r", "@3.2", "l")
+    meanwhile(["b"], "bm11", "mode 240p60 after", 2)
 
 
 def test_slow_settings():
