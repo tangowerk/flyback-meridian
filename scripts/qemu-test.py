@@ -1328,6 +1328,7 @@ def through_time(what, qmp_path, wait, port):
     until("reset", lambda at: at == start)
     press("[e2+4b", "@2", "]4b+e2")
     assert still() == start
+    quiet(asker(wait, port)[0])
 
 
 def in_time(what):
@@ -1353,7 +1354,8 @@ def ahead(_qmp_path, wait, port):
     line = r"lag: (\d+) vsyncs, (\d+) pictures"
 
     def lag():
-        """Of each of some presses and releases, in pictures."""
+        """Of most of some presses and releases, in pictures. Where QEMU is nearly as fast as a Pi, now and then a picture comes too late to be drawn, or
+        the next one while it is drawn: then it is one more or less."""
         time.sleep(1)
         before = len(re.findall(line, wait.log()))
         for i in range(8):
@@ -1362,31 +1364,33 @@ def ahead(_qmp_path, wait, port):
             time.sleep(0.1 + 0.013 * i)
         found = re.findall(line, wait.log())[before:]
         print("lag: vsyncs", [int(v) for v, _ in found], "pictures", [int(p) for _, p in found])
-        return {int(p) for _, p in found}
+        most, count = collections.Counter(int(p) for _, p in found).most_common(1)[0]
+        assert count >= 6, "it differs from press to press"
+        return most
 
     ask("start|/games/c64/Lag.prg", 'Ok("done")')
     assert wait("game in 384x272") and wait("it has begun "), "no game"
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (off)")')
-    assert lag() == {2} and "run-ahead:" not in wait.log(), "it isn't off by default"
+    assert lag() == 2 and "run-ahead:" not in wait.log(), "it isn't off by default"
     for value, pictures in ((2, 1), (3, 0)):
         ask(f"option|run-ahead|{value}", 'Ok("done")')
         assert wait(f"run-ahead: {value - 1} pictures"), "it doesn't hold at once"
-        assert lag() == {pictures}, f"{value - 1} ahead"
+        assert lag() == pictures, f"{value - 1} ahead"
     # A state is of the machine that isn't ahead, and so is what goes on from it.
     press("m2", "@0.3", "o")
     assert wait("S1: ") and wait("KB written"), "not saved"
     press("m3", "@0.3", "o")
-    assert lag() == {0}, "after a state"
+    assert lag() == 0, "after a state"
     # Nothing is ahead while it goes fast or back, and it goes on after that.
     press("[e2+4e", "@1", "]4e+e2", "[e2+4b", "@1", "]4b+e2")
     assert wait("forward: ") and wait("back: "), "it doesn't go fast, or not back"
-    assert lag() == {0}, "after going back"
+    assert lag() == 0, "after going back"
     # For all games in the menu, where this one goes with them again: the row behind those of the game.
     ask("option|run-ahead|0", 'Ok("done")')
     assert wait("run-ahead: 0 pictures"), "it is still on"
     press("m", "@0.3", "SS", "o", "@0.3", "ddo", "@0.3", "m")
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (1)")')
-    assert lag() == {1}, "in all games"
+    assert lag() == 1, "in all games"
     quiet(answered)
     ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1')
     press("m6")
@@ -1396,6 +1400,7 @@ def ahead(_qmp_path, wait, port):
     while "run-ahead: 1 pictures" not in wait.log().rsplit("game in 384x272", 1)[1]:
         assert time.monotonic() < end, "not in another game"
         time.sleep(0.2)
+    quiet(answered)
 
 
 def test_ahead():
@@ -1977,9 +1982,10 @@ class Sticks:
         assert out.returncode == 0 and ": clean." in out.stdout and (files is None or f"files {files}" in out.stdout), out.stdout
 
     def check(self, n, cut=False):
+        """`cut`: it was pulled out while something was written. That may have been between the two tables."""
         whole = self.folder / "check.img"
         whole.write_bytes((b"" if self.at[n] else bytes(1 << 20)) + self.files[n].read_bytes())
-        check_card(whole, cut)
+        check_card(whole, cut, behind=cut)
 
 
 def sticks(all, big, qmp_path, wait, port):
@@ -5238,6 +5244,7 @@ def game_modes(again, qmp_path, wait, port):
     # Any other mode for a moment, with whole lines.
     press("m", "@0.3", "ll", "@0.3", "M", "o", "@0.3", "8", "@0.5", "o", "@0.3", "m")
     until("cut at the border", cut)
+    quiet(asker(wait, port)[0])
 
 
 def test_game_modes():
@@ -5408,6 +5415,7 @@ def interlace(qmp_path, wait, port):
     right()
     ask("end|", 'Ok("done")')
     until("the end", (720, 480))
+    quiet(answered)
 
 
 def test_interlace():
@@ -5474,6 +5482,7 @@ def crashes(qmp_path, wait, port):
     ask("freeze|", 'Ok("done")')
     ask("end|", 'Ok("done")')
     ask("guest|", 'Ok("None ')
+    quiet(asker(wait, port)[0])
 
 
 # Far too much sound, and a wrong byte in every answer: nobody can say what comes of that, but the kernel goes on.
@@ -5506,6 +5515,7 @@ def odd(_, wait, port):
         ask("start|/good.prb", 'Ok("done")')
         ask("read|/probe/video/red", 'Ok("2 \\"32')
         ask("list|/", 'Ok("')
+    quiet(answered)
 
 
 def leaves(_, wait, port):
@@ -5873,6 +5883,7 @@ def hostile(_, wait, port):
         ask("opened|", 'Ok("')
         for number in re.findall(rf"(\d+) \S*hurt{kind}\b", re.findall(r"WORLD opened\| = .*", wait.log())[-1]):
             ask(f"shut|{number}", 'Ok("done")')
+    quiet(answered)
 
 
 def test_hostile():
