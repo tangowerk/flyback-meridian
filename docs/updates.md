@@ -18,7 +18,7 @@ the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone
 
 ## beam-update
 
-`beam-update` runs on a PC with Linux. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM), together with `beam-mcp` and `beam-record`. The three need nothing installed to start:
+`beam-update` runs on a PC with Linux. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM), together with `beam-app`, `beam-mcp` and `beam-record`. They need nothing installed to start:
 
 ```sh
 tar xzf beam-tools-x86_64-linux.tar.gz
