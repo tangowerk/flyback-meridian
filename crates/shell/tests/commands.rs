@@ -1380,12 +1380,13 @@ fn storage_in_the_network() {
     assert!(d.world.opened.is_empty());
     let card = d.run("df");
     // As a guest, and written as others do it.
-    assert_eq!(d.run("mount \"smb://192.0.2.9:4450/Public Files\" pub"), "/net/pub is there");
+    assert_eq!(d.run("mount \"smb://192.0.2.9:4450/Public Files\" pub"), "/net/pub is there\nShall pub come back after each start?\n<Not now> <Keep it>");
+    d.push(Button::Ok);
     let m = d.world.opened.pop().unwrap();
     assert_eq!((m.server.as_str(), m.port, m.share.as_str(), m.user), ("192.0.2.9", Some(4450), "Public Files", None));
     assert!(d.run("mount //nas/x PUB").contains("/net/PUB is there already"));
     // The password is typed, and nowhere to be seen.
-    for (word, says) in [("wrong7", "mount: nas: wrong user or password"), ("right", "/net/music is there")] {
+    for (word, says) in [("wrong7", "mount: nas: wrong user or password"), ("right", "whoever has the card can use it.\n<Not now> <Keep it>")] {
         d.run("mount //nas/music -u kim");
         assert!(d.last().ends_with("Password of kim for nas:"), "{}", d.last());
         d.shell.text(word);
@@ -1395,6 +1396,7 @@ fn storage_in_the_network() {
         assert!(d.last().ends_with(says), "{}", d.last());
         assert_eq!(d.world.opened.pop().unwrap().user, Some(("kim".into(), word.into())));
     }
+    // Another line is an answer, too.
     assert_eq!(d.run("mount"), "/net/pub  //192.0.2.9/Public Files as a guest: SMB 3.1.1, signed\n/net/music  //nas/music as kim: SMB 3.1.1, signed");
     assert!(d.run("mount -k music").contains("Whoever takes the card out"));
     assert!(!d.run("mount -k /net/pub").contains("card"));
@@ -1427,6 +1429,49 @@ fn storage_in_the_network() {
     assert_eq!(d.run("umount /net/MUSIC/"), "music is gone");
     assert_eq!(d.shell.folder(), "/");
     assert_eq!(d.run("umount"), "pub is gone");
+}
+
+/// Whether a share comes back after each start: only a person is asked, and once.
+#[test]
+fn a_share_may_be_kept() {
+    let mut d = desk();
+    let kept = |d: &Desk| d.world.mounts.iter().filter(|m| m.kept).map(|m| m.name.clone()).collect::<Vec<_>>();
+    let is_asked = |said: String| said.ends_with("<Not now> <Keep it>");
+    assert!(is_asked(d.run("mount //nas/music")));
+    d.push(Button::Ok);
+    assert!(!d.shell.is_asking() && kept(&d).is_empty());
+    d.run("umount music");
+    // Not again for the same one, however it is written, but for another one.
+    assert_eq!(d.run("mount //NAS:445/Music"), "/net/Music is there");
+    assert!(is_asked(d.run("mount //nas/films")));
+    // It is no question that anybody has to answer.
+    assert!(!d.shell.is_asking());
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    assert!(d.last().ends_with("films comes back after each start, until umount films"), "{}", d.last());
+    assert_eq!(kept(&d), ["films"]);
+    // `-k` says it already.
+    assert!(!d.run("mount -k //nas/a").contains("Not now"));
+    // Nobody is there in a script, in a pipe or in what runs with the start.
+    d.world.put("/home/m.sh", Kind::File, b"mount //nas/b\necho on");
+    assert_eq!(d.run("/home/m.sh"), "/net/b is there\non");
+    assert_eq!(d.run("mount //nas/c | cat"), "/net/c is there");
+    d.world.put("/home/autoexec.sh", Kind::File, b"mount //nas/d\necho on");
+    d.shell.startup("/home/autoexec.sh");
+    d.settle();
+    assert!(d.last().ends_with("on") && !d.last().contains("Not now"), "{}", d.last());
+    // A line from elsewhere isn't asked, and ends a question that is open.
+    assert!(is_asked(d.run("mount //nas/e")));
+    assert!(d.shell.exec("mount //nas/f"));
+    d.settle();
+    assert_eq!(d.shell.hear().out, b"/net/f is there\n");
+    assert_eq!(kept(&d), ["films", "a"]);
+    // From a disk it is stored there.
+    d.world.from_usb = true;
+    d.run("mount //nas/g -u kim");
+    d.shell.text("right\n");
+    d.settle();
+    assert!(d.last().contains("stored on the disk then"), "{}", d.last());
 }
 
 /// `save` and `load`: the places of an open game.

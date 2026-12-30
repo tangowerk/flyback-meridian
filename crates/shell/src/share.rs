@@ -6,6 +6,8 @@ use luneo_beam_home::{Fault, Ink, Mount, Mounted};
 
 /// The folder with all of them.
 pub const NET: &str = "/net";
+/// Whether a new one comes back after each start.
+const KEEPS: &[&str] = &["Not now", "Keep it"];
 
 pub async fn all(ctx: &Ctx) -> Vec<Mounted> {
     ctx.now(|w| w.mounts()).await
@@ -73,13 +75,36 @@ pub async fn mount(ctx: &Ctx, user: Option<String>, keeps: bool, plain: Vec<Stri
         }
     };
     ctx.status(format!("calling {server}"));
+    let whole = format!("//{server}:{}/{share}", port.unwrap_or(445)).to_lowercase();
+    let has_password = user.is_some();
     let mount = Mount { name: name.clone(), server: server.clone(), port, share, user };
     ctx.world(move |w| w.mount(&mount)).await.map_err(|f| format!("mount: {server}: {f}"))?;
-    let mut said = Vec::from([format!("{} is there", path::shown(&path::join(NET, &name)))]);
+    let there = format!("{} is there", path::shown(&path::join(NET, &name)));
     if keeps {
+        let mut said = Vec::from([there]);
         said.extend(keep(ctx, name).await?);
+        return Ok(said);
     }
-    Ok(said)
+    // Only a person who sees it, and once for each share.
+    if !ctx.screen || ctx.elsewhere || ctx.sure || ctx.port.borrow().asked_to_keep.contains(&whole) {
+        return Ok(Vec::from([there]));
+    }
+    // Also if another line is the answer.
+    ctx.port.borrow_mut().asked_to_keep.push(whole);
+    ctx.out(Out::Lines(Vec::from([text::line(Ink::Normal, there)])));
+    if asks_to_keep(ctx, &name, has_password).await { keep(ctx, name).await } else { Ok(Vec::new()) }
+}
+
+async fn asks_to_keep(ctx: &Ctx, name: &str, has_password: bool) -> bool {
+    let mut question = format!("Shall {name} come back after each start?");
+    if has_password {
+        let place = if ctx.now(|w| w.is_from_usb()).await { "disk" } else { "card" };
+        question += &format!(" What opens the server is stored on the {place} then: whoever has the {place} can use it.");
+    }
+    ctx.port.borrow_mut().optional = true;
+    let answer = ctx.ask(question, KEEPS).await;
+    ctx.port.borrow_mut().optional = false;
+    answer == 1
 }
 
 async fn keep(ctx: &Ctx, name: String) -> Res<Vec<String>> {
@@ -88,7 +113,8 @@ async fn keep(ctx: &Ctx, name: String) -> Res<Vec<String>> {
     let has_password = all(ctx).await.iter().any(|m| path::same(&m.name, &name) && m.user.is_some());
     let mut said = Vec::from([format!("{name} comes back after each start, until umount {name}")]);
     if has_password {
-        said.push("What opens it is on the card now. Whoever takes the card out can use it: better a user who may do nothing else there".into());
+        let place = if ctx.now(|w| w.is_from_usb()).await { "disk" } else { "card" };
+        said.push(format!("What opens it is on the {place} now. Whoever takes the {place} out can use it: better a user who may do nothing else there"));
     }
     Ok(said)
 }

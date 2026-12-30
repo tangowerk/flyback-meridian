@@ -357,7 +357,8 @@ const FILES: &[Command] = &[
         .more(&["It copies the system (firmware, kernel, settings, apps) from what Beam was started from to that disk or stick, and compares it. Nothing is erased or formatted.", "It has to be FAT32: from exFAT a Raspberry Pi can't start. A disk with FAT32 can be both, the home and what Beam starts from. One with exFAT stays the home, and a small stick beside it has the system, or a small partition on it: format with the word system makes both.", "To start from it switch off, take the card out and switch on. Most Raspberry Pis look at the card first, some at USB: bootdisk says which one this is, and how to get back to the card.", "Both systems have their own settings and updates, so they may have different versions. While Beam runs from the disk it doesn't touch the card."]),
     row("mount", "mount [-u user] [-k] [//server/share] [name]", "storage in the network as /net/name")
         .options("-u user  with this name there; it asks for the password\n-k  keeps it for the next start")
-        .examples("mount -u kim //nas/music\nmount -k music"),
+        .examples("mount -u kim //nas/music\nmount -k music")
+        .more(&["Whoever types it is asked once whether the share shall come back after each start. A script isn't asked: -k says it there."]),
     row("umount", "umount [name]", "store everything there and end it").examples("umount\numount music"),
     row("grow", "grow", "give the files the whole card").how(NO_FILES)
         .more(&["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
