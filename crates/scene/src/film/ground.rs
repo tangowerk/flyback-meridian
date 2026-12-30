@@ -25,6 +25,8 @@ pub const SLOT: usize = (CORNERS * 8).next_multiple_of(64);
 const ACROSS: usize = SIDE / CELLS;
 /// A square is divided when it is nearer than so many times its own side.
 const DIVIDE: f32 = 1.25;
+/// The same at night, when nobody sees it.
+const DARK: f32 = DIVIDE * 0.62;
 /// Pictures that the chip may still be drawing while the next one is written.
 const DRAWING: u32 = 2;
 
@@ -137,7 +139,7 @@ impl Ground {
                 continue;
             }
             let far = self.far(s, eye);
-            if s.level > 0 && far < DIVIDE * s.side() as f32 {
+            if s.level > 0 && far < if land.dark { DARK } else { DIVIDE } * s.side() as f32 {
                 open.extend((0..4).map(|i| Square { level: s.level - 1, x: s.x * 2 + i % 2, z: s.z * 2 + i / 2 }));
             } else {
                 found.push((far, s));

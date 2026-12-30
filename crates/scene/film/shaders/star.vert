@@ -7,10 +7,12 @@ flat out vec3 colour;
 void main() {
     vec3 d = normalize(spot.xyz);
     vec4 p = view * vec4(eye.xyz + d * 1000., 1.);
+    // Of a field's lines there are half as many as there are pixels beside each other: round is what the eye sees, but never less than most of a line.
+    float tall = size.x / size.y * size.z / to_sun.w;
     // Most are small and faint, few are large; they twinkle, more near the horizon.
-    float bright = spot.w, r = 1.1 + 2.6 * bright;
+    float bright = spot.w, r = .9 + 1.3 * bright * bright;
     float blink = 1. + (.12 + .4 * exp(-d.y * 6.)) * sin(eye.w * (5. + 6. * paint.a) + paint.a * 60.);
     colour = paint.rgb * (bright * bright * blink * lamps.y * smoothstep(0., .12, d.y));
-    gl_Position = vec4(p.xy + place * r * 2. * size.xy * p.w, 0., p.w);
+    gl_Position = vec4(p.xy + place * vec2(r, max(r * tall, .75)) * 2. * size.xy * p.w, 0., p.w);
     at = place;
 }

@@ -3,16 +3,16 @@ from night+1.2 until credits-0.6 at 50 17 middle
 title Meridian
 small comes home
 
-from credits+0.6 until credits+6.4 at 9 62 left
+from credits+0.6 until credits+6.4 at 9 15 left
 head A film that is drawn while you see it
 line Raspberry Pi 4, bare metal, no operating system
 line 50 pictures a second
 
-from credits+6.9 until credits_2-0.2 at 9 62 left
+from credits+6.9 until credits_2-0.2 at 9 15 left
 head Film, land, ship, music and program
 name tangowerk
 
-from credits_2+0.4 until credits_2+6.6 at 9 40 left
+from credits_2+0.4 until credits_2+6.6 at 9 11 left
 small With thanks to the makers of
 name Frontier: Elite II, 1993
 gap
@@ -23,7 +23,7 @@ line Dave Lowe
 head Intro sequence, additional programming
 line Peter Irvin
 
-from credits_2+7.1 until stars-0.3 at 9 40 left
+from credits_2+7.1 until stars-0.3 at 9 11 left
 head PC conversion
 line Chris Sawyer
 head Shapes and graphics
@@ -35,6 +35,6 @@ line Jacqui Lyons
 gap
 small And to Ian Bell and David Braben for Elite, 1984
 
-from last_rise+0.5 until last_rise+7.4 at 9 70 left
+from last_rise+0.5 until last_rise+7.4 at 9 13 left
 head Sounds and surfaces
 line Versilian Studios, Frank Wen, ambientCG

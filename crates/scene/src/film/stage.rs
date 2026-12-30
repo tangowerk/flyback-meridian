@@ -43,6 +43,8 @@ pub struct Land {
     /// 1 / metres of the four near materials; from where they end, metres.
     pub repeat: [f32; 4],
     pub near: f32,
+    /// At night: with fewer triangles.
+    pub dark: bool,
     /// Corner of the finer picture of the land and its side; 0: there is none.
     pub fine: [f32; 3],
 }

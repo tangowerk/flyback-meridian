@@ -167,7 +167,7 @@ impl Film {
     /// What the land's maker says about its pictures; `near`: how far the near materials reach, metres.
     pub fn land(&self, near: f32) -> Land {
         let [a, b, c, d, x, z, side, ..] = self.data.land;
-        Land { repeat: [a, b, c, d], near, fine: [x, z, side] }
+        Land { repeat: [a, b, c, d], near, dark: false, fine: [x, z, side] }
     }
 
     /// The light in which the land was painted: direction to the sun, its colour, that of the sky. `None`: the file doesn't say.
@@ -192,7 +192,7 @@ impl Film {
         let near = [Texture::Facing, Texture::Mask, Texture::Near0, Texture::Near1, Texture::Near2, Texture::Near3].into_iter().all(has);
         let night = moment.mood.night > 0.0 && has(Texture::BakedNight) && has(Texture::FineNight);
         // Nobody sees what the ground is made of in the dark.
-        let land = Land { near: if near && !night { moment.land.near } else { 0.0 }, fine: if has(Texture::Fine) { moment.land.fine } else { [0.0; 3] }, ..moment.land };
+        let land = Land { dark: moment.mood.night >= 1.0, near: if near && !night { moment.land.near } else { 0.0 }, fine: if has(Texture::Fine) { moment.land.fine } else { [0.0; 3] }, ..moment.land };
         let (slots, rest) = room.split_at_mut(self.plan.pictures);
         let squares = self.plan.squares;
         let seen = self.ground.see(&moment.camera, heights, &land, slots.get_mut(squares..squares + SQUARES * ground::SLOT)?, self.room + squares as u32, self.indices);

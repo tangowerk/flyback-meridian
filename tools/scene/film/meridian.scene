@@ -120,7 +120,7 @@ exposure credits+5 3
 stars credits-1.5  0
 stars credits+4    1
 windows night+2    0
-windows credits+0  0.6
+windows credits+0  0.24
 lamps night+0      2
 lamps credits+0    1
 cloud night+0      0.9
@@ -130,8 +130,8 @@ cloud credits+4    0.35
 shot credits_2+0
 eye credits_2+0  @pad  70 15 58
 eye stars+0      @pad  56 19 74
-to  credits_2+0  @pad -62  2 -36
-to  stars+0      @pad -70  2 -40
+to  credits_2+0  @pad -62 13 -36
+to  stars+0      @pad -70 13 -40
 ship credits_2+0 @pad 0 2.93 0
 heading credits_2+0 38
 legs credits_2+0 1
@@ -140,7 +140,7 @@ angle credits_2+0 46
 night credits_2+0 1
 exposure credits_2+0 3
 stars credits_2+0 1
-windows credits_2+0 0.6
+windows credits_2+0 0.24
 lamps credits_2+0 1
 cloud credits_2+0 0.35
 
@@ -154,7 +154,7 @@ angle stars+0    50
 night stars+0    1
 exposure stars+0 3
 stars stars+0    1.4
-windows stars+0  0.6
+windows stars+0  0.24
 lamps stars+0    1
 cloud stars+0    0.35
 
@@ -174,7 +174,7 @@ angle last_rise+0 46
 night last_rise+0 1
 exposure last_rise+0 3
 stars last_rise+0 1
-windows last_rise+0 0.6
+windows last_rise+0 0.24
 lamps last_rise+0 1
 cloud last_rise+0 0.35
 
@@ -195,7 +195,7 @@ angle finale+0    50
 night finale+0    1
 exposure finale+0 3
 stars finale+0    1.4
-windows finale+0  0.6
+windows finale+0  0.24
 lamps finale+0    1
 cloud finale+0    0.2
 shown last_stroke+1.5 1
