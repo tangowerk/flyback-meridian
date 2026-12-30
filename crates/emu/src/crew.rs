@@ -1,4 +1,6 @@
-//! More than one processor for one machine.
+//! More than one processor for one machine, and the graphics chip.
+
+use core::ops::Range;
 
 /// A piece of work for one processor.
 pub type Job<'a> = &'a mut (dyn FnMut() + Send);
@@ -38,8 +40,8 @@ pub trait Chip: Sync {
     /// Does one after the other and returns when the last one is done. At most [`DRAWS`].
     fn draw(&self, jobs: &[Draw]);
 
-    /// The chip sees what was written there, and whoever reads there sees what the chip has written. Whole pieces of 64 bytes.
-    fn share(&self, memory: &[u8]);
+    /// The chip sees what was written at these addresses, and whoever reads there sees what the chip has written.
+    fn share(&self, memory: Range<usize>);
 }
 
 pub const DRAWS: usize = 16;

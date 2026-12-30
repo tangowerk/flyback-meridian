@@ -169,7 +169,35 @@ from_el0:
     msr     daifclr, #2                 // as it was before the exception
     ret
 
-// None of them returns, except for a guest that is done: an exception is reported, and the only interrupt is core 0 stopping another core
+// An app from a file lets the graphics chip draw (chip.rs) and goes on behind the svc. For it that is a call like any other, and it finds nothing of
+// the kernel's in the registers. Core 0 can stop this core meanwhile.
+draws:
+    stp     x29, x30, [sp, #-48]!
+    mrs     x2, elr_el1
+    mrs     x3, spsr_el1
+    stp     x2, x3, [sp, #16]
+    mrs     x4, tpidrro_el0
+    str     x4, [sp, #32]
+    and     x4, x4, #3
+    msr     tpidrro_el0, x4
+    msr     daifclr, #2
+    bl      app_draws
+    msr     daifset, #2
+    ldp     x2, x3, [sp, #16]
+    msr     elr_el1, x2
+    msr     spsr_el1, x3
+    ldr     x4, [sp, #32]
+    msr     tpidrro_el0, x4
+    .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18
+    mov     x\n, xzr
+    .endr
+    .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    movi    v\n\().2d, #0
+    .endr
+    ldp     x29, x30, [sp], #48
+    eret
+
+// None of them returns, except for a guest that is done or draws: an exception is reported, and the only interrupt is core 0 stopping another core
 // (gic.rs).
 .macro vector kind
     .balign 0x80
@@ -218,6 +246,9 @@ vectors:
     mov     w10, #0x56000000            // svc #0
     cmp     x9, x10
     b.eq    from_el0
+    add     w10, w10, #2                // svc #2
+    cmp     x9, x10
+    b.eq    draws
     mov     x4, x0                      // what it says with svc #1
     mov     x5, x1
     mov     x0, #8

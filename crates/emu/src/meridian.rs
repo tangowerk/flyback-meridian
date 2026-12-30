@@ -62,6 +62,11 @@ fn address<T>(memory: &[T]) -> u32 {
     memory.as_ptr() as usize as u32
 }
 
+fn share<T>(chip: &dyn Chip, memory: &[T]) {
+    let from = memory.as_ptr() as usize;
+    chip.share(from..from + size_of_val(memory));
+}
+
 /// The music, decoded a little ahead: 48000 samples a second, each frame of the file has the same size (192 kbit/s).
 struct Music {
     decoder: Box<nanomp3_core::Decoder>,
@@ -232,7 +237,7 @@ impl Reading {
         let to = to.ok_or_else(damaged)?;
         pieces.take(&self.waiting[..packed], to).ok_or_else(damaged)?;
         if let Some(chip) = chip {
-            chip.share(to);
+            share(chip, to);
         }
         self.waiting.drain(..packed);
         Ok(true)
@@ -270,7 +275,7 @@ impl Scenes {
     fn write(&mut self, field: u32, heights: &[u8], room: &mut [u8], page: u32, chip: &dyn Chip) -> Option<Written> {
         let moment = self.moment(field);
         let (tasks, written, _) = self.film.write(heights, room, &moment, Surface::page(page, WIDTH, LINES, WIDTH * 4))?;
-        written.into_iter().filter_map(|(from, len)| room.get(from..from + len)).for_each(|part| chip.share(part));
+        written.into_iter().filter_map(|(from, len)| room.get(from..from + len)).for_each(|part| share(chip, part));
         Some(Written { field, page, tasks })
     }
 }
@@ -310,7 +315,7 @@ impl Work {
             return Err(damaged());
         }
         let chip = crew.chip().ok_or(NO_CHIP)?;
-        [&mut self.file, &mut self.room].into_iter().for_each(|m| chip.share(m.all()));
+        [&mut self.file, &mut self.room].into_iter().for_each(|m| share(chip, m.all()));
         self.scenes = Some(Box::new(scenes));
         Ok(true)
     }
@@ -360,7 +365,12 @@ impl Work {
         let (mut next, mut unpacked) = (None, Ok(false));
         let (reading, room, player) = (&mut self.reading, &mut self.room, &mut self.music);
         crew.work(&mut [
-            &mut || draw(chip, &now.tasks),
+            &mut || {
+                // What the CPU has of the picture before would go over this one later, and what it has read is old then.
+                share(chip, out);
+                draw(chip, &now.tasks);
+                share(chip, out);
+            },
             &mut || next = is_next.then(|| scenes.write(field + 1, heights_there, room.all(), later, chip)),
             &mut || {
                 unpacked = reading.unpack(before, &heights, after, Some(chip));
@@ -570,7 +580,7 @@ mod tests {
             self.lists.fetch_add(jobs.len(), Ordering::Relaxed);
         }
 
-        fn share(&self, _: &[u8]) {}
+        fn share(&self, _: Range<usize>) {}
     }
 
     impl Crew for Fake {
@@ -624,6 +634,7 @@ mod tests {
 
     /// With the real data, if it has been made here (tools/scene/film/app.py): the whole film, from the first to the last picture.
     #[test]
+    #[ignore = "needs its data (tools/scene/film/app.py), and --release"]
     fn from_beginning_to_end() {
         let Ok(data) = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/scene/film.pieces")) else { return };
         let (mut film, chip) = (Meridian::load(), Fake::default());

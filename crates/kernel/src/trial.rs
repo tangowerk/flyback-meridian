@@ -4,7 +4,7 @@
 use crate::chip_map::{self, Map};
 use crate::film::Spread;
 use crate::v3d::{GPU_MEMORY, Gpu, Progress, Work, finish, memory};
-use crate::{display::Display, mailbox, mmu, println, restart, time};
+use crate::{display::Display, mailbox, mmu, println, restart, time, v3d};
 use alloc::{vec, vec::Vec};
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use luneo_beam_scene::{Frame, Screen, chip::{Chip, Job, Target}, trial::{Kind, Trial}};
@@ -74,6 +74,9 @@ pub fn ask(line: &str, gpu: &mut Gpu, display: &mut Display) -> bool {
 }
 
 fn draw(line: &str, gpu: &mut Gpu, display: &mut Display) -> Option<&'static str> {
+    if line == "tiles" {
+        return if gpu.take() { tiles(gpu) } else { Some("no graphics chip") };
+    }
     if line == "map" {
         return if gpu.take() { map(gpu) } else { Some("no graphics chip") };
     }
@@ -144,6 +147,35 @@ fn hang(gpu: &mut Gpu) -> Option<&'static str> {
     let first = start as u32;
     gpu.begin(Work { bin: [first, first + 64], render: [first, first + 64], lists: [first + 0x10000, 0x10000], more: [0; 2], state: first + 0x2000 });
     Some(if finish(gpu) { "it didn't hang" } else { "the graphics chip gave up" })
+}
+
+/// `3d|tiles`: what a list gets that stores tiles without having drawn or emptied them. What was drawn before, unless `v3d::tiles` has emptied them, or a reset.
+fn tiles(gpu: &mut Gpu) -> Option<&'static str> {
+    const PIXELS: usize = 512 * 64;
+    let (width, height) = (320, 240);
+    let mut picture = vec![0u32; width * height + 16];
+    let mut seen = vec![0u32; PIXELS + 16];
+    let (skip, first) = (picture.as_ptr().align_offset(64), seen.as_ptr().align_offset(64));
+    let mut left = [0; 3];
+    let ways: [fn() -> bool; 3] = [|| true, || v3d::go_through(v3d::tiles(true, None)), v3d::renew];
+    for (left, way) in left.iter_mut().zip(ways) {
+        let mut stage = Stage::new(Kind::from_name("land")?, 5000, Screen { width, height, smooth: true })?;
+        let target = Target { address: picture[skip..].as_mut_ptr() as u32, pitch: width as u32 * 4 };
+        mmu::clean_invalidate(target.address as usize, width * height * 4);
+        gpu.begin(work(&stage.write(0.0, target)?, target, height));
+        if !finish(gpu) || !way() {
+            return Some("not drawn");
+        }
+        let at = seen[first..].as_mut_ptr() as usize;
+        mmu::clean_invalidate(at, PIXELS * 4);
+        if !v3d::go_through(v3d::tiles(false, Some((at as u32, 512 * 4)))) {
+            return Some("not stored");
+        }
+        mmu::clean_invalidate(at, PIXELS * 4);
+        *left = seen[first..first + PIXELS].iter().filter(|p| **p != 0).count();
+    }
+    println!("SCENE tiles: {} of {PIXELS} pixels are left of the picture before, {} after they were emptied, {} after a reset", left[0], left[1], left[2]);
+    Some(if left[1] == 0 { "empty" } else { "NOT EMPTY" })
 }
 
 /// `3d|map`: whether the chip's MMU keeps it where it may be. The same picture each time, but some part of it lies where the chip has no right to:

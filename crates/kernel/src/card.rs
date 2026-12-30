@@ -429,6 +429,8 @@ pub struct Shelf {
     changed: Option<u64>,
     /// The list of games may not be right any more.
     old: bool,
+    /// Apps that aren't built in and have their file, and whether that may be otherwise by now.
+    apart: (Vec<System>, bool),
     /// Grows whenever there are other states than before.
     states: u32,
     /// What `tree` is changing is the room for the first one of `saves`.
@@ -622,7 +624,7 @@ impl Shelf {
             // SAFETY: the caller calls once.
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), lost: None, rooms: Vec::new(),
-            tree: None, place: Default::default(), tree_of: 0, tree_on: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
+            tree: None, place: Default::default(), tree_of: 0, tree_on: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, apart: (Vec::new(), true), states: 0, reserves: false, counts: false, tickets: (0, 0),
             home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
         }
     }
@@ -892,6 +894,7 @@ impl Shelf {
             }
             // Whoever asks may have put another card in.
             self.files = None;
+            self.apart.1 = true;
         }
         if self.library.state() == State::Reading {
             let start = time::micros();
@@ -912,7 +915,26 @@ impl Shelf {
         }
         self.settle();
         self.poll_sticks();
+        if self.apart.1 && !self.careful && self.home.is_known() && self.library.state() != State::Reading {
+            self.look_for_apps();
+        }
         None
+    }
+
+    fn look_for_apps(&mut self) {
+        let mut there = Vec::new();
+        for system in System::ALL.iter().filter(|s| s.about().draws) {
+            match self.find(User::Lists, &alloc::format!("/apps/{}.{}", system.folder(), luneo_beam_app::ENDING)) {
+                Poll::Pending => return,
+                Poll::Ready(found) => there.extend(found.is_ok().then_some(*system)),
+            }
+        }
+        self.apart = (there, false);
+    }
+
+    /// Whether it is built in, or there is a file with it.
+    pub fn has_app(&self, system: System) -> bool {
+        !system.about().draws || self.apart.0.contains(&system)
     }
 
     /// How much room is left, at once if that is noted on the card. Then it is counted while nobody needs the card, for the next one who asks.
@@ -1248,6 +1270,7 @@ impl Shelf {
             return;
         }
         self.changed = Some(time::micros());
+        self.apart.1 |= path.split('/').any(|f| f.eq_ignore_ascii_case("apps"));
         if let Some(files) = &mut self.files {
             files.others_wrote();
         }

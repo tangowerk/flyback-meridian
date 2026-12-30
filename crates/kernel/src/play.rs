@@ -525,6 +525,9 @@ impl Program {
     fn poll(&mut self, system: System, shelf: &mut Shelf) -> Poll<Result<(), String>> {
         const PIECE: usize = 16 << 10;
         let path = format!("/apps/{}.{}", system.folder(), app::ENDING);
+        // Until apps bring data of their own.
+        #[cfg(feature = "film-test")]
+        let path = if system == System::Meridian { format!("{}/meridian.app", crate::film_test::FOLDER) } else { path };
         match self {
             Program::There(_) => return Poll::Ready(Ok(())),
             Program::New => {
@@ -2345,6 +2348,9 @@ impl Play {
         shelf.careful = self.runs() && !self.frozen;
         crate::sd::be_careful(shelf.careful);
         // First, so that nothing below meets a machine that has just crashed.
+        if cores::has_failed() {
+            gpu.after_crash();
+        }
         if let Some(why) = cores::take_failure()
             && let Some(event) = self.guest_crashed(why, audio)
         {
@@ -2418,6 +2424,7 @@ impl Play {
                     self.room = room;
                     self.has_past = state.is_some();
                     let options = self.memory.options.clone();
+                    gpu.leaves(room);
                     self.give(Box::new(Bench {
                         room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
                         side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, later: Later::default(), resumed: false, changed: false, wish: None, told: None, content: false, ran: None,
@@ -2520,6 +2527,18 @@ impl Play {
                 // A hard disk needn't wait for the next picture, nor for somebody who comes back from the menu.
                 if self.memory.is_content() && (paused || !self.pace.begins_within(0, time::micros()) && self.bench.as_ref().is_some_and(|b| b.told.is_some())) {
                     self.settle(shelf);
+                }
+                // One that draws with the graphics chip has to have it before its next picture.
+                if !paused
+                    && let Some((room, open)) = self.bench.as_ref().and_then(|b| Some((b.room, cores::seen_by_chip(b.room)?)))
+                    && !gpu.lend(room, open)
+                {
+                    if gpu.poll() == Drawn::Failed {
+                        println!("game: {} can't have the graphics chip", self.title);
+                        self.told = Some(format!("{} needs the graphics chip, which doesn't answer", self.title));
+                        self.end();
+                    }
+                    return event;
                 }
                 if !paused
                     && self.pace.due
@@ -3222,7 +3241,8 @@ impl Play {
             #[cfg(feature = "test-keys")]
             self.lag.draws(self.frame);
             let target = (display.fb.page_address(page), display.fb.pitch);
-            let chip = display.has_hardware() && !mode.is_scart() && {
+            // One that draws with the chip itself keeps it.
+            let chip = display.has_hardware() && !mode.is_scart() && cores::seen_by_chip(self.room).is_none() && {
                 timed(Part::CleanBefore, || display.fb.give_to_chip(page));
                 gpu.start(look, self.size, size, target, self.picture.pixels())
             };
@@ -3355,6 +3375,8 @@ impl Asking {
         }
         // Only names, no ways to other folders, and nothing that isn't its business.
         let path = |file: &str| if system.about().shared.contains(&file) && matches!(self.wish, Wish::Read { .. }) { Some(file.to_string()) } else { (!file.contains('/') && system.can_load(file)).then(|| format!("{folder}/{file}")) };
+        #[cfg(feature = "film-test")]
+        let path = |file: &str| if system == System::Meridian && file == "?" { Some(format!("{}/film.pieces", crate::film_test::FOLDER)) } else { path(file) };
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {

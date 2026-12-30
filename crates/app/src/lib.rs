@@ -26,7 +26,9 @@ use core::ops::Range;
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
 pub const CONTRACT: u32 = 2;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
-pub const KNOWN: u32 = 0;
+pub const KNOWN: u32 = CHIP;
+/// It draws with the graphics chip itself: `svc #2` (kernel, chip.rs).
+pub const CHIP: u32 = 1 << 1;
 /// Where the program finds itself: behind all memory and devices that there are.
 pub const BASE: usize = 0x2_0000_0000;
 /// What each app has, with everything in it.

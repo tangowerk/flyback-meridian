@@ -163,8 +163,8 @@ fn with_kind(mut entry: Entry) -> Entry {
     entry
 }
 
-fn apps() -> impl Iterator<Item = Entry> {
-    System::ALL.iter().filter(|s| s.about().alone).map(|s| app(*s))
+fn apps(shelf: &Shelf) -> impl Iterator<Item = Entry> {
+    System::ALL.iter().filter(|s| s.about().alone && shelf.has_app(**s)).map(|s| app(*s))
 }
 
 fn app(system: System) -> Entry {
@@ -303,7 +303,7 @@ impl Turn<'_> {
         if let Some((name, _)) = nas::split(path) {
             return if name.is_empty() { Place::Net } else { Place::Card };
         }
-        if first.eq_ignore_ascii_case(APPS) && apps().next().is_some() {
+        if first.eq_ignore_ascii_case(APPS) {
             // All others are files on the card.
             return if rest.is_empty() { Place::Apps } else { System::alone(rest).map_or(Place::Card, Place::App) };
         }
@@ -487,9 +487,7 @@ impl World for Turn<'_> {
                         if self.play.opened().next().is_some() {
                             insert(&mut list, folder(OPEN));
                         }
-                        if apps().next().is_some() {
-                            insert(&mut list, folder(APPS));
-                        }
+                        insert(&mut list, folder(APPS));
                         if !self.shelf.sticks.mounts.borrow().is_empty() {
                             insert(&mut list, folder(USB));
                         }
@@ -522,7 +520,7 @@ impl World for Turn<'_> {
                 // The folder comes with the first file.
                 let files = ready!(self.shelf.list(self.user, path)).unwrap_or_default();
                 let mut list = files.into_iter().map(|f| f.entry).collect();
-                apps().for_each(|a| insert(&mut list, a));
+                apps(self.shelf).for_each(|a| insert(&mut list, a));
                 Ok(list)
             }
             Place::App(_) => Err(Fault::NotAFolder),
@@ -1063,7 +1061,7 @@ impl World for Turn<'_> {
 
     fn menus(&self) -> Menus {
         let app = |s: &System| App { folder: s.folder(), title: s.about().title, for_files: s.is_for_files() };
-        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app).map(app).collect(), ..Menus::default() };
+        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app && self.shelf.has_app(**s)).map(app).collect(), ..Menus::default() };
         if let Some(system) = self.play.system() {
             let is_app = system.about().app;
             menus.app = is_app.then(|| app(&system));

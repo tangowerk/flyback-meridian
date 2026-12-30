@@ -123,6 +123,8 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         System::Viewer => vec![("screen.bmp", bitmap(320, 200)), ("small.jpg", JPEG.to_vec()), ("photo.bmp", bitmap(1500, 1000))],
         // Its games come in pieces, and its program is a file: tests/neogeo.rs.
         System::NeoGeo => Vec::new(),
+        // Nothing without its data and the graphics chip: crates/emu/src/meridian.rs.
+        System::Meridian => Vec::new(),
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
     }
 }

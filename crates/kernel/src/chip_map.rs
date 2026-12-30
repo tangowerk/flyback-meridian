@@ -1,4 +1,4 @@
-//! What the graphics chip may see of the RAM while it works for a guest: its own MMU, with a table of ours.
+//! What the graphics chip may see of the RAM while it works for an app: its own MMU, with a table of ours.
 //!
 //! One table for all of its 4 GB, four bytes for each page of 4 KB. Where an entry is 0 there is nothing for it. Registers and bits: Linux
 //! `drivers/gpu/drm/v3d/v3d_mmu.c` and `v3d_regs.h`. Its caches lie before the MMU: they have to be empty whenever somebody else gets the chip.
@@ -163,6 +163,7 @@ pub fn violation() -> Option<Violation> {
 }
 
 /// For the log.
+#[cfg(feature = "film-test")]
 pub fn about() -> u32 {
     read(ABOUT)
 }
