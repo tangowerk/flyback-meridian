@@ -7985,7 +7985,9 @@ def test_tidy():
         end = time.monotonic() + 40
         while not answered("read|/home/end.txt|0", 'Ok("8 ', 1):
             assert time.monotonic() < end, "it never ends"
-        time.sleep(1)
+        # Not just off: the line itself is still being written into the history, and that would leave a cluster nobody has.
+        press(*typed("reboot"), ENTER)
+        assert wait("card: all written"), "not all written"
 
     log = run("tidy, from RAM", "keys", "ready", ram, extra)
     assert "tidy:" not in log
