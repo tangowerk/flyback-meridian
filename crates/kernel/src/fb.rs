@@ -174,6 +174,15 @@ impl Framebuffer {
         }
     }
 
+    /// Whether the left half of this page has more than one colour, as far as 16 points between top and bottom tell. The SCART output rounds the lower bits.
+    #[cfg(feature = "test-keys")]
+    pub fn is_mixed(&mut self, page: usize) -> bool {
+        let (x, height) = (self.width / 4, self.height);
+        let mut colours = (4..20).map(|n| height * n / 24).map(|y| self.seen(page, y)[x] & 0xC0_C0C0);
+        let first = colours.next();
+        colours.any(|c| Some(c) != first)
+    }
+
     /// Lines drawn by the CPU are in its cache first: this makes them visible to the display.
     pub fn show_lines(&mut self, page: usize, first: usize, count: usize) {
         for y in (first..first + count).filter(|_| self.nowhere.is_none()) {

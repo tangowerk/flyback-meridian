@@ -1285,3 +1285,53 @@ fn a_zip_that_wants_harm() {
     assert_eq!((d.world.data("/home/a.txt"), d.world.data("/home/b.txt")), ("fine".into(), "old".into()));
     assert!(!d.world.has("/home/b.txt.new~"));
 }
+
+/// The first start with a keyboard asks which one it is. With keys that are the same on both, or a pad; and nobody has to answer.
+#[test]
+fn asks_for_the_keyboard() {
+    let desk = || {
+        let mut w = Fake::new();
+        w.values.insert("keyboard", Setting { value: 1, min: 1, max: 2, words: &[] });
+        let mut d = Desk::new(w, "/", 40);
+        d.shell.ask_keyboard();
+        d.settle();
+        assert!(d.last().contains("Which keyboard do you have?") && d.last().contains("German"), "{}", d.last());
+        d
+    };
+    // Enter, or OK on a remote or a pad: German.
+    let mut d = desk();
+    d.push(Button::Ok);
+    d.settle();
+    assert_eq!((d.world.values["keyboard"].value, d.last().contains("keyboard 2 makes it a US one")), (1, true), "{}", d.last());
+    // To the right, then OK.
+    let mut d = desk();
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    d.settle();
+    assert_eq!(d.world.values["keyboard"].value, 2);
+    // By its letter, which is where it is on both.
+    let mut d = desk();
+    d.press(0x18);
+    d.settle();
+    assert_eq!(d.world.values["keyboard"].value, 2);
+    assert!(!d.shell.is_busy());
+    // Another line instead, Back, and a line from the network: all of them go on, and nothing was said about the keyboard.
+    let mut d = desk();
+    d.world.values.get_mut("keyboard").unwrap().value = 2;
+    assert_eq!(d.run("echo 5"), "5");
+    let mut d = desk();
+    d.push(Button::Back);
+    d.settle();
+    assert_eq!(d.run("echo 6"), "6");
+    let mut d = desk();
+    d.world.values.get_mut("keyboard").unwrap().value = 2;
+    assert!(d.shell.exec("echo 7"));
+    d.settle();
+    let heard = d.shell.hear();
+    assert_eq!((heard.done, d.world.values["keyboard"].value), (Some(0), 2));
+    // It isn't one of the lines from before, and can be asked for.
+    assert!(!d.run("history").contains("keyboard"));
+    d.shell.text("keyboard ask\n");
+    d.settle();
+    assert!(d.last().contains("Which keyboard"));
+}
