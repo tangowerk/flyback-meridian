@@ -951,7 +951,9 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         let named = w.quoted || !path::is_pattern(path::name(&w.text));
         let mut some = Vec::new();
         for f in files(ctx, core::slice::from_ref(w)).await? {
-            if named && f.is_folder() && !options.contains('d') {
+            // A .zip is a game; with a stroke behind it what is in it is meant.
+            let opens = f.is_folder() || f.entry.kind == Kind::Game && w.text.to_ascii_lowercase().ends_with(".zip/");
+            if named && opens && !options.contains('d') {
                 let mut inside = ctx.list(&f.path).await?;
                 inside.retain(|e| hidden || !path::is_hidden(&e.name));
                 in_order(&mut inside);

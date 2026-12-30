@@ -64,8 +64,11 @@ pub fn pick(zip: &str, names: &[&str], wanted: Option<&str>) -> Result<Picked, S
         if let Some(row) = &row {
             return row.clone();
         }
-        let mut all: Vec<_> = games.iter().filter(|g| g.is_with(one)).collect();
-        all.sort_by_key(|g| (g.one.map(|o| o.number), g.name));
+        let key = |g: &File| (g.one.map(|o| o.number), g.name);
+        let mut all: Vec<&File> = Vec::new();
+        for g in games.iter().filter(|g| g.is_with(one)) {
+            all.insert(all.partition_point(|a| key(a) <= key(g)), g);
+        }
         all.iter().map(|g| g.at).collect()
     };
     let one = match wanted {
@@ -106,10 +109,8 @@ fn row(games: &[File]) -> Option<Vec<usize>> {
     let small = |g: &File, i: usize| g.stem().as_bytes()[i].to_ascii_lowercase();
     let mut places = (0..stem.len()).filter(|i| games.iter().any(|g| small(g, *i) != small(first, *i)));
     let (place, None) = (places.next()?, places.next()) else { return None };
-    let mut all: Vec<(u8, usize)> = games.iter().map(|g| (small(g, place), g.at)).collect();
-    all.sort_unstable();
-    let is_row = matches!(all[0].0, b'0' | b'1' | b'a') && all.windows(2).all(|w| w[0].0 + 1 == w[1].0);
-    is_row.then(|| all.into_iter().map(|a| a.1).collect())
+    let from = games.iter().map(|g| small(g, place)).min().filter(|b| matches!(b, b'0' | b'1' | b'a'))?;
+    (0..games.len()).map(|i| games.iter().find(|g| small(g, place) as usize == from as usize + i).map(|g| g.at)).collect()
 }
 
 /// "A, B, C and 5 more"

@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time};
+use crate::{audio::Audio, card::{Shelf, User}, date, grow, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time, zipped};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_app as app;
@@ -34,6 +34,8 @@ pub struct Beam {
     starting: Option<Starting>,
     /// Who writes the first file for `/apps`, while that folder is made.
     makes_apps: Option<User>,
+    /// Those who are just looking into a .zip.
+    looks: Vec<zipped::Look>,
     /// What was chosen in the bar and is no line, for the next turn.
     pub wishes: Vec<Wish>,
     /// The system has to restart.
@@ -48,7 +50,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, wishes: Vec::new(), restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken) }
     }
 }
 
@@ -270,6 +272,27 @@ impl Turn<'_> {
         Some(Poll::Ready(result.map_err(Fault::Other)))
     }
 
+    /// What is at this path in a .zip, if there is no file of this name: `f` picks it from all that is in it. `None`: it isn't about a .zip.
+    fn in_zip<T>(&mut self, path: &str, f: impl FnOnce(&[luneo_beam_zip::Entry], &str, &str) -> Option<T>) -> Option<Answer<T>> {
+        let (file, name) = luneo_beam_emu::in_zip(path).or_else(|| luneo_beam_emu::is_zip(path).then_some((path, "")))?;
+        let user = self.user;
+        // One look for each of them: whoever asks for something else has given up the last one.
+        self.beam.looks.retain(|l| l.is_wanted() && (l.user != user || l.is_at(user, file)));
+        if self.beam.looks.iter().all(|l| l.user != user) {
+            self.beam.looks.push(zipped::Look::new(user, file));
+        }
+        let look = self.beam.looks.iter_mut().find(|l| l.user == user)?;
+        let Poll::Ready(all) = look.poll(self.shelf) else { return Some(Poll::Pending) };
+        self.beam.looks.retain(|l| l.user != user);
+        Some(Poll::Ready(all.and_then(|all| f(&all, file, name).ok_or(Fault::NotFound))))
+    }
+
+    /// Whether this user is just looking into the .zip that is meant by this path.
+    fn looks_into(&self, path: &str) -> bool {
+        let file = luneo_beam_emu::in_zip(path).map_or(path, |(file, _)| file);
+        self.beam.looks.iter().any(|l| l.is_wanted() && l.is_at(self.user, file))
+    }
+
     fn place<'p>(&mut self, path: &'p str) -> Place<'p> {
         let path = path.trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
@@ -439,7 +462,12 @@ impl World for Turn<'_> {
                     let list = ready!(self.shelf.at(self.user, "/", |t, p| t.list(p)));
                     return Poll::Ready(list.map(|l| l.into_iter().map(|f| f.entry).filter(|e| home::moves(&e.name)).collect()));
                 }
-                let list = ready!(self.shelf.at(self.user, path, |t, p| t.list(p)));
+                let list = if self.looks_into(path) { Err(Fault::NotAFolder) } else { ready!(self.shelf.at(self.user, path, |t, p| t.list(p))) };
+                if matches!(list, Err(Fault::NotFound | Fault::NotAFolder))
+                    && let Some(inside) = self.in_zip(path, |all, file, folder| zipped::list(all, file, folder))
+                {
+                    return inside;
+                }
                 // What is there of the home's folders, instead of the card's.
                 let moved = match self.shelf.home().mount().filter(|_| path.trim_matches('/').is_empty()) {
                     Some(_) => ready!(self.list_home()).unwrap_or_default(),
@@ -522,7 +550,16 @@ impl World for Turn<'_> {
                 self.shelf.sticks.find(name).map(|i| folder(&self.shelf.sticks.mounts.borrow()[i].name)).ok_or(Fault::NotFound)
             }
             Place::Card if self.shelf.home().is_disk() && path.trim_matches('/').eq_ignore_ascii_case(home::CARD) => Ok(folder(home::CARD)),
-            Place::Card => ready!(self.shelf.at(self.user, path, |t, p| t.find(p))).map(|f| with_kind(f.entry)),
+            Place::Card => {
+                let found = if luneo_beam_emu::in_zip(path).is_some() && self.looks_into(path) { Err(Fault::NotFound) } else { ready!(self.shelf.at(self.user, path, |t, p| t.find(p))) };
+                // The .zip itself isn't there either, or it would have been found.
+                if matches!(found, Err(Fault::NotFound | Fault::NotAFolder)) && luneo_beam_emu::in_zip(path).is_some()
+                    && let Some(inside) = self.in_zip(path, zipped::entry)
+                {
+                    return inside;
+                }
+                found.map(|f| with_kind(f.entry))
+            }
             Place::Open => Ok(folder(OPEN)),
             Place::Apps => Ok(folder(APPS)),
             Place::App(system) => Ok(app(system)),
@@ -884,7 +921,7 @@ impl World for Turn<'_> {
         }
         match self.place(path) {
             Place::Card => {
-                let entry = with_kind(ready!(self.shelf.at(self.user, path, |t, p| t.find(p)))?.entry);
+                let entry = ready!(self.entry(path))?;
                 if entry.kind == Kind::File && luneo_beam_emu::has_ending(&entry.name, app::ENDING) {
                     self.play.start_file(&app_of_file(path).map_err(Fault::Other)?, None);
                     self.beam.starting = Some(Starting { user: self.user, what: path.to_string(), asked: time::micros() });
