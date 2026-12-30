@@ -1,7 +1,7 @@
 //! A PC as Beam has it, with the image of a hard disk (which stays as it is): what would be on the TV set.
 //!
-//! `pc IMAGE [do ...]`; one after the other: `@N` wait N pictures, `=text` type it (`~` is Enter), `+XX` press the key with this USB usage,
-//! `!file.ppm` write the picture, `s` go on from a state in a new machine, `?` tell signal, times and size of a state.
+//! `pc IMAGE [do ...]`; one after the other: `@N` wait N pictures, `=text` type it (`~` is Enter), `+XX` press the key with this USB usage, `mX,Y` move the mouse so far and click,
+//! `!file.ppm` write the picture, `wfile.wav` write the sound since the last one, `s` go on from a state in a new machine, `?` tell signal, times and size of a state.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ struct Player {
     image: Vec<u8>,
     journal: Vec<u8>,
     times: Vec<Duration>,
+    sound: Vec<[i16; 2]>,
 }
 
 fn start() -> Emulator {
@@ -22,7 +23,7 @@ fn start() -> Emulator {
 impl Player {
     fn picture(&mut self, input: &Input) {
         let begin = Instant::now();
-        self.e.run_frame(input, &mut Vec::new());
+        self.e.run_frame(input, &mut self.sound);
         self.times.push(begin.elapsed());
         let Some(wish) = self.e.wants() else { return };
         let answer = match wish {
@@ -53,6 +54,29 @@ impl Player {
         self.wait(4);
     }
 
+    fn click(&mut self, x: i16, y: i16) {
+        let mut input = Input::default();
+        (input.mouse.x, input.mouse.y) = (x, y);
+        self.picture(&input);
+        self.wait(4);
+        (input.mouse.x, input.mouse.y, input.mouse.left) = (0, 0, true);
+        (0..6).for_each(|_| self.picture(&input));
+        self.wait(4);
+    }
+
+    fn write_sound(&mut self, name: &str) {
+        let data: Vec<u8> = std::mem::take(&mut self.sound).into_iter().flatten().flat_map(i16::to_le_bytes).collect();
+        let size = data.len() as u32;
+        let mut file = std::fs::File::create(name).unwrap();
+        file.write_all(b"RIFF").unwrap();
+        file.write_all(&(size + 36).to_le_bytes()).unwrap();
+        file.write_all(b"WAVEfmt \x10\0\0\0\x01\0\x02\0").unwrap();
+        [48_000u32, 192_000].iter().for_each(|n| file.write_all(&n.to_le_bytes()).unwrap());
+        file.write_all(b"\x04\0\x10\0data").unwrap();
+        file.write_all(&size.to_le_bytes()).unwrap();
+        file.write_all(&data).unwrap();
+    }
+
     fn write(&self, name: &str) {
         let video = self.e.video();
         let mut file = std::io::BufWriter::new(std::fs::File::create(name).unwrap());
@@ -81,7 +105,7 @@ fn usage(c: char) -> u8 {
 fn main() {
     let mut words = std::env::args().skip(1);
     let image = std::fs::read(words.next().expect("an image")).unwrap();
-    let mut p = Player { e: start(), image, journal: vec![0; 16 << 20], times: Vec::new() };
+    let mut p = Player { e: start(), image, journal: vec![0; 16 << 20], times: Vec::new(), sound: Vec::new() };
     for word in words {
         let (what, rest) = word.split_at(1);
         match what {
@@ -89,6 +113,11 @@ fn main() {
             "=" => rest.chars().for_each(|c| p.press(usage(c))),
             "+" => p.press(u8::from_str_radix(rest, 16).unwrap()),
             "!" => p.write(rest),
+            "m" => {
+                let (x, y) = rest.split_once(',').unwrap();
+                p.click(x.parse().unwrap(), y.parse().unwrap());
+            }
+            "w" => p.write_sound(rest),
             "s" => {
                 let state = p.e.save_state();
                 p.e = start();

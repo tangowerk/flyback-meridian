@@ -2,7 +2,7 @@
 resolver = "3"
 members = [
     "crates/a500", "crates/app", "crates/beam", "crates/control", "crates/crew",
-    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/mcp", "crates/menu", "crates/net", "crates/pc", "crates/pc486", "crates/pictures", "crates/proto", "crates/record", "crates/signal", "crates/video", "crates/remote", "crates/ringlet",
+    "crates/badline-core", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/mcp", "crates/menu", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/proto", "crates/record", "crates/signal", "crates/video", "crates/remote", "crates/ringlet",
     "crates/saves", "crates/shell", "crates/smb", "crates/storage", "crates/systems", "crates/term", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb", "crates/web",
 ]

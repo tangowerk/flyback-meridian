@@ -9,7 +9,8 @@ use crate::disk::Disk;
 use crate::dma::Dma;
 use crate::interrupts::Interrupts;
 use crate::keyboard::Keyboard;
-use crate::timer::Timer;
+use crate::sound::Sound;
+use crate::timer::{Timer, Wave};
 use crate::vga::{self, Vga};
 use crate::{Config, ROMS};
 
@@ -29,6 +30,7 @@ pub struct Board {
     pub disk: Disk,
     pub has_disk: bool,
     pub vga: Vga,
+    pub sound: Sound,
     /// Port 61h: the gate of the third counter, and whether the speaker hears it.
     speaker: u8,
     fast_a20: bool,
@@ -36,7 +38,7 @@ pub struct Board {
     pub said: Option<Vec<u8>>,
 }
 
-kept!(Board { speed ram interrupts timer dma keyboard clock disk has_disk vga speaker fast_a20 reset; said });
+kept!(Board { speed ram interrupts timer dma keyboard clock disk has_disk vga sound speaker fast_a20 reset; said });
 
 impl Board {
     pub fn new(config: &Config, ram: usize) -> Self {
@@ -66,6 +68,7 @@ impl Board {
             has_disk: config.sectors > 0,
             // A write some 80 ns, a read 250.
             vga: Vga::new(ram, 0xA_0000, period, [speed.div_ceil(10), speed.div_ceil(3)]),
+            sound: Sound::new(config.speed.rate()),
             speaker: 0,
             fast_a20: false,
             reset: false,
@@ -93,11 +96,13 @@ impl Board {
     /// When somebody has to look at the devices again.
     pub fn next(&self, now: u64) -> u64 {
         let clock = self.clock.next().saturating_mul(crate::timer::RATE as u64) / clock::RATE as u64;
-        self.timer.next().min(clock.saturating_add(1)).saturating_mul(self.speed).clamp(now + 1, now + STEP * self.speed)
+        self.timer.next().min(clock.saturating_add(1)).saturating_mul(self.speed).min(self.sound.next()).clamp(now + 1, now + STEP * self.speed)
     }
 
     /// All devices up to now, and their lines.
-    pub fn advance(&mut self, now: u64, coprocessor: bool) {
+    pub fn advance(&mut self, mem: &[u8], now: u64, coprocessor: bool) {
+        self.sound.advance(mem, self.ram, &mut self.dma, now);
+        self.sound.asks(&mut self.interrupts);
         let micros = self.micros(now);
         if self.timer.has_risen(now / self.speed) {
             self.interrupts.pulse(0);
@@ -144,6 +149,12 @@ impl Board {
                 v
             }
             0x3F6 if self.has_disk => self.disk.read(8, self.micros(now)),
+            0x220..=0x22F => {
+                let v = self.sound.read(port, now);
+                self.sound.asks(&mut self.interrupts);
+                v
+            }
+            0x388..=0x38B => self.sound.read_chip(port, now),
             0x3B0..=0x3DF => self.vga.input(port, now),
             0x402 if self.said.is_some() => 0xE9,
             _ => 0xFF,
@@ -160,6 +171,9 @@ impl Board {
             }
             0x40..=0x43 => {
                 self.timer.write(port, v, now / self.speed);
+                if port >= 0x42 {
+                    self.speak(now);
+                }
                 return port & 3 == 0;
             }
             0x60 | 0x64 => {
@@ -169,6 +183,7 @@ impl Board {
             0x61 => {
                 self.speaker = v;
                 self.timer.set_gate(v & 1 != 0, now / self.speed);
+                self.speak(now);
             }
             0x70 => self.clock.select(v),
             0x71 => {
@@ -193,6 +208,13 @@ impl Board {
                 self.disk.write(8, v, self.micros(now));
                 return true;
             }
+            0x220..=0x22F => {
+                self.sound.write(port, v, now);
+                self.sound.asks(&mut self.interrupts);
+                // It may have to interrupt soon.
+                return port == 0x22C;
+            }
+            0x388..=0x38B => self.sound.write_chip(port, v, now),
             0x402 => {
                 if let Some(said) = &mut self.said {
                     said.push(v);
@@ -203,9 +225,20 @@ impl Board {
         false
     }
 
-    /// What an access to a port costs: about 0.4 µs, and the data of the disk half of it.
+    /// The speaker may do something else now.
+    fn speak(&mut self, now: u64) {
+        let wave = if self.speaker & 2 != 0 { self.timer.wave(now / self.speed) } else { Wave::Still(false) };
+        self.sound.speaker(wave, self.speed, now);
+    }
+
+    /// What an access to a port costs: about 0.4 µs, and the data of the disk half of it. A sound card is behind the slow bus: programs measure
+    /// with a hundred of these whether its timer of 80 µs runs.
     fn wait(&self, port: u16) -> u64 {
-        if port == 0x1F0 { self.speed / 5 } else { self.speed / 2 }
+        match port {
+            0x1F0 => self.speed / 5,
+            0x220..=0x22F | 0x388..=0x38B => self.speed * 3 / 2,
+            _ => self.speed / 2,
+        }
     }
 }
 

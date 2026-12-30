@@ -11,15 +11,15 @@ use core::mem::take;
 
 use alloc::{boxed::Box, vec::Vec};
 
-use luneo_beam_pc::{Asked, Config, Pc as Core, SECTOR, Speed};
+use luneo_beam_pc::{Asked, Config, Pc as Core, SECTOR, Speed, Voice};
 use luneo_beam_proto::Mode;
 
 use crate::hard::{self, Image};
 use crate::input::Keys;
 use crate::state::{self, Reader};
-use crate::{Error, Game, Input, Inside, Machine, Progress, System, Told, Video, Wish, Zone};
+use crate::{Alone, Crew, Error, Game, Input, Inside, Machine, Progress, System, Told, Video, Wish, Zone};
 
-const STATE: &[u8; 4] = b"LBP1";
+const STATE: &[u8; 4] = b"LBP2";
 /// Pictures until it runs, whatever it does.
 const START: u32 = 300;
 /// So many pictures of another kind, and the signal changes.
@@ -212,12 +212,35 @@ impl Machine for Pc {
     }
 
     fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
+        self.run_frame_with(input, sound, &Alone);
+    }
+
+    /// Another processor makes the sound of the picture before.
+    fn run_frame_with(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>, crew: &dyn Crew) {
         self.way = [self.way[0] + input.mouse.x as i32, self.way[1] + input.mouse.y as i32].map(|w| w.clamp(-FAR, FAR));
         let samples = |time: u64| time * self.rate as u64 / SECOND;
         let now = self.time + SCREENS[self.screen].period();
-        sound.resize(sound.len() + (samples(now) - samples(self.time)) as usize, [0; 2]);
+        let (gone, first, before) = (self.time, samples(self.time), sound.len());
+        sound.resize(before + (samples(now) - first) as usize, [0; 2]);
         self.time = now % SECOND;
-        if self.run(input) {
+        let (rate, was_on, from) = (self.rate, self.on, self.core.cpu.count);
+        let mut voice = core::mem::take(&mut self.core.voice);
+        let mut complete = false;
+        let mut run = || complete = self.run(input);
+        let mut speak = || match rate {
+            0 => voice.skip(now - gone),
+            _ => voice.sound(now - gone, rate, first, gone, &mut sound[before..]),
+        };
+        crew.work(&mut [&mut run, &mut speak]);
+        // Switched on in between it is another machine, which counts from 0.
+        let from = if was_on && self.on && self.core.cpu.count >= from { from } else { 0 };
+        if from == 0 {
+            voice = Voice::new();
+        }
+        let speed = self.core.rate();
+        voice.hear(self.core.events(), from, speed);
+        self.core.voice = voice;
+        if complete {
             self.started = START.min(self.started + 1);
             self.choose();
         }

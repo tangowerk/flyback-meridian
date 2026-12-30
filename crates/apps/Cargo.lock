@@ -85,9 +85,18 @@ name = "luneo-beam-jit"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-opl3"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-pc486",
+]
+
+[[package]]
 name = "luneo-beam-pc"
 version = "0.1.0"
 dependencies = [
+ "libm",
+ "luneo-beam-opl3",
  "luneo-beam-pc486",
 ]
 

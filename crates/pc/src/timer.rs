@@ -1,5 +1,6 @@
 //! The three counters of the 8254. Nothing counts here: what a counter shows follows from the time, which comes in its own ticks.
 
+use luneo_beam_pc486::keep::{Keep, Keeper};
 use luneo_beam_pc486::kept;
 
 /// Ticks a second.
@@ -135,6 +136,41 @@ impl Counter {
     }
 }
 
+/// What an output does as long as nobody writes to its counter, in ticks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wave {
+    Still(bool),
+    /// Up in the first half of each round.
+    Square { since: u64, length: u32 },
+    /// Down until then.
+    Rise(u64),
+}
+
+impl Wave {
+    /// Its kind, a time and a length.
+    pub fn numbers(self) -> (u8, u64, u32) {
+        match self {
+            Wave::Still(up) => (up as u8, 0, 0),
+            Wave::Square { since, length } => (2, since, length),
+            Wave::Rise(at) => (3, at, 0),
+        }
+    }
+}
+
+impl Keep for Wave {
+    fn keep(&mut self, k: &mut Keeper) {
+        let (mut kind, mut at, mut length) = self.numbers();
+        kind.keep(k);
+        at.keep(k);
+        length.keep(k);
+        *self = match kind {
+            2 => Wave::Square { since: at, length },
+            3 => Wave::Rise(at),
+            _ => Wave::Still(kind == 1),
+        };
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Timer {
     counters: [Counter; 3],
@@ -207,6 +243,20 @@ impl Timer {
     pub fn output(&mut self, i: usize, now: u64) -> bool {
         self.counters[i].settle(now);
         self.counters[i].output(now)
+    }
+
+    /// What the speaker hears of the third one.
+    pub fn wave(&mut self, now: u64) -> Wave {
+        let c = &mut self.counters[2];
+        c.settle(now);
+        match c.mode {
+            _ if c.from == 0 => Wave::Still(c.mode != 0),
+            // Another number holds from the next round on.
+            3 if c.gate => c.next.map_or(Wave::Square { since: c.start, length: c.from }, |length| Wave::Square { since: c.rise, length }),
+            2 | 3 => Wave::Still(true),
+            _ if c.start + c.from as u64 > now => Wave::Rise(c.start + c.from as u64),
+            _ => Wave::Still(true),
+        }
     }
 
     /// Whether the first one's output has risen since the last time.
