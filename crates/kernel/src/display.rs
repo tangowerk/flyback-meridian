@@ -279,6 +279,11 @@ impl Display {
         self.seq
     }
 
+    /// Microseconds since the last vsync that was seen.
+    pub fn since_vsync(&self) -> u64 {
+        time::micros().saturating_sub(self.time_ns / 1000)
+    }
+
     /// Of a picture, interlaced of a field.
     pub fn period_ns(&self) -> u64 {
         self.period_ns
