@@ -4406,6 +4406,18 @@ def interlace(qmp_path, wait, port):
     until("without fields", (720, 288))
     press("m", "@2")
     assert sum(counts()) == 5, "somebody's mode was changed"
+    # A screen without fields and without an effect has both at once.
+    ask("mode|720p50", 'Ok("asked")')
+    end = time.monotonic() + 60
+    while True:
+        screenshot(qmp_path, "qemu-interlace")
+        _, now, _, data = (ROOT / "target/qemu-interlace.ppm").read_bytes().split(b"\n", 3)
+        seen_there = [{data[(y * 1280 + x) * 3:][:2] for x in range(1280)} for y in range(720)] if now == b"1280 720" else []
+        kinds = "".join("r" if any(p[0] > 200 and p[1] < 60 for p in line) else "g" if any(p[0] < 60 and p[1] > 200 for p in line) else "-" for line in seen_there)
+        if re.search("(rr?gg?){15}", kinds):
+            break
+        assert time.monotonic() < end, f"not both fields on a wide screen: {kinds}"
+        time.sleep(0.2)
     # In the shell and back: at once with two fields.
     ask("mode|576i50", 'Ok("asked")')
     ask("freeze|", 'Ok("done")')
