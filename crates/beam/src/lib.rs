@@ -12,6 +12,7 @@ mod door;
 mod marked;
 mod net;
 mod pass;
+pub mod places;
 mod transcript;
 mod world;
 mod zone;

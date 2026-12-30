@@ -27,7 +27,7 @@ MARK = "beam-home.txt"
 def is_system(name):
     """What the Raspberry Pi starts from. Beam lets nobody write such a file from outside; the same rule is in crates/files/src/name.rs."""
     stem, _, ending = name.lower().rpartition(".")
-    return "/" not in name and (ending in ("elf", "dat", "dtb", "cfg") or ending == "img" and stem.startswith("kernel") or name.lower() in ("config.txt", "tryboot.txt", "cmdline.txt", "bootcode.bin", "update.pub"))
+    return name.lower() in ("system/beam-a.cfg", "system/beam-b.cfg") or "/" not in name and (ending in ("elf", "dat", "dtb", "cfg") or ending == "img" and stem.startswith("kernel") or name.lower() in ("config.txt", "tryboot.txt", "cmdline.txt", "bootcode.bin", "update.pub"))
 
 
 class Failed(Exception):
@@ -170,6 +170,10 @@ def back(beam, disk, folder):
     for path in sorted((folder / "files").iterdir()):
         if path.name not in left:
             beam.sftp(f"put {'-R ' if path.is_dir() else ''}{quoted(path)} {quoted(disk + '/' + path.name if path.is_file() else disk + '/')}")
+    # Beam's settings, which it brings itself.
+    for name in system:
+        if "/" in name:
+            beam.sftp(f"rm {quoted(f'{disk}/{name}')}")
     told("written", {n: s for n, s in sums[0].items() if n not in left}, begun)
     again(beam, disk, folder, sums, without=left)
     if MARK in sums[0]:

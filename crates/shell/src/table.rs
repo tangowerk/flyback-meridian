@@ -319,6 +319,22 @@ const FILES: &[Command] = &[
     row("unzip", "unzip [-l] [-f] file.zip [name ...] [-d folder]", "take files out of a .zip").how(FINDS)
         .options("-l  only lists them\n-f -o  replaces without asking\n-d folder  to there, not to where you are")
         .examples("unzip a.zip -d games/pc\nunzip a.zip disk.img \"*.txt\""),
+    row("zip", "zip [-v] [-f] file.zip file|folder ...", "pack files and folders into a new .zip").how(FINDS)
+        .options("-f  replaces without asking\n-v  says each name\n-r -q -1 -6 -9  taken: folders go along anyway")
+        .examples("zip saves.zip /saves\nzip texts *.txt")
+        .more(&["What was in an old one of this name isn't in the new one."]),
+    row("gzip", "gzip [-d] [-c] [-k] [-f] [-t] [file ...]", "pack a file: a.txt becomes a.txt.gz").how(FILTER)
+        .options("-d  unpacks, as gunzip\n-c  into the pipe, the file stays\n-k  the file stays\n-f  replaces without asking\n-t  only looks whether it is whole\n-1 -2 -3 -4 -5 -6 -7 -8 -9 -n -q -v  taken: there is one way")
+        .examples("gzip notes.txt\nls -l / | gzip > list.gz"),
+    row("gunzip", "gunzip [-c] [-k] [-f] [-t] [file.gz ...]", "unpack a file: a.txt.gz becomes a.txt").how(FILTER)
+        .options("-c  into the pipe, the file stays\n-k  the file stays\n-f  replaces without asking\n-t  only looks whether it is whole\n-n -q -v  taken")
+        .examples("gunzip notes.txt.gz\ngunzip -k *.gz"),
+    row("zcat", "zcat [file.gz ...]", "show what is in a packed text").how(FILTER)
+        .examples("zcat notes.txt.gz\nzcat list.gz | grep txt"),
+    row("tar", "tar -c|-x|-t [-z] [-v] [-k] [-f file.tar] [-C folder] [name ...]", "many files as one: make it, take it apart, list it").how(FILTER)
+        .options("-c  makes one of these files and folders\n-x  takes all out of it, or only these\n-t  lists what is in it\n-f file  the .tar; else the pipe\n-z  packed with gzip; known by itself when it is read\n-v  says each name\n-C folder  works there, not where you are\n-k  what is there stays as it is\n-U  replaces without asking\n-O  into the pipe, not into files\n-p -a -m  taken")
+        .examples("tar -czf saves.tgz /saves\ntar xf saves.tgz -C /home")
+        .more(&["The first word goes without its -, too. Links and names that no file can have here are left out, and told."]),
     row("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below").how(FINDS | RAW)
         .options("-name -iname pattern  names like this\n-path pattern  the whole path\n-type f|d  files, or folders\n-size +100k  larger; -100k: smaller\n-mtime -7  changed in the last 7 days; +7: before\n-newer file  changed after this one\n-empty  nothing is in it\n-mindepth -maxdepth n  so many folders deep\n-prune  doesn't go into it\n-print -print0  show it\n-exec -ok command {} ;  runs it for each\n-delete  removes them\n-a -and  both; it is so anyway\n-o -or  one of both\n-not  the opposite, as !")
         .examples("find / -name \"*.sid\"\nfind . -name \"*.txt\" -mtime -7"),
@@ -378,6 +394,10 @@ const NETWORK: &[Command] = &[
         .options("-p port  if it isn't 22\n-l user  the same as user@\n-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't")
         .examples("ssh kim@pc\nssh kim@pc df -h")
         .more(&["A terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts: computers that are known, ssh hosts remove name.", "ssh pair lets a PC in here, ssh remove 1 never again, ssh off nobody."]),
+    row("scp", "scp [-r] [-P port] [-q] from ... to", "copies files to another computer and back").how(FINDS)
+        .options("-r  folders with all that is in them\n-P port  if it isn't 22\n-q  says nothing")
+        .examples("scp kim@pc:music/song.mod /home\nscp -r /home/pictures kim@pc:")
+        .more(&["name:path is there, name: alone the home there; * and ? work there, too. Keys and known computers are those of ssh."]),
     row("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer").how(FRONT | NO_FILES)
         .options(CALLS)
         .examples("telnet bbs.example 6400\ntelnet -t petscii bbs.example")
@@ -397,6 +417,14 @@ const NETWORK: &[Command] = &[
     row("dig", "dig [@server] name [kind] [+short] | -x address", "all that is known of a name").how(NO_FILES)
         .options("-t kind  a, aaaa, mx, txt ...\n-x address  the name of an address\n+short  only the answer")
         .examples("dig example.org mx\ndig +short example.org"),
+    row("curl", "curl [-o file | -O] [-s] [-L] [-I] [-f] [-d data] [-H line] address ...", "what a web server has, into the pipe or a file")
+        .options("-o file  into this one\n-O  into one with the name in the address\n-L  goes on if the server leads elsewhere\n-s  says nothing, not even errors\n-S  but errors, with -s\n-I  only the head\n-i  the head, too\n-f  a no of the server (404) is an error\n-d data  sends a form; @file, @- the pipe\n-H line  \"Name: value\", for the server\n-X word  PUT, DELETE ...\n-m seconds  no longer than this")
+        .examples("curl -LO http://example.org/a.zip\ncurl -s http://nas/list.txt | head 5")
+        .more(&["Only http, https isn't there yet. The codes are those of curl elsewhere: 6 no such name, 7 nobody there, 18 the end is missing, 22 the server said no (-f)."]).how(NO_FILES),
+    row("wget", "wget [-O file] [-P folder] [-q] address ...", "a file from a web server")
+        .options("-O file  into this one, - is the pipe\n-P folder  to there\n-H line  \"Name: value\", for the server\n-q  says nothing")
+        .examples("wget http://example.org/a.zip\nwget -P /games/c64 http://nas/new.d64")
+        .more(&["Only http, https isn't there yet."]).how(NO_FILES),
     row("nc", "nc [-u] [-w s] name port | -l port | -z name 1-99", "talk to a port, or listen at one").how(FILTER | NO_FILES)
         .options("-l  listens, until somebody calls\n-u  packets (UDP)\n-z  only whether somebody listens there\n-v  tells also who doesn't\n-p port  the own one\n-w seconds  ends after so long without a word")
         .examples("nc -z nas 1-99\necho hello | nc nas 9000"),
@@ -409,7 +437,7 @@ const DEVICE: &[Command] = &[
         .more(&["set alone shows all settings, declare the values of the shell. +e is the opposite of -e.", "In a script set $x is the same as set -- $x, unless it begins with the name of a setting."]),
     row("bluetooth", "bluetooth [on|off|pair|remove n]", "controllers without a cable").words("on off pair remove")
         .examples("bluetooth pair\nbluetooth remove 1")
-        .more(&["pair looks for a controller: hold its pairing button until its light blinks fast, then say which one is yours. pads shows what it sends.", "From then on it comes back by itself when it is switched on, as long as bluetooth is on.", "The radio's chip wants its maker's file /firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
+        .more(&["pair looks for a controller: hold its pairing button until its light blinks fast, then say which one is yours. pads shows what it sends.", "From then on it comes back by itself when it is switched on, as long as bluetooth is on.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
     row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
     row("columns", "columns [40|80]", "large letters or small ones: so many in a line").words("40 80").examples("columns\ncolumns 40")
         .more(&["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),

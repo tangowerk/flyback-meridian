@@ -6,15 +6,12 @@ use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_app::{ABOUT, ENDING, Error, HEAD, HELPERS, about, trust::{self, Noted, Sum}, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
 use luneo_beam_emu::{System, others::{self, Why}};
-use luneo_beam_home::{Answer, Entry, Kind};
+use luneo_beam_home::{Answer, Entry, Kind, places::{PROGRAMS, SYSTEM}};
 use luneo_beam_storage::home::Home;
 
 pub const FOLDER: &str = "/apps";
 /// What the last update left out for lack of room.
 pub const LEFT_OUT: &str = "/apps/left-out.txt";
-/// The apps that signed updates have brought. Only Beam itself writes there: whoever could would make an app Beam's own.
-const NOTED: &str = "/ssh/programs";
-const NOTED_FOLDER: &str = "/ssh";
 /// Those that were built with this kernel.
 static BUILT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/programs.bin"));
 /// More files of a folder aren't looked at.
@@ -43,7 +40,7 @@ pub struct Apps {
     told: bool,
     /// How often it was read what there is.
     pub times: u32,
-    /// `NOTED`, if it was read.
+    /// `PROGRAMS`, if it was read.
     noted: Option<Noted>,
 }
 
@@ -300,7 +297,7 @@ impl Shelf {
     fn noted(&mut self) -> Poll<Noted> {
         if self.apps.noted.is_none() {
             let mut text = vec![0; trust::MOST_TEXT];
-            let read = ready!(self.tree(User::Apps, |t| t.read(NOTED, 0, &mut text)));
+            let read = ready!(self.tree(User::Apps, |t| t.read(PROGRAMS, 0, &mut text)));
             self.apps.noted = Some(Noted::read(&text[..read.unwrap_or(0)]));
         }
         Poll::Ready(self.apps.noted.clone().unwrap_or_default())
@@ -309,10 +306,10 @@ impl Shelf {
     /// Notes one that a signed update brings, before it gets its place. In every turn, with a step that begins as 0; whoever is interrupted begins anew.
     pub(super) fn note_ours(&mut self, step: &mut u8, name: &str, sum: &Sum) -> Answer<()> {
         let mut noted = ready!(self.noted());
-        let new = format!("{NOTED}.new");
+        let new = format!("{PROGRAMS}.new");
         match step {
             _ if *step < 2 && (noted.has(name, sum) || trust::knows(BUILT, name, sum)) => return Poll::Ready(Ok(())),
-            0 => match ready!(self.tree(User::Update, |t| t.make_folder(NOTED_FOLDER))) {
+            0 => match ready!(self.tree(User::Update, |t| t.make_folder(SYSTEM))) {
                 Ok(()) | Err(luneo_beam_home::Fault::Exists) => {}
                 Err(why) => return Poll::Ready(Err(why)),
             },
@@ -323,7 +320,7 @@ impl Shelf {
             }
             2 => ready!(self.settled(User::Update, &new))?,
             _ => {
-                ready!(self.tree(User::Update, |t| t.replace(&new, NOTED)))?;
+                ready!(self.tree(User::Update, |t| t.replace(&new, PROGRAMS)))?;
                 self.apps.noted = None;
                 return Poll::Ready(Ok(()));
             }

@@ -42,6 +42,11 @@ pub(crate) struct New {
     pub long: Vec<u16>,
 }
 
+/// Whether a file or folder can have this name.
+pub fn is_name(name: &str) -> bool {
+    New::of(name).is_ok()
+}
+
 fn plain(c: char) -> bool {
     c.is_ascii_alphanumeric() || "!#$%&'()-@^_`{}~".contains(c)
 }

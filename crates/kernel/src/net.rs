@@ -108,6 +108,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut longest = 0;
     let (keys, sticks): (&Keys, &Sticks) = usb::host();
     let mut osd = Osd::new(settings, &mut audio, &mut display);
+    if card::settings_are_old() {
+        // They come to the new place as if somebody had changed them.
+        osd.change_nothing();
+    }
     osd.beam.receive(cfg!(feature = "receive") || card::receive(boot.origin == restart::Origin::Trial));
     let mut front = Front::new(&display, &osd);
     let mut next_words = 0;

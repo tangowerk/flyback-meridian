@@ -35,6 +35,8 @@ pub enum State {
 pub struct Caller {
     user: String,
     command: Option<String>,
+    /// SFTP, instead of a command or a terminal.
+    files: bool,
     term: String,
     size: (u16, u16),
     /// The key it must have. One that nobody knows is a question.
@@ -62,9 +64,13 @@ impl Caller {
     /// `size`: columns and rows.
     pub fn new(user: String, command: Option<String>, term: String, size: (u16, u16)) -> Self {
         Self {
-            user, command, term, size, trusted: None, met: None, login: None, password: None, tries: 0, state: State::Calls, runner: Runner::new_client_owned(), settled: true, chan: None, code: None,
+            user, command, files: false, term, size, trusted: None, met: None, login: None, password: None, tries: 0, state: State::Calls, runner: Runner::new_client_owned(), settled: true, chan: None, code: None,
             news: VecDeque::new(), unread: 0, out: Vec::new(), finished: false, resized: false,
         }
+    }
+
+    pub fn files(user: String) -> Self {
+        Self { files: true, ..Self::new(user, None, String::new(), (0, 0)) }
     }
 
     pub fn state(&self) -> &State {
@@ -227,6 +233,7 @@ impl Caller {
                 CliEvent::Authenticated => open = true,
                 CliEvent::SessionOpened(mut s) => {
                     match &self.command {
+                        _ if self.files => s.subsystem("sftp")?,
                         Some(command) => s.exec(command)?,
                         None => {
                             let term = self.term.as_str().try_into().map_err(|_| Error::BadName)?;
@@ -275,7 +282,7 @@ impl Caller {
             return Ok(false);
         }
         let mut moved = false;
-        if self.resized && self.command.is_none() {
+        if self.resized && self.command.is_none() && !self.files {
             let (cols, rows) = (self.size.0.into(), self.size.1.into());
             match self.runner.term_window_change(chan, &WinChange { cols, rows, width: 0, height: 0 }) {
                 Err(Error::BusySend { .. }) => (),
@@ -295,7 +302,7 @@ impl Caller {
             };
             self.out.drain(..n);
             moved |= n > 0;
-        } else if self.finished && self.command.is_some() {
+        } else if self.finished && (self.command.is_some() || self.files) {
             // Again and again: only the first one counts.
             match self.runner.channel_send_eof(chan) {
                 Err(Error::BusySend { .. }) => (),

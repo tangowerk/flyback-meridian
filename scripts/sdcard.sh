@@ -58,15 +58,19 @@ echo "start=$start, type=c, bootable" | sfdisk --quiet --label dos "$image"
 # The first start may give the files the whole card (crates/grow). Whoever writes this image to a card has nothing else on it.
 printf 'luneo-beam: fresh card, may grow' | dd of="$image" bs=1 seek=256 conv=notrunc status=none
 mkfs.fat -F 32 -s 1 -n LUNEO-BEAM --offset $start "$image" $(((sectors - start) / 2)) > /dev/null
-mcopy -i "$image@@$((start * 512))" "$firmware"/* $config "${LUNEO_BEAM_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
+files=$(ls -d "$firmware"/* | grep -v LICENCE)
+mcopy -i "$image@@$((start * 512))" $files $config "${LUNEO_BEAM_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
 mcopy -s -i "$image@@$((start * 512))" boot/card/* ::
-mmd -i "$image@@$((start * 512))" ::/apps ::/firmware
-mcopy -i "$image@@$((start * 512))" "$radio"/* ::/firmware/
+mmd -i "$image@@$((start * 512))" ::/apps ::/system ::/system/ssh ::/system/firmware ::/system/licenses
+mcopy -i "$image@@$((start * 512))" "$radio"/* ::/system/firmware/
 for app in $apps; do
     mcopy -i "$image@@$((start * 512))" "target/apps/$app.app" ::/apps/
 done
 scripts/licenses.py target/licenses.txt $notice
-mcopy -i "$image@@$((start * 512))" LICENSE ::/gpl-3.0.txt
-mcopy -i "$image@@$((start * 512))" target/licenses.txt ::
+mcopy -i "$image@@$((start * 512))" LICENSE ::/system/licenses/gpl-3.0.txt
+mcopy -i "$image@@$((start * 512))" target/licenses.txt "$firmware"/LICENCE* ::/system/licenses/
+# Nothing of an older kernel is on it that would have to move (crates/files/src/moving.rs).
+printf 'state: alone\n' > target/moved.txt
+mcopy -i "$image@@$((start * 512))" target/moved.txt ::/system/
 mdir -/ -b -i "$image@@$((start * 512))" ::
 ls -l "$image"

@@ -522,7 +522,7 @@ impl Net for Lines {
             Way::Listen(_) | Way::Udp(Some(_)) => return Err(fault("the port is taken")),
             Way::Udp(None) => (Kind::Udp, self.own_port(false), Stage::Open(None)),
             Way::Echo => (Kind::Echo { ident: self.random() }, 0, Stage::Open(None)),
-            Way::Ssh { to, .. } | Way::Tls { to, .. } => {
+            Way::Ssh { to, .. } | Way::Files { to, .. } | Way::Tls { to, .. } => {
                 self.check(*to.ip())?;
                 if to.port() == 0 || to.ip().is_broadcast() {
                     return Err(fault("nothing can be sent there"));
@@ -537,14 +537,16 @@ impl Net for Lines {
                 secure = Some(Box::new(secure::Secure::new(host)));
                 None
             }
-            Way::Ssh { to, host, user, command, term, size } => {
-                let name = if to.port() == SSH_PORT { host } else { format!("[{host}]:{}", to.port()) };
-                // One word in a file.
-                let name = name.chars().filter(char::is_ascii_graphic).collect();
-                Some(Box::new(Ssh { caller: Caller::new(user, command, term, size), name, trusts: false, raw: Vec::new() }))
-            }
+            Way::Ssh { to, host, user, command, term, size } => Some((to, host, Caller::new(user, command, term, size))),
+            Way::Files { to, host, user } => Some((to, host, Caller::files(user))),
             _ => None,
         };
+        let ssh = ssh.map(|(to, host, caller)| {
+            let name = if to.port() == SSH_PORT { host } else { format!("[{host}]:{}", to.port()) };
+            // One word in a file.
+            let name = name.chars().filter(char::is_ascii_graphic).collect();
+            Box::new(Ssh { caller, name, trusts: false, raw: Vec::new() })
+        });
         self.last += 1;
         let line = LineId(self.last);
         self.cables.push(Cable {

@@ -287,7 +287,7 @@ spoken. The server is a name or an address, `//nas:4450/music` has another port.
 
 **How safe that is.** With a password everything is signed: nobody on the way can change it, and a server that doesn't know the password is refused. It is encrypted only if the server
 demands it (Samba: `server smb encrypt = required`); else whoever listens in the network can read the files, and try passwords against what they heard of the login: a long one is what helps. As a guest there are neither signatures nor
-encryption. With `mount -k` what opens the server lies in `/ssh/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `beam-mcp` gets to
+encryption. With `mount -k` what opens the server lies in `/system/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `beam-mcp` gets to
 read it, but it isn't encrypted: **whoever takes the card out has it.** So give Beam a user of its own that may do nothing else on the server.
 
 Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). States and settings of games are never kept there.
@@ -463,7 +463,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [docs/https.md](docs/https.md) |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
-| `crates/zip` | files out of a .zip in small steps, and the deflate of PNG |
+| `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
 | `crates/pc`, `crates/pc486`, `crates/opl3` | the PC: its board, its processor, and the FM sound of its sound card |
 | `crates/jit` | what translators of processors have in common |
@@ -478,4 +478,4 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 
 ## License
 
-GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `licenses.txt` on the card and beside every release, and `about` in the shell says where. Two things on the card aren't free software and have licenses of their own: the Raspberry Pi's boot firmware (`LICENCE.broadcom`), only for use with a Raspberry Pi, and the program of its Bluetooth chip (`firmware/LICENSE.cypress`), only for use with chips of that maker.
+GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `/system/licenses` on the card and beside every release, and `about` in the shell says where. Two things on the card aren't free software and have licenses of their own: the Raspberry Pi's boot firmware (`LICENCE.broadcom`), only for use with a Raspberry Pi, and the program of its Bluetooth chip (`/system/firmware/LICENSE.cypress`), only for use with chips of that maker.

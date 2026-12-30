@@ -6,6 +6,7 @@ use crate::{
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
     bytes, history, info, less, marks, more,
+    pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
     path,
     regex::Regex,
@@ -26,7 +27,7 @@ use core::{future::Future, iter::Peekable, pin::Pin};
 use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Unsaid, Use, Where, Wish, Zone};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
-const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /licenses.txt, the GPL is in /gpl-3.0.txt. A card without these files: they are beside every release there.";
+const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /system/licenses. A card without these files: they are beside every release there.";
 
 /// Why there is no such command, and what may have been meant.
 pub fn unknown(name: &str) -> String {
@@ -151,6 +152,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
     };
     let command = row.name;
+    if command == "tar" {
+        pack::dashed(&mut words);
+    }
     if command == "sed" {
         // An ending may stand behind it, but never as the next word.
         let ending = |w: &Word| w.text.strip_prefix("-i").filter(|e| !w.quoted && !e.is_empty()).map(String::from);
@@ -555,6 +559,15 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "rm" => rm(ctx, args, input).await,
         "mkdisk" => return make_disk(ctx, args).await,
         "unzip" => return unzip(ctx, args).await,
+        "gzip" | "gunzip" | "zcat" => return gzip(ctx, args, input).await,
+        "tar" => return tar(ctx, args, input).await,
+        "zip" => return zip(ctx, args).await,
+        "scp" => {
+            let words: Vec<_> = args.words.iter().map(|w| w.text.clone()).collect();
+            let local = if crate::scp::is_from_here(&words)? { files(ctx, &args.words[..words.len() - 1]).await? } else { Vec::new() };
+            return crate::scp::scp(ctx, args.flags, words, local).await;
+        }
+        "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
@@ -1616,6 +1629,59 @@ async fn unzip(ctx: &Ctx, mut args: Args) -> Res<Input> {
     }
     let to = ctx.whole(args.value('d').unwrap_or_default());
     crate::unzip::unzip(ctx, file, Unzip { names, to, sure: args.has('f') || args.has('o') }).await
+}
+
+async fn gzip(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
+    let does = match args.command {
+        _ if args.has('t') => Does::Test,
+        "gzip" if !args.has('d') => Does::Pack,
+        _ => Does::Unpack,
+    };
+    let how = GzipHow { does, out: args.has('c') || args.command == "zcat", keep: args.has('k'), sure: args.has('f') };
+    if args.words.iter().all(|w| w.text == "-" && !w.quoted) {
+        let input = input.ok_or_else(|| format!("{}: which file? {}", args.command, args.usage()))?;
+        return pack::gzip(ctx, Vec::new(), Some(input), how).await;
+    }
+    pack::gzip(ctx, files(ctx, &args.words).await?, None, how).await
+}
+
+async fn tar(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
+    let does: Vec<char> = "cxt".chars().filter(|c| args.has(*c)).collect();
+    let [does] = does[..] else { return Err(format!("tar: one of -c, -x and -t. {}", args.usage())) };
+    // Where names begin. The .tar itself is named from where one is.
+    let base = ctx.find(&ctx.whole(args.value('C').unwrap_or_default())).await?;
+    if !base.is_folder() {
+        return Err(says(&base.path, &Fault::NotAFolder));
+    }
+    let file = args.value('f').filter(|f| *f != "-").map(|f| ctx.whole(f));
+    if does == 'c' {
+        if args.words.is_empty() {
+            return Err(format!("tar: which files? {}", args.usage()));
+        }
+        let there = Ctx { folder: base.path.clone(), ..ctx.clone() };
+        let files = files(&there, &args.words).await?;
+        let packed = args.has('z') || file.as_ref().is_some_and(|f| path::fits("*.gz", f) || path::fits("*.tgz", f));
+        return pack::make(ctx, Make { files, base: base.path, to: file, zip: false, packed, tells: args.has('v'), sure: args.has('U') }).await;
+    }
+    let (input, from) = match file {
+        Some(file) => {
+            let file = ctx.find(&file).await?;
+            (Files::large(ctx, &file)?, Some(file.path))
+        }
+        None => (input.ok_or_else(|| format!("tar: which file? {}", args.usage()))?, None),
+    };
+    let names = args.words.iter().map(|w| w.text.clone()).collect();
+    pack::take(ctx, input, Take { names, to: base.path, from, lists: does == 't', out: args.has('O'), keep: args.has('k'), tells: args.has('v'), sure: args.has('U') }).await
+}
+
+async fn zip(ctx: &Ctx, mut args: Args) -> Res<Input> {
+    if args.words.len() < 2 {
+        return Err(format!("zip: which .zip, and what into it? {}", args.usage()));
+    }
+    let name = args.words.remove(0);
+    let to = (name.text != "-").then(|| ctx.whole(&if path::name(&name.text).contains('.') { name.text } else { name.text + ".zip" }));
+    let files = files(ctx, &args.words).await?;
+    pack::make(ctx, Make { files, base: ctx.folder.clone(), to, zip: true, packed: false, tells: args.has('v'), sure: args.has('f') }).await
 }
 
 async fn hard_disk(ctx: &Ctx, args: Args) -> Res<Input> {

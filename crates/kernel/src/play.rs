@@ -2339,6 +2339,12 @@ impl Play {
         self.last.known.as_ref()
     }
 
+    /// Whether that is still to be read from the card.
+    pub fn looks_for_last(&self) -> bool {
+        self.last.asked.set(true);
+        !self.last.read && self.last.known.is_none()
+    }
+
     /// The path of a game that runs, and notes on the card which one was the last. In the background: nobody waits for it.
     fn remember_last(&mut self, shelf: &mut Shelf) {
         let last = &mut self.last;

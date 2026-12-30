@@ -53,12 +53,12 @@ Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other r
 By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. Tried with one of the Xbox Series X|S: all buttons and sticks, also in a game, and it comes back by itself after a restart or after it was switched off.
 Those of the PlayStation, of the Switch and most of 8BitDo speak the older kind and don't work yet; keyboards neither.
 
-1. The radio's chip wants a file of its maker. Beam's image has it, updates don't bring it. If your card doesn't have `/firmware/BCM4345C0.hcd`: put it there, from
+1. The radio's chip wants a file of its maker. Beam's image has it, updates don't bring it. If your card doesn't have `/system/firmware/BCM4345C0.hcd`: put it there, from
    [Raspberry Pi's collection](https://github.com/RPi-Distro/bluez-firmware/tree/pios/trixie/debian/firmware/broadcom). It is for the chip on the Raspberry Pi, and only for that.
 2. `bluetooth pair`, and hold the small button of the controller until its light blinks fast. Beam shows what calls; choose yours.
 3. From then on it comes back by itself when it is switched on. `bluetooth` shows those that are paired, `bluetooth remove 1` ends it for the first. `pads` shows how good the radio is, see [below](#trying-one).
 
-`bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/ssh/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller.
+`bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/system/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller.
 A controller that was paired with something else in between has to be paired again.
 
 ## Trying one
