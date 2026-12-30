@@ -444,6 +444,61 @@ fn songs_and_pictures_are_found_from_anywhere() {
 }
 
 #[test]
+fn the_disks_of_a_game_are_one() {
+    let mut d = Desk::new(Fake::new(), "/", 80);
+    let run = |d: &mut Desk, name: &str| {
+        let said = d.run(&format!("run {name}"));
+        d.world.freeze();
+        d.world.started.pop().unwrap_or(said)
+    };
+    // The second one is found first.
+    for name in ["c64/Quiet Orbit (Disk 2 of 2).d64", "c64/Quiet Orbit (Disk 1 of 2).d64", "c64/Quiet Orbit II s1.d64", "c64/Quiet Orbit II s2.d64"] {
+        d.world.put(&format!("/games/{name}"), Kind::Game, b"x");
+    }
+    assert_eq!(run(&mut d, "quiet orbit"), "/games/c64/Quiet Orbit (Disk 1 of 2).d64");
+    assert_eq!(run(&mut d, "quiet orbit ii"), "/games/c64/Quiet Orbit II s1.d64");
+    // Whoever names one gets that one.
+    assert_eq!(run(&mut d, "'quiet orbit (disk 2'"), "/games/c64/Quiet Orbit (Disk 2 of 2).d64");
+    // Two games.
+    assert_eq!(run(&mut d, "quiet"), "run: quiet: 2 names start like this");
+    // The same in another folder is another one, and so is a file of another kind. Its first disk doesn't have to be there.
+    d.world.put("/games/c64/more", Kind::Folder, b"");
+    d.world.put("/games/c64/more/Far (Disk 3).d64", Kind::Game, b"x");
+    d.world.put("/games/c64/more/Far (Disk 2).zip", Kind::Game, b"x");
+    assert_eq!(run(&mut d, "fa"), "run: fa: 2 names start like this");
+    d.world.put("/games/c64/more/Far (Disk 5).d64", Kind::Game, b"x");
+    assert_eq!(run(&mut d, "fa"), "run: fa: 2 names start like this");
+    d.run("rm -f '/games/c64/more/Far (Disk 2).zip'");
+    assert_eq!(run(&mut d, "fa"), "/games/c64/more/Far (Disk 3).d64");
+}
+
+#[test]
+fn ls_l_is_sorted_by_what_it_shows() {
+    let mut d = Desk::new(Fake::new(), "/", 80);
+    d.run("mkdir /s; cd /s");
+    // 1.9 KB and 2 KB both begin with a small digit, 900 with a large one.
+    for (name, size) in [("b.txt", 1900), ("a.txt", 900), ("C.txt", 150_000), ("d.txt", 2100)] {
+        d.world.put(&format!("/s/{name}"), Kind::File, &vec![b'x'; size]);
+    }
+    // Through a file, where each has a line of its own.
+    let run = |d: &mut Desk, line: &str| {
+        d.run(&format!("{line} > /out"));
+        d.run("cat /out")
+    };
+    let names = |text: String| text.lines().map(|l| l.split(' ').next().unwrap().to_string()).collect::<Vec<_>>().join(" ");
+    for (command, want) in [("sort size", "a.txt b.txt d.txt C.txt"), ("sort -r size", "C.txt d.txt b.txt a.txt"), ("grep txt | sort size", "a.txt b.txt d.txt C.txt"), ("sort size | head -n 2", "a.txt b.txt")] {
+        assert_eq!((names(run(&mut d, &format!("ls | {command}"))), names(run(&mut d, &format!("ls -l | {command}")))), (want.into(), want.into()), "{command}");
+    }
+    assert_eq!(names(d.run("ls -l | sort time")), names(run(&mut d, "ls | sort time")));
+    // Text as ever for all others: capitals first, and the same letters.
+    assert_eq!(names(d.run("ls -l | sort")), "C.txt a.txt b.txt d.txt");
+    let shown = d.run("ls -l");
+    assert_eq!(d.run("ls -l | cat"), shown);
+    d.run("ls -l > /list");
+    assert_eq!((d.run("cat /list"), d.run("ls -l | grep b.txt")), (shown.clone(), shown.lines().find(|l| l.starts_with("b.txt")).unwrap().to_string()));
+}
+
+#[test]
 fn games() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
     assert_eq!(d.run("go"), "go: nothing is frozen");

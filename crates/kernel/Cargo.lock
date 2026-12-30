@@ -528,6 +528,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "getrandom",
+ "luneo-beam-usb",
 ]
 
 [[package]]
@@ -636,6 +637,7 @@ dependencies = [
  "luneo-beam-record",
  "luneo-beam-remote",
  "luneo-beam-saves",
+ "luneo-beam-secure",
  "luneo-beam-shell",
  "luneo-beam-signal",
  "luneo-beam-smb",
@@ -687,6 +689,7 @@ dependencies = [
  "getrandom",
  "luneo-beam-home",
  "luneo-beam-remote",
+ "luneo-beam-secure",
  "smoltcp",
 ]
 
@@ -772,6 +775,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-secure"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-sftp"
 version = "0.1.0"
 
@@ -780,8 +787,10 @@ name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
  "luneo-beam-files",
+ "luneo-beam-games",
  "luneo-beam-home",
  "luneo-beam-sftp",
+ "luneo-beam-systems",
  "luneo-beam-tty",
  "luneo-beam-web",
  "luneo-beam-zip",

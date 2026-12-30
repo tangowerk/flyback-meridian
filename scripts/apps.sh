@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the apps that are files of their own (crates/apps), each as target/apps/NAME.app: program, name, picture, version, licence.
 # With "probe": the one for tests, and nothing else, with "probe chip" one that may use the graphics chip. With "shipped": those that no kernel has, which cards, updates and releases bring; their names
-# are printed. In LUNEO_BEAM_DATA, a folder, NAME.bin is the data of an app that reads some of its own; it ends up in the same file.
+# are printed. With "https-test": target/apps-test/https.app, the helper that only believes the made-up root of the tests. In LUNEO_BEAM_DATA, a folder, NAME.bin is the data of an app that reads some of its own; it ends up in the same file.
 set -eu
 cd "$(dirname "$0")/.."
 target=aarch64-unknown-none
@@ -28,10 +28,15 @@ neogeo 1.0
 pc 1.1 small
 radio 1.0 small
 weather 1.0 small
+https 1.0
 meridian 1.0'
 app() {
     name=$1 version=$2 needs=$3
     shift 3
+    if [ "$name" = https ]; then
+        helper https "$version" target/apps
+        return
+    fi
     case " $busy " in
         *" $name "*)
             # The names of functions as in the profile, and the level that it was made with.
@@ -41,6 +46,19 @@ app() {
     esac
     cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} $needs
 }
+# A helper isn't an app: crates/NAME, a folder for the file, features. Random numbers come from the kernel.
+helper() {
+    name=$1 version=$2 to=$3
+    shift 3
+    mkdir -p "$to"
+    CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags --cfg getrandom_backend=\"custom\"" \
+        cargo build --quiet --release --locked --manifest-path "crates/$name/Cargo.toml" --target-dir target --target $target "$@"
+    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "$to/$name.app"
+}
+if [ "${1-}" = https-test ]; then
+    helper https 1 target/apps-test --features test-root,probe
+    exit
+fi
 if [ "${1-}" = probe ]; then
     app probe 1 "${2-small}" --features probe
     exit

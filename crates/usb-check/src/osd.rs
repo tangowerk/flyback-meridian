@@ -2,7 +2,7 @@
 
 use crate::{println, time};
 use core::cell::{Cell, RefCell};
-use luneo_beam_usb::{Buttons, Key, Link, Pad, Players, Seats, Who};
+use luneo_beam_usb::{Buttons, Key, Link, Pad, Players, Seats, Swap, Who};
 
 /// Who has which place, and what the page that shows it would say.
 pub struct Keys(Cell<Players>, RefCell<Seats>);
@@ -19,6 +19,11 @@ impl Keys {
         let result = with(&mut players);
         self.0.set(players);
         result
+    }
+
+    /// As with the German layout.
+    pub fn push_of(&self, swap: Swap, key: Key, down: bool) {
+        self.push(swap.turn(key, true), down);
     }
 
     pub fn push(&self, key: Key, down: bool) {

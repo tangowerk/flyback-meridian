@@ -1,8 +1,8 @@
 //! Reports of remotes and keyboards, as keys that go down and up.
 
 use crate::Protocol;
-use crate::described::{LISTED, Moved, Reports};
-use alloc::boxed::Box;
+use crate::described::{Down, LISTED, Moved, Reports};
+use alloc::{boxed::Box, vec::Vec};
 use core::fmt;
 
 /// Usages as the HID tables number them.
@@ -39,6 +39,7 @@ impl PadKey {
 /// In place of keys, when more are down than the report can hold.
 const ROLL_OVER: u8 = 1;
 const FIRST_MODIFIER: u8 = 0xE0;
+const LAST_MODIFIER: u8 = 0xE7;
 
 /// Remembers what one endpoint's keys were doing.
 #[derive(Clone, Debug)]
@@ -46,6 +47,8 @@ pub struct Decoder {
     /// `None`: the simple reports of a keyboard.
     reports: Option<Box<Reports>>,
     keyboard: [u8; 8],
+    /// Of a keyboard that is understood by its description, for each group of its fields.
+    described: Vec<Down>,
     listed: [u16; LISTED],
     media: u32,
     system: u8,
@@ -59,12 +62,25 @@ pub struct Decoder {
 impl Decoder {
     /// `descriptor`: that of the interface's reports, empty if it doesn't give one. Of a keyboard only the simple reports are understood.
     pub fn new(protocol: Protocol, descriptor: &[u8]) -> Self {
-        let reports = (protocol != Protocol::Keyboard).then(|| Box::new(Reports::new(descriptor)));
-        Self { reports, keyboard: [0; 8], listed: [0; LISTED], media: 0, system: 0, buttons: 0, early: [0; 6], heard: false }
+        Self::with((protocol != Protocol::Keyboard).then(|| Box::new(Reports::new(descriptor, false))))
+    }
+
+    /// One by radio, which has no simple reports, or only on demand: a keyboard, a mouse, or both. `types`: whether it may write. `None`: nothing in it is known.
+    pub fn described(descriptor: &[u8], types: bool) -> Option<Self> {
+        let reports = Reports::new(descriptor, types);
+        (!descriptor.is_empty() && reports.is_of_use()).then(|| Self::with(Some(Box::new(reports))))
+    }
+
+    fn with(reports: Option<Box<Reports>>) -> Self {
+        Self { reports, keyboard: [0; 8], described: Vec::new(), listed: [0; LISTED], media: 0, system: 0, buttons: 0, early: [0; 6], heard: false }
     }
 
     pub fn is_mouse(&self) -> bool {
         self.reports.as_ref().is_some_and(|r| r.is_mouse())
+    }
+
+    pub fn is_keyboard(&self) -> bool {
+        self.reports.as_ref().is_none_or(|r| r.is_keyboard())
     }
 
     /// Bytes to ask for at once: a packet, or as many whole ones as the longest report needs.
@@ -77,7 +93,22 @@ impl Decoder {
     /// known, otherwise how far the mouse went.
     pub fn report(&mut self, data: &[u8], mut change: impl FnMut(Key, bool)) -> Option<Moved> {
         let Some(reports) = &self.reports else { return self.typed(data, change).then(Moved::default) };
-        let said = reports.read(data)?;
+        let old = all(&self.described);
+        let types = reports.typed(data, &mut self.described);
+        // It has just left the simple ones: this says anew what is down.
+        if types && self.keyboard != [0; 8] {
+            let simple = core::mem::take(&mut self.keyboard);
+            bits(simple[0], 0, |bit, _| change(Key::Keyboard(FIRST_MODIFIER + bit), false));
+            simple[2..].iter().filter(|k| **k != 0).for_each(|k| change(Key::Keyboard(*k), false));
+        }
+        tell(old, all(&self.described), &mut change);
+        let Some(said) = reports.read(data) else {
+            // By radio a keyboard may still be at the simple ones, which always have this number and length.
+            return match data {
+                [1, simple @ ..] if simple.len() == 8 && !types && reports.is_keyboard() => self.typed(simple, change).then(Moved::default),
+                _ => types.then(Moved::default),
+            };
+        };
         if let Some(new) = said.listed {
             let old = core::mem::replace(&mut self.listed, new);
             for (all, others, down) in [(old, new, false), (new, old, true)] {
@@ -156,6 +187,7 @@ impl Decoder {
         for &key in self.keyboard[2..].iter().filter(|&&k| k != 0) {
             change(Key::Keyboard(key), false);
         }
+        tell(all(&core::mem::take(&mut self.described)), Down::default(), &mut change);
         for &key in self.listed.iter().filter(|k| **k != 0) {
             change(Key::Consumer(key), false);
         }
@@ -165,6 +197,23 @@ impl Decoder {
         bits(self.system, 0, |bit, _| change(Key::System(bit), false));
         bits(self.buttons, 0, |bit, _| change(Key::Button(bit), false));
         (self.keyboard, self.listed, self.media, self.system, self.buttons) = Default::default();
+    }
+}
+
+fn all(groups: &[Down]) -> Down {
+    groups.iter().fold(Down::default(), |all, group| core::array::from_fn(|i| all[i] | group[i]))
+}
+
+/// First the modifiers, for the letters that go down with them; and what goes up before what goes down.
+fn tell(old: Down, new: Down, change: &mut impl FnMut(Key, bool)) {
+    if old == new {
+        return;
+    }
+    let has = |all: &Down, usage: u8| all[usage as usize / 32] >> (usage % 32) & 1 != 0;
+    for (usages, down) in [(FIRST_MODIFIER..=LAST_MODIFIER, false), (FIRST_MODIFIER..=LAST_MODIFIER, true), (4..=FIRST_MODIFIER - 1, false), (4..=FIRST_MODIFIER - 1, true)] {
+        for usage in usages.filter(|u| has(&new, *u) == down && has(&old, *u) != down) {
+            change(Key::Keyboard(usage), down);
+        }
     }
 }
 
@@ -377,6 +426,60 @@ mod tests {
         assert_eq!(left, list(&[("system 1", false), ("left button", false)]));
     }
 
+    /// As ZMK has it, with a bit for each key; then media keys, and a mouse: `0x85, ID` in front of each.
+    const WITH_BITS: &[u8] = &[
+        0x05, 1, 0x09, 6, 0xA1, 1, 0x85, 1, 0x05, 7, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2, 0x05, 7, 0x75, 8, 0x95, 1, 0x81, 3, //
+        0x05, 7, 0x15, 0, 0x25, 1, 0x19, 0, 0x29, 0x67, 0x75, 1, 0x95, 0x68, 0x81, 2, 0xC0, //
+        0x05, 0x0C, 0x09, 1, 0xA1, 1, 0x85, 2, 0x05, 0x0C, 0x15, 0, 0x26, 0xFF, 0x0F, 0x19, 0, 0x2A, 0xFF, 0x0F, 0x75, 16, 0x95, 6, 0x81, 0, 0xC0, //
+        0x05, 1, 0x09, 2, 0xA1, 1, 0x85, 3, 0x05, 9, 0x19, 1, 0x29, 5, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 5, 0x81, 2, 0x75, 3, 0x95, 1, 0x81, 3, //
+        0x05, 1, 0x09, 0x30, 0x09, 0x31, 0x16, 0, 0x80, 0x26, 0xFF, 0x7F, 0x75, 16, 0x95, 2, 0x81, 6, 0xC0,
+    ];
+
+    /// The usual list of six, with lights, behind an id: most keyboards by radio, Apple's among them, whose list goes on to 255.
+    const WITH_A_LIST: &[u8] = &[
+        0x05, 1, 0x09, 6, 0xA1, 1, 0x85, 1, 0x05, 7, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2, 0x95, 1, 0x75, 8, 0x81, 1, //
+        0x95, 5, 0x75, 1, 0x05, 8, 0x19, 1, 0x29, 5, 0x91, 2, 0x95, 1, 0x75, 3, 0x91, 1, //
+        0x95, 6, 0x75, 8, 0x15, 0, 0x26, 0xFF, 0, 0x05, 7, 0x19, 0, 0x29, 0xFF, 0x81, 0, 0xC0,
+    ];
+
+    #[test]
+    fn a_keyboard_with_a_bit_for_each_key() {
+        let mut d = Decoder::described(WITH_BITS, true).unwrap();
+        assert!(d.is_keyboard() && d.is_mouse());
+        // Shift and a, then b in place of a.
+        assert_eq!(feed(&mut d, &[1, 2, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), list(&[("keyboard 0xe1", true), ("keyboard 0x04", true)]));
+        assert_eq!(feed(&mut d, &[1, 2, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), list(&[("keyboard 0x04", false), ("keyboard 0x05", true)]));
+        assert_eq!(moved(&mut d, &[3, 0, 5, 0, 0xFF, 0xFF]), (5, -1, 0));
+        assert_eq!(feed(&mut d, &[2, 0xE9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), list(&[("volume up", true)]));
+        // Cut off, and one that isn't there: what is held stays.
+        assert_eq!(feed(&mut d, &[1, 0, 0]), list(&[("keyboard 0xe1", false)]));
+        assert!(d.report(&[9, 1, 2], |_, _| panic!("a key")).is_none() && d.report(&[], |_, _| panic!("a key")).is_none());
+        let mut left = Vec::new();
+        d.release(|key, down| left.push((key.to_string(), down)));
+        assert_eq!(left, list(&[("keyboard 0x05", false), ("volume up", false)]));
+        assert_eq!(feed(&mut d, &[1, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), list(&[("keyboard 0x05", true)]));
+    }
+
+    #[test]
+    fn a_keyboard_with_a_list() {
+        let mut d = Decoder::described(WITH_A_LIST, true).unwrap();
+        assert!(d.is_keyboard() && !d.is_mouse());
+        assert_eq!(feed(&mut d, &[1, 0x40, 0, 0x14, 0, 0, 0, 0, 0]), list(&[("keyboard 0xe6", true), ("keyboard 0x14", true)]));
+        // Too many: nothing changes but the modifiers.
+        assert_eq!(feed(&mut d, &[1, 0, 0, 1, 1, 1, 1, 1, 1]), list(&[("keyboard 0xe6", false)]));
+        assert_eq!(feed(&mut d, &[1, 0, 0, 0x14, 0x14, 0x28, 0, 0xFF, 0]), list(&[("enter", true)]));
+        assert_eq!(feed(&mut d, &[1, 0, 0, 0, 0, 0, 0, 0, 0]), list(&[("keyboard 0x14", false), ("enter", false)]));
+    }
+
+    #[test]
+    fn who_may_not_write_does_not() {
+        // The mouse and the media keys of it remain; of the other nothing.
+        let mut d = Decoder::described(WITH_BITS, false).unwrap();
+        assert!(!d.is_keyboard() && d.is_mouse());
+        assert!(d.report(&[1, 2, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], |_, _| panic!("a key")).is_none());
+        assert!(Decoder::described(WITH_A_LIST, false).is_none() && Decoder::described(&[], true).is_none() && Decoder::described(&[1, 2, 3], true).is_none());
+    }
+
     #[test]
     fn unknown_and_short_reports_are_refused() {
         for (protocol, data) in [(Keyboard, &[0u8; 7][..]), (Mouse, &[]), (Mouse, &[2, 1]), (Mouse, &[5, 1, 2, 3, 4])] {
@@ -393,13 +496,20 @@ mod tests {
         };
         let mut mice = 0;
         for round in 0..20_000 {
-            let mut descriptor = [&UNIFYING[..], GAMING, crate::BOOT_MOUSE][round % 3].to_vec();
+            let mut descriptor = [&UNIFYING[..], GAMING, crate::BOOT_MOUSE, WITH_BITS, WITH_A_LIST][round % 5].to_vec();
             for _ in 0..dice() % 8 {
                 let at = dice() as usize % descriptor.len();
                 descriptor[at] = dice();
             }
             descriptor.truncate(dice() as usize * 2);
-            let mut d = Decoder::new(if round % 2 == 0 { Mouse } else { Protocol::Other }, &descriptor);
+            let mut d = match round % 4 {
+                0 => Decoder::new(Mouse, &descriptor),
+                1 => Decoder::new(Protocol::Other, &descriptor),
+                _ => match Decoder::described(&descriptor, true) {
+                    Some(d) => d,
+                    None => continue,
+                },
+            };
             mice += d.is_mouse() as usize;
             assert!((1..=crate::MAX_TRANSFER).contains(&d.transfer_len(8)));
             let mut down = std::collections::HashSet::new();
@@ -413,5 +523,27 @@ mod tests {
             d.release(|key, is| assert!(!is, "{key}"));
         }
         assert!(mice > 5000, "{mice}");
+    }
+
+    /// By radio some begin with the simple reports, although they describe others.
+    #[test]
+    fn simple_reports_before_the_own_ones() {
+        const OWN: &[u8] = &[
+            0x05, 1, 0x09, 6, 0xA1, 1, 0x85, 0x20, 0x05, 7, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2, //
+            0x95, 6, 0x75, 8, 0x15, 0, 0x26, 0xFF, 0, 0x05, 7, 0x19, 0, 0x29, 0xFF, 0x81, 0, 0xC0,
+        ];
+        let mut d = Decoder::described(OWN, true).unwrap();
+        assert_eq!(feed(&mut d, &[1, 2, 0, 0x28, 0, 0, 0, 0, 0]).len(), 2);
+        // The same key goes on in the other report, or it was let go in between: either way it doesn't stay down.
+        assert_eq!(feed(&mut d, &[0x20, 0, 0x28, 0, 0, 0, 0, 0]).iter().map(|c| c.1).collect::<Vec<_>>(), [false, false, true]);
+        assert_eq!(feed(&mut d, &[0x20, 0, 0, 0, 0, 0, 0, 0]), [("enter".into(), false)]);
+        // Too long, too short, another number: nothing.
+        for data in [&[1, 0, 0, 0x28][..], &[1; 10], &[2, 0, 0, 0x28, 0, 0, 0, 0, 0]] {
+            assert!(d.report(data, |_, _| panic!()).is_none());
+        }
+        // Whatever may not type doesn't by this way, either.
+        let media = &[0x05, 0x0C, 0x09, 1, 0xA1, 1, 0x85, 2, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 1, 0x09, 0xE9, 0x81, 2, 0xC0];
+        let both = [OWN, media].concat();
+        assert!(Decoder::described(&both, false).unwrap().report(&[1, 0, 0, 0x28, 0, 0, 0, 0, 0], |_, _| panic!()).is_none());
     }
 }

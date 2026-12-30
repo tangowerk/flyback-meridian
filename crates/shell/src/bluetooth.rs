@@ -1,7 +1,7 @@
-//! `bluetooth`: controllers without a cable.
+//! `bluetooth`: controllers, keyboards and mice without a cable.
 
 use crate::work::{Ctx, Res, pause};
-use alloc::{format, string::{String, ToString}, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use luneo_beam_home::{Air, Seek};
 
 const SECONDS: u8 = 60;
@@ -9,7 +9,9 @@ const SECONDS: u8 = 60;
 const MORE_US: u64 = 2_000_000;
 /// The chip needs its patch first.
 const START_US: u64 = 15_000_000;
-const PAIR_US: u64 = 20_000_000;
+const PAIR_US: u64 = 30_000_000;
+/// Somebody has to type a code. The radio gives up earlier.
+const TYPE_US: u64 = 60_000_000;
 /// So many can be chosen from: the nearest.
 const MOST: usize = 4;
 
@@ -41,11 +43,14 @@ pub async fn bluetooth(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
         }
         _ => return Err(format!("bluetooth: {}: what about it? {}", words.join(" "), crate::table::how_to("bluetooth"))),
     }
-    let (state, paired) = air(ctx, |a| (a.state.clone(), a.paired.iter().map(|p| (p.name.clone(), p.here)).collect::<Vec<_>>())).await;
+    let (state, paired) = air(ctx, |a| (a.state.clone(), a.paired.iter().map(|p| (p.name.clone(), p.here, p.battery.clone())).collect::<Vec<_>>())).await;
     let mut said = Vec::from([format!("Bluetooth {}", if !state.is_empty() { &state } else if words.is_empty() { "is off" } else { "starts" })]);
-    said.extend(paired.iter().enumerate().map(|(i, (name, here))| format!("{}  {name}{}", i + 1, if *here { ", here" } else { "" })));
+    said.extend(paired.iter().enumerate().map(|(i, (name, here, battery))| {
+        let battery = battery.as_ref().map_or(String::new(), |b| format!(", battery {b}"));
+        format!("{}  {name}{}{battery}", i + 1, if *here { ", here" } else { "" })
+    }));
     if paired.is_empty() {
-        said.push("No controller is paired. bluetooth pair does it".into());
+        said.push("Nothing is paired. bluetooth pair does it".into());
     }
     Ok(said)
 }
@@ -57,7 +62,7 @@ async fn pair(ctx: &Ctx) -> Res<String> {
     }
     set(ctx, true).await?;
     air(ctx, |a| (a.near, a.why, a.seek) = (Vec::new(), None, Some(Seek::Look(SECONDS)))).await;
-    ctx.status("Hold the pairing button of the controller until its light blinks fast".into());
+    ctx.status("Hold the pairing button of the controller, keyboard or mouse until its light blinks".into());
     let begun = ctx.port.borrow().now;
     let mut found = None;
     let mut near = loop {
@@ -71,7 +76,7 @@ async fn pair(ctx: &Ctx) -> Res<String> {
             break near;
         }
         if now > begun + u64::from(SECONDS) * 1_000_000 {
-            return Err("bluetooth: no controller called. Those that were paired with another device need their pairing button held".into());
+            return Err("bluetooth: nothing called. What was paired with another device needs its pairing button held, or that device switched off".into());
         }
     };
     near.sort_by_key(|(_, n)| -i16::from(n.strength));
@@ -84,20 +89,23 @@ async fn pair(ctx: &Ctx) -> Res<String> {
         return Err("bluetooth: nothing is paired".into());
     };
     let place = *place;
-    let before = air(ctx, move |a| {
-        (a.seek, a.why) = (Some(Seek::Pair(place)), None);
-        a.paired.iter().filter(|p| p.here).count()
-    }).await;
-    ctx.status(format!("pairing {}", names[chosen]));
-    let begun = ctx.port.borrow().now;
+    air(ctx, move |a| (a.seek, a.why, a.code, a.done) = (Some(Seek::Pair(place)), None, None, false)).await;
+    let name = &names[chosen];
+    ctx.status(format!("pairing {name}"));
+    let (mut begun, mut shown) = (ctx.port.borrow().now, None);
     loop {
         pause().await;
-        let (why, here) = air(ctx, |a| (a.why.take(), a.paired.iter().filter(|p| p.here).count())).await;
-        if here > before {
-            return Ok(names[chosen].to_string());
+        let (why, done, code) = air(ctx, |a| (a.why.take(), core::mem::take(&mut a.done), a.code)).await;
+        if done {
+            return Ok(name.clone());
+        }
+        if code != shown {
+            shown = code;
+            begun = ctx.port.borrow().now + if code.is_some() { TYPE_US - PAIR_US } else { 0 };
+            ctx.status(code.map_or_else(|| format!("pairing {name}"), |c| format!("Type {c:06} on {name}, then Enter")));
         }
         if let Some(why) = why.or_else(|| (ctx.port.borrow().now > begun + PAIR_US).then(|| "it doesn't answer".into())) {
-            return Err(format!("bluetooth: {}: {why}", names[chosen]));
+            return Err(format!("bluetooth: {name}: {why}"));
         }
     }
 }

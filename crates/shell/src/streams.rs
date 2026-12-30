@@ -4,11 +4,11 @@ use crate::{
     path,
     safe::Writer,
     text,
-    work::{Ctx, Found, NULL, Out, Res, Target, Thing, pause, says},
+    work::{Ctx, Found, NULL, Out, Res, Tag, Target, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::String, vec, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, pin::Pin, task::Poll::{Pending, Ready}};
-use luneo_beam_home::{Fault, Ink, Item, Kind, Line};
+use luneo_beam_home::{Entry, Fault, Ink, Item, Kind, Line};
 
 pub enum Batch {
     Bytes(Vec<u8>),
@@ -368,7 +368,7 @@ impl Hex {
             text::span(Ink::Normal, numbers),
             text::span(Ink::Bright, format!("{wide}{}", bytes.iter().map(letter).collect::<String>())),
         ];
-        Thing::Row(line, Some(at))
+        Thing::Row(line, Some(Tag::Address(at)))
     }
 }
 
@@ -433,7 +433,7 @@ impl Stream for From {
                 some.retain(|t| {
                     self.seen += 1;
                     match t {
-                        Thing::Row(_, Some(at)) => *at >= self.first,
+                        Thing::Row(_, Some(Tag::Address(at))) => *at >= self.first,
                         _ => self.seen >= self.first,
                     }
                 });
@@ -720,13 +720,14 @@ impl Order {
                 let bits = (n + 0.0).to_bits();
                 if n < 0.0 { !bits } else { bits | 1 << 63 }
             }
-            (Thing::Entry(f), By::Size) => f.entry.size,
+            (Thing::Entry(Found { entry: Entry { size, .. }, .. }) | Thing::Row(_, Some(Tag::File { size, .. })), By::Size) => *size,
             // The newest first.
-            (Thing::Entry(f), By::Time) => u64::MAX - f.entry.time,
+            (Thing::Entry(Found { entry: Entry { time, .. }, .. }) | Thing::Row(_, Some(Tag::File { time, .. })), By::Time) => u64::MAX - time,
             _ => 0,
         };
         let text = thing.text();
-        let fold = self.fold || matches!(thing, Thing::Entry(_));
+        // Those of `ls -l` are only text for whoever doesn't ask for a size or time.
+        let fold = self.fold || matches!((thing, self.by), (Thing::Entry(_), _) | (Thing::Row(_, Some(Tag::File { .. })), By::Size | By::Time));
         let mut key = match self.fields {
             _ if matches!(self.by, By::Number | By::Human) => String::new(),
             None => text.clone(),

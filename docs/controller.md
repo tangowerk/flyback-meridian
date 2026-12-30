@@ -50,16 +50,26 @@ Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other r
 
 ## Without a cable
 
-By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. Tried with one of the Xbox Series X|S: all buttons and sticks, also in a game, and it comes back by itself after a restart or after it was switched off.
-Those of the PlayStation, of the Switch and most of 8BitDo speak the older kind and don't work yet; keyboards neither.
+By Bluetooth: the Xbox controllers since 2021 with their current firmware (tried with one of the Xbox Series X|S: all buttons and sticks, also in a game, and it comes back by itself after a restart or after it was switched off), those of the PlayStation 4 and 5, of the Switch and most of 8BitDo
+(**not tried with real ones yet**), Apple's Magic Keyboard with Touch ID (tried), and other keyboards and mice of both kinds of Bluetooth (**not tried with real ones yet**, either). Six devices can be connected at once. No lights, no rumble, no gyroscope.
 
 1. The radio's chip wants a file of its maker. Beam's image has it, updates don't bring it. If your card doesn't have `/system/firmware/BCM4345C0.hcd`: put it there, from
    [Raspberry Pi's collection](https://github.com/RPi-Distro/bluez-firmware/tree/pios/trixie/debian/firmware/broadcom). It is for the chip on the Raspberry Pi, and only for that.
-2. `bluetooth pair`, and hold the small button of the controller until its light blinks fast. Beam shows what calls; choose yours.
-3. From then on it comes back by itself when it is switched on. `bluetooth` shows those that are paired, `bluetooth remove 1` ends it for the first. `pads` shows how good the radio is, see [below](#trying-one).
+2. `bluetooth pair`, and hold the small button of the controller until its light blinks fast (PlayStation: Share or Create together with the PS button). Beam shows what calls; choose yours.
+   For a keyboard Beam shows six digits: type them on it, then Enter.
+3. From then on it comes back by itself when it is switched on or a key is pressed. `bluetooth` shows those that are paired, `bluetooth remove 1` ends it for the first. `pads` shows how good the radio is, see [below](#trying-one).
+   Behind what is connected stands how full its battery is (`battery 80 %`, or `medium`), if it says so and Beam knows how to read it: some say it only when it changes. **Not tried with real ones yet.**
 
-`bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/system/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller.
-A controller that was paired with something else in between has to be paired again.
+`bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/system/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller, or read what a keyboard types.
+What was paired with something else in between has to be paired again. A keyboard that is still paired with a computer goes there first: switch Bluetooth off on the computer meanwhile.
+
+A keyboard is only paired with the digits typed on it, and keys only count on an encrypted connection with a full key. Whatever was paired without digits can play and point, but not type.
+With most keyboards the two radios make their key from the digits, or check it with them: then nobody can sit in between. Some say of themselves that they have no keys for that, among them Apple's Magic Keyboard.
+With those the connection is made first, and Beam then waits for the digits as ordinary keys; until they are right nothing else hears them, and after wrong ones or 40 seconds the keyboard is forgotten again.
+That shows that the keyboard in your hands is the one that is connected. It is weaker, though: somebody nearby with the right equipment who sits in between **while you pair** and passes everything on wouldn't be noticed, and could read what is typed from then on.
+Whoever comes later finds a connection that is encrypted already. A keyboard that says it has keys for a code has to use them.
+Apple's keyboards in the ISO form (with a key between the left shift and the first letter) name that key and the one left of 1 the wrong way round; Beam puts it right, also by cable. One that doesn't say its form counts as ISO with a German layout.
+Beam can't be found by others, and only devices that are paired get an answer.
 
 ## Trying one
 

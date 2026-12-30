@@ -69,12 +69,20 @@ server min protocol = SMB2_02
         end = time.monotonic() + 15
         while True:
             with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", self.port), 1):
-                return
-            assert self.process.poll() is None and time.monotonic() < end, (self.folder / "log/out").read_text() + self.log()
+                if self.is_whole():
+                    return
+            if self.process.poll() is not None or time.monotonic() > end:
+                self.stop()
+                raise AssertionError("the server didn't come up: " + (self.folder / "log/out").read_text() + self.log())
             time.sleep(0.05)
 
+    def is_whole(self):
+        """Its port is open before its notify daemon has said its name, a process of its own. Until then it answers whoever wants a share with
+        NT_STATUS_NO_MEMORY (c0000017), however much memory there is."""
+        return subprocess.run(["smbcontrol", "-s", self.conf, "-t", "2", "notify-daemon", "ping"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
     def log(self):
-        return "".join(p.read_text(errors="replace") for p in (self.folder / "log").glob("smbd*"))
+        return "".join(p.read_text(errors="replace") for p in (self.folder / "log").glob("log.smbd*"))
 
     def stop(self):
         """With all its children: only those of the group that was made for it."""
@@ -90,7 +98,7 @@ server min protocol = SMB2_02
 
 
 def there_is_samba():
-    return bool(shutil.which("smbd") and shutil.which("pdbedit"))
+    return all(map(shutil.which, ["smbd", "pdbedit", "smbcontrol"]))
 
 
 class Client:

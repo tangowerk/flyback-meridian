@@ -22,9 +22,11 @@ use crate::{
     when,
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
-use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, string::String, vec, vec::Vec};
 use core::{future::Future, iter::Peekable, pin::Pin};
+use luneo_beam_games::OneOf;
 use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Where, Wish, Zone};
+use luneo_beam_systems::{System, is_zip};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
 const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowerk\n\nFree software: you may use it, pass it on and change it under the GNU General Public License, version 3. There is no warranty, as far as the law allows.\n\nSource: github.com/tangowerk/luneo-beam\n\nIt has work of others in it, among them badline, font8x8 by Daniel Hepper, the drive sounds of VICE (Kajtar Zsolt) and WinUAE (James Bagg, Toni Wilen), smoltcp, sunset and many more crates of Rust. All of them with their licenses are in /system/licenses. A card without these files: they are beside every release there.";
@@ -43,6 +45,9 @@ pub fn unknown(name: &str) -> String {
     let known = table::NEARLY.iter().find(|f| f.0.split(' ').any(|n| path::same(n, name))).and_then(|f| table::find(f.1));
     known.map_or_else(|| format!("{name}: no such command. help shows them all"), |c| format!("{name}: no such command. Here it is {}: {}", c.name, c.what))
 }
+
+/// `"$x"` with nothing in it. As a path it would be the folder one is in, and `rm -r "$x"` would empty that.
+pub const NO_NAME: &str = "\"\": not found";
 
 /// Where games and files for apps are looked for that are not in the folder one is in.
 const GAMES: [&str; 3] = ["/games", "/music", "/pictures"];
@@ -131,6 +136,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
     let first = words.remove(0);
     let row = match table::find(&first.text).filter(|c| !c.is_shell()) {
         Some(row) => row,
+        // As a path it would be the folder one is in: `"$x"` with nothing in it.
+        None if first.text.is_empty() => {
+            ctx.port.borrow_mut().failure = Some(127);
+            return Err(NO_NAME.into());
+        }
         None => {
             let name = first.text.clone();
             if let Some(name) = ctx.now(move |w| setting_name(w.settings(), &name)).await {
@@ -471,7 +481,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             for w in &args.words {
                 let whole = ctx.whole(&w.text);
-                let touch = async { if makes && ctx.look(&whole).await?.is_none() { ctx.write(&whole, 0, Vec::new()).await } else { Ok(()) } };
+                let touch = async { if w.text.is_empty() && makes { Err(NO_NAME.into()) } else if makes && ctx.look(&whole).await?.is_none() { ctx.write(&whole, 0, Vec::new()).await } else { Ok(()) } };
                 touch.await.unwrap_or_else(|why| ctx.fault(why));
             }
             Ok(none())
@@ -578,6 +588,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             for w in &args.words {
                 let path = ctx.whole(&w.text);
                 let make = async {
+                    if w.text.is_empty() {
+                        return Err(NO_NAME.into());
+                    }
                     for (i, _) in path.match_indices('/').skip(1).filter(|_| whole).chain([(path.len(), "")]) {
                         if !whole || !ctx.look(&path[..i]).await?.is_some_and(|f| f.is_folder()) {
                             ctx.make_folder(&path[..i]).await.map_err(|f| says(&path[..i], &f))?;
@@ -886,6 +899,9 @@ async fn every<'a>(ctx: &Ctx, words: &'a [Word]) -> Res<Vec<(&'a Word, Vec<Found
 
 /// The files of one word.
 async fn one(ctx: &Ctx, w: &Word) -> Res<Vec<Found>> {
+    if w.text.is_empty() {
+        return Err(NO_NAME.into());
+    }
     let whole = ctx.whole(&w.text);
     let (folder, pattern) = (path::parent(&whole), path::name(&whole));
     if w.quoted || !path::is_pattern(pattern) {
@@ -1368,6 +1384,9 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     let answers = input.take_if(|_| how == Some('i') && args.words.len() > 1).map(Answers::on);
     let over = if how == Some('n') { Over::Keeps } else if args.has('u') { Over::Newer } else { Over::Asks };
     let Some(to) = args.words.pop() else { return Err(format!("{}: what and where to? {}", args.command, args.usage())) };
+    if to.text.is_empty() {
+        return Err(NO_NAME.into());
+    }
     let mut from = files(ctx, &args.words).await?;
     from.extend(piped(args.command, input).await?);
     if from.is_empty() {
@@ -1749,7 +1768,7 @@ async fn rm(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
         words.clear();
         for w in &args.words {
             match one(ctx, w).await {
-                Err(_) if path::is_pattern(&w.text) || ctx.look(&ctx.whole(&w.text)).await?.is_none() => (),
+                Err(_) if w.text.is_empty() || path::is_pattern(&w.text) || ctx.look(&ctx.whole(&w.text)).await?.is_none() => (),
                 _ => words.push(w.clone()),
             }
         }
@@ -1881,11 +1900,45 @@ async fn beginning(ctx: &Ctx, mut folders: Vec<String>, start: &str, deep: bool)
             }
         }
     }
-    let stem = |f: &Found| f.entry.name.rsplit_once('.').map_or(f.entry.name.as_str(), |(stem, _)| stem).chars().count() == start.chars().count();
-    if games.len() > 1 && let Some(i) = games.iter().position(stem) {
+    let mut games = first_disks(games).await;
+    let whole = |name: &str| name.chars().count() == start.chars().count();
+    let is_it = |f: &Found| whole(f.entry.name.rsplit_once('.').map_or(f.entry.name.as_str(), |(stem, _)| stem)) || disk(f).is_some_and(|d| whole(d.title()));
+    if games.len() > 1 && let Some(i) = games.iter().position(is_it) {
         games = Vec::from([games.swap_remove(i)]);
     }
     Ok(games)
+}
+
+/// `None`: it isn't one of several disks.
+fn disk(f: &Found) -> Option<OneOf> {
+    let name = &f.entry.name;
+    // Those of a .zip are the same for all systems.
+    let system = || System::of_path(&f.path).or_else(|| is_zip(name).then_some(System::ALL[0]));
+    if f.entry.kind == Kind::Game { OneOf::new(system()?, name) } else { None }
+}
+
+/// The disks of a game are one, as in the list of games: the first of those that are there.
+async fn first_disks(all: Vec<Found>) -> Vec<Found> {
+    let mut games: Vec<(u16, Found)> = Vec::new();
+    let mut known = BTreeMap::new();
+    for (i, f) in all.into_iter().enumerate() {
+        if i % 64 == 63 {
+            pause().await;
+        }
+        let Some(one) = disk(&f) else {
+            games.push((0, f));
+            continue;
+        };
+        let ending = f.entry.name.rsplit_once('.').map_or("", |(_, ending)| ending);
+        let key = format!("{}/{}/{ending}", path::parent(&f.path), one.title()).to_ascii_lowercase();
+        let place = *known.entry(key).or_insert(games.len());
+        match games.get_mut(place) {
+            Some(other) if one.number < other.0 => *other = (one.number, f),
+            Some(_) => {}
+            None => games.push((one.number, f)),
+        }
+    }
+    games.into_iter().map(|(_, f)| f).collect()
 }
 
 async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {

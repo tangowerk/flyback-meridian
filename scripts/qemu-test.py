@@ -17,6 +17,7 @@ import os
 import pathlib
 import random
 import re
+import select
 import shutil
 import signal
 import socket
@@ -27,10 +28,12 @@ import tempfile
 import threading
 import time
 import traceback
+import tty
 import types
 import zipfile
 import zlib
 
+import fake_tls
 import fake_web
 import keys
 import smb_test
@@ -360,8 +363,22 @@ def reload_after_fault():
     try:
         device = re.search(r"/dev/pts/\d+", qemu.stdout.readline())[0]
         time.sleep(1)
-        log = subprocess.run([ROOT / "scripts/load.py", "--device", device, "--seconds", "3", ROOT / "target/test-normal.img"],
-                             stdout=subprocess.PIPE, text=True, timeout=900).stdout
+        # One that breaks off: it is given up after a while.
+        with open(device, "r+b", buffering=0) as line:
+            tty.setraw(line)
+            line.write(b"LB-LOAD\n" + (1 << 20).to_bytes(4, "little") + bytes(100))
+            said, end = b"", time.monotonic() + 30
+            while b"LOAD FAILED" not in said:
+                assert time.monotonic() < end, f"a load that broke off doesn't end: {said!r}"
+                if select.select([line], [], [], 1)[0]:
+                    said += line.read(4096)
+        # And one whose sender has to wait for a processor in the middle.
+        sender = subprocess.Popen([ROOT / "scripts/load.py", "--device", device, "--seconds", "3", ROOT / "target/test-normal.img"], stdout=subprocess.PIPE, text=True)
+        time.sleep(3)
+        sender.send_signal(signal.SIGSTOP)
+        time.sleep(1.2)
+        sender.send_signal(signal.SIGCONT)
+        log = sender.communicate(timeout=900)[0]
     finally:
         qemu.kill()
         qemu.wait()
@@ -465,7 +482,10 @@ def device_tree(trial, built, partition=1, mode=1):
     path = ROOT / f"target/test-{trial}-{built}-{partition}-{mode}.dtb"
     tree = f"""/dts-v1/; / {{ #address-cells = <2>; #size-cells = <1>; compatible = "raspberrypi,4-model-b";
         chosen {{ bootloader {{ partition = <{partition}>; build-timestamp = <{built}>; tryboot = <{trial}>; boot-mode = <{mode}>; }}; }}; }};"""
-    subprocess.run(["dtc", "-q", "-O", "dtb", "-o", path], input=tree.encode(), check=True)
+    # Tests that run at once want the same one: it is there whole or not at all.
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        subprocess.run(["dtc", "-q", "-O", "dtb", "-o", pathlib.Path(tmp, "dtb")], input=tree.encode(), check=True)
+        os.replace(pathlib.Path(tmp, "dtb"), path)
     return ("-dtb", path)
 
 
@@ -578,7 +598,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("neogeo", "pc", "radio", "weather", "ringlet")}
+        all_of_it = {f"{name}.app" for name in ("https", "neogeo", "pc", "radio", "weather", "ringlet")}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -2228,6 +2248,12 @@ def sticks(all, big, qmp_path, wait, port):
     assert all.get(0, "late.txt") == b"late" * 100000
 
 
+def described(file, name):
+    """The description of a device's reports, from a test in crates/usb."""
+    source = (ROOT / "crates/usb" / file).read_text().split(f"{name}: &[u8] = &[")[1].split("];")[0]
+    return bytes(int(n, 0) for n in re.findall(r"0x[0-9A-F]+|\d+", re.sub("//.*", "", source)))
+
+
 STICKS_CARD = ROOT / "target/test-sticks-card.img"
 POST_CARD = ROOT / "target/test-post-card.img"
 
@@ -2252,6 +2278,42 @@ def start_told(qmp_path, wait, port):
     assert wait("post: over"), "the start was never told to its end"
     time.sleep(0.5)
     screenshot(qmp_path, "qemu-post")
+
+
+def with_radio(qmp_path, wait, port):
+    _, ask = asker(wait, port)
+    # Before that there is no network, and nobody hears the question.
+    assert wait("bluetooth: 0 paired"), "the pairings weren't looked for"
+    ask("set|bluetooth|1", 'Ok("done")')
+    assert wait(" saved in "), "the setting isn't on the card"
+
+
+def pair_on_card(card):
+    """A keyboard, a mouse, and a controller and a keyboard with Low Energy, and a line that nobody knows."""
+    key, low = "11" * 16, f"{'22' * 10} {'33' * 16}"
+    listed, both = described("src/keys.rs", "WITH_A_LIST").hex(), described("src/keys.rs", "WITH_BITS").hex()
+    lines = (f"ka10203040506 {key} 004c03210d {listed} Somebody's Keyboard", f"ca20203040506 {key} 00010002 {both} Somebody's Mouse",
+             f"pa30203040506 {key} {low} Xbox Wireless Controller", f"Ra40203040506 {key} {low} Somebody's other one", f"za50203040506 {key} {low} Somebody's future")
+    subprocess.run(["mmd", "-D", "s", "-i", f"{card}@@1048576", "::ssh"], check=False, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["mcopy", "-o", "-i", f"{card}@@1048576", "-", "::ssh/bluetooth"], check=True, input="".join(line + "\n" for line in lines).encode())
+
+
+def radio_told(qmp_path, wait, port):
+    """The self test with devices by radio: only the mouse is here, and the keyboard comes while the rest is told."""
+    def opened(number, ids, how, name, description):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"LB-AIRo" + struct.pack("<B2HBB", number, *ids, how, len(name)) + name + description, ("127.0.0.1", port))
+
+    assert wait("bluetooth: 5 paired"), "the pairings weren't read"
+    opened(2, (1, 2), 0, b"Somebody's Mouse", described("src/keys.rs", "WITH_BITS"))
+    assert wait("bluetooth: mouse 0001:0002")
+    keys.press("127.0.0.1", "^", port=port)
+    keys.press("127.0.0.1", "=2c", port=port)
+    assert wait("post: HID: "), "no line for hands"
+    opened(1, (0x4C, 0x321), 2, b"Somebody's Keyboard", described("src/keys.rs", "WITH_A_LIST"))
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
+    screenshot(qmp_path, "qemu-post-radio")
 
 
 def test_post():
@@ -2279,6 +2341,20 @@ def test_post():
     assert bad == ["USB 3", "Made up Stick of nothing", "67 MB", "NTFS", "can't be read yet (!)"], bad
     assert late == ["USB 3", "Made up Stick of nothing", "67 MB", "FAT16"], late
     assert told(log, "HID")[0] == ["no keyboard (!)"] and told(log, "HID")[1][-1] == "gamepad, player 1", told(log, "HID")
+    fill_states(POST_CARD)
+    card = ("-drive", f"if=sd,format=raw,file={POST_CARD}")
+    run("radio on", "sticks", "ready", with_radio, card)
+    pair_on_card(POST_CARD)
+    # Whoever has no network has a keyboard by radio all the same.
+    log = run("radio without a network", "sticks", "bluetooth: 5 paired", None, card, network=False)
+    assert "bluetooth: 5 paired" in log and "PANIC" not in log and "EXCEPTION" not in log, "without a network nobody is known"
+    log = run("post by radio", "sticks", "ready", radio_told, card)
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    rows = [row for row in told(log, "HID") if row[0] == "Bluetooth" or "no keyboard" in row[0]]
+    away = "paired, not connected"
+    assert rows == [["Bluetooth", "Keyboard 004c:0321", away], ["Bluetooth", "Mouse 0001:0002", "mouse"], ["Bluetooth", "Keyboard", away],
+                    ["Bluetooth", "Xbox Wireless Controller", away], ["Bluetooth", "Keyboard 004c:0321", "keyboard (German)"]], rows
+    assert "Somebody" not in log and "asks which keyboard" not in log, "a name, or a question"
 
 
 def test_sticks():
@@ -4102,7 +4178,8 @@ def neogeo(turn, qmp_path, wait, port):
         time.sleep(3)
         press("[e2+4e", "@2", "]4e+e2")
         assert wait("forward: "), "it doesn't go forward"
-        press("[e2+4b", "@2", "]4b+e2")
+        # Not longer: two seconds took nearly all that there was, on some computers all.
+        press("[e2+4b", "@1", "]4b+e2")
         assert wait("back: "), "it doesn't go back"
         gone, left = map(int, re.findall(r"back: (\d+) pictures in \d+ ms, (\d+) more in", wait.log())[-1])
         assert gone > 0 and left > 0, (gone, left)
@@ -4613,23 +4690,84 @@ def pads(qmp_path, wait, port):
             s.sendto(b"LB-AIR" + kind + data, ("127.0.0.1", port))
         time.sleep(0.05)
 
-    source = (ROOT / "crates/usb/tests/makers.rs").read_text().split("XBOX_BY_RADIO: &[u8] = &[")[1].split("];")[0]
-    description = bytes(int(n, 0) for n in re.findall(r"0x[0-9A-F]+|\d+", source))
-    report = lambda low=0, x=0x8000, y=0x8000: air(b"r", b"\1" + struct.pack("<4H2H4B", x, y, 0x8000, 0x8000, 0, 0, 0, low, 0, 0))
+    def opened(number, how, ids, name, description):
+        air(b"o", struct.pack("<B2HBB", number, *ids, how, len(name)) + name + description)
+
+    description = described("tests/makers.rs", "XBOX_BY_RADIO")
+    report = lambda low=0, x=0x8000, y=0x8000: air(b"r", b"\0\1" + struct.pack("<4H2H4B", x, y, 0x8000, 0x8000, 0, 0, 0, low, 0, 0))
     name = b"Xbox Wireless Controller"
-    connect = lambda: air(b"o", bytes([len(name)]) + name + description)
+    connect = lambda: opened(0, 0, (0x45E, 0xB13), name, description)
     connect()
     report(1)
     report(0, 0xC000)
     says("by radio", r'"Xbox Wireless Controller" Bluetooth, there, presses \[0, 0, 0, 0, 1, .*counts as 0x8, .*, watched')
-    air(b"c")
+    air(b"c", b"\0")
     says("radio gone", '"Xbox Wireless Controller" Bluetooth, gone, ')
     connect()
     report(1)
     says("radio back", r"Bluetooth, there, presses \[0, 0, 0, 0, 2, .*came back 1, watched")
     report(3)
     says("B by radio", "not watched")
-    air(b"c")
+    # A keyboard beside it, with a list behind an id. Another one has a bit for each key, a mouse, and wasn't paired with a code.
+    listed, bits = described("src/keys.rs", "WITH_A_LIST"), described("src/keys.rs", "WITH_BITS")
+    air(b"b", f"c{'02' * 6} {'00' * 16} 004c0321 {listed.hex()} Keyboard".encode())
+    opened(1, 2, (0x4C, 0x321), b"Keyboard", listed)
+    opened(2, 0, (1, 2), b"Both", bits)
+    assert wait("bluetooth: keyboard 004c:0321") and wait("bluetooth: mouse 0001:0002"), "the kind wasn't seen"
+
+    def by_radio(number, words):
+        for word in words:
+            usage = int(word[1:3], 16)
+            down = bytes([1, 0, 0, usage, 0, 0, 0, 0, 0]) if number == 1 else bytes([1, 0]) + (1 << usage).to_bytes(13, "little")
+            air(b"r", bytes([number, 0]) + down)
+            air(b"r", bytes([number, 0, 1]) + bytes(len(down) - 1))
+
+    by_radio(2, [*typed("pads"), "=28"])
+    time.sleep(1)
+    says("typed without a code", "not watched")
+    by_radio(1, [*typed("pads"), "=28"])
+    says("typed", ", watched")
+    # All at the same time. A was still held.
+    report(0)
+    report(1)
+    air(b"r", b"\2\0\3" + struct.pack("<B2h", 0, 5, 5))
+    says("the controller goes on", r"Bluetooth, there, presses \[0, 0, 0, 0, 1, ")
+    by_radio(1, ["=29"])
+    says("Escape by radio", "not watched")
+    # An Apple keyboard, German: its key left of 1 calls itself the other one, and means <.
+    press(*typed("echo a>b"), "=28", "@0.3")
+    by_radio(1, [*typed("pads"), "=35", "=05", "=28"])
+    says("the key left of 1", ", watched")
+    by_radio(1, ["=29"])
+    says("and back", "not watched")
+    # How full it is stands in the list, once it has said so. Which reports nobody knows is for the log, once each, and what is in them isn't.
+    here = lambda text: press(*typed(f'bluetooth | grep "Keyboard, here{text}" && pads'), "=28")
+    here(", battery")
+    time.sleep(1)
+    says("it hasn't said anything", "not watched")
+    air(b"r", b"\1\0\x90\0\x50")
+    here(", battery 80 %")
+    says("its battery", ", watched")
+    press("=29")
+    says("and back again", "not watched")
+    for _ in range(3):
+        air(b"r", b"\1\0\x90\0\x50")
+        air(b"r", b"\1\0\x77\xAB\xCD")
+    assert wait("bluetooth: 004c:0321: report 77 with 3 bytes isn't known"), "an unknown report isn't in the log"
+    lines = [line for line in wait.log().splitlines() if "004c:0321: " in line and ("battery" in line or "known" in line)]
+    assert len(lines) == 2 and not re.search("ab, ?cd|abcd", wait.log()), lines
+    # It goes away with a key held, and that ends: else the next letters would have shift.
+    air(b"r", b"\1\0\1\2" + bytes(7))
+    air(b"c", b"\1")
+    press(*typed("pads"), "=28")
+    says("nothing is held", ", watched")
+    press("=29")
+    # What is typed, the names and codes are nobody's business.
+    air(b"k", struct.pack("<I", 123456))
+    air(b"k")
+    assert "123456" not in wait.log() and "Both" not in wait.log() and "it sends [01, 00, 00" not in wait.log()
+    air(b"c", b"\0")
+    air(b"c", b"\2")
 
 
 PADS_CARD = ROOT / "target/test-pads-card.img"
@@ -5982,7 +6120,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it")')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | https.app is missing: ')
     ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
@@ -6018,6 +6156,12 @@ def app_files(_, wait, port):
     ask("start|/own.prb", 'Ok("done")')
     press("=40", "@0.1", "=40")
     until_said("read|/probe/card/bytes", 'Ok("4 \\"5120')
+    # Random numbers, twice: others the second time.
+    ask("start|/noise.prb", 'Ok("done")')
+    press("=40", "@0.1", "=40")
+    until_said("read|/probe/card/files", 'Ok("1 \\"2')
+    ask("read|/probe/card/bytes", 'Ok("2 ')
+    assert int(re.findall(r"WORLD read\|/probe/card/bytes = Ok\(\"2 \\\"(\d+)", wait.log())[-1]) >= 28, "the same random numbers"
     # So does the PC, which translates its programs. It has 16 MB here, and a state brings all of it back.
     ask("start|/games/pc/Heavy.img", 'Ok("done")')
     assert wait("IBM PC 486 comes from a file"), "not the file"
@@ -6125,7 +6269,7 @@ def other_beams(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | https.app, neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
@@ -6152,13 +6296,124 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: neogeo.app, pc.app, radio.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("neogeo.app, pc.app, radio.app, weather.app are missing: ')
+    assert wait("apps: https.app, neogeo.app, pc.app, radio.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("https.app, neogeo.app, pc.app, radio.app, weather.app are missing: ')
     for path, name in (("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Beam again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
     quiet(answered)
+
+
+HTTPS_CARD = ROOT / "target/test-https-card.img"
+
+
+# What the helper of the tests does when it is asked for these names (crates/https), and a word of the log.
+HTTPS_CRASHES = {"crash": "it was told to crash", "wild": "0x21000000", "read": "0x14000000", "deep": "stack", "full": "memory", "hang": ""}
+
+
+def https(server, qmp_path, wait, port):
+    """Lines with TLS by the helper, what it refuses, and that it may crash as it likes."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    to = f"10.0.2.2:{server.server_address[1]}"
+    # Without the time no certificate can be judged.
+    ask(f"fetch|{to}|a.example|10", 'Ok("no https: nobody has told Beam the time yet 0')
+    ask(f"now|{int(time.time())}", "Ok")
+    for n in (0, 10, 300_000):
+        ask(f"fetch|{to}|a.example|{n}", f'Ok("ended {fake_tls.told(n)};')
+    four = ", ".join(4 * [f"ended {fake_tls.told(70_000)}"])
+    ask(f"fetch|{to}|a.example|70000|4", f'Ok("{four};')
+    for name in ("expired.w.example", "stranger.w.example", "b.example"):
+        ask(f"fetch|{to}|{name}|10", 'Ok("')
+        said = wait.log().rsplit(f"WORLD fetch|{to}|{name}|10 = ", 1)[1].split("\n")[0]
+        assert "ended" not in said and " 0 00000000;" in said and "helper" not in said, said
+    # Each time it is loaded anew, and a game beside it notices nothing.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    for n, (name, word) in enumerate(HTTPS_CRASHES.items(), 1):
+        ask(f"fetch|{to}|{name}.example|10", 'Ok("the helper for https has crashed 0')
+        assert wait("https: the helper is gone", n), name
+        assert word in wait.log().rsplit("https: the helper is gone", 1)[1].split("\n")[0], f"{name}: not for the right reason"
+        ask(f"fetch|{to}|a.example|5000", f'Ok("ended {fake_tls.told(5000)};')
+        ask("guest|", 'Ok("Some')
+    ask("turns|", "Ok")
+    ask("end|", 'Ok("done")')
+    # An app over the helper: a person, two servers one after the other, and what they say.
+    web = fake_web.start()
+    web.socket = fake_tls.context().wrap_socket(web.socket, server_side=True)
+    ask(f"detour|10.0.2.2:{web.server_port}|a.example", "Ok")
+    ask("start|/apps/weather", 'Ok("done")')
+
+    def until_said(line, want):
+        end = time.monotonic() + 40
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    until_said("guest|", 'Ok("Some')
+    time.sleep(1)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press(*"=05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.1 =28".split())
+    until_said("passes|", 'Ok("[] Some(\\"weather')
+    time.sleep(1)
+    press("=51", "@0.3", "=28")
+    end = time.monotonic() + 30
+    while not web.web.asked:
+        assert time.monotonic() < end, "the place was never asked for"
+        time.sleep(0.2)
+    time.sleep(1.5)
+    press("=28")
+    until_said("read|/weather/weather/sky", 'Ok("4 \\"Rain')
+    assert [host for host, _ in web.web.asked] == ["geocoding-api.open-meteo.com", "api.open-meteo.com"], web.web.asked
+    ask("end|", 'Ok("done")')
+    web.shutdown()
+    # A person in the shell: a file from a server that shows the right name, none from one whose certificate has expired.
+    with tempfile.TemporaryDirectory() as folder:
+        pathlib.Path(folder, "page").write_bytes(fake_tls.page(300_000))
+        servers = []
+        for name in ("good", "expired"):
+            servers.append(http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)))
+            servers[-1].socket = fake_tls.context(name).wrap_socket(servers[-1].socket, server_side=True)
+            threading.Thread(target=servers[-1].serve_forever, daemon=True).start()
+        good, expired = (f"https://10.0.2.2:{s.server_port}/page" for s in servers)
+        # Behind a game the first key only leads to the shell.
+        press("=2c")
+        time.sleep(1)
+        press(*typed(f"mkdir -p /home; cd /home; curl -so page {good}; echo $? >codes; curl -s {expired}; echo $? >>codes; wget -qO none {expired}; echo $? >>codes"), "=28")
+        until_said("read|/home/codes", 'Ok("7 ')
+        for s in servers:
+            s.shutdown()
+    time.sleep(4)
+    quiet(answered)
+
+
+def https_without(why, server, qmp_path, wait, port):
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    ask(f"now|{int(time.time())}", "Ok")
+    ask(f"fetch|10.0.2.2:{server.server_address[1]}|a.example|10", f'Ok("no https: {why}')
+    quiet(answered)
+
+
+def test_https():
+    fill_states(HTTPS_CARD)
+    bring_app(HTTPS_CARD, "weather")
+    card, extra = f"{HTTPS_CARD}@@1048576", ("-drive", f"if=sd,format=raw,file={HTTPS_CARD}")
+    helper = (ROOT / "target/apps-test/https.app").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        server = fake_tls.start()
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        damaged = bytearray(helper)
+        damaged[len(damaged) // 2] ^= 1
+        for name, data, why in (("no helper", None, "https.app is missing: update Beam again"), ("a damaged helper", damaged, "https.app: "), ("a helper cut off", helper[:300_000], ""), ("https", helper, None)):
+            if data:
+                (apps / "https.app").write_bytes(data)
+                subprocess.run(["mcopy", "-o", "-s", "-i", card, apps, "::"], check=True)
+            log = run(name, "systems", "ready", functools.partial(https, server) if why is None else functools.partial(https_without, why, server), extra)
+            assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1, name
+            check_card(HTTPS_CARD)
+        server.shutdown()
+        page, codes = (subprocess.run(["mtype", "-i", card, f"::home/{name}"], check=True, stdout=subprocess.PIPE).stdout for name in ("page", "codes"))
+        assert page == fake_tls.page(300_000) and codes == b"0\n60\n5\n", f"{len(page)} bytes, {codes}"
 
 
 def test_app_files():
@@ -6177,7 +6432,7 @@ def test_app_files():
         for name in ("a.png", "a.mod", "strange.app"):
             (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
-        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57)}
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57), "noise": (64, 67)}
         for name, (red, kind) in games.items():
             (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
@@ -7468,7 +7723,10 @@ def test_tidy():
 
     def ram(_, wait, port):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
-        asker(wait, port)[1]("entry|/tmp/a.txt", 'Ok("Entry')
+        answered, ask = asker(wait, port)
+        ask("entry|/tmp/a.txt", 'Ok("Entry')
+        # The first start writes a little: the power going in the middle of that may leave a cluster nobody has.
+        quiet(answered)
 
     def go(_, wait, port):
         assert wait("tidy: 2 things in /tmp go") and wait("tidy: /programs/one.sh is in /home/bin now") and wait("tidy: /programs/more is in"), "not tidy"
@@ -7484,10 +7742,13 @@ def test_tidy():
         end = time.monotonic() + 40
         while not answered("read|/home/end.txt|0", 'Ok("8 ', 1):
             assert time.monotonic() < end, "it never ends"
-        time.sleep(1)
+        # Not just off: the line itself is still being written into the history, and that would leave a cluster nobody has.
+        press(*typed("reboot"), ENTER)
+        assert wait("card: all written"), "not all written"
 
     log = run("tidy, from RAM", "keys", "ready", ram, extra)
     assert "tidy:" not in log
+    check_card(TIDY_CARD, behind=True)
     log += run("tidy", "keys", "ready", go, (*extra, *device_tree(0, 1700000000)))
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(TIDY_CARD, behind=True)
@@ -7853,7 +8114,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -7864,9 +8125,13 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 for name, features in KERNELS.items():
     if name in wanted:
         build(name, features)
-if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio", "ssh"} & set(sys.argv[1:]):
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio", "https", "ssh"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
+
+
+if not sys.argv[1:] or "https" in sys.argv[1:]:
+    subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 
 
 def test_updates():
@@ -7928,7 +8193,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

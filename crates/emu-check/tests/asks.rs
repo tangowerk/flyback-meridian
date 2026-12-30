@@ -23,7 +23,7 @@ fn start<'a>(system: System, state: Option<&'a [u8]>) -> Start<'a> {
 fn tolds() -> Vec<Option<Told>> {
     let mut all: Vec<_> = [
         Told::Names(vec![("Größe.adf".into(), 7), ("b".into(), u64::MAX)]), Told::Names(vec![]), Told::Read(vec![1; 70_000]), Told::Written,
-        Told::Journal { size: 512, whose: u64::MAX, seed: 3, note: "Grüße".into() }, Told::Time { now: 1 << 40, zone: -3600 }, Told::Notes("x".repeat(16 << 10)), Told::Call(9),
+        Told::Journal { size: 512, whose: u64::MAX, seed: 3, note: "Grüße".into() }, Told::Time { now: 1 << 40, zone: -3600 }, Told::Notes("x".repeat(16 << 10)), Told::Call(9), Told::Noise([7; luneo_beam_emu::NOISE]),
         Told::Said(100), Told::HungUp, Told::Failed("why".into()),
     ].map(Some).into();
     all.extend([Calling::Asks, Calling::Opening, Calling::Open, Calling::Ended, Calling::Failed("no".into())].map(|how| Some(Told::Taken(vec![2; 30], how))));

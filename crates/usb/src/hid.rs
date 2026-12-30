@@ -195,6 +195,10 @@ impl Usages {
         }
     }
 
+    pub fn has(&self, usage: u32) -> bool {
+        self.ranges[..self.len].iter().any(|(first, last)| (*first..=*last).contains(&usage))
+    }
+
     /// Of the control with this number; the last one is for all that follow.
     pub fn get(&self, mut number: u32) -> Option<u32> {
         let ranges = &self.ranges[..self.len];
@@ -277,8 +281,9 @@ fn axis(usage: u32) -> Option<usize> {
     }
 }
 
-/// On the page of a remote's keys.
-const RECORD: u32 = 0xC_00B2;
+/// On the page of a remote's keys: for recording, and what those for Android have in place of the guide and back buttons.
+const REMOTE: [u32; 3] = [0xC_00B2, 0xC_0223, 0xC_0224];
+const REMOTE_BUTTONS: [Buttons; 3] = [Buttons::SHARE, Buttons::GUIDE, Buttons::BACK];
 const BUTTONS: usize = 24;
 
 /// What the buttons mean, from number 1 on. The specification leaves that open; these orders are the common ones, by the
@@ -324,8 +329,9 @@ const MICROSOFT: u16 = 0x045E;
 /// 8BitDo, whose controllers name 15 buttons, also those that they don't have (with their switch at D or A, or held B while switched on).
 const EIGHT_BIT_DO: u16 = 0x2DC8;
 /// Of these the letters are where Xbox has them; on all others where Nintendo has them.
-const LIKE_XBOX: [u16; 16] =
-    [0x2101, 0x2869, 0x3011, 0x3012, 0x3013, 0x3015, 0x3016, 0x3017, 0x3019, 0x301D, 0x3100, 0x5006, 0x5101, 0x5107, 0x6012, 0x6728];
+const LIKE_XBOX: [u16; 20] = [
+    0x2101, 0x2869, 0x3011, 0x3012, 0x3013, 0x3015, 0x3016, 0x3017, 0x3019, 0x301B, 0x301D, 0x3100, 0x5006, 0x5101, 0x5107, 0x5108, 0x6012, 0x6728, 0x901B, 0x9025,
+];
 
 /// Those that can't be told by their descriptor: vendor and product.
 const KNOWN: [(u16, u16, Order); 25] = [
@@ -363,8 +369,8 @@ pub(crate) struct Hid {
     hat: Field,
     cross: [Field; 4],
     buttons: [Field; BUTTONS],
-    /// Of its own kind on an Xbox controller by radio: a remote's key for recording.
-    share: Field,
+    /// A remote's keys, as in `REMOTE`.
+    remote: [Field; 3],
     array: Array,
     order: Order,
     /// The axes of the right stick and of the triggers.
@@ -384,7 +390,7 @@ impl Hid {
     /// None if it isn't a gamepad or joystick. `number`: which one from 0, if there are several.
     pub fn new(descriptor: &[u8], vendor: u16, product: u16, number: usize) -> Option<Self> {
         let mut pad = Self {
-            axes: Default::default(), hat: Field::default(), cross: Default::default(), buttons: Default::default(), share: Field::default(),
+            axes: Default::default(), hat: Field::default(), cross: Default::default(), buttons: Default::default(), remote: Default::default(),
             array: Array::default(), order: COMMON, right: None, triggers: None, ids: false, len: 0, values: [0; 8], held: 0, listed: 0,
             arrows: Buttons::NONE, pushed: Buttons::NONE,
         };
@@ -470,7 +476,7 @@ impl Hid {
             let (Some(field), Some(usage)) = (global.field(start, number), usages.get(number)) else { return };
             let place = match usage {
                 HAT => Some(&mut self.hat),
-                RECORD => Some(&mut self.share),
+                _ if let Some(at) = REMOTE.iter().position(|r| *r == usage) => Some(&mut self.remote[at]),
                 _ if CROSS.contains(&usage) => self.cross.get_mut((usage - CROSS.start()) as usize),
                 _ if usage & 0xFFFF_0000 == BUTTON => (usage as u16 as usize).checked_sub(1).and_then(|n| self.buttons.get_mut(n)),
                 _ => axis(usage).map(|a| &mut self.axes[a]),
@@ -510,7 +516,7 @@ impl Hid {
         if let Some(value) = self.hat.read(id, data) {
             (self.arrows, known) = (hat(&self.hat, value), true);
         }
-        for (field, button) in self.cross.iter().zip(CROSS_BUTTONS).chain([(&self.share, B::SHARE)]) {
+        for (field, button) in self.cross.iter().zip(CROSS_BUTTONS).chain(self.remote.iter().zip(REMOTE_BUTTONS)) {
             if let Some(value) = field.read(id, data) {
                 self.pushed = Buttons(self.pushed.0 & !button.0) | button.when(value != 0);
                 known = true;

@@ -134,13 +134,19 @@ fn names_and_kinds_of_others() {
     assert!(std::process::Command::new("mkfifo").arg(at.join("pipe")).status().unwrap().success());
     fs::write(at.join("shut"), "x").unwrap();
     fs::set_permissions(at.join("shut"), fs::Permissions::from_mode(0o000)).unwrap();
+    // Root may read this one all the same, and CI is root.
+    let root = fs::read(at.join("shut")).is_ok();
+    if root {
+        fs::remove_file(at.join("shut")).unwrap();
+    }
     let said = script(&mut d, "scp -r kim@192.168.7.9:odd .");
     let mut there: Vec<_> = d.world.nodes.keys().filter_map(|k| k.strip_prefix("/home/odd/")).collect();
     there.sort_unstable();
     assert_eq!(there, ["good", "link"], "{said}");
-    for part in ["odd/a:b: no file here can have this name", "odd/dead: is a link or no file", "odd/circle: is a link", "odd/pipe: is a link or no file", "odd/shut: it isn't allowed", "is no name"] {
+    for part in ["odd/a:b: no file here can have this name", "odd/dead: is a link or no file", "odd/circle: is a link", "odd/pipe: is a link or no file", "is no name"] {
         assert!(said.contains(part), "{part}: {said}");
     }
+    assert!(root || said.contains("odd/shut: it isn't allowed"), "{said}");
     assert!(said.ends_with("\n1"), "{said}");
 }
 

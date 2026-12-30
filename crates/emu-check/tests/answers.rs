@@ -35,13 +35,13 @@ fn entries() -> Asked<Vec<Entry>> {
 
 fn faults() -> Vec<Fault> {
     use Fault::*;
-    vec![NotFound, NotAFolder, IsAFolder, Exists, NotEmpty, ReadOnly, Full, NoCard, BadName, NoGuest, Other("why".into())]
+    vec![NotFound, NotAFolder, IsAFolder, Exists, NotEmpty, ReadOnly, Full, NoCard, BadName, NoGuest, Other("why".into()), Certificate("old".into()), Secure("no".into())]
 }
 
 fn wishes() -> Vec<Wish> {
     vec![
         Wish::Names, Wish::Journal, Wish::Time, Wish::Notes, Wish::Note("Grüße".into()), Wish::Call { host: "a.example".into(), port: 8000 }, Wish::Say { call: 3, data: vec![1; 9] },
-        Wish::Take { call: 3, len: PIECE }, Wish::HangUp(u32::MAX),
+        Wish::Take { call: 3, len: PIECE }, Wish::HangUp(u32::MAX), Wish::Secure { host: "a.example".into(), port: 443 }, Wish::Noise,
         Wish::Read { file: "a.adf".into(), from: 5, len: MOST }, Wish::Write { file: JOURNAL.into(), from: 512, data: vec![3; 512] },
     ]
 }

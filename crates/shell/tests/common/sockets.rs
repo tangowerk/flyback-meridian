@@ -39,8 +39,18 @@ pub struct Sockets {
     /// What it asks before it lets anybody in.
     pub asks: Vec<Ask>,
     pub calls: Arc<Mutex<Vec<String>>>,
+    /// The names that a line with TLS was opened for.
+    pub secure: Arc<Mutex<Vec<String>>>,
     lines: BTreeMap<u32, (Option<TcpStream>, Stage)>,
     last: u32,
+}
+
+impl Sockets {
+    fn failed(&mut self, why: Fault) -> LineId {
+        self.last += 1;
+        self.lines.insert(self.last, (None, Stage::Failed(why)));
+        LineId(self.last)
+    }
 }
 
 impl Net for Sockets {
@@ -67,6 +77,16 @@ impl Net for Sockets {
             self.lines.insert(self.last, (None, stage));
             return Ok(LineId(self.last));
         }
+        // As if there were TLS on it: here it is only about what the shell makes of it.
+        let way = match way {
+            Way::Tls { to, .. } if to.ip().octets()[3] == 60 => return Ok(self.failed(Fault::Certificate("its certificate has expired".into()))),
+            Way::Tls { to, .. } if to.ip().octets()[3] == 35 => return Ok(self.failed(Fault::Secure("no https: https.app is missing".into()))),
+            Way::Tls { to, host } => {
+                self.secure.lock().unwrap().push(host);
+                Way::Tcp(to)
+            }
+            way => way,
+        };
         let Way::Tcp(to) = way else { return Err(Fault::Other("only TCP here".into())) };
         self.last += 1;
         let line = match TcpStream::connect(("127.0.0.1", to.port())) {
