@@ -17,6 +17,8 @@
  chips and song lengths
 *Nine places to save a game
  and one step of undo
+*Back in a game, or fast
+ forward: Alt+Page Up/Down
 *SSH and SFTP from a PC,
  after ssh pair
 *Summer time: zone cet

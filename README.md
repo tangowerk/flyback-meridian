@@ -131,7 +131,7 @@ menu shows the list, `run name` in the shell starts one without it. It holds up 
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
 controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
-joystick port, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
+joystick port, fast forward, ten seconds back, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
 *Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [docs/controller.md](docs/controller.md).
 
@@ -246,6 +246,10 @@ finds what is in these two and in `apps` from any folder, and Tab finishes the n
 
 An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* there or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
+
+Alt+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
+where the keys are let go. The C64 remembers minutes, an Amiga about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
+forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 An app can also come as a file of its own (so far Ringlet, the music player and the picture viewer): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it

@@ -43,6 +43,10 @@ pub enum Wish {
     ToShell,
     /// The picture in front is pulled down with the arrows.
     Pull,
+    /// The program in front goes on faster than time, or as usual again.
+    Hurry,
+    /// It goes back by some seconds.
+    Rewind,
     /// The program in front ends.
     End,
     /// This path is started, without the shell between.
@@ -71,6 +75,8 @@ pub struct Menus {
     pub options: bool,
     /// What the buttons of the controllers do can be changed.
     pub buttons: bool,
+    /// It can go forward faster than time, and does (true), or back.
+    pub hurry: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

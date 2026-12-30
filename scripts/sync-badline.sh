@@ -98,6 +98,63 @@ float!(f64, round round, floor floor, ceil ceil, trunc trunc, sqrt sqrt, exp exp
 float!(f32, round roundf, floor floorf, ceil ceilf, trunc truncf, sqrt sqrtf, exp expf, ln logf, ln_1p log1pf, log10 log10f, sin sinf, cos cosf; powf);
 RUST
 
+# States for going back in a game, many of them a second: not packed, without marks between the parts, and without the two pictures,
+# which the next one makes anew. They are read by the program that wrote them, and by no other.
+once() { # FILE TEXT: it must be there once, or badline has changed
+    [ "$(grep -cF -- "$2" "$src/$1")" = 1 ] || { echo "$1 has changed, look at this script: $2" >&2; exit 1; }
+}
+once c64/vic.rs '        s.bytes(fb);'
+once c64/vic.rs '        s.bytes(last_frame);'
+sed -i -E 's/^        s\.bytes\((fb|last_frame)\);$/        if !s.is_plain() {\n            s.bytes(\1);\n        }/' "$src/c64/vic.rs"
+once state.rs '    pub fn chunk(&mut self, tag: [u8; 4], body: impl FnOnce(&mut Snap)) {'
+sed -i 's/^    pub fn chunk(&mut self, tag: \[u8; 4\], body: impl FnOnce(&mut Snap)) {$/&\n        if self.is_plain() {\n            return body(self);\n        }/' "$src/state.rs"
+cat >> "$src/state.rs" <<'RUST'
+
+/// Not from badline (scripts/sync-badline.sh): the format of a plain state, see `C64::save_plain`.
+const PLAIN: u32 = u32::MAX;
+
+impl Snap {
+    pub(crate) fn is_plain(&self) -> bool {
+        self.format == PLAIN
+    }
+}
+
+/// Writes behind what is in `out`.
+pub(crate) fn save_plain(out: Vec<u8>, body: impl FnOnce(&mut Snap)) -> Vec<u8> {
+    let mut s = Snap { buf: out, pos: 0, load: false, err: None, format: PLAIN };
+    body(&mut s);
+    s.buf
+}
+
+pub(crate) fn load_plain(data: &[u8], body: impl FnOnce(&mut Snap)) -> Result<(), StateError> {
+    let mut s = Snap::loader(data.to_vec(), PLAIN);
+    body(&mut s);
+    match s.err {
+        None if s.remaining() == 0 => Ok(()),
+        why => Err(StateError::Corrupt(why.unwrap_or_default())),
+    }
+}
+RUST
+cat >> "$src/c64/mod.rs" <<'RUST'
+
+/// Not from badline (scripts/sync-badline.sh).
+impl C64 {
+    /// The whole machine behind what is in `out`, quick to write and to read: not packed, without the two pictures. Only for this program.
+    pub fn save_plain(&mut self, out: Vec<u8>) -> Vec<u8> {
+        crate::state::save_plain(out, |s| self.snap(s))
+    }
+
+    /// A machine from that. Its pictures are black until the next one is complete.
+    pub fn from_plain(data: &[u8]) -> Result<C64, crate::state::StateError> {
+        use crate::state::Blank;
+        let mut c = C64::new(Roms::blank());
+        crate::state::load_plain(data, |s| c.snap(s))?;
+        c.apply_clock(false);
+        Ok(c)
+    }
+}
+RUST
+
 cat > "$tmp/Cargo.toml" <<TOML
 # Made by scripts/sync-badline.sh, don't edit.
 [package]
@@ -117,7 +174,7 @@ cat > "$tmp/ORIGIN" <<TEXT
 crates/badline-core of badline, https://github.com/tangowerk/badline
 commit $commit
 version $version
-Changed only by scripts/sync-badline.sh, which makes this directory again: no standard library.
+Changed only by scripts/sync-badline.sh, which makes this directory again: no standard library, and plain states.
 MIT OR Apache-2.0, see LICENSE-MIT and LICENSE-APACHE.
 TEXT
 

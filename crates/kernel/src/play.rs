@@ -3,6 +3,8 @@
 //! The display sets the pace. At every vsync core 1 gets what is held and computes the next picture, which is ready long
 //! before the vsync after it. The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
+mod rewind;
+
 use crate::v3d::{Gpu, Progress as Drawn};
 use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, sweep::{self, Sweep}, time};
 use crate::bench::{Part, timed};
@@ -12,8 +14,8 @@ use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
 use luneo_beam_app::{self as app, App};
 use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
-use luneo_beam_emu::ask::{self, Ask};
-use luneo_beam_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout};
+use luneo_beam_emu::ask::{self, Ask, Ran, Run};
+use luneo_beam_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout, Seen};
 use luneo_beam_emu::desk::{Desk, Host};
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish};
 use luneo_beam_games::{GameId, Load, OneOf, Slow, State, Stored};
@@ -24,6 +26,8 @@ use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
 use luneo_beam_usb::Clicks;
+pub use rewind::{BACK, FORWARD, KEEP, Say};
+use rewind::Rush;
 
 /// Drawn per turn of the main loop: with the graphics chip's help or not, sound and network never wait for a whole picture.
 const LINES: usize = 32;
@@ -106,6 +110,8 @@ struct Bench {
     told: Option<Told>,
     /// It was asked after its last picture or answer, and wants nothing of the card.
     content: bool,
+    /// What it says about going back, after `Order::Run`.
+    ran: Option<Ran>,
 }
 
 #[derive(Default)]
@@ -130,6 +136,8 @@ enum Order {
     /// And the file of a state to go on from.
     Load(Box<Start>, Option<Arc<Vec<u8>>>),
     Picture,
+    /// Another number of them, or one of before (rewind.rs). Not for apps from files.
+    Run(Run),
     /// Only the answer to its wish and the next one, without a picture.
     Serve,
     Keep(Keep, Head),
@@ -213,6 +221,10 @@ impl Host for Here {
         heap::used()
     }
 
+    fn free(&self) -> usize {
+        heap::free()
+    }
+
     fn crew(&self) -> &dyn emu::Crew {
         &cores::Helpers
     }
@@ -266,11 +278,12 @@ impl Bench {
             // The state is unpacked in the kernel's memory, which it has left again before the guest begins.
             Order::Load(start, file) => tell(&start.ask(file.as_ref().and_then(|file| unpacked(file)).as_deref())),
             Order::Picture => tell(&Ask::Picture { input: self.input, rate: self.rate, drive_sound: self.drive_sound, side: 1 - self.side, told: self.told.clone() }),
+            Order::Run(run) => tell(&Ask::Run(Run { input: self.input, rate: self.rate, drive_sound: self.drive_sound, side: 1 - self.side, told: self.told.clone(), ..run.clone() })),
             Order::Serve => tell(&Ask::Serve(self.told.clone())),
             Order::Keep(..) => tell(&Ask::Keep(1 - self.side)),
             Order::Restore(file) => tell(&Ask::Restore(&unpacked(file).unwrap_or_default())),
         };
-        let done = cores::visit::<BuiltIn, _>(self.room, matches!(self.order, Order::Picture), task, |mut answer| {
+        let done = cores::visit::<BuiltIn, _>(self.room, matches!(self.order, Order::Picture | Order::Run(_)), task, |mut answer| {
             let begin = time::micros();
             let report = Report::get(&mut answer)?;
             let file = match &self.order {
@@ -280,9 +293,11 @@ impl Bench {
                 }
                 _ => None,
             };
-            Some((begin, report, file))
+            let ran = if let Order::Run(_) = self.order { Some(Ran::get(&mut answer)?) } else { None };
+            Some((begin, report, file, ran))
         });
-        let (begin, report, file) = done;
+        let (begin, report, file, ran) = done;
+        self.ran = ran;
         self.fetch(report, file);
         self.took = time::micros() - start;
         self.fetched = time::micros() - begin;
@@ -298,7 +313,11 @@ impl Bench {
                 self.kept = file.map(|file| (*keep, Arc::new(file)));
                 return;
             }
-            Order::Picture | Order::Serve => {
+            Order::Picture | Order::Run(_) | Order::Serve => {
+                // What it had asked for before it went back is of no use to it.
+                if self.ran.is_some_and(|ran| ran.back > 0) {
+                    self.wish = None;
+                }
                 (self.count, self.sound) = (count, sound);
                 (self.told, self.content) = (None, content);
                 if count > 0 {
@@ -810,6 +829,7 @@ pub struct Play {
     fresh: bool,
     drawing: Drawing,
     pace: Pace,
+    rush: Rush,
     /// The mode before the game.
     before: Option<Mode>,
     hands: Hands,
@@ -1061,7 +1081,7 @@ impl Play {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
-            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, before: None, hands: Hands::default(), layouts: Vec::new(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
+            pace: Pace { machine: 1, display: 1, locked: false, behind: 0, due: false, vsyncs: 0 }, rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
         }
@@ -1405,6 +1425,7 @@ impl Play {
         let last = self.last.known.clone().filter(|l| self.last.finder.is_none() && l.game == self.memory.game);
         let shown = self.keep_shown();
         let Some(bench) = self.bench.take() else { return };
+        self.rush.forget();
         println!("{} stays open, {} KB; {} others", self.title, heap::guest_used(self.room) >> 10, self.parked.len());
         self.parked.push(Parked {
             id: self.id, choice: self.game.take(), title: core::mem::take(&mut self.title), system: self.system, bench: Some(bench), shown, memory: core::mem::take(&mut self.memory), mode: self.mode, stored: self.stored,
@@ -1590,8 +1611,20 @@ impl Play {
             if !matches!(self.stage, Stage::Ending) {
                 self.left = Some(time::micros());
             }
+            self.rush.forget();
             (self.stage, self.back) = (Stage::Ending, None);
         }
+    }
+
+    /// Fast forward and back, for the menu and for what is said about them.
+    pub fn rush(&mut self) -> &mut Rush {
+        &mut self.rush
+    }
+
+    /// Whether it goes on faster than time without a key. `None`: it can't. Nobody knows of an app from a file whether it understands that, and
+    /// songs and pictures have keys of their own for it.
+    pub fn hurries(&self) -> Option<bool> {
+        (!heap::is_app(self.room) && !self.system.is_for_files()).then(|| self.rush.is_kept())
     }
 
     /// Something that a person should know, once.
@@ -2243,7 +2276,7 @@ impl Play {
                     let options = self.memory.options.clone();
                     self.give(Box::new(Bench {
                         room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
-                        side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, resumed: false, changed: false, wish: None, told: None, content: false,
+                        side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, resumed: false, changed: false, wish: None, told: None, content: false, ran: None,
                     }), cores::PATIENCE_US);
                     None
                 }
@@ -2347,8 +2380,22 @@ impl Play {
                     && let Some(mut bench) = self.bench.take()
                 {
                     self.pace.due = false;
-                    let (input, turbo) = self.hands.input(self.system, &self.buttons().now(self.system));
+                    let binds = self.buttons().now(self.system);
+                    let (input, turbo, together) = self.hands.input(self.system, &binds);
                     (bench.input, bench.rate) = (input, self.pace.rate());
+                    if self.hurries().is_some() && !bench.now.starting {
+                        let mut run = self.rush.next(keys.take_rush(), together, self.pace.machine.min(self.pace.display), self.pace.hz());
+                        if run.fast {
+                            run.later = self.hands.later(self.system, &binds);
+                        }
+                        if run.back > 0 {
+                            // What was held then nobody holds now.
+                            bench.input = Input::default();
+                            self.calls.let_go();
+                            (self.asking, bench.told) = (None, None);
+                        }
+                        bench.order = Order::Run(run);
+                    }
                     if turbo != 0 {
                         self.switch_turbo(turbo);
                     }
@@ -2430,7 +2477,7 @@ impl Play {
             self.silent = false;
         }
         // Loading is as fast as it can be, and somebody who looks into the machine takes time from it.
-        if self.loads || self.bench.as_ref().is_some_and(|b| b.now.starting) || !self.questions.is_empty() {
+        if self.rush.is_on() || self.loads || self.bench.as_ref().is_some_and(|b| b.now.starting) || !self.questions.is_empty() {
             return self.slow.pause();
         }
         if self.slow.passed(passed.all, passed.lost) {
@@ -2543,7 +2590,7 @@ impl Play {
         let starting = self.bench.as_ref().is_some_and(|b| b.now.starting);
         if m.keep.is_none() && m.restore.is_none() && (opened || !paused && time::micros() > m.since + KEEP_US) {
             // Nobody wants to go on from there.
-            if starting {
+            if starting || self.rush.goes_back() && !opened {
                 m.since = time::micros();
             } else {
                 m.keep = Some(Keep::Auto);
@@ -2845,17 +2892,28 @@ impl Play {
         }
         self.picture = Shot::Of { room: bench.room, side: bench.side, size: video.map_or((0, 0), |v| (v.width, v.height)) };
         (self.fresh, self.frame) = (true, self.frame.wrapping_add(1));
-        let s = &mut self.stats;
-        s.pictures += 1;
-        s.took += bench.took;
-        s.fetched += bench.fetched;
-        s.longest = s.longest.max(bench.took);
-        #[cfg(feature = "bench")]
-        crate::bench::guest(bench.took, bench.fetched);
-        bench.count = 0;
+        let (count, ran) = (core::mem::take(&mut bench.count), bench.ran.take());
+        self.hands.went_on(count);
+        self.rush.done(count, bench.took, ran, &self.title, self.pace.hz());
+        // How long one picture takes is said of those that are made one by one.
+        if self.rush.is_on() {
+            self.stats.late = 0;
+        } else {
+            let s = &mut self.stats;
+            s.pictures += 1;
+            s.took += bench.took;
+            s.fetched += bench.fetched;
+            s.longest = s.longest.max(bench.took);
+            #[cfg(feature = "bench")]
+            crate::bench::guest(bench.took, bench.fetched);
+        }
         if self.stats.pictures == 500 || self.stats.pictures == 3000 {
             let Stats { pictures, took, fetched, longest, late } = core::mem::take(&mut self.stats);
             println!("game: {pictures} pictures, {} us each, {} of them to fetch it, longest {longest} us, {late} late, {} samples in reserve, {} gaps, card {} us at most in a turn", took / pictures as u64, fetched / pictures as u64, audio.reserve(), audio.gaps(), shelf.longest_turn());
+            let ran = self.rush.ran();
+            if ran.marks > 0 {
+                println!("rewind: {} marks, {} KB, {} pictures back, {} us for the last one", ran.marks, ran.bytes >> 10, ran.pictures, ran.mark_us);
+            }
             // Now and then from here on.
             self.stats.pictures = if pictures == 500 { 0 } else { 501 };
         }
@@ -3165,6 +3223,11 @@ impl Pace {
         Passed { all, lost: behind.saturating_sub(2 * self.machine) }
     }
 
+    /// Pictures of the machine in a second.
+    fn hz(&self) -> u32 {
+        ((1_000_000_000 + self.machine / 2) / self.machine.max(1)) as u32
+    }
+
     /// As many samples per picture as the output plays in its time.
     fn rate(&self) -> u32 {
         if self.locked { ((SAMPLE_RATE as u64 * self.display + self.machine / 2) / self.machine) as u32 } else { SAMPLE_RATE }
@@ -3230,6 +3293,11 @@ struct Hands {
     /// Buttons of the controllers that are held or were since the last picture: bits as in `BUTTONS`.
     down: [u32; 2],
     held: [Held; 2],
+    /// Of the last input, for those that may follow it at once, and how `held` is after each of them.
+    was: ([u32; 2], u8),
+    ahead: Vec<[Held; 2]>,
+    /// An Alt that went together with another key is nobody else's until it is let go.
+    alt: bool,
     sticks: [luneo_beam_usb::Buttons; 2],
     /// Since the last picture, in 1/256 of a step, and what is still to come.
     mouse: (i32, i32),
@@ -3244,6 +3312,10 @@ pub const FIRE: u8 = 0xE8;
 
 /// Steps of the mouse per picture, in 1/256, with a stick at its end.
 const STICK: i64 = 12 * 256;
+
+const ALT: [u8; 2] = [0xE2, 0xE6];
+/// Inputs for so many pictures that are made at once. Whatever makes more has the last one for the rest.
+const AHEAD: usize = 8;
 
 /// Keys that are the first player's joystick, too: the arrows with the right control key, the keypad, and a remote's.
 const JOYSTICK: [(u8, emu::Pad); 16] = {
@@ -3267,6 +3339,7 @@ impl Hands {
             // What is held for the menu isn't meant for the game, nor what is typed for the bar over it.
             keys.forget_game();
             (self.keys, self.tapped, self.down, self.held) = Default::default();
+            self.ahead.clear();
             (self.mouse, self.clicks, self.tilt) = Default::default();
             (0..2).for_each(|i| _ = keys.pad(i));
             keys.clicks();
@@ -3278,6 +3351,7 @@ impl Hands {
                 self.tapped.set(usage, true);
             }
         });
+        self.alt = ALT.iter().any(|&k| self.keys.has(k)) && (self.alt || keys.rush() != 0);
         // A button that was pressed in the menu doesn't count until it is let go.
         self.clicks.push(keys.clicks());
         for i in 0..2 {
@@ -3292,8 +3366,8 @@ impl Hands {
         }
     }
 
-    /// For the next picture, and the buttons whose autofire is to be switched.
-    fn input(&mut self, system: System, binds: &[Bind; BUTTONS.len()]) -> (Input, u32) {
+    /// For the next picture, the buttons whose autofire is to be switched, and those that are held together with Select.
+    fn input(&mut self, system: System, binds: &[Bind; BUTTONS.len()]) -> (Input, u32, u32) {
         // Slow near the middle, to hit something, and fast at the end.
         let (way, clicked) = self.clicks.picture();
         self.mouse = (self.mouse.0.saturating_add(way.x.saturating_mul(256)), self.mouse.1.saturating_add(way.y.saturating_mul(256)));
@@ -3307,13 +3381,42 @@ impl Hands {
             *v -= steps * 256;
             steps as i16
         };
-        let down = core::mem::take(&mut self.down);
-        let seen: [_; 2] = core::array::from_fn(|i| self.held[i].picture(down[i], binds));
-        let buttons = clicked | seen[0].mouse | seen[1].mouse;
-        let mouse = emu::Mouse { x: whole(&mut self.mouse.0), y: whole(&mut self.mouse.1), left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
-        let mut input = Input { pads: seen.map(|s| emu::Pad(s.pad)), keys: self.keys, mouse };
-        (0..=u8::MAX).filter(|&u| self.tapped.has(u)).for_each(|u| input.keys.set(u, true));
+        self.was = (core::mem::take(&mut self.down), clicked);
+        let seen: [_; 2] = core::array::from_fn(|i| self.held[i].picture(self.was.0[i], binds));
+        let mut keys = self.keys;
+        (0..=u8::MAX).filter(|&u| self.tapped.has(u)).for_each(|u| keys.set(u, true));
         self.tapped = emu::Keys::default();
+        let way = [whole(&mut self.mouse.0), whole(&mut self.mouse.1)];
+        let input = self.seen(system, &seen, keys, clicked, way);
+        (input, seen[0].turbo | seen[1].turbo, seen[0].together | seen[1].together)
+    }
+
+    /// If more than one picture is made at once: what follows the last input. Autofire goes on from one to the next.
+    fn later(&mut self, system: System, binds: &[Bind; BUTTONS.len()]) -> Vec<Input> {
+        let mut held = self.held;
+        self.ahead = vec![held];
+        (1..AHEAD).map(|_| {
+            let seen = core::array::from_fn(|i| held[i].picture(self.was.0[i], binds));
+            self.ahead.push(held);
+            self.seen(system, &seen, self.keys, self.was.1, [0; 2])
+        }).collect()
+    }
+
+    /// So many pictures were made of it.
+    fn went_on(&mut self, pictures: u32) {
+        if let Some(held) = self.ahead.get((pictures as usize).clamp(1, AHEAD) - 1) {
+            self.held = *held;
+        }
+        self.ahead.clear();
+    }
+
+    fn seen(&self, system: System, seen: &[Seen; 2], keys: emu::Keys, clicked: u8, [x, y]: [i16; 2]) -> Input {
+        let buttons = clicked | seen[0].mouse | seen[1].mouse;
+        let mouse = emu::Mouse { x, y, left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
+        let mut input = Input { pads: seen.map(|s| emu::Pad(s.pad)), keys, mouse };
+        if self.alt {
+            ALT.iter().for_each(|&k| input.keys.set(k, false));
+        }
         if !buttons::has_joystick(system) {
             input.keys.set(FIRE, false);
         }
@@ -3328,6 +3431,6 @@ impl Hands {
         if self.swapped {
             input.pads.swap(0, 1);
         }
-        (input, seen[0].turbo | seen[1].turbo)
+        input
     }
 }
