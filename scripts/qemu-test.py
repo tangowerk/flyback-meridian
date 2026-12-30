@@ -7361,6 +7361,91 @@ def test_system():
         assert has("ssh/authorized_keys") == has("system/ssh/authorized_keys") == old["ssh/authorized_keys"]
 
 
+AUTOEXEC_CARD = ROOT / "target/test-autoexec-card.img"
+
+
+def test_autoexec():
+    """/home/autoexec.sh runs without anybody, and is left out: once after a start that ended in it, on a trial, with Shift, and by the switch."""
+    fill_states(AUTOEXEC_CARD)
+    card = f"{AUTOEXEC_CARD}@@1048576"
+    has = lambda path: subprocess.run(["mtype", "-i", card, f"::{path}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    begins, over = "autoexec: begins", "autoexec: noted that it is over: Ok"
+
+    def start(name, script, then, trial=0):
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(script.encode())
+            f.flush()
+            subprocess.run(["mmd", "-D", "s", "-i", card, "::home"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["mcopy", "-o", "-i", card, f.name, "::home/autoexec.sh"], check=True)
+
+        def go(_, wait, port):
+            press = functools.partial(keys.press, "127.0.0.1", port=port)
+            then(wait, press, *asker(wait, port))
+        log = run(f"autoexec, {name}", "keys", "ready", go, ("-drive", f"if=sd,format=raw,file={AUTOEXEC_CARD}", *device_tree(trial, 1700000000)))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(AUTOEXEC_CARD, behind=True)
+
+    def through(wait, press, answered, ask):
+        assert wait(begins) and wait(over), "it doesn't run"
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        # What it set is there for whoever types.
+        press(*typed("echo $x > /home/typed.txt"), ENTER)
+        end = time.monotonic() + 20
+        while not answered("read|/home/typed.txt|0", 'Ok("2 ', 1):
+            assert time.monotonic() < end, "nobody can type"
+
+    def plays(wait, press, answered, ask):
+        assert wait(begins) and wait("it has begun"), "no game"
+        time.sleep(1)
+        assert over not in wait.log()
+
+    def left_out(why):
+        def go(wait, press, answered, ask):
+            assert wait(f"autoexec: autoexec.sh {why}"), "not left out"
+            time.sleep(2)
+            assert begins not in wait.log()
+        return go
+
+    def shift(wait, press, answered, ask):
+        end = time.monotonic() + 30
+        while "autoexec: " not in wait.log():
+            assert time.monotonic() < end, "nothing is said"
+            press("=e1")
+            time.sleep(0.05)
+        left_out("is left out: Shift")(wait, press, answered, ask)
+
+    def switch(wait, press, answered, ask):
+        assert wait(begins) and wait("address 10.0.2.15/24"), "no start"
+        ask("set|autoexec|0", 'Ok("done")')
+        assert wait(" saved", timeout=20) and wait(over), "not saved"
+        time.sleep(1)
+
+    def off(wait, press, answered, ask):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        ask("setting|autoexec", 'Ok("Some(Setting { value: 0')
+        time.sleep(4)
+        assert "autoexec: " not in wait.log()
+
+    game = "echo begun >> /home/times.txt\nrun /games/c64/Probe.prg\n"
+    # As an update leaves it. What it says is like what is there.
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(has("config.txt"))
+        f.flush()
+        subprocess.run(["mcopy", "-i", card, f.name, "::tryboot.txt"], check=True)
+    start("to its end", "x=5\nnosuch\necho $x > /home/out.txt\n", through)
+    assert has("home/out.txt") == has("home/typed.txt") == b"5\n" and not has("system/begun.txt"), "its values are gone"
+    # The power goes while a game runs that it has just started.
+    start("a game", game, plays)
+    assert has("system/begun.txt"), "no note"
+    start("after that", game, left_out("is left out this time"))
+    assert not has("system/begun.txt") and has("home/times.txt") == b"begun\n", "not only once"
+    start("on trial", game, left_out("doesn't run while"), 1)
+    start("with Shift", game, shift)
+    start("the switch", "echo begun >> /home/times.txt\n", switch)
+    start("switched off", game, off)
+    assert has("home/times.txt") == b"begun\nbegun\n"
+
+
 NEWEST_CARD = ROOT / "target/test-newest-card.img"
 
 
@@ -7629,7 +7714,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -7706,7 +7791,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

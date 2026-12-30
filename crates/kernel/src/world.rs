@@ -22,7 +22,7 @@ const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
 /// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
-const SETTINGS: [&str; 7] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out", "bluetooth"];
+const SETTINGS: [&str; 8] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out", "bluetooth", "autoexec"];
 
 /// What stays from one turn to the next.
 pub struct Beam {
@@ -1166,6 +1166,7 @@ impl World for Turn<'_> {
             "effect" => Some(Setting { value: Effect::ALL.iter().position(|e| *e == settings.effect)? as i32, min: 0, max: Effect::ALL.len() as i32 - 1, words: &[] }),
             "drive-sound" => Some(Setting { value: settings.drive_sound as i32, min: 0, max: luneo_beam_emu::DRIVE_SOUNDS.len() as i32 - 1, words: &luneo_beam_emu::DRIVE_SOUNDS }),
             "bluetooth" => Some(Setting { value: settings.bluetooth as i32, min: 0, max: 1, words: &["off", "on"] }),
+            "autoexec" => Some(Setting { value: settings.autoexec as i32, min: 0, max: 1, words: &["off", "on"] }),
             "sound-out" => Some(Setting { value: settings.sound_out as i32, min: 0, max: SOUND_OUTS.len() as i32 - 1, words: &SOUND_OUTS }),
             _ => None,
         }
@@ -1187,6 +1188,7 @@ impl World for Turn<'_> {
             "keyboard" => self.menu.change(now, |s| (s.us, s.is_new) = (value == 2, false)),
             "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
             "bluetooth" => self.menu.change(now, |s| s.bluetooth = value == 1),
+            "autoexec" => self.menu.change(now, |s| s.autoexec = value == 1),
             "sound-out" => self.menu.change(now, |s| s.sound_out = SoundOut::ALL[value as usize]),
             _ => self.menu.change(now, |s| s.effect = Effect::ALL[value as usize]),
         }

@@ -496,14 +496,14 @@ fn where_exec_leads() {
 fn scripts_of_the_docs() {
     let docs = include_str!("../../../docs/shell.md");
     let mut d = Desk::new(Fake::new(), "/", 80);
-    d.world.put("/programs", Kind::Folder, b"");
+    d.world.put("/home/bin", Kind::Folder, b"");
     let scripts = docs.split("```sh\n# ").skip(1).map(|s| s.split("```").next().unwrap().split_once('\n').unwrap());
     let mut names = Vec::new();
     for (name, text) in scripts {
-        d.world.put(&format!("/programs/{name}"), Kind::File, text.as_bytes());
+        d.world.put(&format!("/home/bin/{name}"), Kind::File, text.as_bytes());
         names.push(name);
     }
-    assert_eq!(names, ["evening.sh", "backup.sh", "any.sh"]);
+    assert_eq!(names, ["evening.sh", "backup.sh", "any.sh", "autoexec.sh"]);
     d.world.put("/saves", Kind::Folder, b"");
     d.world.put("/saves/c64", Kind::Folder, b"");
     d.world.put("/saves/c64/one.sta", Kind::File, b"1");
@@ -522,4 +522,12 @@ fn scripts_of_the_docs() {
     d2.world.freeze();
     d2.settle();
     assert_eq!(d2.run("echo $volume"), "15");
+    d2.world.put("/apps", Kind::Folder, b"");
+    d2.world.put("/apps/ringlet", Kind::Game, b"");
+    d2.shell.startup("/home/bin/autoexec.sh");
+    d2.settle();
+    assert_eq!(d2.world.guest.as_ref().unwrap().title, "ringlet", "{}", d2.last());
+    d2.world.freeze();
+    d2.settle();
+    assert_eq!(d2.run("echo $volume; alias ll"), "60\nalias ll=\"ls -l\"");
 }

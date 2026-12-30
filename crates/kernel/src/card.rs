@@ -458,6 +458,8 @@ pub enum User {
     Home,
     /// Looks at the apps that are files.
     Apps,
+    /// The file that runs with the start.
+    Start,
     /// Writes one that an update brings.
     Update,
     /// The questions of a test. Not the shell's: they would drop what that is just writing.

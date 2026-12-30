@@ -194,6 +194,25 @@ run "$1"
 
 A script that starts a game goes on when the game is frozen or ends. Ctrl+C stops a script.
 
+### With the start
+
+`/home/autoexec.sh` runs by itself when the shell has begun, as if you had typed `. /home/autoexec.sh`: names, `alias` and functions that it makes stay, and it may start a game or an app. The shell comes without a key
+then. Nobody is asked anything meanwhile. If a line fails, `autoexec.sh, line 3: ...` says so, and it goes on with the next one.
+
+```sh
+# autoexec.sh
+alias ll='ls -l'
+volume 60
+run ringlet
+```
+
+Four things leave it out:
+
+- Shift, held from the start or pressed until the lines about the device are through. Ctrl+C stops it later.
+- *Run autoexec.sh* in the menu *Beam*, or `set autoexec off`, until you switch it on again.
+- A start that ended while it ran, or in the first half minute of a game that it started: the next start leaves it out, once, and says so. So a file that stops the device never locks you out. Pulling the plug that early looks the same.
+- A new kernel that an update tries for the first time.
+
 ## When something is odd
 
 - A command isn't known: `help all` shows them all. Many names from elsewhere (`dir`, `copy`, `del`, `man`) just work, others are answered with the one that is used here.

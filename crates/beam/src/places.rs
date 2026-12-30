@@ -37,6 +37,11 @@ pub const RADIO: &str = "/system/firmware/BCM4345C0.hcd";
 pub const SETTINGS: [&str; 2] = ["/system/BEAM-A.CFG", "/system/BEAM-B.CFG"];
 /// Says how far the move is.
 pub const MOVED: &str = "/system/moved.txt";
+/// There while the file of the start runs. If it is there at a start, the one before didn't get through it.
+pub const BEGUN: &str = "/system/begun.txt";
+
+/// The user's own: runs with the start.
+pub const AUTOEXEC: &str = "/home/autoexec.sh";
 
 /// Nobody gets to read these, also while the new one is written: only the server for SSH.
 const SECRETS: [&str; 4] = [HOST, LOGIN, SHARES, PAIRED];
