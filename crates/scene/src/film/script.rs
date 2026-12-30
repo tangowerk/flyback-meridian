@@ -14,6 +14,8 @@ const MOST_SHOTS: usize = 64;
 const MOST_KEYS: usize = 256;
 /// Radius of the world as it is seen from space: far smaller than ours, or its places would need more digits than the chip has.
 const WORLD: f32 = 6000.0;
+/// The sun's light without any air before it.
+const NOON: [f32; 3] = [7.6, 7.2, 6.6];
 
 macro_rules! tracks {
     ($($name:ident $text:literal $values:literal)*) => {
@@ -162,6 +164,10 @@ impl Script {
         }
         let planet = place(Track::Planet).map_or([0.0; 4], |p| [p.x, p.y, p.z, WORLD]);
         let [fire, rush] = [Track::Fire, Track::Rush].map(|t| get(t, 0.0).clamp(0.0, 1.0));
+        if planet[3] > 0.0 {
+            // Outside there is no evening.
+            mood.sun = NOON;
+        }
         Moment { camera, seconds, mood, land: Land { planet, ..*land }, ship, fire, rush, legs: get(Track::Legs, 0.0).clamp(0.0, 1.0), dust }
     }
 }
