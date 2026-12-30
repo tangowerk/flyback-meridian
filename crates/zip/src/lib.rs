@@ -139,6 +139,18 @@ pub struct Entry {
     until: u64,
 }
 
+impl Entry {
+    /// Of its contents, as the .zip says it.
+    pub fn sum(&self) -> u32 {
+        self.sum
+    }
+
+    /// Where it begins in the .zip.
+    pub fn at(&self) -> u64 {
+        self.at
+    }
+}
+
 /// The list on its way to be read: 1000 names at once take longer than a turn may.
 pub struct Entries {
     list: List,

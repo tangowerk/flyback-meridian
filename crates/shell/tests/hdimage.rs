@@ -238,6 +238,12 @@ fn by_hand() {
         }
     }
     let mut d = Desk::new(w, "/home", 80);
-    println!("{}", d.run(&format!("hdimage {} '{name}' out.img", var("OPTIONS"))));
+    d.run(&format!("hdimage {} '{name}' out.img", var("OPTIONS")));
+    // Thousands of names take many turns in which nothing is to be seen.
+    while d.shell.is_busy() && !d.last().contains("Which one") {
+        d.turn();
+    }
+    d.settle();
+    println!("{}", d.last());
     std::fs::write(var("OUT"), data(&d, "/home/out.img")).unwrap();
 }

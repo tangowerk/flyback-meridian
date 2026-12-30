@@ -1836,9 +1836,10 @@ def sticks(all, big, qmp_path, wait, port):
     time.sleep(0.5)
     # The third one is made new: the shell asks twice. It leaves by the menu.
     line("format 3 exfat Fresh")
-    time.sleep(1)
+    # Each question comes when the stick was looked at, and a turn may take a second where many tests run.
+    time.sleep(4)
     keys.press("127.0.0.1", "=4f", "=28", port=port)
-    time.sleep(1)
+    time.sleep(4)
     line("made up stick of nothing")
     until("entry|/usb/Fresh", 'Ok("Entry')
     line("cp /usb/holiday/big.bin /usb/fresh")
@@ -3386,6 +3387,84 @@ def test_nes():
         check_card(NES_CARD)
 
 
+NEOGEO_CARD = ROOT / "target/test-neogeo-card.img"
+
+
+def neogeo(turn, qmp_path, wait, port):
+    """A machine that only comes as a file, reads its game in pieces and needs the board's chips; the second time it goes on where it was."""
+    wait("address 10.0.2.15/24")
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    def shows(what, share):
+        """Red behind all, and so much of the picture is something else."""
+        end = time.monotonic() + 30
+        while True:
+            screenshot(qmp_path, "qemu-neogeo")
+            _, size, _, data = (ROOT / "target/qemu-neogeo.ppm").read_bytes().split(b"\n", 3)
+            red = sum(data[i] == 255 and max(data[i + 1:i + 3]) < 8 for i in range(0, len(data), 3)) * 3 / len(data)
+            if size == b"320 224" and share[0] < 1 - red < share[1]:
+                return
+            assert time.monotonic() < end, f"{what}: {size}, {red}"
+            time.sleep(0.2)
+
+    game, counter = "/games/neogeo/game.zip", "read|/neogeo/memory|1048576"
+    if turn == 0:
+        ask(f"start|{game}", 'Err(Other("it needs /apps/neogeo.app, and a Pi with 2 GB or more"))')
+        return
+    ask(f"start|{game}", 'Ok("done")')
+    if turn == 1:
+        assert wait("The board's own chips are missing"), "nothing said"
+        return
+    until_said("read|/neogeo/memory|13631504", 'Ok("64 \\"\\\\u{12}4')
+    shows("the game", (0.003, 0.02))
+    assert not answered(counter, 'Ok("64 \\"\\0\\0', timeout=1), "it stands still"
+    if turn == 2:
+        ask("start|/games/neogeo/locked.zip", 'Ok("done")')
+        assert wait("are encrypted"), "nothing said"
+        ask(f"start|{game}", 'Ok("done")')
+        shows("the game once more", (0.003, 0.02))
+        # Four rooms of that size in 2 GB, one has the locked one: the game used longest ago makes room, and goes on from its state later.
+        for n in range(1, 5):
+            ask(f"start|/games/neogeo/g{n}.zip", 'Ok("done")')
+            until_said("read|/neogeo/memory|13631504", 'Ok("64 \\"\\\\u{12}4')
+        assert wait("game makes room"), "no room was made"
+        ask(f"start|{game}", 'Ok("done")')
+        until_said("read|/neogeo/memory|13631504", 'Ok("64 \\"\\\\u{12}4')
+        assert wait("g1 makes room"), "no room was made"
+        shows("the game from its state", (0.003, 0.02))
+    quiet(answered)
+
+
+def test_neogeo():
+    make_card(NEOGEO_CARD)
+    log = ""
+    with tempfile.TemporaryDirectory() as tmp:
+        (made := pathlib.Path(tmp, "made")).mkdir()
+        subprocess.run([ROOT / "target/release/examples/neogeo", "make", made], check=True)
+        (games := pathlib.Path(tmp, "games/neogeo")).mkdir(parents=True)
+        (roms := pathlib.Path(tmp, "roms/neogeo")).mkdir(parents=True)
+        for name in ("game.zip", "locked.zip"):
+            shutil.copy(made / name, games)
+        for n in range(1, 5):
+            shutil.copy(made / "game.zip", games / f"g{n}.zip")
+        shutil.copy(made / "board.zip", roms / "neogeo.zip")
+        for turn in range(4):
+            bring = [[games.parent], None, [roms.parent], []][turn]
+            if bring is None:
+                bring_app(NEOGEO_CARD, "neogeo")
+            elif bring:
+                subprocess.run(["mcopy", "-s", "-i", f"{NEOGEO_CARD}@@1048576", *bring, "::"], check=True)
+            log = run(f"neogeo {turn}", "systems", "ready", functools.partial(neogeo, turn), ("-drive", f"if=sd,format=raw,file={NEOGEO_CARD}"))
+            assert "PANIC" not in log and "EXCEPTION" not in log
+            assert (", goes on\n" in log) == (turn >= 2), "it began anew"
+            check_card(NEOGEO_CARD)
+
+
 ZIPS_CARD = ROOT / "target/test-zips-card.img"
 HARD_ZIPPED = 3 << 20
 
@@ -4749,7 +4828,7 @@ def interlace(qmp_path, wait, port):
     until("both fields a third time", (720, 570), both)
     # The same for all games in the menu: the last row before "Reset to apply".
     for n, (word, said) in enumerate((("off", "Laced makes whole pictures now"), ("auto", "Laced makes two fields of a picture now"))):
-        press("m", "@0.3", "SS", "o", "@0.3", "uuo", "@0.3")
+        press("m", "@0.3", "M", "o", "@0.3", "uuo", "@0.3")
         screenshot(qmp_path, "qemu-interlace-all")
         press("m")
         assert wait(said, 3 + n, timeout=30), f"{word} for all games does nothing"
@@ -5913,6 +5992,39 @@ def app_comes(me, wait):
     assert wait.log().count("comes from a file") == 1, "the file is gone, and still it starts"
 
 
+def disk_for_dos(me, folder):
+    """A game comes as a .zip and becomes the hard disk of a PC, on the card itself; what is on it is read by others here."""
+    code, part = (ROOT / "crates/shell/tests/dos.bin").read_bytes(), pathlib.Path(folder, "part")
+    subprocess.run(["mkfs.fat", "-C", "-F", "16", "-g", "16/63", "-h", "63", part, "10000"], check=True, stdout=subprocess.DEVNULL)
+    pathlib.Path(folder, "KERNEL.SYS").write_bytes(code[1024:])
+    pathlib.Path(folder, "AUTOEXEC.BAT").write_bytes(b"@ECHO OFF\r\n")
+    subprocess.run(["mcopy", "-i", part, f"{folder}/KERNEL.SYS", f"{folder}/AUTOEXEC.BAT", "::"], check=True)
+    data = bytearray(part.read_bytes())
+    data[:11], data[62:510] = code[512:523], code[574:1022]
+    start = code[:446] + struct.pack("<8BII", 0x80, 1, 1, 0, 6, 15, 63, 19, 63, len(data) // 512) + bytes(48) + b"\x55\xaa"
+    disk, new, packed = (pathlib.Path(folder, n) for n in ("dos.img", "new.img", "My game.zip"))
+    disk.write_bytes(start + bytes(62 * 512) + data)
+    inside = {"PLAY.EXE": random.Random(5).randbytes(700_000), "levels/one.dat": bytes(300_000), "levels/A long name.dat": b"x" * 5000, "SETUP.EXE": b"MZ"}
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in inside.items():
+            z.writestr(f"MYGAME/{name}", data)
+    for file in (disk, packed):
+        assert me.copy(file, "me:/home/").returncode == 0, file
+    began = time.monotonic()
+    r = me.run("hdimage -d /home/dos.img '/home/My game.zip' /home/new.img", timeout=180)
+    assert r.returncode == 0, r
+    print(f"hdimage: {time.monotonic() - began:.1f} s")
+    assert me.copy("me:/home/new.img", new).returncode == 0
+    part.write_bytes(new.read_bytes()[63 * 512:])
+    subprocess.run(["fsck.fat", "-n", part], check=True, stdout=subprocess.DEVNULL)
+    for name, data in inside.items():
+        name = {"levels/A long name.dat": "levels/ALONGN~1.DAT"}.get(name, name)
+        assert subprocess.run(["mtype", "-i", part, f"::MYGAME/{name}"], check=True, stdout=subprocess.PIPE).stdout == data, name
+    lines = subprocess.run(["mtype", "-i", part, "::AUTOEXEC.BAT"], check=True, stdout=subprocess.PIPE).stdout
+    assert lines == b"@ECHO OFF\r\n\r\nC:\r\nCD \\MYGAME\r\nPLAY.EXE\r\n", lines
+    me.says("rm /home/new.img /home/dos.img '/home/My game.zip'")
+
+
 def elsewhere(me, other, guest, qmp_path, wait, port):
     """After a restart the PC is still known. It works while a game goes on here, and nobody presses a key."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -5931,6 +6043,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
         for path in ("/config.txt", "/new.txt", "/ssh/host", "/overlays/x"):
             assert me.copy(small, f"me:{path}").returncode != 0, path
         assert me.copy("me:/ssh/host", f"{folder}/key").returncode != 0, "the secret key is copied"
+        disk_for_dos(me, folder)
     app_comes(me, wait)
     # A ROM that has only just come is there, although the list of games is read again later.
     me.says("mv /roms/c64/kernal.rom /home")
@@ -5957,7 +6070,11 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     assert me.says("reboot") == "It restarts\n"
     assert wait("restart by the shell") and wait("usb: everything stored") and wait("luneo-beam 0", 2, timeout=20), "no restart"
     assert wait("address 10.0.2.15/24", 2, timeout=20), "no address after the restart"
-    time.sleep(1.5)
+    # Its key comes from the card first; until then nobody gets in.
+    end = time.monotonic() + 30
+    while me.run("pwd").returncode != 0:
+        assert time.monotonic() < end, "nobody gets in after the restart"
+        time.sleep(0.5)
     terminal = ssh_test.Terminal(me)
     terminal.until(r"^/$")
     second = ssh_test.Terminal(me)
@@ -6190,7 +6307,7 @@ def test_key(name):
                    check=True)
 
 
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto",
                 "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
@@ -6201,7 +6318,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"card_key": {"card"}}
@@ -6211,7 +6328,7 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 for name, features in KERNELS.items():
     if name in wanted:
         build(name, features)
-if not sys.argv[1:] or {"viewer", "player", "app_files"} & set(sys.argv[1:]):
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 
@@ -6275,7 +6392,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

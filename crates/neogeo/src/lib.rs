@@ -29,10 +29,19 @@ pub const TICKS: u32 = 384 * LINES as u32;
 /// Samples a second: this divided by that.
 pub const SOUND: (u32, u32) = (8_000_000, luneo_beam_ym2610::CLOCKS);
 
+/// More than there are processors, for some lines take longer than others.
+const PARTS: usize = 7;
+
 #[derive(Clone)]
 pub struct NeoGeo {
     cpu: Cpu,
     pub board: Board,
+}
+
+impl NeoGeo {
+    pub fn cpu(&self) -> &Cpu {
+        &self.cpu
+    }
 }
 
 impl NeoGeo {
@@ -49,22 +58,27 @@ impl NeoGeo {
 
     /// Runs one picture. Its sound is in `board.sound.out` then, behind what is there.
     pub fn run_picture(&mut self, held: Held) {
+        self.run_picture_with(held, &mut |jobs| jobs.iter_mut().for_each(|job| job()));
+    }
+
+    /// The same, `work` does some jobs at once, in any order.
+    pub fn run_picture_with(&mut self, held: Held, work: &mut dyn FnMut(&mut [video::Job])) {
         self.board.held = held;
         self.board.started = self.board.now - self.board.now.wrapping_sub(self.board.started) % (LINE * LINES as u64);
         let started = self.board.started;
         for line in 0..LINES {
-            let board = &mut self.board;
-            let letters = if board.video.own_letters || board.cart.fix.is_empty() { &board.bios.letters } else { &board.cart.fix };
-            board.video.draw(line, &board.cart.sprites, letters, &board.bios.rows);
             if line == BLANK {
-                board.picture_is_over();
+                self.board.draw(PARTS, work);
+                self.board.picture_is_over();
             }
+            self.board.video.due = line + 1;
             let end = started + (line as u64 + 1) * LINE;
             while self.board.now < end {
                 self.cpu.step(&mut self.board);
             }
             self.board.clock.pass(LINE as u32);
         }
+        (self.board.video.drawn, self.board.video.due) = (0, 0);
         // The next one begins here, some clocks ago.
         self.board.started = started + LINE * LINES as u64;
         self.board.hear();
@@ -73,10 +87,11 @@ impl NeoGeo {
         }
     }
 
-    pub fn save(&self, out: Vec<u8>) -> Vec<u8> {
+    /// Behind what is in `out`. Nothing changes in it.
+    pub fn save(&mut self, out: Vec<u8>) -> Vec<u8> {
         let mut k = Keeper::Out(out);
         k.bytes(&mut self.cpu.to_bytes());
-        self.board.clone().keep(&mut k);
+        self.board.keep(&mut k);
         match k {
             Keeper::Out(out) => out,
             Keeper::In { .. } => Vec::new(),

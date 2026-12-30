@@ -237,6 +237,8 @@ impl Audio {
 
     /// In percent. The ear hears powers: half of it is a quarter of the amplitude.
     pub fn set_volume(&mut self, percent: u8) {
+        // Nobody wants to hear a bench, least of all at night. All sounds are still made.
+        let percent = if cfg!(feature = "bench") { 0 } else { percent };
         self.gain_to = FULL * percent as i32 / 100 * percent as i32 / 100;
     }
 
