@@ -10,6 +10,7 @@ files.
 - A game that stays black may want another Amiga. While it runs: F12, the menu
   of the game, "Machine, settings...", 512 KB for early games or 1.5 MB for
   late ones, then "Reset to apply". It is kept for this game.
-- Packed files (ZIP, GZ, ADZ, DMS) are not read: unpack them first.
+- A disk may stay in its .zip. A hard disk (HDF) may not, and other packed files
+  (GZ, ADZ, DMS, 7Z) are not read: unpack them first.
 
 On the TV set: choose Games in the menu, or type "run" and the name.
