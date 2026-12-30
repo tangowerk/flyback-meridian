@@ -3199,7 +3199,7 @@ impl Play {
         self.fresh |= !self.pace.is_passed();
         self.frame = self.frame.wrapping_add(1);
         #[cfg(feature = "test-keys")]
-        self.lag.came();
+        self.lag.came(self.frame);
         let (count, ran) = (core::mem::take(&mut bench.count), bench.ran.take());
         self.hands.went_on(count);
         if let Some(ran) = ran.filter(|_| !self.rush.is_on() && self.was_ahead.0 > 0) && let Some(why) = self.ahead.done(&ran) {
