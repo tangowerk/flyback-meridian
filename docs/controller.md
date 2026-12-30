@@ -50,16 +50,21 @@ Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other r
 
 ## Without a cable
 
-By Bluetooth, for now those that speak its newer kind (Low Energy): the Xbox controllers since 2021 with their current firmware. **Not tried with a real one yet.**
-Those of the PlayStation, of the Switch and most of 8BitDo speak the older kind and don't work yet; keyboards neither.
+By Bluetooth: the Xbox controllers since 2021 with their current firmware (tried with a real one), those of the PlayStation 4 and 5, of the Switch and most of 8BitDo
+(**not tried with real ones yet**), and keyboards and mice of the older kind of Bluetooth. Keyboards and mice that only speak the newer kind (Low Energy) don't work yet. Six devices can be
+connected at once. No lights, no rumble, no gyroscope.
 
 1. The radio's chip wants a file of its maker. It isn't in Beam's images: put `BCM4345C0.hcd` from
    [Raspberry Pi's collection](https://github.com/RPi-Distro/bluez-firmware/tree/pios/trixie/debian/firmware/broadcom) into the folder `/firmware` of the card. It is for the chip on the Raspberry Pi, and only for that.
-2. `bluetooth pair`, and hold the small button of the controller until its light blinks fast. Beam shows what calls; choose yours.
-3. From then on it comes back by itself when it is switched on. `bluetooth` shows those that are paired, `bluetooth forget 1` ends it for the first. `pads` shows how good the radio is, see [below](#trying-one).
+2. `bluetooth pair`, and hold the small button of the controller until its light blinks fast (PlayStation: Share or Create together with the PS button). Beam shows what calls; choose yours.
+   For a keyboard Beam shows six digits: type them on it, then Enter.
+3. From then on it comes back by itself when it is switched on or a key is pressed. `bluetooth` shows those that are paired, `bluetooth forget 1` ends it for the first. `pads` shows how good the radio is, see [below](#trying-one).
 
-`bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/ssh/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller.
-A controller that was paired with something else in between has to be paired again.
+`bluetooth off` switches the radio off, as it is from the start. The pairings are on the card in `/ssh/bluetooth`, which the shell doesn't show: whoever has that file could pretend to be the controller, or read what a keyboard types.
+What was paired with something else in between has to be paired again. A keyboard that is still paired with a computer goes there first: switch Bluetooth off on the computer meanwhile.
+
+A keyboard is only paired with the digits typed on it, and keys only count on an encrypted connection with a full key. Whatever was paired without digits can play and point, but not type.
+Beam can't be found by others, and only devices that are paired get an answer.
 
 ## Trying one
 

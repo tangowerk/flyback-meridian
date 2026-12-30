@@ -182,7 +182,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
     }
 
     /// Made-up devices, as if the radio had them, each with a number: `o`, the number, maker and product, 1 for new and 2 for may type, how long its name is, the name and
-    /// its description; `r`, the number, that of the report, and its bytes; `c` and the number: it has gone. `k` and a code to be typed.
+    /// its description; `r`, the number, that of the report, and its bytes; `c` and the number: it has gone. `k` and a code to be typed. `b` and a line of the file: known from now on.
     #[cfg(feature = "test-keys")]
     pub fn pretend(&mut self, data: &[u8], keys: &Keys, air: &mut Air) -> bool {
         let link = |n: u8| 0xF00 + u16::from(n);
@@ -194,6 +194,10 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
             }
             Some([b'r', n, number, data @ ..]) => News::Report { link: link(*n), number: *number, data: data.to_vec() },
             Some([b'c', n]) => News::Closed { link: link(*n) },
+            Some([b'b', line @ ..]) => {
+                self.desk.borrow_mut().bonds.extend(core::str::from_utf8(line).ok().and_then(Bond::read));
+                return true;
+            }
             Some([b'k', code @ ..]) => News::Code(code.first_chunk().map(|c| u32::from_le_bytes(*c))),
             _ => return false,
         };

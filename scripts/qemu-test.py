@@ -4481,23 +4481,65 @@ def pads(qmp_path, wait, port):
             s.sendto(b"LB-AIR" + kind + data, ("127.0.0.1", port))
         time.sleep(0.05)
 
-    source = (ROOT / "crates/usb/tests/makers.rs").read_text().split("XBOX_BY_RADIO: &[u8] = &[")[1].split("];")[0]
-    description = bytes(int(n, 0) for n in re.findall(r"0x[0-9A-F]+|\d+", source))
-    report = lambda low=0, x=0x8000, y=0x8000: air(b"r", b"\1" + struct.pack("<4H2H4B", x, y, 0x8000, 0x8000, 0, 0, 0, low, 0, 0))
+    def described(file, name):
+        source = (ROOT / "crates/usb" / file).read_text().split(f"{name}: &[u8] = &[")[1].split("];")[0]
+        return bytes(int(n, 0) for n in re.findall(r"0x[0-9A-F]+|\d+", re.sub("//.*", "", source)))
+
+    def opened(number, how, ids, name, description):
+        air(b"o", struct.pack("<B2HBB", number, *ids, how, len(name)) + name + description)
+
+    description = described("tests/makers.rs", "XBOX_BY_RADIO")
+    report = lambda low=0, x=0x8000, y=0x8000: air(b"r", b"\0\1" + struct.pack("<4H2H4B", x, y, 0x8000, 0x8000, 0, 0, 0, low, 0, 0))
     name = b"Xbox Wireless Controller"
-    connect = lambda: air(b"o", bytes([len(name)]) + name + description)
+    connect = lambda: opened(0, 0, (0x45E, 0xB13), name, description)
     connect()
     report(1)
     report(0, 0xC000)
     says("by radio", r'"Xbox Wireless Controller" Bluetooth, there, presses \[0, 0, 0, 0, 1, .*counts as 0x8, .*, watched')
-    air(b"c")
+    air(b"c", b"\0")
     says("radio gone", '"Xbox Wireless Controller" Bluetooth, gone, ')
     connect()
     report(1)
     says("radio back", r"Bluetooth, there, presses \[0, 0, 0, 0, 2, .*came back 1, watched")
     report(3)
     says("B by radio", "not watched")
-    air(b"c")
+    # A keyboard beside it, with a list behind an id. Another one has a bit for each key, a mouse, and wasn't paired with a code.
+    listed, bits = described("src/keys.rs", "WITH_A_LIST"), described("src/keys.rs", "WITH_BITS")
+    opened(1, 2, (0x4C, 0x321), b"Keyboard", listed)
+    opened(2, 0, (1, 2), b"Both", bits)
+    assert wait("bluetooth: keyboard 004c:0321") and wait("bluetooth: mouse 0001:0002"), "the kind wasn't seen"
+
+    def by_radio(number, words):
+        for word in words:
+            usage = int(word[1:3], 16)
+            down = bytes([1, 0, 0, usage, 0, 0, 0, 0, 0]) if number == 1 else bytes([1, 0]) + (1 << usage).to_bytes(13, "little")
+            air(b"r", bytes([number, 0]) + down)
+            air(b"r", bytes([number, 0, 1]) + bytes(len(down) - 1))
+
+    by_radio(2, [*typed("pads"), "=28"])
+    time.sleep(1)
+    says("typed without a code", "not watched")
+    by_radio(1, [*typed("pads"), "=28"])
+    says("typed", ", watched")
+    # All at the same time. A was still held.
+    report(0)
+    report(1)
+    air(b"r", b"\2\0\3" + struct.pack("<B2h", 0, 5, 5))
+    says("the controller goes on", r"Bluetooth, there, presses \[0, 0, 0, 0, 1, ")
+    by_radio(1, ["=29"])
+    says("Escape by radio", "not watched")
+    # It goes away with a key held, and that ends: else the next letters would have shift.
+    air(b"r", b"\1\0\1\2" + bytes(7))
+    air(b"c", b"\1")
+    press(*typed("pads"), "=28")
+    says("nothing is held", ", watched")
+    press("=29")
+    # What is typed, the names and codes are nobody's business.
+    air(b"k", struct.pack("<I", 123456))
+    air(b"k")
+    assert "123456" not in wait.log() and "Both" not in wait.log() and "it sends [01, 00, 00" not in wait.log()
+    air(b"c", b"\0")
+    air(b"c", b"\2")
 
 
 PADS_CARD = ROOT / "target/test-pads-card.img"
