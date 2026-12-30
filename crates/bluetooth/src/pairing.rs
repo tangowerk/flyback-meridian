@@ -55,6 +55,17 @@ const DIGITS: u32 = 1_000_000;
 
 pub(crate) const WRONG_CODE: &str = "the code wasn't the right one";
 
+/// How a device has shown that it is the one that the person has in hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proof {
+    /// Not at all: it can play and point, but not type.
+    None,
+    /// Digits that both sides made their key from, or checked it with. Nobody can have been in between.
+    Code,
+    /// Digits that came as keys, over a link whose key nobody had checked. Somebody in between at that moment may have passed them on.
+    Keys,
+}
+
 /// A device that we know.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Bond {
@@ -65,15 +76,19 @@ pub struct Bond {
     /// Finds out whether a changing address is this device.
     pub identity: [u8; 16],
     pub title: String,
-    /// It was paired by typing a code there: it is the device that the person had in hand, and may type.
-    pub with_code: bool,
+    pub proof: Proof,
     /// What a classic device is like: it was asked when it was paired.
     pub classic: Option<Input>,
 }
 
 impl Bond {
     pub(crate) fn new(peer: Peer) -> Self {
-        Self { peer, key: [0; 16], name: [0; 10], identity: [0; 16], title: String::new(), with_code: false, classic: None }
+        Self { peer, key: [0; 16], name: [0; 10], identity: [0; 16], title: String::new(), proof: Proof::None, classic: None }
+    }
+
+    /// Whether its keys count.
+    pub fn types(&self) -> bool {
+        self.proof != Proof::None
     }
 
     /// Something to know it by, that isn't its address.
@@ -87,10 +102,15 @@ impl Bond {
     }
 
     /// A line for a file: address, key, the key's name, identity, and what the device calls itself. Of a classic one maker and product, and the description of its reports in
-    /// place of the third and fourth. The first letter says which kind, large with a code. Older versions leave out lines that they don't know.
+    /// place of the third and fourth. The first letter says which kind, large with a code, and `k` is a classic one that typed ours. Older versions leave out lines that they don't know.
     pub fn write(&self) -> String {
         let letter = if self.peer.classic { 'c' } else if self.peer.random { 'r' } else { 'p' };
-        let mut line = String::from(if self.with_code { letter.to_ascii_uppercase() } else { letter });
+        let mut line = String::from(match self.proof {
+            Proof::None => letter,
+            Proof::Code => letter.to_ascii_uppercase(),
+            // Only classic ones.
+            Proof::Keys => 'k',
+        });
         let ids = self.classic.as_ref().map(|i| [i.vendor.to_be_bytes(), i.product.to_be_bytes()]);
         let [third, fourth] = match (&self.classic, &ids) {
             (Some(input), Some(ids)) => [ids.as_flattened(), &input.description],
@@ -119,7 +139,13 @@ impl Bond {
             'p' => (false, false),
             'r' => (true, false),
             'c' => (false, true),
+            _ if letter == 'k' => (false, true),
             _ => return None,
+        };
+        let proof = match letter {
+            'k' => Proof::Keys,
+            _ if letter.is_ascii_uppercase() => Proof::Code,
+            _ => Proof::None,
         };
         let mut bond = Self::new(Peer { random, classic, address: hex(&address[1..])? });
         bond.key = hex(words.next()?)?;
@@ -131,7 +157,7 @@ impl Bond {
         } else {
             (bond.name, bond.identity) = (hex(third)?, hex(fourth)?);
         }
-        (bond.with_code, bond.title) = (letter.is_ascii_uppercase(), words.next()?.into());
+        (bond.proof, bond.title) = (proof, words.next()?.into());
         Some(bond)
     }
 
@@ -286,7 +312,7 @@ impl Radio {
             self.desk.borrow_mut().tell(News::Code(None));
         }
         let mut bond = agreed?;
-        bond.with_code = m.code.is_some();
+        bond.proof = if m.code.is_some() { Proof::Code } else { Proof::None };
         self.introduce(&m, &mut bond, ours.is_some()).await?;
         Ok(bond)
     }

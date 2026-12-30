@@ -95,8 +95,20 @@ impl Decoder {
         let Some(reports) = &self.reports else { return self.typed(data, change).then(Moved::default) };
         let old = all(&self.described);
         let types = reports.typed(data, &mut self.described);
+        // It has just left the simple ones: this says anew what is down.
+        if types && self.keyboard != [0; 8] {
+            let simple = core::mem::take(&mut self.keyboard);
+            bits(simple[0], 0, |bit, _| change(Key::Keyboard(FIRST_MODIFIER + bit), false));
+            simple[2..].iter().filter(|k| **k != 0).for_each(|k| change(Key::Keyboard(*k), false));
+        }
         tell(old, all(&self.described), &mut change);
-        let Some(said) = reports.read(data) else { return types.then(Moved::default) };
+        let Some(said) = reports.read(data) else {
+            // By radio a keyboard may still be at the simple ones, which always have this number and length.
+            return match data {
+                [1, simple @ ..] if simple.len() == 8 && !types && reports.is_keyboard() => self.typed(simple, change).then(Moved::default),
+                _ => types.then(Moved::default),
+            };
+        };
         if let Some(new) = said.listed {
             let old = core::mem::replace(&mut self.listed, new);
             for (all, others, down) in [(old, new, false), (new, old, true)] {
@@ -511,5 +523,27 @@ mod tests {
             d.release(|key, is| assert!(!is, "{key}"));
         }
         assert!(mice > 5000, "{mice}");
+    }
+
+    /// By radio some begin with the simple reports, although they describe others.
+    #[test]
+    fn simple_reports_before_the_own_ones() {
+        const OWN: &[u8] = &[
+            0x05, 1, 0x09, 6, 0xA1, 1, 0x85, 0x20, 0x05, 7, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2, //
+            0x95, 6, 0x75, 8, 0x15, 0, 0x26, 0xFF, 0, 0x05, 7, 0x19, 0, 0x29, 0xFF, 0x81, 0, 0xC0,
+        ];
+        let mut d = Decoder::described(OWN, true).unwrap();
+        assert_eq!(feed(&mut d, &[1, 2, 0, 0x28, 0, 0, 0, 0, 0]).len(), 2);
+        // The same key goes on in the other report, or it was let go in between: either way it doesn't stay down.
+        assert_eq!(feed(&mut d, &[0x20, 0, 0x28, 0, 0, 0, 0, 0]).iter().map(|c| c.1).collect::<Vec<_>>(), [false, false, true]);
+        assert_eq!(feed(&mut d, &[0x20, 0, 0, 0, 0, 0, 0, 0]), [("enter".into(), false)]);
+        // Too long, too short, another number: nothing.
+        for data in [&[1, 0, 0, 0x28][..], &[1; 10], &[2, 0, 0, 0x28, 0, 0, 0, 0, 0]] {
+            assert!(d.report(data, |_, _| panic!()).is_none());
+        }
+        // Whatever may not type doesn't by this way, either.
+        let media = &[0x05, 0x0C, 0x09, 1, 0xA1, 1, 0x85, 2, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 1, 0x09, 0xE9, 0x81, 2, 0xC0];
+        let both = [OWN, media].concat();
+        assert!(Decoder::described(&both, false).unwrap().report(&[1, 0, 0, 0x28, 0, 0, 0, 0, 0], |_, _| panic!()).is_none());
     }
 }

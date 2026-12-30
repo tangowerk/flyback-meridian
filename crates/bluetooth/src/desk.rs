@@ -26,8 +26,8 @@ pub enum News {
     Ready(About),
     /// It doesn't, or not any more.
     Failed(Error),
-    /// A device is in use. `link` is its number as long as it is; by `who` it is known again when it comes back. `is_new`: it was just paired. `types`: it may, because it was
-    /// paired with a code.
+    /// A device is in use. `link` is its number as long as it is; by `who` it is known again when it comes back. `is_new`: it was just paired. `types`: it may, because digits
+    /// were typed on it when it was paired.
     Opened { link: u16, who: u32, input: Input, is_new: bool, types: bool },
     Report { link: u16, number: u8, data: Vec<u8> },
     Closed { link: u16 },

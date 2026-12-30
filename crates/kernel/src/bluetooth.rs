@@ -154,7 +154,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
     fn show(&self, keys: &Keys, air: &mut Air) {
         let here = |b: &Bond| self.devices.iter().any(|d| d.who.socket == b.who());
         air.paired = self.desk.borrow().bonds.iter().map(|b| Paired { name: b.title.clone(), here: here(b), line: b.write() }).chain(self.strange.iter().cloned()).collect();
-        let waits = !matches!(self.state, State::Off | State::Lacks) && self.desk.borrow().bonds.iter().any(|b| b.with_code);
+        let waits = !matches!(self.state, State::Off | State::Lacks) && self.desk.borrow().bonds.iter().any(Bond::types);
         let here = self.devices.iter().any(|d| d.decoder.as_ref().is_some_and(Decoder::is_keyboard));
         keys.set_radio((here || waits).then_some(here));
     }

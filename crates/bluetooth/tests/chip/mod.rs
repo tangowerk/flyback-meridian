@@ -163,6 +163,15 @@ impl Chip {
         self.deliver_classic(at, vec![(channel, [&[0xA1], report].concat())]);
     }
 
+    /// Somebody presses these keys one after the other, as reports.
+    pub fn press_keys(&mut self, at: usize, keys: &[u8]) {
+        for key in keys {
+            for report in [self.typists[at].report(&[*key]), self.typists[at].report(&[])] {
+                self.type_on(at, &report);
+            }
+        }
+    }
+
     /// Somebody types a code on it.
     pub fn enter(&mut self, at: usize, code: u32) {
         let t = &mut self.typists[at];
@@ -267,10 +276,10 @@ impl Chip {
             }
             (0x042B, Some(i), _) => {
                 self.answer(command, 0, &with[..6]);
-                let t = &mut self.typists[i];
-                let has_keys = t.class[0] & 0x40 != 0 && t.quirk != Quirk::WantsNoCode;
-                let address = t.address;
-                self.say(&[&[4, 0x32, 9][..], &address, &[if has_keys { 2 } else { 3 }, 0, 4]].concat());
+                let t = &self.typists[i];
+                let (address, has) = (t.address, t.has());
+                let has_keys = has == 2 && t.quirk != Quirk::HasKeys;
+                self.say(&[&[4, 0x32, 9][..], &address, &[has, 0, 4]].concat());
                 if has_keys && with[6..] == [0, 0, 5] {
                     self.typists[i].code = Some(7_042);
                     self.say(&[&[4, 0x3B, 10][..], &address, &7_042u32.to_le_bytes()].concat());

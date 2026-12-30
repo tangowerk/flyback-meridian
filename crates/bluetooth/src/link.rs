@@ -63,7 +63,7 @@ pub struct Link {
     pub peer: Option<Peer>,
     pub reports: Vec<(u16, u8, Use)>,
     /// Its reports from before it was in use: channel or handle, number, and what it said.
-    early: Vec<(u16, Vec<u8>)>,
+    pub(crate) early: Vec<(u16, Vec<u8>)>,
     /// The chip says that everything is encrypted now.
     pub is_encrypted: bool,
     /// And we have found that good enough.
@@ -286,6 +286,8 @@ impl Radio {
             (LE_EVENT, [3, why, ..]) => self.say(format_args!("rhythm: {why:#x}, {:02x?}", data.get(4..10))),
             // Its address is in the rest.
             (0x03, [why, ..]) => self.say(format_args!("connected: {why:#x}")),
+            // Behind its address.
+            (0x32, [_, _, _, _, _, _, has, other_way, wants]) => self.say(format_args!("it says it has {has} (3: neither keys nor a screen), {other_way}, wants {wants}")),
             (DISCONNECTED | 0x06 | 0x08 | 0x30, _) => self.say(format_args!("event {code:02x}: {data:02x?}")),
             _ => {}
         }
@@ -309,7 +311,7 @@ impl Radio {
             }
             (LE_EVENT, _) => matches!(data.first(), Some(1 | 2 | 8 | 9)),
             // What somebody waits for; there are many more, and only so many are kept.
-            _ => matches!(code, 0x01..=0x04 | 0x06 | 0x08 | 0x0E..=0x10 | 0x16..=0x18 | 0x22 | 0x2F..=0x31 | 0x33 | 0x34 | 0x3B),
+            _ => matches!(code, 0x01..=0x04 | 0x06 | 0x08 | 0x0E..=0x10 | 0x16..=0x18 | 0x22 | 0x2F..=0x34 | 0x3B),
         }
     }
 

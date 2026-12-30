@@ -8,6 +8,13 @@ pub const MAP: &[u8] = &[
     0x95, 6, 0x75, 8, 0x15, 0, 0x26, 0xFF, 0, 0x05, 7, 0x19, 0, 0x29, 0xFF, 0x81, 0, 0xC0, //
     0x05, 0x0C, 0x09, 1, 0xA1, 1, 0x85, 2, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 2, 0x09, 0xE9, 0x09, 0xEA, 0x81, 2, 0x95, 6, 0x81, 1, 0xC0,
 ];
+/// Its own reports have another number and another shape than the simple ones.
+pub const OTHER_MAP: &[u8] = &[
+    0x05, 1, 0x09, 6, 0xA1, 1, 0x85, 0x20, 0x05, 7, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2, //
+    0x95, 6, 0x75, 8, 0x15, 0, 0x26, 0xFF, 0, 0x05, 7, 0x19, 0, 0x29, 0xFF, 0x81, 0, 0xC0,
+];
+pub const MAKER: [u16; 2] = [0xABC, 0xDEF];
+pub const APPLE: [u16; 2] = [0x004C, 0x0321];
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Quirk {
@@ -15,8 +22,16 @@ pub enum Quirk {
     None,
     /// From before 2.1: any PIN that both have.
     Old,
-    /// Says that it has no keys, whatever it calls itself.
+    /// Says that it has neither keys nor a screen, whatever it calls itself.
     WantsNoCode,
+    /// The same, and sends the simple reports until it is told to send its own.
+    BeginsSimple,
+    /// And doesn't do as it is told.
+    StaysSimple,
+    /// Has a screen, by its own word, but shows nothing.
+    HasScreen,
+    /// Has keys, by its own word, but the chips agree on nothing to type.
+    HasKeys,
     /// Its encryption is a joke.
     ShortKey,
     /// Knows nothing of SDP.
@@ -93,6 +108,28 @@ impl Typist {
         vec![signal(0xA, &[2]), signal(2, &[0x11, 0x71])]
     }
 
+    fn is_apples(&self) -> bool {
+        matches!(self.quirk, Quirk::BeginsSimple | Quirk::StaysSimple)
+    }
+
+    pub fn has(&self) -> u8 {
+        match self.quirk {
+            Quirk::HasScreen => 1,
+            Quirk::WantsNoCode | Quirk::BeginsSimple | Quirk::StaysSimple => 3,
+            _ if self.class[0] & 0x40 != 0 => 2,
+            _ => 3,
+        }
+    }
+
+    /// What it sends while these are down.
+    pub fn report(&self, keys: &[u8]) -> Vec<u8> {
+        let is_own = self.is_apples() && self.quirk != Quirk::StaysSimple && self.told.last().is_some_and(|t| t == &[0x71]);
+        let mut report = if is_own { vec![0x20, 0] } else { vec![1, 0, 0] };
+        report.extend(keys);
+        report.resize(if is_own { 8 } else { 9 }, 0);
+        report
+    }
+
     pub fn is_open(&self) -> bool {
         self.agreed[1..] == [3, 3]
     }
@@ -109,7 +146,7 @@ impl Typist {
             0 => vec![(self.channels[0].0, self.describe(m))],
             1 => {
                 self.told.push(m.to_vec());
-                vec![(self.channels[1].0, vec![0])]
+                vec![(self.channels[1].0, vec![if self.quirk == Quirk::StaysSimple { 3 } else { 0 }])]
             }
             _ => panic!("reports for it"),
         }
@@ -178,10 +215,12 @@ impl Typist {
         assert_eq!(m[5..8], [0x35, 3, 0x19]);
         let from = if m[19] == 0 { 0 } else { m[20] as usize };
         if from == 0 {
-            let report = list(&[&[0x08, 0x22, 0x25, MAP.len() as u8][..], MAP].concat());
+            let (map, [vendor, product]) = if self.is_apples() { (OTHER_MAP, APPLE) } else { (MAP, MAKER) };
+            let report = list(&[&[0x08, 0x22, 0x25, map.len() as u8][..], map].concat());
+            let ([a, b], [c, d]) = (vendor.to_be_bytes(), product.to_be_bytes());
             self.answer = list(&match service {
                 0x1124 => list(&[&[0x09, 2, 6][..], &list(&report)].concat()),
-                0x1200 => list(&[0x09, 2, 1, 0x09, 0x0A, 0xBC, 0x09, 2, 2, 0x09, 0x0D, 0xEF]),
+                0x1200 => list(&[0x09, 2, 1, 0x09, a, b, 0x09, 2, 2, 0x09, c, d]),
                 _ => panic!("service {service:x}"),
             });
         }

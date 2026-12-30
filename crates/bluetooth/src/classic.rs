@@ -5,10 +5,11 @@ use crate::attributes::Input;
 use crate::channels::{CONTROL, Channels, INTERRUPT, SDP, SIGNALS};
 use crate::desk::News;
 use crate::link::{Link, Peer};
-use crate::pairing::{Bond, WRONG_CODE};
+use crate::pairing::{Bond, Proof, WRONG_CODE};
 use crate::radio::{Error, Radio};
 use crate::sdp::{self, Answer};
 use crate::serve::ELSEWHERE;
+use crate::typed::Typed;
 use alloc::vec::Vec;
 
 const INQUIRE: u16 = 0x0401;
@@ -35,6 +36,9 @@ const CONFIRM: (u8, u16, u16) = (0x33, 0x042C, 0x042D);
 const TYPE: (u8, u16, u16) = (0x34, 0x042E, 0x042F);
 const NEW_KEY: u8 = 0x18;
 const CODE: u8 = 0x3B;
+/// What the other side says that it has, for a code: 0 and 1 a screen, 2 keys, 3 nothing.
+const SAYS: u8 = 0x32;
+const NOTHING: u8 = 3;
 
 /// 0.625 ms each: 5 s. A device that is still connected to us when we start anew comes back soon.
 const GONE: [u8; 2] = 8000u16.to_le_bytes();
@@ -57,6 +61,11 @@ pub const SIMPLE: &[u8] = &[
     0x05, 1, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7F, 0x75, 8, 0x95, 2, 0x81, 6, 0xC0,
 ];
 const USE_SIMPLE: u8 = 0x70;
+const USE_OWN: u8 = 0x71;
+/// Apple's keyboards with Touch ID send only the simple reports until they are told otherwise, as patches for BlueZ say (github.com/aurora-silicon/fedora-aurora, 836 and 848).
+/// By the number of the maker for Bluetooth, or that for USB.
+const APPLE: [u16; 2] = [0x004C, 0x05AC];
+const BEGIN_SIMPLE: [u16; 4] = [0x029A, 0x029F, 0x0321, 0x0322];
 
 /// What its call says about paging it: how it repeats its scans, and its clock.
 pub type Page = [u8; 3];
@@ -64,10 +73,12 @@ pub type Page = [u8; 3];
 /// Somebody new, whom a person has chosen.
 pub struct Stranger {
     address: [u8; 6],
-    /// It is a keyboard: without a code there is no pairing.
+    /// It calls itself a keyboard: without digits there is no pairing.
     types: bool,
+    /// What it has, by its own word: the first one counts.
+    says: Option<u8>,
     has_code: bool,
-    /// It wanted none.
+    /// It wanted none, although it could have one.
     wants_none: bool,
     /// The key, and what it is worth.
     key: Option<([u8; 16], u8)>,
@@ -76,12 +87,19 @@ pub struct Stranger {
 impl Radio {
     /// Answers what the chip asks. Only who is known, or is being paired right now, hears anything but no.
     async fn answer_chip(&mut self) -> Result<(), Error> {
+        self.hear_what_it_has();
         for (code, yes, no) in [KEY, PIN, HOW, CONFIRM, TYPE] {
             while let Some(data) = self.event(&|c, _| c == code) {
+                // Always comes before the question that it matters for.
+                self.hear_what_it_has();
                 let Some(address) = data.first_chunk::<6>() else { continue };
                 let stranger = self.stranger.as_mut().filter(|s| s.address == *address);
                 let answer = match (code, stranger) {
                     (0x17, None) => self.desk.borrow().bonds.iter().find(|b| b.peer == Peer::classic(*address)).map(|b| b.key.to_vec()),
+                    // It wants to be sure, too, once there is a key.
+                    (0x17, Some(s)) => s.key.map(|k| k.0.to_vec()),
+                    // One key is enough.
+                    (0x16 | 0x31 | 0x33, Some(s)) if s.key.is_some() => None,
                     // From before 2.1: any digits will do, and we make them up.
                     (0x16, Some(s)) if s.types => {
                         let code = crate::pairing::code()?;
@@ -93,9 +111,10 @@ impl Radio {
                     }
                     // We have a screen, or nothing; no other way; keep the key, and a code is a must, or not.
                     (0x31, Some(s)) => Some(Vec::from(if s.types { [0, 0, 5] } else { [3, 0, 4] })),
+                    // A keyboard without keys, to believe it: then our own digits have to be typed. One that can do better must.
                     (0x33, Some(s)) => {
-                        s.wants_none = s.types;
-                        (!s.types).then(Vec::new)
+                        s.wants_none = s.types && s.says != Some(NOTHING);
+                        (!s.wants_none).then(Vec::new)
                     }
                     _ => None,
                 };
@@ -120,6 +139,14 @@ impl Radio {
             }
         }
         Ok(())
+    }
+
+    fn hear_what_it_has(&mut self) {
+        while let Some(said) = self.event(&|c, _| c == SAYS) {
+            if let Some(s) = self.stranger.as_mut().filter(|s| said.starts_with(&s.address)) {
+                s.says = s.says.or(said.get(6).copied());
+            }
+        }
     }
 
     /// Whatever may come from any device at any time, also while another one is being paired.
@@ -270,7 +297,7 @@ impl Radio {
 
     /// Pairs a new one. The link stays, and its reports come.
     pub async fn pair_classic(&mut self, peer: Peer, [repeats, clock @ ..]: Page, types: bool) -> Result<(u16, Bond), Error> {
-        self.stranger = Some(Stranger { address: peer.address, types, has_code: false, wants_none: false, key: None });
+        self.stranger = Some(Stranger { address: peer.address, types, says: None, has_code: false, wants_none: false, key: None });
         // All kinds of packets; it may become the one that sets the pace.
         self.command(CONNECT, &[&peer.address[..], &[0x18, 0xCC, repeats, 0, clock[0], clock[1] | 0x80, 1]].concat()).await?;
         let result = match self.connected(peer.address).await {
@@ -293,13 +320,13 @@ impl Radio {
     async fn agree_classic(&mut self, handle: u16, peer: Peer, types: bool) -> Result<Bond, Error> {
         let answer = self.authenticate(handle, TYPING_US).await?;
         let Some(stranger) = &self.stranger else { return Err(Error::Gone) };
-        let has_code = stranger.has_code;
+        let (has_code, says) = (stranger.has_code, stranger.says);
         let why = match answer {
             Some(0) => None,
             Some(0xFF) => Some("given up"),
             _ if stranger.wants_none => Some(NO_CODE),
             // Both sides gave up.
-            None | Some(0x08 | 0x10 | 0x13 | 0x22) if has_code => Some("nobody typed the code"),
+            None | Some(0x08 | 0x10 | 0x13 | 0x22) if has_code => Some(NOBODY),
             Some(_) if has_code => Some(WRONG_CODE),
             Some(_) => Some("it says no"),
             None => Some("it doesn't go on"),
@@ -311,39 +338,77 @@ impl Radio {
         let (key, worth) = stranger.key.ok_or(Error::Pairing("it gave no key"))?;
         self.say(format_args!("a key of the kind {worth}"));
         // By digits that both had: the old way, and two newer ones. 3 is one that everybody knows.
-        let with_code = has_code && [0, 5, 8].contains(&worth);
-        if worth == 3 || types && !with_code {
-            return Err(Error::Pairing(NO_CODE));
-        }
+        let proof = match worth {
+            0 | 5 | 8 if has_code => Proof::Code,
+            4 | 7 if types && !has_code && says == Some(NOTHING) => Proof::Keys,
+            3 => return Err(Error::Pairing(NO_CODE)),
+            _ if types => return Err(Error::Pairing(NO_CODE)),
+            _ => Proof::None,
+        };
         self.make_private(handle).await?;
         let input = self.ask_classic(handle, types).await?;
-        self.start_reports(handle, &input.description, 0).await?;
-        Ok(Bond { key, with_code, classic: Some(input), ..Bond::new(peer) })
+        self.start_reports(handle, &input, 0).await?;
+        if proof == Proof::Keys {
+            self.see_digits(handle, &input.description).await?;
+        }
+        Ok(Bond { key, proof, classic: Some(input), ..Bond::new(peer) })
     }
 
-    async fn start_reports(&mut self, handle: u16, description: &[u8], its_turn_us: u64) -> Result<(), Error> {
+    /// The person types digits of ours on it. Its reports go nowhere else before.
+    async fn see_digits(&mut self, handle: u16, description: &[u8]) -> Result<(), Error> {
+        let code = crate::pairing::code()?;
+        let mut typed = Typed::new(description, code).ok_or(Error::Pairing("it has no keys to type with"))?;
+        // What was typed before nobody could know.
+        self.classic(handle).ok_or(Error::Gone)?.early.clear();
+        if let Some(s) = &mut self.stranger {
+            s.has_code = true;
+        }
+        self.desk.borrow_mut().tell(News::Code(Some(code)));
+        let mut look = |r: &mut Self| {
+            if r.desk.borrow().wish.is_some() {
+                return Some(Err("given up"));
+            }
+            let link = r.classic(handle)?;
+            if !link.is_private {
+                return Some(Err("no encryption"));
+            }
+            core::mem::take(&mut link.early).iter().find_map(|(_, data)| typed.report(data)).map(Ok)
+        };
+        let is_right = self.attended(TYPING_US, Some(handle), &mut look).await?;
+        self.say(format_args!("digits: {} reports, {} of them of no known kind", typed.reports[0], typed.reports[1]));
+        match is_right {
+            Some(Ok(true)) => Ok(()),
+            Some(Ok(false)) => Err(Error::Pairing(WRONG_CODE)),
+            Some(Err(why)) => Err(Error::Pairing(why)),
+            None => Err(Error::Pairing(NOBODY)),
+        }
+    }
+
+    async fn start_reports(&mut self, handle: u16, input: &Input, its_turn_us: u64) -> Result<(), Error> {
         let control = self.opened(handle, CONTROL, its_turn_us).await?;
         self.opened(handle, INTERRUPT, its_turn_us).await?;
-        if description == SIMPLE {
-            self.tell(handle, control, &[USE_SIMPLE]).await;
+        let begins_simple = APPLE.contains(&input.vendor) && BEGIN_SIMPLE.contains(&input.product);
+        let how = if input.description == SIMPLE { Some(USE_SIMPLE) } else { begins_simple.then_some(USE_OWN) };
+        if let Some(how) = how {
+            self.tell(handle, control, &[how]).await;
         }
         Ok(())
     }
 
     /// One that is known calls.
-    pub async fn welcome(&mut self, bond: &Bond, description: &[u8]) -> Result<u16, Error> {
+    pub async fn welcome(&mut self, bond: &Bond, input: &Input) -> Result<u16, Error> {
         // We set the pace, for all.
         const SET_PACE: u8 = 0;
         self.command(ACCEPT, &[&bond.peer.address[..], &[SET_PACE]].concat()).await?;
         let handle = self.connected(bond.peer.address).await?;
-        let result = self.let_back_in(handle, description).await;
+        let result = self.let_back_in(handle, input).await;
         if result.is_err() {
             self.disconnect(handle).await?;
         }
         result.map(|()| handle)
     }
 
-    async fn let_back_in(&mut self, handle: u16, description: &[u8]) -> Result<(), Error> {
+    async fn let_back_in(&mut self, handle: u16, input: &Input) -> Result<(), Error> {
         match self.authenticate(handle, PATIENCE_US).await? {
             Some(why) if why == 0 || COLLISION.contains(&why) => {}
             Some(why) => {
@@ -353,8 +418,9 @@ impl Radio {
             None => return Err(Error::Gone),
         }
         self.make_private(handle).await?;
-        self.start_reports(handle, description, ITS_TURN_US).await
+        self.start_reports(handle, input, ITS_TURN_US).await
     }
 }
 
+const NOBODY: &str = "nobody typed the code";
 pub(crate) const NO_CODE: &str = "it wants no code, so nobody could tell whose keys these are";

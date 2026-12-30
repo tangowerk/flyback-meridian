@@ -29,11 +29,12 @@ mod sdp;
 mod secret;
 mod serve;
 mod start;
+mod typed;
 
 pub use attributes::{Input, Use};
 pub use desk::{Desk, Found, News, Wish};
 pub use link::Peer;
-pub use pairing::Bond;
+pub use pairing::{Bond, Proof};
 pub use packet::{Packet, Packets};
 pub use radio::{Error, Radio, Wire};
 pub use scan::Kind;

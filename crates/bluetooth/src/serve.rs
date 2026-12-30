@@ -305,7 +305,7 @@ impl Servant {
     async fn meet(&mut self, peer: Peer, title: String, kind: Kind) -> Result<(), Error> {
         let handle = self.radio.connect(peer, PATIENCE_US).await?.ok_or(Error::Pairing(ELSEWHERE))?;
         let result = match self.radio.pair(handle, self.us, peer, kind == Kind::Pad).await {
-            Ok(bond) if kind == Kind::Keyboard && !bond.with_code => Err(Error::Pairing(NO_CODE)),
+            Ok(bond) if kind == Kind::Keyboard && !bond.types() => Err(Error::Pairing(NO_CODE)),
             Ok(bond) => {
                 let bond = Bond { title, ..bond };
                 self.remember(bond.clone());
@@ -348,7 +348,7 @@ impl Servant {
 
     fn use_it(&mut self, handle: u16, bond: &Bond, input: Input, is_new: bool) {
         let (who, reports) = (bond.who(), input.reports.clone());
-        self.radio.desk.borrow_mut().tell(News::Opened { link: handle, who, input, is_new, types: bond.with_code });
+        self.radio.desk.borrow_mut().tell(News::Opened { link: handle, who, input, is_new, types: bond.types() });
         self.radio.begin(handle, bond.peer, reports);
     }
 
@@ -362,7 +362,7 @@ impl Servant {
 
     async fn greet_classic(&mut self, bond: &Bond) -> Result<(), Error> {
         let input = bond.classic.clone().unwrap_or_default();
-        let handle = self.radio.welcome(bond, &input.description).await?;
+        let handle = self.radio.welcome(bond, &input).await?;
         self.use_it(handle, bond, input, false);
         Ok(())
     }
