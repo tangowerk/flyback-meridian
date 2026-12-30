@@ -1,7 +1,7 @@
 //! The PC with its hard disk on the card: however long the card takes, the program does the same. It is that of crates/pc/tests/boot.asm:
 //! a key, a sector read and written the other way round, colours, a key, mode X.
 
-use luneo_beam_emu::{Emulator, Error, Game, Input, JOURNAL, MOST, Progress, System, Told, Wish};
+use luneo_beam_emu::{Crew, Emulator, Error, Game, Input, JOURNAL, Job, MOST, Progress, System, Told, Wish};
 use luneo_beam_emu_check::{roms, samples};
 
 const NAME: &str = "Game.IMG";
@@ -122,6 +122,48 @@ fn what_is_no_disk_is_told() {
     run(&mut e, &mut card, 0..30);
     assert!(matches!(e.progress(), Progress::Failed(why) if why.contains("too small")), "{:?}", e.progress());
     assert_eq!(start().load_state(b"nonsense"), Err(Error::State));
+}
+
+/// The later jobs first, each on a thread of its own.
+struct Threads;
+
+impl Crew for Threads {
+    fn hands(&self) -> usize {
+        4
+    }
+
+    fn work(&self, jobs: &mut [Job]) {
+        std::thread::scope(|s| jobs.iter_mut().rev().for_each(|job| _ = s.spawn(job)));
+    }
+}
+
+/// The disk of crates/pc/tests/sound.asm.
+#[test]
+fn it_sounds_the_same_with_helpers_and_after_a_state() {
+    let mut card = Card::new(0);
+    card.image[..SECTOR].copy_from_slice(include_bytes!("../../pc/tests/sound.bin"));
+    let (mut one, mut other, mut its) = (start(), start(), card.clone());
+    let mut sound = [Vec::new(), Vec::new()];
+    for i in 0..500 {
+        one.run_frame(&Input::default(), &mut sound[0]);
+        other.run_frame_with(&Input::default(), &mut sound[1], &Threads);
+        card.step(&mut one);
+        its.step(&mut other);
+        if i == 400 {
+            assert!(one.save_state() == other.save_state());
+        }
+        if i >= 400 && i % 20 == 0 {
+            // Both, as they stand still then until they have found and read their disks again.
+            let state = one.save_state();
+            (one, other) = (start(), start());
+            [&mut one, &mut other].into_iter().for_each(|e| e.load_state(&state).unwrap());
+        }
+    }
+    assert!(sound[0].len().abs_diff(500 * 48_000 / 60) < 1000);
+    let differs = (0..sound[0].len()).find(|i| sound[0][*i] != sound[1][*i]);
+    assert_eq!(differs.map(|i| (i / 800, sound[0][i], sound[1][i])), None, "picture, one and other");
+    let end = &sound[0][300 * 800..380 * 800];
+    assert!(end.chunks(800).all(|part| part.iter().any(|v| v[0].unsigned_abs() > 4000)), "it is silent");
 }
 
 /// With memory for code of its own the machine does the same, picture for picture, also after it was switched off and with a state.
