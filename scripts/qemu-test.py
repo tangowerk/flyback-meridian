@@ -1269,7 +1269,11 @@ def ahead(_qmp_path, wait, port):
     ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1')
     press("m6")
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
-    assert wait("game in 384x272", 2) and wait("run-ahead: 1 pictures", 3), "not in another game"
+    assert wait("game in 384x272", 2), "no other game"
+    end = time.monotonic() + 30
+    while "run-ahead: 1 pictures" not in wait.log().rsplit("game in 384x272", 1)[1]:
+        assert time.monotonic() < end, "not in another game"
+        time.sleep(0.2)
 
 
 def test_ahead():

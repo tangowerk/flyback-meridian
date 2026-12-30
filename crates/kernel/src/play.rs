@@ -1434,7 +1434,7 @@ impl Play {
         let shown = self.keep_shown();
         let Some(bench) = self.bench.take() else { return };
         self.rush.forget();
-        self.ahead = Ahead::default();
+        (self.ahead, self.was_ahead) = (Ahead::default(), (0, false));
         println!("{} stays open, {} KB; {} others", self.title, heap::guest_used(self.room) >> 10, self.parked.len());
         self.parked.push(Parked {
             id: self.id, choice: self.game.take(), title: core::mem::take(&mut self.title), system: self.system, bench: Some(bench), shown, memory: core::mem::take(&mut self.memory), mode: self.mode, stored: self.stored,
@@ -1621,7 +1621,7 @@ impl Play {
                 self.left = Some(time::micros());
             }
             self.rush.forget();
-            self.ahead = Ahead::default();
+            (self.ahead, self.was_ahead) = (Ahead::default(), (0, false));
             (self.stage, self.back) = (Stage::Ending, None);
         }
     }
