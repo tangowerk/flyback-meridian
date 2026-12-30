@@ -25,6 +25,10 @@ impl Part {
         let name = name.rsplit('/').next()?;
         let (stem, ending) = name.rsplit_once('.').unwrap_or((name, ""));
         let of_stem = Self::of_chip(stem.rsplit(['-', '_', '.']).next()?);
+        // Two chips with every other byte, as prototypes have them.
+        if let Some(n) = ["podd", "peven"].iter().position(|e| ending.eq_ignore_ascii_case(e)) {
+            return Some(Part::Program(n as u8 + 1));
+        }
         match Self::of_chip(ending) {
             // The board's own program has such an ending, too, but no number of a cartridge's program before it.
             Some(Part::Bank(_)) if !matches!(of_stem, Some(Part::Program(_) | Part::Bank(_))) => None,
@@ -331,7 +335,7 @@ mod tests {
     fn chips_by_name() {
         for (name, part) in [
             ("999-p1.p1", Some(Part::Program(1))), ("999-p2.sp2", Some(Part::Bank(2))), ("999-sp2.sp2", Some(Part::Bank(2))), ("sp-s2.sp1", None), ("a/999-c12.c12", Some(Part::Sprites(12))), ("999-c3.bin", Some(Part::Sprites(3))), ("999-pg1.p1", Some(Part::Program(1))),
-            ("999-epr.ep1", Some(Part::Program(9))), ("x_v21.rom", Some(Part::Samples(21))), ("999-m1.m1", Some(Part::Sound)), ("999-s1sa.bin", Some(Part::Fix)), ("999-v1-08-e0.v1", Some(Part::Samples(1))), ("999-c1", Some(Part::Sprites(1))),
+            ("999-epr.ep1", Some(Part::Program(9))), ("x_v21.rom", Some(Part::Samples(21))), ("999-m1.m1", Some(Part::Sound)), ("999-s1sa.bin", Some(Part::Fix)), ("999-v1-08-e0.v1", Some(Part::Samples(1))), ("999-c1", Some(Part::Sprites(1))), ("999_p2_12ab.peven", Some(Part::Program(2))),
             ("sp-s2.sp1", None), ("sfix.sfix", None), ("000-lo.lo", None), ("sm1.sm1", None), ("readme.txt", None), ("", None), ("c0.c0", None),
         ] {
             assert_eq!(Part::of(name), part, "{name}");
