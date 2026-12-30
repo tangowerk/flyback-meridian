@@ -245,6 +245,7 @@ impl Cpu {
     }
 
     /// Execute exactly one clock cycle.
+    #[inline]
     pub fn tick<B: Bus>(&mut self, bus: &mut B) {
         if self.nmi && !self.nmi_prev {
             self.nmi_pending = true;
@@ -361,6 +362,7 @@ impl Cpu {
         bus.write(addr, value);
     }
 
+    #[inline]
     fn fetch<B: Bus>(&mut self, bus: &mut B) {
         if self.seq == Seq::Reset {
             self.rd(bus, self.pc);
@@ -382,6 +384,7 @@ impl Cpu {
         self.rd(bus, 0xFFFF);
     }
 
+    #[inline]
     fn execute<B: Bus>(&mut self, bus: &mut B) {
         let (op, mode) = OPCODES[self.op as usize];
         if self.seq != Seq::None {
@@ -556,6 +559,7 @@ impl Cpu {
 
     // --- control flow -------------------------------------------------------------
 
+    #[inline]
     fn branch<B: Bus>(&mut self, bus: &mut B) {
         match self.step {
             1 => {
@@ -592,6 +596,7 @@ impl Cpu {
         }
     }
 
+    #[inline]
     fn special<B: Bus>(&mut self, bus: &mut B, op: Op) {
         let sp = |s: u8| 0x0100 | s as u16;
         match (op, self.step) {
