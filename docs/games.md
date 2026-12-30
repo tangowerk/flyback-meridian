@@ -1,0 +1,127 @@
+# Games
+
+Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC. Games, system ROMs and DOS are not included.
+
+## Where they go
+
+| Folder | Files | System ROMs |
+|---|---|---|
+| `games/c64` | D64, PRG, CRT | `roms/c64`: `basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks |
+| `games/amiga` | ADF (also extended ones), SCP, IPF, HDF | `roms/amiga`: Kickstart 1.3, for example as `kick13.rom` |
+| `games/nes` | NES | none |
+| `games/neogeo` | a .zip for each game, as MAME has them | `roms/neogeo/neogeo.zip` |
+| `games/pc` | IMG, the image of a hard disk | `roms/pc`: the image of a hard disk with DOS, for `hdimage` |
+
+Copy them to the card in a PC, or with [`scp`](network.md#from-a-pc). Folders in these folders are fine, and in each of them a `README.txt` says what it takes. A [USB disk](storage.md#usb-disks-and-sticks) or a
+[share in the network](storage.md#storage-in-the-network) with such folders is in the list, too.
+
+The ROMs are known by their contents, so any name will do; changed ones for the C64 need the names in the table. What is missing or wrong is said when a game starts.
+
+*Games* in the menu *Apps* shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
+
+A game may stay in its .zip: it starts from there, with the states and settings it has as a file, and several disks in one .zip, or each in its own, are one game. Which system it is for is seen by what is in it.
+What a game writes to such a disk is kept with its states, the .zip never changes. If several games are in one, `ls NAME.zip/` lists them and `run NAME.zip/GAME` starts one. Images of hard disks have to be taken out of it, because they are written while the machine runs: `unzip NAME.zip`.
+
+Disks whose names differ only in their number, as `Name (Disk 1 of 2).d64` and `Name (Disk 2 of 2).d64`, are one game and one entry in the list. When it asks for another one, choose it under *Disk* on the game's page, or
+type `disk 2` in the shell. What was written to each of them is kept.
+
+What isn't in the font is written in plain letters: "Müde" becomes "Muede".
+
+## Playing
+
+While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
+(Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
+controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
+joystick port, fast forward, ten seconds back, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
+
+*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [controller.md](controller.md). *Controllers* in the menu *Beam*, or `pads`, shows live what they send, to try one.
+
+`run gal` starts the only game whose name begins like that. While a game is frozen it is a folder, for one of the C64 with `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.
+
+Several games can be open: starting another one freezes the one before. Alt+Tab (on a pad select with the right shoulder button) goes to the next one at once, round and round,
+and the shell is one of them. `open` shows them all, `go gal` and `stop gal` mean one of them, and each has its folder: `/open/NAME`. Eight stay in memory, and apps from files beside them as far as there is room;
+then the one that wasn't used for longest makes room, and is loaded from its state by `go`. After switching on nothing is open.
+
+**Ctrl+Alt+Del** is for the machine you sit at. With an imitated one in front it resets only that, as *Reset* in the menu does, and *Undo* in *Load state* takes it back. A PC gets the keys
+itself, and its BIOS starts it again; if it hasn't after a second, because it hangs or its program doesn't care, it is reset like the others. Everywhere else, also in Beam's own apps, the
+keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press F12 first: with the menu bar open they are Beam's, and
+*Restart...* is in its menu *Beam*.
+
+## Going on, and going back
+
+A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
+beginning. There are eight more places for states of your own (in the menu, or with `save 1` and `load 1` in the shell), and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
+(high scores, for example) is part of the state; the disk image itself is never changed (a hard disk's is). All of it is in `saves` on the card: whoever wants to keep it copies that folder.
+The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
+
+Alt+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
+where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
+forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
+
+If an emulator crashes or hangs (it has five seconds to answer), Beam ends it and tells why in the shell; Enter starts the game again from its last state.
+
+## The picture
+
+Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
+modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
+
+An Amiga program may make a picture of two fields, one after the other, with twice the lines (interlace: Workbench with 512 lines, many drawings). Then the signal over SCART has two fields as well, with the
+same lines, pixels and place, and each of them shows its own half. It changes 0.2 seconds after the program did, and back in the same way; a TV set may need a moment for it, while the sound goes on. Who switches
+again soon waits longer, 2 seconds and then 10: a program that does it all the time never makes the signal jump, and shown is everything meanwhile. Where machine and signal begin with different fields, a picture is seen
+one field later (20 ms). With fast forward and back only one half is shown, each line twice. A mode that you have chosen yourself stays: 576i50 shows both fields, too, 720p50 both at once unless there is an effect.
+`option interlace off` (or *Settings* on the game's page) keeps whole pictures for this game, at once; `interlace: all Amiga` there does it for all of them.
+
+## How soon it answers
+
+A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
+last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [lag.md](lag.md) has the numbers, and how to measure them.
+
+*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES or the Neo Geo answer sooner: the picture shown is the one that will be there one or two
+pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
+disks are those of the game itself, which doesn't notice. It is off until somebody wants it, for this game or, one row below, for all games of the system, and it holds at once. It is work: if a
+game leaves no time for it, the screen says so, and it stays off until the next start. While a PC records there is none.
+
+## Settings
+
+Some systems can be set for each game alone: *Settings* on the game's page, or `option` in the shell (`option floppy fast`, `option chips ecs`). It holds from the next `reset` on
+and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
+
+## Sound of the drives
+
+The disk drives of the C64 and the Amiga can be heard: motor, steps of the head, the rattle at the first track. `set drive-sound off`, `soft`, `normal` or `loud` (as long as nothing is said) is for all
+games, as is *Disk drives* on the menu's page *Sound*. A game may differ: `option drive-sound loud`, and `option drive-sound as set` to follow the others again. Both hold at once, without a reset.
+The sounds are recordings of real drives, that of the Amiga the one that WinUAE has. What is loaded faster than it was, as a C64's first program is, stays silent.
+
+## The C64
+
+The core is that of [badline](https://github.com/tangowerk/badline), exact to the clock. Over SCART it has 50.12 pictures a second, as the real one.
+
+## The Amiga
+
+An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Machine, settings...* in its menu has the usual one with 1 MB, one with 512 KB for early games and one with 1.5 MB for late ones.
+
+In an Amiga the Windows keys are the Amiga keys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
+On a keyboard without a right one the menu key does it, pressed last.
+
+A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
+long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
+disk of its time, too, as long as less than about 4 MB were written since then; an older one can't be loaded any more, and what was written after a state is gone when you go back to it.
+
+## The NES
+
+The NES has two controllers: the lower and the right button of yours are B and A, with Start and Select. On a keyboard the first one is the arrows, X or space for A, the key
+left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle and knows 78 kinds of cartridges; another one is named when the game starts. A game with `(Europe)` in its name gets a
+PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
+because of more than eight figures in a line), `sound` (`famicom` has deeper basses) and `zapper` (`on`: the light gun in the place of the second controller, moved with the mouse, its left button shoots). What a cartridge keeps with a battery is kept with the game's states.
+
+## The PC
+
+The PC has a 486, 16 MB, VGA, a Sound Blaster 16 and one hard disk, the image of which (`.img`) is the game: it goes into `games/pc`. `hdimage game.zip` makes one from a DOS game. For that the
+image of a hard disk with DOS has to be in `roms/pc`, 32 to 500 MB with FAT16: DOS isn't included, [FreeDOS](https://www.freedos.org) is free. *Settings*: `speed` (`286`, `386`, `486`, `full`) for games
+that are as fast as the processor, and `refresh`. It has no joystick: a controller presses the keys that most games use.
+
+## The Neo Geo
+
+It is a file of its own, `apps/neogeo.app` on the card: the image has it, and updates bring it. Put the board's BIOS as `roms/neogeo/neogeo.zip` (the set that MAME uses; it isn't included, and a message says what is missing)
+on the card, and the games into `games/neogeo`, each in its .zip with one file for each chip. It needs a Pi with 2 GB or more. The whole cartridge is unpacked at the start, a large one takes some seconds. The buttons of the
+controller are A to D, Start is start, Select puts in a coin; on a keyboard Z, X, C and V, Enter and 5. The setting *board* chooses the country. Cartridges whose chips are encrypted don't run yet and say so.
