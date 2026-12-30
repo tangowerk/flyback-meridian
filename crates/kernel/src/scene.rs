@@ -99,7 +99,7 @@ fn draw(line: &str, gpu: &mut Gpu, display: &mut Display) -> Option<&'static str
         return None;
     }
     let mut stage = Stage::new(kind, triangles, Screen { width, height, smooth })?;
-    if PICTURE[0].load(Relaxed) == 0 {
+    if PICTURE[0].load(Relaxed) == 0 || crate::heap::GUEST.contains(&PICTURE[0].load(Relaxed)) {
         let pixels: &'static mut [u32] = Vec::leak(vec![0; LARGEST / 4 + 1024]);
         PICTURE[0].store((pixels.as_ptr() as usize).next_multiple_of(4096), Relaxed);
     }

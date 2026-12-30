@@ -20,6 +20,7 @@ const FILE: usize = 88 << 20;
 const PIECE: usize = 64 << 10;
 const SIZE: [usize; 2] = [720, 288];
 const LONGEST_US: u64 = 6_000_000;
+const PAGE: usize = 4096;
 
 #[derive(Default)]
 pub struct Show {
@@ -29,6 +30,8 @@ pub struct Show {
     look: [usize; 5],
     /// `weave|PATH|VIEW`: both fields of the same moment, each in its own lines of one picture with twice as many.
     weave: bool,
+    /// `reel|PATH|VIEW|COUNT`: so many of them, 1/50 s from one to the next, behind each other in the rooms of the other guests, for a recording.
+    reel: bool,
     /// Instead: from where on and how long it plays, in 1/100 s, and whether one hears it.
     playing: Option<(usize, usize, bool)>,
     line: String,
@@ -45,9 +48,10 @@ impl Show {
     /// VIEW from 1000 on: what the scene file shows at a hundredth of so many seconds.
     /// `film|PATH|VIEW|COUNT|AIR|EXPOSURE|CONTRAST|SATURATION|BLOOM`: loads the file and draws that view so many times, for `scene::part`. True if it was this.
     pub fn ask(&mut self, line: &str) -> bool {
-        let Some((what @ ("film" | "play" | "weave"), rest)) = line.split_once('|') else { return false };
+        let Some((what @ ("film" | "play" | "weave" | "reel"), rest)) = line.split_once('|') else { return false };
         let plays = what == "play";
-        self.weave = what == "weave";
+        self.weave = what == "weave" || what == "reel";
+        self.reel = what == "reel";
         let mut parts = rest.split('|');
         let path = parts.next().unwrap_or("").into();
         let [view, count] = core::array::from_fn(|_| parts.next().and_then(|n| n.parse().ok()).unwrap_or(0));
@@ -91,7 +95,7 @@ impl Show {
                             }
                             answer
                         }
-                        None => draw(*done, *view, *count, self.look, self.weave, gpu),
+                        None => draw(*done, *view, *count, self.look, (self.weave, self.reel), gpu),
                     }
                     .unwrap_or("not drawn")
                 }
@@ -142,7 +146,7 @@ fn half_line(lower: bool) -> f32 {
     lines / SIZE[1] as f32
 }
 
-fn draw(file: usize, view: usize, count: usize, look: [usize; 5], weave: bool, gpu: &mut Gpu) -> Option<&'static str> {
+fn draw(file: usize, view: usize, count: usize, look: [usize; 5], (weave, reel): (bool, bool), gpu: &mut Gpu) -> Option<&'static str> {
     if !gpu.take() {
         return Some("no graphics chip");
     }
@@ -152,14 +156,22 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], weave: bool, g
     let Some(mut film) = Film::new(data, start as u32, room, (start + FILE) as u32, SIZE) else { return Some("a damaged file") };
     mmu::clean_invalidate(start, heap::GUEST.end - start);
     println!("SCENE film: made in {} ms", (time::micros() - begin) / 1000);
-    let (count, fields) = if weave { (2, 2) } else { (count.max(1), 1) };
+    let (count, fields) = if reel { (count.max(1) * 2, 2) } else if weave { (2, 2) } else { (count.max(1), 1) };
     let bytes = SIZE[0] * SIZE[1] * 4 * fields;
-    if PICTURE[0].load(Relaxed) == 0 {
+    let all = if reel { bytes * (count / 2) } else { bytes };
+    if reel {
+        // Those rooms are empty: no game is open.
+        if all > start - heap::GUEST.start {
+            return Some("too many pictures");
+        }
+        mmu::clean_invalidate(heap::GUEST.start, all);
+        PICTURE[0].store(heap::GUEST.start, Relaxed);
+    } else if PICTURE[0].load(Relaxed) < PAGE || heap::GUEST.contains(&PICTURE[0].load(Relaxed)) {
         let pixels: &'static mut [u32] = Vec::leak(vec![0; crate::scene::LARGEST / 4 + 1024]);
         PICTURE[0].store((pixels.as_ptr() as usize).next_multiple_of(4096), Relaxed);
     }
-    PICTURE[1].store(bytes, Relaxed);
-    let page = |field: usize| Surface::page((PICTURE[0].load(Relaxed) + field * SIZE[0] * 4) as u32, SIZE[0], SIZE[1], SIZE[0] * 4 * fields);
+    PICTURE[1].store(all, Relaxed);
+    let page = |field: usize| Surface::page((PICTURE[0].load(Relaxed) + field / fields * bytes + field % fields * SIZE[0] * 4) as u32, SIZE[0], SIZE[1], SIZE[0] * 4 * fields);
     let land = film.land(NEAR);
     let Some(light) = film.light() else { return Some("the file has no light") };
     let script = Script::read(&data[film.data().scene.clone()]).filter(|_| view >= TIMES);
@@ -167,11 +179,11 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], weave: bool, g
     let mut each: Vec<[u64; 2]> = Vec::new();
     while done < count as u64 && time::micros() < begin + LONGEST_US {
         let now = time::micros();
-        let (passed, field) = if weave { (0.0, done as usize) } else { (done as f32 * 0.02, 0) };
+        let (passed, field) = if weave { ((done / 2) as f32 * 0.02, done as usize) } else { (done as f32 * 0.02, 0) };
         let usual = moment(land, light, view, passed, look);
         let mut what = script.as_ref().map_or(usual, |s| s.at(view as f32 / 100.0 + passed, &usual.mood, &land));
         if weave {
-            what.camera.down = half_line(field == 1);
+            what.camera.down = half_line(field % 2 == 1);
         }
         let page = page(field);
         let (tasks, written, counts) = film.write(data, room, &what, page)?;
@@ -182,7 +194,7 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], weave: bool, g
         each.resize(tasks.len(), [0; 2]);
         let mut us = 0;
         for (task, sum) in tasks.iter().zip(&mut each) {
-            let target = if Some(task) == tasks.last() { (PICTURE[0].load(Relaxed), bytes) } else { (0, 0) };
+            let target = if Some(task) == tasks.last() { (PICTURE[0].load(Relaxed) + field / fields * bytes, bytes) } else { (0, 0) };
             gpu.begin(Work { bin: task.commands.bin, render: task.commands.render, lists: task.lists, more: task.more, state: task.state, target });
             if !finish(gpu) {
                 return Some("the graphics chip gave up");
