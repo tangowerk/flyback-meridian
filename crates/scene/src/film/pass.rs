@@ -13,8 +13,8 @@ use alloc::vec::Vec;
 pub(super) enum Mix {
     /// Hides it.
     Solid,
-    /// Light: added, the distance in alpha stays.
-    Add,
+    /// Light over it: as much of what is there goes as alpha says, but the distance in alpha stays.
+    Light,
     /// The colour has been multiplied by its alpha already.
     Over,
 }
@@ -197,13 +197,13 @@ impl Pass<'_> {
         w.packet(BLENDS, [bits(0, mixes)], 1);
         let behind = match d.mix {
             Mix::Solid => None,
-            Mix::Add => Some(ONE),
+            Mix::Light => Some(ONE_MINUS_ALPHA),
             Mix::Over => Some(ONE_MINUS_ALPHA),
         };
         if let Some(behind) = behind {
             w.packet(BLEND, [bits(24, 15u32), bits(20, behind), bits(16, ONE), bits(8, behind), bits(4, ONE)], 4);
         }
-        w.packet(WRITE_MASKS, [bits(0, if map { NOTHING } else if d.mix == Mix::Add { NOT_ALPHA } else { 0 })], 4);
+        w.packet(WRITE_MASKS, [bits(0, if map { NOTHING } else if d.mix == Mix::Light { NOT_ALPHA } else { 0 })], 4);
         // Those behind the first 24: smooth.
         w.packet(FLAT, [bits(8, d.flat), bits(6, 1u32)], 4);
         w.packet(CACHE, [bits(0, d.cache)], 1);
@@ -404,7 +404,7 @@ mod tests {
             let target = Surface::new(0x2A80_7000, width, height, format).unwrap();
             let drawings = [
                 drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 0, instances: 1, first: 0 }), drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 1225, instances: 1, first: 0 }),
-                drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 0, instances: 1500, first: 7 }), Drawing { mix: Mix::Add, leaves: false, ..drawing(Shape::Plain { corners: 6, instances: 900, first: 0 }) },
+                drawing(Shape::Indexed { indices: 0x5000, size: 600, corners: 300, base: 0, instances: 1500, first: 7 }), Drawing { mix: Mix::Light, leaves: false, ..drawing(Shape::Plain { corners: 6, instances: 900, first: 0 }) },
             ];
             let mut memory = vec![0; 1 << 16];
             let mut w = Writer { memory: &mut memory, base: 0, at: 0, full: false };

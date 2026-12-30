@@ -185,7 +185,7 @@ impl Numbers {
 /// Of a program: how it mixes, whether depths count, whether it leaves its own, whether one side is enough.
 fn how(name: Name) -> (Mix, bool, bool, bool) {
     match name {
-        Name::Lamp | Name::Star => (Mix::Add, true, false, false),
+        Name::Lamp | Name::Star => (Mix::Light, true, false, false),
         Name::Puff => (Mix::Over, false, false, false),
         Name::Sky | Name::Water => (Mix::Solid, true, name == Name::Water, false),
         Name::Leaves | Name::Cast | Name::Still => (Mix::Solid, true, true, false),
