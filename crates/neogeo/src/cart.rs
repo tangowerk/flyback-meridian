@@ -70,16 +70,9 @@ pub struct Cart {
     /// 128 bytes for each: 16 lines of 16 dots with 4 bits, the leftmost lowest, once [`Cart::arrange`] is through.
     pub sprites: Vec<u8>,
     /// Where four chips of one size begin, and how much they have.
-    fours: Vec<(usize, usize)>,
-}
-
-/// Whether these files are of a cartridge that checks for a chip of its own, or has its program in another order. Only the maker's number of the
-/// game and the size of the first chip tell.
-pub fn is_guarded(files: &[(&str, usize)]) -> bool {
-    files.iter().any(|(name, size)| {
-        let number = name.rsplit('/').next().and_then(|n| n.split_once('-')).map(|n| n.0);
-        Part::of(name) == Some(Part::Program(1)) && (number == Some("250") || number == Some("242") && *size == 2 * BANK)
-    })
+    pub(crate) fours: Vec<(usize, usize)>,
+    /// The program's chip can be asked who made it, and the game does that.
+    pub is_asked: bool,
 }
 
 /// Where a file goes: into which memory, from where on, and how far its bytes are from each other.
@@ -258,6 +251,18 @@ impl Cart {
                 }
             }
         }
+        // One has the first megabyte spread over two, and twice as much there as is ever read. The first 256 words are at their place.
+        if self.program.get(0x84) == Some(&0x242) && self.program.len() == 6 * half {
+            let old = self.program[0x100..2 * half].to_vec();
+            for (a, word) in self.program[..half].iter_mut().enumerate().skip(0x100) {
+                let second = (a ^ a >> 2) & 1 != 0;
+                // Two rows change places, but not everywhere.
+                let row = if a & 0x7E == 0 || !second && a >> 17 == 2 { a } else { a ^ 0x80 };
+                *word = old[if second { (row ^ 1) + half } else { row } - 0x100];
+            }
+            self.program.drain(half..2 * half);
+            self.is_asked = true;
+        }
         has(&self.program, 0)
     }
 
@@ -347,7 +352,6 @@ mod tests {
         cart.put(targets[8].unwrap(), 0, &[7]);
         assert_eq!((&cart.sprites[..6], cart.sprites[257], cart.program[BANK / 2 + 1], cart.long[1]), (&[1, 0, 3, 2, 5, 4][..], 7, 0x1234, 9));
         assert_eq!(cart.plan(&files[2..4]), Err("the sound's program (m1)"));
-        assert_eq!([("250-p1.p1", BANK), ("a/242-p1.p1", 2 * BANK), ("242-pn1.p1", BANK), ("250-c1.c1", BANK), ("999-p1.p1", 2 * BANK)].map(|f| is_guarded(&[f])), [true, true, false, false, false]);
         // A small chip has the new beginning of a large one, wherever it is in the .zip.
         let files = [("a-ep1.ep1", 4), ("a-p1.p1", BANK), ("a-m1.m1", 2), ("52-c1.c1", 128), ("52-c2.c2", 128)];
         let targets: Vec<Target> = cart.plan(&files).unwrap().into_iter().flatten().collect();
@@ -357,6 +361,24 @@ mod tests {
         assert_eq!((&cart.program[..4], cart.program.len()), (&[0x101, 0x101, 0x202, 0xFFFF][..], BANK / 2));
         cart.put(targets[3], 60, &[7; 8]);
         assert_eq!((cart.sprites.len(), &cart.sprites[126..129], &cart.sprites[HALVES..HALVES + 9]), (HALVES + 128, &[7, 0, 0][..], &[7, 0, 7, 0, 7, 0, 7, 0, 0][..]));
+    }
+
+    /// By the lines of the address, in bytes, as they are on that board.
+    #[test]
+    fn a_program_that_is_spread() {
+        let word = |at: usize| ((at * 40503) >> 5) as u16;
+        let mut cart = Cart { program: vec![0; 3 * BANK], ..Cart::default() };
+        for at in (0..BANK).step_by(2) {
+            let second = (at >> 1 ^ at >> 3) & 1 == 1;
+            let row = if at % 256 < 4 || !second && (0x80000..0xC0000).contains(&at) { 0 } else { 0x100 };
+            let from = if at < 0x200 { at } else { at ^ row ^ if second { 0x10_0002 } else { 0 } };
+            cart.program[from / 2] = word(at);
+        }
+        cart.program[0x80..0x85].copy_from_slice(&[0x4E45, 0x4F2D, 0x4745, 0x4F10, 0x242]);
+        cart.program[BANK] = 7;
+        assert!(cart.settle() && cart.is_asked);
+        assert_eq!((cart.program.len(), cart.program[BANK / 2]), (5 * BANK / 2, 7));
+        assert_eq!((0x100..BANK / 2).find(|i| cart.program[*i] != word(i * 2)), None);
     }
 
     /// Two chips of the program with every other byte, four of the sprites with every fourth.

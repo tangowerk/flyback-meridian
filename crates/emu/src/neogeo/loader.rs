@@ -5,7 +5,7 @@ use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::ops::Range;
 
 use luneo_beam_neogeo::board::Bios;
-use luneo_beam_neogeo::cart::{Cart, Target, is_guarded};
+use luneo_beam_neogeo::cart::{Cart, Target};
 use luneo_beam_zip::{Entry, Fault, Look, Stream};
 
 use crate::wish::{MOST, Told, Wish};
@@ -185,9 +185,6 @@ impl Loader {
             return Err(format!("too large: at most {} MB, unpacked", ROOM >> 20));
         }
         let locked = names.iter().any(|(n, _)| n.to_ascii_lowercase().ends_with("sma"));
-        if is_guarded(&names) {
-            return Err("This cartridge has a protection that isn't supported yet".to_string());
-        }
         let targets = self.cart.plan(&names).map_err(|what| format!("Not a game for the Neo Geo: {what} is missing"))?;
         if locked || self.cart.fix.is_empty() {
             return Err(ENCRYPTED.to_string());
