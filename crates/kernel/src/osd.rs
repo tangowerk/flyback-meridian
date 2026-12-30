@@ -20,6 +20,8 @@ use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Setti
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way, Who};
 
+/// Until a restart by the shell, for its words to get to whoever is connected.
+const SAID_US: u64 = 700_000;
 /// How long a restart by the keyboard waits for the game.
 const RESET_US: u64 = 1_500_000;
 /// Longest wait for a stick that is still storing.
@@ -334,6 +336,8 @@ pub struct Osd {
     locked: bool,
     /// Ctrl+Alt+Del: the restart comes when the game has its state on the card, but not later than this.
     reset: bool,
+    /// By the shell: then.
+    restart_at: Option<u64>,
     /// What can be chosen for the processor.
     pub clock: Option<Clock>,
     /// The game has to be over by then, because of a restart.
@@ -375,7 +379,7 @@ impl Osd {
         display.set_places(settings);
         let tv = scart::present() || !display.has_hardware();
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, clock: None, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, heard: 0, tv, scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -535,7 +539,10 @@ impl Osd {
             println!("restart by Ctrl+Alt+Del");
             self.reset = true;
         }
-        self.reset |= core::mem::take(&mut self.beam.restart);
+        if core::mem::take(&mut self.beam.restart) {
+            self.restart_at.get_or_insert(now + SAID_US);
+        }
+        self.reset |= self.restart_at.is_some_and(|at| now >= at);
         if self.reset && self.leave(shelf, true) {
             self.later = Some(Action::Restart);
         }

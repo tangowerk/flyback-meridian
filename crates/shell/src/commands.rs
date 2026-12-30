@@ -74,6 +74,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("home", "home [/usb/NAME|card]", "keep games and states on a USB disk"),
     ("bootdisk", "bootdisk [/usb/NAME]", "make a USB disk that Beam starts from without a card"),
     ("grow", "grow", "give the files the whole card"),
+    ("reboot", "reboot", "restart the device, as Ctrl+Alt+Del does"),
     ("run", "run name", "start a game, an app, a song, a picture or a state"),
     ("freeze", "freeze", "stop the running game or app for a while"),
     ("disk", "disk [number|none [drive]]", "change the disk of a game that has several"),
@@ -148,7 +149,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "hdimage", "unzip", "find", "du", "df", "usb", "eject", "format", "home", "bootdisk", "mount", "umount", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "save", "load", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "allow", "ping", "traceroute", "nslookup", "dig", "nc"]),
-    ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "help"]),
+    ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "reboot", "help"]),
     ("texts", &["echo", "grep", "sed", "awk", "head", "tail", "from", "sort", "uniq", "cut", "paste", "fold", "tr", "tac", "rev", "nl", "wc", "tee", "clip", "comm", "cmp", "diff", "hex", "printf", "seq", "expr", "basename", "dirname"]),
     ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
 ];
@@ -158,6 +159,7 @@ const FOREIGN: &[(&str, &str)] = &[
     ("dir catalog", "ls"),
     ("less more view", "cat"),
     ("copy", "cp"),
+    ("restart shutdown poweroff halt", "reboot"),
     ("move ren rename", "mv"),
     ("del erase delete", "rm"),
     ("md", "mkdir"),
@@ -193,9 +195,6 @@ fn unknown(name: &str) -> String {
     };
     if !missing.is_empty() {
         return format!("{name}: no such command, {missing}");
-    }
-    if ["reboot", "restart", "shutdown", "poweroff", "halt"].iter().any(|n| path::same(n, name)) {
-        return format!("{name}: no such command. Ctrl+Alt+Del restarts the device");
     }
     let known = FOREIGN.iter().find(|f| f.0.split(' ').any(|n| path::same(n, name))).and_then(|f| COMMANDS.iter().find(|c| c.0 == f.1));
     known.map_or_else(|| format!("{name}: no such command. help shows them all"), |(here, _, what)| format!("{name}: no such command. Here it is {here}: {what}"))
@@ -693,6 +692,15 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "grow" => {
             args.at_most(0)?;
             grow(ctx).await
+        }
+        "reboot" => {
+            args.at_most(0)?;
+            // Unless somebody asked for just that from elsewhere.
+            if ctx.sure && !ctx.elsewhere {
+                return Err("reboot: not in a script, it might never end".into());
+            }
+            ctx.world(|w| w.restart()).await.map_err(|f| format!("reboot: {f}"))?;
+            Ok(say("It restarts"))
         }
         "run" => start(ctx, args, input).await,
         "freeze" => {

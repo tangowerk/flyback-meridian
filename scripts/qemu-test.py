@@ -5847,6 +5847,14 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     terminal.type("go\r")
     assert wait("mode 384x272p", 2), "doesn't go on"
     terminal.type("end\r")
+    terminal.until(r"^/$")
+    # The answer comes first.
+    assert me.says("reboot") == "It restarts\n"
+    assert wait("restart by the shell") and wait("usb: everything stored") and wait("luneo-beam 0", 2, timeout=20), "no restart"
+    assert wait("address 10.0.2.15/24", 2, timeout=20), "no address after the restart"
+    time.sleep(1.5)
+    terminal = ssh_test.Terminal(me)
+    terminal.until(r"^/$")
     second = ssh_test.Terminal(me)
     second.until(r"^/$")
     assert terminal.ends() == 1 and b"works here now" in terminal.raw

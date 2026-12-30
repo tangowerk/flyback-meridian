@@ -913,6 +913,12 @@ impl World for Turn<'_> {
         Poll::Ready(Ok(()))
     }
 
+    fn restart(&mut self) -> Answer<()> {
+        println!("restart by the shell");
+        self.beam.restart = true;
+        Poll::Ready(Ok(()))
+    }
+
     fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
         let system = System::of_path(path).filter(|s| s.endings().iter().any(|e| e.disk && luneo_beam_emu::has_ending(path, e.name)))?;
         luneo_beam_emu::blank_disk(system, name)

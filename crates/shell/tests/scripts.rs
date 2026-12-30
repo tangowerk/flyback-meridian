@@ -255,7 +255,7 @@ fn ctrl_c(d: &mut Desk) {
 fn a_file_is_followed() {
     let mut d = desk();
     d.world.put("/home/log", Kind::File, b"one\ntwo\nthree\n");
-    let mut grows = |d: &mut Desk, line: &str, steps: &[(&str, &str)]| {
+    let grows = |d: &mut Desk, line: &str, steps: &[(&str, &str)]| {
         d.world.put("/home/log", Kind::File, b"one\ntwo\nthree\n");
         d.shell.text(&format!("{line}\n"));
         for (text, said) in steps {

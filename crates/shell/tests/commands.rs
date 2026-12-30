@@ -603,6 +603,19 @@ fn the_rest() {
     assert_eq!(d.last(), "yes");
 }
 
+/// Not in a script: one that runs again after it would never end.
+#[test]
+fn it_restarts() {
+    let mut d = desk();
+    assert_eq!((d.run("reboot"), d.world.restarts), ("It restarts".into(), 1));
+    d.world.put("/home/again.sh", Kind::File, b"reboot\necho on\n");
+    assert_eq!((d.run("/home/again.sh"), d.world.restarts), ("reboot: not in a script, it might never end\non".into(), 1));
+    assert!(d.shell.exec("reboot"));
+    d.settle();
+    let heard = d.shell.hear();
+    assert_eq!((heard.out, heard.done, d.world.restarts), (b"It restarts\n".to_vec(), Some(0), 2));
+}
+
 /// What somebody types who hasn't been here before.
 #[test]
 fn a_stranger_is_helped() {
@@ -611,7 +624,7 @@ fn a_stranger_is_helped() {
     assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir touch mkdisk hdimage\n         unzip find"), "{all}");
     for (line, said) in [
         ("dir", "dir: no such command. Here it is ls: what is in a folder"),
-        ("reboot", "reboot: no such command. Ctrl+Alt+Del restarts the device"),
+        ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
         ("help man", "man: no such command. Here it is help: what there is, and how it is used"),
         ("pwd --help", "pwd\nwhere you are"),
         ("ping --help | tail 1", "whether a computer answers"),
