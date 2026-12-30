@@ -6289,6 +6289,103 @@ def test_kept():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
+NEWEST_CARD = ROOT / "target/test-newest-card.img"
+
+
+def test_newest():
+    """Settings and the state that a game goes on from are written into two files by turns: the newer one counts, whichever that is, and the older one
+    if the power went while the newer one was written."""
+    fill_states(NEWEST_CARD)
+    extra = ("-drive", f"if=sd,format=raw,file={NEWEST_CARD}")
+    volume, place, card = 'Ok("Some(Setting {{ value: {},', 0xC000, f"{NEWEST_CARD}@@1M"
+
+    def files(*ends):
+        """By their names. None of them moves while it is written, so this may also look while QEMU runs."""
+        names = subprocess.run(["mdir", "-b", "-/", "-i", card, "::"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
+        return {n: subprocess.run(["mtype", "-i", card, n], stdout=subprocess.PIPE, check=True).stdout for n in names if n.lower().endswith(ends)}
+
+    def numbers(data):
+        """Of the settings: that of each block, or None."""
+        return [int(m[1]) if (m := re.search(rb"\nnumber (\d+)\n", data[at:at + 512])) else None for at in range(0, 1536, 512)]
+
+    def begins(wait, port, loud, text, start="/games/c64/Probe.prg"):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        ask = asker(wait, port)[1]
+        if loud:
+            ask("setting|volume", volume.format(loud))
+        ask(f"start|{start}", 'Ok("done")')
+        if text:
+            assert wait("goes on"), "it begins anew"
+            ask(f"read|/c64/memory|{place}", f'Ok("64 \\"{text}')
+        return ask
+
+    def ends(ask, wait, port):
+        ask("end|", 'Ok("done")')
+        quiet(asker(wait, port)[0])
+
+    def makes(ask, wait, port, *steps):
+        for loud, text in steps:
+            # Settings aren't written as long as a game is heard.
+            ends(ask, wait, port)
+            n = wait.log().count(" saved in ")
+            if loud:
+                ask(f"set|volume|{loud}", 'Ok("done")')
+                assert wait(" saved in ", n + 1, timeout=20), "settings not saved"
+            ask("start|/games/c64/Probe.prg", 'Ok("done")')
+            ask(f"write|/c64/memory|{place}|{text}", 'Ok("done")')
+        ends(ask, wait, port)
+
+    def step(before, then, _qmp_path, wait, port):
+        makes(begins(wait, port, *before), wait, port, *then)
+
+    def slowly(qmp_path):
+        command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=2)
+
+    def soon(good, what):
+        end = time.monotonic() + 40
+        while not good():
+            assert time.monotonic() < end, what
+            time.sleep(0.05)
+
+    def cut_settings(before, blocks, qmp_path, wait, port):
+        """The power goes when so many blocks of the newer file are written."""
+        ends(begins(wait, port, *before), wait, port)
+        ask = asker(wait, port)[1]
+        n = int(re.search(r"^settings (\d+)\s*$", wait.log(), re.M)[1]) + 1
+        slowly(qmp_path)
+        ask("set|volume|5", 'Ok("done")')
+        half = [n] * blocks + [n - 2] * (3 - blocks)
+        soon(lambda: half in map(numbers, files("beam-a.cfg", "beam-b.cfg").values()), f"never {blocks} blocks")
+
+    def cut_state(before, qmp_path, wait, port):
+        """The power goes as soon as something of the newer state is written."""
+        ask = begins(wait, port, *before)
+        quiet(asker(wait, port)[0])
+        old = files(".a0", ".a1")
+        assert len(old) == 2
+        slowly(qmp_path)
+        ask(f"write|/c64/memory|{place}|never whole", 'Ok("done")')
+        ask("freeze|", 'Ok("done")')
+        soon(lambda: files(".a0", ".a1") != old, "no state is written")
+
+    def boots(name, after):
+        log = run(f"newest: {name}", "keys", "ready", after, extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log, name
+
+    boots("two of each", functools.partial(step, (None, None), ((40, "first"), (50, "second"))))
+    # Then the newer ones are the other two files.
+    boots("a third one", functools.partial(step, (50, "second"), ((None, "between"), (60, "third"))))
+    # The list of states says the same of them.
+    boots("the third one", functools.partial(step, (60, "third", "/c64/states/last"), ()))
+    for blocks in 1, 2:
+        boots(f"cut after {blocks} blocks of the settings", functools.partial(cut_settings, (60, "third"), blocks))
+    boots("cut in a state", functools.partial(cut_state, (60, "third")))
+    # The files that were cut are written next, and are whole again.
+    boots("after the cuts", functools.partial(step, (60, "third"), ((70, "fourth"),)))
+    boots("the fourth one", functools.partial(step, (70, "fourth"), ()))
+    check_card(NEWEST_CARD, cut=True, behind=True)
+
+
 CLOCK_CARD = ROOT / "target/test-clock.sd"
 
 
@@ -6357,7 +6454,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net", "newest")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -6433,7 +6530,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
