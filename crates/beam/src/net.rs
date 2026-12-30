@@ -5,7 +5,7 @@ use alloc::{string::String, vec::Vec};
 pub use core::net::{Ipv4Addr, SocketAddrV4};
 
 /// How many lines can be open at once.
-pub const MOST_LINES: usize = 8;
+pub const MOST_LINES: usize = 12;
 /// The most data one packet carries, of UDP and of an echo.
 pub const PACKET: usize = 1472;
 

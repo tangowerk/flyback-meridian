@@ -13,7 +13,7 @@ use super::About;
 use crate::{Calling, DATA, MOST, PIECE, NOISE, Told, Wish};
 
 /// At a time, as in Beam.
-const MOST_CALLS: usize = 3;
+const MOST_CALLS: usize = 6;
 
 enum Line {
     Opening(Receiver<Result<Open, String>>),

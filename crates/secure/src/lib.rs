@@ -17,7 +17,7 @@ pub const FILE: &str = "https";
 /// In its head.
 pub const NAME: &str = "HTTPS";
 /// So many connections it has at a time, each with a number of the kernel's choice.
-pub const MOST_CALLS: usize = 8;
+pub const MOST_CALLS: usize = 12;
 /// Most bytes of one question: that have come, and that are to be said.
 pub const PIECE: usize = 16 << 10;
 /// Most bytes of a question, and of one of the two parts of an answer: a whole record that was still waited for comes out together with the next piece.

@@ -186,7 +186,7 @@ fn everything_has_a_limit() {
     assert!(net.open.is_empty());
     // Not one after the other without an end.
     let made = (0..100).filter(|_| calls.call("far.example", 80, false, 100 * S).inspect(|id| calls.hang_up(&mut net, *id)).is_ok()).count();
-    assert!(made < 30, "{made}");
+    assert!((40..=60).contains(&made), "{made}");
     assert!(calls.call("far.example", 80, false, 200 * S).is_ok());
 }
 

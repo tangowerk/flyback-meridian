@@ -5,11 +5,11 @@ use alloc::{format, string::{String, ToString}, vec::Vec};
 use luneo_beam_home::{Calling, Door, Ipv4Addr, LineId, Link, Net, News, SocketAddrV4, Stage, Way, Why, dns::{self, Message}};
 
 /// At a time. The shell has some for itself.
-pub const MOST_CALLS: usize = 3;
+pub const MOST_CALLS: usize = 6;
 /// Bytes of one answer, and of one thing said.
 pub const PIECE: usize = 16 << 10;
 /// Calls in this time, more have to wait: nobody is to be flooded.
-const OFTEN: usize = 20;
+const OFTEN: usize = 60;
 const OFTEN_US: u64 = 60_000_000;
 /// Nobody took anything for so long, or said anything: the app has forgotten it.
 const FORGOTTEN_US: u64 = 60_000_000;

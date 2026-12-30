@@ -50,7 +50,7 @@ An app sees its own folder and the file that somebody has given it. For everythi
 the app is another one. In the window the same question comes in the terminal (`--yes` answers it), and `target/card` plays the card.
 
 A call goes to a name and a port (`Wish::Call`), and carries bytes; `Wish::Secure` is the same with TLS, as for https, where Beam looks whether the other side is who it says (on a PC
-the program `openssl` does that). Never to devices at home. At most 3 at a time and 20 a minute. `Wish::Noise` gives random numbers.
+the program `openssl` does that). Never to devices at home. At most 6 at a time and 60 a minute. `Wish::Noise` gives random numbers.
 
 ## app.txt
 
