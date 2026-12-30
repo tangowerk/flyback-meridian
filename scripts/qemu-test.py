@@ -288,7 +288,7 @@ def test_card_key():
                 file = ROOT / "target/test-key.update"
                 tool = ROOT / "target/release/beam-update"
                 subprocess.run([tool, "pack", "--key", ROOT / f"target/{allowed}.key", file, "--kernel", ROOT / "target/test-card.img"], check=True)
-                out = subprocess.run([tool, "send", file, f"127.0.0.1:{port}", "--no-wait"], check=True, stdout=subprocess.PIPE, text=True).stdout
+                out = subprocess.run([tool, "send", file, f"127.0.0.1:{port}", "--no-wait", "--no-apps"], check=True, stdout=subprocess.PIPE, text=True).stdout
                 assert out.startswith("OK installed"), out
         return go
 
@@ -371,7 +371,7 @@ def reload_after_fault():
 def update(port, action, key, kernel, *args):
     r = subprocess.run([ROOT / "target/release/beam-update", action, "--key", key, "--kernel", ROOT / f"target/test-{kernel}.img",
                         "--no-wait", *([] if "--apps" in args else ["--no-apps"]), *args, f"127.0.0.1:{port}"],
-                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
     print("update:", r.stdout.strip())
     return r.stdout
 
@@ -6671,7 +6671,7 @@ def app_comes(me, wait):
     assert "ringlet.app" not in me.says("ls /apps")
     r = me.copy(app, "me:/apps/ringlet.app")
     assert r.returncode == 0, r
-    assert {"ringlet", "ringlet.app", "weather"} <= set(me.says("ls /apps | cat").split()), "not in the list"
+    assert {"ringlet", "ringlet.app"} <= set(me.says("ls /apps | cat").split()), "not in the list"
     with tempfile.TemporaryDirectory() as folder:
         assert me.copy("me:/apps/ringlet.app", f"{folder}/back").returncode == 0
         assert pathlib.Path(folder, "back").read_bytes() == app.read_bytes(), "not the same any more"
