@@ -1479,7 +1479,8 @@ def test_saved_cut():
         names = {n.lower().rsplit("/", 1)[-1].partition(".")[2]: n for n in listed}
         if "s1" not in names:
             return b"", "s1.new" in names
-        return subprocess.run(["mtype", "-i", f"{card}@@1M", names["s1"]], stdout=subprocess.PIPE, check=True).stdout, "s1.new" in names
+        # One that can't be read to its end isn't whole: whoever asks finds that out.
+        return subprocess.run(["mtype", "-i", f"{card}@@1M", names["s1"]], stdout=subprocess.PIPE).stdout, "s1.new" in names
 
     def saved(name, again, drive):
         log = run(name, "keys", "ready", functools.partial(saves, again, None, 0), ("-drive", drive))
