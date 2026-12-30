@@ -15,8 +15,8 @@ use core::cell::{Cell, RefCell};
 use luneo_beam_emu::answer::{Answer, Bytes, Report};
 use luneo_beam_emu::ask::{Ask, Run, Start};
 use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_emu::{Alone, Crew, Input, Mouse, Pad, System, Told, Wish, Zone, all};
-use luneo_beam_emu_check::{Hash, roms, samples};
+use luneo_beam_emu::{Alone, Core, Crew, Input, Mouse, Pad, System, Told, Wish, Zone, all};
+use luneo_beam_emu_check::{Hash, neogeo, roms, samples};
 use luneo_beam_gpu::Fit;
 use luneo_beam_proto::{dither, dithers_alike};
 
@@ -106,9 +106,16 @@ impl Host for Here {
     }
 }
 
-fn told(wish: Wish, file: &[u8]) -> Told {
+/// All systems, also the one that `all` doesn't have.
+fn known(system: System) -> Option<Core> {
+    if system == System::NeoGeo { Some(Core::NEOGEO) } else { all(system) }
+}
+
+fn told(wish: Wish, name: &str, file: &[u8]) -> Told {
+    let from = |data: &[u8], from: u64, len: usize| data[data.len().min(from as usize)..data.len().min(from as usize + len)].to_vec();
     match wish {
-        Wish::Names => Told::Names(vec![("Game.IMG".into(), file.len() as u64)]),
+        Wish::Names => Told::Names(vec![(name.into(), file.len() as u64)]),
+        Wish::Read { file, from: at, len } if file.starts_with("/roms/") => Told::Read(from(&neogeo::board(), at, len)),
         Wish::Journal => Told::Journal { size: 8 << 20, whose: 1, seed: 1, note: String::new() },
         Wish::Read { file: name, from, len } => {
             let mut out = file.get(from as usize..).unwrap_or_default().to_vec();
@@ -136,6 +143,7 @@ fn held(i: u32) -> Input {
 struct Player<'a> {
     desk: Desk,
     host: &'a Here,
+    name: &'a str,
     file: &'a [u8],
     told: Option<Told>,
 }
@@ -147,7 +155,7 @@ impl Player<'_> {
         self.desk.answer(&question, self.host, &mut out);
         let mut bytes = Bytes::new(&out);
         let mut report = Report::get(&mut bytes).expect("a report");
-        self.told = report.wish.take().map(|wish| told(wish, self.file));
+        self.told = report.wish.take().map(|wish| told(wish, self.name, self.file));
         (report, out)
     }
 }
@@ -179,12 +187,13 @@ fn hard_disk(program: &[u8]) -> Vec<u8> {
 
 fn play(system: System, name: &str, data: &[u8]) {
     let (host, all_roms) = (Here { clock: Cell::new(0), canvas: RefCell::default() }, roms());
-    let hard = system == System::Pc;
+    // These read their file themselves.
+    let reads = matches!(system, System::Pc | System::NeoGeo);
     let roms = system.roms().iter().filter_map(|rom| Some((rom, all_roms.get(rom)?))).collect();
     let empty: &[u8] = &[];
-    let disks = if name.is_empty() { Vec::new() } else { vec![if hard { empty } else { data }] };
-    let mut player = Player { desk: Desk::new(all), host: &host, file: data, told: None };
-    let (report, _) = player.ask(Ask::Load(Start { system, name: if hard { "Game.IMG" } else { name }, disks, first: 0, options: vec![], roms, state: None, changes: None }));
+    let disks = if name.is_empty() { Vec::new() } else { vec![if reads { empty } else { data }] };
+    let mut player = Player { desk: Desk::new(known), host: &host, name, file: data, told: None };
+    let (report, _) = player.ask(Ask::Load(Start { system, name, disks, first: 0, options: vec![], roms, state: None, changes: None }));
     if let Err(why) = report.done {
         return say(&format!("{}/{name}: {why:?}", system.name()));
     }
@@ -207,7 +216,10 @@ fn play(system: System, name: &str, data: &[u8]) {
         sum.add(report.sound.iter().flatten().flat_map(|s| s.to_le_bytes()));
         if let Some(video) = report.video.filter(|_| i % 40 == 39) {
             let picture = host.canvas.borrow();
-            draw(&picture[..video.width * video.height], (video.width, video.height), &mut page);
+            // Not for the apps' profile, for they don't draw.
+            if !reads {
+                draw(&picture[..video.width * video.height], (video.width, video.height), &mut page);
+            }
             sum.add(picture[..video.width * video.height].iter().chain(&page).flat_map(|p| p.to_le_bytes()));
         }
     }
@@ -222,20 +234,25 @@ extern "C" fn __llvm_profile_register_function(_: *const u8) {}
 #[unsafe(no_mangle)]
 extern "C" fn __llvm_profile_register_names_function(_: *const u8, _: u64) {}
 
-/// `train [WORD...]`: only programs with such a word in `system/name`; `-WORD`: none with it.
+/// `train [WORD...]`: only programs with such a word in `system/name`; `-WORD`: none with it. Of `SYSTEM/` and `-SYSTEM/` the others aren't even made.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn main(count: i32, words: *const *const core::ffi::c_char) -> i32 {
     // SAFETY: as the libc gives them.
     let words: Vec<&str> = unsafe { (1..count as usize).map(|i| core::ffi::CStr::from_ptr(*words.add(i)).to_str().unwrap_or_default()).collect() };
-    let is_in = |name: &str| {
-        let (not, only): (Vec<&str>, Vec<&str>) = words.iter().partition(|w| w.starts_with('-'));
-        (only.is_empty() || only.iter().any(|w| name.contains(w))) && !not.iter().any(|w| name.contains(&w[1..]))
+    let (not, only): (Vec<&str>, Vec<&str>) = words.iter().partition(|w| w.starts_with('-'));
+    let is_in = |name: &str| (only.is_empty() || only.iter().any(|w| name.contains(w))) && !not.iter().any(|w| name.contains(&w[1..]));
+    let is_made = |system: System| {
+        let name = format!("{}/", system.name());
+        !not.iter().any(|w| name == w[1..]) && (only.iter().any(|w| !w.ends_with('/') || name == *w) || only.is_empty())
     };
     // Those that need the network wait for it nearly all the time.
-    for system in System::ALL.iter().copied().filter(|s| !matches!(s, System::Probe | System::Weather | System::Radio)) {
+    for system in System::ALL.iter().copied().filter(|s| !matches!(s, System::Probe | System::Weather | System::Radio) && is_made(*s)) {
         let mut programs: Vec<(String, Vec<u8>)> = samples(system).into_iter().map(|(name, data)| (name.to_string(), data)).collect();
         if system == System::Pc {
             programs.extend([("heavy.img".into(), hard_disk(include_bytes!("../../pc/heavy.bin"))), ("heavy32.img".into(), hard_disk(include_bytes!("../../../pc/tests/heavy.bin")))]);
+        }
+        if system == System::NeoGeo {
+            programs.push(("busy.zip".into(), neogeo::busy()));
         }
         for (name, data) in programs.iter().filter(|(name, _)| is_in(&format!("{}/{name}", system.name()))) {
             play(system, name, data);
