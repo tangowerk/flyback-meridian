@@ -1836,9 +1836,10 @@ def sticks(all, big, qmp_path, wait, port):
     time.sleep(0.5)
     # The third one is made new: the shell asks twice. It leaves by the menu.
     line("format 3 exfat Fresh")
-    time.sleep(1)
+    # Each question comes when the stick was looked at, and a turn may take a second where many tests run.
+    time.sleep(4)
     keys.press("127.0.0.1", "=4f", "=28", port=port)
-    time.sleep(1)
+    time.sleep(4)
     line("made up stick of nothing")
     until("entry|/usb/Fresh", 'Ok("Entry')
     line("cp /usb/holiday/big.bin /usb/fresh")
@@ -4827,7 +4828,7 @@ def interlace(qmp_path, wait, port):
     until("both fields a third time", (720, 570), both)
     # The same for all games in the menu: the last row before "Reset to apply".
     for n, (word, said) in enumerate((("off", "Laced makes whole pictures now"), ("auto", "Laced makes two fields of a picture now"))):
-        press("m", "@0.3", "SS", "o", "@0.3", "uuo", "@0.3")
+        press("m", "@0.3", "M", "o", "@0.3", "uuo", "@0.3")
         screenshot(qmp_path, "qemu-interlace-all")
         press("m")
         assert wait(said, 3 + n, timeout=30), f"{word} for all games does nothing"
