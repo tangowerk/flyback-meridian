@@ -103,9 +103,27 @@ def land(folder):
     return struct.pack("<25f", *(1 / m for m in near), *fine, *colours)
 
 
+def things(file, cell=64):
+    """Plants near by are drawn with many triangles: smaller groups, so that fewer of them are taken for near. Neighbours that look the same are one drawing again in things.rs."""
+    data = pathlib.Path(file).read_bytes()
+    count = struct.unpack_from("<I", data)[0]
+    groups, out, heads = [struct.unpack_from("<HHffII", data, 4 + i * 20) for i in range(count)], b"", []
+    for near, far, change, end, first, many in groups:
+        at = 4 + count * 20 + first * 16
+        own = [data[at + i * 16:at + i * 16 + 16] for i in range(many)]
+        cells = {}
+        for thing in own:
+            x, _, z = struct.unpack_from("<3h", thing)
+            cells.setdefault((z // (cell * 4), x // (cell * 4)) if change else 0, []).append(thing)
+        for _, some in sorted(cells.items()):
+            heads.append(struct.pack("<HHffII", near, far, change, end, len(out) // 16, len(some)))
+            out += b"".join(some)
+    return struct.pack("<I", len(heads)) + b"".join(heads) + out
+
+
 whole = lambda file: pathlib.Path(file).read_bytes()
 OTHERS = {"heights": (100, heights), "ship": (101, ship), "scene": (102, whole), "music": (103, whole), "land": (104, land), "models": (105, whole),
-          "things": (106, whole), "lamps": (107, whole)}
+          "things": (106, things), "lamps": (107, whole)}
 
 
 def main():

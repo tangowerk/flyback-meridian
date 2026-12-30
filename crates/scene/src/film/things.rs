@@ -10,7 +10,7 @@ const THING: usize = 16;
 const GROUP: usize = 20;
 const LAMP: usize = 12;
 const MOST_MODELS: usize = 64;
-const MOST_GROUPS: usize = 4096;
+const MOST_GROUPS: usize = 8192;
 const MOST_THINGS: usize = 1 << 17;
 const NONE: u16 = 0xFFFF;
 /// No thing is larger, metres.
@@ -55,6 +55,7 @@ pub struct Things {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Seen {
+    /// Drawings.
     pub groups: usize,
     pub things: usize,
     pub triangles: usize,
@@ -146,14 +147,20 @@ impl Things {
                 }
                 let m = self.models[usize::from(if far { g.far } else { g.near })];
                 let [x, y, z] = if m.building { BUILDING } else { OTHER };
+                (seen.things, seen.triangles) = (seen.things + g.count as usize, seen.triangles + (g.count * m.count / 3) as usize);
+                // What follows right behind the last ones and looks the same is one drawing with them.
+                if let Some(Item { first, unit, count: Count::Indexed { indices, instances, .. }, .. }) = solid.last_mut()
+                    && (*indices, unit[3], *first + *instances) == (address + m.indices as u32, g.end.max(1.0), g.first)
+                {
+                    *instances += g.count;
+                    continue;
+                }
                 solid.push(Item {
                     corners: address + m.corners as u32, instances, first: g.first, unit: [x, y, z, g.end.max(1.0)], in_mirror: m.building,
                     count: Count::Indexed { indices: address + m.indices as u32, corners: m.count, base: 0, instances: g.count },
                     ..Item::full(if m.building { Name::Building } else if far { Name::Plant } else { Name::Leaves })
                 });
                 seen.groups += 1;
-                seen.things += g.count as usize;
-                seen.triangles += (g.count * m.count / 3) as usize;
             }
         }
         for &(first, count, ..) in self.lights.iter().filter(|l| with_lamps && camera.sees(l.2, l.3 + 30.0)) {
@@ -204,6 +211,18 @@ mod tests {
         assert_eq!(look(v3(0.0, 20.0, 0.0), v3(0.0, 10.0, 500.0)).0.groups, 0);
         assert!(look(v3(0.0, 20.0, -440.0), v3(0.0, 10.0, -900.0)).1.iter().any(|i| i.name == Name::Leaves));
         assert_eq!(look(v3(0.0, 20.0, 5000.0), v3(0.0, 10.0, 0.0)).0.groups, 0);
+    }
+
+    #[test]
+    fn neighbours_that_look_the_same_are_one_drawing() {
+        let [models, mut things, lamps] = files();
+        // The second group now has the model the first one shows from afar, the same end, and its thing lies right behind.
+        things[4 + GROUP..4 + GROUP + 4].copy_from_slice(&[1, 0, 0, 0]);
+        let t = Things::read((&models, 4096), (&things, 8192), (&lamps, 12288)).unwrap();
+        let (mut solid, mut lights) = (Vec::new(), Vec::new());
+        let seen = t.see(&Camera::looking(v3(0.0, 20.0, 0.0), v3(0.0, 10.0, -500.0), 0.8, 0.5), 0, false, 0, &mut solid, &mut lights);
+        assert_eq!((seen.groups, seen.things, solid.len()), (1, 3, 1));
+        assert!(matches!(solid[0].count, Count::Indexed { instances: 3, .. }));
     }
 
     #[test]
