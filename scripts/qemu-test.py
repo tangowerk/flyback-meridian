@@ -1101,9 +1101,9 @@ def states(again, qmp_path, wait, port):
     until("goes on", lambda at: at == third)
     # The menu's opening makes a state; then the power goes.
     fourth = move()
-    written = lambda: wait("nothing", timeout=0.6)
+    before = wait.log().count("KB written")
     press("m")
-    written()
+    assert wait("KB written", before + 1), "the state isn't on the card"
     return fourth, first
 
 
