@@ -340,7 +340,8 @@ what they do is up to the sender. Settings are kept on the card.
 ## Build
 
 Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
-or later and dtc.
+or later and dtc. `scripts/build.sh` works with a profile of how the emulators run ([crates/kernel/profile](crates/kernel/profile/README.md)): it says how much of
+it fits, and a kernel without it is only slower.
 
 ```sh
 cargo test                  # on the host

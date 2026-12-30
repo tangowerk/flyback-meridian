@@ -15,8 +15,10 @@ case "${1:-}" in
     *) sed -n '2,5p' "$0"; exit 2 ;;
 esac
 pacman -Syu --noconfirm --needed "${deps[@]}" >/dev/null
-rustup toolchain install stable --profile minimal --component llvm-tools --target aarch64-unknown-none >/dev/null
-rustup default stable >/dev/null
+# The version that the kernel's profile was made with: with any other the kernel is right, but slower (crates/kernel/profile).
+rust=$(sed -n '1s/^rustc \([0-9.]*\) .*/\1/p' crates/kernel/profile/made-by.txt)
+rustup toolchain install "$rust" --profile minimal --component llvm-tools --target aarch64-unknown-none >/dev/null
+rustup default "$rust" >/dev/null
 
 case "$1" in
 test)
