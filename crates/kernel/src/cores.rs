@@ -647,7 +647,11 @@ impl Crew for Helpers {
     fn work(&self, jobs: &mut [Job]) {
         match calls().filter(|_| current() == 1) {
             // SAFETY: core 1 is the one that asks, and is with a guest: between `begin` and `end` of `visit`. Jobs have no crew.
+            #[cfg(not(feature = "bench"))]
             Some(calls) => unsafe { calls.work(jobs) },
+            #[cfg(feature = "bench")]
+            // SAFETY: the same.
+            Some(calls) => crate::bench::shared(|| unsafe { calls.work(jobs) }),
             None => jobs.iter_mut().for_each(|job| job()),
         }
     }

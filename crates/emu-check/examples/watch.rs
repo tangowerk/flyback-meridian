@@ -187,7 +187,7 @@ fn main() {
                     if i == *from {
                         let video = e.video();
                         let mut all = vec![0; video.width * video.height];
-                        all.chunks_mut(video.width).enumerate().for_each(|(y, line)| e.line(y, line));
+                        e.whole(&mut all, &luneo_beam_emu::Alone);
                         write_ppm(&what[5..], video.width, &all);
                     }
                 }
@@ -225,9 +225,9 @@ fn main() {
         loudest = loudest.max(sound.iter().flatten().map(|s| s.unsigned_abs()).max().unwrap_or(0));
         if (i + 1) % (pictures / shots) == 0 && (i + 1) / (pictures / shots) <= shots {
             let n = ((i + 1) / (pictures / shots) - 1) as usize;
-            let mut line = vec![0; e.video().width];
-            for y in 0..height {
-                e.line(y, &mut line);
+            let mut all = vec![0; e.video().width * e.video().height];
+            e.whole(&mut all, &luneo_beam_emu::Alone);
+            for (y, line) in all.chunks_exact(e.video().width).enumerate().take(height) {
                 let to = (n / ACROSS * height + y) * width * ACROSS + n % ACROSS * width;
                 line.as_chunks::<SMALL>().0.iter().zip(&mut sheet[to..to + width]).for_each(|(p, out)| *out = (p[0] >> 1 & 0x7F_7F7F) + (p[1] >> 1 & 0x7F_7F7F));
             }
