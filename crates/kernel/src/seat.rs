@@ -3,7 +3,7 @@
 //! Which one it is the bootloader doesn't tell, only that it was one at USB: it is the one with this very kernel. Whatever else is plugged
 //! in stays as it is, and an SD card that comes later is not touched.
 
-use crate::{global::Global, println, restart::{self, Origin, Start}, sd, time, usb};
+use crate::{global::Global, println, restart::{self, Origin, Start}, sd, sticks::Medium, time, usb};
 use alloc::{string::String, vec, vec::Vec};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::task::Poll;
@@ -179,13 +179,13 @@ pub fn poll(origin: Origin) {
 fn look(mount: u32, origin: Origin) -> Match {
     let is_fat = usb::host().1.mounts.borrow().iter().any(|m| m.mount == mount && m.kind != "exFAT");
     let Some(part) = usb::host().1.part(mount).filter(|_| is_fat) else { return Match::No };
-    let mut files = Files::new(part);
+    let mut files = Files::new(Medium::from(part));
     let mut read = |path: &str, from: u64, data: &mut [u8]| {
         wait(|| match files.read(path, from, data) {
             Poll::Pending => Ok(None),
             Poll::Ready(Ok(n)) => Ok(Some(n)),
             Poll::Ready(Err(luneo_beam_files::Error::Fault(_))) => Ok(Some(0)),
-            Poll::Ready(Err(luneo_beam_files::Error::Card(why))) => Err(why),
+            Poll::Ready(Err(luneo_beam_files::Error::Card(_))) => Err(Error::Gone),
         }).unwrap_or(0)
     };
     let mut text = [0; MAX_CONFIG];
