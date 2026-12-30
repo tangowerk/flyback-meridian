@@ -592,6 +592,10 @@ impl Shell {
                 l.sheet("Diagnostics...", Sheet::Details);
                 l.sheet("Lag test...", Sheet::Lag);
                 l.sheet("System...", Sheet::System);
+                if let Some(s) = world.setting("autoexec") {
+                    let entry = l.line("Run autoexec.sh", format!("set autoexec {}", if s.value == 0 { "on" } else { "off" }));
+                    (entry.note, entry.is_on) = ("at the start".into(), s.value != 0);
+                }
                 l.rule();
                 l.sheet("Restart...", Sheet::Restart);
             }

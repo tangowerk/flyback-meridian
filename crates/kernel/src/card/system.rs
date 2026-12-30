@@ -75,6 +75,15 @@ impl Shelf {
         }
     }
 
+    /// Notes that the file of the start begins, or that it is over.
+    pub fn note_begun(&mut self, begins: bool) -> Answer<()> {
+        ready!(self.system())?;
+        match begins {
+            true => self.keep(places::BEGUN, b"autoexec.sh has begun\n"),
+            false => self.tree(User::Start, |t| t.remove_own(places::BEGUN)),
+        }
+    }
+
     /// Whether all is where it belongs: before a restart.
     pub fn system_rests(&self) -> bool {
         self.system.missing.is_some() || self.system.moving.as_ref().is_some_and(Moving::is_idle)

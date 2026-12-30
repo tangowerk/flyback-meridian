@@ -11,7 +11,7 @@ use crate::xhci::{BUFFER, Endpoint, Error, FULL, HIGH, Listener, PIPES, Place, R
 use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use crate::global::Global;
 use alloc::{boxed::Box, string::String};
-use core::{fmt, future::Future, pin::Pin, task::{Context, Waker}};
+use core::{fmt, future::Future, pin::Pin, sync::atomic::{AtomicBool, Ordering::Relaxed}, task::{Context, Waker}};
 use luneo_beam_storage::{Buffer, End, Hands, Line, MOST_FAST, Plugged, Service, Way};
 use luneo_beam_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes};
 
@@ -343,6 +343,14 @@ struct Host {
     run: Option<Pin<Box<dyn Future<Output = ()>>>>,
 }
 
+/// All that was plugged in at the start was looked at.
+static SETTLED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a key that is held since the start would be known by now.
+pub fn is_settled() -> bool {
+    SETTLED.load(Relaxed)
+}
+
 static HOST: Global<Option<Host>> = Global::new(None);
 
 fn the_host() -> &'static mut Host {
@@ -378,6 +386,7 @@ async fn run(keys: &Keys, sticks: &Sticks) {
         let since = time::micros();
         let Err(e) = serve(keys, sticks, attempt < TRIES as u32).await;
         println!("usb: attempt {attempt}: {e:?}");
+        SETTLED.store(true, Relaxed);
         pcie::stop();
         if time::micros() - since > STEADY_US {
             attempt = 1;
@@ -417,6 +426,7 @@ impl Tree<'_> {
             }
         }
         let mut next_look = 0;
+        let mut before = None;
         loop {
             self.usb.rest(LOOK_US).await;
             self.serve_sticks().await?;
@@ -443,6 +453,11 @@ impl Tree<'_> {
             }
             for root in self.usb.ports() {
                 self.look_root(root).await?;
+            }
+            // What is behind a hub comes a round later than the hub.
+            let here = (self.usb.listener.list.iter().flatten().count(), self.hubs.iter().flatten().count());
+            if before.replace(here) == Some(here) && !SETTLED.swap(true, Relaxed) {
+                println!("usb: all known {} ms after the start", time::micros() / 1000);
             }
         }
     }

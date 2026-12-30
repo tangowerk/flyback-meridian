@@ -101,6 +101,8 @@ pub struct State {
     locals: Vec<Before>,
     /// A script knows what it does: nobody is asked before something is replaced or removed.
     sure: bool,
+    /// The file whose name and line go in front of an error: nobody has typed what went wrong at the start.
+    tells: Option<String>,
     steps: u32,
     seed: u32,
     /// What is to be done at the end; `None`: only scripts and `( )` have one.
@@ -314,6 +316,26 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
     Ok(())
 }
 
+/// The file that runs with the start, as `.` does it, so that names and values stay. Nobody is asked: nobody may be there.
+pub async fn startup(ctx: Ctx, state: Rc<RefCell<State>>, file: String) -> Res<()> {
+    {
+        let mut s = state.borrow_mut();
+        (s.folder, s.fatal, s.steps, s.sure) = (ctx.folder.clone(), false, 0, true);
+    }
+    let env = Env { port: ctx.port, columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Screen, elsewhere: false, apart: false, talks: false, asked: false, depth: 0 };
+    let list = load(&env, &file).await?.0;
+    state.borrow_mut().tells = Some(path::name(&file).into());
+    run(env, list.it.clone()).await;
+    Ok(())
+}
+
+impl State {
+    /// That file has ended, or was stopped: from now on there is somebody again.
+    pub fn started(&mut self) {
+        (self.sure, self.tells, self.fails) = (false, None, false);
+    }
+}
+
 /// Bytes that may wait for whoever asked from elsewhere.
 const MOST_HEARD: usize = 32 << 10;
 /// Lines of it on the screen.
@@ -427,7 +449,11 @@ impl Env {
 
     async fn report(&self, why: String) {
         self.status(self.port.borrow_mut().failure.take().unwrap_or(1));
-        self.complain(why).await;
+        let place = {
+            let s = self.state.borrow();
+            s.tells.as_ref().filter(|_| !why.is_empty()).map(|file| format!("{file}, line {}: ", s.line))
+        };
+        self.complain(place.unwrap_or_default() + &why).await;
     }
 
     /// Among the errors, but none.
@@ -1427,6 +1453,7 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
         return through(env.with_input(input), out, |env| script(env, name, body, args, how)).await;
     }
     if matches!(first, "eval" | ".") {
+        let mut before = None;
         let list = if first == "eval" {
             let mut text = args(&words);
             if text.first().is_some_and(|t| t == "--") {
@@ -1437,15 +1464,21 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
         } else {
             let name = &words.get(1).ok_or_else(|| format!(".: which file? {}", table::how_to(".")))?.text;
             let file = Box::pin(text_file(env, name)).await.ok_or_else(|| says(&env.ctx().whole(name), &Fault::NotFound))?;
-            load(env, &file).await?.0
+            let list = load(env, &file).await?.0;
+            before = env.state.borrow_mut().tells.as_mut().map(|t| core::mem::replace(t, path::name(&file).into()));
+            list
         };
         if list.it.is_empty() {
             env.status(0);
         }
         let ends = first == ".";
-        let going = |env| -> Going {
+        let going = |env: Env| -> Going {
             Box::pin(async move {
+                let state = env.state.clone();
                 let flow = run(env, list.it.clone()).await;
+                if before.is_some() {
+                    state.borrow_mut().tells = before;
+                }
                 if ends && flow == Flow::Return { Flow::Next } else { flow }
             })
         };
@@ -1899,7 +1932,8 @@ fn script(env: Env, path: String, body: Option<Program>, args: Args, mut how: ta
             let mut s = env.state.borrow_mut();
             let vars = s.exported.iter().filter_map(|n| Some((n.clone(), s.vars.get(n)?.clone()))).collect();
             let seed = s.random();
-            State { purse: s.purse.clone(), folder: s.folder.clone(), vars, exported: s.exported.clone(), name: path, args, settings: s.settings, sure: true, seed, begun, ..State::default() }
+            let tells = s.tells.as_ref().map(|_| path::name(&path).into());
+            State { tells, purse: s.purse.clone(), folder: s.folder.clone(), vars, exported: s.exported.clone(), name: path, args, settings: s.settings, sure: true, seed, begun, ..State::default() }
         };
         let wrong = how.iter().filter(|f| f.0 != 'n').find_map(|(c, name)| state.switch(*c, name, true).err());
         if let Some(why) = wrong {

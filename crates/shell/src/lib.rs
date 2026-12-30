@@ -98,6 +98,8 @@ struct Job {
     /// Somebody chose their way here: the focus goes on into the answer.
     lead: bool,
     elsewhere: bool,
+    /// The file that runs with the start.
+    startup: bool,
 }
 
 /// A line that waits for the one before it.
@@ -108,6 +110,8 @@ struct Waiting {
     lead: bool,
     /// It came from elsewhere, see `exec`.
     elsewhere: bool,
+    /// The path of the file that runs with the start.
+    startup: bool,
 }
 
 /// What can only be done once the `World` is there.
@@ -363,7 +367,7 @@ impl Shell {
         if self.port.borrow().optional {
             self.stop();
         }
-        self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true });
+        self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: false, elsewhere: true, startup: false });
         true
     }
 
@@ -409,9 +413,24 @@ impl Shell {
         self.answers.starting(false);
     }
 
+    /// Runs a file before any other line, whose names and values stay.
+    pub fn startup(&mut self, file: &str) {
+        self.waiting.push_front(Waiting { line: file.into(), origin: None, lead: false, elsewhere: false, startup: true });
+    }
+
+    /// Whether that isn't over yet.
+    pub fn is_in_startup(&self) -> bool {
+        self.waiting.iter().any(|w| w.startup) || self.job.as_ref().is_some_and(|j| j.startup)
+    }
+
+    /// Says something that nobody has asked for.
+    pub fn tell(&mut self, words: &str) {
+        self.answers.say(text::line(Ink::Normal, words));
+    }
+
     /// Asks which keyboard it is, as the line `keyboard ask` would, but not as one of the lines from before. Whoever does something else instead isn't held up.
     pub fn ask_keyboard(&mut self) {
-        self.waiting.push_back(Waiting { line: ASK_KEYBOARD.into(), origin: None, lead: false, elsewhere: false });
+        self.waiting.push_back(Waiting { line: ASK_KEYBOARD.into(), origin: None, lead: false, elsewhere: false, startup: false });
     }
 
     /// Letters from elsewhere. A line end runs the line.
@@ -787,6 +806,9 @@ impl Shell {
 
     fn finish(&mut self, result: Res<()>) {
         let Some(job) = self.job.take() else { return };
+        if job.startup {
+            self.state.borrow_mut().started();
+        }
         if job.elsewhere {
             let mut port = self.port.borrow_mut();
             let code = port.code.unwrap_or(0);
@@ -850,6 +872,9 @@ impl Shell {
         }
         self.waiting.clear();
         if let Some(job) = self.job.take() {
+            if job.startup {
+                self.state.borrow_mut().started();
+            }
             let farewell = core::mem::take(&mut self.port.borrow_mut().farewell);
             farewell.into_iter().for_each(|words| self.answers.add_line(job.id, text::line(Ink::Normal, words)));
             self.answers.add_line(job.id, text::line(Ink::Dim, "stopped"));
@@ -857,7 +882,7 @@ impl Shell {
             self.clean_up();
             match last {
                 // Stopped once more, that ends, too.
-                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false }),
+                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false, startup: false }),
                 None => self.answers.finish(job.id, false, false),
             }
             self.answers.set_focus(None);
@@ -886,7 +911,7 @@ impl Shell {
             self.stop();
         }
         let origin = origin.and_then(|p| Some((self.answers.id(p.block)?, p)));
-        self.waiting.push_back(Waiting { line, origin, lead, elsewhere: false });
+        self.waiting.push_back(Waiting { line, origin, lead, elsewhere: false, startup: false });
         self.leave();
         self.sync();
     }
@@ -906,11 +931,16 @@ impl Shell {
     }
 
     fn start(&mut self, next: Waiting) {
-        let id = self.answers.begin(&path::shown(&self.folder), &next.line, next.origin);
+        let typed = if next.startup { format!(". {}", next.line) } else { next.line.clone() };
+        let id = self.answers.begin(&path::shown(&self.folder), &typed, next.origin);
         let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, ..Ctx::default() };
         let state = self.state.clone();
-        let flow: Flow<Res<()>> = if next.elsewhere { Box::pin(script::elsewhere(ctx, state, next.line)) } else { Box::pin(script::line(ctx, state, next.line)) };
-        self.job = Some(Job { id, flow, lead: next.lead, elsewhere: next.elsewhere });
+        let flow: Flow<Res<()>> = match next {
+            Waiting { startup: true, line, .. } => Box::pin(script::startup(ctx, state, line)),
+            Waiting { elsewhere: true, line, .. } => Box::pin(script::elsewhere(ctx, state, line)),
+            Waiting { line, .. } => Box::pin(script::line(ctx, state, line)),
+        };
+        self.job = Some(Job { id, flow, lead: next.lead, elsewhere: next.elsewhere, startup: next.startup });
     }
 
     /// Before everything that somebody does.
@@ -1317,6 +1347,10 @@ impl Shell {
         self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps() && l.names == spot.names() && (l.programs.is_some() || !spot.is_command())).map(|l| &l.entries[..])
     }
 
+    fn lists_root(&self) -> bool {
+        self.listing.as_ref().is_some_and(|l| l.folder.trim_matches('/').is_empty())
+    }
+
     fn complete(&mut self, back: bool) {
         if let Some((lines, at)) = &mut self.cycle {
             let n = lines.len();
@@ -1329,7 +1363,7 @@ impl Shell {
             self.tab = Some(back);
             return;
         };
-        let mut lines = spot.lines(&self.editor.text(), self.editor.cursor, &self.words(&spot), entries);
+        let mut lines = spot.lines(&self.editor.text(), self.editor.cursor, &self.words(&spot), entries, self.lists_root());
         if lines.is_empty() {
             return;
         }
@@ -1417,7 +1451,7 @@ impl Shell {
         let older = self.editor.history().find_map(|h| path::behind(h, &line).filter(|rest| !rest.is_empty()).map(|rest| (rest.into(), h.into())));
         older.or_else(|| {
             let spot = self.spot().filter(|s| !s.is_empty())?;
-            spot.hint(&line, &self.words(&spot), self.entries(&spot).unwrap_or(&[]))
+            spot.hint(&line, &self.words(&spot), self.entries(&spot).unwrap_or(&[]), self.lists_root())
         })
     }
 

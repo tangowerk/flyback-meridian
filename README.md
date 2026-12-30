@@ -198,7 +198,7 @@ disk of its time, too, as long as less than about 4 MB were written since then; 
 
 A game goes on where you stopped, also after a power cut: its state is saved every minute, when the menu opens and when the game ends. *Reset* starts it from the
 beginning. There are eight more places for states of your own (in the menu, or with `save 1` and `load 1` in the shell), and *Undo* in *Load state* takes back the last loading or reset. What a game writes to its disk
-(high scores, for example) is part of the state; the disk image itself is never changed (a hard disk's is). All of it is in `SAVES` on the card: whoever wants to keep it copies that folder.
+(high scores, for example) is part of the state; the disk image itself is never changed (a hard disk's is). All of it is in `saves` on the card: whoever wants to keep it copies that folder.
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
 If an emulator crashes or hangs (it has five seconds to answer), Beam ends it and tells why in the shell; Enter starts the game again from its last state.
@@ -366,6 +366,11 @@ Whoever has [Rust](https://rustup.rs) builds them from this repository: `cargo b
 macOS there are none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card as `kernel8.img` in a PC, and the release has that file, too. PC and device
 have to be in the same network, and nothing has to be paired. The new version starts on trial: once it has an address from the network it stays, else the old one is back after about a minute.
 `beam-update status ADDRESS` says `card` or `confirmed` when all is well, and `trial` meanwhile. Games, states and settings stay as they are.
+
+**Back to an older kernel.** Kernels from before 2026-12-31 keep the settings in the root of the card and the keys in `/ssh`; newer ones have both in `/system`. The first start of a newer one that stays copies them there,
+and until version 0.2.0 it keeps the old places up to date, too. So an older one, started on trial or put back by hand, still knows its settings, who may come in and what is paired, and whoever was thrown out stays out.
+The other way round only the settings come along: keys, pairings and permissions that the older kernel was given are gone when the newer one is back. Scripts have moved from `/programs` to `/home/bin`, where an older one
+doesn't look by itself: there they start with their path.
 
 The receiver only takes updates signed with the key in `update.pub` on its card. In the image that is the project's; an empty file refuses all updates. For kernels of your own:
 

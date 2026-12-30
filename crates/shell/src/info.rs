@@ -24,8 +24,8 @@ pub struct Tree {
 pub fn tree(ctx: &Ctx, starts: Vec<Found>, how: Tree) -> Input {
     let ctx = ctx.clone();
     made(move |mouth| async move {
-        let keep = |mut all: Vec<Entry>| {
-            all.retain(|e| (how.all || !path::is_hidden(&e.name)) && (!how.folders || e.kind == Kind::Folder));
+        let keep = |folder: &str, mut all: Vec<Entry>| {
+            all.retain(|e| (how.all || !path::is_aside(folder, &e.name)) && (!how.folders || e.kind == Kind::Folder));
             all
         };
         let (mut folders, mut files) = (0, 0);
@@ -39,7 +39,7 @@ pub fn tree(ctx: &Ctx, starts: Vec<Found>, how: Tree) -> Input {
             folders += 1;
             let mut walk = Walk::new();
             // Of each folder: its path, and what stands in front of its names.
-            walk.enter((start.path.clone(), String::new()), keep(ctx.list(&start.path).await?))?;
+            walk.enter((start.path.clone(), String::new()), keep(&start.path, ctx.list(&start.path).await?))?;
             while let Some(way) = walk.next() {
                 let Way::To((folder, front), entry) = way else { continue };
                 let (place, front) = (path::join(folder, &entry.name), front.clone());
@@ -53,7 +53,10 @@ pub fn tree(ctx: &Ctx, starts: Vec<Found>, how: Tree) -> Input {
                 if walk.depth() < how.deepest {
                     let front = front + if last { "    " } else { "│   " };
                     match ctx.list(&place).await {
-                        Ok(all) => walk.enter((place, front), keep(all))?,
+                        Ok(all) => {
+                            let all = keep(&place, all);
+                            walk.enter((place, front), all)?;
+                        },
                         Err(why) => mouth.line(&format!("{front}[{why}]")).await,
                     }
                 }

@@ -1458,3 +1458,25 @@ fn asks_for_the_keyboard() {
     d.settle();
     assert!(d.last().contains("Which keyboard"));
 }
+
+/// In the root only what is the user's is shown, and all of it to whoever asks for all.
+#[test]
+fn the_root_has_what_is_ones_own() {
+    let mut world = Fake::new();
+    for (path, kind) in [("/system", Kind::Folder), ("/tmp", Kind::Folder), ("/overlays", Kind::Folder), ("/config.txt", Kind::File), ("/kernelb.img", Kind::File), ("/start4.elf", Kind::File), ("/map.dat", Kind::File), ("/home/config.txt", Kind::File)] {
+        world.put(path, kind, b"x");
+    }
+    let mut d = Desk::new(world, "/", 80);
+    let said = d.run("ls");
+    assert!(said.contains("games") && said.contains("map.dat"), "{said}");
+    let aside = ["system", "tmp", "overlays", "config.txt", "kernelb.img", "start4.elf"];
+    for line in ["ls", "ls /", "ls -l /", "tree -L 1 /", "cd /home; ls .."] {
+        let said = d.run(line);
+        assert!(!aside.iter().any(|a| said.contains(a)), "{line}: {said}");
+    }
+    let said = d.run("ls -a /");
+    assert!(aside.iter().all(|a| said.contains(a)), "{said}");
+    // Whoever names it gets it, and elsewhere such a name is one's own.
+    assert!(d.run("ls /config.txt").contains("config.txt") && d.run("ls /home").contains("config.txt"));
+    assert_eq!(d.run("cd /; for f in *.txt; do echo $f; done"), "config.txt");
+}
