@@ -1307,7 +1307,7 @@ def test_saved_cut():
     fill_states(CUT_CARD)
     drive = f"if=sd,format=raw,file={CUT_CARD}"
 
-    def saves(again, wait_for, qmp_path, wait, port):
+    def saves(again, wait_for, writes, qmp_path, wait, port):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
         press = functools.partial(keys.press, "127.0.0.1", port=port)
         press("m0")
@@ -1319,7 +1319,7 @@ def test_saved_cut():
         quiet(asker(wait, port)[0])
         if wait_for is not None:
             # So slow that the power goes in the middle of it.
-            command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=60)
+            command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=writes)
         press("1")
         if wait_for is None:
             assert wait(".S1: ") and wait("KB written"), "not saved"
@@ -1332,28 +1332,34 @@ def test_saved_cut():
         name = next(n for n in names if n.lower().endswith(".s1"))
         return subprocess.run(["mtype", "-i", f"{CUT_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
 
-    log = run("saved", "keys", "ready", functools.partial(saves, False, None), ("-drive", drive))
+    log = run("saved", "keys", "ready", functools.partial(saves, False, None, 0), ("-drive", drive))
     assert "not written" not in log
     old, seen = state()[0], set()
     assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
     # When it is written depends on the computer: too early and too late come closer to each other until a cut is in the middle.
-    early, late, cuts = 0.1, 2.5, 0
+    # In the middle is only between the writes of the two names, some tens of milliseconds. A computer whose own times differ by more doesn't meet them,
+    # so after a while the card gets much slower.
+    writes, whole = 60, (0.1, 2.5)
+    (early, late), cuts = whole, 0
     while cuts < 8 or "half" not in seen and cuts < 20:
+        if cuts == 8 and "half" not in seen:
+            writes, whole = 10, (0.1, 9.0)
+            early, late = whole
         after = random.Random(cuts).uniform(early, late)
-        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after), ("-drive", drive))
+        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after, writes), ("-drive", drive))
         now, half = state()
         assert is_whole_state(now), f"cut {cuts}: neither the old nor the new one"
         was = "new" if now != old else "half" if half else "old"
         if "half" not in seen:
             early, late = (after if was == "old" else early), (after if was == "new" else late)
             if late - early < 0.1:
-                early, late = 0.1, 2.5
+                early, late = whole
         print(f"saved_cut: after {after:.2f} s: {was}")
         seen.add(was)
         old, cuts = now, cuts + 1
     assert "half" in seen, "never cut in the middle"
     # A cut may leave two names for the same contents. The next one that is written brings that in order.
-    log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None), ("-drive", drive))
+    log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None, 0), ("-drive", drive))
     assert "not written" not in log and is_whole_state(state()[0]) and not state()[1]
     check_card(CUT_CARD, cut=True, behind=True)
 
@@ -2008,14 +2014,14 @@ def test_seat():
             for cut in cuts:
                 time.sleep(0.12)
                 if '"shutdown"' in status(qmp_path):
-                    # A fast computer has done it already. At least one was in the middle, or this test says nothing.
-                    assert cut != cuts[0], "never cut"
+                    # It has done it already.
                     break
                 command(qmp_path, "stop")
                 all.fetch(qmp_path, 1, cut)
                 if '"shutdown"' in status(qmp_path):
                     # It was done just before the stop: there is nothing to go on with, and this one is whole.
-                    assert cut != cuts[0], "never cut"
+                    if cut == cuts[0]:
+                        cut.unlink()
                     break
                 command(qmp_path, "cont")
             assert wait("written to the card", timeout=60), "not installed"
@@ -2023,7 +2029,15 @@ def test_seat():
             paused(qmp_path)
 
         config = all.get(1, "config.txt")
-        boot("install", installs)
+        before = all.files[1].read_bytes()
+        # At least one cut was in the middle, or this test says nothing. A computer with much to do may look too late for that.
+        for _ in range(4):
+            all.files[1].write_bytes(before)
+            boot("install", installs)
+            if (tmp / "cut0.img").exists():
+                break
+        else:
+            raise AssertionError("never cut")
         for i in range(4):
             if not (tmp / f"cut{i}.img").exists():
                 break
@@ -4425,10 +4439,11 @@ def record(folder, me, qmp_path, wait, port):
             while len(picture := ffmpeg.stdout.read(width * height * 3)) == width * height * 3:
                 seen[size].add(hashlib.sha256(picture).digest())
     results = [(size, digest in seen[size]) for size, digest in shots]
-    # What the device had to drop can't be there; with a calm computer that is nearly nothing.
-    dropped, shown = map(int, re.search(r"Dropped: (\d+) of the (\d+)", said).groups())
+    # What the device had to drop can't be there; with a calm computer that is nearly nothing. It drops them in runs, and the more of them, the slower the
+    # computer is when somebody looks: so the worst stretch counts.
+    stretches = [int(lost) / int(all) for all, lost in re.findall(r"record: (\d+) pictures, \d+ packed in .*?, (\d+) dropped", wait.log())]
     missing = sum(not good for _, good in results)
-    assert missing / len(results) <= dropped / shown + 0.1, f"{missing} of {len(results)} pictures differ from the screen, but only {dropped} of {shown} were dropped"
+    assert missing / len(results) <= max(stretches) + 0.1, f"{missing} of {len(results)} pictures differ from the screen, but at most {max(stretches):.0%} of a stretch were dropped"
     print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
     assert "720x480 interlaced" in said and "mode 480i60 after" in wait.log(), "no interlaced mode"
     # The same as a video: as long as the sound, and all modes in one.
@@ -5745,6 +5760,9 @@ def test_menu():
     assert "\nvolume 85\n" in text and "\nshift 480i60 2 1 -5 -4\n" in text, text
 
 
+KEPT_CARD = ROOT / "target/test-kept-card.img"
+
+
 def test_kept():
     """What was set right before another kernel starts is there in that one: it isn't saved at once."""
     def set_and_go(_, wait, port):
@@ -5756,8 +5774,8 @@ def test_kept():
         assert wait("address 10.0.2.15/24", 2), "the next kernel didn't start"
         ask("setting|volume", 'Ok("Some(Setting { value: 40')
 
-    make_card(MENU_CARD)
-    log = run("settings before a restart", "keys", "ready", set_and_go, ("-drive", f"if=sd,format=raw,file={MENU_CARD}"))
+    make_card(KEPT_CARD)
+    log = run("settings before a restart", "keys", "ready", set_and_go, ("-drive", f"if=sd,format=raw,file={KEPT_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
