@@ -21,7 +21,9 @@ if [ -n "$profile" ] && [ -f "$profile" ]; then
         echo "warning: the profile is from $made, so this kernel is slower than it could be: that version, or scripts/profile.sh" >&2
     fi
 fi
+# With its sum, too: cargo doesn't see that names have changed.
 export RUSTC_WRAPPER="$PWD/scripts/rustc-names.sh"
+use="$use --cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
 export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --cfg getrandom_backend=\"custom\" --remap-path-prefix=$HOME=/home/user$use ${LUNEO_BEAM_FLAGS-}"
 # Music of your own for the start screen: an XM module, and a line that says what it is. Never in the repository.
 song=${LUNEO_BEAM_SONG-$HOME/.config/luneo-beam/song.xm}
@@ -42,7 +44,7 @@ said=target/said.txt
 mkdir -p target
 if [ -t 2 ]; then export CARGO_TERM_COLOR=${CARGO_TERM_COLOR-always}; fi
 cargo build --quiet --release --manifest-path crates/kernel/Cargo.toml --target-dir target --target $target "$@" 2> $said || { cat $said >&2; exit 1; }
-if [ -n "$use" ]; then scripts/profile-fits.py target/$target/release/luneo-beam-kernel $said; else cat $said >&2; fi
+if [ "${use#*profile-use}" != "$use" ]; then scripts/profile-fits.py target/$target/release/luneo-beam-kernel $said; else cat $said >&2; fi
 objcopy=$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin/llvm-objcopy
 "$objcopy" -O binary target/$target/release/luneo-beam-kernel target/kernel8.img
 ls -l target/kernel8.img

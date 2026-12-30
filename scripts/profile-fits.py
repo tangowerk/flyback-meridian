@@ -31,10 +31,18 @@ if others:
     print("\n\n".join(others), file=sys.stderr)
 if not (HERE / "kernel.profdata").exists() or not (BIN / "llvm-profdata").exists():
     sys.exit()
+def crates(names):
+    """The names of the crates in names of functions, with what makes them unique."""
+    return {(m[1], name[m.end():m.end() + int(m[2])]) for name in names for m in re.finditer(r"Cs([0-9A-Za-z]+)_(\d+)", name)}
+
+
 names = {line.strip().removesuffix(":").split(";")[-1] for line in lines("llvm-profdata", "show", "--all-functions", HERE / "kernel.profdata") if re.fullmatch(r"  \S+:", line)}
-present = len(names & {re.sub(r"\.llvm\.\d+$", "", line.split()[-1]) for line in lines("llvm-nm", "--defined-only", kernel)})
+there = {re.sub(r"\.llvm\.\d+$", "", line.split()[-1]) for line in lines("llvm-nm", "--defined-only", kernel)}
+present = len(names & there)
 about = HERE / "made-by.txt"
 if sys.argv[3:]:
+    if lost := {name for _, name in crates(names) - crates(there)} - {"luneo_beam_emu_check"}:
+        sys.exit(f"the profile has functions of {', '.join(sorted(lost))} that no kernel has: were names made differently?")
     about.write_text(f"{about.read_text().splitlines()[0]}\n{present} of its {len(names)} functions are in the kernel by name\n")
 before = int(about.read_text().splitlines()[1].split()[0])
 fit = max(len(names) - len(changed & names) - max(before - present, 0), 0)
