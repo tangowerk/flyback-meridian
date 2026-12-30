@@ -1,5 +1,6 @@
 //! What PNG and .zip are packed with (RFC 1950, 1951), so that it can stop after any number of bytes.
 
+use crate::deflate::ORDER;
 use alloc::{vec, vec::Vec};
 
 /// It makes no sense, or ends too early.
@@ -169,9 +170,11 @@ pub struct Inflate {
     /// What may still be copied from, and what nobody has fetched yet, from `taken` on.
     out: Vec<u8>,
     taken: usize,
+    /// Where the last piece begins.
+    fresh: usize,
 }
 
-const LENGTHS: [(u16, u8); 29] = [
+pub(crate) const LENGTHS: [(u16, u8); 29] = [
     (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 1), (13, 1), (15, 1), (17, 1), (19, 2), (23, 2), (27, 2), (31, 2), (35, 3), (43, 3), (51, 3), (59, 3),
     (67, 4), (83, 4), (99, 4), (115, 4), (131, 5), (163, 5), (195, 5), (227, 5), (258, 0),
 ];
@@ -194,7 +197,7 @@ impl Inflate {
     }
 
     fn from(at: At) -> Self {
-        Self { bits: Bits::default(), at, last: false, literals: Codes::new(), distances: Codes::new(), out: Vec::new(), taken: 0 }
+        Self { bits: Bits::default(), at, last: false, literals: Codes::new(), distances: Codes::new(), out: Vec::new(), taken: 0, fresh: 0 }
     }
 
     /// The next `n` bytes, or an error if there aren't so many.
@@ -218,8 +221,18 @@ impl Inflate {
             return Ok(None);
         }
         self.run(n, next)?;
-        let from = core::mem::replace(&mut self.taken, self.out.len());
-        Ok(Some(&self.out[from..]))
+        self.fresh = core::mem::replace(&mut self.taken, self.out.len());
+        Ok(Some(self.last()))
+    }
+
+    /// What `more` gave.
+    pub(crate) fn last(&self) -> &[u8] {
+        self.out.get(self.fresh..).unwrap_or_default()
+    }
+
+    /// Once all is there: whole bytes behind it that were read before it was clear that it ends.
+    pub fn too_much(&self) -> usize {
+        self.bits.count.saturating_sub(self.bits.made_up) as usize / 8
     }
 
     /// One block, or as much of it as is needed for `n` bytes.
@@ -319,7 +332,6 @@ impl Inflate {
     }
 
     fn tables(&mut self, next: &mut Source) -> Result<(), Damaged> {
-        const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
         let (literals, distances, count) = (self.bits.take(5) + 257, self.bits.take(5) + 1, self.bits.take(4) + 4);
         let mut lengths = [0u8; 320 + 138];
         for i in ORDER.into_iter().take(count) {

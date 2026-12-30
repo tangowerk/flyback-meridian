@@ -62,6 +62,17 @@ pub struct Info {
     pub why: String,
 }
 
+/// What people do with a device, besides storage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hands {
+    pub keyboard: bool,
+    pub mouse: bool,
+    /// Any keys at all, and be they a remote's.
+    pub keys: bool,
+    /// How a controller speaks; empty: it is none.
+    pub pad: &'static str,
+}
+
 /// A device at a socket, whether it has a medium or not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plugged {
@@ -69,6 +80,9 @@ pub struct Plugged {
     pub name: String,
     pub storage: bool,
     pub speed: &'static str,
+    /// Vendor and product.
+    pub id: (u16, u16),
+    pub hands: Hands,
     /// What it may take, 0: unknown, or it has its own supply.
     pub milliamperes: u32,
 }
@@ -78,6 +92,10 @@ pub struct Plugged {
 pub struct Media {
     /// Never the same twice, also not for the same one when it comes back.
     pub number: u32,
+    /// `Plugged::slot`; a card reader may have several media.
+    pub slot: u8,
+    /// Beam was started from it: nobody formats or ejects it, and `volumes` lacks the one that it uses.
+    pub kept: bool,
     /// What the device calls itself.
     pub name: String,
     pub bytes: u64,
@@ -127,7 +145,8 @@ const KEPT: &str = "Beam was started from this disk";
 
 /// Shared by reference; nobody keeps a borrow of its parts from one call to the next.
 pub struct Stock<D: Device> {
-    new: RefCell<Vec<Look>>,
+    /// With the slot of the device.
+    new: RefCell<Vec<(u8, Look)>>,
     pub mounts: RefCell<Vec<Mount<D>>>,
     /// Volumes that can't be used, and why.
     others: RefCell<Vec<(Rc<Disk>, Info)>>,
@@ -137,8 +156,8 @@ pub struct Stock<D: Device> {
     pub changes: Cell<u32>,
     leaving: RefCell<Option<Leaving>>,
     making: RefCell<Option<Making>>,
-    /// All that were looked at and are still there, each with its number.
-    media: RefCell<Vec<(u32, Rc<Disk>)>>,
+    /// All that were looked at and are still there, each with its number and slot.
+    media: RefCell<Vec<(u32, Rc<Disk>, u8)>>,
     /// The one that somebody else has a volume of: nobody formats or ejects it.
     kept: RefCell<Option<Rc<Disk>>>,
     next_media: Cell<u32>,
@@ -166,7 +185,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             self.say(format!("slot {slot}: {line}"));
         }
         while let Some(disk) = drive.take_found() {
-            self.new.borrow_mut().push(Look::new(disk));
+            self.new.borrow_mut().push((slot, Look::new(disk)));
         }
         self.out.borrow_mut().retain(|disk| {
             drive.eject(disk);
@@ -256,17 +275,17 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
             }
         }
         let mut done = Vec::new();
-        self.new.borrow_mut().retain_mut(|look| match look.poll() {
+        self.new.borrow_mut().retain_mut(|(slot, look)| match look.poll() {
             Poll::Pending => true,
             Poll::Ready(found) => {
-                done.push((look.disk.clone(), found));
+                done.push((*slot, look.disk.clone(), found));
                 false
             }
         });
-        for (disk, found) in done {
+        for (slot, disk, found) in done {
             if !self.media.borrow().iter().any(|m| Rc::ptr_eq(&m.1, &disk)) {
                 let number = self.next_media.replace(self.next_media.get().wrapping_add(1));
-                self.media.borrow_mut().push((number, disk.clone()));
+                self.media.borrow_mut().push((number, disk.clone(), slot));
             }
             match found {
                 Ok(volumes) => self.mount(&disk, volumes),
@@ -340,7 +359,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
     fn sweep(&self) {
         let before = self.mounts.borrow().len() + self.others.borrow().len();
         self.others.borrow_mut().retain(|(disk, _)| disk.why_dead().is_none());
-        self.media.borrow_mut().retain(|(_, disk)| disk.why_dead().is_none());
+        self.media.borrow_mut().retain(|(_, disk, _)| disk.why_dead().is_none());
         let mut gone = Vec::new();
         self.mounts.borrow_mut().retain_mut(|m| {
             let is_gone = m.disk.why_dead();
@@ -373,20 +392,24 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.mounts.borrow().iter().map(info).chain(self.others.borrow().iter().map(|o| o.1.clone())).collect()
     }
 
-    /// All media with what is on them.
+    /// All media with what is on them, but for the one that Beam was started from.
     pub fn media(&self) -> Vec<Media> {
+        self.all_media().into_iter().filter(|m| !m.kept).collect()
+    }
+
+    pub fn all_media(&self) -> Vec<Media> {
         let volumes = |disk: &Rc<Disk>| {
             let mounts = self.mounts.borrow();
             let mounts = mounts.iter().filter(|m| Rc::ptr_eq(&m.disk, disk)).map(info);
             mounts.chain(self.others.borrow().iter().filter(|o| Rc::ptr_eq(&o.0, disk)).map(|o| o.1.clone())).collect()
         };
-        self.media.borrow().iter().filter(|(_, disk)| !self.is_kept(disk)).map(|(number, disk)| Media { number: *number, name: disk.about.name.clone(), bytes: disk.about.blocks * 512, protected: disk.about.protected, volumes: volumes(disk) }).collect()
+        self.media.borrow().iter().map(|(number, disk, slot)| Media { number: *number, slot: *slot, kept: self.is_kept(disk), name: disk.about.name.clone(), bytes: disk.about.blocks * 512, protected: disk.about.protected, volumes: volumes(disk) }).collect()
     }
 
     /// The mounts of a medium: see `Mount::mount`.
     pub fn mounts_of(&self, number: u32) -> Vec<u32> {
         let media = self.media.borrow();
-        let Some((_, disk)) = media.iter().find(|m| m.0 == number) else { return Vec::new() };
+        let Some((_, disk, _)) = media.iter().find(|m| m.0 == number) else { return Vec::new() };
         self.mounts.borrow().iter().filter(|m| Rc::ptr_eq(&m.disk, disk)).map(|m| m.mount).collect()
     }
 
@@ -479,7 +502,8 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
                 Poll::Pending => return,
                 done => {
                     // Also after a fault: people should see what is there now.
-                    self.new.borrow_mut().push(Look::new(m.disk.clone()));
+                    // It has its number already, and its slot.
+                    self.new.borrow_mut().push((0, Look::new(m.disk.clone())));
                     match done {
                         Poll::Ready(Err(why)) => over(Err(why)),
                         _ => Stage::Looking,

@@ -184,6 +184,10 @@ impl<D: Device> Core<D> {
         }
     }
 
+    pub fn kind(&self) -> Option<&'static str> {
+        if self.is_ex.get() == Some(true) { Some("exFAT") } else { self.shape.get().map(|s| if s.fat32 { "FAT32" } else { "FAT16" }) }
+    }
+
     async fn read_any(&self, block: u32) -> Result<Data, D::Error> {
         let mut data = [Block::new()];
         while !self.device.fetch(&mut data, BlockIdx(block)).map_err(Error::Card)? {

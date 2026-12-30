@@ -10,6 +10,7 @@ import fcntl
 import functools
 import getpass
 import hashlib
+import http.server
 import itertools
 import json
 import os
@@ -1083,11 +1084,11 @@ def states(again, qmp_path, wait, port):
     press("@0.5", "m0", "@0.2", "P", "o")
     assert wait("game in 384x272", 3) and wait("goes on"), "didn't go on"
     until("goes on", lambda at: at == third)
-    # The menu's opening makes a state; then the power goes.
+    # The menu's opening makes a state; when it is on the card the power goes.
     fourth = move()
-    written = lambda: wait("nothing", timeout=0.6)
+    before = wait.log().count("KB written")
     press("m")
-    written()
+    assert wait("KB written", before + 1), "the state isn't on the card"
     return fourth, first
 
 
@@ -2169,6 +2170,56 @@ def sticks(all, big, qmp_path, wait, port):
 
 
 STICKS_CARD = ROOT / "target/test-sticks-card.img"
+POST_CARD = ROOT / "target/test-post-card.img"
+
+
+def told(log, name):
+    """What the self test said under a name, each a list of its parts."""
+    return [line.strip().split(" | ") for line in re.findall(rf"^post: {name}: (.*)$", log, re.M)]
+
+
+def start_told(qmp_path, wait, port):
+    """The self test: all devices, the one that comes too late at the end, and no longer than its lines need."""
+    _, ask = asker(wait, port)
+    kb = STICK_MB << 10
+    assert wait("/usb/HOLIDAY: FAT"), "the first stick isn't there"
+    ask(f"plug|2|{kb}", 'Ok("done")')
+    assert wait("NTFS: can't be read yet"), "the third isn't named"
+    keys.press("127.0.0.1", "^", port=port)
+    keys.press("127.0.0.1", "=2c", port=port)
+    # Without a clock in the network its line waits 1.5 s, which is enough for one more.
+    assert wait("post: Network"), "no network"
+    ask(f"plug|1|{kb}", 'Ok("done")')
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
+    screenshot(qmp_path, "qemu-post")
+
+
+def test_post():
+    fill_states(POST_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        all = Sticks(pathlib.Path(tmp))
+        all.make(0, "HOLIDAY")
+        all.make(1, "LATE", fat=16, table=False)
+        all.make(2, "NONE", table=False)
+        with all.files[2].open("r+b") as f:
+            f.write(b"\xeb\x52\x90NTFS    " + bytes(53))
+        log = run("post", "sticks", "ready", start_told, ("-drive", f"if=sd,format=raw,file={POST_CARD}", *all.extra(), *all.there(0)))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    names = re.findall(r"^post: (\w+)", log, re.M)
+    assert names == ["CPU", "GPU", "Memory", "Display", "Storage", "Storage", "Storage", "HID", "HID", "Network", "Clock", "Storage", "over"], names
+    assert re.fullmatch(r"4x Cortex-A72, \d+ MHz, \d+ °C", told(log, "CPU")[0][0]), told(log, "CPU")
+    # QEMU has no such chip, which isn't the Pi's fault.
+    assert told(log, "GPU") == [["no answer"]], told(log, "GPU")
+    assert re.fullmatch(r"2048 MB, \d+ MB free, (test OK|\d+ MB tested OK|not tested)", told(log, "Memory")[0][0]), told(log, "Memory")
+    # How much is free is only told if it was counted in time, which a busy computer may be too slow for.
+    card, first, bad, late = ([part for part in device if not re.fullmatch(r"\d+ MB free", part)] for device in told(log, "Storage"))
+    assert re.search(r"^post: Storage: USB 3 .* \d+ MB free", log, re.M), "nothing is free anywhere"
+    assert card[:2] == ["SD", "QEMU!"] and card[3:] == ["FAT32", "boot", "home"], card
+    assert first == ["USB 3", "Made up Stick of nothing", "67 MB", "FAT32"], first
+    assert bad == ["USB 3", "Made up Stick of nothing", "67 MB", "NTFS", "can't be read yet (!)"], bad
+    assert late == ["USB 3", "Made up Stick of nothing", "67 MB", "FAT16"], late
+    assert told(log, "HID")[0] == ["no keyboard (!)"] and told(log, "HID")[1][-1] == "gamepad, player 1", told(log, "HID")
 
 
 def test_sticks():
@@ -2721,7 +2772,7 @@ def sshd(folder):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    pathlib.Path(folder, "config").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {folder}/host\nAuthorizedKeysFile {folder}/known\nStrictModes no\nUsePAM no\nPidFile none\n")
+    pathlib.Path(folder, "config").write_text(f"ListenAddress 127.0.0.1:{port}\nHostKey {folder}/host\nAuthorizedKeysFile {folder}/known\nStrictModes no\nUsePAM no\nPidFile none\nSubsystem sftp internal-sftp\n")
     server = subprocess.Popen([shutil.which("sshd", path="/usr/sbin:/usr/bin"), "-D", "-e", "-f", f"{folder}/config"], stderr=open(f"{folder}/log", "w"))
     try:
         end = time.monotonic() + 5
@@ -6766,6 +6817,7 @@ def call(folder, server, guest, qmp_path, wait, port):
         while some := there.recv(4096):
             said += some
     assert said == b"".join(b"%d\n" % i for i in range(1, 5001)), (len(said), said[-40:])
+    carried(folder, server, me, press)
     if not guest:
         return
     # With a password, a wrong one first.
@@ -6777,6 +6829,37 @@ def call(folder, server, guest, qmp_path, wait, port):
         assert time.monotonic() < end, "not in with a password"
         time.sleep(0.1)
     assert said.read_text() == "guest\n", said.read_text()
+
+
+def carried(folder, server, me, press):
+    """Files over SSH and http, there and back: every byte of them."""
+    at = pathlib.Path(folder)
+    data = random.Random(3).randbytes(1_500_000)
+    (at / "tree/sub").mkdir(parents=True)
+    (at / "tree/sub/noise").write_bytes(data)
+    (at / "tree/words").write_text("words\n" * 1000)
+    subprocess.run(["tar", "-czf", at / "tree.tgz", "-C", at, "tree"], check=True)
+
+    def comes_back(name, line, seconds=60):
+        press(*typed(f"clear; {line}"), ENTER)
+        end = time.monotonic() + seconds
+        # The last one tells that all others are there.
+        while not (at / name / "over").exists():
+            assert time.monotonic() < end, f"{line}: {[str(p) for p in (at / name).rglob('*')]}"
+            time.sleep(0.2)
+        assert (at / name / "tree/sub/noise").read_bytes() == data and (at / name / "tree/words").read_text() == "words\n" * 1000, line
+
+    for name in ("scp", "pipe", "web"):
+        (at / name).mkdir()
+    scp = f"scp -P {server}"
+    comes_back("scp", f"mkdir /home/a; cd /home/a; {scp} -r {me}:{folder}/tree . && {scp} -r tree {me}:{folder}/scp && echo 1 > over && {scp} over {me}:{folder}/scp")
+    comes_back("pipe", f"mkdir /home/b; cd /home/b; ssh -p {server} {me} cat {folder}/tree.tgz | tar xz && {scp} -r tree {me}:{folder}/pipe && {scp} ../a/over {me}:{folder}/pipe")
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as web:
+        threading.Thread(target=web.serve_forever, daemon=True).start()
+        url = f"http://10.0.2.2:{web.server_port}/tree.tgz"
+        comes_back("web", f"mkdir /home/c; cd /home/c; wget {url} && tar xf tree.tgz && {scp} -r tree {me}:{folder}/web && curl -so two {url} && cmp two tree.tgz && {scp} ../a/over {me}:{folder}/web")
+        web.shutdown()
 
 
 def log_of(folder, words, seconds=20):
@@ -7485,7 +7568,7 @@ NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
 NEEDS |= {"card_key": {"card"}}
-NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk", "one_disk")}
+NEEDS |= {name: {"sticks"} for name in ("post", "sticks", "stick_disk", "housed", "bootdisk", "one_disk")}
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
@@ -7555,7 +7638,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

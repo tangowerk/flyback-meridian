@@ -716,6 +716,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-post"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-home",
+ "luneo-beam-proto",
+ "luneo-beam-shell",
+ "luneo-beam-term",
+]
+
+[[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
 dependencies = [
@@ -764,15 +774,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-sftp"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
  "luneo-beam-files",
  "luneo-beam-home",
  "luneo-beam-pc",
+ "luneo-beam-sftp",
  "luneo-beam-tty",
+ "luneo-beam-web",
  "luneo-beam-zip",
  "miniz_oxide",
+ "sha2",
 ]
 
 [[package]]
