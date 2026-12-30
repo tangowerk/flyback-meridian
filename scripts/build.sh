@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds target/kernel8.img. Arguments go to cargo (e.g. --features fault-test).
+# Builds target/kernel8.img. Arguments go to cargo (e.g. --features fault-test). LUNEO_BEAM_OUTPUT=hdmi or crt with --features test-keys: a kernel
+# for tests from RAM that has this output, whatever the card and the pins say.
 set -eu
 cd "$(dirname "$0")/.."
 target=aarch64-unknown-none

@@ -29,6 +29,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "meridian"
+test = false
+bench = false
+
+[[bin]]
 name = "player"
 test = false
 bench = false

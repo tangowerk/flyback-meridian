@@ -58,6 +58,7 @@ mod input;
 mod inside;
 pub mod lace;
 mod late;
+mod meridian;
 mod neogeo;
 mod nes;
 pub mod pace;
@@ -84,7 +85,7 @@ pub use luneo_beam_systems::{has_ending, in_zip, is_zip};
 
 pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, FOR_ALL, INTERLACE, RUN_AHEAD, drive_sound, OPTIONS, app_of};
 
-pub use crew::{Alone, Crew, Job};
+pub use crew::{Alone, Chip, Crew, DRAWS, Draw, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
 pub use lace::Field;
@@ -369,6 +370,7 @@ impl Core {
     pub const PC_SMALL: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY)?)), changes_in: |_| None, blank: |_| None };
     pub const RADIO: Core = Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None };
     pub const WEATHER: Core = Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None };
+    pub const MERIDIAN: Core = Core { load: |_, _, _| Ok(Box::new(meridian::Meridian::load())), changes_in: |_| None, blank: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
 }
@@ -387,15 +389,15 @@ pub fn built_in(system: System) -> Option<Core> {
         System::Viewer => Core::VIEWER,
         #[cfg(feature = "probe")]
         System::Probe => Core::PROBE,
-        System::NeoGeo | System::Pc | System::Radio | System::Weather => return None,
+        System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian => return None,
     })
 }
 
 /// The others, too, for tests on the PC: as in a small room.
 pub fn all(system: System) -> Option<Core> {
     match system {
-        // It needs more room.
-        System::NeoGeo => None,
+        // They need more room, or the graphics chip.
+        System::NeoGeo | System::Meridian => None,
         System::Pc => Some(Core::PC_SMALL),
         System::Radio => Some(Core::RADIO),
         System::Weather => Some(Core::WEATHER),

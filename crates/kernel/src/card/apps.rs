@@ -59,6 +59,11 @@ impl Default for Apps {
 }
 
 impl Apps {
+    /// As far as is known.
+    pub(super) fn has(&self, app: &str) -> bool {
+        self.choice.of(app).is_some()
+    }
+
     pub(super) fn forget(&mut self) {
         (self.known, self.step, self.new) = (false, Reads::Folder(Place::Card), Choice::default());
         self.new_entries.clear();
@@ -224,13 +229,17 @@ impl Shelf {
 
     /// What people should know of the app's files.
     pub fn remark(&self, app: &str) -> Option<String> {
-        self.apps.choice.remark(app, system(app)?.is_built_in())
+        let system = system(app)?;
+        if system.is_extra() && self.apps.choice.of(app).is_none() {
+            return Some(format!("{app}.{ENDING} is missing: it is in a .zip beside the release. Copy it into /apps"));
+        }
+        self.apps.choice.remark(app, system.is_built_in())
     }
 
     /// The apps that run only from a file and have none.
     pub fn missing(&self) -> Option<String> {
         let there = self.apps.choice.apps();
-        let mut all: Vec<&str> = System::ALL.iter().filter(|s| !s.is_built_in()).map(|s| s.folder()).filter(|a| !there.iter().any(|t| t == a)).collect();
+        let mut all: Vec<&str> = System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).filter(|a| !there.iter().any(|t| t == a)).collect();
         all.sort();
         (!all.is_empty()).then(|| missing(&all))
     }

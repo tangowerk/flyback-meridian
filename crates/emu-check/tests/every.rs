@@ -12,7 +12,7 @@ const RATE: u32 = 48_000;
 
 /// All but the one that isn't built in and gets its game in pieces: tests/neogeo.rs has the same for it.
 fn systems() -> impl Iterator<Item = System> {
-    System::ALL.iter().copied().filter(|s| *s != System::NeoGeo)
+    System::ALL.iter().copied().filter(|s| !matches!(s, System::NeoGeo | System::Meridian))
 }
 
 /// All games of all systems, just loaded, with a name for messages.

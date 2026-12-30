@@ -357,17 +357,24 @@ pub fn wait_a_moment(us: u64) {
 static VISITED: AtomicUsize = AtomicUsize::new(0);
 
 /// Where this is in RAM if all of it lies in that room. An app from a file has other addresses for it.
-fn visited(address: usize, len: usize) -> Option<usize> {
+pub fn visited(address: usize, len: usize) -> Option<usize> {
     let room = VISITED.load(Ordering::Relaxed);
     let (start, base, size) = if heap::has_file(room) { (heap::start(room), BASE, heap::size(room)) } else { (heap::start(room), heap::start(room), heap::SIZE) };
     let from = address.checked_sub(base)?;
     (from.checked_add(len)? <= size).then_some(start + from)
 }
 
+/// The room that core 1 works for, on core 1.
+pub fn room_of_now() -> usize {
+    VISITED.load(Ordering::Relaxed)
+}
+
 /// Where in an app's program its way in is, for each room; `heap::load` has put it there.
 static ENTRIES: [AtomicUsize; heap::ROOMS] = [const { AtomicUsize::new(0) }; heap::ROOMS];
 /// In a small room: where its heap has to end. 0: at the usual place.
 static END: [AtomicUsize; heap::ROOMS] = [const { AtomicUsize::new(0) }; heap::ROOMS];
+/// Where in its room that begins which the graphics chip may see, for an app that draws with it; else 0. Only in the large rooms.
+static SEEN_BY_CHIP: [AtomicUsize; heap::APPS] = [const { AtomicUsize::new(0) }; heap::APPS];
 
 /// On core 1: this app has the room from here on.
 ///
@@ -376,8 +383,18 @@ static END: [AtomicUsize; heap::ROOMS] = [const { AtomicUsize::new(0) }; heap::R
 pub unsafe fn move_in(room: usize, app: &App) {
     ENTRIES[room].store(BASE + app.parts.entry, Ordering::Relaxed);
     END[room].store(if heap::is_app(room) { 0 } else { BASE + app.plan.small_end() }, Ordering::Relaxed);
+    if heap::is_app(room) {
+        let seen = if app.parts.needs & luneo_beam_app::CHIP != 0 { app.plan.data } else { 0 };
+        SEEN_BY_CHIP[room - heap::GUESTS].store(seen, Ordering::Relaxed);
+    }
     // SAFETY: the caller's word.
     unsafe { heap::load(room, app) };
+}
+
+/// What the graphics chip may see of this room, from its beginning on; `None`: the guest there doesn't draw with it.
+pub fn seen_by_chip(room: usize) -> Option<core::ops::Range<usize>> {
+    let from = SEEN_BY_CHIP.get(room.checked_sub(heap::GUESTS)?)?.load(Ordering::Relaxed);
+    (from > 0).then_some(from..ROOM)
 }
 
 /// What a guest does.

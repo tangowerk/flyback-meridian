@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the apps that are files of their own (crates/apps), each as target/apps/NAME.app: program, name, picture, version, licence.
-# With "probe": the one for tests, and nothing else. With "shipped": those that no kernel has, which cards, updates and releases bring; their names
+# With "probe": the one for tests, and nothing else, with "probe chip" one that may use the graphics chip. With "shipped": those that no kernel has, which cards, updates and releases bring; their names
 # are printed. In LUNEO_BEAM_DATA, a folder, NAME.bin is the data of an app that reads some of its own; it ends up in the same file.
 set -eu
 cd "$(dirname "$0")/.."
@@ -19,27 +19,29 @@ viewer 1.0
 neogeo 1.0
 pc 1.1 small
 radio 1.0 small
-weather 1.0 small'
+weather 1.0 small
+meridian 1.0'
 app() {
-    name=$1 version=$2 small=$3
+    name=$1 version=$2 needs=$3
     shift 3
     cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target --target $target --bin "$name" "$@"
-    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} $small
+    cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} $needs
 }
 if [ "${1-}" = probe ]; then
-    app probe 1 small --features probe
+    app probe 1 "${2-small}" --features probe
     exit
 fi
-only=
+# With names of apps: only these.
+only=$(printf '%s\n' "$@")
 if [ "${1-}" = shipped ]; then
     only=$(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps)
     echo "$only"
 fi
-while read -r name version small; do
+while read -r name version needs; do
     if [ -z "$only" ]; then
-        app "$name" "$version" "$small" < /dev/null
+        app "$name" "$version" "$needs" < /dev/null
     elif echo "$only" | grep -qx "$name"; then
-        app "$name" "$version" "$small" < /dev/null >&2
+        app "$name" "$version" "$needs" < /dev/null >&2
         only=$(echo "$only" | grep -vx "$name" || echo none)
     fi
 done <<APPS

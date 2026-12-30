@@ -423,6 +423,10 @@ pub trait World {
     fn setting(&self, name: &str) -> Option<Setting>;
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault>;
     fn settings(&self) -> &'static [&'static str];
+    /// Whether there is a picture for a CRT, and whether there is one over HDMI. A device has one of them, until its next start.
+    fn outputs(&self) -> (bool, bool) {
+        (true, true)
+    }
     /// Seconds since 1970, 0: unknown.
     fn now(&self) -> u64;
     /// Where the clock of whoever looks at it is; stays when the power goes.

@@ -31,9 +31,12 @@ use core::ops::Range;
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
 pub const CONTRACT: u32 = 2;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
-pub const KNOWN: u32 = NEEDS_OWN | SMALL;
+pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL;
 /// Bit of `Parts::needs`: it reads data of its own from its file.
 pub const NEEDS_OWN: u32 = 1;
+/// The same: it draws with the graphics chip itself: `svc #2` (kernel, chip.rs). Only in a large room.
+/// No state is made of it while it runs, only when the menu opens and at its end.
+pub const CHIP: u32 = 1 << 1;
 /// The same: it also runs in a room of `SMALL_ROOM`, the only ones that a Pi with 1 GB has, and heeds how large its room is.
 pub const SMALL: u32 = 1 << 2;
 /// Where the program finds itself: behind all memory and devices that there are.

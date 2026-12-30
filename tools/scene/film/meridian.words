@@ -1,0 +1,37 @@
+# Lettering of "Meridian comes home".
+# Four letters on the four notes of the horn, then the title in the light of the rising sun.
+from letter_1+0 until build+0.6 at 26 40 left shines
+huge B
+from letter_2+0 until build+0.6 at 39.5 40 left shines
+huge E
+from letter_3+0 until build+0.6 at 52 40 left shines
+huge A
+from letter_4+0 until build+0.6 at 65.5 40 left shines
+huge M
+from title-0.2 until title_peak+0.6 at 50 30 middle each 0.16 shines
+huge Meridian
+from title+2.6 until title_peak+0.6 at 50 50 middle shines
+small comes home
+
+from night+1.2 until credits-0.6 at 50 17 middle
+title Meridian
+small comes home
+
+from credits+1 until credits+10.5 at 9 13 left shade
+head A film drawn while you see it
+name Raspberry Pi 4, bare metal
+name 50 pictures a second
+
+from credits_2+1 until credits_2+10.5 at 9 13 left shade
+head Film, land, ship, music, program
+name tangowerk
+
+# Nothing where it is stillest, under the stars.
+from last_rise+0.8 until last_theme+2.3 at 9 12 left shade
+small With thanks to the makers of
+name Frontier: Elite II, 1993
+
+from last_theme+4 until finale-0.4 at 9 9 left shade
+head Sounds and surfaces
+name Versilian Studios
+name Frank Wen, ambientCG

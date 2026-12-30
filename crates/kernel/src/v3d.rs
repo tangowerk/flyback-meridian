@@ -1,15 +1,18 @@
-//! The graphics chip (V3D 4.2) for effects: runs the jobs of `luneo-beam-gpu`, one at a time, without interrupts.
+//! The graphics chip (V3D 4.2): runs the jobs of `luneo-beam-gpu` for effects and those of `luneo-beam-scene`, one at a time, without interrupts.
 //!
-//! Its MMU stays off, so it sees RAM where the CPU does. Nothing here waits for a picture: `poll` says when it is there.
+//! Its MMU is off, so it sees RAM where the CPU does, unless an app has it (chip.rs). Nothing here waits for a picture: `poll` says when it is there.
 //! Registers: Linux `drivers/gpu/drm/v3d/v3d_regs.h`; power as in its `bcm2835-power.c`.
 
-use crate::{PERIPHERALS, bench::{Part, note, timed}, mailbox, mmu, println, time};
+use crate::{PERIPHERALS, bench::{Part, note, timed}, chip, chip_map::{self, Map}, cores, heap, mailbox, mmu, println, time};
+use alloc::{format, string::String};
+use core::ops::Range;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::Poll;
 use luneo_beam_gpu::{Effect, Job, Look, Patch, tiles};
 
-/// The jobs' memory, free RAM on every Pi 4.
-const GPU_MEMORY: core::ops::Range<usize> = 0x2000_0000..0x2100_0000;
+/// The jobs' memory, free RAM on every Pi 4. Whoever has the `Gpu` may use it while it isn't busy.
+pub const GPU_MEMORY: Range<usize> = 0x2000_0000..0x2100_0000;
 
 const HUB: usize = 0xFEC0_0000;
 const HUB_MMU_CONTROL: usize = HUB + 0x1200;
@@ -30,6 +33,8 @@ const INTERRUPT_STATUS: usize = CORE + 0x50;
 const INTERRUPT_CLEAR: usize = CORE + 0x58;
 const RENDERED: u32 = 1;
 const BINNED: u32 = 2;
+/// The lists of the tiles need more memory: binning waits until it gets some.
+const WANTS_MORE: u32 = 4;
 /// Of the threads for binning and rendering.
 const THREAD_STATUS: [usize; 2] = [CORE + 0x100, CORE + 0x104];
 const THREAD_RUNS: u32 = 1 << 5;
@@ -41,6 +46,7 @@ const BIN_LAST: usize = CORE + 0x168;
 const RENDER_LAST: usize = CORE + 0x16C;
 const TILE_LISTS: usize = CORE + 0x170;
 const TILE_LISTS_SIZE: usize = CORE + 0x174;
+const MORE_TILE_LISTS: usize = CORE + 0x308;
 const MORE_TILE_LISTS_SIZE: usize = CORE + 0x30C;
 const ERROR: usize = CORE + 0xF20;
 
@@ -59,6 +65,8 @@ const SET_CLOCK_STATE: u32 = 0x0003_8001;
 
 /// A picture takes about 10 ms.
 const PATIENCE_US: u64 = 200_000;
+/// After so many failures without a picture in between the chip stays off: each one costs our patience.
+const TRIES: u32 = 3;
 
 /// Whether its registers answer.
 static POWERED: AtomicBool = AtomicBool::new(false);
@@ -86,11 +94,66 @@ fn wait(mut done: impl FnMut() -> bool) -> bool {
     true
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Step {
-    Idle,
-    Binning,
-    Rendering,
+/// One job on its way through the chip, for whoever has it: core 0, or core 1 for an app (chip.rs). It doesn't print.
+pub struct Run {
+    work: Work,
+    /// The binning is done, after so many microseconds.
+    binned: Option<u64>,
+    started: u64,
+    /// Memory for lists that hasn't been given away yet.
+    more: [u32; 2],
+}
+
+impl Run {
+    /// Not while another one is on its way.
+    pub fn begin(work: Work) -> Self {
+        write(INTERRUPT_CLEAR, !0);
+        write(MORE_TILE_LISTS_SIZE, 0);
+        forget_caches();
+        write(TILE_LISTS, work.lists[0]);
+        write(TILE_LISTS_SIZE, work.lists[1]);
+        write(TILE_STATE, work.state | TILE_STATE_ON);
+        write(BIN_FIRST, work.bin[0]);
+        write(BIN_LAST, work.bin[1]);
+        Self { work, binned: None, started: time::micros(), more: work.more }
+    }
+
+    /// Call often. How many microseconds all of it took, once it is done. An error: it won't be any more, and the chip needs a reset.
+    pub fn poll(&mut self) -> Poll<Result<u64, ()>> {
+        let status = read(INTERRUPT_STATUS);
+        if self.binned.is_some() {
+            if status & RENDERED != 0 {
+                let took = time::micros() - self.started;
+                return Poll::Ready(if clean_caches() { Ok(took) } else { Err(()) });
+            }
+        } else if status & BINNED != 0 {
+            forget_caches();
+            write(RENDER_FIRST, self.work.render[0]);
+            write(RENDER_LAST, self.work.render[1]);
+            self.binned = Some(time::micros() - self.started);
+        } else if status & WANTS_MORE != 0 && self.more[1] > 0 {
+            // Said once each time, as in `v3d_irq.c`. With nothing left it waits until our patience ends.
+            let size = self.more[1].min(PIECE);
+            write(INTERRUPT_CLEAR, WANTS_MORE);
+            write(MORE_TILE_LISTS, self.more[0]);
+            write(MORE_TILE_LISTS_SIZE, size);
+            self.more = [self.more[0].wrapping_add(size), self.more[1] - size];
+        }
+        if time::micros() > self.started + PATIENCE_US { Poll::Ready(Err(())) } else { Poll::Pending }
+    }
+}
+
+/// What the chip needs to know for a picture.
+#[derive(Clone, Copy, Debug)]
+pub struct Work {
+    /// First and behind the last command.
+    pub bin: [u32; 2],
+    pub render: [u32; 2],
+    /// Address and size of the memory for the lists of tiles, and of what they can have if that isn't enough.
+    pub lists: [u32; 2],
+    pub more: [u32; 2],
+    /// Address of the tiles' state.
+    pub state: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,26 +161,33 @@ pub enum Progress {
     Busy,
     /// Nothing to do: the last picture is there.
     Done,
-    /// The chip doesn't work, now or ever.
+    /// There is no last picture. Said until the next one begins, which may work again.
     Failed,
 }
 
 pub struct Gpu {
-    /// Not tried yet: `None`.
+    /// `None`: not tried yet, or off since a job failed.
     works: Option<bool>,
+    /// The last job did, and how many did one after the other.
+    failed: bool,
+    failures: u32,
     /// In its memory: for which effect and screen.
     loaded: Option<(Effect, (usize, usize), Job)>,
-    step: Step,
-    started: u64,
     /// Size of the picture in the texture.
     holds: (usize, usize),
-    /// Of the last picture.
+    run: Option<Run>,
+    /// Of the last picture, in microseconds.
     took: u64,
+    /// What an app sees of the RAM that has the chip now, and its room.
+    lent: Option<(usize, Map)>,
 }
+
+/// So much at a time for lists that ask for more.
+const PIECE: u32 = 256 << 10;
 
 impl Gpu {
     pub fn new() -> Self {
-        Self { works: None, loaded: None, step: Step::Idle, started: 0, holds: (0, 0), took: 0 }
+        Self { works: None, failed: false, failures: 0, loaded: None, run: None, took: 0, holds: (0, 0), lent: None }
     }
 
     /// Microseconds the last picture took.
@@ -130,9 +200,9 @@ impl Gpu {
     /// with this chip. Only when it isn't busy. Of the page nothing changed may be in the CPU's cache, it would go over the new picture later;
     /// and what the CPU has read of it is old when it is done.
     pub fn start(&mut self, look: Look, picture: (usize, usize), screen: (usize, usize), page: (usize, usize), pixels: &[u32]) -> bool {
-        assert!(self.step == Step::Idle);
+        assert!(self.run.is_none());
         let Some(job) = Job::new(look.effect, screen) else { return false };
-        if !*self.works.get_or_insert_with(power) {
+        if !self.take_back() || !*self.works.get_or_insert_with(power) {
             return false;
         }
         if self.loaded.is_none_or(|(e, s, _)| (e, s) != (look.effect, screen)) {
@@ -149,63 +219,176 @@ impl Gpu {
         timed(Part::CleanTexture, || tiles::used(picture).for_each(|part| mmu::clean(job.texture() + part.start * 4, part.len() * 4)));
         let (address, pitch) = page;
         job.target(address, pitch).into_iter().chain(job.controls(look.values(picture, screen))).for_each(patch);
-
-        let ([first, last, ..], [lists, size, state]) = (job.commands(), job.tiles());
-        write(INTERRUPT_CLEAR, !0);
-        write(MORE_TILE_LISTS_SIZE, 0);
-        forget_caches();
-        write(TILE_LISTS, lists);
-        write(TILE_LISTS_SIZE, size);
-        write(TILE_STATE, state | TILE_STATE_ON);
-        write(BIN_FIRST, first);
-        write(BIN_LAST, last);
-        (self.step, self.started) = (Step::Binning, time::micros());
+        let ([first, last, render, end], [lists, size, state]) = (job.commands(), job.tiles());
+        self.begin(Work { bin: [first, last], render: [render, end], lists: [lists, size], more: [0; 2], state });
         true
+    }
+
+    /// Lets the chip draw. All it reads has left the CPU's cache already; for where it draws the same counts as in `start`. Only when it isn't busy.
+    pub fn begin(&mut self, work: Work) {
+        assert!(self.run.is_none() && self.works == Some(true) && self.lent.is_none());
+        self.failed = false;
+        self.run = Some(Run::begin(work));
     }
 
     /// Call often until it isn't busy any more.
     pub fn poll(&mut self) -> Progress {
-        let status = if self.step == Step::Idle { 0 } else { read(INTERRUPT_STATUS) };
-        match (self.step, &self.loaded) {
-            (Step::Binning, Some((.., job))) if status & BINNED != 0 => {
-                let [.., first, last] = job.commands();
-                forget_caches();
-                write(RENDER_FIRST, first);
-                write(RENDER_LAST, last);
-                self.step = Step::Rendering;
-                note(Part::Binned, time::micros() - self.started);
+        if let Some(run) = &mut self.run {
+            let before = run.binned;
+            let done = run.poll();
+            if let (None, Some(us)) = (before, run.binned) {
+                note(Part::Binned, us);
             }
-            (Step::Rendering, _) if status & RENDERED != 0 => {
-                self.step = Step::Idle;
-                self.took = time::micros() - self.started;
-                note(Part::Rendered, self.took);
-                if !clean_caches() {
-                    return self.fail();
+            match done {
+                Poll::Pending => return Progress::Busy,
+                Poll::Ready(Ok(us)) => {
+                    note(Part::Rendered, us);
+                    (self.took, self.run, self.failures) = (us, None, 0);
                 }
+                Poll::Ready(Err(())) => self.fail(),
             }
-            (Step::Idle, _) => {}
-            _ if time::micros() > self.started + PATIENCE_US => return self.fail(),
-            _ => {}
         }
-        match self.step {
-            _ if self.works == Some(false) => Progress::Failed,
-            Step::Idle => Progress::Done,
-            _ => Progress::Busy,
+        if self.failed || self.works == Some(false) { Progress::Failed } else { Progress::Done }
+    }
+
+    fn fail(&mut self) {
+        println!("graphics chip: no picture, {}", state());
+        // Off, so that it forgets the job; whoever wants the next picture switches it on again.
+        off();
+        self.failures += 1;
+        self.works = (self.failures >= TRIES).then_some(false);
+        (self.failed, self.loaded, self.run) = (true, None, None);
+    }
+
+    /// An app has the chip from here on, and the chip sees nothing but `open` of its room, for which core 1 must be free. False: it doesn't work, or
+    /// it is busy. The effects are off meanwhile.
+    pub fn lend(&mut self, room: usize, open: Range<usize>) -> bool {
+        if self.lent.as_ref().is_some_and(|l| l.0 == room) {
+            return true;
+        }
+        if self.poll() == Progress::Busy || !self.take_back() {
+            return false;
+        }
+        let begin = time::micros();
+        // Registers of programs keep what was in them, too: it begins anew after whoever had it before.
+        if self.works.take().is_some() {
+            off();
+        }
+        self.loaded = None;
+        if !*self.works.get_or_insert_with(power) {
+            return false;
+        }
+        let map = self.lent.insert((room, Map::new()));
+        // As the lowest 32 bits of the addresses that the app itself has.
+        map.1.open(open.start, heap::start(room) + open.start..heap::start(room) + open.end, true);
+        if !empty_tiles() || !map.1.enter() {
+            (self.lent, self.works) = (None, Some(false));
+            return false;
+        }
+        chip::give_to(Some(room));
+        println!("graphics chip: for the app from here on, after {} us", time::micros() - begin);
+        true
+    }
+
+    /// The kernel has it again. False: not while an app may be at work with it, or was a moment ago.
+    pub fn take_back(&mut self) -> bool {
+        if self.lent.is_none() {
+            return true;
+        }
+        let free = !cores::busy() && !cores::has_failed() && time::micros() >= chip::last_used() + LENT_US;
+        if free {
+            self.end_loan();
+        }
+        free
+    }
+
+    fn end_loan(&mut self) {
+        chip::give_to(None);
+        chip_map::leave();
+        self.lent = None;
+    }
+
+    /// Another app moves into this room. Core 1 must be free.
+    pub fn leaves(&mut self, room: usize) {
+        if self.lent.as_ref().is_some_and(|l| l.0 == room) {
+            self.end_loan();
         }
     }
 
-    fn fail(&mut self) -> Progress {
-        println!("graphics chip: no picture, interrupts {:#x}, threads {:x?}, error {:#x}", read(INTERRUPT_STATUS), THREAD_STATUS.map(read), read(ERROR));
-        (self.works, self.step) = (Some(false), Step::Idle);
-        Progress::Failed
+    /// After a guest was stopped or has crashed, and before its room gets another one: what it had begun ends here.
+    pub fn after_crash(&mut self) {
+        if chip::was_at_work() {
+            println!("graphics chip: {}", state());
+            off();
+            (self.lent, self.loaded, self.works) = (None, None, None);
+            chip::give_to(None);
+        }
     }
 }
+
+/// The chip still has the last tiles that it drew inside, and whoever stores one that it hasn't drawn gets those: nothing of that is for an app. So it goes
+/// through some that are only emptied, with a list at the beginning of its memory. Packets as in Mesa's `v3d_packet.xml`.
+fn empty_tiles() -> bool {
+    const TILES: u32 = 8;
+    let (mut list, mut at) = ([0u8; 256], 0);
+    let mut packet = |code: u8, value: u64, len: usize| {
+        list[at] = code;
+        list[at + 1..at + 1 + len].copy_from_slice(&value.to_le_bytes()[..len]);
+        at += 1 + len;
+    };
+    // Side by side, each 64 x 64 with 32 bits for each colour; black, 8 bits each; depth and stencil 0.
+    packet(121, 1 << 46 | 64 << 24 | u64::from(TILES * 64) << 8, 8);
+    packet(121, 3, 8);
+    packet(121, 2 << 6 | 1, 8);
+    packet(121, 2, 8);
+    packet(126, 1 << 2 | 1, 1);
+    packet(123, GPU_MEMORY.start as u64, 4);
+    packet(122, 1 << 44 | u64::from(TILES) << 32 | 1 << 24 | u64::from(TILES) << 16, 8);
+    // Drops what is left of vertices.
+    packet(19, 0, 0);
+    for tile in 0..TILES {
+        packet(124, tile.into(), 3);
+        packet(26, 0, 0);
+        // Stores nothing, 12 bytes.
+        packet(29, 8, 8);
+        packet(0, 0, 3);
+        packet(25, 3, 1);
+        packet(27, 0, 0);
+    }
+    packet(13, 0, 0);
+    memory(GPU_MEMORY.start, list.len()).copy_from_slice(&list);
+    mmu::clean(GPU_MEMORY.start, list.len());
+    write(INTERRUPT_CLEAR, !0);
+    forget_caches();
+    write(RENDER_FIRST, GPU_MEMORY.start as u32);
+    write(RENDER_LAST, (GPU_MEMORY.start + at) as u32);
+    wait(|| read(INTERRUPT_STATUS) & RENDERED != 0) && clean_caches()
+}
+
+/// For the log.
+fn state() -> String {
+    format!("interrupts {:#x}, threads {:x?}, error {:#x}", read(INTERRUPT_STATUS), THREAD_STATUS.map(read), read(ERROR))
+}
+
+/// An app that draws keeps it so long after its last picture.
+const LENT_US: u64 = 500_000;
 
 /// Before another kernel starts: the chip must not write into it.
 pub fn stop() {
     if POWERED.load(Ordering::Relaxed) && !wait(|| THREAD_STATUS.iter().all(|&s| read(s) & THREAD_RUNS == 0)) {
         write(POWER_GRAFX, PASSWORD | read(POWER_GRAFX) & 0xFF_FFFF & !OUT_OF_RESET);
     }
+}
+
+/// As `bcm2835_asb_power_off`: first the bridge, then the reset. A chip that hangs may never say that its side is closed.
+fn off() {
+    POWERED.store(false, Ordering::Relaxed);
+    let closed = [BRIDGE_SLAVE, BRIDGE_MASTER].map(|side| {
+        write(side, PASSWORD | read(side) & 0xFF_FFFF | 1);
+        wait(|| read(side) & 2 != 0)
+    });
+    write(POWER_GRAFX, PASSWORD | read(POWER_GRAFX) & 0xFF_FFFF & !OUT_OF_RESET);
+    println!("graphics chip: reset, bridge closed {closed:?}");
 }
 
 fn power() -> bool {
@@ -261,12 +444,12 @@ fn clean_caches() -> bool {
 }
 
 /// What any bytes are.
-trait Plain {}
+pub trait Plain {}
 impl Plain for u8 {}
 impl Plain for u32 {}
 
 /// Of the chip's memory, while it doesn't run.
-fn memory<T: Plain>(address: usize, len: usize) -> &'static mut [T] {
+pub fn memory<T: Plain>(address: usize, len: usize) -> &'static mut [T] {
     assert!(address >= GPU_MEMORY.start && address + len * size_of::<T>() <= GPU_MEMORY.end && address.is_multiple_of(align_of::<T>()));
     // SAFETY: nothing else uses this memory, any bytes are a T, and the callers let go of it before the next call.
     unsafe { core::slice::from_raw_parts_mut(address as *mut T, len) }
