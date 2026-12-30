@@ -54,8 +54,9 @@ retro games.
    How fast the processor runs is in the menu under System, Processor: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
    Beam writes that line itself and tries it for a minute first; whoever sets the clock or the voltage by hand is left alone.
 3. Put the card in, connect the network, switch on. The first start takes a little longer: the files get the whole card, a page tells how far that is, and the device restarts once by itself.
-   Then the start screen stays until a key is pressed; the device tells how it is, with its address, and then there is a shell. Its keyboard is a German one: `keyboard 2` makes it a US one.
-4. Put a game on it, best after this first start: before it the card has room for 50 MB only. Either switch off and copy it to the card in a PC, or over the network, once the PC is let in ([From a PC](#from-a-pc)):
+   Then the start screen stays until a key is pressed; the device tells how it is, with its address, and then there is a shell. With a keyboard plugged in it asks once which one that is, German or US;
+   `keyboard 1` and `keyboard 2` change it later. Whoever has only a remote or a controller, or comes over the network, isn't asked.
+4. Put a game on it, best after this first start: before it the card has room for 18 MB only. Either switch off and copy it to the card in a PC, or over the network, once the PC is let in ([From a PC](#from-a-pc)):
 
    ```sh
    scp game.nes ADDRESS:/games/nes/
@@ -333,8 +334,8 @@ or picture takes the place of the one before, and begins at its beginning. The o
   `klassik schweiz`: each has to be in the name, in a genre, or say where the station is, and a country can be set for all searches. [radio-browser.info](https://www.radio-browser.info/)
   gets these words and your address, in up to 8 short questions. Or write an address by hand, or `run list.m3u` (or `.pls`) from the card. *Keep this station* puts the one that plays into the list, which is `/saves/RADIO/RADIO.TXT`, an M3U.
   OK switches a station on and off, left and right change the volume. The bar shows the seconds that wait against a line that stalls; if that isn't enough it says how many gaps there were.
-- **Meridian comes home**: `run meridian`. A film of three minutes, drawn by the graphics chip while you see it, with thanks to the makers of Frontier: Elite II. It isn't on the card: `showcase.zip` beside
-  the release has `meridian.app` (38 MB), which goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more; any key ends it.
+- **Meridian comes home**: `run meridian`. A film of three minutes, drawn by the graphics chip while you see it, with thanks to the makers of Frontier: Elite II. The image has it. Updates don't bring it, as it is
+  too large for them: for a card that is there already `showcase.zip` beside the release has `meridian.app` (38 MB), which goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more; any key ends it.
 - **Ringlet**: `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
   arrows and OK will do. Much in one ring is worth far more than one by one.
 
@@ -352,7 +353,15 @@ gets them after the kernel; with an old `beam-update`, or by hand, `scp neogeo.a
 An app may have much data in its file, more than fits onto the card's partition or into an update. Such a file goes into `apps` on the disk with Beam's home, by `scp` or by carrying the
 disk over; it is still one file, and only its program is loaded at the start.
 
-`beam-update` runs on the PC. It is built from this repository with [Rust](https://rustup.rs): `cargo build --release -p luneo-beam-tool`, the program is `target/release/beam-update`. PC and device
+`beam-update` runs on a PC with Linux. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM), together with `beam-mcp` and `beam-record`. The three need nothing installed to start:
+
+```sh
+tar xzf beam-tools-x86_64-linux.tar.gz
+beam-tools-x86_64-linux/beam-update status ADDRESS      # or copy them to a folder of your PATH, ~/.local/bin for example
+```
+
+Whoever has [Rust](https://rustup.rs) builds them from this repository: `cargo build --release -p luneo-beam-tool -p luneo-beam-mcp -p luneo-beam-video`, then they are in `target/release`. For Windows and
+macOS there are none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card as `kernel8.img` in a PC, and the release has that file, too. PC and device
 have to be in the same network, and nothing has to be paired. The new version starts on trial: once it has an address from the network it stays, else the old one is back after about a minute.
 `beam-update status ADDRESS` says `card` or `confirmed` when all is well, and `trial` meanwhile. Games, states and settings stay as they are.
 
@@ -416,7 +425,9 @@ scripts/apps.sh             # target/apps: apps that are files of their own; "sh
 scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, updates (no video signal there)
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
+scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
 scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
+scripts/pc-tools.sh DIR     # beam-update, beam-mcp and beam-record as static programs for any Linux
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
 cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
 ```
@@ -461,4 +472,4 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 
 ## License
 
-GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `licenses.txt` on the card and beside every release, and `about` in the shell says where. The Raspberry Pi's boot firmware on the card has its own license (`LICENCE.broadcom`): only for use with a Raspberry Pi.
+GPL-3.0-only. What is from others, and under which license, is in [docs/third-party.md](docs/third-party.md); all texts are in `licenses.txt` on the card and beside every release, and `about` in the shell says where. Two things on the card aren't free software and have licenses of their own: the Raspberry Pi's boot firmware (`LICENCE.broadcom`), only for use with a Raspberry Pi, and the program of its Bluetooth chip (`firmware/LICENSE.cypress`), only for use with chips of that maker.
