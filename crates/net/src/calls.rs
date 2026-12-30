@@ -25,10 +25,8 @@ pub struct Calls {
     times: Vec<u64>,
     /// All calls are of an app that has gone back to an older state.
     gone: bool,
-    /// For tests: all calls go there, whatever they name, and none with TLS.
-    pub detour: Option<SocketAddrV4>,
-    /// Those with TLS keep it on the way there.
-    pub detour_tls: bool,
+    /// For tests: all calls go there, whatever they name. Those with TLS want the certificate of this name there; without one they go without TLS.
+    pub detour: Option<(SocketAddrV4, Option<String>)>,
 }
 
 struct Call {
@@ -169,7 +167,7 @@ impl Calls {
         }
         self.calls.extract_if(.., |c| now > c.used + FORGOTTEN_US && !matches!(c.step, Step::Asks(_))).for_each(|c| c.close(net));
         self.ask_person(door, now);
-        let detour = self.detour.map(|to| (to, self.detour_tls));
+        let detour = &self.detour;
         for call in &mut self.calls {
             call.poll(net, detour, now);
         }
@@ -201,13 +199,13 @@ impl Call {
         self.step = Step::Failed(why.into());
     }
 
-    fn poll(&mut self, net: &mut dyn Net, detour: Option<(SocketAddrV4, bool)>, now: u64) {
+    fn poll(&mut self, net: &mut dyn Net, detour: &Option<(SocketAddrV4, Option<String>)>, now: u64) {
         match &mut self.step {
             Step::Finds(tries) => {
                 let tries = *tries;
-                if let Some((to, tls)) = detour {
-                    self.secure &= tls;
-                    return self.open(net, to);
+                if let Some((to, name)) = detour {
+                    let name = name.clone().filter(|_| self.secure);
+                    return self.go(net, name.map_or(Way::Tcp(*to), |host| Way::Tls { to: *to, host }));
                 }
                 if let Ok(address) = self.host.parse() {
                     return self.reach(net, &[address]);

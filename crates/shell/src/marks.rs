@@ -215,7 +215,9 @@ impl Shell {
         if self.is_writing() {
             let mut port = self.port.borrow_mut();
             let port = &mut *port;
-            if let Some(page) = &mut port.page {
+            if let Some(pager) = &mut port.pager {
+                pager.paste(&port.clipboard);
+            } else if let Some(page) = &mut port.page {
                 page.paste(&port.clipboard);
             }
             return;

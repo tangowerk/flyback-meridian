@@ -3,7 +3,6 @@
 
 Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
-import base64
 import collections
 import contextlib
 import concurrent.futures
@@ -20,8 +19,6 @@ import re
 import shutil
 import signal
 import socket
-import socketserver
-import ssl
 import struct
 import subprocess
 import sys
@@ -33,6 +30,7 @@ import types
 import zipfile
 import zlib
 
+import fake_tls
 import fake_web
 import keys
 import smb_test
@@ -579,7 +577,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("neogeo", "pc", "radio", "weather", "ringlet")}
+        all_of_it = {f"{name}.app" for name in ("https", "neogeo", "pc", "radio", "weather", "ringlet")}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -1086,11 +1084,11 @@ def states(again, qmp_path, wait, port):
     press("@0.5", "m0", "@0.2", "P", "o")
     assert wait("game in 384x272", 3) and wait("goes on"), "didn't go on"
     until("goes on", lambda at: at == third)
-    # The menu's opening makes a state; then the power goes.
+    # The menu's opening makes a state; when it is on the card the power goes.
     fourth = move()
-    written = lambda: wait("nothing", timeout=0.6)
+    before = wait.log().count("KB written")
     press("m")
-    written()
+    assert wait("KB written", before + 1), "the state isn't on the card"
     return fourth, first
 
 
@@ -5210,7 +5208,7 @@ def mcp(me, other, qmp_path, wait, port):
     assert value("red") == 0x50
     assert "not found" in ai.call("insert_disk", fails=True, disk=3)
     assert "nothing that is open" in ai.call("open", fails=True, name="three")
-    # The shell at the TV set has a card of a game that somebody else sent to the back: with its last picture, and it is open.
+    # The shell at the TV set has a line of a game that somebody else sent to the back: no picture, and it is still open.
     ai.call("open", name="shell")
     ai.call("type", text="clear; run one\n")
     assert wait("One goes on"), "not started at the TV set"
@@ -5219,7 +5217,11 @@ def mcp(me, other, qmp_path, wait, port):
     ai.call("wait", **{"for": "still"}, still_ms=500)
     ai.call("screenshot")
     shown = ai.picture[2]
-    assert sum(shown[i:i + 3] == b"\x40\x80\xc0" for i in range(0, len(shown), 3)) > 1000, "its card is empty"
+    assert not any(shown[i:i + 3] == b"\x40\x80\xc0" for i in range(0, len(shown), 3)), "a picture of the game"
+    before = wait.log().count("One goes on")
+    # Below it is the line of the one that came after it.
+    ai.call("press", keys=["shift+up", "up", "Return"])
+    assert wait("One goes on", before + 1), "its line doesn't lead to it"
     # Pictures without an end, for the longest turn in the log.
     count, begin = 0, time.monotonic()
     while time.monotonic() < begin + 5:
@@ -5841,7 +5843,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it")')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | https.app is missing: ')
     ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
@@ -5877,6 +5879,12 @@ def app_files(_, wait, port):
     ask("start|/own.prb", 'Ok("done")')
     press("=40", "@0.1", "=40")
     until_said("read|/probe/card/bytes", 'Ok("4 \\"5120')
+    # Random numbers, twice: others the second time.
+    ask("start|/noise.prb", 'Ok("done")')
+    press("=40", "@0.1", "=40")
+    until_said("read|/probe/card/files", 'Ok("1 \\"2')
+    ask("read|/probe/card/bytes", 'Ok("2 ')
+    assert int(re.findall(r"WORLD read\|/probe/card/bytes = Ok\(\"2 \\\"(\d+)", wait.log())[-1]) >= 28, "the same random numbers"
     # So does the PC, which translates its programs. It has 16 MB here, and a state brings all of it back.
     ask("start|/games/pc/Heavy.img", 'Ok("done")')
     assert wait("IBM PC 486 comes from a file"), "not the file"
@@ -5984,7 +5992,7 @@ def other_beams(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | https.app, neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
@@ -6011,8 +6019,8 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: neogeo.app, pc.app, radio.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("neogeo.app, pc.app, radio.app, weather.app are missing: ')
+    assert wait("apps: https.app, neogeo.app, pc.app, radio.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("https.app, neogeo.app, pc.app, radio.app, weather.app are missing: ')
     for path, name in (("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Beam again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')
@@ -6021,56 +6029,6 @@ def without_files(_, wait, port):
 
 
 HTTPS_CARD = ROOT / "target/test-https-card.img"
-CHAINS = ROOT / "crates/tls/tests/chains"
-
-
-def pem(kind, der):
-    return f"-----BEGIN {kind}-----\n{base64.encodebytes(der).decode()}-----END {kind}-----\n"
-
-
-def https_server(folder):
-    """A server with TLS that shows a chain of crates/tls/tests by the name it is asked for: `expired.w.example` gets expired.der, most others good.der. The page `/N` has N bytes."""
-    def context(name):
-        chain, data = (CHAINS / f"{name}.der").read_bytes(), pem("PRIVATE KEY", (CHAINS / "leaf.key").read_bytes())
-        while chain:
-            n = int.from_bytes(chain[:2], "big")
-            data, chain = data + pem("CERTIFICATE", chain[2:2 + n]), chain[2 + n:]
-        (file := pathlib.Path(folder, f"{name}.pem")).write_text(data)
-        c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        c.load_cert_chain(file)
-        return c
-
-    contexts = {name: context(name) for name in ("good", "expired", "stranger")}
-
-    def choose(sock, name, _):
-        sock.context = contexts.get((name or "").split(".")[0], contexts["good"])
-
-    contexts["good"].sni_callback = choose
-
-    class Page(socketserver.BaseRequestHandler):
-        def handle(self):
-            with contextlib.suppress(OSError), contexts["good"].wrap_socket(self.request, server_side=True) as s:
-                asked = s.recv(1000).split()
-                s.sendall(https_page(int(asked[1][1:]) if len(asked) > 1 else 0))
-                s.unwrap()
-
-    class Server(socketserver.ThreadingTCPServer):
-        allow_reuse_address = daemon_threads = True
-
-    server = Server(("127.0.0.1", 0), Page)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
-
-
-def https_page(n):
-    return bytes(i * 7 + (i >> 8) & 255 for i in range(n))
-
-
-def https_sum(n):
-    total = 0
-    for b in https_page(n):
-        total = (total << 5 | total >> 27) & 0xFFFFFFFF ^ b
-    return f"{n} {total:08x}"
 
 
 # What the helper of the tests does when it is asked for these names (crates/https), and a word of the log.
@@ -6086,8 +6044,8 @@ def https(server, qmp_path, wait, port):
     ask(f"fetch|{to}|a.example|10", 'Ok("no https: nobody has told Beam the time yet 0')
     ask(f"now|{int(time.time())}", "Ok")
     for n in (0, 10, 300_000):
-        ask(f"fetch|{to}|a.example|{n}", f'Ok("ended {https_sum(n)};')
-    four = ", ".join(4 * [f"ended {https_sum(70_000)}"])
+        ask(f"fetch|{to}|a.example|{n}", f'Ok("ended {fake_tls.told(n)};')
+    four = ", ".join(4 * [f"ended {fake_tls.told(70_000)}"])
     ask(f"fetch|{to}|a.example|70000|4", f'Ok("{four};')
     for name in ("expired.w.example", "stranger.w.example", "b.example"):
         ask(f"fetch|{to}|{name}|10", 'Ok("')
@@ -6099,10 +6057,38 @@ def https(server, qmp_path, wait, port):
         ask(f"fetch|{to}|{name}.example|10", 'Ok("the helper for https has crashed 0')
         assert wait("https: the helper is gone", n), name
         assert word in wait.log().rsplit("https: the helper is gone", 1)[1].split("\n")[0], f"{name}: not for the right reason"
-        ask(f"fetch|{to}|a.example|5000", f'Ok("ended {https_sum(5000)};')
+        ask(f"fetch|{to}|a.example|5000", f'Ok("ended {fake_tls.told(5000)};')
         ask("guest|", 'Ok("Some')
     ask("turns|", "Ok")
     ask("end|", 'Ok("done")')
+    # An app over the helper: a person, two servers one after the other, and what they say.
+    web = fake_web.start()
+    web.socket = fake_tls.context().wrap_socket(web.socket, server_side=True)
+    ask(f"detour|10.0.2.2:{web.server_port}|a.example", "Ok")
+    ask("start|/apps/weather", 'Ok("done")')
+
+    def until_said(line, want):
+        end = time.monotonic() + 40
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    until_said("guest|", 'Ok("Some')
+    time.sleep(1)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press(*"=05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.1 =28".split())
+    until_said("passes|", 'Ok("? weather internet")')
+    time.sleep(1)
+    press("=51", "@0.3", "=28")
+    end = time.monotonic() + 30
+    while not web.web.asked:
+        assert time.monotonic() < end, "the place was never asked for"
+        time.sleep(0.2)
+    time.sleep(1.5)
+    press("=28")
+    until_said("read|/weather/weather/sky", 'Ok("4 \\"Rain')
+    assert [host for host, _ in web.web.asked] == ["geocoding-api.open-meteo.com", "api.open-meteo.com"], web.web.asked
+    web.shutdown()
+    time.sleep(4)
     quiet(answered)
 
 
@@ -6116,10 +6102,11 @@ def https_without(why, server, qmp_path, wait, port):
 
 def test_https():
     fill_states(HTTPS_CARD)
+    bring_app(HTTPS_CARD, "weather")
     card, extra = f"{HTTPS_CARD}@@1048576", ("-drive", f"if=sd,format=raw,file={HTTPS_CARD}")
     helper = (ROOT / "target/apps-test/https.app").read_bytes()
     with tempfile.TemporaryDirectory() as tmp:
-        server = https_server(tmp)
+        server = fake_tls.start()
         (apps := pathlib.Path(tmp, "apps")).mkdir()
         damaged = bytearray(helper)
         damaged[len(damaged) // 2] ^= 1
@@ -6127,7 +6114,7 @@ def test_https():
         stranger = bytearray(helper)
         stranger[56] ^= 1
         stranger[48:56] = struct.pack("<Q", app_sum(stranger))
-        for name, data, why in (("no helper", None, "/apps/https.app is missing"), ("a damaged helper", damaged, "https.app: "), ("a helper cut off", helper[:300_000], ""),
+        for name, data, why in (("no helper", None, "https.app is missing: update Beam again"), ("a damaged helper", damaged, "https.app: "), ("a helper cut off", helper[:300_000], ""),
                                 ("a helper of others", stranger, "https.app came neither with this Beam nor with an update"), ("https", helper, None)):
             if data:
                 (apps / "https.app").write_bytes(data)
@@ -6154,7 +6141,7 @@ def test_app_files():
         for name in ("a.png", "a.mod", "strange.app"):
             (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
-        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57)}
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57), "noise": (64, 67)}
         for name, (red, kind) in games.items():
             (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
@@ -7789,7 +7776,7 @@ NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootd
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 # The apps first: a kernel knows those as Beam's own that are there when it is built.
-if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio", "ssh", "others"} & set(sys.argv[1:]):
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "pull", "weather", "radio", "https", "ssh", "others"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 if not sys.argv[1:] or "https" in sys.argv[1:]:

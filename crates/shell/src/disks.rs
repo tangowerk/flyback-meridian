@@ -2,9 +2,9 @@
 //! a button isn't enough.
 
 use crate::{
-    commands::usage,
     parse, path,
     streams::Input,
+    table::how_to,
     text,
     work::{Ctx, Out, Res},
 };
@@ -68,7 +68,7 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
         [kind] if kind.eq_ignore_ascii_case("exfat") => (true, None),
         [kind, name] if kind.eq_ignore_ascii_case("fat32") => (false, Some(name)),
         [kind, name] if kind.eq_ignore_ascii_case("exfat") => (true, Some(name)),
-        _ => return Err(format!("format: fat32 or exfat? {}", usage("format"))),
+        _ => return Err(format!("format: fat32 or exfat? {}", how_to("format"))),
     };
     let old = media.volumes.iter().map(|v| v.name.as_str()).find(|n| !n.is_empty());
     let label = |name: &str| {

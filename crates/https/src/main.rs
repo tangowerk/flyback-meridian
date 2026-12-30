@@ -83,7 +83,12 @@ fn misbehave(asked: &[u8]) {
         // SAFETY: as above.
         "read.example" => _ = unsafe { (0x1400_0000 as *const u8).read_volatile() },
         "deep.example" => _ = deep(1),
-        "full.example" => drop((0..).map(|n| alloc::vec![n as u8; 1 << 20]).collect::<Vec<_>>()),
+        "full.example" => {
+            let mut all = Vec::new();
+            loop {
+                all.push(core::hint::black_box(alloc::vec![1u8; 100_000]));
+            }
+        }
         _ => {}
     }
 }

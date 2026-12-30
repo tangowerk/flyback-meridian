@@ -785,6 +785,7 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-tty",
  "luneo-beam-zip",
+ "sha2",
 ]
 
 [[package]]

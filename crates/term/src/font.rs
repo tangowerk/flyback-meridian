@@ -14,7 +14,7 @@ pub const SPACE: u8 = 0;
 /// For letters nobody drew.
 const UNKNOWN: char = '\u{FFFD}';
 /// What comes behind the 95 letters of ASCII.
-const MORE: [char; 19] = [UNKNOWN, 'Ä', 'Ö', 'Ü', 'ä', 'ö', 'ü', 'ß', '€', '°', '§', '·', '…', '–', '→', '←', '↑', '↓', '✓'];
+const MORE: [char; 23] = [UNKNOWN, 'Ä', 'Ö', 'Ü', 'ä', 'ö', 'ü', 'ß', '€', '°', '§', '·', '…', '–', '→', '←', '↑', '↓', '✓', '├', '└', '│', '─'];
 pub const COUNT: usize = 95 + MORE.len();
 pub const DOTS: usize = 8;
 
@@ -104,9 +104,11 @@ mod tests {
         for (text, width) in [(NARROW, 5), (WIDE, 8)] {
             let lines: Vec<&str> = text.lines().collect();
             assert_eq!(lines.len() % 9, 0);
+            // Those of a frame touch each other, also in the narrow one.
+            let width = |c| if width == 5 && ('─'..='├').contains(&c) { 6 } else { width };
             for group in lines.chunks(9) {
                 for line in &group[1..] {
-                    assert!(line.split(' ').all(|dots| dots.len() == width && dots.bytes().all(|b| b == b'#' || b == b'.')), "{line}");
+                    assert!(line.split(' ').zip(group[0].chars()).all(|(dots, c)| dots.len() == width(c) && dots.bytes().all(|b| b == b'#' || b == b'.')), "{line}");
                     assert_eq!(line.split(' ').count(), group[0].chars().count(), "{}", group[0]);
                 }
             }

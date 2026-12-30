@@ -538,7 +538,7 @@ fn hosts_and_the_own_key() {
     assert_eq!(d.run("ssh hosts"), "No other computer is known yet.");
     d.world.door.hosts.push(Host { name: "far.example".into(), key: [1; 32], print: "SHA256:abc".into() });
     assert_eq!(d.run("ssh hosts"), "far.example  SHA256:abc");
-    assert!(d.run("ssh hosts forget near.example").contains("isn't known"));
+    assert!(d.run("ssh hosts remove near.example").contains("isn't known"));
     assert_eq!(d.run("ssh hosts forget far.example"), "far.example is asked for its key again.");
     assert!(d.world.door.hosts.is_empty() && d.world.door.hosts_changed);
     d.shell.text("ssh key\n");

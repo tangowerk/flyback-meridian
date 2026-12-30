@@ -165,7 +165,7 @@ impl Https {
 
     fn find(&mut self, shelf: &mut Shelf) -> Poll<Result<State, String>> {
         let Ok(Some(file)) = ready!(shelf.app(FILE)) else {
-            return Poll::Ready(Err(shelf.remark(FILE).unwrap_or(format!("/apps/{FILE}.app is missing: update Beam again"))));
+            return Poll::Ready(Err(shelf.remark(FILE).unwrap_or(format!("{FILE}.app is missing"))));
         };
         if let Err(why) = file.fits {
             return Poll::Ready(Err(shelf.remark(FILE).unwrap_or(why.to_string())));

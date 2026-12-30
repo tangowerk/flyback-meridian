@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time, zipped};
+use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, play::Play, println, seat, sticks::{self, USB}, time, zipped};
 use alloc::{borrow::Cow, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
@@ -1015,7 +1015,7 @@ impl World for Turn<'_> {
         let names = self.names();
         let front = self.play.guest().is_some();
         let one = |(i, o): (usize, crate::play::Opened)| Open {
-            id: o.id, title: o.title.to_string(), what: o.system.about().title, folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole, picture: self.play.picture_of(o.id),
+            id: o.id, title: o.title.to_string(), what: o.system.about().title, folder: format!("/{OPEN}/{}", names.get(i).map_or("", |n| &n.1)), front: front && i == 0, whole: o.whole,
         };
         self.play.opened().enumerate().map(one).collect()
     }
@@ -1194,6 +1194,12 @@ impl World for Turn<'_> {
         (has(Output::Crt), has(Output::Hdmi))
     }
 
+    fn memory(&self) -> Vec<(&'static str, u64, u64)> {
+        let (used, free) = (heap::kernel_used(), heap::kernel_free());
+        let (open, room) = (self.play.opened().filter(|o| o.whole).count(), heap::for_games());
+        [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
+    }
+
     fn now(&self) -> u64 {
         date::now()
     }
@@ -1275,6 +1281,8 @@ pub struct Test {
     /// How much of a file is copied, and what is read of the rest.
     copied: (u64, Vec<u8>),
     fetched: Option<Fetch>,
+    /// The same, beside all other questions.
+    load: Option<Fetch>,
 }
 
 /// Some lines at once that ask a server for a page each.
@@ -1283,21 +1291,39 @@ struct Fetch {
     /// The line, whether the question is out, what came with its sum, and how it ended.
     lines: Vec<(luneo_beam_home::LineId, bool, usize, u32, Option<String>)>,
     page: String,
+    /// So often each line begins anew, and who opens it.
+    again: usize,
+    /// Lines that came to their end.
+    over: usize,
+    way: luneo_beam_home::Way,
     begin: u64,
     open: u64,
 }
 
 #[cfg(feature = "test-keys")]
 impl Fetch {
-    fn new(net: &mut dyn Net, to: &str, host: &str, page: &str, lines: usize) -> Result<Self, Fault> {
+    fn new(net: &mut dyn Net, to: &str, host: &str, page: &str, lines: usize, again: usize) -> Result<Self, Fault> {
         use luneo_beam_home::Way;
         let to = to.parse().map_err(|_| Fault::BadName)?;
-        let mut new = Self { lines: Vec::new(), page: page.to_string(), begin: time::micros(), open: 0 };
+        let way = if host.is_empty() { Way::Tcp(to) } else { Way::Tls { to, host: host.to_string() } };
+        let mut new = Self { lines: Vec::new(), page: page.to_string(), again: again * lines, over: 0, way, begin: time::micros(), open: 0 };
         for _ in 0..lines {
-            let way = if host.is_empty() { Way::Tcp(to) } else { Way::Tls { to, host: host.to_string() } };
-            new.lines.push((net.open(way)?, false, 0, 0, None));
+            new.lines.push((net.open(Self::way(&new.way, new.lines.len()))?, false, 0, 0, None));
         }
         Ok(new)
+    }
+
+    /// A `#` in the name becomes one of 100 numbers: then the helper has forgotten the server when it comes again, and nothing is taken from the greeting before.
+    fn way(way: &luneo_beam_home::Way, n: usize) -> luneo_beam_home::Way {
+        use luneo_beam_home::Way;
+        match way {
+            Way::Tls { to, host } => Way::Tls { to: *to, host: host.replace('#', &(n % 100).to_string()) },
+            way => way.clone(),
+        }
+    }
+
+    fn end(&self, net: &mut dyn Net) {
+        self.lines.iter().filter(|l| l.4.is_none()).for_each(|l| net.close(l.0));
     }
 
     fn poll(&mut self, net: &mut dyn Net) -> Poll<String> {
@@ -1322,6 +1348,11 @@ impl Fetch {
             }
             if end.is_some() {
                 net.close(*line);
+                self.over += 1;
+                if self.again > 0 && end.as_deref() == Some("ended") && let Ok(new) = net.open(Self::way(&self.way, self.over)) {
+                    self.again -= 1;
+                    (*line, *said, *end) = (new, false, None);
+                }
             }
         }
         if self.lines.iter().any(|l| l.4.is_none()) {
@@ -1343,8 +1374,11 @@ impl Test {
             self.bench = Default::default();
             self.copied = Default::default();
             if let Some(old) = self.fetched.take() {
-                old.lines.iter().filter(|l| l.4.is_none()).for_each(|l| w.net().close(l.0));
+                old.end(w.net());
             }
+        }
+        if let Some(load) = &mut self.load {
+            _ = load.poll(w.net());
         }
         let Some(line) = &self.line else { return };
         let begin = time::micros();
@@ -1486,23 +1520,36 @@ impl Test {
                 w.door().wants_login = true;
                 w.door().login.clone().map_or(Poll::Pending, |l| Poll::Ready(Ok(l)))
             }
-            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`, and `detour|tls 10.0.2.2:443` with TLS for those
-            // that want it, else without.
+            // All calls of apps go there, or where they should: `detour|10.0.2.2:80`, with a name behind it also those with TLS.
             "detour" => {
-                let to = path.strip_prefix("tls ");
-                (w.play.calls.detour, w.play.calls.detour_tls) = (to.unwrap_or(path).parse().ok(), to.is_some());
+                w.play.calls.detour = path.parse().ok().map(|to| (to, Some(a.to_string()).filter(|a| !a.is_empty())));
                 Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
             }
             "now" => {
                 crate::date::set(path.parse().unwrap_or(0));
                 Poll::Ready(Ok(crate::date::now().to_string()))
             }
-            // `fetch|IP:PORT|NAME|PAGE|LINES`; without a name there is no TLS.
+            // `load` and what follows is the same, but runs on beside other questions until `loaded|`.
+            // `fetch|IP:PORT|NAME|PAGE|LINES|AGAIN`; without a name there is no TLS.
+            "load" => {
+                let [lines, again] = [1, 0].map(|usual| parts.next().and_then(|n| n.parse().ok()).unwrap_or(usual));
+                Poll::Ready(Fetch::new(w.net(), path, a, b, lines, again).map(|new| {
+                    self.load = Some(new);
+                    "begun".to_string()
+                }))
+            }
+            // How far it is; it ends.
+            "loaded" => Poll::Ready(self.load.take().ok_or(Fault::NotFound).map(|load| {
+                load.end(w.net());
+                let bytes: usize = load.lines.iter().map(|l| l.2).sum();
+                let over = load.lines.iter().filter_map(|l| l.4.clone()).collect::<Vec<_>>();
+                format!("{bytes} bytes, {} lines over, {} us; {}", load.over, time::micros() - load.begin, over.join(", "))
+            })),
             "fetch" => {
-                let lines = parts.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+                let [lines, again] = [1, 0].map(|usual| parts.next().and_then(|n| n.parse().ok()).unwrap_or(usual));
                 let fetch = match &mut self.fetched {
                     Some(fetch) => Ok(fetch),
-                    empty => Fetch::new(w.net(), path, a, b, lines).map(|new| empty.insert(new)),
+                    empty => Fetch::new(w.net(), path, a, b, lines, again).map(|new| empty.insert(new)),
                 };
                 match fetch.map(|f| f.poll(w.net())) {
                     Ok(Poll::Pending) => Poll::Pending,
@@ -1519,7 +1566,8 @@ impl Test {
                 let asks = passes.asks.as_ref().map(|q| format!("{} {}{}", q.who.app, q.what.word(), if q.is_new { " anew" } else { "" }));
                 format!("{}? {}", passes.text().replace('\n', ", "), asks.unwrap_or_default())
             })),
-            "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if o.picture.is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
+            // "picture": it has drawn one.
+            "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if w.play.picture_of(o.id).is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
             "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),
             "quiet" => if w.shelf.is_quiet() { Poll::Ready(Ok("yes".to_string())) } else { Poll::Pending },
             "bring" => w.bring(path.parse().unwrap_or(0)).map(small),
