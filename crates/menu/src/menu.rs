@@ -54,6 +54,8 @@ pub enum Action {
     Sound(Option<Tone>),
     Restart,
     PreviousKernel,
+    /// The processor at 1800 MHz from the next start on, or as usual: first on trial.
+    Clock { fast: bool },
     Play(GameId),
     /// Read the list of games from the card, from the beginning.
     ReadGames,
@@ -106,6 +108,16 @@ pub struct Running<'a> {
     pub states: &'a States,
     /// Seconds since 1970, 0: unknown.
     pub now: u64,
+}
+
+/// What this board can choose from for its processor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clock {
+    /// 1800 MHz are more than the maker promises for this board.
+    pub over: bool,
+    pub fast: bool,
+    /// It runs that way for the first time, and goes back by itself if it doesn't get far.
+    pub trial: bool,
 }
 
 /// A disk or stick that is plugged in.
@@ -161,6 +173,8 @@ pub struct Facts<'a> {
     /// What `Action::Files` asked for.
     pub files: &'a Folder,
     pub usb: &'a [Usb],
+    /// `None`: this board has no choice.
+    pub clock: Option<Clock>,
     pub game: Option<Running<'a>>,
 }
 
@@ -206,6 +220,9 @@ enum Page {
     System,
     /// `alone`: not from the page of the system.
     Sure { restart: bool, alone: bool },
+    /// How fast the processor is, and the question before that changes.
+    Clock,
+    Faster { fast: bool },
     /// What is plugged in, and one of them.
     Usb,
     Stick { number: u32 },
@@ -235,6 +252,7 @@ enum Note {
 /// As many rows as fit on the screen; a longer list moves.
 const LONGEST: usize = 10;
 const STICK: [&str; 3] = ["Eject", "Erase: new FAT32", "Erase: new exFAT"];
+const CLOCKS: [&str; 2] = ["1500 MHz", "1800 MHz"];
 /// What one can say to an app that asks for the network. The first one is the one that OK alone says.
 const MAY: [(&str, Option<bool>); 3] = [("Not now", None), ("Yes, always", Some(true)), ("No, never", Some(false))];
 const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
@@ -530,7 +548,7 @@ impl Menu {
                 self.page = Page::Closed;
                 None
             }
-            Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
+            Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -986,9 +1004,10 @@ impl Menu {
                 None
             }
             Page::System => {
-                let pick = self.choose(button, 3)?;
+                let pick = self.choose(button, 3 + facts.clock.is_some() as usize)?;
                 match (pick, self.row) {
                     (Pick::Back, _) => self.back(),
+                    (Pick::Row(3), _) => self.open(Page::Clock, facts.clock.is_some_and(|c| c.fast) as usize),
                     (Pick::Side(up), 0) => self.next_start(up, now, facts),
                     (Pick::Row(0), _) => self.next_start(true, now, facts),
                     (Pick::Row(row), _) => self.open(Page::Sure { restart: row == 1, alone: false }, 0),
@@ -1029,6 +1048,31 @@ impl Menu {
                     Pick::Side(_) => None,
                 }
             }
+            Page::Clock => {
+                let pick = self.choose(button, CLOCKS.len())?;
+                let Some(clock) = facts.clock else {
+                    self.open(Page::System, 0);
+                    return None;
+                };
+                match pick {
+                    Pick::Row(_) if clock.trial => self.tell(format_args!("On trial: it is decided in a minute"), now),
+                    Pick::Row(row) if clock.fast != (row == 1) => self.open(Page::Faster { fast: row == 1 }, 0),
+                    Pick::Back => self.open(Page::System, 3),
+                    _ => {}
+                }
+                None
+            }
+            Page::Faster { fast } => match self.choose(button, 2)? {
+                Pick::Row(1) => {
+                    self.page = Page::Closed;
+                    Some(Action::Clock { fast })
+                }
+                Pick::Side(_) => None,
+                _ => {
+                    self.open(Page::Clock, !fast as usize);
+                    None
+                }
+            },
             Page::Sure { restart, alone } => match self.choose(button, 2)? {
                 Pick::Row(1) => {
                     self.page = Page::Closed;
@@ -1413,11 +1457,15 @@ impl Menu {
             }
             Page::Effects => self.effects_view(&mut v, facts),
             Page::System => {
-                let mut p = Panel::new(&mut v, "SYSTEM", 3, "Left/right change  Back");
+                let mut p = Panel::new(&mut v, "SYSTEM", 3 + facts.clock.is_some() as usize, "Left/right change  Back");
                 let y = p.row(0, self.row == 0, "Start");
                 p.choice(0, y, format_args!("{}", self.settings.start.unwrap_or("as before")));
                 p.row(1, self.row == 1, "Restart");
                 p.row(2, self.row == 2, "Previous kernel");
+                if let Some(clock) = facts.clock {
+                    let y = p.row(3, self.row == 3, "Processor");
+                    p.value(y, format_args!("{}", CLOCKS[clock.fast as usize]));
+                }
             }
             Page::Usb => {
                 let rows = facts.usb.len().clamp(1, LONGEST);
@@ -1440,6 +1488,33 @@ impl Menu {
                 for (i, name) in STICK.iter().enumerate() {
                     p.row(i, i == self.row, name);
                 }
+            }
+            Page::Clock => {
+                let clock = facts.clock.unwrap_or(Clock { over: false, fast: false, trial: false });
+                // How it is now, over as many lines as it takes.
+                let now = facts.details.lines().find_map(|l| l.strip_prefix("Chip\t")).unwrap_or("");
+                let told = || lines(now, 26);
+                let mut p = Panel::wide(&mut v, "PROCESSOR", CLOCKS.len() + told().count().min(LONGEST - 2), "OK select    Back", 26);
+                for (i, name) in CLOCKS.iter().enumerate() {
+                    let y = p.row(i, i == self.row, name);
+                    let on = i == clock.fast as usize;
+                    if on {
+                        p.dot(y);
+                    }
+                    if on && clock.trial {
+                        p.value(y, format_args!("on trial"));
+                    } else if i == 1 && clock.over {
+                        p.value(y, format_args!("overclocked"));
+                    }
+                }
+                for (i, words) in told().take(LONGEST - 2).enumerate() {
+                    p.words(CLOCKS.len() + i, words);
+                }
+            }
+            Page::Faster { fast } => {
+                let mut p = Panel::new(&mut v, if fast { "1800 MHZ?" } else { "1500 MHZ?" }, 2, "OK select    Back");
+                p.row(0, self.row == 0, "No");
+                p.row(1, self.row == 1, "Yes, restart now");
             }
             Page::Sure { restart, .. } => {
                 let title = if restart { "RESTART?" } else { "PREVIOUS KERNEL?" };
@@ -1785,7 +1860,7 @@ mod tests {
         });
         static FILES: Folder = Folder::new();
         static PASSES: Passes = Passes { apps: Vec::new(), given: Vec::new(), asks: None };
-        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], clock: None, mode: Mode::from_name(mode).unwrap(), tv: true, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
     }
 
     #[test]
@@ -2063,6 +2138,25 @@ mod tests {
         assert_eq!(m.settings.start, Some("240p60-384"));
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.start, Some("240p60"));
+    }
+
+    #[test]
+    fn the_clock_is_only_changed_by_hand() {
+        let (mut m, none) = (menu(), facts("480i60"));
+        // Without a choice there is no such row.
+        assert_eq!((open(&mut m, S, &none, Sheet::System, &[Digit(4)]), m.page), (None, Page::System));
+        let with = |fast, trial| Facts { clock: Some(Clock { over: true, fast, trial }), ..facts("480i60") };
+        let f = with(false, false);
+        // What it is already needs no restart, and a question that nobody read isn't answered with yes.
+        assert_eq!((open(&mut m, S, &f, Sheet::System, &[Digit(4), Ok]), m.page), (None, Page::Clock));
+        assert_eq!((press(&mut m, S, &f, &[Down, Ok, Ok]), m.page, m.row), (None, Page::Clock, 0));
+        assert_eq!((press(&mut m, S, &f, &[Down, Ok, Down, Ok]), m.is_open()), (Some(Action::Clock { fast: true }), false));
+        let f = with(true, false);
+        assert_eq!(open(&mut m, S, &f, Sheet::System, &[Digit(4), Up, Ok, Down, Ok]), Some(Action::Clock { fast: false }));
+        // Not in the middle of a trial.
+        let f = with(true, true);
+        assert_eq!((open(&mut m, S, &f, Sheet::System, &[Digit(4), Up, Ok]), m.page), (None, Page::Clock));
+        assert_eq!((press(&mut m, S, &f, &[Back, Back]), m.is_open()), (None, false));
     }
 
     #[test]

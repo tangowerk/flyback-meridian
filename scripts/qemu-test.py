@@ -5203,6 +5203,58 @@ def test_menu():
     assert "\nvolume 85\n" in text and "\nshift 480i60 2 1 -5 -4\n" in text, text
 
 
+CLOCK_CARD = ROOT / "target/test-clock.sd"
+
+
+def test_clock():
+    """1800 MHz: only after somebody has said yes, first on trial, for good after a while, and gone if the power goes before that."""
+    make_card(CLOCK_CARD)
+    sd, trial = ("-drive", f"if=sd,format=raw,file={CLOCK_CARD}"), device_tree(1, 1700000002)
+    usual = device_tree(0, 1700000002)
+    file = lambda name: subprocess.run(["mtype", "-i", f"{CLOCK_CARD}@@1048576", f"::{name}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    before = file("config.txt")
+
+    def choose(*rows):
+        def after(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            press = functools.partial(keys.press, "127.0.0.1", port=port)
+            press("=2c")
+            assert wait("post: over"), "the start was never told to its end"
+            press("m8", "@0.4", "4", "@0.4", *rows, "@0.4", "o", "@0.4")
+            press("d", "@0.4", "o")
+            assert wait("luneo-beam 0", 2, timeout=40), "no restart"
+        return after
+
+    log = run("other clock", "keys", "ready", choose("d"), (*sd, *usual))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    # QEMU's board is a 1.5: there it is what the maker allows.
+    assert file("config.txt") == before and b"kernel=kernel8.img\narm_boost=1\n" in file("tryboot.txt")
+    log = run("other clock, power gone", "keys", "started from Trial", lambda _, wait, port: wait("ready"), (*sd, *trial))
+    assert "is permanent" not in log and file("config.txt") == before
+    log = run("other clock on trial", "short-trial", "started from Trial", lambda _, wait, port: wait("is permanent", timeout=30), (*sd, *trial), network=False)
+    assert "another clock on trial" in log and "is permanent" in log
+    assert b"\narm_boost=1\n" in file("config.txt") and len(file("config.txt")) <= 512
+    check_card(CLOCK_CARD)
+    run("usual clock again", "keys", "ready", choose("u"), (*sd, *usual))
+    assert b"arm_boost" not in file("tryboot.txt") and b"\narm_boost=1\n" in file("config.txt")
+    # Whoever has set it by hand has no such entry.
+    CONFIG = CLOCK_CARD.with_suffix(".txt")
+    CONFIG.write_bytes(before + b"arm_freq=1600\n")
+    subprocess.run(["mcopy", "-o", "-i", f"{CLOCK_CARD}@@1048576", CONFIG, "::config.txt"], check=True)
+    tried = file("tryboot.txt")
+
+    def nothing(_, wait, port):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        press("=2c")
+        assert wait("post: over")
+        press("m8", "@0.4", "4", "@0.4", "d", "@0.4", "o", "@0.4", "d", "@0.4")
+        time.sleep(1)
+
+    run("clock set by hand", "keys", "ready", nothing, (*sd, *usual))
+    assert file("tryboot.txt") == tried
+
+
 def test_key(name):
     for file in (f"{name}.key", f"{name}.pub"):
         (ROOT / "target" / file).unlink(missing_ok=True)
@@ -5223,7 +5275,7 @@ NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", 
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
-NEEDS |= {"installs": {"card", "short-trial"}}
+NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk")}
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
@@ -5290,7 +5342,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_clock, test_games, test_play, test_states, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

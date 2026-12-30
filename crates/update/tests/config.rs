@@ -67,3 +67,48 @@ fn has_a_name_of_its_own() {
     let len = config::make(&long, 1, 9, None, &mut out).unwrap();
     assert_eq!(config::name(&out[..len]), Some("beam-2"));
 }
+
+#[test]
+fn sets_the_clock_and_takes_it_back() {
+    let from = include_bytes!("../../../boot/config.txt");
+    let text = |c: &[u8]| String::from_utf8(c.to_vec()).unwrap();
+    let (mut a, mut b) = ([0; MAX_CONFIG], [0; MAX_CONFIG]);
+    let len = config::make(from, 1, 7, None, &mut a).unwrap();
+    let before = text(&a[..len]);
+    assert!(!config::is_fast(before.as_bytes()));
+    for (i, line) in config::FASTER.iter().enumerate() {
+        let len = config::with_clock(before.as_bytes(), Some(i), &mut b).unwrap();
+        assert_eq!(text(&b[..len]), before.replace("kernel=kernelb.img\n", &format!("kernel=kernelb.img\n{line}\n")));
+        // On the card it is as long as the longest one was.
+        b[len..].fill(b'\n');
+        assert!(config::is_fast(&b));
+        // An update keeps it.
+        let len = config::make(&b, 0, 8, Some("576i50"), &mut a).unwrap();
+        assert!(config::is_fast(&a[..len]) && config::kernel(&a[..len]) == Some(0));
+        // From one to the other there is never more than one, and without it all is as before.
+        let len = config::with_clock(&b, Some(1 - i), &mut a).unwrap();
+        assert!(!text(&a[..len]).contains(line) && config::is_fast(&a[..len]));
+        let len = config::with_clock(&b, None, &mut a).unwrap();
+        assert_eq!(text(&a[..len]), before);
+    }
+}
+
+#[test]
+fn leaves_a_clock_set_by_hand_alone() {
+    let mut out = [0; MAX_CONFIG];
+    for line in ["arm_freq=2000", "over_voltage=6", "over_voltage_delta=50000", "force_turbo=1", "  arm_freq = 1800", "arm_boost=0"] {
+        let from = format!("kernel=kernel8.img\n{line}\n");
+        assert_eq!((config::with_clock(from.as_bytes(), Some(0), &mut out), config::with_clock(from.as_bytes(), None, &mut out)), (None, None), "{line}");
+        assert!(!config::is_fast(from.as_bytes()));
+    }
+    assert_eq!(config::with_clock(b"arm_64bit=1\n", Some(0), &mut out), None);
+    let long = [b"kernel=kernel8.img\n".as_slice(), &[b'x'; MAX_CONFIG - 25]].concat();
+    assert_eq!(config::with_clock(&long, Some(0), &mut out), None);
+}
+
+#[test]
+fn knows_which_boards_may_run_faster() {
+    // 4 B: 1.1, 1.2, 1.4, 1.5; 3 B+; Pi 400; one with the old codes.
+    let codes = [0xB0_3111, 0xC0_3112, 0xD0_3114, 0xB0_3115, 0xA0_20D3, 0xC0_3130, 0x0010];
+    assert_eq!(codes.map(config::faster), [Some(1), Some(1), Some(0), Some(0), None, None, None]);
+}

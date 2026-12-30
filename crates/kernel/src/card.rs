@@ -194,6 +194,31 @@ pub fn previous() -> Result<(), Error> {
     })
 }
 
+/// Whether the processor is to run faster than usual, and whether that is all that is on trial. `None`: nobody but the one who wrote the file changes it.
+pub fn clock(trial: bool) -> Option<(bool, bool)> {
+    with_card(|root| {
+        let current = Config::read(root, CONFIG)?;
+        if !trial {
+            return Ok((!config::is_by_hand(current.text())).then(|| (config::is_fast(current.text()), false)));
+        }
+        let tried = Config::read(root, TRIAL)?;
+        let same = config::kernel(tried.text()) == config::kernel(current.text());
+        Ok((!config::is_by_hand(tried.text())).then(|| (config::is_fast(tried.text()), same)))
+    })
+    .ok()
+    .flatten()
+}
+
+/// Makes this one of `config::FASTER`, or the usual clock, the one for the next trial.
+pub fn set_clock(faster: Option<usize>) -> Result<(), Error> {
+    with_card(|root| {
+        let current = Config::read(root, CONFIG)?;
+        let mut trial = [0; MAX_CONFIG];
+        let len = config::with_clock(current.text(), faster, &mut trial).ok_or(Error::Config)?;
+        replace(root, TRIAL, &trial[..len])
+    })
+}
+
 /// The key on the card. `Ok(None)`: there is no card or no such file, `Err`: the file has no key in it, so no update is right.
 pub fn update_key() -> Result<Option<[u8; 32]>, ()> {
     let found = with_card(|root| {
