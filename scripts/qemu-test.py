@@ -6152,7 +6152,7 @@ def https(server, qmp_path, wait, port):
         # Behind a game the first key only leads to the shell.
         press("=2c")
         time.sleep(1)
-        press(*typed(f"mkdir -p /home; cd /home; curl -so page {good}; echo $? >codes; curl -s {expired}; echo $? >>codes; wget -q {expired}; echo $? >>codes"), "=28")
+        press(*typed(f"mkdir -p /home; cd /home; curl -so page {good}; echo $? >codes; curl -s {expired}; echo $? >>codes; wget -qO none {expired}; echo $? >>codes"), "=28")
         until_said("read|/home/codes", 'Ok("7 ')
         for s in servers:
             s.shutdown()
