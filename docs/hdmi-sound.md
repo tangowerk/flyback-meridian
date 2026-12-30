@@ -1,6 +1,6 @@
 # Sound over HDMI
 
-With a picture over HDMI the sound goes to the display and to the Pi's jack. With a CRT it only goes to the jack. Which of them a device has is decided at its start: see *One output* in the [README](../README.md#one-output).
+With a picture over HDMI the sound goes to the display and to the Pi's jack. With a CRT it only goes to the jack. Which of them a device has is decided at its start: see [One output](screen.md#one-output).
 
 ## Try it
 
