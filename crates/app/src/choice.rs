@@ -50,6 +50,8 @@ pub struct File {
     pub place: Place,
     /// The build in its head, or why it can't be loaded.
     pub fits: Result<u64, Error>,
+    /// It also runs in a small room.
+    pub small: bool,
     pub parts: Parts,
 }
 
@@ -73,7 +75,7 @@ impl File {
             _ => Ok(h),
         });
         let parts = head.map(|h| Parts { program: h.size, own: (h.own_at(), h.own) }).unwrap_or_default();
-        Self { name: name.to_string(), place, fits: head.map(|h| h.build), parts }
+        Self { name: name.to_string(), place, fits: head.map(|h| h.build), small: head.is_ok_and(|h| h.small), parts }
     }
 
     fn step(&self) -> Option<Step> {
@@ -99,9 +101,16 @@ pub struct Choice {
     pub files: Vec<File>,
     /// Of the last update, for lack of room: the app and its build.
     pub left_out: Vec<(String, u64)>,
+    /// This Pi has no other rooms.
+    pub only_small: bool,
 }
 
 impl Choice {
+    /// The build of a file that this Pi can load, or why it can't. What is only too large for this Pi stays where it is: the card may go into another one.
+    pub fn fits(&self, file: &File) -> Result<u64, Error> {
+        file.fits.and_then(|build| if self.only_small && !file.small { Err(Error::Room) } else { Ok(build) })
+    }
+
     /// The file that counts for the app, `neogeo` for example. If none fits it is one that somebody has put there.
     pub fn of(&self, app: &str) -> Option<&File> {
         let all = || self.files.iter().filter(|f| f.is_of(app));
@@ -109,7 +118,7 @@ impl Choice {
         // In the middle of an update the `.app` may be gone already.
         let has_others = all().any(|f| f.step() != Some(Step::Last));
         let counts = |f: &&File| f.step() != Some(Step::Last) || has_others;
-        all().filter(|f| f.fits.is_ok()).filter(counts).max_by_key(key).or_else(|| all().filter(|f| f.step() == Some(Step::Now)).max_by_key(key))
+        all().filter(|f| self.fits(f).is_ok()).filter(counts).max_by_key(key).or_else(|| all().filter(|f| f.step() == Some(Step::Now)).max_by_key(key))
     }
 
     /// What people should know of the app, and what they can do. `built_in`: it also runs without a file.
@@ -119,7 +128,10 @@ impl Choice {
         if self.left_out.iter().any(|(a, b)| a.eq_ignore_ascii_case(app) && build.is_none_or(|build| build < *b)) {
             return Some(format!("{app}: the card had no room for the one of the last update. Make some, then update again"));
         }
-        let why = match file?.fits.err()? {
+        let Some(file) = file else {
+            return (!built_in).then(|| missing(&[app]));
+        };
+        let why = match self.fits(file).err()? {
             Error::Contract(n) if n > super::CONTRACT => "is for a newer Beam: update Beam",
             Error::Needs(_) => "is for a newer Beam: update Beam",
             Error::Contract(_) => "is for an older Beam: copy the one of this Beam into /apps",
@@ -127,6 +139,7 @@ impl Choice {
             Error::Damaged => "is damaged: copy it again",
             Error::TooLarge => "is too large",
             Error::Other => "has another app in it",
+            Error::Room => "needs a Pi with 2 GB or more",
         };
         Some(format!("{app}.{} {why}{}", super::ENDING, if built_in { ". The built-in one runs" } else { "" }))
     }
@@ -156,6 +169,13 @@ impl Choice {
         all.dedup();
         all
     }
+}
+
+/// Of apps that run only from a file.
+pub fn missing(apps: &[&str]) -> String {
+    let names: Vec<String> = apps.iter().map(|a| format!("{a}.{}", super::ENDING)).collect();
+    let (is, it) = if apps.len() == 1 { ("is", "it") } else { ("are", "them") };
+    format!("{} {is} missing: update Beam again, or copy {it} into /apps", names.join(", "))
 }
 
 /// The file with what was left out: a line for each app, with its build. Nobody's words are believed: what is no line of ours is no line.

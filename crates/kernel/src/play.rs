@@ -213,7 +213,7 @@ impl cores::Work for BuiltIn {
 
 /// As a guest.
 fn desk() -> &'static mut Desk {
-    heap::own_root(|| Desk::new(emu::all)).expect("not a guest")
+    heap::own_root(|| Desk::new(emu::built_in)).expect("not a guest")
 }
 
 struct Here;
@@ -552,16 +552,15 @@ impl Program {
                         let why = shelf.remark(system.folder()).or_else(|| file.fits.err().map(|e| e.to_string()));
                         return Poll::Ready(Err(why.unwrap_or_default()));
                     }
-                    // Without one it says what it needs.
-                    _ if !system.is_built_in() && let Some(why) = shelf.remark(system.folder()) => return Poll::Ready(Err(why)),
-                    _ => Program::There(None),
+                    _ if system.is_built_in() => Program::There(None),
+                    _ => return Poll::Ready(Err(shelf.remark(system.folder()).unwrap_or_default())),
                 };
             }
             Program::Found(path, parts) => {
                 *self = match ready!(shelf.find(User::Play, path)) {
-                    // As long as there is one built in, too.
-                    Ok(_) if heap::apps().is_empty() => {
-                        println!("{path}: this Pi has too little memory for apps from files, the one that is built in runs");
+                    Ok(_) if heap::for_files().is_empty() && !system.is_built_in() => return Poll::Ready(Err("this kernel has no guards, so it runs no apps from files".to_string())),
+                    Ok(_) if heap::for_files().is_empty() => {
+                        println!("{path}: this kernel has no guards, so the app that is built in runs");
                         Program::There(None)
                     }
                     Ok(found) => {
@@ -593,6 +592,11 @@ impl Program {
         }
         Poll::Pending
     }
+}
+
+/// Where a guest may go. `app`: one from a file.
+fn rooms(app: bool) -> core::ops::Range<usize> {
+    if app { heap::for_files() } else { 0..heap::guests() }
 }
 
 /// What there is on the card of a game that starts, one after the other.
@@ -1478,8 +1482,7 @@ impl Play {
     /// A free room, if there is one. `app`: for one from a file.
     fn free_room(&self, app: bool) -> Option<usize> {
         let used = |room: usize| self.parked.iter().any(|p| p.bench.as_ref().is_some_and(|b| b.room == room));
-        let mut rooms = if app { heap::apps() } else { 0..heap::guests() };
-        rooms.find(|r| !used(*r)).filter(|_| self.whole_ones() < heap::GUESTS)
+        rooms(app).find(|r| !used(*r)).filter(|_| self.whole_ones() < heap::GUESTS)
     }
 
     /// Memory for another game. The one that nobody has used for longest makes room, once its state is on its way to the card. `None`: ask again in
@@ -1490,7 +1493,7 @@ impl Play {
         }
         // With as many as there may be any of them will do, otherwise one that has such a room.
         let any = self.whole_ones() >= heap::GUESTS;
-        let fits = |p: &Parked| p.bench.as_ref().is_some_and(|b| any || heap::is_app(b.room) == app);
+        let fits = |p: &Parked| p.bench.as_ref().is_some_and(|b| any || rooms(app).contains(&b.room));
         let at = self.parked.iter().position(fits)?;
         if !self.parked[at].is_kept() {
             self.keep_one(self.parked[at].id, shelf);

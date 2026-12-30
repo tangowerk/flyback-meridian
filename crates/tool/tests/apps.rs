@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 
+/// All that no kernel has.
+const SHIPPED: [&str; 4] = ["neogeo", "pc", "radio", "weather"];
+/// These, and then the kernel.
+const ALL: [&str; 5] = ["neogeo", "pc", "radio", "weather", "kernel"];
+
 fn made(name: &str, build: u64) -> Vec<u8> {
     write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs: 0, own: 0 }).unwrap()
 }
@@ -22,7 +27,7 @@ impl Desk {
         std::fs::create_dir_all(folder.join("apps")).unwrap();
         std::fs::write(folder.join("key"), "07".repeat(32)).unwrap();
         std::fs::write(folder.join("kernel"), [7; 1000]).unwrap();
-        for app in ["neogeo", "pc", "viewer"] {
+        for app in ["neogeo", "pc", "radio", "viewer", "weather"] {
             std::fs::write(folder.join(format!("apps/{app}.app")), made(&app.to_uppercase(), 5)).unwrap();
         }
         Self(folder)
@@ -91,11 +96,11 @@ fn sent(told: &mpsc::Receiver<String>) -> Vec<String> {
 #[test]
 fn apps_come_before_the_kernel() {
     let desk = Desk::new("before");
-    let (address, told) = receiver(0, " pc weather", false);
+    let (address, told) = receiver(0, " pc viewer", false);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good, "{said}");
-    // The one that no kernel has, and one that is there; not the viewer.
-    assert_eq!(sent(&told), ["neogeo", "pc", "kernel"], "{said}");
+    // Those that no kernel has, and one that is there.
+    assert_eq!(sent(&told), ["neogeo", "pc", "radio", "viewer", "weather", "kernel"], "{said}");
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --no-apps {address}"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
     // Until the next start only a kernel is wanted.
@@ -109,7 +114,7 @@ fn an_old_receiver_gets_them_after_it() {
     let (address, told) = receiver(1, "", false);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good, "{said}");
-    assert_eq!(sent(&told), ["kernel", "neogeo"], "{said}");
+    assert_eq!(sent(&told), ["kernel", "neogeo", "pc", "radio", "weather"], "{said}");
     // Nobody waits for it: then that is said.
     let (address, told) = receiver(9, "", false);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address} --no-wait"));
@@ -139,16 +144,32 @@ fn a_receiver_that_is_not_ready_yet() {
     });
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good, "{said}");
-    assert_eq!(sent(&told), ["neogeo", "kernel"], "{said}");
+    assert_eq!(sent(&told), ALL, "{said}");
 }
 
+/// Nobody loses an app that was in the kernel before.
 #[test]
-fn a_full_card_gets_the_kernel_alone() {
-    let desk = Desk::new("full");
-    let (address, told) = receiver(0, "", true);
+fn a_kernel_without_its_apps_stays_here() {
+    let desk = Desk::new("trap");
+    // No room for one that the card doesn't have.
+    let (address, told) = receiver(0, " pc radio", true);
+    let install = format!("install --key key --kernel kernel --apps apps {address}");
+    let (good, said) = desk.run(&install);
+    assert!(!good && said.contains("neogeo is left out: receiver: ERROR no room for neogeo.app") && said.contains("would be missing: neogeo, weather."), "{said}");
+    assert!(sent(&told).is_empty());
+    let (good, said) = desk.run(&install.replace("--apps apps", "--no-apps"));
+    assert!(good && sent(&told) == ["kernel"] && said.contains("not on the card: neogeo, weather. They won't run"), "{said}");
+    // An older file of each is there: it still runs.
+    let (address, told) = receiver(0, " neogeo pc radio weather", true);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
-    assert!(good && said.contains("neogeo is left out: receiver: ERROR no room for neogeo.app"), "{said}");
-    assert_eq!(sent(&told), ["kernel"]);
+    assert!(good && sent(&told) == ["kernel"], "{said}");
+    // Nothing goes along at all, or not all of them: that is known before anything is sent.
+    std::fs::remove_file(desk.0.join("apps/pc.app")).unwrap();
+    let (address, told) = receiver(0, "", false);
+    let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
+    assert!(!good && sent(&told).is_empty() && said.contains("would be missing: pc."), "{said}");
+    let (good, said) = desk.run(&format!("install --key key --kernel kernel {address}"));
+    assert!(!good && sent(&told).is_empty() && said.contains("--no-apps does without"), "{said}");
 }
 
 /// It would never fit into a package. The others go nevertheless.
@@ -159,30 +180,40 @@ fn an_app_with_much_data() {
     let (address, told) = receiver(0, "", false);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good && said.contains("film.app is left out, 9 MB are too much for an update"), "{said}");
-    assert_eq!(sent(&told), ["neogeo", "kernel"]);
+    assert_eq!(sent(&told), ALL);
 }
 
 #[test]
 fn packages_of_a_release() {
     let desk = Desk::new("release");
-    for line in ["pack --key key beam.update --kernel kernel", "pack --key key neogeo.app.update --app apps/neogeo.app"] {
+    let lines = SHIPPED.map(|a| format!("pack --key key {a}.app.update --app apps/{a}.app"));
+    for line in lines.iter().map(String::as_str).chain(["pack --key key beam.update --kernel kernel"]) {
         let (good, said) = desk.run(line);
         assert!(good, "{said}");
     }
     let (address, told) = receiver(0, "", false);
     // In whatever order they are named.
-    let (good, said) = desk.run(&format!("send beam.update neogeo.app.update {address}"));
-    assert!(good && sent(&told) == ["neogeo", "kernel"], "{said}");
+    let apps = SHIPPED.map(|a| format!("{a}.app.update")).join(" ");
+    let (good, said) = desk.run(&format!("send beam.update {apps} {address}"));
+    assert!(good && sent(&told) == ALL, "{said}");
     let (good, said) = desk.run(&format!("send neogeo.app.update {address}"));
     assert!(good && sent(&told) == ["neogeo"], "{said}");
+    // The kernel alone would leave somebody without them.
     let (good, said) = desk.run(&format!("send beam.update {address} --no-wait"));
+    assert!(!good && said.contains("would be missing: neogeo, pc, radio, weather.") && sent(&told).is_empty(), "{said}");
+    let (good, said) = desk.run(&format!("send beam.update {address} --no-wait --no-apps"));
+    assert!(good && sent(&told) == ["kernel"], "{said}");
+    let (address, told) = receiver(0, " neogeo pc radio weather", false);
+    let (good, said) = desk.run(&format!("send beam.update {address}"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
     // An app alone, to one that doesn't know them.
     let (address, told) = receiver(1, "", false);
     let (good, said) = desk.run(&format!("send neogeo.app.update {address}"));
     assert!(!good && said.contains("too old") && sent(&told).is_empty(), "{said}");
     let (_, names) = desk.run("apps");
-    assert_eq!(names, "neogeo\n");
+    let mut names: Vec<&str> = names.lines().collect();
+    names.sort();
+    assert_eq!(names, SHIPPED);
 }
 
 #[test]
