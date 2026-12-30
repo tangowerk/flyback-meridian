@@ -647,6 +647,7 @@ impl Osd {
             save(&settings);
         }
         if now > self.heard + QUIET_US
+            && !cfg!(feature = "bench")
             && !shelf.is_changing()
             && let Some(settings) = self.menu.unsaved(now)
         {
@@ -656,6 +657,12 @@ impl Osd {
         self.browse = browse;
         #[cfg(feature = "test-keys")]
         {
+            #[cfg(feature = "bench")]
+            {
+                let menu = &mut self.menu;
+                let line = crate::bench::poll(keys.asked.take(), &mut |effect| menu.change(now, |s| s.effect = effect), &mut self.gpu, shelf.sticks);
+                keys.asked.set(line);
+            }
             let mut test = core::mem::take(&mut self.test);
             test.poll(keys.asked.take(), &mut self.world(crate::card::User::Test, shelf, audio));
             self.test = test;
@@ -946,7 +953,10 @@ impl Osd {
             let below = match view.look {
                 None => Below::Nothing,
                 // Without the display's hardware there is no such chip either: QEMU.
-                Some(look) if display.has_hardware() && self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), demo::line) => Below::Waiting,
+                Some(look) if display.has_hardware() && {
+                    display.clean_overlay(page);
+                    self.gpu.start(look, (demo::WIDTH, demo::HEIGHT), size, display.overlay_page(page), &demo::picture())
+                } => Below::Waiting,
                 Some(_) => Below::Plain,
             };
             self.private[page] = view.private();
@@ -958,6 +968,8 @@ impl Osd {
         self.drawing.take_if(|d| !d.view.fits(size));
         let Some(Drawing { page, line: first, view, below }) = &mut self.drawing else { return };
         if *below == Below::Waiting {
+            // What the CPU read ahead meanwhile is old.
+            display.clean_overlay(*page);
             *below = if progress == Progress::Done { Below::There } else { Below::Plain };
         }
         let last = (*first + LINES).min(size.1);

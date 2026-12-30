@@ -8,6 +8,7 @@ mod actions;
 mod answers;
 mod awk;
 mod bar;
+mod bootdisk;
 mod calc;
 mod call;
 mod commands;

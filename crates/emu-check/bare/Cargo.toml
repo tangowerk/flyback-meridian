@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 linked_list_allocator = "0.10.6"
 luneo-beam-emu-check = { path = ".." }
+luneo-beam-memory = { path = "../../memory" }
 
 [profile.release]
 lto = "thin"
