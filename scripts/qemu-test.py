@@ -529,6 +529,7 @@ def start_modes():
 
 
 MENU_CARD = ROOT / "target/test-menu-card.img"
+STALL_CARD = ROOT / "target/test-stall-card.img"
 
 
 def menu(qmp_path, wait, port):
@@ -5865,6 +5866,14 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     terminal.type("go\r")
     assert wait("mode 384x272p", 2), "doesn't go on"
     terminal.type("end\r")
+    terminal.until(r"^/$")
+    # The answer comes first.
+    assert me.says("reboot") == "It restarts\n"
+    assert wait("restart by the shell") and wait("usb: everything stored") and wait("luneo-beam 0", 2, timeout=20), "no restart"
+    assert wait("address 10.0.2.15/24", 2, timeout=20), "no address after the restart"
+    time.sleep(1.5)
+    terminal = ssh_test.Terminal(me)
+    terminal.until(r"^/$")
     second = ssh_test.Terminal(me)
     second.until(r"^/$")
     assert terminal.ends() == 1 and b"works here now" in terminal.raw
@@ -5950,6 +5959,62 @@ def test_late_card():
 
     log = run("card that comes later", "keys", "ready", late, ("-drive", f"if=sd,format=raw,file={LATE_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
+
+
+def slow_settings(qmp_path, wait, port):
+    """Somebody goes on pressing keys while the settings get on a slow card."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    # The first time makes the file.
+    press("-")
+    assert wait("settings 1 saved", timeout=20), "not saved"
+    command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=6)
+
+    def meanwhile(before, way, there, count=1):
+        n = wait.log().count("saved in") + 1
+        press(*before)
+        assert f"settings {n} saved" not in wait.log(), "saved too soon"
+        press(way)
+        during = f"settings {n} saved" not in wait.log()
+        assert wait(f"settings {n} saved", timeout=20), "not saved"
+        print("stall", way, "pressed while it wrote:", during, re.findall(r"settings \d+ saved in \d+ us", wait.log())[-1], flush=True)
+        assert wait(there, count), f"keys pressed meanwhile are lost: {way}"
+
+    # Written 3 s after the last change, or once the page is left that shows it.
+    meanwhile(["-", "@3.2"], "m11", "mode 240p60 after")
+    meanwhile(["-", "@3.2"], "bb", "mode 480p60 after")
+    command(qmp_path, "block_set_io_throttle", device="sd0", bps=0, bps_rd=0, bps_wr=0, iops=0, iops_rd=0, iops_wr=0)
+
+    # A turn that takes long gets several keys at once: however they are divided, each means the same.
+    trials, lost = wait.log().count("mode 240p60 after"), []
+    for cuts in range(32):
+        press("m9", "@0.3", "r", "@0.2")
+        keys_, groups = "lbbm11", [""]
+        for i, key in enumerate(keys_):
+            groups[-1] += key
+            if i < 5 and cuts >> i & 1:
+                groups.append("")
+        for group in groups:
+            command(qmp_path, "stop")
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                for key in group:
+                    s.sendto(b"LB-KEY" + key.encode(), ("127.0.0.1", port))
+            time.sleep(0.05)
+            command(qmp_path, "cont")
+            time.sleep(0.15)
+        if wait("mode 240p60 after", trials + 1, timeout=2):
+            trials += 1
+        else:
+            lost.append("|".join(groups))
+        press("b", "@0.5", "b", "b", "@0.3")
+    assert not lost, f"keys at once mean something else: {lost}"
+
+
+def test_slow_settings():
+    make_card(STALL_CARD)
+    run("slow_settings", "keys", "ready", slow_settings, ("-drive", f"if=sd,format=raw,file={STALL_CARD}"))
 
 
 def test_menu():
@@ -6048,7 +6113,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "broken_card", "late_card", "modes", "nas", "net")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
 NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -6124,7 +6189,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

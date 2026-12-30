@@ -39,6 +39,7 @@ pub struct Fake {
     pub growth: Option<Growth>,
     /// Somebody has asked for it.
     pub grows: bool,
+    pub restarts: u32,
     /// Reading this fails.
     pub broken: Option<String>,
     pub asked: u64,
@@ -133,6 +134,7 @@ impl Fake {
             room_is_noted: false,
             growth: None,
             grows: false,
+            restarts: 0,
             broken: None,
             asked: 0,
             slow: 3,
@@ -500,6 +502,12 @@ impl World for Fake {
     fn grow(&mut self) -> Answer<()> {
         slowly!(self, "grow");
         self.grows = true;
+        Poll::Ready(Ok(()))
+    }
+
+    fn restart(&mut self) -> Answer<()> {
+        slowly!(self, "restart");
+        self.restarts += 1;
         Poll::Ready(Ok(()))
     }
 

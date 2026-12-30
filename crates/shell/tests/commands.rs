@@ -1,7 +1,10 @@
 //! Every command, in a world that answers late.
 mod common;
+#[path = "common/pack.rs"]
+mod pack;
 
 use common::{Desk, Fake, flat};
+use pack::zip;
 use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Where, World};
 use luneo_beam_shell::Button;
 
@@ -584,7 +587,7 @@ fn lines_from_before() {
 fn the_rest() {
     let mut d = desk();
     assert_eq!(d.run("date"), "2026-12-28 00:00 UTC");
-    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "mkdisk", "unzip", "df", "run", "go", "stop", "set", "date", "zone", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
+    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "mkdisk", "hdimage", "unzip", "df", "run", "go", "stop", "set", "date", "zone", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
         assert!(format!("\n{}", d.run("help all")).contains(&format!("\n{command} ")), "{command}");
         assert!(d.run(&format!("help {command}")).starts_with(command));
     }
@@ -600,15 +603,28 @@ fn the_rest() {
     assert_eq!(d.last(), "yes");
 }
 
+/// Not in a script: one that runs again after it would never end.
+#[test]
+fn it_restarts() {
+    let mut d = desk();
+    assert_eq!((d.run("reboot"), d.world.restarts), ("It restarts".into(), 1));
+    d.world.put("/home/again.sh", Kind::File, b"reboot\necho on\n");
+    assert_eq!((d.run("/home/again.sh"), d.world.restarts), ("reboot: not in a script, it might never end\non".into(), 1));
+    assert!(d.shell.exec("reboot"));
+    d.settle();
+    let heard = d.shell.hear();
+    assert_eq!((heard.out, heard.done, d.world.restarts), (b"It restarts\n".to_vec(), Some(0), 2));
+}
+
 /// What somebody types who hasn't been here before.
 #[test]
 fn a_stranger_is_helped() {
     let mut d = Desk::new(Fake::new(), "/games", 40);
     let all = d.run("help");
-    assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir touch mkdisk unzip find"), "{all}");
+    assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir touch mkdisk hdimage\n         unzip find"), "{all}");
     for (line, said) in [
         ("dir", "dir: no such command. Here it is ls: what is in a folder"),
-        ("reboot", "reboot: no such command. Ctrl+Alt+Del restarts the device"),
+        ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
         ("help man", "man: no such command. Here it is help: what there is, and how it is used"),
         ("pwd --help", "pwd\nwhere you are"),
         ("ping --help | tail 1", "whether a computer answers"),
@@ -1156,21 +1172,6 @@ fn places_for_states() {
     assert_eq!(d.run("save 1"), "save: Galaga isn't saved: the disk T7 is full");
     d.world.home = Where::Gone("T7".into());
     assert_eq!(d.run("save 1"), "save: Galaga isn't saved: Beam's home, the disk T7, was pulled out");
-}
-
-fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
-    let sum = |data: &[u8]| !data.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| c >> 1 ^ 0xEDB8_8320 & (c & 1).wrapping_neg()));
-    let (mut out, mut list) = (Vec::new(), Vec::new());
-    for (name, data) in files {
-        let packed = miniz_oxide::deflate::compress_to_vec(data, 6);
-        let mut head = vec![20, 0, 0, 0, 8, 0, 0, 0, 0, 0];
-        [sum(data), packed.len() as u32, data.len() as u32, name.len() as u32].iter().for_each(|n| head.extend(n.to_le_bytes()));
-        list.extend([&b"PK\x01\x02\x14\0"[..], &head, &[0; 10], &(out.len() as u32).to_le_bytes(), name.as_bytes()].concat());
-        out.extend([&b"PK\x03\x04"[..], &head, name.as_bytes(), &packed].concat());
-    }
-    let (at, n) = (out.len() as u32, (files.len() as u16).to_le_bytes());
-    out.extend([&list[..], b"PK\x05\x06\0\0\0\0", &n, &n, &(list.len() as u32).to_le_bytes(), &at.to_le_bytes(), &[0, 0]].concat());
-    out
 }
 
 #[test]
