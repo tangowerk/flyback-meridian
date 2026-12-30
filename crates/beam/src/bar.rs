@@ -73,6 +73,8 @@ pub struct Menus {
     pub port: Option<u8>,
     pub disks: bool,
     pub options: bool,
+    /// One of the options is which machine it runs on.
+    pub machines: bool,
     /// What the buttons of the controllers do can be changed.
     pub buttons: bool,
     /// It can go forward faster than time, and does (true), or back.

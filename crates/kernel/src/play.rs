@@ -1882,6 +1882,14 @@ impl Play {
         there
     }
 
+    /// The same for all that make it one of its system's machines.
+    pub fn set_machine(&mut self, machine: usize) {
+        let Some(machine) = self.system.machines().get(machine) else { return };
+        for (i, value) in machine.places(self.system.options().iter()) {
+            self.set_option(i, value);
+        }
+    }
+
     /// Everything that is set for the game in front.
     fn note_settings(&mut self) {
         let mut text = String::new();

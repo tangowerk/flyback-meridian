@@ -2864,6 +2864,14 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("14680064 bytes from the card", 2, timeout=30) and wait(", goes on", on + 1, timeout=20), "it doesn't go on"
         ask("reset|", 'Ok("done")')
         assert wait("with changes on its disk", changed + 1, timeout=30), "what it wrote is lost"
+        # Another whole machine by the menu, and anew as that after the question.
+        ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory 512k | ')
+        press("m", "@0.5", "M", "@0.3", "o", "@0.5", "r", "@0.3")
+        ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory none | ')
+        press("r", "@0.3")
+        ask("options|", 'Ok("chips ecs | chip-memory 1m | slow-memory 512k | ')
+        press("u", "@0.3", "o", "@0.3", "2")
+        assert wait("with changes on its disk", changed + 2, timeout=30), "the other machine doesn't start"
         leave()
         # Empty ones, by the shell.
         press(*typed("mkdisk /new.adf Games; mkdisk /new.hdf 1M"), "=28")
