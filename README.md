@@ -354,7 +354,7 @@ the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone
 An app may have much data in its file, more than fits onto the card's partition or into an update. Such a file goes into `apps` on the disk with Beam's home, by `scp` or by carrying the
 disk over; it is still one file, and only its program is loaded at the start.
 
-`beam-update` runs on a PC with Linux. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM), together with `beam-mcp` and `beam-record`. The three need nothing installed to start:
+`beam-update` runs on a PC with Linux. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM), together with `beam-app`, `beam-mcp` and `beam-record`. They need nothing installed to start:
 
 ```sh
 tar xzf beam-tools-x86_64-linux.tar.gz
@@ -428,7 +428,8 @@ scripts/smb_test.py         # storage in the network, with a Samba of its own th
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
 scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
-scripts/pc-tools.sh DIR     # beam-update, beam-mcp and beam-record as static programs for any Linux
+scripts/app_test.py         # the way of somebody who writes an app, from the template to a file
+scripts/pc-tools.sh DIR     # beam-update, beam-app, beam-mcp and beam-record as static programs for any Linux
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
 cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
 ```
@@ -454,7 +455,8 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/signal`, `crates/gpu` | a change of the video mode in short steps; the effects over HDMI |
 | `crates/saves` | states of games: what is in such a file, and where on the card it lies |
 | `crates/memory` | copying and comparing memory, fast on the Pi's processor |
-| `crates/tool` | `beam-update` |
+| `crates/tool` | `beam-update`, and `beam-app` for those who [write an app](docs/apps.md) |
+| `crates/beam-app`, `examples/hello-app` | what an app links, and one to begin with: not under Beam's GPL |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds beam-update, beam-mcp and beam-record for any Linux PC, static, with the licenses of what is in them: scripts/pc-tools.sh DIR
+# Builds beam-update, beam-app, beam-mcp and beam-record for any Linux PC, static, with the licenses of what is in them: scripts/pc-tools.sh DIR
 # makes DIR/beam-tools-x86_64-linux.tar.gz and DIR/beam-tools-aarch64-linux.tar.gz.
 # Needs the targets x86_64-unknown-linux-musl and aarch64-unknown-linux-musl of Rust, and no compiler for C: Rust brings musl and a linker.
 set -eu
@@ -17,7 +17,7 @@ for cpu in x86_64 aarch64; do
     dir=target/pc-tools/$name
     rm -rf "$dir"
     mkdir "$dir"
-    for program in beam-update beam-mcp beam-record; do
+    for program in beam-update beam-app beam-mcp beam-record; do
         file=target/$cpu-unknown-linux-musl/release/$program
         # Static, or it isn't for any Linux.
         ! readelf -d "$file" | grep NEEDED || { echo "$program needs a library" >&2; exit 1; }

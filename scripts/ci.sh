@@ -10,7 +10,7 @@ export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 deps=(base-devel git rustup)
 case "${1:-}" in
     test) deps+=(mtools dosfstools exfatprogs python openssh samba) ;;
-    qemu) deps+=(qemu-system-aarch64 qemu-hw-usb-redirect python openssh dtc mtools dosfstools exfatprogs ffmpeg samba) ;;
+    qemu) deps+=(qemu-system-aarch64 qemu-user qemu-hw-usb-redirect python openssh dtc mtools dosfstools exfatprogs ffmpeg samba) ;;
     image) deps+=(mtools dosfstools python zip) ;;
     *) sed -n '2,5p' "$0"; exit 2 ;;
 esac
@@ -36,6 +36,7 @@ qemu)
     scripts/qemu-test.py
     scripts/emu-qemu-test.py
     scripts/usb-qemu-test.py
+    scripts/app_test.py
     ;;
 image)
     out=$(realpath -m "${2:?output directory}")
