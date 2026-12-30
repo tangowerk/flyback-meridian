@@ -190,7 +190,9 @@ impl Film {
         let has = |t| self.data.has(t);
         // Without all that near materials need the baked light alone.
         let near = [Texture::Facing, Texture::Mask, Texture::Near0, Texture::Near1, Texture::Near2, Texture::Near3].into_iter().all(has);
-        let land = Land { near: if near { moment.land.near } else { 0.0 }, fine: if has(Texture::Fine) { moment.land.fine } else { [0.0; 3] }, ..moment.land };
+        let night = moment.mood.night > 0.0 && has(Texture::BakedNight) && has(Texture::FineNight);
+        // Nobody sees what the ground is made of in the dark.
+        let land = Land { near: if near && !night { moment.land.near } else { 0.0 }, fine: if has(Texture::Fine) { moment.land.fine } else { [0.0; 3] }, ..moment.land };
         let (slots, rest) = room.split_at_mut(self.plan.pictures);
         let squares = self.plan.squares;
         let seen = self.ground.see(&moment.camera, heights, &land, slots.get_mut(squares..squares + SQUARES * ground::SLOT)?, self.room + squares as u32, self.indices);
@@ -212,7 +214,12 @@ impl Film {
         let mut lights = Vec::new();
         let known = [Texture::Atlas, Texture::Glow, Texture::Facing].into_iter().all(has);
         let things = if known { self.data.things.see(&moment.camera, self.file, moment.mood.lamps > 0.0, self.quad, &mut items, &mut lights) } else { Default::default() };
-        items.extend(&seen.items);
+        items.extend(seen.items.iter().map(|&i| match i.name {
+            Name::Far if night => Item { name: Name::Dusk, ..i },
+            Name::FarFine if night => Item { name: Name::DuskFine, ..i },
+            Name::FarEdge if night => Item { name: Name::DuskEdge, ..i },
+            _ => i,
+        }));
         items.push(Item { corners: self.sea, count: Count::Plain { corners: (SEA_PARTS * SEA_PARTS * 6) as u32, instances: 1 }, in_mirror: false, ..Item::full(Name::Water) });
         items.push(Item::full(Name::Sky));
         if moment.mood.stars > 0.0 {

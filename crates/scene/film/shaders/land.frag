@@ -1,5 +1,5 @@
 in vec3 at;
-uniform sampler2D baked, baked_night;
+uniform sampler2D baked, baked_night, fine_night;
 #if defined FINE || defined EDGE
 uniform sampler2D fine;
 uniform vec4 finer; // its corner, 1 / side; w: 1 / metres from one picture to the other, by the side
@@ -29,7 +29,15 @@ void main() {
     c = mix(c, texture(fine, f).rgb * 4., clamp(min(e.x, e.y) * finer.w, 0., 1.));
 #endif
 #ifdef NIGHTFALL
-    c = mix(c, texture(baked_night, where).rgb, sun.w);
+#ifdef FINE
+    vec3 dark = texture(fine_night, (at.xz - finer.xy) * finer.z).rgb;
+#else
+    vec3 dark = texture(baked_night, where).rgb;
+#endif
+#ifdef EDGE
+    dark = mix(dark, texture(fine_night, f).rgb, clamp(min(e.x, e.y) * finer.w, 0., 1.));
+#endif
+    c = mix(c, dark, sun.w);
 #endif
 #ifdef NEAR
     vec3 v = at - eye.xyz;

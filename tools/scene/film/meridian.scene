@@ -180,9 +180,9 @@ cloud last_rise+0 0.35
 
 # By the ship once more, and then only the stars.
 shot finale+0
-eye finale+0      @pad  38 1.8  20
-eye last_stroke+0 @pad  44 2.0  26
-eye last_stroke+6 @pad  45 2.0  27
+eye finale+0      @pad  34 1.8  12
+eye last_stroke+0 @pad  38 2.0  15
+eye last_stroke+6 @pad  38 2.0  15.5
 to  finale+0      @pad   0  5    0
 to  final_chord+0 @pad   0  9    0
 to  last_stroke+0 @pad   0 34    0
