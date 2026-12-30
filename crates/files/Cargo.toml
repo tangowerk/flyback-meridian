@@ -9,3 +9,6 @@ repository.workspace = true
 [dependencies]
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 luneo-beam-home = { path = "../beam" }
+
+[dev-dependencies]
+luneo-beam-menu = { path = "../menu" }

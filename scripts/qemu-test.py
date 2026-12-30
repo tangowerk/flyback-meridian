@@ -6806,9 +6806,10 @@ KEPT_CARD = ROOT / "target/test-kept-card.img"
 
 
 def test_kept():
-    """What was set right before another kernel starts is there in that one: it isn't saved at once."""
+    """What is set gets on the card while a game runs and while a file is written, and right before another kernel or a restart it isn't lost, although
+    it isn't saved at once."""
     def set_and_go(_, wait, port):
-        ask = asker(wait, port)[1]
+        answered, ask = asker(wait, port)
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
         ask("setting|volume", 'Ok("Some(Setting { value: 100')
         ask("set|volume|40", 'Ok("done")')
@@ -6816,7 +6817,29 @@ def test_kept():
         assert wait("address 10.0.2.15/24", 2), "the next kernel didn't start"
         ask("setting|volume", 'Ok("Some(Setting { value: 40')
 
-    make_card(KEPT_CARD)
+        ask("start|/games/c64/Probe.prg", 'Ok("done")')
+        ask("set|volume|50", 'Ok("done")')
+        assert wait("settings 2 saved", timeout=20), "not saved while a game runs"
+        # The shell always wants the card for something else.
+        ask("folder|/home", 'Ok("done")')
+        ask("pour|/home/long.bin|64|8", 'Ok("')
+        ask("freeze|", 'Ok("done")')
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        press("=2c", "@0.5", *typed("cp /home/long.bin /home/more.bin; echo so weit > /home/after.txt"), ENTER)
+        ask("set|volume|60", 'Ok("done")')
+        assert wait("settings 3 saved", timeout=60), "not saved while a file is written"
+        ask("entry|/home/after.txt", "Err(NotFound)")
+        end = time.monotonic() + 120
+        while not answered("entry|/home/after.txt", 'Ok("Entry', 2):
+            assert time.monotonic() < end, "the file isn't copied"
+
+        ask("set|volume|70", 'Ok("done")')
+        press("=4c+e0+e2")
+        assert wait("restart by Ctrl+Alt+Del") and wait("address 10.0.2.15/24", 3, timeout=40), "no restart"
+        ask("setting|volume", 'Ok("Some(Setting { value: 70')
+        assert "all at once" not in wait.log()
+
+    fill_states(KEPT_CARD)
     log = run("settings before a restart", "keys", "ready", set_and_go, ("-drive", f"if=sd,format=raw,file={KEPT_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
 
@@ -6889,7 +6912,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net")}
+NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net", "kept")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}

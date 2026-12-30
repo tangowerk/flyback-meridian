@@ -411,10 +411,20 @@ impl Menu {
 
     /// The settings to write, once, when somebody is done changing them.
     pub fn unsaved(&mut self, now: u64) -> Option<Settings> {
-        let busy = matches!(self.page, Page::Position { .. } | Page::Shape { .. } | Page::Trial { .. } | Page::Effects);
-        self.changed.take_if(|at| !busy && now >= *at + SAVE_US)?;
+        let done = self.is_unsaved();
+        self.changed.take_if(|at| done && now >= at.saturating_add(SAVE_US))?;
         self.settings.number = self.settings.number.wrapping_add(1);
         Some(self.settings)
+    }
+
+    /// Whether there are any. What somebody still tries doesn't count.
+    pub fn is_unsaved(&self) -> bool {
+        self.changed.is_some() && !matches!(self.page, Page::Position { .. } | Page::Shape { .. } | Page::Trial { .. } | Page::Effects)
+    }
+
+    /// The last ones didn't get on the card. The next ones go into the same file: the other one is whole.
+    pub fn not_saved(&mut self) {
+        self.settings.number = self.settings.number.wrapping_sub(1);
     }
 
     /// The same at once: the device is about to restart.
