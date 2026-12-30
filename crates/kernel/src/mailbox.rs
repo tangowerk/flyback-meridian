@@ -161,6 +161,13 @@ fn note(value: u32) {
 /// Sends a whole message, whose answer `answer` has in a later turn: for what takes the firmware long. One at a time. If the firmware never
 /// answered the one before, that memory is still its own: nothing is sent, and `answer` says `Timeout` again.
 pub fn send(m: Message) {
+    // Behind the one that was sent aside: whoever did that has no more use for it, now that the signal changes.
+    if ASIDE.swap(false, Relaxed) {
+        // SAFETY: nobody else has a reference.
+        *unsafe { NEXT.get() } = m;
+        WAITS.store(true, Relaxed);
+        return;
+    }
     if is_busy() {
         return;
     }
@@ -180,6 +187,33 @@ pub fn send(m: Message) {
     }
 }
 
+/// The message under way isn't one for the display.
+static ASIDE: AtomicBool = AtomicBool::new(false);
+/// One that goes as soon as the firmware is done with that.
+static NEXT: Global<Message> = Global::new(Message([0; WORDS]));
+static WAITS: AtomicBool = AtomicBool::new(false);
+
+/// The same for others than the display, which goes first. False: later.
+pub fn send_aside(m: Message) -> bool {
+    if is_busy() {
+        return false;
+    }
+    send(m);
+    ASIDE.store(true, Relaxed);
+    true
+}
+
+pub fn answer_aside() -> Option<Result<&'static [u32; WORDS], Error>> {
+    if !ASIDE.load(Relaxed) {
+        return Some(Err(Error::Refused));
+    }
+    let answer = answer();
+    if answer.is_some() {
+        ASIDE.store(false, Relaxed);
+    }
+    answer
+}
+
 /// Whether the firmware is at a message from `send`: others have to wait behind it.
 pub fn is_busy() -> bool {
     REQUEST.load(Relaxed) != 0
@@ -187,6 +221,16 @@ pub fn is_busy() -> bool {
 
 /// The answer to `send`, once.
 pub fn answer() -> Option<Result<&'static [u32; WORDS], Error>> {
+    if WAITS.load(Relaxed) {
+        arrived()?.ok();
+        WAITS.store(false, Relaxed);
+        // SAFETY: nobody else has a reference.
+        send(Message(unsafe { NEXT.get() }.0));
+    }
+    arrived()
+}
+
+fn arrived() -> Option<Result<&'static [u32; WORDS], Error>> {
     if !is_busy() {
         return None;
     }

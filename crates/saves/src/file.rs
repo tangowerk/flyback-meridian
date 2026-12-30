@@ -93,36 +93,141 @@ fn number<const N: usize>(data: &[u8], at: usize) -> [u8; N] {
 
 /// `picture` with this many pixels in a line, of which the small one takes the mean of 4x4. `head.state` is set here.
 pub fn pack(head: &Head, picture: &[u32], width: usize, state: &[u8]) -> Vec<u8> {
-    let squeezed = lz4_flex::block::compress(state);
-    let packed = squeezed.len() < state.len() - state.len() / WORTH;
-    let (raw, state) = if packed { (state.len(), &squeezed[..]) } else { (0, state) };
-    let mut out = vec![0; HEAD * BLOCK + state.len().next_multiple_of(BLOCK)];
-    let (first, rest) = out.split_at_mut(BLOCK);
-    let (small, place) = rest.split_at_mut(THUMB_BLOCKS * BLOCK);
-    place[..state.len()].copy_from_slice(state);
-    for (i, out) in small.as_chunks_mut::<2>().0.iter_mut().take(THUMB.0 * THUMB.1).enumerate() {
-        let (x, y) = (i % THUMB.0 * 4, i / THUMB.0 * 4);
-        let mut parts = [0; 3];
-        for p in (0..16).filter(|j| x + j % 4 < width).filter_map(|j| picture.get((y + j / 4) * width + x + j % 4)) {
-            (0..3).for_each(|c| parts[c] += p >> (16 - 8 * c) & 255);
+    let mut packer = Packer::new(head, picture, width, state);
+    packer.step(usize::MAX);
+    packer.finish()
+}
+
+/// Makes such a file bit by bit, for whoever has something else to do meanwhile.
+pub struct Packer<S> {
+    title: String,
+    state: S,
+    /// Bytes of the state that have been looked at.
+    done: usize,
+    /// From here to `done` they are the literals of a sequence that has no end yet.
+    literals: usize,
+    /// The file, whose first block comes last.
+    out: Vec<u8>,
+}
+
+impl<S: AsRef<[u8]>> Packer<S> {
+    pub fn new(head: &Head, picture: &[u32], width: usize, state: S) -> Self {
+        let mut out = vec![0; HEAD * BLOCK];
+        let (first, small) = out.split_at_mut(BLOCK);
+        for (i, out) in small.as_chunks_mut::<2>().0.iter_mut().take(THUMB.0 * THUMB.1).enumerate() {
+            let (x, y) = (i % THUMB.0 * 4, i / THUMB.0 * 4);
+            let mut parts = [0; 3];
+            for p in (0..16).filter(|j| x + j % 4 < width).filter_map(|j| picture.get((y + j / 4) * width + x + j % 4)) {
+                (0..3).for_each(|c| parts[c] += p >> (16 - 8 * c) & 255);
+            }
+            let [r, g, b] = parts.map(|p| p / 16);
+            *out = ((r >> 3 << 11 | g >> 2 << 5 | b >> 3) as u16).to_le_bytes();
         }
-        let [r, g, b] = parts.map(|p| p / 16);
-        *out = ((r >> 3 << 11 | g >> 2 << 5 | b >> 3) as u16).to_le_bytes();
+        first[8..16].copy_from_slice(&head.game.to_le_bytes());
+        first[16..24].copy_from_slice(&head.time.to_le_bytes());
+        first[24..28].copy_from_slice(&head.number.to_le_bytes());
+        Self { title: head.title.clone(), state, done: 0, literals: 0, out }
     }
-    first[..8].copy_from_slice(if packed { PACKED } else { PLAIN });
-    first[8..16].copy_from_slice(&head.game.to_le_bytes());
-    first[16..24].copy_from_slice(&head.time.to_le_bytes());
-    first[24..28].copy_from_slice(&head.number.to_le_bytes());
-    first[28..32].copy_from_slice(&(state.len() as u32).to_le_bytes());
-    first[32..40].copy_from_slice(&sum(small).to_le_bytes());
-    first[40..48].copy_from_slice(&sum(state).to_le_bytes());
-    let title = &head.title[..head.title.floor_char_boundary(TITLE)];
-    first[48] = title.len() as u8;
-    first[UNPACKED..][..4].copy_from_slice(&(raw as u32).to_le_bytes());
-    first[NUMBERS..][..title.len()].copy_from_slice(title.as_bytes());
-    let check = sum(&first[..SUM]);
-    first[SUM..].copy_from_slice(&check.to_le_bytes());
-    out
+
+    /// Packs so many bytes more. True: that was all.
+    pub fn step(&mut self, bytes: usize) -> bool {
+        let state = self.state.as_ref();
+        let end = self.done.saturating_add(bytes).min(state.len());
+        let block = lz4_flex::block::compress(&state[self.done..end]);
+        // Each block ends with literals only, and the next one begins with some. Made one sequence of these, all of them are one block.
+        if let Some(Ends { first, literals, last, left }) = ends(&block) {
+            let all = self.literals..self.done + literals;
+            put_length(&mut self.out, all.len(), block[0] & 15);
+            self.out.extend(&state[all]);
+            self.out.extend(&block[first + literals..last]);
+            self.literals = end - left;
+        }
+        self.done = end;
+        end == state.len()
+    }
+
+    /// The rest, and the file.
+    pub fn finish(mut self) -> Vec<u8> {
+        while !self.step(usize::MAX) {}
+        let (state, mut out) = (self.state.as_ref(), self.out);
+        let rest = &state[self.literals..];
+        put_length(&mut out, rest.len(), 0);
+        out.extend(rest);
+        let packed = out.len() - HEAD * BLOCK < state.len() - state.len() / WORTH;
+        if !packed {
+            out.truncate(HEAD * BLOCK);
+            out.extend(state);
+        }
+        let (raw, len) = (if packed { state.len() } else { 0 }, out.len() - HEAD * BLOCK);
+        let (small, inside) = (sum(&out[BLOCK..HEAD * BLOCK]), sum(&out[HEAD * BLOCK..]));
+        out.resize((HEAD * BLOCK + len).next_multiple_of(BLOCK), 0);
+        let first = &mut out[..BLOCK];
+        first[..8].copy_from_slice(if packed { PACKED } else { PLAIN });
+        first[28..32].copy_from_slice(&(len as u32).to_le_bytes());
+        first[32..40].copy_from_slice(&small.to_le_bytes());
+        first[40..48].copy_from_slice(&inside.to_le_bytes());
+        let title = &self.title[..self.title.floor_char_boundary(TITLE)];
+        first[48] = title.len() as u8;
+        first[UNPACKED..][..4].copy_from_slice(&(raw as u32).to_le_bytes());
+        first[NUMBERS..][..title.len()].copy_from_slice(title.as_bytes());
+        let check = sum(&first[..SUM]);
+        first[SUM..].copy_from_slice(&check.to_le_bytes());
+        out
+    }
+}
+
+/// The beginning of a sequence: how many literals, and the lower half of the first byte, which is about what comes behind them.
+fn put_length(out: &mut Vec<u8>, literals: usize, low: u8) {
+    out.push((literals.min(15) as u8) << 4 | low);
+    if let Some(mut more) = literals.checked_sub(15) {
+        while more >= 255 {
+            out.push(255);
+            more -= 255;
+        }
+        out.push(more as u8);
+    }
+}
+
+/// Of a block: where the first literals are and how many, where the last sequence begins and how many literals it has.
+struct Ends {
+    first: usize,
+    literals: usize,
+    last: usize,
+    left: usize,
+}
+
+/// `None`: there is only one sequence, all literals. Only for what `compress` has made.
+fn ends(block: &[u8]) -> Option<Ends> {
+    // A length with what follows it, if there is more.
+    let long = |at: &mut usize, n: u8| {
+        let mut all = n as usize;
+        if n < 15 {
+            return all;
+        }
+        loop {
+            let more = block[*at];
+            *at += 1;
+            all += more as usize;
+            if more != 255 {
+                return all;
+            }
+        }
+    };
+    let (mut at, mut begin) = (0, None);
+    loop {
+        let last = at;
+        let token = block[at];
+        at += 1;
+        let literals = long(&mut at, token >> 4);
+        let (first, of_first) = *begin.get_or_insert((at, literals));
+        at += literals;
+        if at == block.len() {
+            return (last > 0).then_some(Ends { first, literals: of_first, last, left: literals });
+        }
+        // How far back, and how much from there.
+        at += 2;
+        long(&mut at, token & 15);
+    }
 }
 
 /// From the first block.
