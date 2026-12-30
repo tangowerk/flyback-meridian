@@ -6405,7 +6405,8 @@ def call(folder, server, guest, qmp_path, wait, port):
             subprocess.run([sz, "-q", "there.bin"], cwd=folder, stdin=there, stdout=there, timeout=60, check=True)
             time.sleep(2)
             (back := pathlib.Path(folder, "back")).mkdir()
-            press("=42", *typed("f"), "@0.3", *typed("s"), "@0.3", *typed("z"), "@0.3", *typed("there.bin"), ENTER)
+            # Each question comes first: a letter too early goes to the other side, and the h of the name would hang up.
+            press("=42", "@1", *typed("f"), "@1", *typed("s"), "@1", *typed("z"), "@1", *typed("there.bin"), ENTER)
             subprocess.run([rz, "-q"], cwd=back, stdin=there, stdout=there, timeout=60, check=True)
             assert (back / "there.bin").read_bytes() == CALL_FILE
             time.sleep(1)
