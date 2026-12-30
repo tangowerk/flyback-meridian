@@ -27,6 +27,8 @@ pub struct Show {
     loading: Option<(String, usize, usize, usize, u64)>,
     /// Percent: air, exposure, contrast, saturation, bloom. 0: as it is.
     look: [usize; 5],
+    /// `weave|PATH|VIEW`: both fields of the same moment, each in its own lines of one picture with twice as many.
+    weave: bool,
     /// Instead: from where on and how long it plays, in 1/100 s, and whether one hears it.
     playing: Option<(usize, usize, bool)>,
     line: String,
@@ -43,11 +45,9 @@ impl Show {
     /// VIEW from 1000 on: what the scene file shows at a hundredth of so many seconds.
     /// `film|PATH|VIEW|COUNT|AIR|EXPOSURE|CONTRAST|SATURATION|BLOOM`: loads the file and draws that view so many times, for `scene::part`. True if it was this.
     pub fn ask(&mut self, line: &str) -> bool {
-        let (rest, plays) = match (line.strip_prefix("film|"), line.strip_prefix("play|")) {
-            (Some(rest), _) => (rest, false),
-            (_, Some(rest)) => (rest, true),
-            _ => return false,
-        };
+        let Some((what @ ("film" | "play" | "weave"), rest)) = line.split_once('|') else { return false };
+        let plays = what == "play";
+        self.weave = what == "weave";
         let mut parts = rest.split('|');
         let path = parts.next().unwrap_or("").into();
         let [view, count] = core::array::from_fn(|_| parts.next().and_then(|n| n.parse().ok()).unwrap_or(0));
@@ -91,7 +91,7 @@ impl Show {
                             }
                             answer
                         }
-                        None => draw(*done, *view, *count, self.look, gpu),
+                        None => draw(*done, *view, *count, self.look, self.weave, gpu),
                     }
                     .unwrap_or("not drawn")
                 }
@@ -136,7 +136,13 @@ fn moment(land: Land, (to_sun, sun, sky): Light, view: usize, seconds: f32, look
     Moment { camera: Camera::looking(eye, to, 0.75, 0.5), seconds, mood, land, ship: Some(ship) }
 }
 
-fn draw(file: usize, view: usize, count: usize, look: [usize; 5], gpu: &mut Gpu) -> Option<&'static str> {
+/// A line of a field lies a quarter of the distance between two of them above or below the middle of its pixels: how far the picture is moved for it, of its height.
+fn half_line(lower: bool) -> f32 {
+    let lines = if lower { -0.25 } else { 0.25 };
+    lines / SIZE[1] as f32
+}
+
+fn draw(file: usize, view: usize, count: usize, look: [usize; 5], weave: bool, gpu: &mut Gpu) -> Option<&'static str> {
     if !gpu.take() {
         return Some("no graphics chip");
     }
@@ -146,23 +152,29 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], gpu: &mut Gpu)
     let Some(mut film) = Film::new(data, start as u32, room, (start + FILE) as u32, SIZE) else { return Some("a damaged file") };
     mmu::clean_invalidate(start, heap::GUEST.end - start);
     println!("SCENE film: made in {} ms", (time::micros() - begin) / 1000);
-    let bytes = SIZE[0] * SIZE[1] * 4;
+    let (count, fields) = if weave { (2, 2) } else { (count.max(1), 1) };
+    let bytes = SIZE[0] * SIZE[1] * 4 * fields;
     if PICTURE[0].load(Relaxed) == 0 {
         let pixels: &'static mut [u32] = Vec::leak(vec![0; crate::scene::LARGEST / 4 + 1024]);
         PICTURE[0].store((pixels.as_ptr() as usize).next_multiple_of(4096), Relaxed);
     }
     PICTURE[1].store(bytes, Relaxed);
-    let page = Surface::page(PICTURE[0].load(Relaxed) as u32, SIZE[0], SIZE[1], SIZE[0] * 4);
+    let page = |field: usize| Surface::page((PICTURE[0].load(Relaxed) + field * SIZE[0] * 4) as u32, SIZE[0], SIZE[1], SIZE[0] * 4 * fields);
     let land = film.land(NEAR);
     let Some(light) = film.light() else { return Some("the file has no light") };
     let script = Script::read(&data[film.data().scene.clone()]).filter(|_| view >= TIMES);
     let (mut cpu, mut all, mut done, begin) = (Spread::NONE, Spread::NONE, 0u64, time::micros());
     let mut each: Vec<[u64; 2]> = Vec::new();
-    while done < count.max(1) as u64 && time::micros() < begin + LONGEST_US {
+    while done < count as u64 && time::micros() < begin + LONGEST_US {
         let now = time::micros();
-        let usual = moment(land, light, view, done as f32 * 0.02, look);
-        let now_ = script.as_ref().map_or(usual, |s| s.at(view as f32 / 100.0 + done as f32 * 0.02, &usual.mood, &land));
-        let (tasks, written, counts) = film.write(data, room, &now_, page)?;
+        let (passed, field) = if weave { (0.0, done as usize) } else { (done as f32 * 0.02, 0) };
+        let usual = moment(land, light, view, passed, look);
+        let mut what = script.as_ref().map_or(usual, |s| s.at(view as f32 / 100.0 + passed, &usual.mood, &land));
+        if weave {
+            what.camera.down = half_line(field == 1);
+        }
+        let page = page(field);
+        let (tasks, written, counts) = film.write(data, room, &what, page)?;
         for (from, len) in written {
             mmu::clean(start + FILE + from, len);
         }
@@ -170,7 +182,7 @@ fn draw(file: usize, view: usize, count: usize, look: [usize; 5], gpu: &mut Gpu)
         each.resize(tasks.len(), [0; 2]);
         let mut us = 0;
         for (task, sum) in tasks.iter().zip(&mut each) {
-            let target = if Some(task) == tasks.last() { (page.address as usize, bytes) } else { (0, 0) };
+            let target = if Some(task) == tasks.last() { (PICTURE[0].load(Relaxed), bytes) } else { (0, 0) };
             gpu.begin(Work { bin: task.commands.bin, render: task.commands.render, lists: task.lists, more: task.more, state: task.state, target });
             if !finish(gpu) {
                 return Some("the graphics chip gave up");
@@ -379,7 +391,7 @@ fn play(file: usize, (from, length, loud): (usize, usize, bool), gpu: &mut Gpu, 
                 let begin = time::micros();
                 let mut what = script.at(seconds as f32, &usual, &land);
                 if interlaced {
-                    what.camera.down = if lower { -0.25 } else { 0.25 } / lines as f32;
+                    what.camera.down = half_line(lower);
                 }
                 let (step, first_line) = if interlaced { (2, usize::from(lower)) } else { (1, 0) };
                 let pitch = display.fb.pitch;
