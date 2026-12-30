@@ -127,7 +127,7 @@ impl Nes {
 
     // Addresses.
 
-    #[inline(always)]
+    #[inline(never)]
     fn zp(&mut self) -> u16 {
         self.next() as u16
     }
@@ -173,14 +173,14 @@ impl Nes {
     /// Reads, writes the same back, and writes what comes out.
     #[inline(always)]
     fn change(&mut self, at: u16, how: impl FnOnce(&mut Cpu, u8) -> u8) -> u8 {
-        let old = self.read(at);
+        let old = self.read_apart(at);
         self.write(at, old);
         let new = how(&mut self.cpu, old);
         self.write(at, new);
         new
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn branch(&mut self, taken: bool) {
         let by = self.next() as i8;
         if !taken {
@@ -193,7 +193,7 @@ impl Nes {
         self.read(self.cpu.pc);
         let to = self.cpu.pc.wrapping_add_signed(by as i16);
         if to & 0xFF00 != self.cpu.pc & 0xFF00 {
-            self.read(self.cpu.pc & 0xFF00 | to & 0xFF);
+            self.read_apart(self.cpu.pc & 0xFF00 | to & 0xFF);
         }
         self.cpu.pc = to;
     }
@@ -246,7 +246,7 @@ impl Nes {
         macro_rules! with {
             ($at:expr, |$c:ident, $v:ident| $do:expr) => {{
                 let at = $at;
-                let $v = self.read(at);
+                let $v = self.read_apart(at);
                 let $c = &mut self.cpu;
                 $do;
             }};
@@ -284,7 +284,7 @@ impl Nes {
         // The byte behind the opcode.
         macro_rules! imm { () => {{ let at = self.cpu.pc; self.cpu.pc = at.wrapping_add(1); at }} }
         // Without anything behind the opcode: the next byte is read and thrown away.
-        macro_rules! implied { (|$c:ident| $do:expr) => {{ self.read(self.cpu.pc); let $c = &mut self.cpu; $do; }} }
+        macro_rules! implied { (|$c:ident| $do:expr) => {{ self.read_apart(self.cpu.pc); let $c = &mut self.cpu; $do; }} }
         macro_rules! zp { () => { self.zp() } }
         macro_rules! zpx { () => { self.zp_at(self.cpu.x) } }
         macro_rules! zpy { () => { self.zp_at(self.cpu.y) } }

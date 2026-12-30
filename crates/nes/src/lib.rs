@@ -287,7 +287,14 @@ impl Nes {
         value
     }
 
-    #[inline(always)]
+    /// The same as [`Nes::read`], for the many places in the processor's instructions: `step` has to fit into the cache for code.
+    #[inline(never)]
+    pub(crate) fn read_apart(&mut self, at: u16) -> u8 {
+        self.read(at)
+    }
+
+    /// Not inline, as it is in a hundred places: with it `step` was larger than the processor's cache for code.
+    #[inline(never)]
     pub(crate) fn write(&mut self, at: u16, value: u8) {
         self.begin(true);
         self.bus = value;
