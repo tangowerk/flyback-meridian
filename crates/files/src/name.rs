@@ -126,12 +126,7 @@ pub(crate) fn text(short: &Short, small: u8) -> String {
     out
 }
 
-/// Files in the root folder that the Pi starts from, or that say how.
-pub(crate) fn is_vital(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    let (stem, ending) = name.rsplit_once('.').unwrap_or((&name, ""));
-    matches!(ending, "elf" | "dat" | "dtb" | "cfg") || ending == "img" && stem.starts_with("kernel") || matches!(&name[..], "config.txt" | "tryboot.txt" | "cmdline.txt" | "bootcode.bin" | "update.pub")
-}
+pub(crate) use luneo_beam_home::places::is_vital;
 
 #[cfg(test)]
 mod tests {

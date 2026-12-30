@@ -40,6 +40,16 @@ pub const MOVED: &str = "/system/moved.txt";
 /// There while the file of the start runs. If it is there at a start, the one before didn't get through it.
 pub const BEGUN: &str = "/system/begun.txt";
 
+/// What was in `/tmp`, until it is gone.
+pub const OLD_TMP: &str = "/system/old-tmp";
+/// Empty after each start from the card.
+pub const TMP: &str = "/tmp";
+
+/// The user's folders, which are there from the first start on.
+pub const USERS: [&str; 9] = ["/games", "/roms", "/saves", "/music", "/pictures", "/apps", "/home", BIN, TMP];
+/// The user's scripts. They were in the other one until 2026-12.
+pub const BIN: &str = "/home/bin";
+pub const OLD_BIN: &str = "/programs";
 /// The user's own: runs with the start.
 pub const AUTOEXEC: &str = "/home/autoexec.sh";
 
@@ -109,6 +119,22 @@ pub fn is_ours(path: &str) -> bool {
     (is_in(path, SYSTEM) || is_in(path, OLD_FOLDERS[0])) && !(is_in(path, FIRMWARE) && names(path).count() > names(FIRMWARE).count())
 }
 
+/// Files in the root that the Pi starts from, or that say how: nobody may remove them.
+pub fn is_vital(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let (stem, ending) = name.rsplit_once('.').unwrap_or((&name, ""));
+    matches!(ending, "elf" | "dat" | "dtb" | "cfg") || ending == "img" && stem.starts_with("kernel") || matches!(&name[..], "config.txt" | "tryboot.txt" | "cmdline.txt" | "bootcode.bin" | "update.pub")
+}
+
+/// Whether something in the root isn't the user's: it is only listed for whoever asks for all.
+pub fn is_inner(name: &str) -> bool {
+    let name = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    // A file of the user's may end like one of the firmware's.
+    let is_pi = is_vital(&name) && (name.ends_with(".img") || ["start", "fixup", "bcm2", "beam-", "config.", "tryboot.", "cmdline.", "bootcode.", "update."].iter().any(|s| name.starts_with(s)));
+    let root = |path: &str| path.strip_prefix('/').is_some_and(|p| p.eq_ignore_ascii_case(&name));
+    is_pi || matches!(&name[..], "overlays" | "kernel.new" | "system volume information") || [SYSTEM, TMP].iter().chain(&OLD_FOLDERS).chain(&OLD_HOME).any(|p| root(p)) || TEXTS.iter().any(|t| root(t.0))
+}
+
 /// Whether nobody gets to read it. By the name alone, wherever in our folders that is, and also by the short one that a FAT card has for a longer one.
 pub fn is_secret(path: &str) -> bool {
     let Some(name) = names(path).last() else { return false };
@@ -124,6 +150,16 @@ pub fn is_followed(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whose_it_is_in_the_root() {
+        for name in ["config.txt", "KERNEL8.IMG", "kernelb.img", "KERNEL.NEW", "start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb", "overlays", "System", "ssh", "firmware", "BEAM-A.CFG", "beam-home.txt", "beam-start.txt", "licenses.txt", "LICENCE.broadcom", "tmp", "update.pub"] {
+            assert!(is_inner(name), "{name}");
+        }
+        for name in USERS.iter().filter(|f| **f != TMP).map(|f| &f[1..]).chain(["programs", "usb", "net", "c64", "map.dat", "game.cfg", "disk.img", "notes.txt", "starts", "systems", "config"]) {
+            assert!(!is_inner(name), "{name}");
+        }
+    }
 
     #[test]
     fn who_may_do_what() {

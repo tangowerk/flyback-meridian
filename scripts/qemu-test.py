@@ -7361,6 +7361,55 @@ def test_system():
         assert has("ssh/authorized_keys") == has("system/ssh/authorized_keys") == old["ssh/authorized_keys"]
 
 
+TIDY_CARD = ROOT / "target/test-tidy-card.img"
+
+
+def test_tidy():
+    """A start from the card: /tmp is empty, the user's folders are there, scripts come from /programs to /home/bin, and `ls /` has only what is the user's."""
+    fill_states(TIDY_CARD)
+    card = f"{TIDY_CARD}@@1048576"
+    has = lambda path: subprocess.run(["mtype", "-i", card, f"::{path}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    files = {"tmp/a.txt": b"old", "tmp/deep/er/b.txt": b"old", "programs/one.sh": b"echo one > /home/one.txt\n", "programs/two.sh": b"echo old\n", "programs/more/three.sh": b"echo three\n",
+             "home/bin/two.sh": b"echo new > /home/two.txt\n", "system/old-tmp/left.txt": b"the power went", "saves/C64/C64.CFG": b"run-ahead 1\n", "map.dat": b"mine"}
+    with tempfile.TemporaryDirectory() as tmp:
+        for path, data in files.items():
+            (file := pathlib.Path(tmp, path)).parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", card, *(str(p) for p in pathlib.Path(tmp).iterdir()), "::"], check=True)
+    extra = ("-drive", f"if=sd,format=raw,file={TIDY_CARD}")
+
+    def ram(_, wait, port):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        asker(wait, port)[1]("entry|/tmp/a.txt", 'Ok("Entry')
+
+    def go(_, wait, port):
+        assert wait("tidy: 2 things in /tmp go") and wait("tidy: /programs/one.sh is in /home/bin now") and wait("tidy: /programs/more is in"), "not tidy"
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        answered, ask = asker(wait, port)
+        for path in ("/tmp/a.txt", "/tmp/deep", "/system/old-tmp", "/programs/one.sh"):
+            ask(f"entry|{path}", "Err(NotFound)")
+        for path in ("/tmp", "/music", "/pictures", "/apps", "/home/bin/more/three.sh", "/programs/two.sh"):
+            ask(f"entry|{path}", 'Ok("Entry')
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        # The first key ends the start screen.
+        press("=2c", "@0.5", *typed("one; two; ls / > /home/ls.txt; ls -a / > /home/all.txt; ls /saves /saves/c64 > /home/saves.txt; echo so weit > /home/end.txt"), ENTER)
+        end = time.monotonic() + 40
+        while not answered("read|/home/end.txt|0", 'Ok("8 ', 1):
+            assert time.monotonic() < end, "it never ends"
+        time.sleep(1)
+
+    log = run("tidy, from RAM", "keys", "ready", ram, extra)
+    assert "tidy:" not in log
+    log += run("tidy", "keys", "ready", go, (*extra, *device_tree(0, 1700000000)))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    check_card(TIDY_CARD, behind=True)
+    assert has("home/one.txt") == b"one\n" and has("home/two.txt") == b"new\n"
+    shown, all = has("home/ls.txt").decode().split(), has("home/all.txt").decode().split()
+    assert shown == ["apps", "games", "home", "music", "pictures", "programs", "roms", "saves", "map.dat"], shown
+    assert {"tmp", "system", "config.txt", "kernel8.img", *shown} <= {n.lower() for n in all}, all
+    assert "c64" in has("home/saves.txt").decode() and "C64" not in has("home/saves.txt").decode(), has("home/saves.txt")
+
+
 AUTOEXEC_CARD = ROOT / "target/test-autoexec-card.img"
 
 
@@ -7714,7 +7763,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -7791,7 +7840,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

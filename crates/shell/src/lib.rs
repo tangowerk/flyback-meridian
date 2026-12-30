@@ -1347,6 +1347,10 @@ impl Shell {
         self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps() && l.names == spot.names() && (l.programs.is_some() || !spot.is_command())).map(|l| &l.entries[..])
     }
 
+    fn lists_root(&self) -> bool {
+        self.listing.as_ref().is_some_and(|l| l.folder.trim_matches('/').is_empty())
+    }
+
     fn complete(&mut self, back: bool) {
         if let Some((lines, at)) = &mut self.cycle {
             let n = lines.len();
@@ -1359,7 +1363,7 @@ impl Shell {
             self.tab = Some(back);
             return;
         };
-        let mut lines = spot.lines(&self.editor.text(), self.editor.cursor, &self.words(&spot), entries);
+        let mut lines = spot.lines(&self.editor.text(), self.editor.cursor, &self.words(&spot), entries, self.lists_root());
         if lines.is_empty() {
             return;
         }
@@ -1447,7 +1451,7 @@ impl Shell {
         let older = self.editor.history().find_map(|h| path::behind(h, &line).filter(|rest| !rest.is_empty()).map(|rest| (rest.into(), h.into())));
         older.or_else(|| {
             let spot = self.spot().filter(|s| !s.is_empty())?;
-            spot.hint(&line, &self.words(&spot), self.entries(&spot).unwrap_or(&[]))
+            spot.hint(&line, &self.words(&spot), self.entries(&spot).unwrap_or(&[]), self.lists_root())
         })
     }
 

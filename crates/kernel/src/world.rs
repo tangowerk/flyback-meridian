@@ -509,6 +509,10 @@ impl World for Turn<'_> {
                 };
                 list.map(|list| {
                     let mut list: Vec<Entry> = list.into_iter().map(|f| with_kind(f.entry)).collect();
+                    if path.split('/').find(|f| !f.is_empty()).is_some_and(|f| f.eq_ignore_ascii_case("saves")) {
+                        // Beam makes them with short names only, which are in capitals on a card.
+                        list.iter_mut().filter(|e| !e.name.contains(char::is_lowercase)).for_each(|e| e.name.make_ascii_lowercase());
+                    }
                     if at_home && path.trim_matches('/').is_empty() {
                         list.retain(|e| !home::moves(&e.name));
                         moved.into_iter().for_each(|e| insert(&mut list, e));
