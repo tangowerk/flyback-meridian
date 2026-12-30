@@ -75,8 +75,8 @@ they wouldn't find their states after a copy.
 - The disk has to be FAT32, `format` makes one of any size, with clusters of at most 32 KB. From exFAT a Raspberry Pi can't start. **One disk can be both**, Beam's home and what it starts from: `home /usb/NAME` first,
   then `bootdisk /usb/NAME`. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
 - **Or one disk with two partitions**, the best for a large one. It has files over 4 GB, and another computer it is plugged into has nothing to write where the system is, so pulling it out too early there can't hurt that.
-  `format 1 system T7` ERASES it and makes both; then `home /usb/T7`, and after the restart `bootdisk /usb/BEAM-SYSTEM`. Started from it, the small one is `/`, and the large one is Beam's home and `/usb/T7`. `eject` and pulling it out
-  always mean both.
+  `format 1 system T7` ERASES it and makes both; then `home /usb/T7`, and after the restart `bootdisk /usb/BEAM-SYSTEM`. Started from it, the small one is `/`, and the large one is Beam's home and `/usb/T7`. Pulling it out
+  always means both. So does `eject` when Beam was started from the card; while it runs from the disk, `eject` is refused: switch off before you pull it out.
 - Then switch off, take the card out, and switch on. Most Raspberry Pis look at the card first, so putting it back is the way back. Some look at USB first and start from the stick also with the card in; there
   pulling the stick out is the way back. `bootdisk` says which one yours is, or that it doesn't start from USB at all. Nothing in its bootloader is changed.
 - While Beam runs from the disk it doesn't touch the card. Settings and updates are those of the disk, an update is tried there and taken back if it fails, as on the card. SSH has to be paired anew.
