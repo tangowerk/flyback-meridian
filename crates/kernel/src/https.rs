@@ -4,6 +4,7 @@
 use crate::{card::{Shelf, User}, cores, date, println, rng, time};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::task::{Poll, ready};
+use luneo_beam_app::App;
 use luneo_beam_home::NO_HTTPS;
 use luneo_beam_net::Lines;
 use luneo_beam_secure::{FILE, FRESH, MOST_ASK, NAME};
@@ -110,7 +111,10 @@ impl Https {
             State::Asks(file, sum) => match shelf.is_ours(NAME, &sum) {
                 Poll::Pending => self.state = State::Asks(file, sum),
                 Poll::Ready(true) => self.state = State::Whole(file),
-                Poll::Ready(false) => self.lose(lines, &format!("{FILE}.app came neither with this Beam nor with an update: update Beam again"), true),
+                Poll::Ready(false) => {
+                    let why = App::read(&file).map_or_else(|why| format!(": {why}"), |_| " came neither with this Beam nor with an update: update Beam again".to_string());
+                    self.lose(lines, &format!("{FILE}.app{why}"), true);
+                }
             },
             State::Whole(mut file) => self.state = if cores::load_clerk(&mut file) { State::Moves } else { State::Whole(file) },
             State::Moves => match cores::clerk_answer().map(|_| cores::clerk_moved()) {

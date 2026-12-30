@@ -560,6 +560,14 @@ def with_data(app, data):
     return bytes(app).ljust(-(-len(app) // 512) * 512, b"\0") + data
 
 
+def program_sum(file):
+    """SHA-256 of the program, by which an app is known (crates/app, trust.rs): from the start of the file to where its own data begins."""
+    code, constants, words = struct.unpack_from("<3I", file, 16)
+    licence, side = struct.unpack_from("<2I", file, 32)
+    about, = struct.unpack_from("<I", file, 72)
+    return hashlib.sha256(file[:192 + (side & 0xFFFF) * (side >> 16) * 3 + code + constants + words + licence + about]).hexdigest()
+
+
 def test_bring():
     """An update brings apps: beside the kernel, for the kernel that comes after it, and none if there is no room."""
     card, key = f"{BRING_CARD}@@1048576", ROOT / "target/test.key"
@@ -581,6 +589,8 @@ def test_bring():
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
+        # This kernel doesn't know it: it was built later.
+        (tmp / "apps/weather.app").write_bytes(later := changed_app("weather", build=8000000000))
 
         def with_kernel(_, wait, port):
             assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -593,6 +603,8 @@ def test_bring():
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(BRING_CARD)
         assert names() == all_of_it and all(content(f"apps/{name}") == (tmp / "apps" / name).read_bytes() for name in all_of_it), names()
+        # But it came with an update that is signed: from now on it is Beam's own.
+        assert content("ssh/programs").decode() == f"WEATHER {program_sum(later)}\n", content("ssh/programs")
 
         # One for another Beam waits beside the one that this one has, and goes when its kernel doesn't come.
         (tmp / "other.app").write_bytes(other := changed_app("neogeo", contract=1000, build=9000000000))
@@ -6041,7 +6053,7 @@ def other_beams(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | viewer.app is no app. The built-in one runs'
+    ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | strange.app has another app in it | viewer.app is no app. The built-in one runs'
         ' | weather.app is for an older Beam: copy the one of this Beam into /apps | https.app, neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
@@ -6319,7 +6331,7 @@ def others(server, qmp_path, wait, port):
     ask("start|/apps/caller", 'Ok("done")')
     until_said("read|/caller/says", 'Ok("')
     ask("write|/caller/list|0|/music", 'Ok("done")')
-    until_said("read|/caller/says", 'Ok("23 \"Failed')
+    until_said("read|/caller/says", 'Ok("26 \\"Failed')
     ask("write|/caller/call|0|a.example", 'Ok("done")')
     until_said("passes|", 'Ok("? caller internet")')
     time.sleep(1)
@@ -6328,6 +6340,10 @@ def others(server, qmp_path, wait, port):
     press("=51", "@0.3", "=28")
     until_said("passes|", 'Ok("caller internet yes ')
     until_said("read|/caller/says", 'Ok("5 \"heard')
+    # This Ringlet came with an update, as the card says: it is Beam's own, and nobody is asked who made it.
+    ask("start|/apps/ringlet", 'Ok("done")')
+    assert wait("Ringlet comes from a file"), "it doesn't start"
+    assert "/apps/ringlet.app: by others" not in wait.log(), "taken for one by others"
     # One of Beam's that came neither with this kernel nor with an update: it is asked, too, and doesn't get what the real one has noted.
     ask("start|/apps/weather", 'Ok("done")')
     assert wait("/apps/weather.app: by others (\"unknown\")"), "taken for Beam's own"
@@ -6396,10 +6412,12 @@ def test_others():
         shutil.copy(hello, apps / "ghost.app")
         (apps / "caller.app").write_bytes(caller)
         # Another number of the build is another program.
-        ours = bytearray((ROOT / "target/apps/weather.app").read_bytes())
-        ours[56] ^= 1
-        ours[48:56] = struct.pack("<Q", app_sum(ours))
-        (apps / "weather.app").write_bytes(ours)
+        (apps / "weather.app").write_bytes(changed_app("weather", build=7))
+        later = changed_app("ringlet", build=8000000000)
+        (apps / "ringlet.app").write_bytes(later)
+        (ssh := pathlib.Path(tmp, "ssh")).mkdir()
+        (ssh / "programs").write_text(f"RINGLET {program_sum(later)}\n")
+        subprocess.run(["mcopy", "-s", "-i", card, ssh, "::"], check=True)
         taken = bytearray(hello.read_bytes().replace(b"HELLO\0", b"RADIO\0").replace(b"name: hello\n", b"name: radio\n"))
         taken[48:56] = struct.pack("<Q", app_sum(taken))
         (apps / "radio.app").write_bytes(taken)
