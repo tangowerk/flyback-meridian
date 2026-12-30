@@ -15,8 +15,13 @@ while [ "$n" -gt 0 ]; do
                 */registry/src/*) arg="metadata=$CARGO_PKG_NAME-$CARGO_PKG_VERSION" ;;
                 *) arg="metadata=$CARGO_PKG_NAME" ;;
             esac ;;
-        # Built for size, it takes 18 % longer on the Pi when the compiler works with a profile, whatever is in that.
-        -Cprofile-use=*) [ "${CARGO_PKG_NAME-}" != luneo-beam-ringlet ] || arg= ;;
+        # Only what computes a picture of a game works with the profile. In the shell and the kernel it makes 180 KB more of code that nobody waits for,
+        # and Ringlet, which is built for size, takes 18 % longer on the Pi with it.
+        -Cprofile-use=*)
+            case "${CARGO_PKG_NAME-}" in
+                badline-core | luneo-beam-a500 | luneo-beam-emu | luneo-beam-jit | luneo-beam-nes | luneo-beam-opl3 | luneo-beam-pc | luneo-beam-pc486 | luneo-beam-proto | luneo-beam-tune) ;;
+                *) arg= ;;
+            esac ;;
     esac
     [ -z "$arg" ] || set -- "$@" "$arg"
     n=$((n - 1))

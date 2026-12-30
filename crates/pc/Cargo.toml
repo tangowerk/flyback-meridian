@@ -11,3 +11,7 @@ publish = false
 luneo-beam-pc486 = { path = "../pc486" }
 luneo-beam-opl3 = { path = "../opl3" }
 libm = "0.2"
+lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }
+
+[build-dependencies]
+lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }
