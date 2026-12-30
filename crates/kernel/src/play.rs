@@ -2829,8 +2829,10 @@ impl Play {
         m.paused = paused;
         let starting = self.bench.as_ref().is_some_and(|b| b.now.starting);
         if m.keep.is_none() && m.restore.is_none() && (opened || !paused && (time::micros() > m.since + KEEP_US || self.bench.as_mut().is_some_and(|b| core::mem::take(&mut b.later.again)))) {
-            // Nobody wants to go on from there.
-            if starting || self.rush.goes_back() && !opened {
+            // Nobody wants to go on from there. And one that draws with the graphics chip has no time to spare: a state would cost it a picture and its sound
+            // every minute. It gets one when the menu opens and at its end.
+            let draws = self.bench.as_ref().is_some_and(|b| cores::seen_by_chip(b.room).is_some());
+            if starting || (self.rush.goes_back() || draws) && !opened {
                 m.since = time::micros();
             } else {
                 m.keep = Some(Keep::Auto);

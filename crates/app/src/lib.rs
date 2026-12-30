@@ -35,6 +35,7 @@ pub const KNOWN: u32 = NEEDS_OWN | CHIP;
 /// Bit of `Parts::needs`: it reads data of its own from its file.
 pub const NEEDS_OWN: u32 = 1;
 /// The same: it draws with the graphics chip itself: `svc #2` (kernel, chip.rs).
+/// No state is made of it while it runs, only when the menu opens and at its end.
 pub const CHIP: u32 = 1 << 1;
 /// Where the program finds itself: behind all memory and devices that there are.
 pub const BASE: usize = 0x2_0000_0000;
