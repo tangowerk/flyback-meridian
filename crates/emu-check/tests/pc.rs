@@ -265,7 +265,9 @@ fn translated_code_does_the_same() {
         if i == 300 {
             // Both, as they stand still then until they have read their disks again. All that was translated is gone.
             let state = one.save_state();
-            [&mut one, &mut other].map(|e| e.load_state(&state).unwrap());
+            for e in [&mut one, &mut other] {
+                e.load_state(&state).unwrap();
+            }
         }
     }
     assert!(is_at_the_end(&one) && is_at_the_end(&other));
