@@ -14,6 +14,7 @@ const WORDS: &[(&str, &[&str])] = &[
     ("ssh", &["pair", "on", "off", "forget", "hosts", "key"]),
     ("dial", &["add", "remove"]),
     ("allow", &["weather", "radio"]),
+    ("bluetooth", &["on", "off", "pair", "forget"]),
     ("zone", &["cet", "uk", "utc"]),
     ("disk", &["none"]),
     ("save", &["1", "2", "3", "4", "5", "6", "7", "8"]),

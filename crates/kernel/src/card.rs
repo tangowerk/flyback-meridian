@@ -370,6 +370,8 @@ pub enum User {
     Notes,
     /// The states of the game that starts, or goes back to one of them.
     States,
+    /// The firmware of the Bluetooth chip.
+    Radio,
     /// Looks for games on sticks.
     Lists,
     /// Looks for Beam's home, and writes states there.

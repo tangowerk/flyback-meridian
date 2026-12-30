@@ -318,6 +318,7 @@ const TOP_FIRST_TRIGGERS_FIRST: Order = &order([
 const TOP_FIRST_FEW: Order = &order([B::Y, B::B, B::A, B::X, B::LEFT_SHOULDER, B::RIGHT_SHOULDER, B::BACK, B::START]);
 const RIGHT_FIRST_FEW: Order = &order([B::B, B::A, B::Y, B::X, B::LEFT_SHOULDER, B::RIGHT_SHOULDER, B::BACK, B::START]);
 
+const MICROSOFT: u16 = 0x045E;
 /// 8BitDo, whose controllers name 15 buttons, also those that they don't have (with their switch at D or A, or held B while switched on).
 const EIGHT_BIT_DO: u16 = 0x2DC8;
 /// Of these the letters are where Xbox has them; on all others where Nintendo has them.
@@ -394,6 +395,8 @@ impl Hid {
         let order = match count {
             _ if let Some(known) = known => known.2,
             11.. if vendor == EIGHT_BIT_DO => if LIKE_XBOX.contains(&product) { ANDROID } else { LETTERS },
+            // By radio; it has them all in its list.
+            15 if vendor == MICROSOFT => ANDROID,
             // It leaves out the two that a controller doesn't have.
             6.. if named(1) && named(4) && named(5) && !named(3) && !named(6) => ANDROID,
             0 | 9.. => COMMON,

@@ -96,6 +96,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer"),
     ("ssh", "ssh [-p port] user@name [command] | pair|on|off|forget n|hosts|key", "go to a computer, or let PCs in"),
     ("allow", "allow [app yes|no|ask]", "which apps may use the network"),
+    ("bluetooth", "bluetooth [on|off|pair|forget n]", "controllers without a cable"),
     ("set", "set [name [value]]", "volume and the like"),
     ("columns", "columns [40|80]", "large letters or small ones: so many in a line"),
     ("about", "about", "what this is, whose work is in it, and the licenses"),
@@ -128,6 +129,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
+    ("bluetooth", &["bluetooth pair looks for a controller: hold its pairing button until its light blinks fast, then say which one is yours.", "From then on it comes back by itself when it is switched on, as long as bluetooth is on. bluetooth forget 1 ends that.", "The radio's chip wants its maker's file on the card: /firmware/BCM4345C0.hcd.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
     ("clip", &["ls | clip keeps what comes, clip alone says it again, clip > notes.txt writes it down.", "With the mouse: hold the left button over text and let go; the middle button puts it into the line. Keys: Ctrl+Shift+C and Ctrl+Shift+V.", "Several lines stay several, and run with Enter."]),
     ("save load", &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Beam keeps by itself. save or load alone shows all."]),
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it, here or from /programs. $1 $2 are the words behind it.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
@@ -149,7 +151,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "hdimage", "unzip", "find", "du", "df", "usb", "eject", "format", "home", "bootdisk", "mount", "umount", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "save", "load", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "allow", "ping", "traceroute", "nslookup", "dig", "nc"]),
-    ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "reboot", "help"]),
+    ("device", &["set", "bluetooth", "columns", "date", "zone", "intro", "about", "history", "clear", "reboot", "help"]),
     ("texts", &["echo", "grep", "sed", "awk", "head", "tail", "from", "sort", "uniq", "cut", "paste", "fold", "tr", "tac", "rev", "nl", "wc", "tee", "clip", "comm", "cmp", "diff", "hex", "printf", "seq", "expr", "basename", "dirname"]),
     ("scripts", &["script", "values", "if", "for", "while", "case", "fn"]),
 ];
@@ -758,6 +760,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
         "telnet" => crate::call::telnet(ctx, args.words.into_iter().map(|w| w.text).collect(), false).await.map(|()| none()),
         "allow" => allow(ctx, &args.texts()).await,
+        "bluetooth" => Ok(say_all(crate::bluetooth::bluetooth(ctx, &args.texts()).await?)),
         "ssh" => match crate::call::ssh(ctx, args.words.iter().map(|w| w.text.clone()).collect(), input, last, false).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,

@@ -1,6 +1,7 @@
 //! Who may come in from the network, and what this device needs to go to others. The shell shows and changes it, the server (`crates/remote`) opens and closes by it and keeps it on
 //! the card.
 
+use crate::Air;
 use alloc::{string::String, vec::Vec};
 
 /// A computer that is let in.
@@ -96,6 +97,8 @@ pub struct Door {
     pub app_asks: Option<String>,
     /// What a person said to that; `None`: neither yes nor no, it asks again the next time.
     pub app_told: Option<Option<bool>>,
+    /// Controllers without a cable.
+    pub air: Air,
 }
 
 impl Door {

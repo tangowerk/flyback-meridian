@@ -528,6 +528,11 @@ impl Osd {
         self.menu.remote(time::micros(), mode)
     }
 
+    /// Whether the radio is to be on.
+    pub fn bluetooth(&self) -> bool {
+        self.menu.settings.bluetooth
+    }
+
     /// Where it is to come out.
     pub fn sound_out(&self) -> SoundOut {
         self.menu.settings.sound_out
