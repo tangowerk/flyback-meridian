@@ -1,6 +1,6 @@
 //! Commands to the chip and what comes back.
 
-use crate::{desk::{Desk, News}, link::Link, packet::{Packet, Packets}};
+use crate::{classic::Stranger, desk::{Desk, News}, link::Link, packet::{Packet, Packets}};
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::RefCell, fmt, future::poll_fn, task::Poll};
 
@@ -76,8 +76,10 @@ pub struct Radio {
     /// Events that nobody has asked for yet: codes and contents.
     news: Vec<(u8, Vec<u8>)>,
     pub(crate) links: Vec<Link>,
-    /// Packets that the chip has room for.
-    pub(crate) room: u16,
+    /// Packets that the chip has room for: of LE, and of classic links.
+    pub(crate) room: [u16; 2],
+    /// Who is being paired.
+    pub(crate) stranger: Option<Stranger>,
     /// Lines that may still go to the log, which keeps the last 32 KB: a device that comes and goes mustn't push out what matters.
     pub(crate) lines: u16,
     pub(crate) desk: Rc<RefCell<Desk>>,
@@ -86,7 +88,7 @@ pub struct Radio {
 // Whatever waits is compiled once, not for each kind of answer: it counts in the kernel's size.
 impl Radio {
     pub fn new(wire: Box<dyn Wire>, desk: Rc<RefCell<Desk>>) -> Self {
-        Self { wire, packets: Packets::default(), news: Vec::new(), links: Vec::new(), room: 1, lines: 0, desk }
+        Self { wire, packets: Packets::default(), news: Vec::new(), links: Vec::new(), room: [1; 2], stranger: None, lines: 0, desk }
     }
 
     /// A line for the log, with the time in ms.
@@ -182,6 +184,7 @@ impl Radio {
         self.packets.clear();
         self.news.clear();
         self.links.clear();
+        self.stranger = None;
     }
 
     /// Changes the speed at our end, once everything has left.

@@ -26,8 +26,9 @@ pub enum News {
     Ready(About),
     /// It doesn't, or not any more.
     Failed(Error),
-    /// A device is in use. `link` is its number as long as it is; by `who` it is known again when it comes back.
-    Opened { link: u16, who: u32, input: Input },
+    /// A device is in use. `link` is its number as long as it is; by `who` it is known again when it comes back. `is_new`: it was just paired. `types`: it may, because it was
+    /// paired with a code.
+    Opened { link: u16, who: u32, input: Input, is_new: bool, types: bool },
     Report { link: u16, number: u8, data: Vec<u8> },
     Closed { link: u16 },
     /// The list of those that are known has changed: it wants to be kept.
@@ -36,6 +37,8 @@ pub enum News {
     Found,
     /// What went to a device or came from it, for the log: no addresses, and of keys only that they came.
     Step(String),
+    /// To be typed on the device that is being paired, and Enter; `None`: not any more. For the screen, never for the log.
+    Code(Option<u32>),
     /// Pairing went wrong.
     NotPaired(Error),
     /// What the chip says it can: questions and answers.
@@ -54,6 +57,8 @@ pub struct Found {
     pub name: String,
     /// In dBm: near is -40, far away -90.
     pub strength: i8,
+    /// Of a classic one: how to page it.
+    pub(crate) page: [u8; 3],
 }
 
 #[derive(Default)]

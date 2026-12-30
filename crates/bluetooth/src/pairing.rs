@@ -6,7 +6,7 @@
 
 use alloc::string::String;
 use core::fmt::Write;
-use crate::{link::{PAIRING, Peer}, radio::{Error, Radio}};
+use crate::{attributes::Input, link::{PAIRING, Peer}, radio::{Error, Radio}};
 use aes::{Aes128Enc, cipher::{BlockCipherEncrypt, KeyInit}};
 use alloc::vec::Vec;
 
@@ -32,6 +32,7 @@ const WHOLE: u8 = 16;
 const KEYS: u8 = 1 | 2;
 
 const PATIENCE_US: u64 = 5_000_000;
+pub(crate) const WRONG_CODE: &str = "the code wasn't the right one";
 
 /// A device that we know.
 #[derive(Clone, PartialEq, Eq)]
@@ -43,9 +44,17 @@ pub struct Bond {
     /// Finds out whether a changing address is this device.
     pub identity: [u8; 16],
     pub title: String,
+    /// It was paired by typing a code there: it is the device that the person had in hand, and may type.
+    pub with_code: bool,
+    /// What a classic device is like: it was asked when it was paired.
+    pub classic: Option<Input>,
 }
 
 impl Bond {
+    pub(crate) fn new(peer: Peer) -> Self {
+        Self { peer, key: [0; 16], name: [0; 10], identity: [0; 16], title: String::new(), with_code: false, classic: None }
+    }
+
     /// Something to know it by, that isn't its address.
     pub fn who(&self) -> u32 {
         Self::who_is(self.peer)
@@ -53,13 +62,20 @@ impl Bond {
 
     pub(crate) fn who_is(peer: Peer) -> u32 {
         let [a, b, c, ..] = peer.address;
-        u32::from_le_bytes([a, b, c, 0xFF])
+        u32::from_le_bytes([a, b, c, if peer.classic { 0xFE } else { 0xFF }])
     }
 
-    /// A line for a file: address, key, the key's name, identity, and what the device calls itself.
+    /// A line for a file: address, key, the key's name, identity, and what the device calls itself. Of a classic one maker and product, and the description of its reports in
+    /// place of the third and fourth. The first letter says which kind, large with a code. Older versions leave out lines that they don't know.
     pub fn write(&self) -> String {
-        let mut line = String::from(if self.peer.random { "r" } else { "p" });
-        for part in [&self.peer.address[..], &self.key, &self.name, &self.identity] {
+        let letter = if self.peer.classic { 'c' } else if self.peer.random { 'r' } else { 'p' };
+        let mut line = String::from(if self.with_code { letter.to_ascii_uppercase() } else { letter });
+        let ids = self.classic.as_ref().map(|i| [i.vendor.to_be_bytes(), i.product.to_be_bytes()]);
+        let [third, fourth] = match (&self.classic, &ids) {
+            (Some(input), Some(ids)) => [ids.as_flattened(), &input.description],
+            _ => [&self.name[..], &self.identity],
+        };
+        for part in [&self.peer.address[..], &self.key, third, fourth] {
             part.iter().for_each(|b| _ = write!(line, "{b:02x}"));
             line.push(' ');
         }
@@ -67,19 +83,35 @@ impl Bond {
     }
 
     pub fn read(line: &str) -> Option<Self> {
+        fn bytes(text: &str) -> Option<Vec<u8>> {
+            // `from_str_radix` would take a sign, too.
+            let is_hex = text.len().is_multiple_of(2) && text.bytes().all(|b| b.is_ascii_hexdigit());
+            is_hex.then(|| (0..text.len() / 2).filter_map(|i| u8::from_str_radix(&text[2 * i..][..2], 16).ok()).collect())
+        }
         fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
-            let mut out = [0; N];
-            (text.len() == 2 * N && text.is_ascii()).then_some(())?;
-            for (i, o) in out.iter_mut().enumerate() {
-                *o = u8::from_str_radix(&text[2 * i..][..2], 16).ok()?;
-            }
-            Some(out)
+            bytes(text)?.try_into().ok()
         }
         let mut words = line.splitn(5, ' ');
         let address = words.next()?;
-        let random = address.starts_with('r');
-        let peer = Peer { random, address: hex(address.strip_prefix(if random { 'r' } else { 'p' })?)? };
-        Some(Self { peer, key: hex(words.next()?)?, name: hex(words.next()?)?, identity: hex(words.next()?)?, title: words.next()?.into() })
+        let letter = address.chars().next()?;
+        let (random, classic) = match letter.to_ascii_lowercase() {
+            'p' => (false, false),
+            'r' => (true, false),
+            'c' => (false, true),
+            _ => return None,
+        };
+        let mut bond = Self::new(Peer { random, classic, address: hex(&address[1..])? });
+        bond.key = hex(words.next()?)?;
+        let (third, fourth) = (words.next()?, words.next()?);
+        if classic {
+            let [a, b, c, d] = hex(third)?;
+            let description = bytes(fourth).filter(|d| d.len() <= crate::attributes::MOST)?;
+            bond.classic = Some(Input { vendor: u16::from_be_bytes([a, b]), product: u16::from_be_bytes([c, d]), description, ..Input::default() });
+        } else {
+            (bond.name, bond.identity) = (hex(third)?, hex(fourth)?);
+        }
+        (bond.with_code, bond.title) = (letter.is_ascii_uppercase(), words.next()?.into());
+        Some(bond)
     }
 
     /// Whether it is this device that calls.
@@ -123,6 +155,12 @@ fn promise(random: [u8; 16], request: &[u8; 7], response: &[u8; 7], us: Peer, th
     cipher([0; 16], mix(cipher([0; 16], mix(random, first)), second))
 }
 
+/// Six digits to be typed there.
+pub(crate) fn code() -> Result<u32, Error> {
+    let [a, b, c, d, ..] = random()?;
+    Ok(u32::from_le_bytes([a, b, c, d]) % 1_000_000)
+}
+
 fn random() -> Result<[u8; 16], Error> {
     let mut out = [0; 16];
     getrandom::fill(&mut out).map_err(|_| Error::Pairing("no random numbers"))?;
@@ -138,7 +176,9 @@ impl Radio {
         self.command(LE_ENCRYPT_LINK, &with).await?;
         // Why not, its handle, and whether it is on; the second event has no such thing.
         let is = |code, data: &[u8]| matches!(code, ENCRYPTED | KEY_CHANGED) && data.get(1..3) == Some(&handle.to_le_bytes());
-        Ok(self.await_event(PATIENCE_US, &is).await.is_some_and(|e| e[0] == 0 && e.get(3) != Some(&0)))
+        let is_on = self.await_event(PATIENCE_US, &is).await.is_some_and(|e| e[0] == 0 && e.get(3) != Some(&0));
+        self.links.iter_mut().filter(|l| l.handle == handle).for_each(|l| l.is_private = is_on);
+        Ok(is_on)
     }
 
     /// The next message, which has to be of this kind: always 16 bytes, whatever is meant to be in it.
@@ -198,12 +238,12 @@ impl Radio {
         }
 
         // First it, then we. Some only count themselves as paired when they have ours (xpadneo, issue 449), although nobody needs them.
-        let mut bond = Bond { peer: them, key: self.next_key(handle, KEY, 16).await?, name: [0; 10], identity: [0; 16], title: String::new() };
+        let mut bond = Bond { key: self.next_key(handle, KEY, 16).await?, ..Bond::new(them) };
         bond.name.copy_from_slice(&self.next_key(handle, KEY_NAME, 10).await?[..10]);
         if its & 2 != 0 {
             bond.identity = self.next_key(handle, IDENTITY, 16).await?;
             let [random, a, b, c, d, e, f, ..] = self.next_key(handle, ADDRESS, 7).await?;
-            bond.peer = Peer { random: random & 1 != 0, address: [a, b, c, d, e, f] };
+            bond.peer = Peer { random: random & 1 != 0, classic: false, address: [a, b, c, d, e, f] };
         }
         let [a, b, c, d, e, f] = us.address;
         let own: [(u8, u8, &[u8]); 4] = [(1, KEY, &random()?), (1, KEY_NAME, &random()?[..10]), (2, IDENTITY, &random()?), (2, ADDRESS, &[us.random.into(), a, b, c, d, e, f])];

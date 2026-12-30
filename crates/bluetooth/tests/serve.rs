@@ -1,64 +1,13 @@
 //! Whole ways: looking, pairing, playing, coming back.
 
 mod chip;
+mod house;
 
-use chip::{Line, pad::{self, Pad, Trick}};
-use luneo_beam_bluetooth::{Bond, Desk, Error, Kind, News, Use, Wish, run};
-use std::{cell::RefCell, pin::Pin, rc::Rc, task::{Context, Waker}};
+use chip::pad::{self, Pad, Trick};
+use house::{House, OURS};
+use luneo_beam_bluetooth::{Bond, Error, Kind, News, Use, Wish};
 
-const OURS: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];
 const PAD: [u8; 6] = [1, 2, 3, 4, 5, 6];
-
-struct House {
-    line: Line,
-    desk: Rc<RefCell<Desk>>,
-    flow: Pin<Box<dyn Future<Output = ()>>>,
-    /// What the log would have.
-    log: Vec<String>,
-}
-
-impl House {
-    fn new(pads: Vec<Pad>) -> Self {
-        let (line, desk) = (Line::default(), Rc::<RefCell<Desk>>::default());
-        line.0.borrow_mut().pads = pads;
-        let mut h = Self { flow: run(Box::new(line.clone()), chip::PATCH.to_vec(), OURS, desk.clone()), line, desk, log: Vec::new() };
-        assert!(matches!(h.next(), News::Ready(_)));
-        h
-    }
-
-    fn turn(&mut self) {
-        self.line.0.borrow_mut().turn();
-        assert!(self.flow.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
-    }
-
-    fn news(&mut self, turns: u32) -> Option<News> {
-        (0..turns).find_map(|_| {
-            self.turn();
-            let news = self.desk.borrow_mut().take_news();
-            if let Some(News::Step(text)) = news {
-                self.log.push(text);
-                return None;
-            }
-            news
-        })
-    }
-
-    fn next(&mut self) -> News {
-        self.news(200_000).expect("some news")
-    }
-
-    fn pair(&mut self) -> News {
-        self.desk.borrow_mut().wish = Some(Wish::Look(1));
-        (0..5000).for_each(|_| self.turn());
-        assert!(!self.desk.borrow().found.is_empty());
-        assert!(matches!(self.next(), News::Found));
-        while let Some(news) = self.desk.borrow_mut().take_news() {
-            assert!(matches!(news, News::Found));
-        }
-        self.desk.borrow_mut().wish = Some(Wish::Pair(0));
-        self.next()
-    }
-}
 
 fn one(trick: Trick) -> Vec<Pad> {
     vec![Pad { address: PAD, calls: true, trick, ..Pad::default() }]
@@ -74,7 +23,7 @@ fn opened(news: News) -> u16 {
 
 #[test]
 fn pairs_plays_and_comes_back() {
-    let mut h = House::new(one(Trick::None));
+    let mut h = House::with_pads(one(Trick::None));
     // Nobody is looked for as long as nobody is known.
     assert!(h.news(2000).is_none());
     assert!(!h.line.0.borrow().got.iter().any(|c| c.0 == 0x200C));
@@ -111,7 +60,7 @@ fn pairs_plays_and_comes_back() {
 
 #[test]
 fn four_play_at_once_and_nobody_waits() {
-    let mut h = House::new((0..5).map(|i| Pad { address: [i, 2, 3, 4, 5, 6], ..Pad::default() }).collect());
+    let mut h = House::with_pads((0..5).map(|i| Pad { address: [i, 2, 3, 4, 5, 6], ..Pad::default() }).collect());
     for i in 0..4 {
         h.line.0.borrow_mut().pads[i].calls = true;
         assert!(matches!(h.pair(), News::Bonds));
@@ -140,17 +89,17 @@ fn what_goes_wrong_is_said_and_nothing_stays() {
         (Trick::Refuses, "it says no"),
         (Trick::Stops, "it doesn't go on"),
     ] {
-        let mut h = House::new(one(trick));
+        let mut h = House::with_pads(one(trick));
         assert!(matches!(h.pair(), News::NotPaired(Error::Pairing(w)) if w == why), "{trick:?}");
         assert!(h.desk.borrow().bonds.is_empty() && !h.line.0.borrow().pads[0].connected);
     }
-    let mut h = House::new(one(Trick::IsEmpty));
+    let mut h = House::with_pads(one(Trick::IsEmpty));
     assert!(matches!((h.pair(), h.next()), (News::Bonds, News::NotPaired(Error::Pairing("it has no reports")))));
 }
 
 #[test]
 fn a_device_that_has_forgotten_us_is_left_alone_for_a_while() {
-    let mut h = House::new(one(Trick::None));
+    let mut h = House::with_pads(one(Trick::None));
     h.pair();
     opened(h.next());
     h.line.0.borrow_mut().pads[0].bonded = false;
@@ -165,7 +114,7 @@ fn a_device_that_has_forgotten_us_is_left_alone_for_a_while() {
 
 #[test]
 fn a_device_that_went_away_meanwhile() {
-    let mut h = House::new(one(Trick::None));
+    let mut h = House::with_pads(one(Trick::None));
     h.desk.borrow_mut().wish = Some(Wish::Look(1));
     assert!(matches!(h.next(), News::Found));
     h.line.0.borrow_mut().pads[0].calls = false;
@@ -175,7 +124,7 @@ fn a_device_that_went_away_meanwhile() {
 
 #[test]
 fn a_chip_that_falls_silent_is_started_again() {
-    let mut h = House::new(one(Trick::None));
+    let mut h = House::with_pads(one(Trick::None));
     h.pair();
     opened(h.next());
     h.line.0.borrow_mut().deaf_to = Some(0x200B);
@@ -196,7 +145,7 @@ fn nonsense_from_a_device_does_no_harm() {
         x ^= x << 5;
         x as u8
     };
-    let mut h = House::new(one(Trick::None));
+    let mut h = House::with_pads(one(Trick::None));
     h.pair();
     opened(h.next());
     for _ in 0..3000 {
@@ -231,7 +180,7 @@ fn the_pad_computes_as_the_specification_does() {
 
 #[test]
 fn knows_a_changing_address() {
-    let mut h = House::new(one(Trick::None));
+    let mut h = House::with_pads(one(Trick::None));
     h.pair();
     opened(h.next());
     // From here on it calls under others. Only the first is one that its key explains.
@@ -262,7 +211,7 @@ fn knows_a_changing_address() {
 
 #[test]
 fn a_bond_comes_back_from_its_line() {
-    let mut h = House::new(one(Trick::None));
+    let mut h = House::with_pads(one(Trick::None));
     h.pair();
     opened(h.next());
     let bond = h.desk.borrow().bonds[0].clone();
@@ -279,7 +228,7 @@ fn a_bond_comes_back_from_its_line() {
 /// The log of an attempt says at each step what went and what came, but nothing that somebody could pretend to be one of both with.
 #[test]
 fn the_log_has_every_step_and_no_secrets() {
-    let mut h = House::new(one(Trick::None));
+    let mut h = House::with_pads(one(Trick::None));
     h.pair();
     opened(h.next());
     let bond = h.desk.borrow().bonds[0].clone();

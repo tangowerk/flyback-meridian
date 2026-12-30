@@ -42,6 +42,18 @@ impl Kind {
         }
         kind
     }
+
+    /// By the class that classic devices tell.
+    pub fn of_class(class: [u8; 3]) -> Self {
+        const PERIPHERAL: u8 = 5;
+        match (class[1] & 0x1F, class[0] >> 6, class[0] >> 2 & 0xF) {
+            (PERIPHERAL, 1 | 3, _) => Self::Keyboard,
+            (PERIPHERAL, _, 1 | 2) => Self::Pad,
+            (PERIPHERAL, 2, _) => Self::Mouse,
+            (PERIPHERAL, ..) => Self::Input,
+            _ => Self::Other,
+        }
+    }
 }
 
 fn parts(mut call: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -74,20 +86,6 @@ mod count {
 
     /// The most that are told apart.
     const MOST: usize = 256;
-
-    impl Kind {
-        /// By the class that classic devices tell.
-        fn of_class(class: [u8; 3]) -> Self {
-            const PERIPHERAL: u8 = 5;
-            match (class[1] & 0x1F, class[0] >> 6, class[0] >> 2 & 0xF) {
-                (PERIPHERAL, _, 1 | 2) => Self::Pad,
-                (PERIPHERAL, 1 | 3, _) => Self::Keyboard,
-                (PERIPHERAL, 2, _) => Self::Mouse,
-                (PERIPHERAL, ..) => Self::Input,
-                _ => Self::Other,
-            }
-        }
-    }
 
     /// What a scan has found. Addresses of LE devices change every few minutes, so a long scan counts some twice.
     #[derive(Default)]

@@ -5,6 +5,16 @@ use crate::radio::{Error, Radio};
 const RESET: u16 = 0x0C03;
 const SET_EVENTS: u16 = 0x0C01;
 const SET_LE_HOST: u16 = 0x0C6D;
+const SET_CLASS: u16 = 0x0C24;
+const SET_INQUIRY: u16 = 0x0C45;
+const SET_SIMPLE_PAIRING: u16 = 0x0C56;
+/// How often it listens for those that call, and for how long; and that it does so on two channels at once.
+const SET_CALLS: u16 = 0x0C1C;
+const SET_CALLS_HOW: u16 = 0x0C47;
+const SET_NEW_LINKS: u16 = 0x080F;
+/// Longer keys for classic devices, if both know them. Not every chip does.
+const SET_LONG_KEYS: u16 = 0x0C7A;
+const READ_BUFFERS: u16 = 0x1005;
 const READ_VERSION: u16 = 0x1001;
 const READ_COMMANDS: u16 = 0x1002;
 const READ_ADDRESS: u16 = 0x1009;
@@ -85,16 +95,28 @@ pub async fn start(radio: &mut Radio, patch: &[u8], address: [u8; 6]) -> Result<
     let known = radio.command(READ_COMMANDS, &[]).await?;
     let room = radio.command(LE_READ_BUFFERS, &[]).await?;
     let ([_, low, high, ..], Some(known), [_, _, room, ..]) = (&version[..], known.get(34), &room[..]) else { return Err(Error::Short(READ_VERSION)) };
-    radio.room = (*room).max(1).into();
+    let classic = radio.command(READ_BUFFERS, &[]).await?;
+    let classic = classic.get(3..5).map_or(1, |b| u16::from_le_bytes([b[0], b[1]]));
+    radio.room = [(*room).into(), classic].map(|r: u16| r.max(1));
     radio
         .commands(&[
-            // Everything of the first version, and those of LE.
-            (SET_EVENTS, &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, 0, 0x20]),
+            // Everything of the first version, names with what is around, those of pairing with a code, and those of LE.
+            (SET_EVENTS, &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x5F, 0x2F, 0x24]),
             // Of LE all of 4.2 but one that wants an answer: a device asking for another rhythm.
             (LE_SET_EVENTS, &[0xDF, 1, 0, 0, 0, 0, 0, 0]),
             (SET_LE_HOST, &[1, 0]),
+            (SET_SIMPLE_PAIRING, &[1]),
+            // A desktop computer.
+            (SET_CLASS, &[4, 1, 0]),
+            (SET_INQUIRY, &[2]),
+            // 640 and 11 ms.
+            (SET_CALLS, &[0, 4, 0x12, 0]),
+            (SET_CALLS_HOW, &[1]),
+            // They may sleep between two reports, and change who sets the pace.
+            (SET_NEW_LINKS, &[5, 0]),
         ])
         .await?;
+    radio.or_refused(SET_LONG_KEYS, &[1]).await?;
     Ok(About { build: u16::from_le_bytes([*low, *high]), curves: known & 6 == 6, room: *room })
 }
 
