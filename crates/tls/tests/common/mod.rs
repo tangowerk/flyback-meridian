@@ -14,7 +14,7 @@ use std::sync::Arc;
 pub const NOW: u64 = 1_800_000_000;
 
 pub fn file(name: &str) -> Vec<u8> {
-    std::fs::read(format!("{}/tests/chains/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    std::fs::read(format!("{}/../tls/tests/chains/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
 }
 
 pub fn chain(name: &str) -> Vec<CertificateDer<'static>> {

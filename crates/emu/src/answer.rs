@@ -248,8 +248,10 @@ impl Answer for Fault {
             Fault::BadName => 8,
             Fault::NoGuest => 9,
             Fault::Other(_) => 10,
+            Fault::Certificate(_) => 11,
+            Fault::Secure(_) => 12,
         });
-        if let Fault::Other(why) = self {
+        if let Fault::Other(why) | Fault::Certificate(why) | Fault::Secure(why) = self {
             why.put(out);
         }
     }
@@ -267,6 +269,8 @@ impl Answer for Fault {
             8 => Fault::BadName,
             9 => Fault::NoGuest,
             10 => Fault::Other(String::get(from)?),
+            11 => Fault::Certificate(String::get(from)?),
+            12 => Fault::Secure(String::get(from)?),
             _ => return None,
         })
     }

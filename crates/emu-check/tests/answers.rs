@@ -35,7 +35,7 @@ fn entries() -> Asked<Vec<Entry>> {
 
 fn faults() -> Vec<Fault> {
     use Fault::*;
-    vec![NotFound, NotAFolder, IsAFolder, Exists, NotEmpty, ReadOnly, Full, NoCard, BadName, NoGuest, Other("why".into())]
+    vec![NotFound, NotAFolder, IsAFolder, Exists, NotEmpty, ReadOnly, Full, NoCard, BadName, NoGuest, Other("why".into()), Certificate("old".into()), Secure("no".into())]
 }
 
 fn wishes() -> Vec<Wish> {
