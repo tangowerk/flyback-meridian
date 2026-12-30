@@ -529,8 +529,10 @@ name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
  "badline-core",
+ "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-neogeo",
  "luneo-beam-nes",
  "luneo-beam-pc",
  "luneo-beam-pc486",
@@ -541,6 +543,8 @@ dependencies = [
  "luneo-beam-term",
  "luneo-beam-tune",
  "luneo-beam-web",
+ "luneo-beam-ym2610",
+ "luneo-beam-zip",
  "lz4_flex",
  "nanomp3-core",
 ]
@@ -643,6 +647,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-neogeo"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-a500",
+ "luneo-beam-ym2610",
+ "luneo-beam-z80",
+]
+
+[[package]]
 name = "luneo-beam-nes"
 version = "0.1.0"
 dependencies = [
@@ -731,8 +744,10 @@ dependencies = [
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-files",
  "luneo-beam-home",
  "luneo-beam-tty",
+ "luneo-beam-zip",
 ]
 
 [[package]]
@@ -797,6 +812,14 @@ version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-web"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-ym2610"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-z80"
 version = "0.1.0"
 
 [[package]]

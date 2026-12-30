@@ -235,6 +235,10 @@ impl Shell {
 
     /// The key for the menu: it opens and closes.
     pub fn menu_key(&mut self) {
+        // After those before it that still wait for the menu to be made.
+        if self.bar.make.is_some() && !self.bar.keys.is_empty() {
+            return self.bar.keys.push(Key::F(2));
+        }
         self.toggle_bar(false);
     }
 
@@ -561,7 +565,7 @@ impl Shell {
             self.answers.change().bar.open = Some(Hanging { title, entries: list.entries, mark });
             for key in core::mem::take(&mut self.bar.keys) {
                 // Any of them may close it, open the next one, or a page that has the others.
-                self.press(key);
+                if key == Key::F(2) { self.toggle_bar(false) } else { self.press(key) }
             }
         }
         core::mem::take(&mut self.bar.wishes).into_iter().for_each(|w| world.wish(w));
@@ -672,7 +676,7 @@ impl Shell {
             l.sheet("Disks...", Sheet::Disks);
         }
         if menus.options {
-            l.sheet("Settings...", Sheet::Options);
+            l.sheet(if menus.machines { "Machine, settings..." } else { "Settings..." }, Sheet::Options);
         }
         if menus.buttons {
             l.sheet("Controller...", Sheet::Buttons);

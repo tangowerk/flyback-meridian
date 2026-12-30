@@ -13,12 +13,12 @@ and emulators, and nothing underneath. It is made for one person, one screen and
   dropped to make up for a rate that doesn't fit.
 - **Real modes**: 240p, 288p, 480i and 576i, with 256, 320, 384 or 720 pixels a line, and free timings for everything else (arcade boards). A signal that
   could harm a TV set is refused, and each one is measured before it gets to the pins.
-- **Sound** from the Pi's jack, in the display's clock.
+- **Sound** from the Pi's jack, in the display's clock, and with a picture over HDMI from the display as well, if it says that it has speakers.
 - **A menu bar on the TV set**, for a mouse, a keyboard, a controller or a wireless remote in the Pi: modes on trial, position, size, shape of the picture, test images and tones.
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)), an Amiga 500 and a NES play them on the Pi
-  itself, on a CRT at their own 50.12 and 49.92 Hz. No sound over HDMI yet.
+  itself, on a CRT at their own 50.12 and 49.92 Hz.
 - **USB sticks**, several at once: each volume is a folder in `/usb`, for the shell, the games, the apps and `sftp`.
 - **Storage in the network**: a share of a NAS, of Samba or of Windows is a folder in `/net`, for reading and writing.
 - **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
@@ -81,6 +81,7 @@ that starts a game goes on when the game is frozen or ends. Not there: `&`. `hel
 - `ls`, `cd`, `cat`, `cp`, `mv`, `rm`, `mkdir` and the like work on the card. What the Raspberry Pi starts from can't be changed there.
 - `mkdisk save.adf Games` makes an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. `mkdisk work.hdf 20M` makes
   a hard disk for the Amiga.
+- `hdimage game.zip` makes a hard disk for the PC from a DOS game in a .zip or a folder, which starts by itself. DOS comes from the image of a hard disk of yours in `/roms/pc`.
 - `edit name` writes a text (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and
   again, Ctrl+C, X and V copy, cut and paste what Shift marks, Escape leaves. While it saves, the new text is beside the old one until all of it is on the card.
 - `run gal` starts the only game whose name begins like that. While it is frozen, it is a folder: `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.
@@ -131,7 +132,7 @@ files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMOD
 Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine), `games/amiga` (ADF, also extended ones, SCP, IPF, HDF) or `games/nes` (NES). System ROMs belong into `roms/c64` (`basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks) and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included, and a NES needs none. They are known by their contents, so any name will do; changed ones for the C64 need these names. What is missing or wrong is said when a game starts. *Games* in the
 menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 A game may stay in its .zip: it starts from there, with the states and settings it has as a file, and several disks in one .zip, or each in its own, are one game. Which system it is for is seen by what is in it.
-What a game writes to such a disk is kept with its states, the .zip never changes. If several games are in one, `ls NAME.zip/` lists them and `run NAME.zip/GAME` starts one. Images of hard disks have to be unpacked: they are read and written while the machine runs.
+What a game writes to such a disk is kept with its states, the .zip never changes. If several games are in one, `ls NAME.zip/` lists them and `run NAME.zip/GAME` starts one. Images of hard disks have to be taken out of it, because they are written while the machine runs: `unzip NAME.zip`.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
 controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
@@ -142,10 +143,20 @@ joystick port, fast forward, ten seconds back, disks, reset, end. For systems wi
 Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
 
+An Amiga program may make a picture of two fields, one after the other, with twice the lines (interlace: Workbench with 512 lines, many drawings). Then the signal over SCART has two fields as well, with the
+same lines, pixels and place, and each of them shows its own half. It changes 0.2 seconds after the program did, and back in the same way; a TV set may need a moment for it, while the sound goes on. Who switches
+again soon waits longer, 2 seconds and then 10: a program that does it all the time never makes the signal jump, and shown is everything meanwhile. Where machine and signal begin with different fields, a picture is seen
+one field later (20 ms). With fast forward and back only one half is shown, each line twice. A mode that you have chosen yourself stays: 576i50 shows both fields, too, 720p50 both at once unless there is an effect.
+`option interlace off` (or *Settings* on the game's page) keeps whole pictures for this game, at once; `interlace: all Amiga` there does it for all of them.
+
 The NES has two controllers: the lower and the right button of yours are B and A, with Start and Select. On a keyboard the first one is the arrows, X or space for A, the key
 left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle and knows 78 kinds of cartridges; another one is named when the game starts. A game with `(Europe)` in its name gets a
 PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
 because of more than eight figures in a line), `sound` (`famicom` has deeper basses) and `zapper` (`on`: the light gun in the place of the second controller, moved with the mouse, its left button shoots). What a cartridge keeps with a battery is kept with the game's states.
+
+The Neo Geo comes as a file of its own: put `neogeo.app` into `apps` on the card, the board's BIOS as `roms/neogeo/neogeo.zip` (the set that MAME uses; it isn't included, and a message says what is missing)
+and the games into `games/neogeo`, each in its .zip with one file for each chip. It needs a Pi with 2 GB or more. The whole cartridge is unpacked at the start, a large one takes some seconds. The buttons of the
+controller are A to D, Start is start, Select puts in a coin; on a keyboard Z, X, C and V, Enter and 5. The setting *board* chooses the country. Cartridges whose chips are encrypted don't run yet and say so.
 
 Disks whose names differ only in their number (`Name (Disk 1 of 2).d64`) are one game. When it asks for another one, choose it under *Disk* on the game's page, or
 type `disk 2` in the shell. What was written to each of them is kept.
@@ -156,6 +167,10 @@ and is kept beside the game's states. For the music player and the pictures it i
 The disk drives of the C64 and the Amiga can be heard: motor, steps of the head, the rattle at the first track. `set drive-sound off`, `soft`, `normal` or `loud` (as long as nothing is said) is for all
 games, as is *Disk drives* on the menu's page *Sound*. A game may differ: `option drive-sound loud`, and `option drive-sound as set` to follow the others again. Both hold at once, without a reset.
 The sounds are recordings of real drives, that of the Amiga the one that WinUAE has. What is loaded faster than it was, as a C64's first program is, stays silent.
+
+With a picture over HDMI the sound comes out of the display and of the jack at the same time. `set sound-out jack` or `hdmi` (or *Goes to* on the page *Sound*) leaves one of them, `both` is as usual. With
+`hdmi` the jack is only silent while the sound really goes there: over SCART, or with a display that takes none, it comes out of the jack as before. A display that says nothing about itself gets sound only
+with `hdmi`. [docs/hdmi-sound.md](docs/hdmi-sound.md) tells how to try it.
 
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
@@ -256,6 +271,9 @@ finds what is in these two and in `apps` from any folder, and Tab finishes the n
 An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* there or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
 
+A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
+last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while.
+
 *Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga or the NES answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
 disks are those of the game itself, which doesn't notice. It is off until somebody wants it, for this game or, one row below, for all games of the system, and it holds at once. It is work: if a
@@ -265,7 +283,7 @@ Alt+Page Up held, or select with the left trigger of a controller, goes back in 
 where the keys are let go. The C64 remembers minutes, an Amiga about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
-An app can also come as a file of its own (so far Ringlet, the music player and the picture viewer): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
+An app can also come as a file of its own (so far Ringlet, the music player, the picture viewer and the Neo Geo, which only comes this way): `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. A file that is damaged or made for another version of Beam says so and doesn't start, and whatever an app does, it
 only has its own memory. This needs a Pi with 2 GB or more; with 1 GB the ones that are built in run.
 
@@ -331,7 +349,8 @@ what they do is up to the sender. Settings are kept on the card.
 ## Build
 
 Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
-or later and dtc.
+or later and dtc. `scripts/build.sh` works with a profile of how the emulators run ([crates/kernel/profile](crates/kernel/profile/README.md)): it says how much of
+it fits, and a kernel without it is only slower.
 
 ```sh
 cargo test                  # on the host
@@ -367,6 +386,8 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
 | `crates/zip` | files out of a .zip in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
+| `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
+| `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |
 | `crates/record`, `crates/video` | recordings: the stream with pictures and sound, and `beam-record` for the PC |

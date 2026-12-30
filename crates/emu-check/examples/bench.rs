@@ -1,5 +1,5 @@
 //! ROMs, games and songs of our own that need the most time, as files for scripts/bench.py: bench FOLDER
-use luneo_beam_emu_check::{DOS, KERNAL, amiga, songs};
+use luneo_beam_emu_check::{DOS, KERNAL, LAG, NES_LAG, amiga, songs};
 
 fn main() {
     let folder = std::path::PathBuf::from(std::env::args().nth(1).expect("a folder"));
@@ -15,6 +15,11 @@ fn main() {
     write("roms/amiga/free.rom", &amiga::rom());
     write("games/c64/heavy.prg", include_bytes!("../c64/heavy.prg"));
     write("games/amiga/heavy.adf", &amiga::disk(amiga::Kind::Heavy));
+    write("games/nes/heavy.nes", include_bytes!("../nes/heavy.nes"));
+    // How long a button takes to be seen.
+    write("games/c64/lag.prg", LAG);
+    write("games/amiga/lag.adf", &amiga::lag());
+    write("games/nes/lag.nes", NES_LAG);
     let mut disk = include_bytes!("../pc/heavy.bin").to_vec();
     disk.resize(1 << 20, 0);
     write("games/pc/heavy.img", &disk);

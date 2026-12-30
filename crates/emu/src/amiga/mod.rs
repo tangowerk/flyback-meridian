@@ -25,7 +25,7 @@ use crate::hard;
 use crate::input::Keys;
 use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
-use crate::{Crew, Error, Game, Input, Inside, Job, Machine, Memory, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
+use crate::{Crew, Error, Field, Game, Input, Inside, Job, Machine, Memory, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
 
 const STATE: &[u8; 4] = b"LBA4";
 /// Those before it that are still taken: without anything about written disks, then without settings and a second drive, then with tracks that
@@ -375,6 +375,11 @@ pub fn changes_in(state: &[u8]) -> Option<&[u8]> {
 impl Machine for Amiga {
     fn video(&self) -> Video {
         Video { width: WIDTH, height: HEIGHT, clock: CLOCK, ticks: LINE * (312 + self.core.board.shown.long as u32) }
+    }
+
+    fn field(&self) -> Option<Field> {
+        let shown = &self.core.board.shown;
+        shown.laced.then_some(if shown.long { Field::Upper } else { Field::Lower })
     }
 
     fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {

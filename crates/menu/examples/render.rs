@@ -59,8 +59,7 @@ fn main() {
     for (button, does, auto) in [(4, Does::Pad(16), 3), (5, Does::Pad(1), 0), (6, Does::Key(0x2C), 0), (9, Does::Pad(16), 10), (12, Does::Key(0x29), 10), (13, Does::Key(0x4E), 2)] {
         layout.set(System::C64, false, button, Bind { does, auto });
     }
-    let floppy = &System::Amiga.options()[0];
-    let set = [(floppy, floppy.standard), (&luneo_beam_games::DRIVE_SOUND, 0), (&luneo_beam_games::RUN_AHEAD, 0)];
+    let set: Vec<_> = System::Amiga.options().iter().map(|o| (o, o.standard)).collect();
     for (name, sheet, buttons) in pages {
         let mut other = OTHER.lock().unwrap();
         match *name {
@@ -72,7 +71,7 @@ fn main() {
         let games: &Library = if matches!(*name, "games-none" | "games-new" | "games-failed") { &other } else { &games };
         let files = if *name == "files-none" { &empty } else { &files };
         let clock = Some(Clock { over: *name != "clock-trial", fast: *name == "clock-trial", trial: *name == "clock-trial" });
-        let facts = Facts { clock, passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: System::C64, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, ahead: (*name == "game-settings").then_some(1), layout: Some(layout), states: &states, now }), ..facts };
+        let facts = Facts { clock, passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, for_all: if *name == "game-settings" { [Some(1), None] } else { [None; 2] }, layout: Some(layout), states: &states, now }), ..facts };
         let mut menu = Menu::new(Settings::default());
         menu.tick(1_000_000, &facts);
         if let Some(sheet) = sheet {

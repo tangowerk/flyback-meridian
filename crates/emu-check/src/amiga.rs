@@ -466,6 +466,132 @@ pub fn disk(kind: Kind) -> Vec<u8> {
     disk
 }
 
+/// Where a line of [`laced`] says of which field it is, in the machine's pixels, and in how many lines from its first one.
+pub const LACED_MARK: (usize, core::ops::Range<usize>) = (72, 36..60);
+
+/// A disk with a picture of 512 lines out of two fields, for looking at and for tests. On the left lines of single fields, light and dark, on the
+/// right flat slopes, which only have small steps if both fields are in their places. A bar goes to the right, a step with each field. On the left
+/// edge is a mark: red and the number of the picture in the upper lines, green and the number in the lower ones.
+///
+/// Fire: whole pictures as long as it is held. To the right: the same for four pictures and not for the next four, again and again.
+///
+/// It starts from a real Kickstart, too, as all of it is in the first two sectors.
+pub fn laced() -> Vec<u8> {
+    const LINES: u16 = 512;
+    const LACE: u16 = 0x9204;
+    const WHOLE: u16 = 0x9200;
+    /// The bar and the mark: words for the sprites, made by the program.
+    const SPRITES: u32 = PLANES + 80 * LINES as u32;
+    const START: u32 = SECTORS + HEAD as u32;
+    let mut c = Code::new(START);
+    // Wherever it was loaded: everything off, and then to its place.
+    c.lea(5, 0xDF_F000);
+    [0x09A, 0x09C, 0x096].into_iter().for_each(|r| c.set(r, 0x7FFF));
+    let here = c.here() - START;
+    c.w(&[0x41FA, (here as u16 + 2).wrapping_neg()]); // lea START(pc),a0
+    c.lea(1, START);
+    c.w(&[0x303C, (1024 - HEAD as u16) / 2 - 1]); // move.w #words,d0
+    c.mark("copy");
+    c.w(&[0x32D8]); // move.w (a0)+,(a1)+
+    c.repeat(0, "copy");
+    c.w(&[0x4EF9]); // jmp
+    c.of("begin", Part::Long);
+    c.mark("begin");
+
+    c.lea(0, PLANES);
+    c.w(&[0x7E00]); // moveq #0,d7
+    c.mark("line");
+    c.w(&[0x2248, 0x7000, 0x0807, 0]); // movea.l a0,a1 ; moveq #0,d0 ; btst #0,d7
+    c.branch(BNE, "dark");
+    c.w(&[0x70FF]); // moveq #-1,d0
+    c.mark("dark");
+    c.w(&[0x7C13]); // moveq #19,d6
+    c.mark("stripe");
+    c.w(&[0x32C0]); // move.w d0,(a1)+
+    c.repeat(6, "stripe");
+    c.w(&[0x7C13]);
+    c.mark("empty");
+    c.w(&[0x4259]); // clr.w (a1)+
+    c.repeat(6, "empty");
+    c.w(&[0x3007, 0x0240, 63, 0x0C40, 38]); // move.w d7,d0 ; andi.w #63,d0 ; cmpi.w #38,d0
+    c.branch(0x6400, "flat"); // bcc
+    c.w(&[0x50F0, 41, 0x50F0, 42]); // st 41(a0,d0.w) ; st 42(a0,d0.w)
+    c.mark("flat");
+    c.w(&[0x41E8, 80, 0x5247, 0x0C47, LINES]); // lea 80(a0),a0 ; addq.w #1,d7 ; cmpi.w #LINES,d7
+    c.branch(BNE, "line");
+    // The bar, 64 lines of the first colour, and the mark, all of its lines in the second one.
+    c.lea(0, SPRITES);
+    c.w(&[0x20FC, 0x7000, 0xB000, 0x7E3F]); // move.l #place,(a0)+ ; moveq #63,d7
+    c.mark("bar");
+    c.w(&[0x20FC, 0xFFFF, 0]); // move.l #$FFFF0000,(a0)+
+    c.repeat(7, "bar");
+    c.w(&[0x4298]); // clr.l (a0)+
+    c.w(&[0x20FC, 0x3C40, 0x5C00, 0x7E1F]);
+    c.mark("mark");
+    c.w(&[0x20FC, 0, 0xFFFF]);
+    c.repeat(7, "mark");
+    c.w(&[0x4298, 0x4298]); // the end of it, which is all of the other sprites
+    c.w(&[0x2B7C]); // move.l #copper,COP1LC(a5)
+    c.of("copper", Part::Long);
+    c.w(&[0x080]);
+    c.set(0x088, 0);
+    c.set(0x096, 0x83A0);
+    c.w(&[0x7A00]); // moveq #0,d5
+
+    c.mark("picture");
+    c.w(&[0x082D, 5, 0x01F]); // btst #5,INTREQR+1(a5)
+    c.branch(BEQ, "picture");
+    c.set(0x09C, 0x0020);
+    c.w(&[0x5245, 0x3005, 0x0240, 15]); // addq.w #1,d5 ; move.w d5,d0 ; andi.w #15,d0
+    // Which field it is says the machine: the long one has the upper lines.
+    c.w(&[0x323C, 0, 0x4A6D, 0x004]); // move.w #PLANES,d1 ; tst.w VPOSR(a5)
+    c.branch(0x6B00, "upper"); // bmi
+    c.w(&[0x0640, 0x0F0u16.wrapping_sub(0xF00), 0x323C, 80]); // addi.w #green - red,d0 ; move.w #PLANES + 80,d1
+    c.mark("upper");
+    c.w(&[0x0640, 0xF00, 0x33C1]); // addi.w #red,d0 ; move.w d1,plane
+    c.of("plane", Part::Long);
+    c.w(&[0x3B40, 0x1A4, 0x3B40, 0x088]); // move.w d0,COLOR18(a5) ; move.w d0,COPJMP1(a5)
+    c.w(&[0x323C, LACE, 0x342D, 0x00C, 0x0802, 1]); // move.w #LACE,d1 ; move.w JOY1DAT(a5),d2 ; btst #1,d2
+    c.branch(BEQ, "steady");
+    c.w(&[0x0805, 2]); // btst #2,d5
+    c.branch(BEQ, "steady");
+    c.w(&[0x323C, WHOLE]);
+    c.mark("steady");
+    c.test(PORT_A, 7);
+    c.branch(BNE, "laced");
+    c.w(&[0x323C, WHOLE]);
+    c.mark("laced");
+    c.w(&[0x3B41, 0x100]); // move.w d1,BPLCON0(a5)
+    c.w(&[0x3405, 0x0242, 0x7F, 0x0642, 0x50, 0x13C2]); // move.w d5,d2 ; andi.w #$7F,d2 ; addi.w #$50,d2 ; move.b d2,bar
+    c.at(SPRITES + 1);
+    c.branch(BRA, "picture");
+
+    c.mark("copper");
+    for (register, value) in [(0x08E, 0x2C81), (0x090, 0x2CC1), (0x092, 0x3C), (0x094, 0xD4), (0x102, 0), (0x104, 0x24), (0x108, 80), (0x10A, 80), (0x0E0, (PLANES >> 16) as u16), (0x0E2, 0)] {
+        c.w(&[register, value]);
+    }
+    c.marks.push(("plane", c.here() - 2));
+    let (mark, none) = (SPRITES + 4 + 64 * 4 + 4, SPRITES + 4 + 64 * 4 + 4 + 4 + 32 * 4);
+    for i in 0..8u16 {
+        let at = [SPRITES, mark].get(i as usize).copied().unwrap_or(none);
+        c.w(&[0x120 + 4 * i, (at >> 16) as u16, 0x122 + 4 * i, at as u16]);
+    }
+    [(0x180, 0x003), (0x182, 0xEEE), (0x1A2, 0xFD0)].into_iter().for_each(|(register, value)| c.w(&[register, value]));
+    c.w(&[0xFFFF, 0xFFFE]);
+    let code = c.bytes();
+    assert!(HEAD + code.len() <= 1024, "more than what a Kickstart reads: {}", code.len());
+    let mut disk = vec![0; DISK_SIZE];
+    disk[..4].copy_from_slice(b"DOS\0");
+    disk[HEAD..][..code.len()].copy_from_slice(&code);
+    // The sum of all long words, with what is carried over, has all bits then.
+    let sum = disk[..1024].as_chunks::<4>().0.iter().fold(0u32, |sum, long| {
+        let (sum, over) = sum.overflowing_add(u32::from_be_bytes(*long));
+        sum + over as u32
+    });
+    disk[4..8].copy_from_slice(&(!sum).to_be_bytes());
+    disk
+}
+
 /// The tracks with something on them as strings of bits, one each: longer than usual, each of another length, and they begin anywhere.
 fn tracks(disk: &[u8]) -> Vec<Vec<u8>> {
     let used = disk.iter().rposition(|b| *b != 0).map_or(0, |last| last / TRACK_DATA + 1);

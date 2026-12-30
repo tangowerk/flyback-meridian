@@ -1,0 +1,16 @@
+[package]
+name = "luneo-beam-neogeo"
+description = "The arcade board with cartridges and its console, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+luneo-beam-a500 = { path = "../a500" }
+luneo-beam-ym2610 = { path = "../ym2610" }
+luneo-beam-z80 = { path = "../z80" }
+
+[dev-dependencies]
+luneo-beam-zip = { path = "../zip" }

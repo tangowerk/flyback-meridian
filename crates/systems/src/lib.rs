@@ -38,7 +38,7 @@ pub struct About {
     /// Every picture its machine can start with, the usual one first. Each gets a signal of its own over SCART, which is in the list of
     /// modes and has a place of its own on the TV set.
     pub pictures: &'static [Picture],
-    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`] and [`RUN_AHEAD`]; what is changed
+    /// What can be set for each game, and for an app with files once for all of them. In force from the next start or reset on, but for [`DRIVE_SOUND`], [`RUN_AHEAD`] and [`INTERLACE`]; what is changed
     /// within an app holds at once and is kept, too. At most [`OPTIONS`].
     pub options: &'static [Choice],
     /// What a person can lay on the buttons of a controller, in the order of the menu, at most [`FUNCTIONS`]. Any key of a keyboard can be chosen
@@ -58,22 +58,21 @@ pub const DRIVE_SOUND_STANDARD: usize = 3;
 /// The same for one game, which may differ: in the options of every system that has disk drives. It holds at once.
 pub const DRIVE_SOUND: Choice = Choice { name: "drive-sound", values: &["as set", "off", "soft", "normal", "loud"], standard: 0 };
 
+/// Whether the signal over SCART becomes an interlaced one while the machine makes two fields of a picture. The kernel's business, so it holds at
+/// once, too, and the machine knows nothing of it.
+pub const INTERLACE: Choice = Choice { name: "interlace", values: &["as set", "auto", "off"], standard: 0 };
+
+/// Options that can be set for all games of a system as well, by the same words without the first one: that says that a game goes with the others.
+pub const FOR_ALL: [&Choice; 2] = [&RUN_AHEAD, &INTERLACE];
+
 /// Which of [`DRIVE_SOUNDS`] holds in a game with this value of [`DRIVE_SOUND`], if `all` is set for all games.
 pub fn drive_sound(own: usize, all: usize) -> usize {
     own.checked_sub(1).unwrap_or(all).min(DRIVE_SOUNDS.len() - 1)
 }
 
-/// How many pictures ahead of the machine the one is that is shown: a game answers so much sooner. 0 if nobody has said anything.
-pub const RUN_AHEADS: [&str; 3] = ["off", "1", "2"];
-
-/// What a game says about it, in the options of every system that is quick enough and can go back exactly. Without a word of its own it is as for all games of
+/// How many pictures ahead of the machine the one is that is shown: a game answers so much sooner. In the options of every system that is quick enough and can go back exactly. Without a word of its own it is as for all games of
 /// the system. It holds at once.
 pub const RUN_AHEAD: Choice = Choice { name: "run-ahead", values: &["as set", "off", "1", "2"], standard: 0 };
-
-/// Which of [`RUN_AHEADS`] holds in a game with this value of [`RUN_AHEAD`], if `all` is set for all games of its system.
-pub fn run_ahead(own: usize, all: usize) -> usize {
-    own.checked_sub(1).unwrap_or(all).min(RUN_AHEADS.len() - 1)
-}
 
 /// Most options of a system.
 pub const OPTIONS: usize = 8;
@@ -90,6 +89,13 @@ pub struct Drives {
     pub inside: [Option<usize>; DRIVES],
 }
 
+/// A machine by one name, for people: which options it sets, and to what, all by their words.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Whole {
+    pub name: &'static str,
+    pub sets: &'static [(&'static str, &'static str)],
+}
+
 /// Something that can be set for a game, one of a few words. Kept by these words: they are never changed, others may be added.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -98,6 +104,16 @@ pub struct Choice {
     pub values: &'static [&'static str],
     /// Which of `values` holds if nobody has said anything.
     pub standard: usize,
+}
+
+impl Whole {
+    /// The options it sets, by their places in all those of its system, and to which of their values.
+    pub fn places<'a>(&self, options: impl Iterator<Item = &'a Choice> + Clone) -> impl Iterator<Item = (usize, usize)> {
+        self.sets.iter().filter_map(move |(name, value)| {
+            let (i, option) = options.clone().enumerate().find(|(_, o)| o.name == *name)?;
+            Some((i, option.values.iter().position(|v| v == value)?))
+        })
+    }
 }
 
 impl Choice {
@@ -111,7 +127,7 @@ impl Choice {
 
     /// Whether it holds at once in an emulator, not only from the next reset on.
     pub fn at_once(&self) -> bool {
-        self.is_drive_sound() || self.is_run_ahead()
+        self.is_drive_sound() || self.is_run_ahead() || self.name == INTERLACE.name
     }
 }
 
@@ -255,6 +271,7 @@ systems! {
             Choice { name: "drives", values: &["1", "2"], standard: 0 },
             DRIVE_SOUND,
             RUN_AHEAD,
+            INTERLACE,
         ],
         endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }, Ending { name: "SCP", disk: true, whole: true }, Ending { name: "IPF", disk: true, whole: true }],
         roms: &[Rom {
@@ -469,6 +486,32 @@ systems! {
         functions: &[],
         layout: &[],
     };
+    // Its program is a file, `/apps/neogeo.app`: a game may have 90 MB, and only such a guest has the room.
+    NeoGeo: About {
+        name: "NEOGEO",
+        title: "Neo Geo",
+        folder: "neogeo",
+        app: false,
+        alone: false,
+        makes_code: false,
+        home: "",
+        // The board's own chips, all in one, as collections have them.
+        shared: &["/roms/neogeo/neogeo.zip"],
+        options: &[
+            // Which country the board is from: language, warnings, colour of the blood.
+            Choice { name: "board", values: &["europe", "usa", "japan", "universe"], standard: 0 },
+        ],
+        // A game is a .zip with a file for each chip.
+        endings: &[Ending { name: "ZIP", disk: false, whole: false }],
+        roms: &[],
+        state_kb: 192,
+        zip_kb: 0,
+        pictures: &[Picture { name: "NEOGEO", width: 320, height: 224, clock: 6_000_000, ticks: 101_376 }],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("a", "A", 4), pad("b", "B", 5), pad("c", "C", 6), pad("d", "D", 7), pad("coin", "Coin", 11), pad("start", "Start", 10),
+        ],
+        layout: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
@@ -503,9 +546,27 @@ impl System {
         self.options().iter().position(Choice::is_run_ahead)
     }
 
+    /// Which of its options is this one of [`FOR_ALL`].
+    pub fn for_all(self, which: usize) -> Option<usize> {
+        self.options().iter().position(|o| o.name == FOR_ALL[which].name)
+    }
+
     /// What holds as long as nobody has said anything.
     pub fn standard(self) -> impl Iterator<Item = usize> {
         self.options().iter().map(|o| o.standard)
+    }
+
+    /// Whole machines for people to whom the options say nothing, the usual one first. Each sets the same options.
+    pub fn machines(self) -> &'static [Whole] {
+        match self {
+            // Early games don't expect more memory than there was, late ones want more of it where the chips see it.
+            Self::Amiga => &[
+                Whole { name: "A500 1 MB, as usual", sets: &[("chips", "ocs"), ("chip-memory", "512k"), ("slow-memory", "512k")] },
+                Whole { name: "A500 512 KB, early games", sets: &[("chips", "ocs"), ("chip-memory", "512k"), ("slow-memory", "none")] },
+                Whole { name: "A500 1.5 MB, late games", sets: &[("chips", "ecs"), ("chip-memory", "1m"), ("slow-memory", "512k")] },
+            ],
+            _ => &[],
+        }
     }
 
     /// An app that shows or plays files. One of each is enough: another file goes to the one that is open.
@@ -536,6 +597,11 @@ impl System {
         self.endings().iter().any(|e| has_ending(name, e.name))
     }
 
+    /// Whether this file has to be unpacked before its games are known. For a system with a file for each chip a .zip is the game itself.
+    pub fn unpacks(self, name: &str) -> bool {
+        is_zip(name) && !self.can_load(name)
+    }
+
     /// Whether a file may be a game or something for an app: by its ending, and any .zip.
     pub fn is_known(name: &str) -> bool {
         System::of_file(name).is_some() || is_zip(name)
@@ -543,16 +609,19 @@ impl System {
 
     /// The first system for a file, by its ending. Endings may belong to more than one: with a path ask `of_path`.
     pub fn of_file(name: &str) -> Option<System> {
-        System::ALL.iter().copied().find(|s| s.can_load(name))
+        System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name))
     }
 
-    /// The system for the file at this path of the card: that of its folder below `/games`, if it can load it. A file in a .zip has the path
-    /// `FILE.zip/NAME`.
+    /// The system for the file at this path: that of its folder below `games`, on the card, a stick or a share, if it can load it. A file in a
+    /// .zip has the path `FILE.zip/NAME`.
     pub fn of_path(path: &str) -> Option<System> {
         if let Some(name) = app_of(path) {
             return System::alone(name);
         }
-        let mut parts = path.trim_start_matches('/').split('/');
+        let path = path.trim_start_matches('/');
+        let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+        let there = if ["usb", "net"].iter().any(|p| first.eq_ignore_ascii_case(p)) { rest.split_once('/').map_or("", |(_, there)| there) } else { path };
+        let mut parts = there.split('/');
         let folder = parts.next().filter(|p| p.eq_ignore_ascii_case("games")).and(parts.next());
         System::ALL.iter().copied().find(|s| s.can_load(path) && folder.is_some_and(|f| f.eq_ignore_ascii_case(s.folder()))).or_else(|| System::of_file(path))
     }
@@ -611,7 +680,7 @@ mod tests {
             assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
-            assert!(RUN_AHEAD.values[1..] == RUN_AHEADS && (0..3).all(|i| run_ahead(0, i) == i && run_ahead(i + 1, 1) == i));
+            assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));
             for rom in s.roms() {
                 assert!(rom.size > 0 && !rom.files.is_empty() && rom.files.iter().all(|f| *f == f.to_ascii_lowercase()), "{}", rom.name);
                 assert!(rom.only.iter().all(|e| s.can_load(&std::format!("a.{e}"))), "{}", rom.name);
@@ -639,7 +708,14 @@ mod tests {
         ] {
             assert_eq!(in_zip(path), want, "{path}");
         }
+        for path in ["/games/neogeo/a.zip", "/usb/STICK/games/neogeo/a.zip", "/net/nas/Games/NeoGeo/more/a.ZIP"] {
+            assert_eq!(System::of_path(path), Some(System::NeoGeo), "{path}");
+        }
+        assert_eq!(["/usb/STICK/games/nes/a.zip", "/usb/games/neogeo/a.zip", "/usb", "/neogeo/a.zip"].map(System::of_path), [None; 4]);
         assert_eq!((System::of_path("/games/c64/a.zip/b.nes"), System::of_path("/a.zip/b.D64")), (Some(System::Nes), Some(System::C64)));
+        // In its folder it is a game, elsewhere it has some.
+        assert_eq!(["/games/neogeo/sub/a.ZIP", "/games/nes/a.zip", "/a.zip"].map(System::of_path), [Some(System::NeoGeo), None, None]);
+        assert!(System::Nes.unpacks("a.zip") && !System::NeoGeo.unpacks("a.zip"));
         assert!(System::is_known("a.ZIP") && System::is_known("a.d64") && !System::is_known("zip"));
         for s in System::ALL {
             // Nobody would find the size right for a system whose files aren't games.

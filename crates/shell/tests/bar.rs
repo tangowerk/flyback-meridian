@@ -198,6 +198,14 @@ fn over_a_game() {
         d.settle();
         assert_eq!(d.world.wishes.last(), Some(&wish));
     }
+    // The game has ended. All of that in one turn: closed, opened and chosen, in this order.
+    d.shell.reopen_bar();
+    d.shell.button(Button::Back, true);
+    d.shell.button(Button::Back, false);
+    d.shell.menu_key();
+    d.shell.press_key(Key::Char('4'), false, false, false);
+    d.settle();
+    assert_eq!((d.world.wishes.last(), d.shell.is_bar_open()), (Some(&Wish::Show(Sheet::Images)), false));
     // Through the time of the game, from the menu or with the keys that stand beside it.
     d.run("run galaga");
     for (letter, wish) in [("f", Wish::Hurry), ("b", Wish::Rewind)] {

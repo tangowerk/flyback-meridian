@@ -19,7 +19,7 @@ run gal             # start the only game whose name begins like that
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games.
+- `keyboard 2` is for a US keyboard. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes while the picture goes over HDMI.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included.
 
 ## With a mouse, or without
@@ -59,6 +59,8 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `edit notes.txt` | writes one. Ctrl+S saves, Escape leaves. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
+| `hdimage cave.zip`, `hdimage -r play -s 100M folder my.img` | makes a hard disk for the PC from a DOS game in a folder or .zip: with DOS from the image in `/roms/pc` (or `-d dos.img`, FAT16), and it starts the game by itself; if several programs could, it asks. `-r` names the program for that, `-s` the size. Without a name it is `/games/pc/cave.img`. Long names are shortened as DOS wants them, and it tells which |
+| `unzip a.zip`, `unzip -l a.zip` | takes all files out of a .zip, or lists them; `unzip a.zip disk.img -d games/pc` only this one, and to there. It asks before it replaces something |
 | `find / -name "*.sid"` | looks everywhere |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
@@ -95,7 +97,7 @@ What the device starts from can't be changed or removed here.
 | `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
 | `disk 2` | the second disk, when a game asks for it |
-| `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound` and `run-ahead` at once; `as set`: as `set drive-sound`, or the menu for `run-ahead`, says for all games) |
+| `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound`, `run-ahead` and `interlace` at once; `as set`: as `set drive-sound`, or the menu for the other two, says for all games) |
 | `reset` | from the beginning |
 
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
@@ -171,4 +173,4 @@ A script that starts a game goes on when the game is frozen or ends. Ctrl+C stop
 - A command isn't known: `help all` shows them all. Many names from elsewhere (`dir`, `copy`, `less`) are answered with the one that is used here.
 - A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
 - "too much": there is no disk that memory could go to, so everything has a limit. One value, or the words of one command: 256 KB. All values, functions and running scripts together: 4 MB. A script: 64 KB. `sort` and `tail`: 10000 lines, about 3 MB. Files behind a pattern: 10000, with `rm -r`, `cp -r` and `find` 70000 at once.
-- Ctrl+Alt+Del restarts the device. A game keeps its state, a text that isn't saved is lost.
+- Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost.

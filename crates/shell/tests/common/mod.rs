@@ -39,6 +39,7 @@ pub struct Fake {
     pub growth: Option<Growth>,
     /// Somebody has asked for it.
     pub grows: bool,
+    pub restarts: u32,
     /// Reading this fails.
     pub broken: Option<String>,
     pub asked: u64,
@@ -133,6 +134,7 @@ impl Fake {
             room_is_noted: false,
             growth: None,
             grows: false,
+            restarts: 0,
             broken: None,
             asked: 0,
             slow: 3,
@@ -503,6 +505,12 @@ impl World for Fake {
         Poll::Ready(Ok(()))
     }
 
+    fn restart(&mut self) -> Answer<()> {
+        slowly!(self, "restart");
+        self.restarts += 1;
+        Poll::Ready(Ok(()))
+    }
+
     fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
         path.to_lowercase().ends_with(".d64").then(|| [name.unwrap_or("raw").as_bytes(), &[0; 40_000]].concat())
     }
@@ -648,7 +656,7 @@ impl World for Fake {
     fn menus(&self) -> Menus {
         let app = |folder, title, for_files| bar::App { folder, title, for_files };
         let runs = self.guest.is_some();
-        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty(), buttons: false, hurry: runs.then_some(false) }
+        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty(), machines: false, buttons: false, hurry: runs.then_some(false) }
     }
 
     fn wish(&mut self, wish: Wish) {

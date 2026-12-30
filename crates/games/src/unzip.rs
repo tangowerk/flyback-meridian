@@ -2,12 +2,10 @@
 //! go by the sum of its first file, are the same ones.
 
 use crate::zipped::{self, File, Picked, is_called, pick};
-use alloc::{format, string::{String, ToString}, vec, vec::Vec};
+use alloc::{format, string::{String, ToString}, vec::Vec};
 use luneo_beam_systems::{System, has_ending, is_zip};
-use luneo_beam_zip::{Entries, Entry, Fault, List, TAIL, Unpack, find};
+use luneo_beam_zip::{Entries, Entry, Fault, TAIL, Unpack, find};
 
-/// The end of most .zips says it all. Only if something long is written behind it more is read.
-const END: usize = 4096;
 /// Names looked at in a step.
 const SOME: usize = 16;
 
@@ -79,7 +77,7 @@ impl Unzip {
     /// All names were looked at: which files are the game?
     fn choose(&mut self) -> Result<(), String> {
         if self.games.is_empty() && self.all.iter().any(|e| is_zip(&e.name)) {
-            return Err("only other .zips are in it: unpack it".to_string());
+            return Err("only other .zips are in it: unzip takes them out".to_string());
         }
         let is_chosen = self.at == self.chosen;
         let Picked { system, files, first, only } = pick(&self.path, &self.games, self.wanted.as_deref().filter(|_| is_chosen))?;
@@ -140,69 +138,13 @@ impl Unzip {
             self.at += 1;
             return Ok(true);
         };
-        self.unpack = Some(Unpack::new(zip, entry, entry.size as usize).map_err(why)?);
+        self.unpack = Some(Unpack::new(entry, entry.size as usize).map_err(why)?);
         Ok(false)
     }
 
     /// After the last one.
     pub fn finish(self) -> Out {
         self.out
-    }
-}
-
-/// What is in a .zip, from as little of it as is needed.
-pub struct Look {
-    size: u64,
-    list: Option<(List, Entries)>,
-    /// What is wanted from `at` on, and how much of it is there.
-    data: Vec<u8>,
-    at: u64,
-    got: usize,
-}
-
-impl Look {
-    pub fn new(size: u64) -> Self {
-        let mut look = Self { size, list: None, data: Vec::new(), at: 0, got: 0 };
-        look.end(END);
-        look
-    }
-
-    fn end(&mut self, len: usize) {
-        let len = self.size.min(len as u64);
-        self.want(self.size - len, len as usize);
-    }
-
-    fn want(&mut self, at: u64, len: usize) {
-        (self.at, self.got, self.data) = (at, 0, vec![0; len]);
-    }
-
-    /// Where to read on, and into what. Empty: all of it is there.
-    pub fn rest(&mut self) -> (u64, &mut [u8]) {
-        (self.at + self.got as u64, &mut self.data[self.got..])
-    }
-
-    /// So much of `rest` was read.
-    pub fn add(&mut self, bytes: usize) {
-        self.got = (self.got + bytes).min(self.data.len());
-    }
-
-    /// Once `rest` is empty: all files in it, or `None` if there is more to do.
-    pub fn poll(&mut self) -> Result<Option<Vec<Entry>>, Fault> {
-        if let Some((list, entries)) = &mut self.list {
-            return entries.step(&self.data[(list.at - self.at) as usize..]);
-        }
-        match find(&self.data, self.size) {
-            Ok(list) => {
-                // What is there already needn't be read again.
-                if list.at < self.at {
-                    self.want(list.at, list.len);
-                }
-                self.list = Some((list, Entries::new(&list)));
-            }
-            Err(Fault::NotAZip) if self.at > 0 && self.data.len() < TAIL => self.end(TAIL),
-            Err(why) => return Err(why),
-        }
-        Ok(None)
     }
 }
 

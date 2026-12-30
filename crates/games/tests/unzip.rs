@@ -92,7 +92,7 @@ fn too_much_is_said_before_there_is_memory_for_it() {
     assert_eq!(unzip("/a.zip", None, &[zip(&[("a.d64", &large)])], 0).unwrap_err(), "a.d64 would have 3072 KB, more than any game for the Commodore 64");
     let two = zip(&[("a.adf", &large), ("b.adf", &large)]);
     assert_eq!(unzip("/a.zip", None, &[two], 0).unwrap_err(), "6 MB are too much, at most 4 MB: all disks of a game count");
-    assert_eq!(unzip("/a.zip", None, &[zip(&[("a.zip", b"x"), ("a.txt", b"x")])], 0).unwrap_err(), "only other .zips are in it: unpack it");
+    assert_eq!(unzip("/a.zip", None, &[zip(&[("a.zip", b"x"), ("a.txt", b"x")])], 0).unwrap_err(), "only other .zips are in it: unzip takes them out");
     assert_eq!(unzip("/a.zip", None, &[zip(&[])], 0).unwrap_err(), "no game is in it");
     assert_eq!(unzip("/a.zip", None, &[game(1, 5000)], 0).unwrap_err(), Fault::NotAZip.to_string());
 }

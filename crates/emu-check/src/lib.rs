@@ -9,6 +9,7 @@ extern crate alloc;
 
 pub mod amiga;
 pub mod ipf;
+pub mod neogeo;
 pub mod songs;
 
 mod cipher;
@@ -37,6 +38,7 @@ fn nes_of_its_own() -> Vec<u8> {
 
 /// Shows both controllers, counts its starts and pictures in the memory with the battery.
 pub const NES_PROBE: &[u8] = include_bytes!("../nes/probe.nes");
+pub const NES_LAG: &[u8] = include_bytes!("../nes/lag.nes");
 const NES_HEAVY: &[u8] = include_bytes!("../nes/heavy.nes");
 /// Where HEAVY begins.
 const HEAVY_START: u16 = 2061;
@@ -106,6 +108,7 @@ pub fn samples(system: System) -> Vec<(&'static str, Vec<u8>)> {
         System::Amiga => {
             use amiga::Kind::*;
 let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf", Writes)].map(|(name, kind)| (name, amiga::disk(kind))).into();
+            all.push(("laced.adf", amiga::laced()));
             all.push(("bits.adf", amiga::extended(&amiga::disk(Writes))));
             all.push(("flux.scp", amiga::scp(&amiga::disk(Plain))));
             all.push(("original.ipf", amiga::ipf(&amiga::disk(Writes), crate::ipf::SPS)));
@@ -118,6 +121,8 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         System::Radio => vec![("", Vec::new()), ("one.m3u", b"http://radio.example/one.mp3\n".to_vec()), ("two.pls", b"[playlist]\nFile1=http://radio.example/one\nTitle1=One\nFile2=http://radio.example/two\n".to_vec())],
         System::Player => songs::all(),
         System::Viewer => vec![("screen.bmp", bitmap(320, 200)), ("small.jpg", JPEG.to_vec()), ("photo.bmp", bitmap(1500, 1000))],
+        // Its games come in pieces, and its program is a file: tests/neogeo.rs.
+        System::NeoGeo => Vec::new(),
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
     }
 }

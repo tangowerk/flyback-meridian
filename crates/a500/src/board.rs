@@ -233,6 +233,7 @@ impl Board {
     /// As the RESET line does it: the memory stays.
     fn reset_chips(&mut self) {
         let now = self.now;
+        self.voices_walk();
         self.cias.iter_mut().for_each(|c| c.reset(now));
         self.overlay = true;
         (self.waiting, self.dmacon, self.intreq, self.intena, self.adkcon) = (0, 0, 0, 0, 0);
@@ -730,7 +731,10 @@ impl Board {
                 self.show(reg, value);
             }
             0x09A | 0x09C => self.later(1, reg, value),
-            0x09E => self.adkcon = set(self.adkcon, value),
+            0x09E => {
+                self.voices_walk();
+                self.adkcon = set(self.adkcon, value);
+            }
             0x0A0..=0x0DA => self.write_voice(reg, value),
             0x100 => {
                 self.later(1, FOR_DENISE | reg, value);
@@ -829,7 +833,7 @@ impl Board {
             (0, 0 | 2) => {
                 let pins = self.cias[0].pins(0, 0xFF);
                 self.overlay = pins & 1 != 0;
-                self.mixer.filter = pins & 2 == 0;
+                self.mixer.set_filter(self.now, pins & 2 == 0);
             }
             (0, 14) if sent && !self.cias[0].sends() => self.keyboard_heard(),
             (1, 1 | 3) => self.drives_hear(self.cias[1].pins(1, 0xFF)),
@@ -997,6 +1001,7 @@ impl Bus for Board {
 impl Board {
     /// All that changes while it runs; one that is forgotten doesn't compile.
     pub(crate) fn keep_chips(&mut self, k: &mut Keeper) {
+        self.voices_walk();
         let Self { memory, touched: _, overlay, floating, now, h, v, long, laced, pictures, due, changes, waiting, slots, fixed, fixed_for, taken, taken_before, cpu_waits, dmacon, con0, fetch, plane_pt, plane_mod, sprite_pt, sprite_from, sprite_to, sprite_on, copper, blitter, intreq, intena, irq_at, chain, chained, adkcon, voices, mixer, serial, disk, drives, cias, hard, line_at, keyboard, joy, fire, second, potgo, pots, pot_waits, look, log, collisions, config: _, chip_mask: _, rom: _, shown: _ } = self;
         if k.has_memory { k.words(memory); } overlay.keep(k); floating.keep(k); now.keep(k); h.keep(k); v.keep(k); long.keep(k); laced.keep(k); pictures.keep(k); due.keep(k); changes.keep(k); waiting.keep(k); slots.keep(k); fixed.keep(k); fixed_for.keep(k); taken.keep(k); taken_before.keep(k); cpu_waits.keep(k); dmacon.keep(k); con0.keep(k); fetch.keep(k); plane_pt.keep(k); plane_mod.keep(k); sprite_pt.keep(k); sprite_from.keep(k); sprite_to.keep(k); sprite_on.keep(k); copper.keep(k); blitter.keep(k); intreq.keep(k); intena.keep(k); irq_at.keep(k); chain.keep(k); chained.keep(k); adkcon.keep(k); voices.keep(k); mixer.keep(k); serial.keep(k); disk.keep(k); drives.keep(k); cias.keep(k); if let Some(hard) = hard { hard.keep(k) } line_at.keep(k); keyboard.keep(k); joy.keep(k); fire.keep(k); second.keep(k); potgo.keep(k); pots.keep(k); pot_waits.keep(k); look.keep(k); log.keep(k); collisions.keep(k);
     }

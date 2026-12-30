@@ -1,7 +1,10 @@
 //! Every command, in a world that answers late.
 mod common;
+#[path = "common/pack.rs"]
+mod pack;
 
 use common::{Desk, Fake, flat};
+use pack::zip;
 use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Part, Setting, Where, World};
 use luneo_beam_shell::Button;
 
@@ -584,7 +587,7 @@ fn lines_from_before() {
 fn the_rest() {
     let mut d = desk();
     assert_eq!(d.run("date"), "2026-12-28 00:00 UTC");
-    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "mkdisk", "df", "run", "go", "stop", "set", "date", "zone", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
+    for command in ["ls", "cd", "pwd", "cat", "hex", "head", "tail", "from", "grep", "sort", "wc", "echo", "cp", "mv", "rm", "mkdir", "mkdisk", "hdimage", "unzip", "df", "run", "go", "stop", "set", "date", "zone", "clear", "help", "find", "du", "uniq", "cut", "tr", "tee", "history"] {
         assert!(format!("\n{}", d.run("help all")).contains(&format!("\n{command} ")), "{command}");
         assert!(d.run(&format!("help {command}")).starts_with(command));
     }
@@ -600,15 +603,28 @@ fn the_rest() {
     assert_eq!(d.last(), "yes");
 }
 
+/// Not in a script: one that runs again after it would never end.
+#[test]
+fn it_restarts() {
+    let mut d = desk();
+    assert_eq!((d.run("reboot"), d.world.restarts), ("It restarts".into(), 1));
+    d.world.put("/home/again.sh", Kind::File, b"reboot\necho on\n");
+    assert_eq!((d.run("/home/again.sh"), d.world.restarts), ("reboot: not in a script, it might never end\non".into(), 1));
+    assert!(d.shell.exec("reboot"));
+    d.settle();
+    let heard = d.shell.hear();
+    assert_eq!((heard.out, heard.done, d.world.restarts), (b"It restarts\n".to_vec(), Some(0), 2));
+}
+
 /// What somebody types who hasn't been here before.
 #[test]
 fn a_stranger_is_helped() {
     let mut d = Desk::new(Fake::new(), "/games", 40);
     let all = d.run("help");
-    assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir touch mkdisk find"), "{all}");
+    assert!(all.lines().count() < 30 && all.starts_with("files    ls cd pwd cat edit vi cp mv rm\n         mkdir touch mkdisk hdimage\n         unzip find"), "{all}");
     for (line, said) in [
         ("dir", "dir: no such command. Here it is ls: what is in a folder"),
-        ("reboot", "reboot: no such command. Ctrl+Alt+Del restarts the device"),
+        ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
         ("help man", "man: no such command. Here it is help: what there is, and how it is used"),
         ("pwd --help", "pwd\nwhere you are"),
         ("ping --help | tail 1", "whether a computer answers"),
@@ -1156,4 +1172,67 @@ fn places_for_states() {
     assert_eq!(d.run("save 1"), "save: Galaga isn't saved: the disk T7 is full");
     d.world.home = Where::Gone("T7".into());
     assert_eq!(d.run("save 1"), "save: Galaga isn't saved: Beam's home, the disk T7, was pulled out");
+}
+
+#[test]
+fn files_out_of_a_zip() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.world.room = 4 << 20;
+    // Some of it doesn't get smaller, and more than is read or written at once.
+    let mut seed = 1u32;
+    let noise: Vec<u8> = (0..700_000).map(|i| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); if i < 300_000 { (seed >> 24) as u8 & 0x7F } else { b'a' + (i / 1000 % 26) as u8 } }).collect();
+    let whole = zip(&[("Read me.txt", b"hello"), ("dos/Disk.img", &noise), ("dos/sub/b.txt", b"b"), ("empty", b"")]);
+    d.world.put("/home/My Games.zip", Kind::File, &whole);
+    assert_eq!(d.run("unzip -l 'My Games.zip'"), "     5  Read me.txt\n  683k  dos/Disk.img\n     1  dos/sub/b.txt\n     0  empty\n  683k  4 files");
+    assert_eq!(d.run("unzip 'My Games.zip'"), "4 files, 683k");
+    assert!(d.world.data("/home/dos/Disk.img").as_bytes() == noise);
+    assert_eq!(["Read me.txt", "dos/sub/b.txt", "empty"].map(|n| d.world.data(&format!("/home/{n}"))), ["hello", "b", ""]);
+    // Nothing is replaced without a word.
+    d.world.put("/home/Read me.txt", Kind::File, b"mine");
+    d.run("unzip 'My Games.zip' *.txt");
+    assert!(d.shell.is_busy());
+    d.shell.text("k");
+    d.settle();
+    d.shell.text("k");
+    d.settle();
+    assert_eq!((d.shell.is_busy(), d.world.data("/home/Read me.txt")), (false, "mine".into()));
+    assert_eq!(d.run("unzip -o 'My Games.zip' 'read me.txt'"), "1 file, 5");
+    assert_eq!(d.world.data("/home/Read me.txt"), "hello");
+    // Elsewhere, and only some: by a folder, a last name, a pattern.
+    assert_eq!(d.run("unzip 'My Games.zip' dos -d /home/new/deep"), "2 files, 683k");
+    assert!(d.world.has("/home/new/deep/dos/Disk.img") && !d.world.has("/home/new/deep/empty"));
+    assert_eq!(d.run("unzip 'My Games.zip' B.TXT *mpty -d some"), "2 files, 1");
+    assert!(d.world.has("/home/some/dos/sub/b.txt") && d.world.has("/home/some/empty"));
+    d.world.room = 100_000;
+    for (line, says) in [
+        ("unzip 'My Games.zip' nothing", "unzip: nothing isn't in it. -l lists what is"), ("unzip 'My Games.zip' -d x/y", "~/x/y: needs 683k, there is room for 97k"),
+        ("unzip", "unzip: which file? Use: unzip [-l] [-o] file.zip [name ...] [-d folder]"), ("unzip dos", "~/dos: is a folder"), ("unzip 'Read me.txt'", "~/Read me.txt: it isn't a .zip, or the end of it is missing"),
+    ] {
+        assert_eq!(d.run(line), says);
+    }
+    assert!(!d.world.has("/home/x"));
+}
+
+#[test]
+fn a_zip_that_wants_harm() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.world.room = 4 << 20;
+    for name in ["../up.txt", "/root.txt", "a/../../up.txt", "a\\..\\..\\up.txt", "a//b"] {
+        d.world.put("/home/bad.zip", Kind::File, &zip(&[("good.txt", b"x"), (name, b"x")]));
+        assert_eq!(d.run("unzip bad.zip"), "~/bad.zip: a file in the .zip has a name that leads out of its folder, or none that a file can have");
+        assert!(!d.world.has("/home/good.txt") && !d.world.has("/up.txt") && !d.world.has("/root.txt"));
+    }
+    // It would write over what it is read from.
+    d.world.put("/home/bad.zip", Kind::File, &zip(&[("BAD.zip", b"x")]));
+    assert_eq!(d.run("unzip -o bad.zip"), "~/BAD.zip: is the .zip itself");
+    // Damaged in the middle: what there is of it goes away, and the old one stays.
+    let mut damaged = zip(&[("a.txt", b"fine"), ("b.txt", &b"0123456789abcdef".repeat(20_000))]);
+    let at = damaged.windows(5).position(|w| w == b"b.txt").unwrap() + 40;
+    damaged[at] ^= 0x55;
+    d.world.put("/home/bad.zip", Kind::File, &damaged);
+    d.world.put("/home/b.txt", Kind::File, b"old");
+    let said = d.run("unzip -o bad.zip");
+    assert!(said.starts_with("1 file done, then:") && said.contains("~/bad.zip: b.txt: the .zip is damaged"), "{said}");
+    assert_eq!((d.world.data("/home/a.txt"), d.world.data("/home/b.txt")), ("fine".into(), "old".into()));
+    assert!(!d.world.has("/home/b.txt.new~"));
 }

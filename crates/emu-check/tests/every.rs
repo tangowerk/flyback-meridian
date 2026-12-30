@@ -10,9 +10,14 @@ use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
 
+/// All but the one that isn't built in and gets its game in pieces: tests/neogeo.rs has the same for it.
+fn systems() -> impl Iterator<Item = System> {
+    System::ALL.iter().copied().filter(|s| *s != System::NeoGeo)
+}
+
 /// All games of all systems, just loaded, with a name for messages.
 fn games() -> impl Iterator<Item = (String, Emulator)> {
-    System::ALL.iter().flat_map(|&system| {
+    systems().flat_map(|system| {
         let samples = samples(system);
         assert!(!samples.is_empty(), "no game for {system:?}");
         samples.into_iter().map(move |(name, data)| (format!("{system:?} {name}"), load(system, name, &data)))
@@ -397,7 +402,7 @@ fn everything_inside_can_be_read() {
 
 #[test]
 fn what_a_game_writes_is_kept_where_there_is_a_disk() {
-    for &system in System::ALL {
+    for system in systems() {
         for (name, data) in samples(system) {
             let mut e = load(system, name, &data);
             let state = e.save_state();
@@ -442,7 +447,7 @@ fn the_amiga_writes_to_a_disk() {
 #[test]
 fn settings_make_another_machine() {
     let mut tried = 0;
-    for &system in System::ALL {
+    for system in systems() {
         let options = system.options();
         let (name, data) = &samples(system)[0];
         let start = |set: &[usize]| {
@@ -451,6 +456,15 @@ fn settings_make_another_machine() {
         };
         let standard: Vec<usize> = system.standard().collect();
         assert!(start(&[]).save_state() == start(&standard).save_state(), "{name}: nothing said isn't the standard");
+        // Its whole machines: only words that there are, all the same options, and the usual one first.
+        for (n, machine) in system.machines().iter().enumerate() {
+            let places: Vec<_> = machine.places(options.iter()).collect();
+            assert!(places.len() == machine.sets.len() && machine.sets.iter().zip(system.machines()[0].sets).all(|(a, b)| a.0 == b.0), "{}", machine.name);
+            assert!(n > 0 || places.iter().all(|(i, value)| standard[*i] == *value), "{}", machine.name);
+            let mut set = standard.clone();
+            places.iter().for_each(|(i, value)| set[*i] = *value);
+            start(&set);
+        }
         // What can't be is as usual.
         assert!(start(&vec![usize::MAX; options.len()]).save_state() == start(&standard).save_state(), "{name}");
         let mut all = vec![vec![]];
@@ -591,7 +605,7 @@ fn a_crew_changes_nothing() {
 #[test]
 fn disks_can_be_changed() {
     let mut tried = 0;
-    for &system in System::ALL {
+    for system in systems() {
         for ending in system.endings().iter().filter(|e| e.disk) {
             let all: Vec<_> = samples(system).into_iter().filter(|(name, _)| name.to_uppercase().ends_with(ending.name)).collect();
             let name = format!("a.{}", ending.name);
@@ -649,7 +663,7 @@ fn disks_can_be_changed() {
 
 #[test]
 fn empty_disks_go_into_the_drive() {
-    for &system in System::ALL {
+    for system in systems() {
         for name in [None, Some("Mine"), Some(""), Some("\u{1f4be}/:*\"\0 a name that is much too long for every system there is")] {
             let Some(disk) = blank_disk(system, name) else { continue };
             let ending = system.endings().iter().find(|e| e.disk).expect("a kind of disk").name;
@@ -662,7 +676,7 @@ fn empty_disks_go_into_the_drive() {
 
 #[test]
 fn nonsense_is_refused() {
-    for &system in System::ALL {
+    for system in systems() {
         for ending in system.endings().iter().filter(|e| e.whole) {
             let name = format!("a.{}", ending.name);
             for data in [&[][..], &[0]] {
@@ -676,7 +690,7 @@ fn nonsense_is_refused() {
 /// Whoever has disk drives has them heard, and nothing else changes by that.
 #[test]
 fn drives_are_heard() {
-    for &system in System::ALL {
+    for system in systems() {
         let Some(option) = system.drive_sound() else { continue };
         let mut heard = 0;
         for (name, data) in samples(system).into_iter().filter(|(name, _)| system.endings().iter().any(|e| e.disk && name.to_uppercase().ends_with(e.name))) {
