@@ -322,7 +322,8 @@ impl<B: Bus> Cpu<B> {
             self.eip = old;
         }
         self.quiet = self.fault.is_none();
-        if vector == 0x2F && self.r[0] as u16 == IDLE && self.quiet {
+        // DOS makes INT 28h again and again while it waits for a key.
+        if (vector == 0x28 || vector == 0x2F && self.r[0] as u16 == IDLE) && self.quiet {
             self.nap();
         }
         None

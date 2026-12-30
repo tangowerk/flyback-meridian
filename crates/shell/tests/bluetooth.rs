@@ -22,7 +22,7 @@ fn near(name: &str, strength: i8) -> Near {
 }
 
 fn paired(name: &str, here: bool) -> Paired {
-    Paired { name: name.into(), here, line: String::new() }
+    Paired { name: name.into(), what: Default::default(), here, line: String::new() }
 }
 
 #[test]

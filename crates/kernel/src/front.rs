@@ -1,7 +1,7 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
 //! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{Facts, Post}, println, pull::{self, Behind, Pull, Source}, status::Status, time};
+use crate::{audio::Audio, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{About, Facts, Post}, println, pull::{self, Behind, Pull, Source}, status::Status, time};
 use alloc::boxed::Box;
 use luneo_beam_home::BarSpot;
 use luneo_beam_menu::{Along, Button, Pace, Push};
@@ -117,9 +117,11 @@ impl Front {
             }
         }
         if self.shown {
-            self.post.poll(self.hurry, now, facts, keys, display, status, shelf, &mut self.shell);
+            self.post.look_at_chip(|| osd.chip());
+            let about = About { us: osd.typing().1, paired: if osd.bluetooth() { &osd.beam.door.air.paired } else { &[] }, columns: self.home.columns(), rows: self.home.rows().0 };
+            self.post.poll(self.hurry, now, facts, &about, keys, display, status, shelf, &mut self.shell);
         } else {
-            self.post.prepare(free, shelf);
+            self.post.prepare(free, now, shelf);
         }
         if core::mem::replace(&mut self.receiving, osd.beam.receiving) != osd.beam.receiving {
             // Whoever switches it wants to see what the shell says about it.

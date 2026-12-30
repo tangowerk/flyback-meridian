@@ -2,21 +2,29 @@
 //! was really looked at, most of it while the start screen was there: nobody waits longer for the shell because of it than the
 //! lines need to be read, and any key ends that, too.
 
-use crate::{card::{Shelf, User}, cores, date, display::Display, heap::{self, PICTURES}, mailbox, osd::Keys, println, record, seat, status::Status};
-use alloc::{format, string::{String, ToString}};
+use crate::{card::{Shelf, User}, cores, date, display::Display, heap::{self, PICTURES}, mailbox, osd::Keys, println, record, sd, seat, status::Status, sticks::Sticks};
+use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use core::task::Poll;
 use luneo_beam_games::State;
-use luneo_beam_home::Zone;
+use luneo_beam_home::{Paired, What, Zone};
+use luneo_beam_post::{self as words, Link, Marks, Memory, Row, fit, section};
 use luneo_beam_proto::Mode;
 use luneo_beam_shell::Shell;
+use luneo_beam_storage::{Plugged, home::Home};
 use smoltcp::wire::Ipv4Address;
 
 /// Between two lines, for the look.
 const LINE_US: u64 = 130_000;
+/// The same for more devices under one name.
+const DEVICE_US: u64 = 40_000;
 /// A line waits so long for what isn't known yet.
 const PATIENCE_US: u64 = 1_500_000;
+/// How much is free on one that came late is worth so much.
+const LATE_US: u64 = 400_000;
+/// A disk whose motor starts is worth that, a card reader without a card isn't: no longer than this after it was plugged in.
+const DISK_US: u64 = 3_000_000;
 
 /// RAM that nothing else uses: behind the pages of the menu, the tray and the pictures of guests (heap.rs), and all behind the first GiB up to the peripherals.
 const FREE: [Range<usize>; 2] = [PICTURES.end..0x2000_0000, if cfg!(feature = "usb-sim") { 0x6000_0000 } else { 0x4000_0000 }..0xFC00_0000];
@@ -113,19 +121,61 @@ pub struct Facts {
     pub is_new: bool,
 }
 
-/// Name and value of a line, and whether all is well.
+/// What the shell and the menu know.
+pub struct About<'a> {
+    /// The keyboard's layout: US, else German.
+    pub us: bool,
+    /// What the radio waits for. Empty as long as it is off.
+    pub paired: &'a [Paired],
+    /// Of the screen.
+    pub columns: usize,
+    pub rows: usize,
+}
+
+/// Name and text of a line, and whether all is well.
 type Line = (&'static str, String, bool);
+
+/// A device under its number, which it keeps as long as it is there.
+type Device = (u32, Row);
+/// The device that Beam was started from, storage without a medium by its slot, players, and other devices for hands.
+const START: u32 = 0;
+type Room = Result<u64, String>;
+const EMPTY: u32 = 1 << 31;
+const PLAYER: u32 = 1 << 30;
+const HAND: u32 = 1 << 29;
+const PAIRED: u32 = 1 << 28;
+/// Beside `HAND`: by radio.
+const HERE: u32 = 1 << 27;
 
 #[derive(Default)]
 pub struct Post {
-    /// The next line of `LINES`, and since when it is its turn.
+    /// The next one of `STEPS`, and since when it is its turn.
     next: usize,
     since: u64,
     begun: bool,
     ended: bool,
+    /// Still to be shown, the last one first.
+    lines: Vec<Line>,
+    /// Lines on the screen.
+    used: usize,
+    /// Devices that were told about.
+    told: Vec<u32>,
+    /// How much is free there, or why nobody knows.
+    rooms: Vec<(u32, Room)>,
+    /// What the graphics chip said about itself.
+    chip: Option<String>,
+    /// Since when something at USB isn't ready.
+    unready: Option<u64>,
 }
 
-const LINES: usize = 8;
+const CHIP: usize = 1;
+const STORAGE: usize = 4;
+const HANDS: usize = 5;
+/// What came after its turn.
+const LATE: usize = 8;
+const STEPS: usize = 9;
+/// Below the devices: the network, which may need two lines, and the clock.
+const BELOW: usize = 3;
 
 impl Post {
     /// Somebody played before the shell was ever there: it is late for this.
@@ -135,101 +185,317 @@ impl Post {
         }
     }
 
+    /// Call before `poll`: asks when it is the chip's turn, and only once.
+    pub fn look_at_chip(&mut self, ask: impl FnOnce() -> Option<([u32; 2], u32)>) {
+        if self.next == CHIP && self.chip.is_none() && !self.ended {
+            self.chip = Some(words::graphics(ask()));
+        }
+    }
+
     /// Call in every turn while the start screen is there: gets done what takes time. `free`: nobody plays.
-    pub fn prepare(&mut self, free: bool, shelf: &Shelf) {
+    pub fn prepare(&mut self, free: bool, now: u64, shelf: &Shelf) {
         if free {
             test_memory();
         }
         if shelf.library().state() == State::New {
             shelf.read();
         }
+        if !self.ended {
+            self.is_ready(now, shelf);
+        }
+    }
+
+    /// Whether all at USB is known, or has had its time.
+    fn is_ready(&mut self, now: u64, shelf: &Shelf) -> bool {
+        // Whether a disk is the home stands on it.
+        let is_ready = empty(shelf.sticks).is_empty() && !(matches!(shelf.home(), Home::Wanted(_)) && !shelf.sticks.mounts.borrow().is_empty());
+        if is_ready {
+            self.unready = None;
+        }
+        is_ready || now > *self.unready.get_or_insert(now) + DISK_US
     }
 
     /// Call in every turn while the shell is on the screen. `hurry`: the rest at once.
     #[expect(clippy::too_many_arguments, reason = "it tells about all of them")]
-    pub fn poll(&mut self, hurry: bool, now: u64, facts: Facts, keys: &Keys, display: &Display, status: &Status, shelf: &mut Shelf, shell: &mut Shell) {
+    pub fn poll(&mut self, hurry: bool, now: u64, facts: Facts, about: &About, keys: &Keys, display: &Display, status: &Status, shelf: &mut Shelf, shell: &mut Shell) {
         if self.ended {
             return;
         }
+        let width = about.columns.saturating_sub(Shell::REPORTED);
         if !core::mem::replace(&mut self.begun, true) {
             let build = status.build().map_or(String::new(), |b| format!(", {b}"));
-            shell.report("Beam", &format!("{} \"{}\"{build}", env!("CARGO_PKG_VERSION"), luneo_beam_intro::release()), true);
+            self.show(shell, "Beam", &fit(&format!("{} \"{}\"{build}", env!("CARGO_PKG_VERSION"), luneo_beam_intro::release()), width), true);
             self.since = now;
         }
-        while self.next < LINES && (hurry || now >= self.since + LINE_US) {
+        loop {
+            let pause = if self.lines.last().is_some_and(|l| l.0.is_empty()) { DEVICE_US } else { LINE_US };
+            if !hurry && now < self.since + pause {
+                return;
+            }
+            if let Some((name, text, good)) = self.lines.pop() {
+                self.show(shell, name, &text, good);
+                self.since = now;
+                continue;
+            }
             let last = hurry || now >= self.since + PATIENCE_US;
-            let Some((name, value, good)) = line(self.next, last, facts, keys, display, shelf) else { return };
-            println!("post: {name}: {value}{}", if good { "" } else { " (!)" });
-            shell.report(name, &value, good);
-            (self.next, self.since) = (self.next + 1, now);
+            match self.next {
+                STORAGE => {
+                    let ready = self.is_ready(now, shelf);
+                    let (rows, known) = self.storage(shelf);
+                    if !(ready && known || last) {
+                        return;
+                    }
+                    let below = hands(about, keys, shelf.sticks).len() + BELOW;
+                    self.list("Storage", rows, width, about.rows.saturating_sub(self.used + below));
+                }
+                HANDS => self.list("HID", hands(about, keys, shelf.sticks), width, about.rows.saturating_sub(self.used + BELOW)),
+                LATE => {
+                    let (mut rows, known) = self.storage(shelf);
+                    rows.retain(|r| r.0 & EMPTY == 0 && !self.told.contains(&r.0));
+                    if !(rows.is_empty() || known || hurry || now >= self.since + LATE_US) {
+                        return;
+                    }
+                    self.list("Storage", rows, width, about.rows);
+                    self.list("HID", hands(about, keys, shelf.sticks), width, about.rows);
+                }
+                STEPS => {
+                    self.ended = true;
+                    println!("post: over");
+                    shell.begin();
+                    // Only a person who has a keyboard there, and hasn't gone past all of this to a game or come from the network.
+                    if facts.is_new && keys.types() {
+                        println!("asks which keyboard it is");
+                        shell.ask_keyboard();
+                    }
+                    return;
+                }
+                CHIP => {
+                    // After a CPU's line in the same turn: in the next one.
+                    let Some(text) = &self.chip else { return };
+                    println!("post: GPU: {text}");
+                    self.lines.push(("GPU", fit(text, width), true));
+                }
+                n => {
+                    let Some((name, text, good)) = line(n, last, facts, display) else { return };
+                    println!("post: {name}: {text}{}", if good { "" } else { " (!)" });
+                    self.lines.push((name, fit(&text, if good { width } else { width.saturating_sub(2) }), good));
+                }
+            }
+            self.next += 1;
         }
-        if self.next == LINES && (hurry || now >= self.since + LINE_US) {
-            self.ended = true;
-            println!("post: over");
-            shell.begin();
-            // Only a person who has a keyboard there, and hasn't gone past all of this to a game or come from the network.
-            if facts.is_new && keys.types() {
-                println!("asks which keyboard it is");
-                shell.ask_keyboard();
+    }
+
+    fn show(&mut self, shell: &mut Shell, name: &str, text: &str, good: bool) {
+        self.used += text.lines().count();
+        shell.report(name, text, good);
+    }
+
+    /// Those that nobody was told about yet, on `most` lines.
+    fn list(&mut self, name: &'static str, devices: Vec<Device>, width: usize, most: usize) {
+        let mut new = Vec::new();
+        for (number, row) in devices {
+            if !self.told.contains(&number) {
+                self.told.push(number);
+                println!("post: {name}: {}{}", row.log(), if row.good { "" } else { " (!)" });
+                new.push(row);
             }
         }
+        let mut name = name;
+        for (text, good) in section(&mut new, width, most) {
+            self.lines.insert(0, (core::mem::take(&mut name), text, good));
+        }
+    }
+
+    /// How much is free on a device, once that is known. `path`: of a stick.
+    fn free(&mut self, number: u32, shelf: &mut Shelf, path: Option<&str>) -> Option<&Room> {
+        // It is asked only once: two that take their time would never have an answer in the same turn.
+        if !self.rooms.iter().any(|r| r.0 == number) {
+            let answer = match path {
+                Some(path) => shelf.at(User::Shell, path, |t, _| t.room()),
+                None => shelf.free(User::Shell),
+            };
+            if let Poll::Ready(room) = answer {
+                self.rooms.push((number, room.map(|r| r.free).map_err(|why| why.to_string())));
+            }
+        }
+        self.rooms.iter().find(|r| r.0 == number).map(|r| &r.1)
+    }
+
+    /// All devices with something to keep files on, and whether everything about them is known.
+    #[inline(never)]
+    fn storage(&mut self, shelf: &mut Shelf) -> (Vec<Device>, bool) {
+        let (sticks, plugged, media) = (shelf.sticks, shelf.sticks.plugged(), shelf.sticks.all_media());
+        let home = match shelf.home() {
+            Home::Here(_, mount, _) => Some(*mount),
+            Home::Card | Home::Missed(..) => Some(START),
+            _ => None,
+        };
+        // The SD card, or the disk in its place.
+        let (at, name, size) = match media.iter().find(|m| m.kept) {
+            Some(disk) => (wire(&plugged, disk.slot), disk.name.clone(), disk.bytes),
+            None if seat::is_usb() => (Link::None, "USB disk".into(), 0),
+            None if sd::cid() == [0; 4] => (Link::Sd, String::new(), 0),
+            None => (Link::Sd, words::card_name(sd::cid()), sd::Card::size() * 512),
+        };
+        let free = self.free(START, shelf, None);
+        let mut known = free.is_some();
+        let mut rows = Vec::new();
+        rows.push((START, match free {
+            Some(Err(why)) => Row::refused(at, name, size, "", why),
+            free => Row::disk(at, name, size, shelf.kind(), bytes(free), Marks { boot: true, home: home == Some(START), locked: false }),
+        }));
+        for m in media {
+            if m.kept {
+                continue;
+            }
+            let link = wire(&plugged, m.slot);
+            rows.push((m.number, match m.volumes.iter().find(|v| !v.name.is_empty()).or(m.volumes.first()) {
+                None => Row::refused(link, m.name, m.bytes, "", "can't be read"),
+                Some(v) if v.name.is_empty() => Row::refused(link, m.name, m.bytes, &v.kind, v.why.trim_start_matches(&*v.kind).trim_start_matches(": ")),
+                Some(v) => {
+                    let free = self.free(m.number, shelf, Some(&format!("/usb/{}", v.name)));
+                    known &= free.is_some();
+                    let marks = Marks { boot: false, home: home.is_some_and(|h| sticks.mounts_of(m.number).contains(&h)), locked: !v.why.is_empty() };
+                    let more = if m.volumes.len() > 1 { format!("{} +{}", v.kind, m.volumes.len() - 1) } else { String::new() };
+                    Row::disk(link, m.name, m.bytes, if more.is_empty() { &v.kind } else { &more }, bytes(free), marks)
+                }
+            }));
+        }
+        for (slot, name) in empty(sticks) {
+            // No reason to worry: a card reader is like that all the time.
+            let mut row = Row::refused(wire(&plugged, slot), name, 0, "", "no medium yet");
+            row.good = true;
+            rows.push((EMPTY | slot as u32, row));
+        }
+        (rows, known)
     }
 }
 
+fn bytes(free: Option<&Room>) -> Option<u64> {
+    free?.as_ref().ok().copied()
+}
+
+/// How the device of a slot is connected.
+fn wire(plugged: &[Plugged], slot: u8) -> Link {
+    if plugged.iter().any(|p| p.slot == slot && p.speed == "5 Gbit/s") { Link::Usb3 } else { Link::Usb2 }
+}
+
+/// Storage at USB that has nothing to read so far, by its slot, with its name.
+fn empty(sticks: &Sticks) -> Vec<(u8, String)> {
+    let media = sticks.all_media();
+    let mut all = Vec::new();
+    for p in sticks.plugged() {
+        if p.storage && !media.iter().any(|m| m.slot == p.slot) {
+            all.push((p.slot, p.name));
+        }
+    }
+    all
+}
+
+/// The same for what is held in hands.
+fn held(link: luneo_beam_usb::Link, name: &str, id: (u16, u16), words: String, short: &str) -> Row {
+    let link = match link {
+        luneo_beam_usb::Link::Bluetooth => Link::Bluetooth,
+        _ if luneo_beam_usb::link(name) == luneo_beam_usb::Link::Receiver => Link::Receiver,
+        _ => Link::Usb2,
+    };
+    Row::hand(link, if name.is_empty() { format!("{:04x}:{:04x}", id.0, id.1) } else { name.into() }, words, short)
+}
+
+/// Keyboards, mice and controllers.
+#[inline(never)]
+fn hands(about: &About, keys: &Keys, sticks: &Sticks) -> Vec<Device> {
+    let usb = luneo_beam_usb::Link::Usb;
+    let plugged = sticks.plugged();
+    let seats = keys.seats.borrow();
+    let mut rows = Vec::new();
+    let mut can_type = false;
+    for p in &plugged {
+        if p.hands.keys {
+            can_type |= p.hands.keyboard || !p.hands.mouse;
+            let words = words::functions(p.hands.keyboard, p.hands.mouse, about.us);
+            rows.push((HAND | p.slot as u32, held(usb, &p.name, p.id, words.into(), if p.hands.keyboard { "keyboard" } else { words })));
+        }
+    }
+    for (i, p) in about.paired.iter().enumerate() {
+        if let What::Hand { keyboard, mouse, id } = p.what {
+            can_type |= keyboard;
+            // Under another number once it is here: then it is told about, even if that is late.
+            rows.push((if p.here { HAND | HERE } else { PAIRED } | i as u32, words::by_radio(keyboard, mouse, id, p.here, about.us)));
+        }
+    }
+    if !can_type {
+        rows.push((HAND, Row::refused(Link::None, String::new(), 0, "", "no keyboard")));
+    }
+    // Those that play, and how many of the same kind.
+    let mut playing: Vec<(u16, u16)> = Vec::new();
+    for (i, seat) in seats.all().iter().enumerate() {
+        let Some(seat) = seat else { continue };
+        let mut words = format!("gamepad, player {}", i + 1);
+        if seat.link != luneo_beam_usb::Link::Bluetooth {
+            playing.push(seat.id);
+            if let Some(p) = plugged.iter().find(|p| p.id == seat.id && !p.hands.pad.is_empty()) {
+                words = words + ", " + p.hands.pad;
+            }
+        }
+        rows.push((PLAYER | i as u32, held(seat.link, &seat.name, seat.id, words, &format!("player {}", i + 1))));
+    }
+    for p in &plugged {
+        if p.hands.pad.is_empty() {
+            continue;
+        }
+        match playing.iter().position(|id| *id == p.id) {
+            Some(i) => _ = playing.swap_remove(i),
+            // More of them than can play.
+            None => rows.push((PLAYER | (p.slot as u32) << 8, held(usb, &p.name, p.id, format!("gamepad, no player left, {}", p.hands.pad), "gamepad"))),
+        }
+    }
+    for (i, pad) in about.paired.iter().enumerate() {
+        if !pad.here && pad.what == What::Pad {
+            rows.push((PAIRED | i as u32, held(luneo_beam_usb::Link::Bluetooth, &pad.name, (0, 0), words::AWAY.into(), "paired")));
+        }
+    }
+    rows
+}
+
 /// `None`: not known yet. `last`: then say so.
-fn line(n: usize, last: bool, facts: Facts, keys: &Keys, display: &Display, shelf: &mut Shelf) -> Option<Line> {
+fn line(n: usize, last: bool, facts: Facts, display: &Display) -> Option<Line> {
     let get = |tag, id| mailbox::property(tag, [id, 0]).map_or(0, |[_, value]| value);
     Some(match n {
-        0 => ("Processor", format!("ARM Cortex-A72, {} MHz, {} \u{b0}C", get(mailbox::CLOCK_RATE, 3) / 1_000_000, get(mailbox::TEMPERATURE, 0) / 1000), true),
-        1 => match cores::works() {
-            true if cores::helpers() == 2 => ("Cores", "4: one for the system, three for games".to_string(), true),
-            true => ("Cores", "4, but two of those for games don't answer".to_string(), false),
-            false => ("Cores", "4, but the one for games doesn't answer".to_string(), false),
-        },
+        0 => {
+            let fault = match cores::works() {
+                true if cores::helpers() == 2 => "",
+                true => "cores 2 and 3 don't answer",
+                false => "core 1 doesn't answer",
+            };
+            ("CPU", words::processor(get(mailbox::CLOCK_RATE, 3) / 1_000_000, get(mailbox::TEMPERATURE, 0) / 1000, fault), fault.is_empty())
+        }
         2 => {
-            let (done, wrong, all) = (DONE.load(Relaxed), WRONG.load(Relaxed), free_len());
+            let (done, errors, all) = (DONE.load(Relaxed), WRONG.load(Relaxed), free_len());
             if done < all && cores::works() && !last {
                 test_memory();
                 return None;
             }
-            let skipped = SKIPPED.load(Relaxed);
-            let (size, all, done) = (size() >> 20, all >> 20, (done - skipped) >> 20);
-            match wrong {
-                0 if done < all => ("Memory", format!("{size} MB, {done} of {all} MB free tested"), true),
-                0 => ("Memory", format!("{size} MB, {all} MB free, all of it tested"), true),
-                _ => ("Memory", format!("{wrong} errors in {done} MB"), false),
-            }
+            let memory = Memory { size: size() >> 20, free: all >> 20, tested: (done - SKIPPED.load(Relaxed)) >> 20, errors };
+            ("Memory", memory.text(), memory.is_good())
         }
         3 => {
             let (mode, mhz) = (display.mode(), 1_000_000_000_000 / display.period_ns());
             let lines = if mode.timing().interlaced { "i" } else { "p" };
             let port = if mode.is_scart() { "SCART" } else { "HDMI" };
-            ("Picture", format!("{}, {port}, {}x{}{lines}, {}.{:02} Hz", standard(mode, mhz), mode.width(), mode.height(), mhz / 1000, mhz % 1000 / 10), true)
+            ("Display", format!("{}, {port}, {}x{}{lines}, {}.{:02} Hz", standard(mode, mhz), mode.width(), mode.height(), mhz / 1000, mhz % 1000 / 10), true)
         }
-        4 => match shelf.free(User::Shell) {
-            Poll::Pending if !last => return None,
-            Poll::Pending => ("Storage", format!("{}, still being read", seat::name()), true),
-            Poll::Ready(Ok(room)) => ("Storage", format!("{}, {}, {} free", seat::name(), bytes(room.all), bytes(room.free)), true),
-            Poll::Ready(Err(why)) => ("Storage", format!("{}: {why}", seat::name()), false),
-        },
-        5 => match (keys.device(), keys.device_name()) {
-            (Some((vendor, product)), name) if name.is_empty() => ("Keys", format!("USB device {vendor:04x}:{product:04x}"), true),
-            (Some(_), name) => ("Keys", name, true),
-            // Not its name: many have that of their owner in it.
-            _ if let Some(here) = keys.radio() => ("Keys", (if here { "a keyboard by radio" } else { "a keyboard by radio, not here yet" }).to_string(), true),
-            (None, _) => ("Keys", "no keyboard or remote".to_string(), false),
-        },
         // Not the address, where a video shows it to everybody.
         6 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{} Mbit/s, DHCP", facts.mbit.unwrap_or(0)), true),
         6 => match (facts.mbit, facts.address) {
             (None | Some(_), None) if !last => return None,
-            (None, _) => ("Network", "no cable".to_string(), false),
+            (None, _) => ("Network", "no cable".into(), false),
             (Some(mbit), None) => ("Network", format!("{mbit} Mbit/s, DHCP gave no address yet"), true),
             (Some(mbit), Some(address)) => ("Network", format!("{address} (DHCP), {mbit} Mbit/s"), true),
         },
         _ => match date::now() {
             0 if !last => return None,
-            0 => ("Clock", "not set, the router doesn't tell".to_string(), true),
+            0 => ("Clock", "not set, the router doesn't tell".into(), true),
             now => ("Clock", format!("{} {}", crate::status::when(facts.zone.local(now)), facts.zone.name(now)), true),
         },
     })
@@ -245,8 +511,4 @@ fn standard(mode: Mode, mhz: u64) -> &'static str {
         _ if mode.height() >= 720 => "HD",
         _ => "SD",
     }
-}
-
-fn bytes(n: u64) -> String {
-    if n >= 10_000_000_000 { format!("{} GB", n / 1_000_000_000) } else { format!("{} MB", n / 1_000_000) }
 }

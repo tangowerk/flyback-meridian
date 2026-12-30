@@ -632,6 +632,7 @@ dependencies = [
  "luneo-beam-intro",
  "luneo-beam-menu",
  "luneo-beam-net",
+ "luneo-beam-post",
  "luneo-beam-proto",
  "luneo-beam-record",
  "luneo-beam-remote",
@@ -723,6 +724,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-post"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
 dependencies = [
@@ -768,13 +773,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-sftp"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
  "luneo-beam-files",
  "luneo-beam-home",
+ "luneo-beam-sftp",
  "luneo-beam-tty",
+ "luneo-beam-web",
  "luneo-beam-zip",
+ "sha2",
 ]
 
 [[package]]

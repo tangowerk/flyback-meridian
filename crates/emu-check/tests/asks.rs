@@ -94,6 +94,8 @@ fn nothing_panics() {
 /// As on the Pi, but for the canvas, which lives as long as the test.
 struct Here {
     clock: Cell<u64>,
+    /// After so many looks a third of a second is gone at once.
+    stall: Cell<u32>,
     canvas: RefCell<Vec<*const [u32]>>,
 }
 
@@ -107,7 +109,9 @@ impl Host for Here {
     }
 
     fn micros(&self) -> u64 {
-        self.clock.set(self.clock.get() + 1000);
+        let stall = self.stall.get();
+        self.stall.set(stall.saturating_sub(1));
+        self.clock.set(self.clock.get() + if stall == 1 { 300_000 } else { 1000 });
         self.clock.get()
     }
 
@@ -126,7 +130,7 @@ impl Host for Here {
 
 #[test]
 fn a_game_is_played_with_nothing_but_bytes() {
-    let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), canvas: RefCell::default() });
+    let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), stall: Cell::new(0), canvas: RefCell::default() });
     let say = |desk: &mut Desk, ask: Ask| {
         let mut out = Vec::new();
         desk.answer(&put(&ask), &host, &mut out);
@@ -183,7 +187,7 @@ fn what_is_said_of_a_run_arrives() {
 #[test]
 fn it_goes_fast_and_back() {
     const RATE: u32 = 48_000;
-    let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), canvas: RefCell::default() });
+    let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), stall: Cell::new(0), canvas: RefCell::default() });
     let say = |desk: &mut Desk, ask: Ask| {
         let mut out = Vec::new();
         desk.answer(&put(&ask), &host, &mut out);
@@ -276,7 +280,7 @@ fn a_button_is_seen_sooner() {
     const LONG: u32 = 1 << 30;
     let roms = roms();
     let begin = |system: System, name, disk| {
-        let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), canvas: RefCell::default() });
+        let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), stall: Cell::new(0), canvas: RefCell::default() });
         let start = Start { name, disks: vec![disk], roms: system.roms().iter().filter_map(|r| Some((r, roms.get(r)?))).collect(), ..start(system, None) };
         desk.answer(&put(&Ask::Load(start)), &host, &mut Vec::new());
         (desk, host)
@@ -337,6 +341,26 @@ fn a_button_is_seen_sooner() {
         }
         assert!(heard.iter().all(|h| *h == heard[0]), "{name}: it isn't the same machine");
     }
+}
+
+/// One picture that takes very long, as on a busy computer or with a slow card, slows it down for a moment, not for good.
+#[test]
+fn it_goes_fast_again_after_a_stall() {
+    let (mut desk, host) = (Desk::new(all), Here { clock: Cell::new(0), stall: Cell::new(0), canvas: RefCell::default() });
+    desk.answer(&put(&Ask::Load(start(System::Ringlet, None))), &host, &mut Vec::new());
+    let mut run = || {
+        let mut out = Vec::new();
+        desk.answer(&put(&Ask::Run(Run { rate: 48_000, time: 20_000, fast: true, ..Run::default() })), &host, &mut out);
+        Report::get(&mut Bytes::new(&out)).unwrap().count
+    };
+    let usual = (0..20).map(|_| run()).last().unwrap();
+    assert!(usual > 2, "{usual}");
+    // The look at the end of its first picture.
+    host.stall.set(3);
+    run();
+    assert_eq!(host.stall.get(), 0);
+    let slow = (0..200).take_while(|_| run() < usual).count();
+    assert!((1..100).contains(&slow), "{slow} pictures until it is as fast as before");
 }
 
 #[test]

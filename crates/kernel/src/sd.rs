@@ -367,6 +367,11 @@ pub fn is_another() {
     STARTS.fetch_add(1, Relaxed);
 }
 
+/// Its CID register, all zero as long as there was none: see `luneo_beam_post::card_name`.
+pub fn cid() -> [u32; 4] {
+    NAME.each_ref().map(|n| n.load(Relaxed))
+}
+
 /// Another number: another card.
 pub fn cards() -> u32 {
     CARDS.load(Relaxed)

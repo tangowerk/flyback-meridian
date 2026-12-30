@@ -50,8 +50,6 @@ pub struct Keys {
     typed: Cell<Typed>,
     device: Cell<Option<(u16, u16)>>,
     types: Cell<bool>,
-    /// What it calls itself.
-    name: RefCell<String>,
     radio: Cell<Option<bool>>,
     /// The keys belong to a game, but for a few.
     game: Cell<bool>,
@@ -94,7 +92,7 @@ pub struct Keys {
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), types: Cell::new(false), name: RefCell::new(String::new()), radio: Cell::new(None), game: Cell::new(false), us: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), types: Cell::new(false), radio: Cell::new(None), game: Cell::new(false), us: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -306,16 +304,10 @@ impl Keys {
         self.radio.get()
     }
 
-    /// Vendor and product of the remote or keyboard, and what it calls itself.
-    pub fn set_device(&self, device: Option<((u16, u16), &str)>, types: bool) {
+    /// Vendor and product of the remote or keyboard.
+    pub fn set_device(&self, device: Option<(u16, u16)>, types: bool) {
         self.types.set(types);
-        self.device.set(device.map(|(id, _)| id));
-        *self.name.borrow_mut() = device.map_or(String::new(), |(_, name)| name.to_string());
-    }
-
-    /// Empty: it doesn't say.
-    pub fn device_name(&self) -> String {
-        self.name.borrow().clone()
+        self.device.set(device);
     }
 
     /// A keyboard is there, or a remote that says that it is one.
@@ -456,6 +448,11 @@ impl Osd {
     /// Nothing was ever set on this card, also not which keyboard it is.
     pub fn is_new(&self) -> bool {
         self.menu.settings.is_new
+    }
+
+    /// See `Gpu::about`.
+    pub fn chip(&mut self) -> Option<([u32; 2], u32)> {
+        self.gpu.about()
     }
 
     pub fn zone(&self) -> Zone {

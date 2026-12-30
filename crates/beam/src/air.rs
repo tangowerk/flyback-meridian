@@ -23,10 +23,23 @@ pub struct Near {
     pub strength: i8,
 }
 
+/// What a device is that comes back by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum What {
+    /// A line of another version, or nobody has looked at it yet. The radio doesn't wait for it.
+    #[default]
+    Unknown,
+    Pad,
+    /// Maker and product, or 0.
+    Hand { keyboard: bool, mouse: bool, id: (u16, u16) },
+}
+
 /// A device that comes back by itself.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Paired {
+    /// That of keyboards and mice often has the name of their owner in it: for the person who asks for the list, not for all who see the screen.
     pub name: String,
+    pub what: What,
     /// In use now.
     pub here: bool,
     /// As it is on the card, with its key, and the name at the end.
@@ -37,7 +50,7 @@ impl Paired {
     /// A line of the file. What it means is known to the radio only.
     pub fn read(line: &str) -> Option<Self> {
         let name = line.splitn(5, ' ').nth(4)?;
-        Some(Self { name: name.into(), here: false, line: line.into() })
+        Some(Self { name: name.into(), what: What::Unknown, here: false, line: line.into() })
     }
 }
 

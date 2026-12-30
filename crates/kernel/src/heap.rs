@@ -269,6 +269,11 @@ pub fn kernel_used() -> usize {
     KERNELS.0.with(|heap| heap.used()).unwrap_or(0)
 }
 
+/// All that games may have together.
+pub fn for_games() -> usize {
+    THERE.load(Relaxed) * SIZE
+}
+
 /// All of a room is free again.
 ///
 /// # Safety

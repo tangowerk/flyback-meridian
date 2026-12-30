@@ -9,7 +9,7 @@ use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
 use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
-use luneo_beam_home::{Air, Fault, Near, Paired, Seek};
+use luneo_beam_home::{Air, Fault, Near, Paired, Seek, What};
 use luneo_beam_usb::{Buttons, Decoder, Link, Moved, Reader, Swap, Who};
 
 /// The chip's own firmware breaks down over the first encryption. This file comes from its maker and is on the card beside its licence.
@@ -153,8 +153,11 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
 
     /// Who is known, and who of them is here.
     fn show(&self, keys: &Keys, air: &mut Air) {
-        let here = |b: &Bond| self.devices.iter().any(|d| d.who.socket == b.who());
-        air.paired = self.desk.borrow().bonds.iter().map(|b| Paired { name: b.title.clone(), here: here(b), line: b.write() }).chain(self.strange.iter().cloned()).collect();
+        let paired = |b: &Bond| {
+            let here = self.devices.iter().find(|d| d.who.socket == b.who());
+            Paired { name: b.title.clone(), what: what(b, here), here: here.is_some(), line: b.write() }
+        };
+        air.paired = self.desk.borrow().bonds.iter().map(paired).chain(self.strange.iter().cloned()).collect();
         let waits = !matches!(self.state, State::Off | State::Lacks) && self.desk.borrow().bonds.iter().any(Bond::types);
         let here = self.devices.iter().any(|d| d.decoder.as_ref().is_some_and(Decoder::is_keyboard));
         keys.set_radio((here || waits).then_some(here));
@@ -191,12 +194,15 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
             Some([b'o', n, a, b, c, d, how, len, rest @ ..]) if let Some((name, description)) = rest.split_at_checked(*len as usize) => {
                 let (vendor, product) = (u16::from_le_bytes([*a, *b]), u16::from_le_bytes([*c, *d]));
                 let input = luneo_beam_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor, product, country: 0, description: description.to_vec(), reports: Vec::new() };
-                News::Opened { link: link(*n), who: 7 + u32::from(*n), input, is_new: how & 1 != 0, types: how & 2 != 0 }
+                // One of those that are paired, by its name, or nobody of them.
+                let who = self.desk.borrow().bonds.iter().find(|b| b.title == input.name).map_or(7 + u32::from(*n), Bond::who);
+                News::Opened { link: link(*n), who, input, is_new: how & 1 != 0, types: how & 2 != 0 }
             }
             Some([b'r', n, number, data @ ..]) => News::Report { link: link(*n), number: *number, data: data.to_vec() },
             Some([b'c', n]) => News::Closed { link: link(*n) },
             Some([b'b', line @ ..]) => {
                 self.desk.borrow_mut().bonds.extend(core::str::from_utf8(line).ok().and_then(Bond::read));
+                self.show(keys, air);
                 return true;
             }
             Some([b'k', code @ ..]) => News::Code(code.first_chunk().map(|c| u32::from_le_bytes(*c))),
@@ -218,9 +224,7 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
             }
             News::Opened { link, who, input, is_new, types } => {
                 let id = (input.vendor, input.product);
-                let reader = Reader::by_radio(&input.description, id);
-                // Many controllers have the keys of a remote beside their own: those are the reader's.
-                let decoder = Decoder::described(&input.description, types).filter(|d| reader.is_none() || d.is_keyboard());
+                let (reader, decoder) = understand(&input.description, id, types);
                 if reader.is_none() && decoder.is_none() {
                     println!("bluetooth: {:04x}:{:04x} is of no use; its description: {:02x?}", id.0, id.1, input.description);
                     if is_new {
@@ -288,6 +292,28 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
             #[cfg(feature = "test-keys")]
             News::Drilled(text) => trial::drilled(text),
         }
+    }
+}
+
+/// How its reports are read, by its description.
+fn understand(description: &[u8], id: (u16, u16), types: bool) -> (Option<Reader>, Option<Decoder>) {
+    let reader = Reader::by_radio(description, id);
+    // Many controllers have the keys of a remote beside their own: those are the reader's.
+    let decoder = Decoder::described(description, types).filter(|d| reader.is_none() || d.is_keyboard());
+    (reader, decoder)
+}
+
+fn what(bond: &Bond, here: Option<&Device>) -> What {
+    let hand = |d: &Decoder, id| What::Hand { keyboard: d.is_keyboard(), mouse: d.is_mouse(), id };
+    match (here, &bond.classic) {
+        (Some(d), _) => d.decoder.as_ref().map_or(What::Pad, |k| hand(k, d.who.id)),
+        (None, Some(input)) => {
+            let id = (input.vendor, input.product);
+            understand(&input.description, id, bond.types()).1.map_or(What::Pad, |k| hand(&k, id))
+        }
+        // One with Low Energy says it only when it is here, but only keyboards have had a code.
+        (None, None) if bond.types() => What::Hand { keyboard: true, mouse: false, id: (0, 0) },
+        _ => What::Pad,
     }
 }
 

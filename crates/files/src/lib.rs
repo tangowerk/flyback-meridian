@@ -21,6 +21,7 @@ mod name;
 mod work;
 
 pub use folder::dos_time;
+pub use name::is_name;
 
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::cell::Cell;
@@ -330,6 +331,11 @@ impl<D: Device + 'static> Files<D> {
 
     fn ask_room(&mut self, counted: bool) -> Answer<Room, D::Error> {
         self.ask(|r| *r == Request::Room(counted), || Request::Room(counted)).map_ok(|done| if let Done::Room(room) = done { room } else { Room::default() })
+    }
+
+    /// The kind of file system, once something was read.
+    pub fn kind(&self) -> Option<&'static str> {
+        self.core.kind()
     }
 
     /// Notes on the card how much is free. Other systems want to know, but it can wait until nobody writes any more.

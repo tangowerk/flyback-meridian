@@ -174,7 +174,7 @@ const SAME: &[(&str, &str)] = &[
     ("dir catalog", "ls"),
     ("ll", "ls -l"),
     ("chdir", "cd"),
-    ("less more view", "cat"),
+    ("more view", "less"),
     ("copy", "cp"),
     ("pad controller controllers gamepad joystick joypad jstest evtest", "pads"),
     ("move ren rename", "mv"),
@@ -194,7 +194,9 @@ const SAME: &[(&str, &str)] = &[
     ("timezone", "zone"),
     ("restart", "reboot"),
     ("cls", "clear"),
-    ("man info", "help"),
+    ("info", "help"),
+    ("md5", "md5sum"),
+    ("sha256", "sha256sum"),
 ];
 
 /// What others call it where it isn't quite the same: nobody is surprised by what it does here.
@@ -208,6 +210,7 @@ pub const NEARLY: &[(&str, &str)] = &[
     ("ps top jobs", "open"),
     ("config", "set"),
     ("mode stty width", "columns"),
+    ("calc dc", "bc"),
 ];
 
 /// The command of this name, large or small letters.
@@ -281,6 +284,10 @@ const FILES: &[Command] = &[
     row("cat", "cat [-n] file ...", "show a text").how(FILTER)
         .options("-n  with numbers")
         .examples("cat notes.txt\ncat a.txt b.txt > both.txt"),
+    row("less", "less [-N] [-S] [-i] [file ...]", "a text page by page").how(FILTER)
+        .options("-N  with numbers\n-S  long lines are cut, Left and Right move them\n-i  large and small letters are the same for /\n!-R -F -X -e -r")
+        .examples("less notes.txt\nls /games/c64 | less")
+        .more(&["Space b or Page Up and Down: a page on, back; Up Down j k: a line; d u: half a page; the wheel works, too.", "/word finds it, ?word backwards, n N: the next one, the one before. The word may be a pattern as for grep -E.", "g G: the beginning, the end; 40g: line 40; 50%: the middle. -N -S -i can be typed there, too. q ends it."]),
     row("edit", "edit file", "write a text").examples("edit notes.txt\nedit /home/dial.txt")
         .more(&["Ctrl+S saves, Escape leaves."]),
     row("vi", "vi file", "the same with the keys of vi, on the whole screen").examples("vi notes.txt\nvi ../list.txt")
@@ -312,6 +319,22 @@ const FILES: &[Command] = &[
     row("unzip", "unzip [-l] [-f] file.zip [name ...] [-d folder]", "take files out of a .zip").how(FINDS)
         .options("-l  only lists them\n-f -o  replaces without asking\n-d folder  to there, not to where you are")
         .examples("unzip a.zip -d games/pc\nunzip a.zip disk.img \"*.txt\""),
+    row("zip", "zip [-v] [-f] file.zip file|folder ...", "pack files and folders into a new .zip").how(FINDS)
+        .options("-f  replaces without asking\n-v  says each name\n-r -q -1 -6 -9  taken: folders go along anyway")
+        .examples("zip saves.zip /saves\nzip texts *.txt")
+        .more(&["What was in an old one of this name isn't in the new one."]),
+    row("gzip", "gzip [-d] [-c] [-k] [-f] [-t] [file ...]", "pack a file: a.txt becomes a.txt.gz").how(FILTER)
+        .options("-d  unpacks, as gunzip\n-c  into the pipe, the file stays\n-k  the file stays\n-f  replaces without asking\n-t  only looks whether it is whole\n-1 -2 -3 -4 -5 -6 -7 -8 -9 -n -q -v  taken: there is one way")
+        .examples("gzip notes.txt\nls -l / | gzip > list.gz"),
+    row("gunzip", "gunzip [-c] [-k] [-f] [-t] [file.gz ...]", "unpack a file: a.txt.gz becomes a.txt").how(FILTER)
+        .options("-c  into the pipe, the file stays\n-k  the file stays\n-f  replaces without asking\n-t  only looks whether it is whole\n-n -q -v  taken")
+        .examples("gunzip notes.txt.gz\ngunzip -k *.gz"),
+    row("zcat", "zcat [file.gz ...]", "show what is in a packed text").how(FILTER)
+        .examples("zcat notes.txt.gz\nzcat list.gz | grep txt"),
+    row("tar", "tar -c|-x|-t [-z] [-v] [-k] [-f file.tar] [-C folder] [name ...]", "many files as one: make it, take it apart, list it").how(FILTER)
+        .options("-c  makes one of these files and folders\n-x  takes all out of it, or only these\n-t  lists what is in it\n-f file  the .tar; else the pipe\n-z  packed with gzip; known by itself when it is read\n-v  says each name\n-C folder  works there, not where you are\n-k  what is there stays as it is\n-U  replaces without asking\n-O  into the pipe, not into files\n-p -a -m  taken")
+        .examples("tar -czf saves.tgz /saves\ntar xf saves.tgz -C /home")
+        .more(&["The first word goes without its -, too. Links and names that no file can have here are left out, and told."]),
     row("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below").how(FINDS | RAW)
         .options("-name -iname pattern  names like this\n-path pattern  the whole path\n-type f|d  files, or folders\n-size +100k  larger; -100k: smaller\n-mtime -7  changed in the last 7 days; +7: before\n-newer file  changed after this one\n-empty  nothing is in it\n-mindepth -maxdepth n  so many folders deep\n-prune  doesn't go into it\n-print -print0  show it\n-exec -ok command {} ;  runs it for each\n-delete  removes them\n-a -and  both; it is so anyway\n-o -or  one of both\n-not  the opposite, as !")
         .examples("find / -name \"*.sid\"\nfind . -name \"*.txt\" -mtime -7"),
@@ -338,6 +361,15 @@ const FILES: &[Command] = &[
     row("umount", "umount [name]", "store everything there and end it").examples("umount\numount music"),
     row("grow", "grow", "give the files the whole card").how(NO_FILES)
         .more(&["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
+    row("tree", "tree [-a] [-d] [-L depth] [folder ...]", "folders and all in them, as a tree").how(FINDS)
+        .options("-a  hidden ones, too\n-d  only folders\n-L depth  not deeper than this")
+        .examples("tree /home\ntree -d -L 2 /"),
+    row("stat", "stat [-c format] file ...", "size, kind and time of a file").how(FINDS)
+        .options("-c format  %n name, %s size, %F kind, %y time, %Y the same in seconds")
+        .examples("stat a.txt\nstat -c '%s %n' *.d64"),
+    row("file", "file [-b] file ...", "whether a file is a text, a picture, a program or what else").how(FINDS)
+        .options("-b  without its name")
+        .examples("file *\nfile -b a.bin"),
 ];
 
 const STATES: &[&str] = &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Beam keeps by itself. save or load alone shows all."];
@@ -362,6 +394,10 @@ const NETWORK: &[Command] = &[
         .options("-p port  if it isn't 22\n-l user  the same as user@\n-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't")
         .examples("ssh kim@pc\nssh kim@pc df -h")
         .more(&["A terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts: computers that are known, ssh hosts remove name.", "ssh pair lets a PC in here, ssh remove 1 never again, ssh off nobody."]),
+    row("scp", "scp [-r] [-P port] [-q] from ... to", "copies files to another computer and back").how(FINDS)
+        .options("-r  folders with all that is in them\n-P port  if it isn't 22\n-q  says nothing")
+        .examples("scp kim@pc:music/song.mod /home\nscp -r /home/pictures kim@pc:")
+        .more(&["name:path is there, name: alone the home there; * and ? work there, too. Keys and known computers are those of ssh."]),
     row("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer").how(FRONT | NO_FILES)
         .options(CALLS)
         .examples("telnet bbs.example 6400\ntelnet -t petscii bbs.example")
@@ -381,6 +417,14 @@ const NETWORK: &[Command] = &[
     row("dig", "dig [@server] name [kind] [+short] | -x address", "all that is known of a name").how(NO_FILES)
         .options("-t kind  a, aaaa, mx, txt ...\n-x address  the name of an address\n+short  only the answer")
         .examples("dig example.org mx\ndig +short example.org"),
+    row("curl", "curl [-o file | -O] [-s] [-L] [-I] [-f] [-d data] [-H line] address ...", "what a web server has, into the pipe or a file")
+        .options("-o file  into this one\n-O  into one with the name in the address\n-L  goes on if the server leads elsewhere\n-s  says nothing, not even errors\n-S  but errors, with -s\n-I  only the head\n-i  the head, too\n-f  a no of the server (404) is an error\n-d data  sends a form; @file, @- the pipe\n-H line  \"Name: value\", for the server\n-X word  PUT, DELETE ...\n-m seconds  no longer than this")
+        .examples("curl -LO http://example.org/a.zip\ncurl -s http://nas/list.txt | head 5")
+        .more(&["Only http, https isn't there yet. The codes are those of curl elsewhere: 6 no such name, 7 nobody there, 18 the end is missing, 22 the server said no (-f)."]).how(NO_FILES),
+    row("wget", "wget [-O file] [-P folder] [-q] address ...", "a file from a web server")
+        .options("-O file  into this one, - is the pipe\n-P folder  to there\n-H line  \"Name: value\", for the server\n-q  says nothing")
+        .examples("wget http://example.org/a.zip\nwget -P /games/c64 http://nas/new.d64")
+        .more(&["Only http, https isn't there yet."]).how(NO_FILES),
     row("nc", "nc [-u] [-w s] name port | -l port | -z name 1-99", "talk to a port, or listen at one").how(FILTER | NO_FILES)
         .options("-l  listens, until somebody calls\n-u  packets (UDP)\n-z  only whether somebody listens there\n-v  tells also who doesn't\n-p port  the own one\n-w seconds  ends after so long without a word")
         .examples("nc -z nas 1-99\necho hello | nc nas 9000"),
@@ -397,6 +441,22 @@ const DEVICE: &[Command] = &[
     row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
     row("columns", "columns [40|80]", "large letters or small ones: so many in a line").words("40 80").examples("columns\ncolumns 40")
         .more(&["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
+    row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)
+        .options("-b  in bytes\n-k  in kilobytes\n-m  in megabytes\n!-h")
+        .examples("free\nfree -m"),
+    row("uptime", "uptime [-p] [-s]", "since when it is on").how(NO_FILES)
+        .options("-p  only that, in words\n-s  the time when it began")
+        .examples("uptime\nuptime -p"),
+    row("uname", "uname [-a] [-s] [-n] [-r] [-m]", "what system this is").how(NO_FILES)
+        .options("-a  all of it\n-s  the system\n-n  the name in the network\n-r  the version\n-m  the processor")
+        .examples("uname -a\nuname -n"),
+    row("hostname", "hostname [-I]", "what it is called in the network").how(NO_FILES)
+        .options("-I  its address")
+        .examples("hostname\nhostname -I")
+        .more(&["The name is in config.txt on the card: # name NAME"]),
+    row("cal", "cal [-s] [-y] [[month] year]", "a calendar").how(NO_FILES)
+        .options("-s  weeks begin with Sunday\n-y  the whole year\n!-m")
+        .examples("cal\ncal 2 2027"),
     row("date", "date [-u] [-I] [-d time | -r file] [+%Y-%m-%d]", "what time it is").how(NO_FILES)
         .options("-u  in UTC\n-I  only the day, as 2026-12-31\n-d time  another one: '2026-12-31 18:00', '3 days ago', @0\n-r file  when it was written")
         .examples("date +%H:%M\ndate -d '+2 weeks' '+%A, %-d %B'")
@@ -410,6 +470,9 @@ const DEVICE: &[Command] = &[
     row("clear", "clear", "empty the screen").how(NO_FILES),
     row("reboot", "reboot", "restart the device, as Ctrl+Alt+Del does").how(NO_FILES),
     row("help", "help [command|group|all]", "what there is, and how it is used").examples("help cp\nhelp files"),
+    row("man", "man [-k word] [command]", "the same page by page, as others call it").how(NO_FILES)
+        .options("-k word  commands that have to do with it")
+        .examples("man cp\nman -k folder"),
 ];
 
 const TEXTS: &[Command] = &[
@@ -476,6 +539,31 @@ const TEXTS: &[Command] = &[
         .options("-u  with lines around them, as for patch\n-q  only whether they do\n-s  taken")
         .examples("diff old.txt new.txt\ndiff -u old.txt new.txt"),
     row("hex", "hex file", "show the bytes of a file").how(FILTER).examples("hex a.prg\nhex /c64/memory | head 5"),
+    row("xxd", "xxd [-p] [-r] [-u] [-c n] [-g n] [-s n] [-l n] [file]", "bytes as text, and back").how(FILTER)
+        .options("-r  makes the bytes of such a text again\n-p  only the digits\n-u  large letters\n-c n  so many in a line, else 16\n-g n  so many beside each other, else 2\n-s n  from this byte on\n-l n  so many bytes")
+        .examples("xxd -l 64 a.prg\necho 48656c6c6f0a | xxd -r -p"),
+    row("od", "od [-A x] [-t x1] [-c] [-v] [-j n] [-N n] [file]", "bytes as numbers, for old scripts").how(FILTER)
+        .options("-A base  addresses: d, o, x, or n for none\n-t type  x1 o2 d4 u8 and the like: the base and how many bytes; c letters\n-c  letters\n-b  as -t o1\n-d  as -t u2\n-x  as -t x2\n-v  the same lines, too, not only a *\n-j n  from this byte on\n-N n  so many bytes\n-w n  so many in a line")
+        .examples("od -c a.txt\nod -An -tx1 -N4 a.prg"),
+    row("strings", "strings [-n 4] [-t x] [file ...]", "texts in whatever it is").how(FILTER)
+        .options("-n letters  at least so many, else 4\n-t base  where it is: d, o or x\n!-a")
+        .examples("strings a.prg\nstrings -n 8 a.d64 | less"),
+    row("md5sum", "md5sum [-c] [file ...]", "a number that says whether a file is the same").how(FILTER)
+        .options("-c  whether those in a list are still the same\n!-b -t")
+        .examples("md5sum *.d64 > list.md5\nmd5sum -c list.md5"),
+    row("sha256sum", "sha256sum [-c] [file ...]", "the same, and nobody can forge it").how(FILTER)
+        .options("-c  whether those in a list are still the same\n!-b -t")
+        .examples("sha256sum beam.img\nsha256sum -c SHA256SUMS"),
+    row("base64", "base64 [-d] [-w 76] [file]", "bytes as letters, and back").how(FILTER)
+        .options("-d  back into bytes\n-i  leaves out what doesn't belong there\n-w letters  so many in a line, 0: all in one")
+        .examples("base64 a.png > a.txt\nbase64 -d a.txt > a.png"),
+    row("join", "join [-t ,] [-1 n] [-2 n] [-a 1] [-v 1] file file", "lines of two sorted files with the same first word").how(FILTER)
+        .options("-t sign  what is between fields\n-1 n  the field of the first file\n-2 n  the field of the second one\n-j n  the field of both\n-a n  lines of file 1 or 2 without a partner, too\n-v n  only those")
+        .examples("join a.txt b.txt\njoin -t , -1 2 a.csv b.csv"),
+    row("split", "split [-l 1000 | -b 1M] [-a 2] [-d] [file [name]]", "a file in pieces").how(FILTER)
+        .options("-l lines  so many in each\n-b bytes  so many in each: 512, 100k, 1M\n-a n  letters at the end of the names\n-d  numbers there instead")
+        .examples("split -b 1M film.avi part.\nsplit -l 100 a.txt")
+        .more(&["The pieces are xaa, xab ... or have the name in front of aa, ab. cat part.* > film.avi makes one of them again."]),
     row("printf", "printf \"%s %5d %x\\n\" text number ...", "text in columns").how(RAW)
         .options("-v name  into this value instead")
         .examples("printf \"%s\\n\" a b c\nprintf \"%05.2f\\n\" 3.14159")
@@ -498,6 +586,14 @@ const SCRIPTS: &[Command] = &[
         .options("-r  \\ is a letter like others\n-p text  asks with these words\n-s  nobody sees what is typed\n-n n  so many letters are enough, without Enter\n-t seconds  waits only so long, and ends with 142 then\n-d x  up to this letter, not the end of the line")
         .examples("read -p \"Who? \" name\nls | while read -r f; do echo \"$f\"; done"),
     word("sleep", "sleep seconds", "waits").how(NO_FILES).examples("sleep 0.5\nsleep 60; echo tea"),
+    word("watch", "watch [-n 2] [-g] command", "a command again and again, on the whole screen").how(FRONT)
+        .options("-n seconds  so long in between\n-g  until it says something else\n!-t -d")
+        .examples("watch ls -l /home\nwatch -n 1 'free; uptime'").more(&["q ends it. The keys are those of less."]),
+    row("bc", "bc [-l] [file ...]", "calculates with numbers of any length").how(FILTER)
+        .options("-l  20 digits behind the point, and s c a l e: sine, cosine, arctangent, logarithm, e^x\n!-q")
+        .examples("echo '2^100' | bc\necho 'scale=3; 10/3' | bc")
+        .more(&["Alone it takes line by line until quit. + - * / % ^ sqrt(x), x = 5, a[1], ibase and obase, if while for, define f(x) { return x * 2 }."]),
+    row("yes", "yes [text]", "y again and again, for a command that asks").how(NO_FILES).examples("yes | head -n 3\nyes no | head -n 3"),
     word("time", "time name [word ...]", "how long a command takes").how(FRONT).options("-p  taken").examples("time ls\ntime find / -name \"*.d64\""),
     word("xargs", "xargs [-n 1] [-I {}] command", "a command for all names that come through the pipe").how(FRONT)
         .options("-n -L n  so many at a time\n-I {}  one at a time, in this place\n-r  nothing if none come\n-t  shows each line\n-0  taken: a line is a name")

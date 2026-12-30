@@ -348,7 +348,8 @@ impl Image {
         if self.back.is_some() {
             return Some(Step::Back);
         }
-        self.next.take().map(Step::Piece)
+        // The machine may have needed it meanwhile. A second one wouldn't get what is written to the first.
+        self.next.take().filter(|n| self.piece(*n).is_none()).map(Step::Piece)
     }
 
     pub fn wants(&mut self) -> Option<Wish> {
@@ -540,7 +541,17 @@ impl Image {
             return Ok(new);
         }
         let fits = match &self.journal {
-            Journal::Open(now) => self.size == Some(size) && log.is_some_and(|(seed, end)| now.fits(seed, end)),
+            Journal::Open(now) => {
+                // Before this way back begins, the journal gets longer by the record of a batch that has begun, and by what another way back needs.
+                let mut now = now.clone();
+                if let Some(job) = self.job.as_ref().filter(|job| !job.logged)
+                    && let Some((.., end)) = now.record(job.sectors.iter().map(|(n, _)| (*n, &[0; SECTOR][..])))
+                {
+                    now.end = end;
+                }
+                now.end += now.back.map_or(0, |(from, to)| to - from);
+                self.size == Some(size) && log.is_some_and(|(seed, end)| now.fits(seed, end))
+            }
             Journal::None => false,
             // It turns out later.
             _ => true,
@@ -662,7 +673,7 @@ mod tests {
                         let data: Vec<u8> = (0..len).flat_map(|_| [r.below(256) as u8; SECTOR]).collect();
                         let asked = Asked::Write { from: (at * SECTOR) as u64, data: &data };
                         while image.serve(asked).is_none() {
-                            assert!(card.serve(&mut image));
+                            (0..1 + r.below(3)).for_each(|_| assert!(card.serve(&mut image)));
                         }
                         disk[at * SECTOR..][..data.len()].copy_from_slice(&data);
                     }
@@ -672,7 +683,7 @@ mod tests {
                             if let Some(read) = image.serve(Asked::Read { from: (at * SECTOR) as u64, len: 9 * SECTOR }) {
                                 break read.unwrap();
                             }
-                            assert!(card.serve(&mut image));
+                            (0..1 + r.below(3)).for_each(|_| assert!(card.serve(&mut image)));
                         };
                         assert!(read == disk[at * SECTOR..][..9 * SECTOR]);
                     }
@@ -737,6 +748,42 @@ mod tests {
             assert!(card.serve(image));
         }
         assert!(card.drain(image));
+    }
+
+    /// The machine reads what it wrote last, also with little room for pieces and whenever they come. If what was asked for ahead of it came a second
+    /// time, only one of the two would get what is written, and when that one goes the disk is an old one.
+    #[test]
+    fn nothing_old_is_read() {
+        for round in 0..40 {
+            let mut r = Random(round);
+            let (mut card, mut image) = a_card(1, 16 * 512);
+            image.room = 4 + r.below(3);
+            let (mut disk, mut at) = (card.image.clone(), 0);
+            for step in 0..400 {
+                // Often the same place once more, as a folder is, mostly on from there, as files are.
+                at = match r.below(8) {
+                    0 => r.below(SECTORS - 16),
+                    1..5 => at,
+                    _ => (at + 16 + r.below(100)) % (SECTORS - 16),
+                };
+                let (from, len) = ((at * SECTOR) as u64, (1 + r.below(16)) * SECTOR);
+                let data = (r.below(3) == 0).then(|| vec![r.below(256) as u8; len]);
+                let read = loop {
+                    if let Some(read) = image.serve(data.as_ref().map_or(Asked::Read { from, len }, |data| Asked::Write { from, data })) {
+                        break read.unwrap();
+                    }
+                    // The next wish may go out before the machine runs again.
+                    (0..1 + r.below(3)).for_each(|_| assert!(card.serve(&mut image)));
+                };
+                let disk = &mut disk[from as usize..][..len];
+                match data {
+                    Some(data) => disk.copy_from_slice(&data),
+                    None => assert!(read == disk, "round {round}, step {step}"),
+                }
+                (0..r.below(3)).for_each(|_| assert!(card.serve(&mut image)));
+            }
+            assert!(card.drain(&mut image) && card.image == disk, "round {round}");
+        }
     }
 
     /// One without a card: what was written goes with the state.
