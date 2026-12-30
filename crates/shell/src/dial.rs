@@ -4,6 +4,7 @@ use crate::{
     call, history, parse, path,
     safe::Writer,
     streams::{Fixed, Input},
+    table::how_to,
     text,
     work::{Ctx, Out, Res, Target},
 };
@@ -102,14 +103,15 @@ pub async fn dial(ctx: &Ctx, words: Vec<String>, last: bool) -> Res<Input> {
             save(ctx, kept.join("\n") + "\n").await?;
             Ok(say(format!("{name} is out of the list")))
         }
-        Some("remove") => Err(format!("dial: {}", crate::commands::usage("dial"))),
+        Some("remove") => Err(format!("dial: remove which one? {}", how_to("dial"))),
         Some(_) => {
             let Entry { name, line } = find(all, &words.join(" "))?;
             let mut words = line.split_whitespace().map(String::from);
             let command = words.next().unwrap_or_default();
             let words: Vec<String> = words.collect();
             call::check(&command, words.clone()).map_err(|why| format!("dial: {name}: {why}"))?;
-            if command == "ssh" { Ok(call::ssh(ctx, words, None, last, true).await?.unwrap_or_else(|| Fixed::of([]))) } else { call::telnet(ctx, words, true).await.map(|()| Fixed::of([])) }
+            let (flags, words) = call::taken(&command, words)?;
+            if command == "ssh" { Ok(call::ssh(ctx, flags, words, None, last, true).await?.unwrap_or_else(|| Fixed::of([]))) } else { call::telnet(ctx, flags, words, true).await.map(|()| Fixed::of([])) }
         }
     }
 }
@@ -127,7 +129,7 @@ fn show(ctx: &Ctx, all: Vec<Entry>) {
 
 async fn add(ctx: &Ctx, list: String, all: &[Entry], words: Vec<String>) -> Res<Input> {
     let (name, line) = match &words[..] {
-        [] if ctx.sure => return Err(format!("dial: {}", crate::commands::usage("dial"))),
+        [] if ctx.sure => return Err(format!("dial: add which one? {}", how_to("dial"))),
         [] => match ask(ctx).await? {
             Some(new) => new,
             None => return Ok(say("Nothing added".into())),

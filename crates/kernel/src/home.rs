@@ -7,7 +7,7 @@ use alloc::{sync::Arc, vec::Vec};
 use crate::{card::{Shelf, User}, println, roms::Finder};
 use core::task::Poll;
 use luneo_beam_games::System;
-use luneo_beam_home::{Bar, BarSpot, Letters, Part, Picture as Still, Place, Touch, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Letters, Part, Place, Touch, Transcript};
 use luneo_beam_proto::{Mode, dither};
 use luneo_beam_term::{Faces, Hit, Screen, depth, menu_place};
 
@@ -50,7 +50,7 @@ impl Home {
     pub fn still(&self, mode: Mode, t: &Transcript, now: u64) -> Screen {
         let mut screen = Screen::new(mode, self.large, self.faces.clone());
         screen.is_still = true;
-        screen.show(t, None, now);
+        screen.show(t, now);
         screen
     }
 
@@ -136,9 +136,8 @@ impl Home {
         core::mem::take(&mut self.lines)
     }
 
-    /// Call in every turn of the main loop while the shell has the screen. `live`: the guest's picture and its number. True: a new
-    /// page was finished.
-    pub fn poll(&mut self, t: &Transcript, live: Option<(&Arc<Still>, u32)>, now: u64, display: &mut Display, picture: &mut Picture) -> bool {
+    /// Call in every turn of the main loop while the shell has the screen. True: a new page was finished.
+    pub fn poll(&mut self, t: &Transcript, now: u64, display: &mut Display, picture: &mut Picture) -> bool {
         if display.mode() != self.mode {
             self.start(display.mode(), self.large);
         }
@@ -153,7 +152,7 @@ impl Home {
                 let Some(page) = display.free_page() else { return false };
                 self.seq = Some(display.count());
                 (self.screen.pointer, self.screen.hover, self.screen.has_bar) = (self.pointer.filter(|_| !self.pulled), self.hover, self.pulled);
-                self.screen.show(t, live, now);
+                self.screen.show(t, now);
                 // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time.
                 if !display.has_hardware() && (display.overlay().is_some() || self.pulled) {
                     self.keys = Default::default();
@@ -253,16 +252,15 @@ pub fn test(mut display: Display) -> ! {
     // SAFETY: called once, and nothing else runs.
     let mut picture = unsafe { Picture::new() };
     let mut home = Home::new(display.mode(), false);
-    let live = Arc::new(sample::picture(0));
     // Until a page is on the screen; returns the longest turn and all of them, in microseconds.
-    let mut show = |home: &mut Home, display: &mut Display, t: &Transcript, frame| {
+    let mut show = |home: &mut Home, display: &mut Display, t: &Transcript| {
         let (mut longest, mut all) = (0, 0);
         // Not every change can be seen: a letter that is typed is hidden by another computer's screen.
         let end = time::micros() + 200_000;
         loop {
             display.vsync();
             let (before, lines) = (time::micros(), home.lines);
-            let done = home.poll(t, Some((&live, frame)), 0, display, &mut picture);
+            let done = home.poll(t, 0, display, &mut picture);
             let took = time::micros() - before;
             longest = longest.max(took);
             // Not those that only waited for the next picture.
@@ -283,19 +281,18 @@ pub fn test(mut display: Display) -> ! {
             }
             home.gone();
             let mut t = sample::transcript(page);
-            let full = show(&mut home, &mut display, &t, 1);
+            let full = show(&mut home, &mut display, &t);
             // A letter, on a page that has the rest: with some turns before, all pages do.
             let mut letter = full;
             for i in 0..8 {
                 t.typing.push((b'a' + i) as char);
                 t.version += 1;
-                letter = show(&mut home, &mut display, &t, 1);
+                letter = show(&mut home, &mut display, &t);
             }
-            let guest = show(&mut home, &mut display, &{ t.version += 1; t.typing.push('.'); t.clone() }, 2);
             t = sample::transcript(page);
             t.version += 100;
-            show(&mut home, &mut display, &t, 3);
-            println!("home {name} {page}: lines, longest turn and all in us: page {full:?}, letter {letter:?}, guest {guest:?}");
+            show(&mut home, &mut display, &t);
+            println!("home {name} {page}: lines, longest turn and all in us: page {full:?}, letter {letter:?}");
             let end = time::micros() + 1_500_000;
             while time::micros() < end {
                 display.vsync();

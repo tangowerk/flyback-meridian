@@ -1,6 +1,6 @@
 //! What was typed and answered. Answers stay alive: whoever goes back to one can still use it.
 
-use crate::{Bar, Cells, Picture, Point};
+use crate::{Bar, Cells, Point};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
 
@@ -76,11 +76,37 @@ pub enum Part {
     Slider { name: String, value: i32, min: i32, max: i32 },
     /// Buttons in one row.
     Buttons(Vec<String>),
-    /// The guest in its line; its picture comes from the `World` when it is drawn. Once another one was started this is a still.
-    Guest { title: String, still: Option<Arc<Picture>>, lines: Vec<Line> },
+    /// A game or an app that was started, in one line. `lines`: what else there is to say of it.
+    Guest { title: String, stands: Stands, lines: Vec<Line> },
     Page(Page),
     /// Shared, as it is large.
     Cells(Arc<Cells>),
+}
+
+/// What became of a guest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stands {
+    /// It is the one in front.
+    #[default]
+    Here,
+    /// Another one is in front now.
+    Open,
+    /// It is known from what it was started.
+    Ended,
+    /// It isn't.
+    Gone,
+}
+
+impl Stands {
+    /// What stands behind its title.
+    pub fn words(self) -> &'static str {
+        match self {
+            Stands::Here => "Enter goes on",
+            Stands::Open => "still open, Enter goes on",
+            Stands::Ended => "ended, Enter starts it",
+            Stands::Gone => "ended",
+        }
+    }
 }
 
 impl Part {

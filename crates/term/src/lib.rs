@@ -1,7 +1,7 @@
-//! The screen of luneo-beam's own system: draws a `Transcript` in amber, one colour in four brightnesses; only pictures and
-//! the screens of other computers keep their own.
+//! The screen of luneo-beam's own system: draws a `Transcript` in amber, one colour in four brightnesses; only the
+//! screens of other computers keep their own.
 //!
-//! A `Screen` lays the visible part out as a list of rectangles, letters and pictures. Every line of the picture has a key made of
+//! A `Screen` lays the visible part out as a list of rectangles and letters. Every line of the picture has a key made of
 //! what lies on it. Whoever keeps the keys of the lines on a page only draws those that differ, whatever the change was: a typed
 //! letter, the pointer, scrolling. Plain computation, so that it runs on a PC too; crates/kernel/src/home.rs shows it.
 #![no_std]

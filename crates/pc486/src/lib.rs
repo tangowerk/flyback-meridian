@@ -313,7 +313,7 @@ impl<B: Bus> Cpu<B> {
     pub fn run(&mut self, until: u64) {
         (self.until, self.away) = (until, false);
         self.see_planes();
-        if self.sleeps() {
+        if self.naps() || self.sleeps() {
             return;
         }
         self.wait();

@@ -1,13 +1,11 @@
 //! `mount` and `umount`: storage of other computers in the network, as folders in /net.
 
-use crate::{path, parse::Word, text, work::{Ctx, Out, Res}};
+use crate::{path, table::how_to, text, work::{Ctx, Out, Res}};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use luneo_beam_home::{Fault, Ink, Mount, Mounted};
 
 /// The folder with all of them.
 pub const NET: &str = "/net";
-
-const USAGE: &str = "mount //server/share [name] [-u user]";
 
 pub async fn all(ctx: &Ctx) -> Vec<Mounted> {
     ctx.now(|w| w.mounts()).await
@@ -17,7 +15,7 @@ pub async fn all(ctx: &Ctx) -> Vec<Mounted> {
 fn address(word: &str) -> Res<(String, Option<u16>, String)> {
     let plain = word.replace('\\', "/");
     let rest = plain.strip_prefix("smb:").or(plain.strip_prefix("cifs:")).unwrap_or(&plain);
-    let bad = || format!("mount: {word}: where? {USAGE}");
+    let bad = || format!("mount: {word}: where? {}", how_to("mount"));
     let (server, share) = rest.strip_prefix("//").and_then(|r| r.split_once('/')).ok_or_else(bad)?;
     let (server, port) = match server.split_once(':') {
         Some((server, port)) => (server, Some(port.parse().ok().filter(|p| *p > 0).ok_or_else(bad)?)),
@@ -35,27 +33,17 @@ fn address(word: &str) -> Res<(String, Option<u16>, String)> {
 }
 
 /// What was said wrong, or in a word how it went.
-pub async fn mount(ctx: &Ctx, words: Vec<Word>) -> Res<Vec<String>> {
-    let (mut plain, mut user, mut keeps) = (Vec::new(), None, false);
-    let mut words = words.into_iter();
-    while let Some(w) = words.next() {
-        match w.text.as_str() {
-            "-u" if !w.quoted => user = Some(words.next().filter(|u| !u.text.is_empty()).ok_or_else(|| format!("mount: -u: which user? {USAGE}"))?.text),
-            "-k" if !w.quoted => keeps = true,
-            o if o.starts_with('-') && !w.quoted => return Err(format!("mount: there is no {o}. {USAGE}")),
-            _ => plain.push(w.text),
-        }
-    }
+pub async fn mount(ctx: &Ctx, user: Option<String>, keeps: bool, plain: Vec<String>) -> Res<Vec<String>> {
     if plain.len() > 2 {
-        return Err(format!("mount: too many words. {USAGE}"));
+        return Err(format!("mount: too many words. {}", how_to("mount")));
     }
     let Some(first) = plain.first() else {
         if keeps || user.is_some() {
-            return Err(format!("mount: what? {USAGE}"));
+            return Err(format!("mount: what? {}", how_to("mount")));
         }
         let all = all(ctx).await;
         if all.is_empty() {
-            return Ok(Vec::from([format!("Nothing is mounted. {USAGE}")]));
+            return Ok(Vec::from([format!("Nothing is mounted. {}", how_to("mount"))]));
         }
         return Ok(all.into_iter().map(|m| {
             let who = m.user.map_or("as a guest".to_string(), |u| format!("as {u}"));
@@ -76,6 +64,7 @@ pub async fn mount(ctx: &Ctx, words: Vec<Word>) -> Res<Vec<String>> {
     }
     let user = match user {
         None => None,
+        Some(user) if user.is_empty() => return Err(format!("mount: -u: which user? {}", how_to("mount"))),
         Some(_) if ctx.sure || ctx.elsewhere => return Err("mount: the password can only be typed at the prompt".into()),
         Some(user) => {
             ctx.out(Out::Lines(Vec::from([text::line(Ink::Normal, format!("Password of {user} for {server}:"))])));

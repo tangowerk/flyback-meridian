@@ -6,7 +6,7 @@ use crate::{
     path,
     purse::{Args, EACH, Held, MOST_TEXT},
     script::{Env, State, capture},
-    syntax::{How, Piece, Word, is_name},
+    syntax::{Assign, How, Piece, Word, is_name},
     text,
     work::{Res, pause},
 };
@@ -253,8 +253,18 @@ fn is_address(name: &str) -> bool {
     name.len() == 4 && name.chars().all(|c| c.is_ascii_hexdigit()) && name.contains(|c: char| c.is_ascii_digit())
 }
 
+/// Names that have a value from the start, for scripts that ask.
+pub const FIXED: &[(&str, &str)] = &[("HOME", path::HOME), ("PPID", "1"), ("SHELL", "/bin/sh"), ("TERM", "dumb"), ("USER", "beam")];
+
 /// The value of a name.
-async fn find(env: &Env, name: &str) -> Option<String> {
+pub async fn find(env: &Env, name: &str) -> Option<String> {
+    // `${!x}`
+    let other = name.strip_prefix('!').filter(|n| !n.is_empty()).map(|n| env.state.borrow().vars.get(n).map(|v| v.it.clone()));
+    let other = match other {
+        Some(value) => Some(value.filter(|n| !n.starts_with('!'))?),
+        None => None,
+    };
+    let name = other.as_deref().unwrap_or(name);
     let (folder, setting) = {
         let mut s = env.state.borrow_mut();
         if let Ok(n) = name.parse::<usize>() {
@@ -272,7 +282,10 @@ async fn find(env: &Env, name: &str) -> Option<String> {
             "$" => return Some("1".into()),
             "!" => return Some(String::new()),
             "-" => return Some(s.flags()),
+            "_" => return Some(s.last.clone()),
             "RANDOM" => return Some(format!("{}", s.random())),
+            "LINENO" => return Some(format!("{}", s.line)),
+            "SECONDS" => return Some(format!("{}", env.now().saturating_sub(s.begun) / 1_000_000)),
             _ => (),
         }
         if let Some(v) = s.vars.get(name) {
@@ -282,8 +295,8 @@ async fn find(env: &Env, name: &str) -> Option<String> {
     };
     match name {
         "PWD" => Some(folder),
-        "HOME" => Some(path::HOME.into()),
         "COLUMNS" => Some(format!("{}", env.columns)),
+        _ if let Some(known) = FIXED.iter().find(|f| f.0 == name) => Some(known.1.into()),
         _ => match setting {
             Some(name) => env.ctx().now(move |w| w.setting(name)).await.map(|s| format!("{}", s.value)),
             None => is_address(name).then(|| format!("${name}")),
@@ -497,6 +510,13 @@ pub fn matches(p: &[Letter], t: &[char], fold: bool) -> bool {
 /// Gives a name its value: a setting its new one, everything else is remembered.
 pub async fn assign(env: &Env, name: &str, value: String) -> Res<()> {
     debug_assert!(is_name(name));
+    // `declare -i`
+    let counts = env.state.borrow().numbers.contains(name);
+    let value = if counts { format!("{}", math(env, &value).await?) } else { value };
+    if name == "SECONDS" && let Ok(n) = value.parse::<u64>() {
+        env.state.borrow_mut().begun = env.now().saturating_sub(n.saturating_mul(1_000_000));
+        return Ok(());
+    }
     let setting = env.state.borrow().settings.iter().copied().find(|s| *s == name);
     match setting {
         Some(name) => crate::commands::change(&env.ctx(), name, &value).await,
@@ -507,6 +527,25 @@ pub async fn assign(env: &Env, name: &str, value: String) -> Res<()> {
             s.set(name, value)
         }
     }
+}
+
+/// `name=word`, or `name+=word`.
+pub async fn given(env: &Env, a: &Assign) -> Res<String> {
+    let new = one(env, &a.word).await?;
+    if a.adds { more(env, &a.name, new).await } else { Ok(new) }
+}
+
+/// What `name` is with this behind it, or added to it if it is a number.
+pub async fn more(env: &Env, name: &str, new: String) -> Res<String> {
+    let mut all = find(env, name).await.unwrap_or_default();
+    if env.state.borrow().numbers.contains(name) {
+        return Ok(format!("{all}+({new})"));
+    }
+    if all.len() + new.len() > MOST_TEXT {
+        return Err(format!("{name}: too much text for a value"));
+    }
+    all += &new;
+    Ok(all)
 }
 
 /// Splits a line for `read`: the last name gets the rest. What is quoted is no border.

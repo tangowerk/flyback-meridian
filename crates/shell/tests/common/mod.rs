@@ -105,10 +105,6 @@ fn parent(path: &str) -> &str {
     &path[..path.rfind('/').unwrap()]
 }
 
-pub fn picture(ink: u32) -> Arc<Picture> {
-    Arc::new(Picture { width: 1, height: 1, pixels: vec![ink] })
-}
-
 impl Fake {
     /// With a key, not from the shell.
     pub fn bring_now(&mut self, title: &str) {
@@ -559,7 +555,7 @@ impl World for Fake {
     }
 
     fn opened(&self) -> Vec<Open> {
-        let one = |id, title: &str, front| Open { id, title: title.into(), what: "C64", folder: format!("/open/{title}"), front, whole: true, picture: Some(picture(title.len() as u32)) };
+        let one = |id, title: &str, front| Open { id, title: title.into(), what: "C64", folder: format!("/open/{title}"), front, whole: true };
         let front = self.guest.iter().filter(|_| !self.loading).map(|g| one(self.ids, &g.title, true));
         front.chain(self.parked.iter().rev().map(|(id, title)| one(*id, title, false))).collect()
     }
@@ -844,9 +840,9 @@ pub fn parts(parts: &[Part], columns: usize) -> String {
                 all.extend(page.status.iter().map(|l| format!("={}", flat(l))));
             }
             Part::Buttons(names) => all.push(format!("<{}>", names.join("> <"))),
-            Part::Guest { title, still, lines } => {
+            Part::Guest { title, stands, lines } => {
                 let words = lines.iter().map(flat).collect::<Vec<_>>().join(" / ");
-                all.push(format!("({title}{}{}{words})", if still.is_some() { ", still" } else { "" }, if words.is_empty() { "" } else { ": " }));
+                all.push(format!("({title}{}{}{words})", if *stands == Stands::Here { "" } else { ", still" }, if words.is_empty() { "" } else { ": " }));
             }
         }
     }
