@@ -87,6 +87,12 @@ impl Zone {
         Some(at)
     }
 
+    /// All of these numbers are 0 again.
+    pub fn clear_data(&mut self) {
+        let end = self.start as usize + self.words * 4;
+        (end - self.data * 4..end).step_by(8).for_each(|at| self.set(at, 0));
+    }
+
     /// Whether a number of [`Zone::data`] is there, and not code.
     pub fn is_data(&self, address: usize) -> bool {
         self.holds(address) && address >= self.start as usize + (self.words - self.data) * 4

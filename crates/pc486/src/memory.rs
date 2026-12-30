@@ -326,6 +326,13 @@ impl<B: Bus> Cpu<B> {
         }
     }
 
+    /// Eight bytes, if that is easy.
+    #[inline(always)]
+    pub(crate) fn quick_pair(&self, linear: u32) -> Option<(u32, u32)> {
+        let at = self.known(linear, 8, 0)?;
+        Some((get::<2>(&self.mem, at)?, get::<2>(&self.mem, at + 4)?))
+    }
+
     pub(crate) fn system_store<const S: u8>(&mut self, linear: u32, value: u32) -> Done {
         match self.known(linear, 1 << S, WRITE) {
             Some(at) => put::<S>(&mut self.mem, at, value),
@@ -374,6 +381,6 @@ impl<B: Bus> Cpu<B> {
         if i == SS {
             self.stack = if s.big() { !0 } else { 0xFFFF };
         }
-        self.see_flat();
+        self.see_flat_one(i);
     }
 }

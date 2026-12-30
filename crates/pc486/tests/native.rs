@@ -368,9 +368,9 @@ fn machine(code: &[u8], big: bool) -> Cpu<Board> {
     }
     (cpu.eip, cpu.r[4]) = (CODE, 0x7000);
     if big {
-        // Nothing, code and data of 4 GB; one of 64 KB in place of ES, where some things aren't.
+        // Nothing, code and data of 4 GB; one of 64 KB in place of ES, where some things aren't. Then one that a test may fill.
         put(0x1008, &[0xFF, 0xFF, 0, 0, 0, 0x9B, 0xCF, 0, 0xFF, 0xFF, 0, 0, 0, 0x93, 0xCF, 0]);
-        put(0x1100, &[0x17, 0, 0, 0x10, 0, 0, 0xFF, 1, 0, 4, 0, 0]);
+        put(0x1100, &[0x1F, 0, 0, 0x10, 0, 0, 0xFF, 1, 0, 4, 0, 0]);
         // LGDT [1100h]; LIDT [1106h]; MOV EAX,CR0; OR AL,1; MOV CR0,EAX; JMP 8:1220h.
         put(0x1200, &[0x0F, 0x01, 0x16, 0x00, 0x11, 0x0F, 0x01, 0x1E, 0x06, 0x11, 0x0F, 0x20, 0xC0, 0x0C, 1, 0x0F, 0x22, 0xC0, 0xEA, 0x20, 0x12, 8, 0]);
         // MOV AX,10h; MOV DS,AX; ES; SS; MOV ESP,7000h; JMP CODE.
@@ -655,4 +655,49 @@ fn rotates_by_any_number() {
             }
         }
     }
+}
+
+/// Blocks that go on to others while a segment is all of memory, then isn't, and is again: what is known of the ways between them comes back, and
+/// may not be taken for the other state. The descriptor changes meanwhile, too.
+#[test]
+fn segments_that_come_and_go() {
+    const F: u32 = CODE + 0x80;
+    let mut code = Vec::new();
+    // JMP to the next one, so that a block begins with these segments; CALL ESI: the way to F is found by its address.
+    let call = |code: &mut Vec<u8>| code.extend([0xEB, 0, 0xFF, 0xD6]);
+    // MOV ESI,F; a: MOV EAX,10h; MOV DS,AX. Three times, so that F is made for a segment that is all of memory: call.
+    code.push(0xBE);
+    code.extend(F.to_le_bytes());
+    code.extend([0xB8, 0x10, 0, 0, 0, 0x8E, 0xD8]);
+    (0..3).for_each(|_| call(&mut code));
+    // INC DWORD [9000h]; XOR BYTE [101Bh],10h (the base of descriptor 18h: 0 or 1000h); MOV EAX,18h; MOV DS,AX; call.
+    code.extend([0xFF, 5, 0, 0x90, 0, 0, 0x80, 0x35, 0x1B, 0x10, 0, 0, 0x10, 0xB8, 0x18, 0, 0, 0, 0x8E, 0xD8]);
+    call(&mut code);
+    let back = CODE + code.len() as u32;
+    // JMP a.
+    code.extend([0xEB, (5 - (code.len() as i32 + 2)) as u8]);
+    code.resize((F - CODE) as usize, 0x90);
+    // F: MOV EDX,[9000h]; ADD EBX,EDX; RET.
+    code.extend([0x8B, 0x15, 0, 0x90, 0, 0, 1, 0xD3, 0xC3]);
+    let make = || {
+        let mut cpu = machine(&code, true);
+        // Data of 64 KB.
+        cpu.mem[0x1018..0x1020].copy_from_slice(&[0xFF, 0xFF, 0, 0, 0, 0x93, 0x40, 0]);
+        cpu.mem[0xA000..0xA004].copy_from_slice(&[0x77, 1, 2, 3]);
+        cpu
+    };
+    let (mut one, linked) = side_by_side(make, 1 << 20, 3000, false);
+    assert!(linked > 0 && one.r[3] > 1000, "{linked}, {:x}", one.r[3]);
+    // The interpreter remembers descriptors as well, so it is no judge of them: with 18h, EDX has to come from both places by turns.
+    let mut seen = [0; 2];
+    for _ in 0..400 {
+        one.run(one.count + 1);
+        // Back from the call with 18h.
+        if one.eip == back {
+            let moved = one.mem[0x101B] & 0x10 != 0;
+            assert_eq!(one.r[2] == 0x0302_0177, moved);
+            seen[moved as usize] += 1;
+        }
+    }
+    assert!(seen[0] > 5 && seen[1] > 5, "{seen:?}");
 }
