@@ -13,8 +13,8 @@ The last line sets all buttons back.
 
 ## Autofire
 
-The first line on a button's page: held down, the button is pressed again and again, once every 2, 3, 5 or 10 pictures. The list shows the number beside the button, and
-a line under its name in narrow modes.
+The first line on a button's page: held down, the button is pressed again and again, once every 2, 3, 5 or 10 pictures. The list shows the number beside the button, or
+in narrow modes a line under what it does.
 
 While you play, **Select held (Back or View on an Xbox controller), then A, B, X or Y** switches the autofire of that button on or off, and the screen says so. The game sees neither of the two. On a machine that has
 a Select of its own, press it alone: it arrives when you let go, or after half a second.
