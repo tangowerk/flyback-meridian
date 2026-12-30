@@ -132,6 +132,8 @@ struct Now {
     screen: Option<&'static str>,
     /// It has ended itself.
     over: bool,
+    /// Ctrl+Alt+Del didn't reach anybody in it.
+    stuck: bool,
     /// The file it is at.
     file: Option<String>,
     /// Its options that can be set within, and a bit for each that somebody has set there.
@@ -358,10 +360,10 @@ impl Bench {
             (_, Err(e)) => self.error = Some(e),
             _ => {}
         }
-        let Facts { starting, failed, drives, inside, has_disk, screen, over, file, options } = facts;
+        let Facts { starting, failed, drives, inside, has_disk, screen, over, stuck, file, options } = facts;
         let set = self.now.options.iter().zip(&options).enumerate().fold(self.now.set, |set, (i, (old, new))| set | ((old.is_some() && old != new) as u8) << i);
         let disks = self.now.drives.disks;
-        self.now = Now { starting, failed, drives: Drives { disks, count: drives, inside: known(inside, disks) }, has_disk, screen, over, file, options, set };
+        self.now = Now { starting, failed, drives: Drives { disks, count: drives, inside: known(inside, disks) }, has_disk, screen, over, stuck, file, options, set };
     }
 }
 
@@ -860,6 +862,8 @@ pub struct Play {
     parks: bool,
     /// Somebody has chosen it by its file, not one that is open: an app begins there then, wherever it was the last time.
     anew: bool,
+    /// Ctrl+Alt+Del went to a machine that may be hung.
+    chord: bool,
     /// Without a state on the card: nobody shall wait.
     quick: bool,
     /// The one in front is being pulled away, for the wanted one.
@@ -1158,7 +1162,7 @@ impl Play {
         Self {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
-            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, chord: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
             pace: Pace::default(), rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), goes_on: false, #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             #[cfg(feature = "test-keys")]
@@ -1184,6 +1188,7 @@ impl Play {
             self.memory.new_disk = None;
         }
         self.anew = from.is_none() && !matches!(choice, Choice::Open(_));
+        self.chord = false;
         // It may be another file by now.
         self.beside = None;
         (self.wanted, self.from, self.from_file, self.result, self.quick, self.sinks, self.began) = (Some(choice), from, None, None, false, false, time::micros());
@@ -1574,6 +1579,21 @@ impl Play {
             self.memory.new_disk = Some(new_disk);
             self.choose(game, None);
         }
+    }
+
+    /// Ctrl+Alt+Del with this one in front: an imitated machine starts from the beginning. False: it is an app of Beam's own, which has none.
+    pub fn chord(&mut self) -> bool {
+        if self.system.about().app {
+            return false;
+        }
+        if self.system == System::Pc {
+            // It has the keys already, and its BIOS or its system does what it does on a real one. Only if that doesn't start again ...
+            self.chord = !self.is_changing();
+        } else if !self.is_changing() {
+            println!("{}: reset by Ctrl+Alt+Del", self.title);
+            self.reset(false);
+        }
+        true
     }
 
     /// 1 to 8.
@@ -2505,6 +2525,12 @@ impl Play {
                 self.serve(shelf);
                 if self.bench.as_ref().is_some_and(|b| b.now.over) {
                     self.end();
+                    return event;
+                }
+                // ... it is reset from outside.
+                if self.chord && self.bench.as_ref().is_some_and(|b| b.now.stuck) {
+                    println!("{}: reset, as Ctrl+Alt+Del didn't start it again", self.title);
+                    self.reset(false);
                     return event;
                 }
                 // Another mode, by its own wish.
@@ -3665,7 +3691,7 @@ impl Hands {
                 self.tapped.set(usage, true);
             }
         });
-        self.alt = ALT.iter().any(|&k| self.keys.has(k)) && (self.alt || keys.rush() != 0);
+        self.alt = ALT.iter().any(|&k| self.keys.has(k)) && (self.alt || keys.rush() != 0) && !keys.is_reset();
         // A button that was pressed in the menu doesn't count until it is let go.
         self.clicks.push(keys.clicks());
         for i in 0..2 {

@@ -173,4 +173,4 @@ A script that starts a game goes on when the game is frozen or ends. Ctrl+C stop
 - A command isn't known: `help all` shows them all. Many names from elsewhere (`dir`, `copy`, `less`) are answered with the one that is used here.
 - A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
 - "too much": there is no disk that memory could go to, so everything has a limit. One value, or the words of one command: 256 KB. All values, functions and running scripts together: 4 MB. A script: 64 KB. `sort` and `tail`: 10000 lines, about 3 MB. Files behind a pattern: 10000, with `rm -r`, `cp -r` and `find` 70000 at once.
-- Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost.
+- Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost. With an imitated machine in front (C64, Amiga, PC ...) it only resets that: F12 first, then it is the device again, however hung the machine is.

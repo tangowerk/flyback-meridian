@@ -190,6 +190,12 @@ pub trait Machine: Send {
 
     fn progress(&self) -> &Progress;
 
+    /// Ctrl+Alt+Del was pressed about a second ago, which this machine takes itself, and it didn't start again: whatever runs in it is hung, or
+    /// doesn't want to hear of it. The kernel resets it then.
+    fn is_stuck(&self) -> bool {
+        false
+    }
+
     /// Memory that code may run from, for a machine that makes some of its program: it is quicker then, and does the same.
     fn translate_into(&mut self, zone: Zone) {
         let _ = zone;

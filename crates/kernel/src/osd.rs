@@ -10,13 +10,12 @@ use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::
 use crate::v3d::{Gpu, Progress};
 use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::cell::{Cell, RefCell};
-use core::ops::Range;
 use core::task::Poll;
 use core::fmt::Write;
 use luneo_beam_games::buttons::{BUTTONS, Does};
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Wish as Asked, Zone};
-use luneo_beam_menu::{Action, Clock, Button, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
+use luneo_beam_menu::{Action, Clock, Button, Cover, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_usb::{Events, Key, Look, Pad, Players, Typed, Way, Who};
 
@@ -71,7 +70,7 @@ pub struct Keys {
     /// Held to go forward or back in a game: bits as in play/rewind.rs. And those that went down since somebody asked.
     rush: Cell<u8>,
     rushed: Cell<u8>,
-    /// Ctrl+Alt+Del was pressed.
+    /// Ctrl+Alt+Del was pressed, once however long it is held.
     reset: Cell<bool>,
     /// The pointer is beside the picture of the game, or on the bar: the buttons of the mouse aren't the game's. As bits those that went down then.
     beside: Cell<bool>,
@@ -135,9 +134,13 @@ impl Keys {
             if self.shell.get() {
                 self.events.borrow_mut().push(Did::Key, !down);
             }
-            if down && change(&self.typed, |typed| typed.is_reset()) {
+            if change(&self.typed, Typed::resets) {
                 self.reset.set(true);
             }
+        }
+        // The menu key as the right Amiga key, which many keyboards don't have: with Ctrl and the left one it restarts the machine.
+        if key == Key::Keyboard(0x65) && down && self.game.get() && change(&self.typed, |typed| typed.is_amiga()) {
+            return;
         }
         // What the menu has seen going down it must see going up.
         let game = self.game.get() && down;
@@ -228,6 +231,11 @@ impl Keys {
         change(&self.typed, |typed| typed.take(tell));
     }
 
+    /// Ctrl+Alt+Del is held.
+    pub fn is_reset(&self) -> bool {
+        self.typed.get().is_reset()
+    }
+
     /// Call before the first `typed`: what was typed before is not meant for it.
     pub fn forget_typed(&self) {
         change(&self.typed, Typed::forget);
@@ -297,8 +305,8 @@ enum Below {
     Plain,
 }
 
-/// Pixels and lines, see `View::private`.
-pub type Private = Option<(Range<usize>, Range<usize>)>;
+/// The sign that somebody controls, and what is under it.
+pub type Private = Option<Arc<Cover>>;
 
 struct Drawing {
     page: usize,
@@ -306,6 +314,7 @@ struct Drawing {
     line: usize,
     view: View,
     below: Below,
+    cover: Option<Cover>,
 }
 
 pub struct Osd {
@@ -403,9 +412,10 @@ impl Osd {
     }
 
     /// Who controls this device from afar, for the TV set, and whether they have to wait for a person here.
-    pub fn sign(&mut self, name: Option<&str>, waits: bool) {
-        if self.menu.sign.as_ref().map(|s| (&s.name[..], s.waits)) != name.map(|n| (n, waits)) {
-            self.menu.sign = name.map(|n| Sign { name: n.to_string(), waits });
+    /// `beside`: where the menu of the bar is.
+    pub fn sign(&mut self, name: Option<&str>, waits: bool, beside: Option<(i32, i32, i32, i32)>) {
+        if self.menu.sign.as_ref().map(|s| (&s.name[..], s.waits, s.beside)) != name.map(|n| (n, waits, beside)) {
+            self.menu.sign = name.map(|n| Sign { name: n.to_string(), waits, beside });
             self.refresh = 0;
         }
     }
@@ -540,7 +550,9 @@ impl Osd {
             }
             None => {}
         }
-        if keys.reset.take() && !self.reset {
+        // With an imitated machine in front it is meant for that one. The bar and the pages are Beam's, also over a game: from there a restart is
+        // always possible.
+        if keys.reset.take() && !self.reset && !(keys.game.get() && !self.is_used() && self.play.chord()) {
             println!("restart by Ctrl+Alt+Del");
             self.reset = true;
         }
@@ -1083,14 +1095,14 @@ impl Osd {
                 } => Below::Waiting,
                 Some(_) => Below::Plain,
             };
-            self.private[page] = view.private();
-            self.drawing = Some(Drawing { page, line: 0, view, below });
+            let cover = view.cover();
+            self.drawing = Some(Drawing { page, line: 0, view, below, cover });
             if below == Below::Waiting {
                 return;
             }
         }
         self.drawing.take_if(|d| !d.view.fits(size));
-        let Some(Drawing { page, line: first, view, below }) = &mut self.drawing else { return };
+        let Some(Drawing { page, line: first, view, below, cover }) = &mut self.drawing else { return };
         if *below == Below::Waiting {
             // What the CPU read ahead meanwhile is old.
             display.clean_overlay(*page);
@@ -1105,6 +1117,9 @@ impl Osd {
             }
             view.draw(y, line);
             self.over.draw(y, line);
+            if let Some(cover) = cover {
+                view.draw_sign(y, line, cover);
+            }
             if six_bits {
                 dither(line, y, facts.mode.timing().interlaced);
             }
@@ -1112,6 +1127,7 @@ impl Osd {
         *first = last;
         if last == size.1 {
             let page = *page;
+            self.private[page] = cover.take().map(Arc::new);
             self.drawing = None;
             self.shown = Some(page);
             display.show_overlay(Some(page));

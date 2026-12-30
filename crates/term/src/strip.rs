@@ -98,6 +98,28 @@ pub fn depth(bar: &Bar, g: &Geometry) -> usize {
     (g.bar() + menu + g.top).min(g.height)
 }
 
+/// The left edge of the menu that hangs from the bar, how wide it is with its frame, and how many letters are in a line of it. `x`: where its title begins.
+fn hangs(open: &Hanging, x: i32, g: &Geometry) -> (i32, i32, usize) {
+    let px = |columns: usize| (columns * g.cell) as i32;
+    let columns = Bar::width(&open.entries).clamp(1, g.columns);
+    let whole = px(columns + 2) + 2 * g.side() as i32;
+    // To the left as far as it has to, so that all of it is within the margins.
+    (x.min((g.left + g.columns * g.cell) as i32 + px(1) - whole).max(g.left as i32 - px(1)), whole, columns)
+}
+
+/// Left edge of an open title's ground.
+fn title_at(row: &Row, title: usize, g: &Geometry) -> i32 {
+    let px = |columns: usize| (columns * g.cell) as i32;
+    g.left as i32 + px(row.titles.get(title).map_or(0, |t| t.0)) - if row.gap > 1 { px(1) } else { px(1) / 2 }
+}
+
+/// Where the menu is that hangs from the bar: left, top, width and height in pixels. No more than that, if not all of it fits.
+pub fn menu_place(bar: &Bar, g: &Geometry) -> Option<(i32, i32, i32, i32)> {
+    let open = bar.open.as_ref()?;
+    let (x, whole, _) = hangs(open, title_at(&arrange(bar, g.columns), open.title, g), g);
+    Some((x, g.bar() as i32, whole, depth(bar, g).saturating_sub(g.bar()) as i32))
+}
+
 impl Strip {
     pub fn new(geometry: Geometry) -> Self {
         Self { font: Font::new(geometry.cell, geometry.dot), g: geometry, bar: None, frame: Frame::default(), keys: Vec::new(), spots: Vec::new(), first: 0 }
@@ -182,8 +204,7 @@ impl Strip {
             self.write(g.left as i32 + px(g.columns.saturating_sub(long)), g.top as i32, &cut(&bar.clock, long), colour(Ink::Normal));
         }
         if let Some(open) = open {
-            let at = row.titles.get(open.title).map_or(0, |t| t.0);
-            self.hang(open, g.left as i32 + px(at) - beside);
+            self.hang(open, title_at(&row, open.title, &g));
         }
     }
 
@@ -194,10 +215,7 @@ impl Strip {
         let (rule, side, dot) = (g.rule() as i32, g.side() as i32, g.dot as i32);
         let entries = &open.entries;
         let indent = Bar::indent(entries);
-        let columns = Bar::width(entries).clamp(1, g.columns);
-        let whole = px(columns + 2) + 2 * side;
-        // To the left as far as it has to, so that all of it is within the margins.
-        let x = x.min((g.left + g.columns * g.cell) as i32 + px(1) - whole).max(g.left as i32 - px(1));
+        let (x, whole, columns) = hangs(open, x, &g);
         let high = |i: usize| entry_height(entries[i].kind, g.dot) as i32;
         let top = g.bar() as i32;
         let room = (g.height - g.top) as i32 - top - 2 * rule;
@@ -302,5 +320,24 @@ mod tests {
         narrow.open = Some(Hanging { title: 5, ..Hanging::default() });
         let row = arrange(&narrow, 24);
         assert_eq!((row.skip, row.titles[5]), (2, (15, 6)));
+    }
+
+    #[test]
+    fn tells_where_its_menu_is() {
+        use luneo_beam_home::bar::Entry;
+        for mode in ["576i50", "240p60-256", "720p50"] {
+            let g = Geometry::new(luneo_beam_proto::Mode::from_name(mode).unwrap(), false);
+            let mut bar = bar(Some("Hex"), "18:52");
+            assert_eq!(menu_place(&bar, &g), None);
+            for (title, many) in [(0, 3), (5, 3), (5, 60)] {
+                let entry = |i| Entry { name: alloc::format!("Entry number {i}"), note: "Alt+F4".into(), ..Entry::default() };
+                bar.open = Some(Hanging { title, entries: (0..many).map(entry).collect(), ..Hanging::default() });
+                let mut strip = Strip::new(g);
+                strip.show(Some(&bar));
+                let (x, y, width, height) = menu_place(&bar, &g).unwrap();
+                let ground = strip.frame.elements.iter().find(|e| e.colour == MENU).unwrap();
+                assert!(x < ground.x && ground.x + ground.width < x + width && y == ground.y && ground.y + ground.height <= y + height, "{mode} {title} {many}");
+            }
+        }
     }
 }

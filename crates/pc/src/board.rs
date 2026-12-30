@@ -26,7 +26,7 @@ pub struct Board {
     timer: Timer,
     pub dma: Dma,
     pub keyboard: Keyboard,
-    clock: Clock,
+    pub clock: Clock,
     pub disk: Disk,
     pub has_disk: bool,
     pub vga: Vga,

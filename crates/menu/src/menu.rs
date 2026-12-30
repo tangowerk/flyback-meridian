@@ -198,6 +198,8 @@ pub struct Sign {
     pub name: String,
     /// A person here goes first right now.
     pub waits: bool,
+    /// Something else that is on the screen and that it doesn't cover: left, top, width and height in pixels.
+    pub beside: Option<(i32, i32, i32, i32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1785,21 +1787,27 @@ impl Lag {
 }
 
 impl Sign {
-    /// Small, on the right, below the bar.
+    /// Small, on the right, below the bar; if something is there, somewhere else, or with less of the name.
     fn view(&self, v: &mut View) {
         const MOST: usize = 24;
+        const HEIGHT: i32 = 12;
         let (w, h) = v.size();
-        let len = self.name.chars().take(MOST).count() as i32;
-        let (width, y) = (len * LETTER + 20, h / 9);
-        let x = w - w / 16 - width;
-        v.fill(x, y, width, 12, PANEL);
-        v.private = Some([x, y, width, 12]);
+        let (long, first) = (self.name.chars().take(MOST).count(), v.begin_sign());
+        let widths = [long, long.min(8), 0].map(|len| if len == 0 { 16 } else { len as i32 * LETTER + 20 });
+        // Not where a volume or a message comes.
+        let (right, lines) = (w - w / 16, [h / 9, h - h / 10 - 32, h / 2]);
+        let places = widths.into_iter().flat_map(|width| [right - width, w / 16].into_iter().flat_map(move |x| lines.map(|y| (x, y, width, HEIGHT))));
+        let find = |v: &View, ground| places.clone().find(|p| v.is_free(*p, ground) && self.beside.is_none_or(|other| v.is_beside(*p, other)));
+        // With everything full it is over it, as small as it gets.
+        let place @ (x, y, width, _) = find(v, false).or_else(|| find(v, true)).unwrap_or((right - widths[2], lines[0], widths[2], HEIGHT));
+        v.fill(x, y, width, HEIGHT, PANEL);
         // Red while they have the keys.
         v.fill(x + 5, y + 3, 6, 6, if self.waits { DIM } else { 0xFFE0_2020 });
         let mut name = Text::<MOST>::new();
         // Never fails: what doesn't fit is cut off.
-        let _ = core::fmt::write(&mut name, format_args!("{}", self.name));
+        let _ = core::fmt::write(&mut name, format_args!("{}", self.name.chars().take(((width - 16) / LETTER) as usize).collect::<String>()));
         v.text(x + 15, y + 2, if self.waits { DIM } else { LIGHT }, format_args!("{}", core::str::from_utf8(name.bytes()).unwrap_or("?")));
+        v.sign(place, first);
     }
 }
 
@@ -1941,30 +1949,62 @@ mod tests {
         assert_eq!(m.page, Page::Usb);
     }
 
-    #[test]
-    fn the_sign_is_over_everything() {
-        for (mode, size) in [("240p60-256", (256, 240)), ("576i50", (720, 576)), ("720p50", (1280, 720))] {
-            let (mut m, f) = (menu(), facts(mode));
-            let lit = |m: &Menu| {
-                let v = m.view(size, 0, 0, &f);
-                let mut line = vec![0; size.0];
-                (0..size.1).map(|y| (v.draw(y, &mut line), line.iter().filter(|p| **p == 0xFFE0_2020).count()).1).sum::<usize>()
-            };
-            assert!(m.view(size, 0, 0, &f).is_empty());
-            m.sign = Some(Sign { name: "somebody@a-very-long-name.example".into(), waits: false });
-            assert!(m.only_sign().is_some() && lit(&m) >= 36, "{mode}");
-            // All of it is where a video has nothing of it.
-            let v = m.view(size, 0, 0, &f);
-            let (across, down) = v.private().unwrap();
-            let mut line = vec![0; size.0];
-            for y in 0..size.1 {
-                v.draw(y, &mut line);
-                assert!(line.iter().enumerate().all(|(x, p)| (*p != 0) == (across.contains(&x) && down.contains(&y))), "{mode} {y}");
+    /// A page as the TV set has it, and as whoever controls gets it: without the sign.
+    fn drawn(m: &Menu, size: (usize, usize), f: &Facts) -> (Vec<u32>, Vec<u32>) {
+        let v = m.view(size, 0, 0, f);
+        let mut cover = v.cover();
+        let (mut all, mut line) = ((Vec::new(), Vec::new()), vec![0; size.0]);
+        for y in 0..size.1 {
+            v.draw(y, &mut line);
+            if let Some(cover) = &mut cover {
+                v.draw_sign(y, &mut line, cover);
             }
-            open(&mut m, S, &f, Sheet::System, &[]);
-            assert!(m.only_sign().is_none() && lit(&m) >= 36, "{mode}");
-            m.sign = Some(Sign { name: String::new(), waits: true });
-            assert_eq!(lit(&m), 0);
+            all.0.extend(&line);
+            if let Some((cover, under)) = cover.as_ref().and_then(|c| Some((c, c.line(y)?))) {
+                line[cover.across.clone()].copy_from_slice(under);
+            }
+            all.1.extend(&line);
+        }
+        all
+    }
+
+    #[test]
+    fn the_sign_covers_nothing_and_is_always_there() {
+        for (mode, size) in [("240p60-256", (256, 240)), ("576i50", (720, 576)), ("720p50", (1280, 720))] {
+            let f = facts(mode);
+            let lit = |picture: &[u32]| picture.iter().filter(|p| **p == 0xFFE0_2020).count();
+            for name in ["pc", "somebody@a-very-long-name.example"] {
+                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart];
+                for (sheet, keys) in [None].into_iter().chain(sheets.map(Some)).flat_map(|s| [(s, &[][..]), (s, &[Down, Down][..])]) {
+                    let mut m = menu();
+                    if let Some(sheet) = sheet {
+                        open(&mut m, S, &f, sheet, keys);
+                    }
+                    let without = drawn(&m, size, &f).0;
+                    m.sign = Some(Sign { name: name.into(), waits: false, beside: None });
+                    assert_eq!(m.only_sign().is_some(), !m.is_open());
+                    let (with, for_them) = drawn(&m, size, &f);
+                    assert!(lit(&with) >= 36, "{mode} {sheet:?}");
+                    assert!(for_them == without, "{mode} {sheet:?}: another picture for whoever controls");
+                    // But for the test pictures, which are everywhere, and the ground of a page as wide as the screen.
+                    let covers = with.iter().zip(&without).filter(|(w, o)| w != o && ![0, PANEL].contains(o)).count();
+                    assert!(covers == 0 || without.iter().all(|p| *p != 0), "{mode} {sheet:?} {keys:?}: it covers something");
+                }
+            }
+            // Beside a menu that hangs from the bar, as small as it has to be.
+            let mut m = menu();
+            for other in [(size.0 / 2, size.1 / 10, size.0 / 2, size.1 / 2), (size.0 / 12, size.1 / 10, size.0 * 3 / 4, size.1), (size.0 / 12, size.1 / 10, size.0, size.1 / 2)] {
+                let (x, y, width, height) = other;
+                m.sign = Some(Sign { name: "somebody@a-very-long-name.example".into(), waits: false, beside: Some((x as i32, y as i32, width as i32, height as i32)) });
+                let (with, _) = drawn(&m, size, &f);
+                let mut there = with.iter().enumerate().filter(|(_, p)| **p != 0).map(|(i, _)| (i % size.0, i / size.0));
+                assert!(lit(&with) >= 36 && there.all(|(px, py)| !(x..x + width).contains(&px) || !(y..y + height).contains(&py)), "{mode} {other:?}");
+            }
+            // No room at all: it is there, and whoever controls sees what it covers.
+            m.sign = Some(Sign { name: "pc".into(), waits: false, beside: Some((0, 0, size.0 as i32, size.1 as i32)) });
+            assert!(lit(&drawn(&m, size, &f).0) >= 36);
+            m.sign = Some(Sign { name: String::new(), waits: true, beside: None });
+            assert_eq!(lit(&drawn(&m, size, &f).0), 0);
         }
     }
 

@@ -72,7 +72,12 @@ under it, and middle puts its name into the line. With the left button held text
 A game or the shell can be pulled down at the bar with the mouse, as on an Amiga, to see what is open behind it (over SCART).
 In the picture viewer the wheel goes to the next picture, in the music player through the list.
 
-Ctrl+Alt+Del restarts the device from anywhere, as on an old PC: a game keeps its state, a text that isn't saved is lost.
+Ctrl+Alt+Del is for the machine you sit at. With an imitated one in front it resets only that, as *Reset* in the menu does, and *Undo* in *Load state* takes it back. A PC gets the keys
+itself, and its BIOS starts it again; if it hasn't after a second, because it hangs or its program doesn't care, it is reset like the others. Everywhere else, also in Beam's own apps, the
+keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press F12 first: with the menu bar open they are Beam's, and
+*Restart...* is in its menu *Beam*.
+In an Amiga the Windows keys are the Amiga keys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
+On a keyboard without a right one the menu key does it, pressed last.
 
 It is a language, too, written as POSIX has it: `for f in *.d64; do echo "$f"; done`, `if`, `while`, `case`, functions, `$( )`, `$(( ))`, `test`, `read`. A text whose name ends
 in `.sh` is a program: its name starts it, from the same folder or from `/programs`. `volume=40` changes a setting, `$volume` is its value. One thing runs at a time: a script

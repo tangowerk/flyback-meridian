@@ -3,7 +3,7 @@
 use std::task::Poll;
 
 use luneo_beam_emu::{Emulator, Error, Game, Input, JOURNAL, MOST, Mouse, Progress, System, Told, Wish};
-use luneo_beam_emu_check::amiga::{ROUNDS, after_hard_disk_user, hard_disk, hard_disk_user};
+use luneo_beam_emu_check::amiga::{ROUNDS, after_hard_disk_user, after_rounds, hard_disk, hard_disk_user};
 use luneo_beam_emu_check::roms;
 
 const NAME: &str = "Work.HDF";
@@ -143,6 +143,51 @@ fn goes_on_from_a_state_with_the_card_of_then() {
         assert!(fresh.save_state() == state, "{i}");
         assert_eq!(finish(&mut fresh, &mut card).0, sum, "{i}");
         assert!(card.image == image, "{i}");
+    }
+}
+
+/// Ctrl and both Amiga keys: the memory stays, the hard disk keeps what was written, and the machine starts again.
+#[test]
+fn the_keyboard_restarts_it() {
+    for (keys, pause) in [([0xE0, 0xE3, 0xE7], 200), ([0xE4, 0xE3, 0x65], 1)] {
+        let mut card = Card::new(&[2, 0, 4]);
+        let mut e = start();
+        let mut run = |e: &mut Emulator, input: &Input| {
+            e.run_frame(input, &mut Vec::new());
+            card.step(e);
+        };
+        while register(&mut e, "cpu/d5") < 40 {
+            run(&mut e, &Input::default());
+        }
+        assert!(matches!(e.inside().write("memory", 0x7_0000, b"stays"), Poll::Ready(Ok(()))));
+        let mut input = Input::default();
+        keys.iter().for_each(|k| input.keys.set(*k, true));
+        // How far it came: its sectors are written at the beginning of a round.
+        let rounds = register(&mut e, "cpu/d5");
+        run(&mut e, &input);
+        let state = e.save_state();
+        for _ in 1..pause {
+            run(&mut e, &input);
+        }
+        // It stands at its beginning, also in a state.
+        assert_eq!(register(&mut e, "cpu/pc"), 0xFC_0008);
+        let mut other = start();
+        other.load_state(&state).unwrap();
+        assert_eq!(register(&mut other, "cpu/pc"), 0xFC_0008);
+        let again = (0..300).any(|_| {
+            run(&mut e, &Input::default());
+            register(&mut e, "cpu/d5") < rounds
+        });
+        assert!(again, "it didn't start again");
+        let mut memory = [0; 5];
+        assert!(matches!(e.inside().read("memory", 0x7_0000, &mut memory), Poll::Ready(Ok(5))) && memory == *b"stays", "{memory:?}");
+        let sum = finish(&mut e, &mut card).0;
+        let fits = |rounds| {
+            let mut image = hard_disk();
+            after_rounds(&mut image, rounds);
+            (after_hard_disk_user(&mut image), image) == (sum, card.image.clone())
+        };
+        assert!(fits(rounds) || fits(rounds + 1), "something else on the hard disk after {rounds} rounds");
     }
 }
 

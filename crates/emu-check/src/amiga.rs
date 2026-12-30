@@ -222,8 +222,13 @@ pub fn hard_disk() -> Vec<u8> {
 
 /// Does the same without an Amiga: the sum at the end.
 pub fn after_hard_disk_user(image: &mut [u8]) -> u32 {
+    after_rounds(image, ROUNDS)
+}
+
+/// The first of its rounds.
+pub fn after_rounds(image: &mut [u8], rounds: u32) -> u32 {
     let mut sum = 0u32;
-    for round in 0..ROUNDS {
+    for round in 0..rounds {
         let place = |factor: u32| (round * factor % SECTORS_USED) as usize * 512;
         for long in image[place(1237)..][..WRITES as usize * 512].as_chunks_mut::<4>().0 {
             sum += 1;
