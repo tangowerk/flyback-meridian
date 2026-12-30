@@ -3285,7 +3285,7 @@ def zips(again, qmp_path, wait, port):
         until_said("disks|", f'Ok("Some(Disks {{ count: 2, drives: [Some({first})')
 
     for name, why in (("Locked.zip", "it is locked with a password"), ("Text.zip", "it isn't a .zip, or the end of it is missing"), ("Broken.zip", "the .zip is damaged: the sum of the file in it is wrong"),
-                      ("Hard.zip", "work.hdf is a hard disk, which is read and written in pieces: unpack the .zip"), ("Bomb.zip", "a.d64 would have 20480 KB, more than any game for the Commodore 64"),
+                      ("Hard.zip", "work.hdf is a hard disk, which is written while it is used. First: unzip \\\"Hard.zip\\\""), ("Bomb.zip", "a.d64 would have 20480 KB, more than any game for the Commodore 64"),
                       ("Out.zip", "a file in the .zip has a name that leads out of its folder, or none that a file can have")):
         ask(f"start|/games/c64/{name}", f'Err(Other("{why}"))')
 

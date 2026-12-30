@@ -15,6 +15,7 @@ use crate::{
     share::NET,
     streams::{self, By, Bytes, Chain, Fields, LastBytes, Order, Files, Fixed, From, Head, Hex, Input, Sort, Tail},
     text, tools,
+    unzip::Wanted as Unzip,
     walk::{Listed, MOST_FILES, TOO_MANY, Walk, Way, few},
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
@@ -59,6 +60,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("touch", "touch file ...", "make an empty file, if there is none"),
     ("mkdir", "mkdir [-p] folder ...", "make a folder"),
     ("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf"),
+    ("unzip", "unzip [-l] [-o] file.zip [name ...] [-d folder]", "take files out of a .zip; -l only lists them"),
     ("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below"),
     ("du", "du [-s] [-k] [folder ...]", "how much is in folders"),
     ("df", "df [folder]", "how much room is left"),
@@ -112,6 +114,7 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("grep", &["Patterns: . any letter, [a-z], x* any number of x, ^ start, $ end; with -E also x+ x? a|b (ab). -F: only as it stands.", "-i: large and small letters are the same. -v without, -n with numbers, -c how many, -l only names, -r with all folders below, -w whole words, -o only what fits.", "-A 2, -B 2, -C 2: lines around it."]),
     ("awk", &["awk '{ print $1, $NF }': the first and the last field. /x/ { ... }: lines with x; $2 > 5 { ... }. -F: what is between them.", "awk '{ n += $2 } END { print n / NR }'; NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... No system(), and > only behind it."]),
     ("sed", &["sed 's/old/new/' the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed -n '2,5p' only these lines, sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = n N D P h H g G x r b t { }"]),
+    ("unzip", &["unzip a.zip takes all out of it, to where you are; -d games/pc somewhere else. What is there already is only replaced if you say so, or with -o.", "unzip a.zip disk.img \"*.txt\": only these. unzip -l a.zip lists what is in it."]),
     ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     ("format", &["format alone shows the disks and sticks, each with a number. format 1, or by its name: format HOLIDAY.", "It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB. exfat: larger files, PCs and newer TV sets. The table is MBR.", "What has a game open can't be formatted, nor the card that Beam starts from."]),
@@ -139,7 +142,7 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 
 /// The commands by what they are for, and what `help` explains besides.
 pub const GROUPS: &[(&str, &[&str])] = &[
-    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "find", "du", "df", "usb", "eject", "format", "home", "bootdisk", "mount", "umount", "grow"]),
+    ("files", &["ls", "cd", "pwd", "cat", "edit", "vi", "cp", "mv", "rm", "mkdir", "touch", "mkdisk", "unzip", "find", "du", "df", "usb", "eject", "format", "home", "bootdisk", "mount", "umount", "grow"]),
     ("games", &["run", "freeze", "go", "stop", "save", "load", "open", "reset", "disk", "option", "apps"]),
     ("network", &["ssh", "telnet", "dial", "receive", "allow", "ping", "traceroute", "nslookup", "dig", "nc"]),
     ("device", &["set", "columns", "date", "zone", "intro", "about", "history", "clear", "help"]),
@@ -296,7 +299,7 @@ pub fn is_known(command: &str) -> bool {
 
 /// Whether the command fills in `*.d64` by itself.
 pub fn finds_files(command: &str) -> bool {
-    FILTERS.iter().chain(&["ls", "cp", "mv", "rm", "find", "du"]).any(|c| path::same(c, command))
+    FILTERS.iter().chain(&["ls", "cp", "mv", "rm", "find", "du", "unzip"]).any(|c| path::same(c, command))
 }
 
 pub fn is_script(name: &str) -> bool {
@@ -601,6 +604,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "cp" | "mv" => copy(ctx, args, input).await,
         "rm" => rm(ctx, args, input).await,
         "mkdisk" => return make_disk(ctx, args).await,
+        "unzip" => return unzip(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
             let whole = args.flags("pm:")?.iter().any(|f| f.0 == 'p');
@@ -1236,7 +1240,7 @@ const LARGE: usize = 256 * 1024;
 /// To a share: each piece is a way there and back, however long. What comes from one is on its way before it is asked for.
 const FAR: usize = 512 * 1024;
 
-fn piece(to: &str) -> usize {
+pub(crate) fn piece(to: &str) -> usize {
     if path::inside(to, NET).is_some() { FAR } else { LARGE }
 }
 /// So many bytes until it tells how far it is.
@@ -1285,14 +1289,14 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
 }
 
 /// What may be done with a path that something is to go to.
-enum May {
+pub(crate) enum May {
     Keep,
     Make,
     Replace(Found),
 }
 
 /// Files that are there are only replaced if a person says so.
-async fn may_replace(ctx: &Ctx, to: &str, several: bool, done: &mut Done) -> Res<May> {
+pub(crate) async fn may_replace(ctx: &Ctx, to: &str, several: bool, done: &mut Done) -> Res<May> {
     let Some(old) = ctx.look(to).await? else { return Ok(May::Make) };
     if old.is_folder() {
         return Err(says(&old.path, &Fault::Exists));
@@ -1445,6 +1449,24 @@ fn disk_size(text: &str) -> Option<u64> {
         _ => (text, 1),
     };
     text::number(digits)?.checked_mul(unit).map(|n| n / 512 * 512).filter(|n| HARD.contains(n))
+}
+
+async fn unzip(ctx: &Ctx, mut args: Args) -> Res<Input> {
+    let flags = args.flags("lod:")?;
+    if args.words.is_empty() {
+        return Err(format!("unzip: which file? {}", args.usage()));
+    }
+    let names = args.words.split_off(1).into_iter().map(|w| w.text).collect();
+    let files = files(ctx, &args.words).await?;
+    let [file] = &files[..] else { return Err("unzip: one .zip at a time".into()) };
+    if file.is_folder() {
+        return Err(says(&file.path, &Fault::IsAFolder));
+    }
+    if flags.iter().any(|f| f.0 == 'l') {
+        return crate::unzip::list(ctx, file, names).await;
+    }
+    let to = ctx.whole(flags.iter().rfind(|f| f.0 == 'd').map_or("", |f| &f.1));
+    crate::unzip::unzip(ctx, file, Unzip { names, to, sure: flags.iter().any(|f| f.0 == 'o') }).await
 }
 
 async fn make_disk(ctx: &Ctx, mut args: Args) -> Res<Input> {

@@ -734,6 +734,8 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
  "luneo-beam-tty",
+ "luneo-beam-zip",
+ "miniz_oxide",
 ]
 
 [[package]]
