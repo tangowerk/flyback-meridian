@@ -205,7 +205,7 @@ fn what_cannot_be() {
 #[test]
 fn a_zip_becomes_one_too() {
     let mut w = world();
-    let big: Vec<u8> = (0..300_000u32).map(|i| ((i * i) >> 9) as u8).collect();
+    let big: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(i) >> 9) as u8).collect();
     w.put("/home/Moon 1 (1990).zip", Kind::File, &zip(&[("MOON/MOON1.EXE", &big), ("MOON/data/level 01.ck1", b"abc"), ("__MACOSX/._MOON1.EXE", b"no"), ("MOON/DATA/LEVEL02.CK1", b"def")]));
     let mut d = Desk::new(w, "/home", 80);
     assert_eq!(d.run("hdimage 'Moon 1 (1990).zip'"), "level 01.ck1 is LEVEL0~1.CK1 there\nMoon 1 (1990).img, 8.8M with 8.4M free, starts MOON1.EXE");
@@ -238,6 +238,12 @@ fn by_hand() {
         }
     }
     let mut d = Desk::new(w, "/home", 80);
-    println!("{}", d.run(&format!("hdimage {} '{name}' out.img", var("OPTIONS"))));
+    d.run(&format!("hdimage {} '{name}' out.img", var("OPTIONS")));
+    // Thousands of names take many turns in which nothing is to be seen.
+    while d.shell.is_busy() && !d.last().contains("Which one") {
+        d.turn();
+    }
+    d.settle();
+    println!("{}", d.last());
     std::fs::write(var("OUT"), data(&d, "/home/out.img")).unwrap();
 }

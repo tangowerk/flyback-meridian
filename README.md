@@ -18,7 +18,7 @@ and emulators, and nothing underneath. It is made for one person, one screen and
 - **Effects** over HDMI, drawn by the Pi's graphics chip: tube, monitor, scanlines, soft, each with controls. For the emulators to come; today the
   menu shows them with a demo picture. The shaders are compiled on a PC (`tools/shaders`), the chip needs no driver but ours.
 - **Games on the SD card** in a list on the TV set, disks of one game together. A C64 (the core of [badline](https://github.com/tangowerk/badline)), an Amiga 500 and a NES play them on the Pi
-  itself, on a CRT at their own 50.12 and 49.92 Hz. No sound over HDMI yet.
+  itself, on a CRT at their own 50.12 and 49.92 Hz.
 - **USB sticks**, several at once: each volume is a folder in `/usb`, for the shell, the games, the apps and `sftp`.
 - **Storage in the network**: a share of a NAS, of Samba or of Windows is a folder in `/net`, for reading and writing.
 - **Apps of its own**: a music player (XM, MOD, SID), a picture viewer that chooses the mode of the TV set for each picture, and Ringlet, a game made for the tube. Bare
@@ -170,7 +170,7 @@ The sounds are recordings of real drives, that of the Amiga the one that WinUAE 
 
 With a picture over HDMI the sound comes out of the display and of the jack at the same time. `set sound-out jack` or `hdmi` (or *Goes to* on the page *Sound*) leaves one of them, `both` is as usual. With
 `hdmi` the jack is only silent while the sound really goes there: over SCART, or with a display that takes none, it comes out of the jack as before. A display that says nothing about itself gets sound only
-with `hdmi`.
+with `hdmi`. [docs/hdmi-sound.md](docs/hdmi-sound.md) tells how to try it.
 
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
@@ -270,6 +270,9 @@ finds what is in these two and in `apps` from any folder, and Tab finishes the n
 
 An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* there or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
+
+A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
+last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while.
 
 *Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga or the NES answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and

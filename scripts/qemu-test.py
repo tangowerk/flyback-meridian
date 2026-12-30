@@ -1836,9 +1836,10 @@ def sticks(all, big, qmp_path, wait, port):
     time.sleep(0.5)
     # The third one is made new: the shell asks twice. It leaves by the menu.
     line("format 3 exfat Fresh")
-    time.sleep(1)
+    # Each question comes when the stick was looked at, and a turn may take a second where many tests run.
+    time.sleep(4)
     keys.press("127.0.0.1", "=4f", "=28", port=port)
-    time.sleep(1)
+    time.sleep(4)
     line("made up stick of nothing")
     until("entry|/usb/Fresh", 'Ok("Entry')
     line("cp /usb/holiday/big.bin /usb/fresh")
@@ -4827,7 +4828,7 @@ def interlace(qmp_path, wait, port):
     until("both fields a third time", (720, 570), both)
     # The same for all games in the menu: the last row before "Reset to apply".
     for n, (word, said) in enumerate((("off", "Laced makes whole pictures now"), ("auto", "Laced makes two fields of a picture now"))):
-        press("m", "@0.3", "SS", "o", "@0.3", "uuo", "@0.3")
+        press("m", "@0.3", "M", "o", "@0.3", "uuo", "@0.3")
         screenshot(qmp_path, "qemu-interlace-all")
         press("m")
         assert wait(said, 3 + n, timeout=30), f"{word} for all games does nothing"
@@ -5991,6 +5992,39 @@ def app_comes(me, wait):
     assert wait.log().count("comes from a file") == 1, "the file is gone, and still it starts"
 
 
+def disk_for_dos(me, folder):
+    """A game comes as a .zip and becomes the hard disk of a PC, on the card itself; what is on it is read by others here."""
+    code, part = (ROOT / "crates/shell/tests/dos.bin").read_bytes(), pathlib.Path(folder, "part")
+    subprocess.run(["mkfs.fat", "-C", "-F", "16", "-g", "16/63", "-h", "63", part, "10000"], check=True, stdout=subprocess.DEVNULL)
+    pathlib.Path(folder, "KERNEL.SYS").write_bytes(code[1024:])
+    pathlib.Path(folder, "AUTOEXEC.BAT").write_bytes(b"@ECHO OFF\r\n")
+    subprocess.run(["mcopy", "-i", part, f"{folder}/KERNEL.SYS", f"{folder}/AUTOEXEC.BAT", "::"], check=True)
+    data = bytearray(part.read_bytes())
+    data[:11], data[62:510] = code[512:523], code[574:1022]
+    start = code[:446] + struct.pack("<8BII", 0x80, 1, 1, 0, 6, 15, 63, 19, 63, len(data) // 512) + bytes(48) + b"\x55\xaa"
+    disk, new, packed = (pathlib.Path(folder, n) for n in ("dos.img", "new.img", "My game.zip"))
+    disk.write_bytes(start + bytes(62 * 512) + data)
+    inside = {"PLAY.EXE": random.Random(5).randbytes(700_000), "levels/one.dat": bytes(300_000), "levels/A long name.dat": b"x" * 5000, "SETUP.EXE": b"MZ"}
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in inside.items():
+            z.writestr(f"MYGAME/{name}", data)
+    for file in (disk, packed):
+        assert me.copy(file, "me:/home/").returncode == 0, file
+    began = time.monotonic()
+    r = me.run("hdimage -d /home/dos.img '/home/My game.zip' /home/new.img", timeout=180)
+    assert r.returncode == 0, r
+    print(f"hdimage: {time.monotonic() - began:.1f} s")
+    assert me.copy("me:/home/new.img", new).returncode == 0
+    part.write_bytes(new.read_bytes()[63 * 512:])
+    subprocess.run(["fsck.fat", "-n", part], check=True, stdout=subprocess.DEVNULL)
+    for name, data in inside.items():
+        name = {"levels/A long name.dat": "levels/ALONGN~1.DAT"}.get(name, name)
+        assert subprocess.run(["mtype", "-i", part, f"::MYGAME/{name}"], check=True, stdout=subprocess.PIPE).stdout == data, name
+    lines = subprocess.run(["mtype", "-i", part, "::AUTOEXEC.BAT"], check=True, stdout=subprocess.PIPE).stdout
+    assert lines == b"@ECHO OFF\r\n\r\nC:\r\nCD \\MYGAME\r\nPLAY.EXE\r\n", lines
+    me.says("rm /home/new.img /home/dos.img '/home/My game.zip'")
+
+
 def elsewhere(me, other, guest, qmp_path, wait, port):
     """After a restart the PC is still known. It works while a game goes on here, and nobody presses a key."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -6009,6 +6043,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
         for path in ("/config.txt", "/new.txt", "/ssh/host", "/overlays/x"):
             assert me.copy(small, f"me:{path}").returncode != 0, path
         assert me.copy("me:/ssh/host", f"{folder}/key").returncode != 0, "the secret key is copied"
+        disk_for_dos(me, folder)
     app_comes(me, wait)
     # A ROM that has only just come is there, although the list of games is read again later.
     me.says("mv /roms/c64/kernal.rom /home")
@@ -6035,7 +6070,11 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     assert me.says("reboot") == "It restarts\n"
     assert wait("restart by the shell") and wait("usb: everything stored") and wait("luneo-beam 0", 2, timeout=20), "no restart"
     assert wait("address 10.0.2.15/24", 2, timeout=20), "no address after the restart"
-    time.sleep(1.5)
+    # Its key comes from the card first; until then nobody gets in.
+    end = time.monotonic() + 30
+    while me.run("pwd").returncode != 0:
+        assert time.monotonic() < end, "nobody gets in after the restart"
+        time.sleep(0.5)
     terminal = ssh_test.Terminal(me)
     terminal.until(r"^/$")
     second = ssh_test.Terminal(me)

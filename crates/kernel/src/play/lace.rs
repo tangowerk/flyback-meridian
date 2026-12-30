@@ -75,7 +75,8 @@ impl Play {
         println!("{} makes {} now", self.title, if now == whole { "whole pictures" } else { "two fields of a picture" });
         self.drawing = Drawing::None;
         picture.hold(now, display);
-        (self.pace.vsyncs, self.pace.due, self.pace.display, self.fresh) = (display.count(), true, 0, true);
+        self.pace.start(display.count());
+        self.fresh = true;
     }
 }
 
