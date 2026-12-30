@@ -1145,6 +1145,14 @@ def through_time(what, qmp_path, wait, port):
         # Nor does it stay on for the next game.
         press("=4d+e2", "@1", "m6")
         counted(line, 4)
+        press("m0", "@1", "P", "o")
+        assert wait("game in 384x272", 2), "no second game"
+        time.sleep(2)
+        # So this switches it on. Were it on, it would end it.
+        press("=4d+e2", "@1")
+        assert len(re.findall(line, wait.log())) == 4, "the next game went fast, too"
+        press("=4d+e2")
+        counted(line, 5)
         return
     line = r"back: (\d+) pictures in \d+ ms, (\d+) more in (\d+) marks"
     time.sleep(3)
@@ -1254,11 +1262,11 @@ def ahead(_qmp_path, wait, port):
     # For all games in the menu, where this one goes with them again: the row behind those of the game.
     ask("option|run-ahead|0", 'Ok("done")')
     assert wait("run-ahead: 0 pictures"), "it is still on"
-    press("m", "@0.3", "SS", "o", "@0.3", "ddo", "b")
+    press("m", "@0.3", "SS", "o", "@0.3", "ddo", "@0.3", "m")
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (1)")')
     assert lag() == {1}, "in all games"
     quiet(answered)
-    ask("read|/saves/C64/C64.CFG|0", 'Ok("run-ahead 1')
+    ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1\n')
     press("m6")
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     assert wait("game in 384x272", 2) and wait("run-ahead: 1 pictures", 3), "not in another game"
@@ -4283,11 +4291,16 @@ def test_record():
     with tempfile.TemporaryDirectory() as folder:
         (game := pathlib.Path(folder, "games/probe/One.prb")).parent.mkdir(parents=True)
         game.write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 0]))
+        # It would run ahead, but a recording gets the pictures that belong to the sound.
+        (settings := pathlib.Path(folder, "saves/PROBE/PROBE.CFG")).parent.mkdir(parents=True)
+        settings.write_text("run-ahead 2\n")
         subprocess.run(["mcopy", "-s", "-i", f"{RECORD_CARD}@@1048576", game.parent, "::games/"], check=True)
+        subprocess.run(["mcopy", "-s", "-i", f"{RECORD_CARD}@@1048576", settings.parent.parent, "::"], check=True)
         results = []
         me = ssh_test.Pc(folder, "me", 0)
         log = run("record", "systems", "ready", lambda *a: results.extend(record(folder, me, *a)), ("-drive", f"if=sd,format=raw,file={RECORD_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
+    assert "run-ahead: 0 pictures, as somebody records" in log and not re.search(r"run-ahead: [12] pictures", log), "a recording of pictures that aren't there yet"
     check_card(RECORD_CARD)
     for size in ("720x480", "256x240"):
         assert any(good for s, good in results if s == size), f"no picture of {size} is as on the screen"

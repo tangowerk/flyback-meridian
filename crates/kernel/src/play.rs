@@ -2437,6 +2437,10 @@ impl Play {
                     self.lag.given(self.frame);
                     if self.hurries().is_some() && !bench.now.starting {
                         let mut run = self.rush.next(keys.take_rush(), together, self.pace.machine.min(self.pace.display), self.pace.hz());
+                        if !self.on_display {
+                            // QEMU may be too slow for more than one picture at a time. There only the pictures count, not when they come.
+                            run.time = if run.fast { run.time.max(4 * self.rush.ran().loud_us) } else { u32::MAX };
+                        }
                         if run.fast {
                             run.later = self.hands.later(self.system, &binds);
                         }
@@ -2452,10 +2456,6 @@ impl Play {
                                 println!("run-ahead: {} pictures{}", ahead.0, if ahead.1 { ", as somebody records" } else { "" });
                             }
                             run.ahead = ahead.0;
-                            if run.ahead > 0 && !self.on_display {
-                                // QEMU is always too slow for it. There only the pictures count.
-                                run.time = u32::MAX;
-                            }
                         }
                         bench.order = Order::Run(run);
                     }
@@ -2543,7 +2543,7 @@ impl Play {
         if self.rush.is_on() || self.loads || self.bench.as_ref().is_some_and(|b| b.now.starting) || !self.questions.is_empty() {
             return self.slow.pause();
         }
-        if passed.lost > 0 && self.pictures_ahead().0 > 0 {
+        if passed.lost > 0 && self.was_ahead.0 > 0 && self.on_display {
             self.ahead.is_late();
         }
         if self.slow.passed(passed.all, passed.lost) {
