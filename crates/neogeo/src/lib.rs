@@ -108,4 +108,14 @@ impl NeoGeo {
         new.board.video.renew();
         matches!(k, Keeper::In { rest: [], bad: false }).then_some(new)
     }
+
+    /// The same at its place, quicker: what it shows stays until the next picture. False: that is none, and this isn't a machine any more.
+    pub fn back_to(&mut self, state: &[u8]) -> bool {
+        let Some((cpu, size)) = Cpu::from_bytes(state) else { return false };
+        self.cpu = cpu;
+        let mut k = Keeper::In { rest: &state[size..], bad: false };
+        self.board.keep(&mut k);
+        self.board.video.renew();
+        matches!(k, Keeper::In { rest: [], bad: false })
+    }
 }
