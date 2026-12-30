@@ -167,9 +167,13 @@ impl Hdmi {
         let now = time::micros();
         let is_on = wanted != SoundOut::Jack && !display.mode().is_scart() && !display.is_changing();
         self.alone = wanted == SoundOut::Hdmi;
+        let asks = matches!(self.state, State::Asks(..));
         if !is_on {
             stop();
-            self.state = State::Off;
+            // The answer has to be fetched all the same: until then nobody else can ask the firmware anything. There is none if the display was first.
+            if !asks || mailbox::answer_aside().is_some() {
+                self.state = State::Off;
+            }
             return;
         }
         // Another one has stopped it: for another mode, which is there now.
@@ -182,7 +186,8 @@ impl Hdmi {
         }
         self.looked = now;
         let Some(port) = port() else { return };
-        let plugged = read(port.core + PLUGGED) & 1 != 0;
+        // While it asks: afterwards.
+        let plugged = if asks { self.plugged } else { read(port.core + PLUGGED) & 1 != 0 };
         if plugged && !core::mem::replace(&mut self.plugged, plugged) && self.state != State::Off {
             // Another one, perhaps.
             stop();
