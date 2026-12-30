@@ -73,11 +73,11 @@ impl core::ops::BitOr for Pad {
 pub struct Keys(pub(crate) [u32; 8]);
 
 impl Keys {
-    pub(crate) fn words(&self) -> [u32; 8] {
+    pub fn words(&self) -> [u32; 8] {
         self.0
     }
 
-    pub(crate) fn of_words(words: [u32; 8]) -> Self {
+    pub fn of_words(words: [u32; 8]) -> Self {
         Self(words)
     }
 

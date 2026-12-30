@@ -37,6 +37,10 @@ pub enum Fault {
     BadName,
     /// Nothing runs that could be looked into, or the thing can't be started.
     NoGuest,
+    /// What is wrong with the other side's certificate.
+    Certificate(String),
+    /// Why there is no safe connection otherwise.
+    Secure(String),
     Other(String),
 }
 
@@ -53,7 +57,7 @@ impl fmt::Display for Fault {
             Fault::NoCard => "no card",
             Fault::BadName => "a name can't be like this",
             Fault::NoGuest => "nothing to start or look into",
-            Fault::Other(why) => why,
+            Fault::Certificate(why) | Fault::Secure(why) | Fault::Other(why) => why,
         })
     }
 }

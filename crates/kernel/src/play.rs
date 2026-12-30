@@ -357,12 +357,14 @@ impl Bench {
         }
         match (&self.order, done) {
             (Order::Load(..), Ok(resumed)) => (self.whole, self.resumed) = (true, resumed),
-            (_, Err(e)) => self.error = Some(e),
+            (_, Err(e)) => self.error = Some(e.into()),
             _ => {}
         }
         let Facts { starting, failed, drives, inside, has_disk, screen, over, stuck, file, options } = facts;
         let set = self.now.options.iter().zip(&options).enumerate().fold(self.now.set, |set, (i, (old, new))| set | ((old.is_some() && old != new) as u8) << i);
         let disks = self.now.drives.disks;
+        // One of our own names, or none.
+        let screen = screen.and_then(|name| Mode::PRESETS.into_iter().find(|(n, _)| *n == name)).map(|(name, _)| name);
         self.now = Now { starting, failed, drives: Drives { disks, count: drives, inside: known(inside, disks) }, has_disk, screen, over, stuck, file, options, set };
     }
 }
@@ -3470,6 +3472,8 @@ impl Asking {
         match &self.wish {
             Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
+            // Until apps have a folder of their own.
+            Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),
             Wish::Names => match core::task::ready!(shelf.list(User::Guest, if folder.is_empty() { "/" } else { folder })) {
                 Ok(list) => {
                     let ours = list.into_iter().filter(|f| f.entry.kind == luneo_beam_home::Kind::File && system.can_load(&f.entry.name));

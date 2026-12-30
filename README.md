@@ -464,7 +464,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/zip` | files out of a .zip in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
 | `crates/pc`, `crates/pc486`, `crates/opl3` | the PC: its board, its processor, and the FM sound of its sound card |
-| `crates/jit`, `crates/crew` | what translators of processors have in common, and how several of the Pi's processors share the work of one machine |
+| `crates/jit` | what translators of processors have in common |
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
 | `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
 | `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |

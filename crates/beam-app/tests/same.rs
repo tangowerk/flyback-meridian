@@ -1,10 +1,10 @@
-//! What an app says and understands is, byte by byte, what Beam understands and says: both sides have these types.
+//! What an app says and understands is, byte by byte, what Beam understands and says. Most types are the same ones; a question has systems and ROMs on
+//! Beam's side, and names and numbers here.
 
 use core::task::Poll;
 
-use beam_app::answer::self as ours;
+use beam_app::answer::{self as ours, Answer, Bytes};
 use beam_app::{self as app, App, Beam, Crew, Desk, Host, Size, Start};
-use luneo_beam_emu::answer::{self as theirs, Bytes};
 use luneo_beam_emu::{self as emu, System, ask};
 use luneo_beam_systems::Rom;
 
@@ -46,59 +46,47 @@ fn questions() {
     }
 }
 
-/// What an app puts Beam gets.
-fn goes<T: ours::Answer + core::fmt::Debug, U: theirs::Answer + core::fmt::Debug>(value: T) -> U {
-    let (mut out, mut again) = (Vec::new(), Vec::new());
-    value.put(&mut out);
-    let got: U = Bytes::new(&out).whole().unwrap_or_else(|| panic!("not understood: {value:?}"));
-    got.put(&mut again);
-    assert_eq!(out, again, "{value:?}");
-    assert_eq!(format!("{value:?}"), format!("{got:?}"));
-    got
-}
-
+/// Files of apps are there for years, so nothing of this may ever change while the contract is the same (`luneo_beam_app::CONTRACT`): not one byte.
+/// What is new comes behind, and in a list of its own here.
 #[test]
-fn answers() {
+fn bytes_stay_as_they_are() {
     use app::Wish::*;
-    for wish in [
+    fn sum<T: Answer + core::fmt::Debug + PartialEq>(all: Vec<T>) -> u64 {
+        all.iter().fold(0xcbf2_9ce4_8422_2325, |sum, value| {
+            let mut out = Vec::new();
+            value.put(&mut out);
+            assert_eq!(Bytes::new(&out).whole::<T>().as_ref(), Some(value));
+            assert!((0..out.len()).all(|n| Bytes::new(&out[..n]).whole::<T>().is_none()));
+            out.iter().fold(sum, |sum, b| (sum ^ *b as u64).wrapping_mul(0x100_0000_01b3))
+        })
+    }
+    let wishes = vec![
         Names, Read { file: "|".into(), from: 5, len: 7 }, Write { file: "x".into(), from: 1, data: vec![1] }, Journal, Time, Notes, Note("n".into()), Call { host: "example.org".into(), port: 443 }, Say { call: 1, data: vec![2] },
-        Take { call: 1, len: 16 }, HangUp(3),
-    ] {
-        goes::<_, emu::Wish>(wish);
-    }
-    use app::Error;
-    for error in [Error::Ending, Error::Game("why".into()), Error::Changes, Error::State, Error::OlderState, Error::NewerState] {
-        goes::<_, emu::Error>(error);
-    }
-    use app::Fault;
-    for fault in [Fault::NotFound, Fault::NotAFolder, Fault::IsAFolder, Fault::Exists, Fault::NotEmpty, Fault::ReadOnly, Fault::Full, Fault::NoCard, Fault::BadName, Fault::NoGuest, Fault::Other("x".into())] {
-        goes::<_, luneo_beam_home::Fault>(fault);
-    }
-    for kind in [app::Kind::Folder, app::Kind::File, app::Kind::Game, app::Kind::State, app::Kind::Value] {
-        goes::<_, Vec<luneo_beam_home::Entry>>(vec![app::Entry { name: "a".into(), kind, size: 1, time: 2 }]);
-    }
-}
-
-/// Those that Beam's own apps don't have.
-#[test]
-fn wishes_of_others() {
-    use app::Wish::*;
-    for wish in [List("./a".into()), Save { file: "./b".into(), data: vec![1; 300] }, Append { file: "/c".into(), data: vec![] }, Remove("d".into()), Secure { host: "example.org".into(), port: 443 }, Noise] {
-        let mut out = Vec::new();
-        ours::Answer::put(&wish, &mut out);
-        assert_eq!(ours::Bytes::new(&out).whole(), Some(wish));
-        assert!((1..out.len()).all(|n| ours::Bytes::new(&out[..n]).whole::<app::Wish>().is_none()));
-    }
+        Take { call: 1, len: 16 }, HangUp(3), Secure { host: "example.org".into(), port: 443 }, Noise, List("./a".into()), Save { file: "./b".into(), data: vec![1; 300] }, Append { file: "/c".into(), data: vec![] }, Remove("d".into()),
+    ];
+    let mut told = all_told();
+    told.push(app::Told::Noise(core::array::from_fn(|i| i as u8)));
+    use app::{Error, Fault, Kind};
+    let errors = vec![Error::Ending, Error::Roms(vec![3, 1]), Error::Game("why".into()), Error::Changes, Error::State, Error::OlderState, Error::NewerState];
+    let faults = vec![
+        Fault::NotFound, Fault::NotAFolder, Fault::IsAFolder, Fault::Exists, Fault::NotEmpty, Fault::ReadOnly, Fault::Full, Fault::NoCard, Fault::BadName, Fault::NoGuest, Fault::Other("x".into()), Fault::Certificate("y".into()),
+        Fault::Secure("z".into()),
+    ];
+    let entries = [Kind::Folder, Kind::File, Kind::Game, Kind::State, Kind::Value].map(|kind| app::Entry { name: "a".into(), kind, size: 1, time: 2 });
+    let mut options = [None; app::OPTIONS];
+    options[1] = Some(3);
+    let facts = ours::Facts { failed: Some("no".into()), screen: Some("288p50".into()), stuck: true, file: Some("b".into()), options, ..Default::default() };
+    let report = ours::Report { done: Ok(true), video: Some(Size::PAL), count: 1, sound: vec![[1, -1]; 9], wish: Some(Time), content: true, facts, used: 9 };
+    let ran = ask::Ran { can: ask::CanGoBack::Never, ..Default::default() };
+    assert_eq!([sum(wishes), sum(told), sum(errors), sum(faults), sum(vec![entries.to_vec()]), sum(vec![report]), sum(vec![input()]), sum(vec![ran])], [
+        4988981382754134212, 5655873008931139236, 4288910713091074819, 13910658302312977293, 10603451210031038087, 3642691073287853191, 291464905090619179, 11405438142946682455,
+    ]);
 }
 
 #[test]
 fn numbers() {
-    use beam_app::{MOST, PIECE};
     use luneo_beam_app as file;
-    assert_eq!((MOST, PIECE, app::DRAWS), (emu::MOST, emu::PIECE, emu::DRAWS));
-    assert_eq!((app::OPTIONS, app::DRIVES, app::JOURNAL, app::DATA), (emu::OPTIONS, emu::DRIVES, emu::JOURNAL, emu::DATA));
-    assert_eq!((ours::MOST_TEXT, ours::MOST_NAME, ours::MOST_ENTRIES, ours::MOST_SOUND, ours::MOST_STATE, ours::LARGEST_PICTURE), (theirs::MOST_TEXT, theirs::MOST_NAME, theirs::MOST_ENTRIES, theirs::MOST_SOUND, theirs::MOST_STATE, theirs::LARGEST_PICTURE));
-    assert_eq!(app::ask::MOST_READ, ask::MOST_READ);
+    assert_eq!((app::OPTIONS, app::DRIVES), (emu::OPTIONS, emu::DRIVES));
     // Those of src/guest.rs, which isn't there on a PC, and of the link script.
     let source = include_str!("../src/guest.rs");
     assert!(source.contains("BASE: usize = 0x2_0000_0000;") && source.contains("ROOM: usize = 128 << 20;") && source.contains("PICTURE: usize = 2 << 20;"));
@@ -212,15 +200,15 @@ impl Beams {
         out
     }
 
-    fn report(&mut self, ask: ask::Ask) -> theirs::Report {
+    fn report(&mut self, ask: ask::Ask) -> ours::Report {
         Bytes::new(&self.ask(ask)).whole().unwrap()
     }
 
-    fn picture(&mut self, input: emu::Input, told: Option<emu::Told>) -> theirs::Report {
+    fn picture(&mut self, input: emu::Input, told: Option<emu::Told>) -> ours::Report {
         self.report(ask::Ask::Picture { input, rate: 48_000, drive_sound: 0, side: 1, told })
     }
 
-    fn look<T: theirs::Answer>(&mut self, look: ask::Look) -> Result<T, luneo_beam_home::Fault> {
+    fn look<T: Answer>(&mut self, look: ask::Look) -> Result<T, luneo_beam_home::Fault> {
         let answer: Option<Poll<Result<T, luneo_beam_home::Fault>>> = Bytes::new(&self.ask(ask::Ask::Look(look))).whole().unwrap();
         match answer {
             Some(Poll::Ready(answer)) => answer,
@@ -236,7 +224,7 @@ fn start<'a>(name: &'a str, data: &'a [u8], state: Option<&'a [u8]>) -> ask::Ask
 #[test]
 fn an_app_at_work() {
     let mut beam = Beams(Desk::new());
-    assert!(matches!(beam.report(start("bad", b"", None)).done, Err(emu::Error::Game(why)) if why == "I don't like it"));
+    assert!(matches!(beam.report(start("bad", b"", None)).done, Err(app::Error::Game(why)) if why == "I don't like it"));
     assert_eq!(beam.ask(ask::Ask::State), [0]);
     let report = beam.report(start("", b"", None));
     assert_eq!((report.done, report.wish, report.used), (Ok(false), None, 1234));
@@ -244,7 +232,7 @@ fn an_app_at_work() {
     let report = beam.picture(Default::default(), None);
     assert_eq!((report.count, report.sound.len(), report.wish, report.content), (1, 960, Some(emu::Wish::Time), false));
     assert_eq!(report.video, Some(emu::Video { width: 4, height: 2, clock: 50, ticks: 1 }));
-    assert_eq!((report.facts.screen, report.facts.options[0], report.facts.over), (Some("576i50"), Some(6), false));
+    assert_eq!((report.facts.screen, report.facts.options[0], report.facts.over), (Some("576i50".into()), Some(6), false));
     assert_eq!(SEEN.get(), (1, &[6u32; 8][..]));
     assert_eq!(beam.picture(Default::default(), None).wish, None);
     let report = beam.report(ask::Ask::Serve(Some(emu::Told::Time { now: 1, zone: 0 })));

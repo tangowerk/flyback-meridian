@@ -52,10 +52,10 @@ mod crew;
 mod desk;
 mod field;
 mod folder;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "program"))]
 #[allow(unsafe_code)]
 pub mod guest;
-#[cfg(any(target_os = "none", test))]
+#[cfg(any(all(target_os = "none", feature = "program"), test))]
 #[allow(unsafe_code)]
 mod heap;
 mod input;

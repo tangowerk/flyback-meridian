@@ -140,26 +140,26 @@ pub enum Look<'a> {
 /// Most bytes that somebody reads at once.
 pub const MOST_READ: usize = 1 << 20;
 
-fn text<'a>(from: &mut Bytes<'a>) -> Option<&'a str> {
+pub fn text<'a>(from: &mut Bytes<'a>) -> Option<&'a str> {
     core::str::from_utf8(slice(from)?).ok()
 }
 
 /// From the kernel, so there is no limit but what is there.
-fn slice<'a>(from: &mut Bytes<'a>) -> Option<&'a [u8]> {
+pub fn slice<'a>(from: &mut Bytes<'a>) -> Option<&'a [u8]> {
     from.slice(usize::MAX)
 }
 
-fn maybe<'a>(from: &mut Bytes<'a>) -> Option<Option<&'a [u8]>> {
+pub fn maybe<'a>(from: &mut Bytes<'a>) -> Option<Option<&'a [u8]>> {
     if bool::get(from)? { slice(from).map(Some) } else { Some(None) }
 }
 
-fn put_maybe(slice: Option<&[u8]>, out: &mut Vec<u8>) {
+pub fn put_maybe(slice: Option<&[u8]>, out: &mut Vec<u8>) {
     slice.is_some().put(out);
     slice.iter().for_each(|s| put_slice(s, out));
 }
 
 /// So many of them. The memory for it grows with what is really there.
-fn many<T>(from: &mut Bytes, get: impl Fn(&mut Bytes) -> Option<T>) -> Option<Vec<T>> {
+pub fn many<T>(from: &mut Bytes, get: impl Fn(&mut Bytes) -> Option<T>) -> Option<Vec<T>> {
     (0..usize::get(from)?).map(|_| get(from)).collect()
 }
 
@@ -321,7 +321,7 @@ impl<'a> Start<'a> {
 }
 
 impl<'a> Look<'a> {
-    fn put(&self, out: &mut Vec<u8>) {
+    pub fn put(&self, out: &mut Vec<u8>) {
         let mut path = |kind: u8, path: &str| {
             out.push(kind);
             put_slice(path.as_bytes(), out);
@@ -348,7 +348,7 @@ impl<'a> Look<'a> {
         }
     }
 
-    fn get(from: &mut Bytes<'a>) -> Option<Self> {
+    pub fn get(from: &mut Bytes<'a>) -> Option<Self> {
         let (kind, path) = (from.byte()?, text(from)?);
         Some(match kind {
             0 => Look::List(path),

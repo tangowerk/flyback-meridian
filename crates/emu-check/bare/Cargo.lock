@@ -17,6 +17,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "beam-app"
+version = "2.0.0"
+
+[[package]]
 name = "block-buffer"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -128,6 +132,7 @@ name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
  "badline-core",
+ "beam-app",
  "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
@@ -175,6 +180,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
+dependencies = [
+ "beam-app",
+]
 
 [[package]]
 name = "luneo-beam-jit"

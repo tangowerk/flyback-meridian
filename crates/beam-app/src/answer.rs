@@ -45,11 +45,11 @@ impl<'a> Bytes<'a> {
         self.0.is_empty()
     }
 
-    pub(crate) fn byte(&mut self) -> Option<u8> {
+    pub fn byte(&mut self) -> Option<u8> {
         self.array().map(|[b]| b)
     }
 
-    fn len(&mut self, most: usize) -> Option<usize> {
+    pub fn len(&mut self, most: usize) -> Option<usize> {
         usize::get(self).filter(|n| *n <= most)
     }
 
@@ -250,8 +250,10 @@ impl Answer for Fault {
             Fault::BadName => 8,
             Fault::NoGuest => 9,
             Fault::Other(_) => 10,
+            Fault::Certificate(_) => 11,
+            Fault::Secure(_) => 12,
         });
-        if let Fault::Other(why) = self {
+        if let Fault::Other(why) | Fault::Certificate(why) | Fault::Secure(why) = self {
             why.put(out);
         }
     }
@@ -269,6 +271,8 @@ impl Answer for Fault {
             8 => Fault::BadName,
             9 => Fault::NoGuest,
             10 => Fault::Other(String::get(from)?),
+            11 => Fault::Certificate(String::get(from)?),
+            12 => Fault::Secure(String::get(from)?),
             _ => return None,
         })
     }
@@ -298,7 +302,8 @@ impl Answer for Error {
         Some(match from.byte()? {
             0 => Error::Ending,
             1 => {
-                let n = from.len(MOST_ENTRIES)?;
+                // More than any list has.
+                let n = from.len(256)?;
                 Error::Roms((0..n).map(|_| usize::get(from)).collect::<Option<_>>()?)
             }
             2 => Error::Game(String::get(from)?),

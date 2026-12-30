@@ -135,7 +135,7 @@ impl Desk {
         };
         let lines = 1 + self.woven.is_some() as usize;
         let video = machine.map(|m| m.video()).map(|v| Video { height: lines * v.height, ..v });
-        let report = Report { done, video, count: self.count, sound, wish: self.wish.take(), content: self.content, facts: machine.map(facts).unwrap_or_default(), used: host.used() };
+        let report = Report { done: done.map_err(Into::into), video, count: self.count, sound, wish: self.wish.take(), content: self.content, facts: machine.map(facts).unwrap_or_default(), used: host.used() };
         report.put(out);
         self.sound = report.sound;
         if let Ask::Run(_) = ask {
@@ -220,7 +220,7 @@ impl Desk {
             let gone = gone?;
             machine.went_back();
             (self.ran.back, self.ran.back_us, self.since) = (gone + self.since, since(), 0);
-            self.ran.know(self.ring.as_ref());
+            know(&mut self.ran, self.ring.as_ref());
             // What it had asked for was for the machine as it was.
             self.waits = false;
         }
@@ -315,7 +315,7 @@ impl Desk {
             return Ok(false);
         }
         self.since = 0;
-        self.ran.know(Some(ring));
+        know(&mut self.ran, Some(ring));
         let mut now = host.micros();
         let mut took = || (host.micros() - core::mem::replace(&mut now, host.micros())) as u32;
         (self.ran.can, self.ran.mark_us) = (CanGoBack::Yes, (host.micros() - begin) as u32);
@@ -367,7 +367,7 @@ impl Desk {
         let (Some(machine), Some(ring)) = (&mut self.machine, &mut self.ring) else { return };
         ring.mark(self.since, machine);
         self.since = 0;
-        self.ran.know(Some(ring));
+        know(&mut self.ran, Some(ring));
         (self.ran.can, self.ran.mark_us) = (CanGoBack::Yes, (host.micros() - start) as u32);
     }
 
@@ -446,11 +446,9 @@ impl Desk {
     }
 }
 
-impl Ran {
-    fn know(&mut self, ring: Option<&Ring>) {
-        if let Some(ring) = ring {
-            (self.pictures, self.marks, self.bytes) = (ring.pictures(), ring.len() as u32, ring.bytes() as u32);
-        }
+fn know(ran: &mut Ran, ring: Option<&Ring>) {
+    if let Some(ring) = ring {
+        (ran.pictures, ran.marks, ran.bytes) = (ring.pictures(), ring.len() as u32, ring.bytes() as u32);
     }
 }
 
@@ -502,7 +500,7 @@ fn facts(machine: &Emulator) -> Facts {
             Progress::Failed(why) => Some(why.clone()),
             _ => None,
         },
-        drives: machine.drives().min(DRIVES), inside: core::array::from_fn(|i| machine.disk(i)), has_disk: machine.has_disk(), screen: machine.screen(),
+        drives: machine.drives().min(DRIVES), inside: core::array::from_fn(|i| machine.disk(i)), has_disk: machine.has_disk(), screen: machine.screen().map(Into::into),
         over: *progress == Progress::Over, stuck: machine.is_stuck(), file: machine.file().map(str::to_string), options: core::array::from_fn(|i| machine.option(i)),
     }
 }
