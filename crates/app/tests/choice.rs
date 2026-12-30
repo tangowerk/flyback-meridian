@@ -1,9 +1,13 @@
 //! Which file counts.
 
-use luneo_beam_app::{CONTRACT, Error, HEAD, Head, Parts, choice::{self, Choice, Chore, File, Place, Step, left_out, left_out_text}, write};
+use luneo_beam_app::{CONTRACT, Error, HEAD, Head, Parts, SMALL, choice::{self, Choice, Chore, File, Place, Step, left_out, left_out_text}, write};
 
 fn app(name: &str, build: u64) -> Vec<u8> {
-    write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs: 0, own: 0 }).unwrap()
+    app_with(name, build, 0)
+}
+
+fn app_with(name: &str, build: u64, needs: u32) -> Vec<u8> {
+    write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs, own: 0 }).unwrap()
 }
 
 fn file(name: &str, place: Place, data: &[u8]) -> File {
@@ -134,9 +138,12 @@ fn a_file_with_data_of_its_own() {
 #[test]
 fn what_people_are_told() {
     use Place::Card;
-    let said = |files: &[File], left_out: &[(String, u64)], built_in| Choice { files: files.to_vec(), left_out: left_out.to_vec() }.remark("neogeo", built_in);
+    let said = |files: &[File], left_out: &[(String, u64)], built_in| Choice { files: files.to_vec(), left_out: left_out.to_vec(), only_small: false }.remark("neogeo", built_in);
     assert_eq!(said(&[made("neogeo.app", Card, 5)], &[], false), None);
-    assert_eq!(said(&[], &[], false), None);
+    // There is none: only one that isn't built in is missing.
+    assert_eq!(said(&[], &[], false).unwrap(), "neogeo.app is missing: update Beam again, or copy it into /apps");
+    assert_eq!(said(&[], &[], true), None);
+    assert_eq!(choice::missing(&["pc", "radio"]), "pc.app, radio.app are missing: update Beam again, or copy them into /apps");
     assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT - 1)], &[], false).unwrap(), "neogeo.app is for an older Beam: copy the one of this Beam into /apps");
     assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT + 1)], &[], true).unwrap(), "neogeo.app is for a newer Beam: update Beam. The built-in one runs");
     let good = app("NEOGEO", 5);
@@ -147,7 +154,7 @@ fn what_people_are_told() {
     let left = [("neogeo".to_string(), 6)];
     assert!(said(&[], &left, false).unwrap().contains("no room") && said(&[made("neogeo.app", Card, 5)], &left, false).unwrap().contains("no room"));
     assert_eq!(said(&[made("neogeo.app", Card, 6)], &left, false), None);
-    let all = Choice { files: vec![made("NEOGEO.APP", Card, 1), made("neogeo.last", Card, 1), made("notes.txt", Card, 1)], left_out: vec![("pc".into(), 1)] };
+    let all = Choice { files: vec![made("NEOGEO.APP", Card, 1), made("neogeo.last", Card, 1), made("notes.txt", Card, 1)], left_out: vec![("pc".into(), 1)], only_small: false };
     assert_eq!(all.apps(), ["neogeo", "pc"]);
 }
 
@@ -167,4 +174,24 @@ fn names_of_files() {
     assert_eq!(Step::of("NeoGeo.APP"), Some(("NeoGeo", Step::Now)));
     assert_eq!([Step::of("a.next"), Step::of("a.last"), Step::of("a.b.app")], [Some(("a", Step::Next)), Some(("a", Step::Last)), Some(("a.b", Step::Now))]);
     assert_eq!([Step::of("app"), Step::of(".app"), Step::of("a.app.new"), Step::of("")], [None; 4]);
+}
+
+/// On a Pi with 1 GB only those that say that a small room is enough; the others stay where they are, for the day when the card goes into a larger one.
+#[test]
+fn a_pi_with_small_rooms() {
+    let small = |name, build| file(name, Place::Card, &app_with("NEOGEO", build, SMALL));
+    let of = |files: &[File], only_small| Choice { files: files.to_vec(), only_small, ..Choice::default() };
+    let large = made("neogeo.app", Place::Home, 9);
+    for (only_small, want) in [(false, 9), (true, 5)] {
+        let choice = of(&[small("neogeo.app", 5), large.clone()], only_small);
+        assert_eq!(choice.fits(choice.of("neogeo").unwrap()), Ok(want));
+        assert_eq!(choice.remark("neogeo", false), None);
+    }
+    let choice = of(&[made("neogeo.app", Place::Card, 9)], true);
+    assert_eq!(choice.fits(choice.of("neogeo").unwrap()), Err(Error::Room));
+    assert_eq!(choice.remark("neogeo", false).unwrap(), "neogeo.app needs a Pi with 2 GB or more");
+    assert_eq!(choice.remark("neogeo", true).unwrap(), "neogeo.app needs a Pi with 2 GB or more. The built-in one runs");
+    assert_eq!(choice.chore(true), None);
+    let choice = of(&[made("neogeo.next", Place::Card, 9)], true);
+    assert_eq!(choice.chore(true), Some(Chore::Replace("neogeo.next".into(), "neogeo.app".into())));
 }

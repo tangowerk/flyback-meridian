@@ -143,7 +143,7 @@ fn a_code_goes_wrong() {
     while !matches!(h.next(), News::Found) {}
     h.line.0.borrow_mut().typists[0].visible = false;
     h.desk.borrow_mut().wish = Some(Wish::Pair(0));
-    assert!(matches!(h.next(), News::NotPaired(Error::Gone)));
+    assert!(matches!(h.next(), News::NotPaired(Error::Pairing(why)) if why.starts_with("it doesn't answer")));
 }
 
 #[test]

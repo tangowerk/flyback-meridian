@@ -606,7 +606,7 @@ impl World for Turn<'_> {
             return Poll::Ready(Ok(Vec::new()));
         }
         ready!(self.shelf.apps())?;
-        Poll::Ready(Ok(self.shelf.remarks()))
+        Poll::Ready(Ok(self.shelf.remarks().into_iter().chain(self.shelf.missing()).collect()))
     }
 
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {
@@ -1173,7 +1173,7 @@ impl World for Turn<'_> {
                 self.audio.set_volume(value as u8);
             }
             "letters" => self.menu.change(now, |s| s.large = value == 2),
-            "keyboard" => self.menu.change(now, |s| s.us = value == 2),
+            "keyboard" => self.menu.change(now, |s| (s.us, s.is_new) = (value == 2, false)),
             "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
             "bluetooth" => self.menu.change(now, |s| s.bluetooth = value == 1),
             "sound-out" => self.menu.change(now, |s| s.sound_out = SoundOut::ALL[value as usize]),
@@ -1246,6 +1246,10 @@ impl Parts {
 /// A test wants both outputs from now on: with an adapter that takes the picture from the TV set.
 #[cfg(feature = "test-keys")]
 pub static BOTH: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// For the probe whose pictures have one colour each: whether a test looks at them, how many were drawn since then, and how many of them had two.
+#[cfg(feature = "test-keys")]
+pub static COLOURS: [core::sync::atomic::AtomicU32; 3] = [const { core::sync::atomic::AtomicU32::new(0) }; 3];
 
 /// A mode that a test wants, whatever is on the screen: only one of the output there is.
 #[cfg(feature = "test-keys")]
@@ -1362,6 +1366,10 @@ impl Test {
             // `firmware|COMMAND`, those of vcgencmd.
             #[cfg(feature = "probe")]
             "firmware" => Poll::Ready(crate::mailbox::ask(path).map_err(|e| Fault::Other(format!("{e:?}")))),
+            "a keyboard" => {
+                crate::osd::MADE_UP.store(true, core::sync::atomic::Ordering::Relaxed);
+                Poll::Ready(Ok("done".to_string()))
+            }
             "one gigabyte" => {
                 crate::post::shrink();
                 Poll::Ready(Ok("done".to_string()))
@@ -1381,6 +1389,11 @@ impl Test {
                 MODE.0.set(Some(mode));
                 "asked".to_string()
             })),
+            "colours" => {
+                let [_, drawn, mixed] = COLOURS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
+                COLOURS[0].store((path == "on") as u32, core::sync::atomic::Ordering::Relaxed);
+                Poll::Ready(Ok(format!("{drawn} drawn, {mixed} mixed")))
+            }
             // `card|` what it is; `card|START|BLOCKS|COMMANDS`, behind it `far` or `self`, see `Card::measure`.
             "card" => Poll::Ready(crate::sd::Card::started().and_then(|card| if path.is_empty() { Ok(card.about()) } else {
                 let (each, count) = (from as usize, b.parse().unwrap_or(1));

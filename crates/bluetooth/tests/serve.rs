@@ -119,7 +119,7 @@ fn a_device_that_went_away_meanwhile() {
     assert!(matches!(h.next(), News::Found));
     h.line.0.borrow_mut().pads[0].calls = false;
     h.desk.borrow_mut().wish = Some(Wish::Pair(0));
-    assert!(matches!(h.next(), News::NotPaired(Error::Gone)));
+    assert!(matches!(h.next(), News::NotPaired(Error::Pairing(why)) if why.contains("another computer")));
 }
 
 #[test]

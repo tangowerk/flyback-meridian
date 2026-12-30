@@ -19,7 +19,7 @@ const MARK_EVERY: u32 = 2;
 /// If a picture leaves no time for a mark the next one may, but at last there has to be one.
 const MARK_AT_LAST: u32 = 12;
 /// Memory for marks at most, if the host doesn't say more, and at least, and what is left to the machine, which needs more now and then: for a state, or when it writes to a disk.
-const RING: usize = 10 << 20;
+pub const RING: usize = 10 << 20;
 const RING_LEAST: usize = 1 << 20;
 const LEFT: usize = 8 << 20;
 /// So many samples lead from what was heard before to what isn't its continuation, or it would click.

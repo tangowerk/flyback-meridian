@@ -155,7 +155,8 @@ mod tests {
                 let at = dice() as usize % all.len();
                 all[at] = dice();
             }
-            (description(&all), maker(&all));
+            description(&all);
+            maker(&all);
         }
     }
 }

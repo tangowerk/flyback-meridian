@@ -87,8 +87,11 @@ class Pi:
         """An answer of the bench or the world to exactly this question."""
         mark = rf"^(?:WORLD|BENCH) {re.escape(line.removeprefix('bench|'))} = (.*)$"
         # Only what comes now: the log forgets its beginning, and with it answers of before.
-        last = self.log()[-300:]
         end, again = time.monotonic() + seconds, 0
+        while not (last := self.log()[-300:]):  # it didn't answer
+            if time.monotonic() > end:
+                sys.exit(f"{line}: no log")
+            time.sleep(0.4)
         while not (found := re.findall(mark, self.log().rpartition(last)[2], re.M)):
             # A packet may get lost.
             if time.monotonic() > again:

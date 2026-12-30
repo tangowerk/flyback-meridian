@@ -8,6 +8,7 @@ use crate::link::{Link, Peer};
 use crate::pairing::{Bond, WRONG_CODE};
 use crate::radio::{Error, Radio};
 use crate::sdp::{self, Answer};
+use crate::serve::ELSEWHERE;
 use alloc::vec::Vec;
 
 const INQUIRE: u16 = 0x0401;
@@ -280,6 +281,7 @@ impl Radio {
                     Err(why)
                 }
             },
+            Err(Error::Gone) => Err(Error::Pairing(ELSEWHERE)),
             Err(why) => Err(why),
         };
         if self.stranger.take().is_some_and(|s| s.has_code) {
