@@ -1,7 +1,7 @@
 //! Beam's home on a USB disk, for the `Shelf`: looks for it after the start, and writes there what else goes to the card in one stream.
 
 use super::{BLOCK, Error, Look, PIECE_US, Save, Shelf, Step, User, room_path, saves_folder};
-use crate::{println, seat, sticks, time};
+use crate::{println, sticks, time};
 use alloc::{format, string::String, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_home::{Answer, Fault};
@@ -33,7 +33,7 @@ impl Shelf {
             #[cfg(not(feature = "bench"))]
             Home::Unknown => {
                 let mut data = [0; home::LONGEST];
-                let Poll::Ready(read) = self.tree(User::Home, |t| t.read(seat::note(), 0, &mut data)) else { return };
+                let Poll::Ready(read) = self.tree(User::Home, |t| t.read(crate::seat::note(), 0, &mut data)) else { return };
                 self.home = match read {
                     Ok(n) => match Mark::read(&data[..n]) {
                         Some(mark) => {
@@ -41,7 +41,7 @@ impl Shelf {
                             Home::Wanted(mark)
                         }
                         None => {
-                            self.sticks.tell(format!("The note of where Beam's home is can't be read: it is the card. See {}", seat::note()));
+                            self.sticks.tell(format!("The note of where Beam's home is can't be read: it is the card. See {}", crate::seat::note()));
                             Home::Card
                         }
                     },
