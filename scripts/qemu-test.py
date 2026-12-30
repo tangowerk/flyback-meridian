@@ -1296,7 +1296,14 @@ def asker(wait, port):
         before = wait.log().count(answer)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.sendto(b"LB-ASK " + line.encode(), ("127.0.0.1", port))
-        return wait(answer, before + 1, timeout)
+        if not wait(answer, before + 1, timeout):
+            return False
+        # The rest of the line may still be on its way, and whoever asked reads it in the log.
+        end = time.monotonic() + 10
+        while "\n" not in wait.log().rsplit(answer, 1)[1]:
+            assert time.monotonic() < end, f"half an answer: {answer}"
+            time.sleep(0.02)
+        return True
 
     def ask(line, want):
         # On a busy computer the card alone may take ten times as long as usual.
@@ -3244,7 +3251,11 @@ def pull(qmp_path, wait, port):
 
     frames = lambda: int(re.findall(r"WORLD guest\| = Ok\(\"Some\(Guest .*?frame: (\d+)", wait.log())[-1])
     # Far beyond the edge: in a mode of 720x288 a step is only half a line, and over a game the bar wants to be called.
-    corner = lambda: press("~" + ";".join(["120,-120"] * 16), "@0.3")
+    def corner():
+        press("~" + ";".join(["120,-120"] * 16))
+        # What comes in one turn is one way: with the next steps in it, all of them would go into what is beyond the edge. The answer comes after it.
+        ask("guest|", 'Ok("')
+        time.sleep(0.3)
 
     def move(down, buttons):
         """So many lines in steps of a mouse."""
