@@ -10,7 +10,7 @@ use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{cell::RefCell, future::Future, pin::Pin};
 
 /// After the chip has failed.
-const AGAIN_US: u64 = 60_000_000;
+const AGAIN_US: u64 = 10_000_000;
 /// How long a device that called may take to answer.
 const PATIENCE_US: u64 = 3_000_000;
 /// One that couldn't be connected isn't tried again before.
@@ -41,14 +41,14 @@ struct Servant {
 
 /// Everything about the radio, from its start on. It never ends. Boxed, wire and flow: nothing here may depend on a type of the kernel's, or all of it
 /// is compiled there, for speed, and is twice as large.
-pub fn run(wire: Box<dyn Wire>, patch: Option<Vec<u8>>, address: [u8; 6], desk: Rc<RefCell<Desk>>) -> Pin<Box<dyn Future<Output = ()>>> {
+pub fn run(wire: Box<dyn Wire>, patch: Vec<u8>, address: [u8; 6], desk: Rc<RefCell<Desk>>) -> Pin<Box<dyn Future<Output = ()>>> {
     let radio = Radio::new(wire, desk.clone());
     let mut backwards = address;
     backwards.reverse();
     let mut servant = Servant { radio, us: Peer { random: false, address: backwards }, ears: Ears::Closed, look: 0, sulks: None };
     Box::pin(async move {
         loop {
-            let Err(why) = servant.work(patch.as_deref(), address).await;
+            let Err(why) = servant.work(&patch, address).await;
             servant.close_all();
             desk.borrow_mut().tell(News::Failed(why));
             servant.radio.wire.power(false);
@@ -66,7 +66,7 @@ fn mild<T>(result: Result<T, Error>) -> Result<Result<T, Error>, Error> {
 }
 
 impl Servant {
-    async fn work(&mut self, patch: Option<&[u8]>, address: [u8; 6]) -> Result<core::convert::Infallible, Error> {
+    async fn work(&mut self, patch: &[u8], address: [u8; 6]) -> Result<core::convert::Infallible, Error> {
         let about = crate::start(&mut self.radio, patch, address).await?;
         (self.ears, self.look) = (Ears::Closed, 0);
         self.radio.desk.borrow_mut().tell(News::Ready(about));
@@ -108,6 +108,13 @@ impl Servant {
                     self.radio.desk.borrow_mut().tell(News::Can(can));
                     let around = mild(crate::scan(&mut self.radio, seconds).await)?;
                     self.radio.desk.borrow_mut().tell(News::Counted(around));
+                }
+                #[cfg(feature = "count")]
+                Some(Wish::Drill(times)) => {
+                    let text = crate::start::drill(&mut self.radio, times, patch, address).await;
+                    self.radio.desk.borrow_mut().tell(News::Drilled(text));
+                    crate::start(&mut self.radio, patch, address).await?;
+                    self.ears = Ears::Closed;
                 }
                 None => {}
             }
@@ -156,7 +163,7 @@ impl Servant {
         }
         let bonds = self.radio.desk.borrow().bonds.clone();
         for bond in bonds {
-            if !self.radio.links.iter().any(|l| l.peer == Some(bond.peer)) && bond.is(call.peer, &mut self.radio).await? {
+            if !self.radio.links.iter().any(|l| l.peer == Some(bond.peer)) && bond.is(call.peer) {
                 return Ok(Some(bond));
             }
         }

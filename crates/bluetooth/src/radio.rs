@@ -210,11 +210,4 @@ impl Radio {
         }
         Ok(())
     }
-
-    /// The specification's "e": AES with all bytes backwards. The chip computes it.
-    pub(crate) async fn aes(&mut self, key: &[u8; 16], block: &[u8; 16]) -> Result<[u8; 16], Error> {
-        const LE_ENCRYPT: u16 = 0x2017;
-        let answer = self.command(LE_ENCRYPT, &[*key, *block].concat()).await?;
-        answer.first_chunk().copied().ok_or(Error::Short(LE_ENCRYPT))
-    }
 }

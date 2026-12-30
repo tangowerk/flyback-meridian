@@ -16,6 +16,9 @@ pub enum Wish {
     /// Counts what is around for so many seconds.
     #[cfg(feature = "count")]
     Count(u8),
+    /// So many starts.
+    #[cfg(feature = "count")]
+    Drill(u8),
 }
 
 pub enum News {
@@ -36,6 +39,8 @@ pub enum News {
     /// What the chip says it can: questions and answers.
     #[cfg(feature = "count")]
     Can(Vec<(u16, Vec<u8>)>),
+    #[cfg(feature = "count")]
+    Drilled(String),
     #[cfg(feature = "count")]
     Counted(Result<crate::scan::Around, Error>),
 }

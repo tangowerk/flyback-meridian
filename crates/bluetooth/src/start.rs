@@ -14,18 +14,21 @@ const LE_READ_BUFFERS: u16 = 0x2002;
 const SET_ADDRESS: u16 = 0xFC01;
 const SET_SPEED: u16 = 0xFC18;
 const TAKE_PATCH: u16 = 0xFC2E;
+#[cfg(feature = "count")]
+const LE_ENCRYPT: u16 = 0x2017;
 
 /// What it speaks without having been told otherwise.
 const SLOW: u32 = 115_200;
-const FAST: u32 = 3_000_000;
+/// For the Pi 4 in Linux (max-speed in bcm283x-rpi-wifi-bt.dtsi).
+const FAST: u32 = 2_000_000;
 
-/// The times are those of Linux.
-const OFF_US: u64 = 20_000;
+// The order and the times are those of Linux (hci_bcm.c, btbcm.c).
+const OFF_US: u64 = 100_000;
 const ON_US: u64 = 100_000;
+/// Behind the answer to a reset, which comes before the chip is through with it.
+const RESET_US: u64 = 100_000;
 const BEFORE_PATCH_US: u64 = 50_000;
 const AFTER_PATCH_US: u64 = 250_000;
-/// Our own guess: one time in three nothing was heard of the first command after it.
-const CHANGE_US: u64 = 30_000;
 
 /// What the chip says of itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,8 +48,8 @@ pub fn own_address(mut mac: [u8; 6]) -> [u8; 6] {
 }
 
 /// Starts the chip. `patch`: its firmware file, a list of commands. `address`: ours, as it is written.
-pub async fn start(radio: &mut Radio, patch: Option<&[u8]>, address: [u8; 6]) -> Result<About, Error> {
-    if patch.is_some_and(|p| commands(p).any(|c| c.is_none())) {
+pub async fn start(radio: &mut Radio, patch: &[u8], address: [u8; 6]) -> Result<About, Error> {
+    if patch.is_empty() || commands(patch).any(|c| c.is_none()) {
         return Err(Error::Patch);
     }
     // A chip that may send when it gets power waits to be told its speed, and does little else (Linux: drive_rts_on_open).
@@ -58,21 +61,20 @@ pub async fn start(radio: &mut Radio, patch: Option<&[u8]>, address: [u8; 6]) ->
     radio.pause(ON_US).await;
     radio.wire.hold(false);
     radio.clear();
-    wake(radio).await?;
-    if let Some(patch) = patch {
-        speed_up(radio).await?;
-        radio.command(TAKE_PATCH, &[]).await?;
-        radio.pause(BEFORE_PATCH_US).await;
-        for (command, with) in commands(patch).flatten() {
-            radio.command(command, with).await?;
-        }
-        // It starts anew, at its first speed.
-        radio.set_speed(SLOW).await;
-        radio.pause(AFTER_PATCH_US).await;
-        radio.clear();
-        wake(radio).await?;
-    }
+    // The speed goes before the reset, which leaves it as it is.
     speed_up(radio).await?;
+    reset(radio).await?;
+    radio.command(TAKE_PATCH, &[]).await?;
+    radio.pause(BEFORE_PATCH_US).await;
+    for (command, with) in commands(patch).flatten() {
+        radio.command(command, with).await?;
+    }
+    // It starts anew, at its first speed.
+    radio.pause(AFTER_PATCH_US).await;
+    radio.set_speed(SLOW).await;
+    radio.clear();
+    speed_up(radio).await?;
+    reset(radio).await?;
     let mut backwards = address;
     backwards.reverse();
     radio.command(SET_ADDRESS, &backwards).await?;
@@ -96,12 +98,9 @@ pub async fn start(radio: &mut Radio, patch: Option<&[u8]>, address: [u8; 6]) ->
     Ok(About { build: u16::from_le_bytes([*low, *high]), curves: known & 6 == 6, room: *room })
 }
 
-/// Its first moments aren't the same each time.
-async fn wake(radio: &mut Radio) -> Result<(), Error> {
-    if radio.command(RESET, &[]).await.is_err() {
-        radio.clear();
-        radio.command(RESET, &[]).await?;
-    }
+async fn reset(radio: &mut Radio) -> Result<(), Error> {
+    radio.command(RESET, &[]).await?;
+    radio.pause(RESET_US).await;
     Ok(())
 }
 
@@ -109,12 +108,6 @@ async fn speed_up(radio: &mut Radio) -> Result<(), Error> {
     let [a, b, c, d] = FAST.to_le_bytes();
     radio.command(SET_SPEED, &[0, 0, a, b, c, d]).await?;
     radio.set_speed(FAST).await;
-    // What comes too early is lost, and the chip never answers.
-    radio.pause(CHANGE_US).await;
-    if radio.command(READ_ADDRESS, &[]).await.is_err() {
-        radio.clear();
-        radio.command(READ_ADDRESS, &[]).await?;
-    }
     Ok(())
 }
 
@@ -134,4 +127,24 @@ fn commands(mut file: &[u8]) -> impl Iterator<Item = Option<(u16, &[u8])>> {
         }
         Some(next)
     })
+}
+
+/// Many starts, for a test, with much to say after each and something to encrypt: what became of them.
+#[cfg(feature = "count")]
+pub(crate) async fn drill(radio: &mut Radio, times: u8, patch: &[u8], address: [u8; 6]) -> alloc::string::String {
+    let mut all = alloc::string::String::new();
+    let (mut good, damaged) = (0, radio.wire.damaged());
+    for n in 0..times {
+        let mut done = start(radio, patch, address).await.map(|_| ());
+        for (command, with) in [(READ_COMMANDS, &[][..]), (LE_ENCRYPT, &[7; 32])].repeat(50) {
+            if done.is_ok() {
+                done = radio.command(command, with).await.map(|_| ());
+            }
+        }
+        match done {
+            Ok(()) => good += 1,
+            Err(why) => all += &alloc::format!("; {n}: {why}"),
+        }
+    }
+    alloc::format!("{good} of {times} starts good, {} bytes damaged{all}", radio.wire.damaged() - damaged)
 }

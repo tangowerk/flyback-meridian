@@ -12,7 +12,7 @@ use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_addre
 use luneo_beam_home::{Air, Fault, Near, Paired, Seek};
 use luneo_beam_usb::{Buttons, Kind, Protocol, Reader, Who};
 
-/// The chip's own firmware is older and has faults. This file comes from its maker and is on the card beside its licence.
+/// The chip's own firmware breaks down over the first encryption. This file comes from its maker and is on the card beside its licence.
 const PATCH: &str = "/firmware/BCM4345C0.hcd";
 const MOST_PATCH: usize = 128 << 10;
 /// On the firmware's GPIO expander.
@@ -39,7 +39,9 @@ enum State {
     /// The patch, as far as it is here.
     Reads(Vec<u8>),
     /// Waits until the log is out, to move it.
-    Moves(Option<Vec<u8>>, u64),
+    Moves(Vec<u8>, u64),
+    /// Without its firmware the chip breaks down over the first encryption. Another try when it is switched on again.
+    Lacks,
     On(Pin<Box<dyn Future<Output = ()>>>),
 }
 
@@ -93,17 +95,22 @@ impl Bluetooth {
             }
             State::Reads(patch) => {
                 if let Poll::Ready(there) = read(patch, shelf) {
-                    let patch = there.then(|| core::mem::take(patch));
-                    println!("bluetooth: {} on the card", if patch.is_some() { PATCH } else { "no firmware for the radio" });
-                    self.state = State::Moves(patch, time::micros() + QUIET_US);
+                    self.state = if there {
+                        State::Moves(core::mem::take(patch), time::micros() + QUIET_US)
+                    } else {
+                        println!("bluetooth: no {PATCH} on the card");
+                        air.state = format!("needs a file from the maker of the radio's chip: {PATCH}, see help bluetooth");
+                        State::Lacks
+                    };
                 }
             }
+            State::Lacks => {}
             State::Moves(patch, until) => {
                 // Under a stream of text there is never a moment without: then a few letters are lost.
                 if !mailbox::is_busy() && (uart::is_quiet() || time::micros() > *until) {
                     uart::make_way(true);
                     ON.store(true, Relaxed);
-                    self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), patch.take(), own_address(mac), self.desk.clone()));
+self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::mem::take(patch), own_address(mac), self.desk.clone()));
                 }
             }
             State::On(flow) => {
@@ -217,6 +224,8 @@ impl Bluetooth {
             News::Can(can) => can.iter().for_each(|(question, answer)| println!("bluetooth: {question:04x}: {}", trial::hex(answer))),
             #[cfg(feature = "test-keys")]
             News::Counted(found) => trial::counted(found),
+            #[cfg(feature = "test-keys")]
+            News::Drilled(text) => trial::drilled(text),
         }
     }
 }
@@ -283,6 +292,7 @@ mod trial {
     /// Whether somebody waits, and what came of it.
     static ASKED: Global<(bool, Option<String>)> = Global::new((false, None));
 
+    /// `seconds` from 100 on: a drill.
     pub fn look(desk: &RefCell<Desk>, seconds: u8) -> Poll<String> {
         // SAFETY: only core 0 comes here, and nobody keeps the reference.
         let asked = unsafe { ASKED.get() };
@@ -291,9 +301,19 @@ mod trial {
             return Poll::Ready(found);
         }
         if !core::mem::replace(&mut asked.0, true) {
-            desk.borrow_mut().wish = Some(Wish::Count(seconds));
+            desk.borrow_mut().wish = Some(match seconds {
+                // So many starts.
+                100.. => Wish::Drill(seconds - 100),
+                _ => Wish::Count(seconds),
+            });
         }
         Poll::Pending
+    }
+
+    pub fn drilled(text: String) {
+        println!("bluetooth: {text}");
+        // SAFETY: as above.
+        unsafe { ASKED.get() }.1 = Some(text);
     }
 
     pub fn hex(bytes: &[u8]) -> String {
@@ -388,18 +408,11 @@ impl Wire for Line {
             println!("bluetooth: line: {} bytes came, {} damaged, {} sent, flags {flags:x}; now {speed}", self.bytes[0], self.damaged, self.bytes[1]);
             self.bytes = [0; 2];
         }
-        let divisor = uart::divisor(speed);
-        // SAFETY: as above. Writing LINE_CONTROL makes the new divisor count, and empties the FIFOs when they are turned off before.
-        unsafe {
-            write_volatile(uart::CONTROL, 0);
-            write_volatile(uart::LINE_CONTROL, 0);
-            write_volatile(uart::BAUD_INTEGER, divisor >> 6);
-            write_volatile(uart::BAUD_FRACTION, divisor & 63);
-            write_volatile(uart::LINE_CONTROL, 0b111 << 4);
-            // Received: the other end is held back from 3/4 on.
-            write_volatile(uart::LEVELS, 0b011 << 3);
-            write_volatile(uart::CONTROL, if self.held { BOTH_WAYS & !AS_THERE_IS_ROOM } else { BOTH_WAYS });
-        }
+        uart::set_speed(speed);
+        // Received: the other end is held back from 3/4 on.
+        // SAFETY: as above.
+        unsafe { write_volatile(uart::LEVELS, 0b011 << 3) };
+        self.hold(self.held);
     }
 
     fn hold(&mut self, held: bool) {

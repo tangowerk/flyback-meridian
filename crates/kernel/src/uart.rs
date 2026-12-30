@@ -3,7 +3,7 @@
 //! It comes from the PL011 (UART0). The Bluetooth chip can only be reached with that one or with the mini UART (UART1), and needs the better one:
 //! while the radio is on (bluetooth.rs), the log comes from the mini UART, on the same pins and at the same speed.
 
-use crate::{PERIPHERALS, global::Global, log, mailbox};
+use crate::{PERIPHERALS, global::Global, log, mailbox, time};
 use core::fmt;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -16,9 +16,9 @@ const PULL_0: *mut u32 = (GPIO + 0xE4) as _;
 const UART: usize = PERIPHERALS + 0x20_1000;
 pub const DATA: *mut u32 = UART as _;
 pub const FLAGS: *const u32 = (UART + 0x18) as _;
-pub const BAUD_INTEGER: *mut u32 = (UART + 0x24) as _;
-pub const BAUD_FRACTION: *mut u32 = (UART + 0x28) as _;
-pub const LINE_CONTROL: *mut u32 = (UART + 0x2C) as _;
+const BAUD_INTEGER: *mut u32 = (UART + 0x24) as _;
+const BAUD_FRACTION: *mut u32 = (UART + 0x28) as _;
+const LINE_CONTROL: *mut u32 = (UART + 0x2C) as _;
 pub const CONTROL: *mut u32 = (UART + 0x30) as _;
 pub const LEVELS: *mut u32 = (UART + 0x34) as _;
 pub const TX_FULL: u32 = 1 << 5;
@@ -68,11 +68,7 @@ pub fn start() {
             write_volatile(MINI_BAUD, MINI_DIVISOR.load(Relaxed));
             write_volatile(MINI_CONTROL, 0b11);
         } else {
-            write_volatile(CONTROL, 0);
-            let divisor = divisor(BAUD);
-            write_volatile(BAUD_INTEGER, divisor >> 6);
-            write_volatile(BAUD_FRACTION, divisor & 63);
-            write_volatile(LINE_CONTROL, 0b111 << 4); // 8 bits, FIFOs
+            set_speed(BAUD);
             write_volatile(CONTROL, 1 | 1 << 8 | 1 << 9); // on, TX, RX
         }
         write_volatile(FUNCTION_1, read_volatile(FUNCTION_1) & !(0o77 << 12) | function << 12);
@@ -81,8 +77,21 @@ pub fn start() {
 }
 
 /// 1/64 steps of clock / 16 / baud.
-pub const fn divisor(baud: u32) -> u32 {
+const fn divisor(baud: u32) -> u32 {
     (CLOCK_HZ * 4 + baud / 2) / baud
+}
+
+/// The PL011's speed, 8 bits, empty FIFOs. It is off afterwards.
+///
+/// It takes what is written over with its own clock of 48 MHz. Without a pause behind each the speed was wrong now and then, or the other end got
+/// nonsense: of 150 starts of the radio's chip 49 went well, with it all of 500.
+pub fn set_speed(speed: u32) {
+    let divisor = divisor(speed);
+    for (register, value) in [(CONTROL, 0), (LINE_CONTROL, 0), (BAUD_INTEGER, divisor >> 6), (BAUD_FRACTION, divisor & 63), (LINE_CONTROL, 0b111 << 4)] {
+        // SAFETY: registers of the PL011.
+        unsafe { write_volatile(register, value) };
+        time::sleep(2);
+    }
 }
 
 /// Leaves the PL011 to somebody else, or takes it back. Only when `is_quiet`.

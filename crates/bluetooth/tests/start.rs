@@ -1,15 +1,12 @@
 mod chip;
 
-use chip::{Line, run};
+use chip::{Line, PATCH, run};
 use std::rc::Rc;
 
 use luneo_beam_bluetooth::{About, Around, Error, Kind, Packets, Radio, own_address, scan, start};
 
 const ADDRESS: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];
-/// Two pieces, and the command that starts it.
-const PATCH: &[u8] = &[0x4C, 0xFC, 5, 1, 2, 3, 4, 5, 0x4C, 0xFC, 0, 0x4E, 0xFC, 4, 0xFF, 0xFF, 0xFF, 0xFF];
-
-fn try_start(line: &Line, patch: Option<&[u8]>) -> Result<About, Error> {
+fn try_start(line: &Line, patch: &[u8]) -> Result<About, Error> {
     let mut radio = Radio::new(Box::new(line.clone()), Rc::default());
     run(line, start(&mut radio, patch, ADDRESS))
 }
@@ -17,26 +14,20 @@ fn try_start(line: &Line, patch: Option<&[u8]>) -> Result<About, Error> {
 #[test]
 fn starts_with_a_patch() {
     let line = Line::default();
-    let about = try_start(&line, Some(PATCH)).unwrap();
+    let about = try_start(&line, PATCH).unwrap();
     assert_eq!(about, About { build: 0x15A, curves: true, room: 8 });
     let chip = line.0.borrow();
-    assert!(chip.patched && chip.ours == 3_000_000 && chip.its == 3_000_000);
+    assert!(chip.patched && chip.ours == 2_000_000 && chip.its == 2_000_000);
     assert_eq!(chip.address, [0x55, 0x44, 0x33, 0x22, 0x11, 2]);
     let patch: Vec<_> = chip.got.iter().filter(|c| c.0 >> 8 == 0xFC && c.0 & 0xFF >= 0x2E).map(|c| (c.0, c.1.len())).collect();
     assert_eq!(patch, [(0xFC2E, 0), (0xFC4C, 5), (0xFC4C, 0), (0xFC4E, 4)]);
 }
 
 #[test]
-fn starts_without_a_patch() {
-    let line = Line::default();
-    assert_eq!(try_start(&line, None).unwrap().build, 0x100);
-}
-
-#[test]
 fn a_damaged_patch_never_gets_to_the_chip() {
-    for len in (1..PATCH.len()).filter(|l| ![8, 11].contains(l)) {
+    for len in (0..PATCH.len()).filter(|l| ![8, 11].contains(l)) {
         let line = Line::default();
-        assert_eq!(try_start(&line, Some(&PATCH[..len])), Err(Error::Patch), "{len}");
+        assert_eq!(try_start(&line, &PATCH[..len]), Err(Error::Patch), "{len}");
         assert!(line.0.borrow().got.is_empty());
     }
 }
@@ -46,7 +37,7 @@ fn says_what_got_no_answer() {
     for command in [0x0C03, 0xFC18, 0xFC2E, 0xFC4C, 0xFC4E, 0xFC01, 0x1002, 0x2002] {
         let line = Line::default();
         line.0.borrow_mut().deaf_to = Some(command);
-        assert_eq!(try_start(&line, Some(PATCH)), Err(Error::Silent(command)));
+        assert_eq!(try_start(&line, PATCH), Err(Error::Silent(command)));
         assert!(line.0.borrow().now < 4_000_000);
     }
 }
@@ -60,7 +51,7 @@ fn look(around: Vec<Vec<u8>>) -> Around {
     line.0.borrow_mut().around = around;
     let mut radio = Radio::new(Box::new(line.clone()), Rc::default());
     run(&line, async {
-        start(&mut radio, None, ADDRESS).await.unwrap();
+        start(&mut radio, PATCH, ADDRESS).await.unwrap();
         scan(&mut radio, 2).await.unwrap()
     })
 }

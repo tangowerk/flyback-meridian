@@ -9,6 +9,9 @@ use pad::Pad;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 use std::task::{Context, Poll, Waker};
 
+/// Two pieces of a patch, and the command that starts it.
+pub const PATCH: &[u8] = &[0x4C, 0xFC, 5, 1, 2, 3, 4, 5, 0x4C, 0xFC, 0, 0x4E, 0xFC, 4, 0xFF, 0xFF, 0xFF, 0xFF];
+
 #[derive(Default)]
 pub struct Chip {
     pub now: u64,
@@ -16,6 +19,8 @@ pub struct Chip {
     held: bool,
     /// It got power while it was allowed to send, and wants to be told its speed.
     measures: bool,
+    /// Still at its reset, although it has answered.
+    resets: u64,
     /// What each end speaks.
     pub ours: u32,
     pub its: u32,
@@ -67,9 +72,12 @@ impl Chip {
             0xFC18 if self.measures => return,
             0xFC18 => {
                 self.answer(command, 0, &[]);
-                self.its = u32::from_le_bytes(with[2..6].try_into().unwrap());
+                if self.now >= self.resets {
+                    self.its = u32::from_le_bytes(with[2..6].try_into().unwrap());
+                }
                 return;
             }
+            0x0C03 => self.resets = self.now + 90_000,
             0xFC01 => self.address = with.try_into().unwrap(),
             0x1009 => return self.answer(command, 0, &self.address.clone()),
             0x1001 => return self.answer(command, 0, &[9, if self.patched { 0x5A } else { 0 }, 1, 9, 0x31, 1, 0x19, 0x61]),
@@ -144,11 +152,7 @@ impl Chip {
                 }
                 return true;
             }
-            0x2017 => {
-                let done = pad::encrypt(with[..16].try_into().unwrap(), with[16..].try_into().unwrap());
-                self.answer(command, 0, &done);
-                return true;
-            }
+            0x2017 => panic!("the real one breaks down over this"),
             0x200E => {
                 self.answer(command, 0, &[]);
                 self.say(&[&[4, 0x3E, 19, 1, 2][..], &[0; 17]].concat());

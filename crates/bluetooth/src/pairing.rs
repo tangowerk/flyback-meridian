@@ -7,6 +7,7 @@
 use alloc::string::String;
 use core::fmt::Write;
 use crate::{link::{PAIRING, Peer}, radio::{Error, Radio}};
+use aes::{Aes128Enc, cipher::{BlockCipherEncrypt, KeyInit}};
 use alloc::vec::Vec;
 
 const REQUEST: u8 = 1;
@@ -82,16 +83,27 @@ impl Bond {
     }
 
     /// Whether it is this device that calls.
-    pub(crate) async fn is(&self, who: Peer, radio: &mut Radio) -> Result<bool, Error> {
+    pub(crate) fn is(&self, who: Peer) -> bool {
         // The two highest bits of a random address: 01 if it can be recognised by a key.
         if self.peer == who || !who.random || who.address[5] >> 6 != 1 || self.identity == [0; 16] {
-            return Ok(self.peer == who);
+            return self.peer == who;
         }
         let [hash @ .., r0, r1, r2] = who.address;
         let mut block = [0; 16];
         block[..3].copy_from_slice(&[r0, r1, r2]);
-        Ok(radio.aes(&self.identity, &block).await?[..3] == hash)
+        cipher(self.identity, block)[..3] == hash
     }
+}
+
+/// The specification's "e": AES with all bytes backwards. The chip has it, too, but its first firmware breaks down over it.
+fn cipher(mut key: [u8; 16], mut block: [u8; 16]) -> [u8; 16] {
+    key.reverse();
+    block.reverse();
+    let mut block = block.into();
+    Aes128Enc::new(&key.into()).encrypt_block(&mut block);
+    let mut out: [u8; 16] = block.into();
+    out.reverse();
+    out
 }
 
 fn mix(mut a: [u8; 16], b: [u8; 16]) -> [u8; 16] {
@@ -100,7 +112,7 @@ fn mix(mut a: [u8; 16], b: [u8; 16]) -> [u8; 16] {
 }
 
 /// "c1" with a key of zeros: a promise of a random number that can't be changed afterwards.
-async fn promise(radio: &mut Radio, random: [u8; 16], request: &[u8; 7], response: &[u8; 7], us: Peer, them: Peer) -> Result<[u8; 16], Error> {
+fn promise(random: [u8; 16], request: &[u8; 7], response: &[u8; 7], us: Peer, them: Peer) -> [u8; 16] {
     let mut first = [us.random as u8; 16];
     first[1] = them.random as u8;
     first[2..9].copy_from_slice(request);
@@ -108,8 +120,7 @@ async fn promise(radio: &mut Radio, random: [u8; 16], request: &[u8; 7], respons
     let mut second = [0; 16];
     second[..6].copy_from_slice(&them.address);
     second[6..12].copy_from_slice(&us.address);
-    let half = radio.aes(&[0; 16], &mix(random, first)).await?;
-    radio.aes(&[0; 16], &mix(half, second)).await
+    cipher([0; 16], mix(cipher([0; 16], mix(random, first)), second))
 }
 
 fn random() -> Result<[u8; 16], Error> {
@@ -169,19 +180,19 @@ impl Radio {
         }
 
         let random_of_ours = random()?;
-        let promised = promise(self, random_of_ours, &request, &response, us, them).await?;
+        let promised = promise(random_of_ours, &request, &response, us, them);
         self.give(handle, CONFIRM, &promised).await;
         let promised = self.next_key(handle, CONFIRM, 16).await?;
         self.give(handle, RANDOM, &random_of_ours).await;
         let random_of_its = self.next_key(handle, RANDOM, 16).await?;
-        if promise(self, random_of_its, &request, &response, us, them).await? != promised {
+        if promise(random_of_its, &request, &response, us, them) != promised {
             self.give(handle, FAILED, &[4]).await;
             return Err(Error::Pairing("it broke its promise"));
         }
         // "s1" with a key of zeros: the key for now.
         let mut both = random_of_ours;
         both[8..].copy_from_slice(&random_of_its[..8]);
-        let key = self.aes(&[0; 16], &both).await?;
+        let key = cipher([0; 16], both);
         if !self.encrypt(handle, &key, &[0; 10]).await? {
             return Err(Error::Pairing("no encryption"));
         }

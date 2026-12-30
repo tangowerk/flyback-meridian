@@ -520,6 +520,7 @@ version = "0.1.0"
 name = "luneo-beam-bluetooth"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "getrandom",
 ]
 

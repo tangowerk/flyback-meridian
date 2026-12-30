@@ -19,7 +19,7 @@ impl House {
     fn new(pads: Vec<Pad>) -> Self {
         let (line, desk) = (Line::default(), Rc::<RefCell<Desk>>::default());
         line.0.borrow_mut().pads = pads;
-        let mut h = Self { flow: run(Box::new(line.clone()), None, OURS, desk.clone()), line, desk };
+        let mut h = Self { flow: run(Box::new(line.clone()), chip::PATCH.to_vec(), OURS, desk.clone()), line, desk };
         assert!(matches!(h.next(), News::Ready(_)));
         h
     }
@@ -152,8 +152,8 @@ fn a_device_that_has_forgotten_us_is_left_alone_for_a_while() {
     assert!(h.news(100_000).is_none());
     let tries = h.line.0.borrow().got.iter().filter(|c| c.0 == 0x200D).count();
     assert!((2..=5).contains(&tries), "{tries} in 10 s");
-    // The chip isn't started anew for that.
-    assert_eq!(h.line.0.borrow().got.iter().filter(|c| c.0 == 0x0C03).count(), 1);
+    // The chip isn't started anew for that: a start has two resets.
+    assert_eq!(h.line.0.borrow().got.iter().filter(|c| c.0 == 0x0C03).count(), 2);
 }
 
 #[test]
