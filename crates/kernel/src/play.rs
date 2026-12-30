@@ -985,7 +985,7 @@ impl Memory {
     fn begin(&mut self, system: System, game: u64, own: Option<Own>) -> Reading {
         let folder = system.name();
         let before = core::mem::take(self);
-        *self = Self { game, own, folder, room: (system.about().state_kb << 10) / BLOCK, options: before.options, ..Self::default() };
+        *self = Self { game, own, folder, room: (system.about().state_kb << 10) / BLOCK, options: before.options, buttons: before.buttons, strange: before.strange, ..Self::default() };
         if before.game == game {
             (self.undo, self.states[0]) = (before.undo, before.states[0].clone());
             // It hadn't even begun when somebody reset it.

@@ -1041,6 +1041,11 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         held.iter().for_each(|&k| keys.push(Key::Keyboard(k), false));
         return true;
     }
+    // One goes down, or up
+    if let Some(&[usage, down]) = data.strip_prefix(b"LB-KEY_") {
+        keys.push(Key::Keyboard(usage), down != 0);
+        return true;
+    }
     // Reports of a mouse, all of them in one turn: how far, its buttons, its wheel
     if let Some(reports) = data.strip_prefix(b"LB-KEY~") {
         for &[x, y, buttons, wheel] in reports.as_chunks().0 {
@@ -1048,6 +1053,15 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
             let held = keys.pressed.replace(buttons);
             (0..3).filter(|n| (held ^ buttons) >> n & 1 != 0).for_each(|n| keys.push(Key::Button(n), buttons >> n & 1 != 0));
         }
+        return true;
+    }
+    // All that is held on a controller, which is plugged in with the first of these.
+    if let Some(held) = data.strip_prefix(b"LB-KEY^").and_then(|d| d.try_into().ok()) {
+        const PLAYER: usize = 0;
+        if keys.players.get().look(PLAYER).is_none() {
+            _ = keys.plug_pad();
+        }
+        keys.update_pad(PLAYER, Pad { buttons: luneo_beam_usb::Buttons(u32::from_le_bytes(held)), ..Pad::default() });
         return true;
     }
     // A question for the world.
