@@ -639,6 +639,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-neogeo"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-a500",
+ "luneo-beam-ym2610",
+ "luneo-beam-z80",
+ "luneo-beam-zip",
+]
+
+[[package]]
 name = "luneo-beam-nes"
 version = "0.1.0"
 dependencies = [
@@ -734,6 +744,8 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
  "luneo-beam-tty",
+ "luneo-beam-zip",
+ "miniz_oxide",
 ]
 
 [[package]]
@@ -818,6 +830,14 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-web"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-ym2610"
+version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-z80"
 version = "0.1.0"
 
 [[package]]

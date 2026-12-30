@@ -1,4 +1,5 @@
-//! Files out of a .zip that is in memory, or only its list from the end of it, in small steps: `Unpack::step` makes a few thousand bytes.
+//! Files out of a .zip, in small steps of a few thousand bytes: of one that is in memory with `Unpack`, of a larger one that is read in pieces
+//! with `Stream`. `Look` reads only the list at its end.
 //!
 //! Nothing that such a file says is believed: sizes are looked at before there is memory for them, what comes out has to have exactly the size and the
 //! sum that were promised, no two files may share bytes, and a name can't lead out of its folder. What isn't understood is said: [`Fault`].
@@ -9,7 +10,7 @@ extern crate alloc;
 
 pub mod inflate;
 
-use alloc::{string::{String, ToString}, vec::Vec};
+use alloc::{string::{String, ToString}, vec, vec::Vec};
 use core::{fmt, ops::Range};
 use inflate::{Inflate, Source};
 
@@ -29,7 +30,11 @@ const SOME: usize = 64;
 /// Bytes of a step.
 const STEP: usize = 4096;
 /// Deflate can't make more of one byte.
-const RATIO: usize = 1032;
+const RATIO: u64 = 1032;
+/// Packed bytes that a step reads at most: a piece of a block that isn't packed at all, and what is read before it is needed.
+const AHEAD: u64 = (1 << 14) + 64;
+/// The end of most .zips says it all. Only if something long is written behind it more is read.
+const SHORT: usize = 4096;
 
 /// What is wrong with it, in words for a person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,84 +228,179 @@ fn check(name: &str) -> Result<(), Fault> {
     if is_bad { Err(Fault::Name) } else { Ok(()) }
 }
 
-/// One file on its way out.
-pub struct Unpack {
-    /// Where the packed bytes are, and how far they are read.
-    packed: Range<usize>,
-    at: usize,
+/// What is in a .zip, from as little of it as is needed.
+pub struct Look {
+    size: u64,
+    list: Option<(List, Entries)>,
+    /// What is wanted from `at` on, and how much of it is there.
+    data: Vec<u8>,
+    at: u64,
+    got: usize,
+}
+
+impl Look {
+    pub fn new(size: u64) -> Self {
+        let mut look = Self { size, list: None, data: Vec::new(), at: 0, got: 0 };
+        look.end(SHORT);
+        look
+    }
+
+    fn end(&mut self, len: usize) {
+        let len = self.size.min(len as u64);
+        self.want(self.size - len, len as usize);
+    }
+
+    fn want(&mut self, at: u64, len: usize) {
+        (self.at, self.got, self.data) = (at, 0, vec![0; len]);
+    }
+
+    /// Where to read on, and into what. Empty: all of it is there.
+    pub fn rest(&mut self) -> (u64, &mut [u8]) {
+        (self.at + self.got as u64, &mut self.data[self.got..])
+    }
+
+    /// So much of `rest` was read.
+    pub fn add(&mut self, bytes: usize) {
+        self.got = (self.got + bytes).min(self.data.len());
+    }
+
+    /// Once `rest` is empty: all files in it, or `None` if there is more to do.
+    pub fn poll(&mut self) -> Result<Option<Vec<Entry>>, Fault> {
+        if let Some((list, entries)) = &mut self.list {
+            return entries.step(&self.data[(list.at - self.at) as usize..]);
+        }
+        match find(&self.data, self.size) {
+            Ok(list) => {
+                // What is there already needn't be read again.
+                if list.at < self.at {
+                    self.want(list.at, list.len);
+                }
+                self.list = Some((list, Entries::new(&list)));
+            }
+            Err(Fault::NotAZip) if self.at > 0 && self.data.len() < TAIL => self.end(TAIL),
+            Err(why) => return Err(why),
+        }
+        Ok(None)
+    }
+}
+
+/// One file on its way out, from pieces of the .zip.
+pub struct Stream {
+    /// What is still to be read of the packed bytes. They have to end at `until`, where something else begins.
+    packed: Range<u64>,
+    /// The bytes before them say how far away they are.
+    has_head: bool,
     /// `None`: they aren't packed at all.
     inflate: Option<Inflate>,
-    size: usize,
+    method: u16,
+    until: u64,
+    size: u64,
+    made: u64,
     want: u32,
     sum: u32,
     /// Steps that may still come: blocks may be empty, but nobody writes millions of them.
-    left: usize,
-    out: Vec<u8>,
+    left: u64,
 }
 
-impl Unpack {
-    /// `zip`: the whole file. `most`: a larger one isn't wanted.
-    pub fn new(zip: &[u8], entry: &Entry, most: usize) -> Result<Self, Fault> {
+impl Stream {
+    pub fn new(entry: &Entry) -> Result<Self, Fault> {
         if entry.is_locked {
             return Err(Fault::Encrypted);
         }
         if !matches!(entry.method, 0 | 8) {
             return Err(Fault::Method(entry.method));
         }
-        let (size, packed) = (entry.size as usize, entry.packed as usize);
-        if size > most {
-            return Err(Fault::TooLarge);
-        }
-        if entry.method == 0 && size != packed || size > packed.saturating_mul(RATIO) {
+        let (size, packed) = (entry.size as u64, entry.packed as u64);
+        if entry.method == 0 && size != packed || size > packed * RATIO {
             return Err(Fault::Size);
         }
-        let at = usize::try_from(entry.at).map_err(|_| Fault::Damaged)?;
-        let head = zip.get(at..).and_then(|z| z.get(..LOCAL)).filter(|h| h.starts_with(b"PK\x03\x04")).ok_or(Fault::Damaged)?;
-        // Its sizes may be missing here, but it has to be packed in the same way.
-        if le16(head, 8) != Some(entry.method) {
-            return Err(Fault::Damaged);
-        }
-        let more = |at: usize| le16(head, at).unwrap_or(0) as usize;
-        let from = at + LOCAL + more(26) + more(28);
-        let packed = from..from + packed;
-        if packed.end as u64 > entry.until || packed.end > zip.len() {
-            return Err(Fault::Damaged);
-        }
-        let mut out = Vec::new();
-        out.try_reserve_exact(size).map_err(|_| Fault::TooLarge)?;
         let inflate = (entry.method == 8).then(Inflate::raw);
-        Ok(Self { at: from, packed, inflate, size, want: entry.sum, sum: !0, left: 1000 + size / 16, out })
+        let packed = entry.at..entry.at + packed;
+        Ok(Self { packed, has_head: false, inflate, method: entry.method, until: entry.until, size, made: 0, want: entry.sum, sum: !0, left: 1000 + size / 16 })
     }
 
-    /// The next few thousand bytes. True: it is complete, and as it was.
-    pub fn step(&mut self, zip: &[u8]) -> Result<bool, Fault> {
-        let zip = zip.get(..self.packed.end).ok_or(Fault::Damaged)?;
+    /// These bytes of the .zip have to be there for the next step.
+    pub fn wants(&self) -> Range<u64> {
+        let from = self.packed.start;
+        if self.has_head { from..self.packed.end.min(from + AHEAD) } else { from..from + LOCAL as u64 }
+    }
+
+    /// The next few thousand bytes, or none if only something was read. `None`: it is complete, and as it was. `data`: what is in the .zip from `at` on.
+    pub fn step<'a>(&'a mut self, data: &'a [u8], at: u64) -> Result<Option<&'a [u8]>, Fault> {
+        let wants = self.wants();
+        let place = |n: u64| n.checked_sub(at).and_then(|n| usize::try_from(n).ok()).filter(|n| *n <= data.len()).ok_or(Fault::Damaged);
+        let (from, to) = (place(wants.start)?, place(wants.end)?);
+        if !self.has_head {
+            let head = &data[from..to];
+            // Its sizes may be missing here, but it has to be packed in the same way.
+            if !head.starts_with(b"PK\x03\x04") || le16(head, 8) != Some(self.method) {
+                return Err(Fault::Damaged);
+            }
+            let more = |at: usize| le16(head, at).unwrap_or(0) as u64;
+            let before = LOCAL as u64 + more(26) + more(28);
+            self.packed = self.packed.start + before..self.packed.end + before;
+            if self.packed.end > self.until {
+                return Err(Fault::Damaged);
+            }
+            self.has_head = true;
+            return Ok(Some(&[]));
+        }
         let more = match &mut self.inflate {
             None => {
-                let to = (self.at + 2 * STEP).min(self.packed.end);
-                (to > self.at).then(|| &zip[core::mem::replace(&mut self.at, to)..to])
+                let to = to.min(from + 2 * STEP);
+                (to > from).then(|| &data[from..to])
             }
             Some(inflate) => {
                 self.left = self.left.checked_sub(1).ok_or(Fault::Damaged)?;
-                let mut source = Source { data: zip, at: self.at, end: self.packed.end };
+                let mut source = Source { data: &data[..to], at: from, end: to };
                 let more = inflate.more(STEP, &mut source)?;
-                self.at = source.at;
+                self.packed.start += (source.at - from) as u64;
                 more
             }
         };
         let Some(more) = more else {
             return match () {
-                _ if self.out.len() != self.size => Err(Fault::Size),
+                _ if self.made != self.size => Err(Fault::Size),
                 _ if !self.sum != self.want => Err(Fault::Sum),
-                _ => Ok(true),
+                _ => Ok(None),
             };
         };
-        if more.len() > self.size - self.out.len() {
+        if self.method == 0 {
+            self.packed.start += more.len() as u64;
+        }
+        self.made += more.len() as u64;
+        if self.made > self.size {
             return Err(Fault::Size);
         }
         self.sum = crc(self.sum, more);
-        self.out.extend_from_slice(more);
-        Ok(false)
+        Ok(Some(more))
+    }
+}
+
+/// One file out of a .zip that is in memory.
+pub struct Unpack {
+    stream: Stream,
+    out: Vec<u8>,
+}
+
+impl Unpack {
+    /// `most`: a larger one isn't wanted.
+    pub fn new(entry: &Entry, most: usize) -> Result<Self, Fault> {
+        let size = entry.size as usize;
+        if size > most && !entry.is_locked {
+            return Err(Fault::TooLarge);
+        }
+        let stream = Stream::new(entry)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(size).map_err(|_| Fault::TooLarge)?;
+        Ok(Self { stream, out })
+    }
+
+    /// `zip`: the whole file. True: it is complete, and as it was.
+    pub fn step(&mut self, zip: &[u8]) -> Result<bool, Fault> {
+        let more = self.stream.step(zip, 0)?;
+        self.out.extend_from_slice(more.unwrap_or_default());
+        Ok(more.is_none())
     }
 
     pub fn finish(self) -> Vec<u8> {

@@ -1,0 +1,8 @@
+[package]
+name = "luneo-beam-ym2610"
+description = "The YM2610 sound chip: FM, square waves and two kinds of packed samples, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false

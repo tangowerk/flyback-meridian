@@ -3309,6 +3309,7 @@ def test_nes():
 
 
 ZIPS_CARD = ROOT / "target/test-zips-card.img"
+HARD_ZIPPED = 3 << 20
 
 
 def zips(again, qmp_path, wait, port):
@@ -3341,6 +3342,13 @@ def zips(again, qmp_path, wait, port):
         ask("list|/nes/states", 'Ok("last, ')
         until_said(starts, 'Ok("64 \\"\\\\u{2}')
         ask("last|", 'Ok("(\\"Plain\\", \\"/games/nes/Plain.nes\\")")')
+        ask("end|", 'Ok("done")')
+        quiet(answered)
+        # A hard disk has to come out of it. Behind a game the first key leads to the shell at once, without the self test.
+        keys.press("127.0.0.1", "=2c", port=port)
+        time.sleep(1)
+        keys.press("127.0.0.1", *typed("unzip /games/c64/Hard.zip -d /new/pc"), "=28", port=port)
+        until_said("entry|/new/pc/work.hdf", f'Ok("Entry {{ name: \\"work.hdf\\", kind: Game, size: {HARD_ZIPPED}')
         quiet(answered)
         return
     ask("list|/games/nes", 'Ok("Mine.zip:Game:')
@@ -3377,7 +3385,7 @@ def zips(again, qmp_path, wait, port):
         until_said("disks|", f'Ok("Some(Disks {{ count: 2, drives: [Some({first})')
 
     for name, why in (("Locked.zip", "it is locked with a password"), ("Text.zip", "it isn't a .zip, or the end of it is missing"), ("Broken.zip", "the .zip is damaged: the sum of the file in it is wrong"),
-                      ("Hard.zip", "work.hdf is a hard disk, which is read and written in pieces: unpack the .zip"), ("Bomb.zip", "a.d64 would have 20480 KB, more than any game for the Commodore 64"),
+                      ("Hard.zip", "work.hdf is a hard disk, which is written while it is used. First: unzip \\\"Hard.zip\\\""), ("Bomb.zip", "a.d64 would have 20480 KB, more than any game for the Commodore 64"),
                       ("Out.zip", "a file in the .zip has a name that leads out of its folder, or none that a file can have")):
         ask(f"start|/games/c64/{name}", f'Err(Other("{why}"))')
 
@@ -3394,11 +3402,12 @@ def test_zips():
     ours = ROOT / "crates/emu-check"
     probe, prg = (ours / "nes/probe.nes").read_bytes(), (ours / "c64/probe.prg").read_bytes()
     disks = [bytes([n]) * 174848 for n in range(2)]
+    hard = random.Random(4).randbytes(HARD_ZIPPED // 2) + bytes(HARD_ZIPPED // 2)
     europe = probe[:0x3F10] + b"\0" + probe[0x3F11:]
     all = {
         "nes/Mine.zip": {"Read me.txt": b"hello", "Probe.nes": probe}, "c64/Two.zip": {"Probe.prg": prg, "dir/Disk.d64": disks[0]}, "c64/Strange.zip": {"NES/Probe (Europe).nes": europe},
         "c64/Disks.zip": {"D (Disk 2).d64": disks[1], "D (Disk 1).d64": disks[0]}, "c64/Set (Disk 1).zip": {"a.d64": disks[0]}, "c64/Set (Disk 2).zip": {"b.d64": disks[1]},
-        "c64/Locked.zip": {"a.prg": prg}, "c64/Broken.zip": {"a.prg": prg}, "c64/Hard.zip": {"work.hdf": disks[0]}, "c64/Bomb.zip": {"a.d64": bytes(20 << 20)}, "c64/Out.zip": {"../a.prg": prg},
+        "c64/Locked.zip": {"a.prg": prg}, "c64/Broken.zip": {"a.prg": prg}, "c64/Hard.zip": {"work.hdf": hard}, "c64/Bomb.zip": {"a.d64": bytes(20 << 20)}, "c64/Out.zip": {"../a.prg": prg},
     }
     with tempfile.TemporaryDirectory() as tmp:
         games = pathlib.Path(tmp, "games")
@@ -3420,6 +3429,8 @@ def test_zips():
         log = run("zips again" if again else "zips", "systems", "ready", functools.partial(zips, again), ("-drive", f"if=sd,format=raw,file={ZIPS_CARD}"))
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(ZIPS_CARD)
+    out = subprocess.run(["mtype", "-i", f"{ZIPS_CARD}@@1048576", "::new/pc/work.hdf"], check=True, stdout=subprocess.PIPE).stdout
+    assert out == hard, "what came out of the .zip isn't what was packed"
 
 
 RINGLET_CARD = ROOT / "target/test-ringlet-card.img"

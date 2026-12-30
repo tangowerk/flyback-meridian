@@ -42,6 +42,7 @@ mod streams;
 mod syntax;
 mod text;
 mod tools;
+mod unzip;
 mod vi;
 mod walk;
 mod work;

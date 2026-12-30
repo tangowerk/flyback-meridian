@@ -85,7 +85,7 @@ pub(crate) fn pick(zip: &str, games: &[File], wanted: Option<&str>) -> Result<Pi
         return Err(format!("several games are in it: {}. Take one: run {}/NAME", some(games), last(zip)));
     }
     if !one.ending.whole {
-        return Err(format!("{} is a hard disk, which is read and written in pieces: unpack the .zip", last(&one.name)));
+        return Err(format!("{} is a hard disk, which is written while it is used. First: unzip \"{}\"", last(&one.name), last(zip)));
     }
     let first = if wanted.is_some() { files.iter().position(|f| *f == one.at).unwrap_or(0) } else { 0 };
     Ok(Picked { system: one.system, files, first, only })
@@ -179,6 +179,6 @@ mod tests {
         assert_eq!(no(&["1.nes", "2.nes", "3.nes", "4.nes", "5.nes", "6.nes"], None), "several games are in it: 1.nes, 2.nes, 3.nes, 4.nes and 2 more. Take one: run My Games.zip/NAME");
         assert_eq!(no(&["b.nes"], Some("a.nes")), "a.nes isn't in it, but b.nes");
         assert_eq!((no(&[], None), no(&["a.txt", "b.mod"], None)), ("no game is in it".to_string(), "no game is in it".to_string()));
-        assert_eq!(no(&["dos.img"], None), "dos.img is a hard disk, which is read and written in pieces: unpack the .zip");
+        assert_eq!(no(&["dos.img"], None), "dos.img is a hard disk, which is written while it is used. First: unzip \"My Games.zip\"");
     }
 }
