@@ -23,6 +23,8 @@ const AHEAD: usize = 2 * MOST;
 /// All of a game, unpacked. The room has 128 MB for this, the program and what it needs besides.
 const ROOM: u64 = 112 << 20;
 const ENCRYPTED: &str = "The chips of this cartridge are encrypted. That isn't supported yet";
+/// One chip of each copy that begins, but shows nothing or nonsense, as its chips were wired in another way. No original has any of them.
+const COPIES: [u32; 7] = [0x6DBE_E4DF, 0x1376_F43C, 0xA559_5656, 0x16B4_4144, 0x013A_509D, 0xAB5C_4DE0, 0xBB76_02C1];
 
 /// The board's program, by country: the usual names, the usual one first.
 const PROGRAMS: [&[&str]; 4] = [
@@ -188,6 +190,9 @@ impl Loader {
         let targets = self.cart.plan(&names).map_err(|what| format!("Not a game for the Neo Geo: {what} is missing"))?;
         if locked {
             return Err(ENCRYPTED.to_string());
+        }
+        if all.iter().any(|e| COPIES.contains(&e.sum())) {
+            return Err("This is a copy whose chips are wired in a way of its own. That isn't supported".to_string());
         }
         let mut files: Vec<(Entry, Target)> = all.into_iter().zip(targets).filter_map(|(e, t)| Some((e, t?))).collect();
         if self.cart.fix.is_empty() {
