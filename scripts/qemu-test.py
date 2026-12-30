@@ -1430,8 +1430,28 @@ def is_whole_state(data):
 CUT_CARD = ROOT / "target/test-cut-card.img"
 
 
+def writes_to(log):
+    """What QEMU's driver blklogwrites has written down, in its order: where in the image, and the bytes. (As Linux's dm-log-writes: a block for
+    all of it, then a block for each write with its place, length and kind, and the data behind it.)"""
+    data, sector = log.read_bytes(), 512
+    # The first block would say how many there are, but it is only written when the card is told to store, and QEMU is killed before: up to the last whole one.
+    at, writes = sector, []
+    while at + sector <= len(data):
+        place, count, flags, _ = struct.unpack_from("<4Q", data, at)
+        assert not flags & ~3, f"neither a write nor a flush: {flags:#x}"
+        if at + (1 + count) * sector > len(data):
+            break
+        if count:
+            writes.append((place * sector, data[at + sector:at + (1 + count) * sector]))
+        at += (1 + count) * sector
+    return writes
+
+
 def test_saved_cut():
-    """The power goes while a state is written over an older one: one of them is whole, whenever that is."""
+    """The power goes while a state is written over an older one: one of them is whole, whenever that is.
+
+    Nothing of it depends on the clock: every write of one save is recorded, and the card is looked at as it was after each of them. Some cuts of a
+    real machine at random times are beside it."""
     fill_states(CUT_CARD)
     drive = f"if=sd,format=raw,file={CUT_CARD}"
 
@@ -1455,40 +1475,67 @@ def test_saved_cut():
         else:
             time.sleep(wait_for)
 
-    def state():
-        names = subprocess.run(["mdir", "-b", "-/", "-i", f"{CUT_CARD}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
-        name = next(n for n in names if n.lower().endswith(".s1"))
-        return subprocess.run(["mtype", "-i", f"{CUT_CARD}@@1M", name], stdout=subprocess.PIPE, check=True).stdout, any(n.lower().endswith(".s1.new") for n in names)
+    def state(card=CUT_CARD):
+        """What the state's name has, or nothing, and whether the new one's name is still there."""
+        listed = subprocess.run(["mdir", "-b", "-/", "-i", f"{card}@@1M", "::/saves"], stdout=subprocess.PIPE, check=True, text=True).stdout.split("\n")
+        names = {n.lower().rsplit("/", 1)[-1].partition(".")[2]: n for n in listed}
+        if "s1" not in names:
+            return b"", "s1.new" in names
+        # One that can't be read to its end isn't whole: whoever asks finds that out.
+        return subprocess.run(["mtype", "-i", f"{card}@@1M", names["s1"]], stdout=subprocess.PIPE).stdout, "s1.new" in names
 
-    log = run("saved", "keys", "ready", functools.partial(saves, False, None, 0), ("-drive", drive))
-    assert "not written" not in log
-    old, seen = state()[0], set()
+    def saved(name, again, drive):
+        log = run(name, "keys", "ready", functools.partial(saves, again, None, 0), ("-drive", drive))
+        assert "not written" not in log
+
+    def after_each_write(name, card):
+        """Saves over the state on this card. What it was like after each write, in short; and the card as it was between the two names."""
+        replay, middle, log = (card.with_name(f"{card.name}.{what}") for what in ("replay", "middle", "writes"))
+        shutil.copy(card, replay)
+        log.write_bytes(b"")
+        old, seen = state(card)[0], []
+        saved(name, True, f"if=sd,driver=blklogwrites,file.driver=raw,file.file.filename={card},log.driver=file,log.filename={log}")
+        new, both = state(card)
+        assert is_whole_state(new) and new != old and not both
+        with replay.open("r+b", buffering=0) as f:
+            for n, (place, data) in enumerate(writes_to(log)):
+                f.seek(place)
+                f.write(data)
+                now, both = state(replay)
+                assert now in (old, new), f"{name}, after write {n}: neither the old nor the new one, {len(now)} bytes"
+                was = ("old" if now == old else "new") + (", both names" if both else "")
+                if [was] != seen[-1:]:
+                    print(f"saved_cut: {name}, after write {n}: {was}")
+                    seen.append(was)
+                    if was == "new, both names":
+                        shutil.copy(replay, middle)
+        assert replay.read_bytes() == card.read_bytes(), "not all writes are in the log"
+        check_card(card, cut=True, behind=True)
+        replay.unlink()
+        log.unlink()
+        return seen, middle
+
+    saved("saved", False, drive)
+    old = state()[0]
     assert is_whole_state(old) and not is_whole_state(old[:-600] + bytes(600))
-    # When it is written depends on the computer: too early and too late come closer to each other until a cut is in the middle.
-    # In the middle is only between the writes of the two names, some tens of milliseconds. A computer whose own times differ by more doesn't meet them,
-    # so after a while the card gets much slower.
-    writes, whole = 60, (0.1, 2.5)
-    (early, late), cuts = whole, 0
-    while cuts < 8 or "half" not in seen and cuts < 20:
-        if cuts == 8 and "half" not in seen:
-            writes, whole = 10, (0.1, 9.0)
-            early, late = whole
-        after = random.Random(cuts).uniform(early, late)
-        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after, writes), ("-drive", drive))
-        now, half = state()
-        assert is_whole_state(now), f"cut {cuts}: neither the old nor the new one"
-        was = "new" if now != old else "half" if half else "old"
-        if "half" not in seen:
-            early, late = (after if was == "old" else early), (after if was == "new" else late)
-            if late - early < 0.1:
-                early, late = whole
-        print(f"saved_cut: after {after:.2f} s: {was}")
-        seen.add(was)
-        old, cuts = now, cuts + 1
-    assert "half" in seen, "never cut in the middle"
-    # A cut may leave two names for the same contents. The next one that is written brings that in order.
-    log = run("saved after the cuts", "keys", "ready", functools.partial(saves, True, None, 0), ("-drive", drive))
-    assert "not written" not in log and is_whole_state(state()[0]) and not state()[1]
+    seen, middle = after_each_write("saved over it", CUT_CARD)
+    # The menu's opening writes a state of its own before, which has another name.
+    assert seen == ["old", "old, both names", "new, both names", "new"], seen
+    # A cut in the middle leaves two names for the same contents. The next save brings that in order, and the power may go then, too: what it writes
+    # must not lie where the only good state is.
+    seen, again = after_each_write("saved after a cut between the names", middle)
+    assert seen[0] == "old, both names" and seen[-2:] == ["new, both names", "new"], seen
+    middle.unlink()
+    again.unlink()
+
+    for cut in range(3):
+        after = random.uniform(0.1, 2.5)
+        print(f"saved_cut: after {after:.2f} s")
+        run("saved, power cut", "keys", "ready", functools.partial(saves, True, after, 60), ("-drive", drive))
+        now = state()[0]
+        assert is_whole_state(now), f"cut after {after:.2f} s: neither the old nor the new one"
+    saved("saved after the cuts", True, drive)
+    assert is_whole_state(state()[0]) and not state()[1]
     check_card(CUT_CARD, cut=True, behind=True)
 
 
@@ -3391,10 +3438,15 @@ def harddisk(folder, step, qmp_path, wait, port):
             assert time.monotonic() < end, "no empty disks"
         quiet(answered)
         # A disk is read while others write, which throws away what is known of its place: far into it all of the way is gone again.
-        begun = wait.log().count("game in ")
+        begun, played = wait.log().count("game in "), wait.log().count("play /games/amiga/Heard.scp")
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.sendto(b"LB-ASK start|/games/amiga/Heard.scp", ("127.0.0.1", port))
-        time.sleep(0.05)
+            # The next question takes the place of this one, which has to have begun by then. A busy computer may need more than a moment, or lose it.
+            for _ in range(5):
+                s.sendto(b"LB-ASK start|/games/amiga/Heard.scp", ("127.0.0.1", port))
+                if wait("play /games/amiga/Heard.scp", played + 1, timeout=5):
+                    break
+            else:
+                raise AssertionError("the disk isn't started")
         # 4 s on a quick computer. The folder grows with every file, so a slow one needs longer and longer for each.
         end, n = time.monotonic() + 180, 0
         while not wait("game in ", begun + 1, timeout=0.01):
@@ -3899,6 +3951,20 @@ def neogeo(turn, qmp_path, wait, port):
     shows("the game", (0.003, 0.02))
     assert not answered(counter, 'Ok("64 \\"\\0\\0', timeout=1), "it stands still"
     if turn == 2:
+        press = functools.partial(keys.press, "127.0.0.1", port=port)
+        # Forward and back, and a picture of later, as in a system that is built in.
+        time.sleep(3)
+        press("[e2+4e", "@2", "]4e+e2")
+        assert wait("forward: "), "it doesn't go forward"
+        press("[e2+4b", "@2", "]4b+e2")
+        assert wait("back: "), "it doesn't go back"
+        gone, left = map(int, re.findall(r"back: (\d+) pictures in \d+ ms, (\d+) more in", wait.log())[-1])
+        assert gone > 0 and left > 0, (gone, left)
+        shows("the game after going back", (0.003, 0.02))
+        ask("options|", 'Ok("board europe | run-ahead as set (off)")')
+        ask("option|run-ahead|2", 'Ok("done")')
+        assert wait("run-ahead: 1 pictures") and wait("us for the mark and", timeout=90) and "run-ahead: off" not in wait.log(), "no picture of later"
+        shows("the game of later", (0.003, 0.02))
         ask("start|/games/neogeo/locked.zip", 'Ok("done")')
         assert wait("are encrypted"), "nothing said"
         ask(f"start|{game}", 'Ok("done")')
@@ -4323,6 +4389,110 @@ def joysticks(qmp_path, wait, port):
     assert wait("reset, as Ctrl+Alt+Del didn't start it again", timeout=60) and wait("it has begun ", begun + 1, timeout=30), "it stays hung"
     sees("the hung one anew", f"peek|/pc/memory|{0x7D00}", lambda text: text[:8] == "0" * 8, 60)
     assert "restart by" not in wait.log(), "all of Beam"
+
+
+def pads(qmp_path, wait, port):
+    """The page with what the controllers send, from the shell, from the bar and over a game that stands still: nothing pressed on it is for the menu, and it can be left with
+    the controller alone."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    _, ask = asker(wait, port)
+
+    def says(what, pattern, timeout=10):
+        """What the page knows, once it is that."""
+        end = time.monotonic() + timeout
+        while True:
+            before = wait.log().count("pads: 0 ")
+            press("^?")
+            assert wait("pads: 0 ", before + 1), "no answer"
+            time.sleep(0.1)
+            line = [line for line in wait.log().splitlines() if "pads: 0 " in line][-1]
+            if re.search(pattern, line):
+                return
+            assert time.monotonic() < end, f"{what}: {line}"
+
+    def shows(name):
+        """The width and height of what is orange as the buttons that are held, in parts of the screen."""
+        screenshot(qmp_path, name)
+        _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
+        return sum(p[0] > 0xD0 and 0x70 < p[1] < 0xA0 and p[2] < 0x30 for p in (dot(data, i) for i in range(len(data) // 3))) / (len(data) // 3)
+
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    press("^")
+    says("nobody looks", "not watched")
+    press(*typed("pads"), "=28")
+    says("the page", ", watched")
+    # A and the menu's button would close every other page.
+    press("^a", "^", "^a", "^", "^start", "^")
+    says("presses", r"\[0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, .*holds 0x0, .*, watched")
+    time.sleep(0.5)
+    calm = shows("qemu-pads")
+    press("^x+y+lb,16000,-3000,0,20000,200,0")
+    says("a stick and a trigger", r"holds 0x5c0, counts as 0x8, ")
+    time.sleep(0.5)
+    assert shows("qemu-pads") > calm + 0.01, "nothing is lit"
+    # Gone and back: what was counted stays.
+    press("^-")
+    says("pulled out", "gone, presses")
+    press("^a", "^")
+    says("back", r"there, presses \[0, 0, 0, 0, 3, .*came back 1, watched")
+    # A short B is only a press, a long one ends it, and then A is for the shell again.
+    press("^b", "@0.3", "^")
+    says("a short B", r"\[0, 0, 0, 0, 3, 1, .*, watched")
+    press("^b")
+    says("a long B", "not watched")
+    press("^")
+    # From the bar, where it comes back to; at once with the keyboard.
+    press("m", "@0.4", "C", "@0.2", "o")
+    says("from the bar", ", watched")
+    press("=29")
+    says("Escape", "not watched")
+    press("b", "@0.3")
+    # Over a game: it stands, and goes on from there.
+    ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    assert wait("it has begun "), "no game"
+    press("m", "@0.4", "r", "@0.3", "C", "@0.2", "o")
+    says("over a game", ", watched")
+    press("^a", "^", "^guide")
+    says("Guide held", "not watched")
+    press("^", "b", "@0.3")
+    ask("end", 'Ok("done")')
+    # One by radio, with the description and the reports of a real one.
+    press("^-", "=29", "@0.3")
+    press(*typed("pads"), "=28", "@0.5")
+
+    def air(kind, data=b""):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(b"LB-AIR" + kind + data, ("127.0.0.1", port))
+        time.sleep(0.05)
+
+    source = (ROOT / "crates/usb/tests/makers.rs").read_text().split("XBOX_BY_RADIO: &[u8] = &[")[1].split("];")[0]
+    description = bytes(int(n, 0) for n in re.findall(r"0x[0-9A-F]+|\d+", source))
+    report = lambda low=0, x=0x8000, y=0x8000: air(b"r", b"\1" + struct.pack("<4H2H4B", x, y, 0x8000, 0x8000, 0, 0, 0, low, 0, 0))
+    name = b"Xbox Wireless Controller"
+    connect = lambda: air(b"o", bytes([len(name)]) + name + description)
+    connect()
+    report(1)
+    report(0, 0xC000)
+    says("by radio", r'"Xbox Wireless Controller" Bluetooth, there, presses \[0, 0, 0, 0, 1, .*counts as 0x8, .*, watched')
+    air(b"c")
+    says("radio gone", '"Xbox Wireless Controller" Bluetooth, gone, ')
+    connect()
+    report(1)
+    says("radio back", r"Bluetooth, there, presses \[0, 0, 0, 0, 2, .*came back 1, watched")
+    report(3)
+    says("B by radio", "not watched")
+    air(b"c")
+
+
+PADS_CARD = ROOT / "target/test-pads-card.img"
+
+
+def test_pads():
+    fill_states(PADS_CARD)
+    log = run("pads", "systems", "ready", pads, ("-drive", f"if=sd,format=raw,file={PADS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
 
 
 def test_joysticks():
@@ -5646,6 +5816,14 @@ def app_files(_, wait, port):
     ask("read|/open/p1/video/red", 'Ok("2 \\"21')
     # Cores 2 and 3 are there for a file as for others.
     ask("read|/open/p4/video/hands", 'Ok("1 \\"3')
+    # And it goes back like others.
+    ask("write|/probe/video/x|0|40", 'Ok("done")')
+    time.sleep(2)
+    ask("write|/probe/video/x|0|120", 'Ok("done")')
+    time.sleep(1)
+    press("[e2+4b")
+    until_said("read|/probe/video/x", 'Ok("2 \\"40')
+    press("]4b+e2")
     # It goes on from its state.
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
@@ -6925,7 +7103,10 @@ def test_newest():
             if loud:
                 ask(f"set|volume|{loud}", 'Ok("done")')
                 assert wait(" saved in ", n + 1, timeout=20), "settings not saved"
+            n = wait.log().count("it has begun ")
             ask("start|/games/c64/Probe.prg", 'Ok("done")')
+            # Whoever leaves while it still loads leaves no state.
+            assert wait("it has begun ", n + 1), "it doesn't begin"
             ask(f"write|/c64/memory|{place}|{text}", 'Ok("done")')
         ends(ask, wait, port)
 
@@ -6939,17 +7120,21 @@ def test_newest():
         end = time.monotonic() + 40
         while not good():
             assert time.monotonic() < end, what
-            time.sleep(0.05)
+            time.sleep(0.01)
 
     def cut_settings(before, blocks, qmp_path, wait, port):
         """The power goes when so many blocks of the newer file are written."""
         ends(begins(wait, port, *before), wait, port)
         ask = asker(wait, port)[1]
         n = int(re.search(r"^settings (\d+)\s*$", wait.log(), re.M)[1]) + 1
-        slowly(qmp_path)
-        ask("set|volume|5", 'Ok("done")')
-        half = [n] * blocks + [n - 2] * (3 - blocks)
-        soon(lambda: half in map(numbers, files("beam-a.cfg", "beam-b.cfg").values()), f"never {blocks} blocks")
+        # Looked for where it lies: whoever asks mtools is too slow for half a second on a busy computer. After the first cut a part of it is new.
+        with open(NEWEST_CARD, "rb", buffering=0) as image:
+            at = [m.start() // 512 * 512 for m in re.finditer(rb"\nnumber (?:%d|%d)\n" % (n - 2, n), image.read())]
+            assert len(at) == 3 and at[2] - at[0] == 1024, at
+            slowly(qmp_path)
+            ask("set|volume|5", 'Ok("done")')
+            half = [n] * blocks + [n - 2] * (3 - blocks)
+            soon(lambda: numbers(os.pread(image.fileno(), 1536, at[0])) == half, f"never {blocks} blocks")
 
     def cut_state(before, qmp_path, wait, port):
         """The power goes as soon as something of the newer state is written."""
@@ -7145,7 +7330,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net", "newest")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -7220,7 +7405,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_clock, test_output, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

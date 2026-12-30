@@ -227,7 +227,7 @@ fn goes_back_to_a_mark() {
 fn goes_back_in_the_ring() {
     let mut with_memory = 0;
     for (name, mut e) in running() {
-        let (mut ring, mut all) = (Ring::new(32 << 20), Vec::new());
+        let (mut ring, mut all) = (Ring::new(32 << 20).unwrap(), Vec::new());
         for i in 0..60 {
             if !ring.mark(1, &mut e) {
                 break;
@@ -254,7 +254,7 @@ fn pictures_ahead_leave_nothing() {
     let mut tried = 0;
     for (name, mut e) in running().filter(|(_, e)| e.system().run_ahead().is_some()) {
         for n in 1..=2 {
-            let (mut plain, mut ring, mut other) = (e.clone(), Ring::new(8 << 20), Ring::new(8 << 20));
+            let (mut plain, mut ring, mut other) = (e.clone(), Ring::new(8 << 20).unwrap(), Ring::new(8 << 20).unwrap());
             [&mut e, &mut plain].into_iter().for_each(|e| e.set_drive_sound(3));
             let mut future = Vec::new();
             for i in 0..160 {

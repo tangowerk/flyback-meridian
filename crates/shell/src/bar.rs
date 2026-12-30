@@ -586,6 +586,7 @@ impl Shell {
                 l.rule();
                 l.sheet("Sound...", Sheet::Sound);
                 l.sheet("USB disks...", Sheet::Usb);
+                l.sheet("Controllers...", Sheet::Pads);
                 l.sheet("Diagnostics...", Sheet::Details);
                 l.sheet("Lag test...", Sheet::Lag);
                 l.sheet("System...", Sheet::System);

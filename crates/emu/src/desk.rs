@@ -18,7 +18,7 @@ const FAST_US: u64 = 14_000;
 const MARK_EVERY: u32 = 2;
 /// If a picture leaves no time for a mark the next one may, but at last there has to be one.
 const MARK_AT_LAST: u32 = 12;
-/// Memory for marks at most and at least, and what is left to the machine, which needs more now and then: for a state, or when it writes to a disk.
+/// Memory for marks at most, if the host doesn't say more, and at least, and what is left to the machine, which needs more now and then: for a state, or when it writes to a disk.
 const RING: usize = 10 << 20;
 const RING_LEAST: usize = 1 << 20;
 const LEFT: usize = 8 << 20;
@@ -34,6 +34,10 @@ pub trait Host {
     fn used(&self) -> usize;
     /// How many it could still get.
     fn free(&self) -> usize;
+    /// How many of them marks to go back to may take at most.
+    fn for_marks(&self) -> usize {
+        RING
+    }
     /// Who helps with a picture.
     fn crew(&self) -> &dyn Crew;
     /// Memory that code may run from, for the machine that is loaded, if there is any.
@@ -380,12 +384,15 @@ impl Desk {
             return false;
         }
         let memory = machine.memory().map_or(0, |m| size_of_val(m.words));
-        let size = host.free().saturating_sub(LEFT + 2 * first.len() + memory).min(RING);
-        if size < RING_LEAST {
-            self.ran.can = CanGoBack::NoRoom;
-            return false;
+        let mut size = host.free().saturating_sub(LEFT + 2 * first.len() + memory).min(host.for_marks());
+        // What is free may be in pieces.
+        while size >= RING_LEAST && self.ring.is_none() {
+            self.ring = Ring::new(size);
+            size /= 2;
         }
-        self.ring = Some(Ring::new(size));
+        if self.ring.is_none() {
+            self.ran.can = CanGoBack::NoRoom;
+        }
         false
     }
 

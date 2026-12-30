@@ -56,6 +56,7 @@ impl Values for Pc {
     }
 
     fn poke(&mut self, address: usize, value: u8) {
+        self.core.cpu.wake();
         self.core.cpu.mem[address] = value;
         self.core.cpu.changed(address as u32, 1);
     }

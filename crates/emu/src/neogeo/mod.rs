@@ -39,6 +39,8 @@ pub struct NeoGeo {
     state: Option<Vec<u8>>,
     changes: Option<Vec<u8>>,
     clock_is_set: bool,
+    /// How often somebody has kept what the batteries have.
+    fetched: u32,
     rate: u32,
     resampler: Rate,
 }
@@ -47,7 +49,7 @@ impl Clone for NeoGeo {
     /// Whoever copies one that is still loading gets one that never will be.
     fn clone(&self) -> Self {
         Self {
-            core: self.core.clone(), loader: None, progress: self.progress.clone(), sum: self.sum, state: self.state.clone(), changes: self.changes.clone(), clock_is_set: self.clock_is_set, rate: self.rate, resampler: self.resampler.clone(),
+            core: self.core.clone(), loader: None, progress: self.progress.clone(), sum: self.sum, state: self.state.clone(), changes: self.changes.clone(), clock_is_set: self.clock_is_set, fetched: self.fetched, rate: self.rate, resampler: self.resampler.clone(),
         }
     }
 }
@@ -74,7 +76,7 @@ impl NeoGeo {
     pub fn load(game: &Game, changes: Option<&[u8]>) -> Result<Self, Error> {
         let country = game.option(System::NeoGeo, COUNTRY);
         Ok(Self {
-            core: Core::new(Arc::new(Cart::default()), Arc::new(Bios::default())), loader: Some(Box::new(Loader::new(game.name, country))), progress: Progress::Starting, sum: 0, state: None, changes: changes.map(Vec::from), clock_is_set: false, rate: 0,
+            core: Core::new(Arc::new(Cart::default()), Arc::new(Bios::default())), loader: Some(Box::new(Loader::new(game.name, country))), progress: Progress::Starting, sum: 0, state: None, changes: changes.map(Vec::from), clock_is_set: false, fetched: 0, rate: 0,
             resampler: Rate::default(),
         })
     }
@@ -255,14 +257,24 @@ impl Machine for NeoGeo {
     }
 
     fn mark(&mut self, out: &mut Vec<u8>) -> bool {
-        if self.loader.is_none() {
-            *out = self.core.save(take(out));
+        if self.loader.is_some() || self.core.board.cart.sound.is_empty() {
+            return false;
         }
-        self.loader.is_none()
+        out.push(self.core.board.written as u8);
+        out.extend(self.fetched.to_le_bytes());
+        self.resampler.mark(&self.core.board.sound.out, out);
+        *out = self.core.save(take(out));
+        true
     }
 
     fn back_to(&mut self, mark: &[u8]) -> Result<(), Error> {
-        self.core = self.core.restored(mark).ok_or(Error::State)?;
+        let mut r = Reader(mark);
+        let written = r.byte()? != 0;
+        // What somebody has kept since then is of later.
+        let later = r.number()? != self.fetched;
+        self.resampler.back_to(&mut r, &mut self.core.board.sound.out)?;
+        self.core.back_to(r.0).then_some(()).ok_or(Error::State)?;
+        self.core.board.written = written | later;
         Ok(())
     }
 
@@ -271,7 +283,9 @@ impl Machine for NeoGeo {
     }
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
-        take(&mut self.core.board.written).then(|| self.changes())
+        let written = take(&mut self.core.board.written);
+        self.fetched = self.fetched.wrapping_add(written as u32);
+        written.then(|| self.changes())
     }
 
     fn inside(&mut self) -> &mut dyn Inside {

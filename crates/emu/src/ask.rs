@@ -29,7 +29,7 @@ pub enum Ask<'a> {
     Insert { drive: usize, disk: Option<usize> },
     /// `Option<Vec<u8>>`: what was written to the disks, out of a state.
     Changes { system: System, state: &'a [u8] },
-    /// Like `Picture`, for one that is built in: more than one picture, or one of before. Behind the report comes a `Ran`.
+    /// Like `Picture`: more than one picture, or one of before. Behind the report comes a `Ran`.
     Run(Run),
 }
 

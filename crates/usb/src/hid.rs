@@ -277,6 +277,8 @@ fn axis(usage: u32) -> Option<usize> {
     }
 }
 
+/// On the page of a remote's keys.
+const RECORD: u32 = 0xC_00B2;
 const BUTTONS: usize = 24;
 
 /// What the buttons mean, from number 1 on. The specification leaves that open; these orders are the common ones, by the
@@ -361,6 +363,8 @@ pub(crate) struct Hid {
     hat: Field,
     cross: [Field; 4],
     buttons: [Field; BUTTONS],
+    /// Of its own kind on an Xbox controller by radio: a remote's key for recording.
+    share: Field,
     array: Array,
     order: Order,
     /// The axes of the right stick and of the triggers.
@@ -380,7 +384,7 @@ impl Hid {
     /// None if it isn't a gamepad or joystick. `number`: which one from 0, if there are several.
     pub fn new(descriptor: &[u8], vendor: u16, product: u16, number: usize) -> Option<Self> {
         let mut pad = Self {
-            axes: Default::default(), hat: Field::default(), cross: Default::default(), buttons: Default::default(),
+            axes: Default::default(), hat: Field::default(), cross: Default::default(), buttons: Default::default(), share: Field::default(),
             array: Array::default(), order: COMMON, right: None, triggers: None, ids: false, len: 0, values: [0; 8], held: 0, listed: 0,
             arrows: Buttons::NONE, pushed: Buttons::NONE,
         };
@@ -466,6 +470,7 @@ impl Hid {
             let (Some(field), Some(usage)) = (global.field(start, number), usages.get(number)) else { return };
             let place = match usage {
                 HAT => Some(&mut self.hat),
+                RECORD => Some(&mut self.share),
                 _ if CROSS.contains(&usage) => self.cross.get_mut((usage - CROSS.start()) as usize),
                 _ if usage & 0xFFFF_0000 == BUTTON => (usage as u16 as usize).checked_sub(1).and_then(|n| self.buttons.get_mut(n)),
                 _ => axis(usage).map(|a| &mut self.axes[a]),
@@ -505,7 +510,7 @@ impl Hid {
         if let Some(value) = self.hat.read(id, data) {
             (self.arrows, known) = (hat(&self.hat, value), true);
         }
-        for (field, button) in self.cross.iter().zip(CROSS_BUTTONS) {
+        for (field, button) in self.cross.iter().zip(CROSS_BUTTONS).chain([(&self.share, B::SHARE)]) {
             if let Some(value) = field.read(id, data) {
                 self.pushed = Buttons(self.pushed.0 & !button.0) | button.when(value != 0);
                 known = true;
@@ -535,15 +540,16 @@ impl Hid {
         let value = |at: usize| if self.axes[at].size > 0 { self.axes[at].scaled(self.values[at]) } else { 0x8000 };
         let stick = |x, y| Stick { x: (value(x) ^ 0x8000) as i16, y: (value(y) ^ 0x8000) as i16 };
         let down = self.held | self.listed;
-        let mut buttons = self.arrows | self.pushed;
-        for (number, &button) in self.order.iter().enumerate() {
+        let (mut buttons, mut unknown) = (self.arrows | self.pushed, down);
+        for (number, &button) in self.order.iter().enumerate().filter(|(_, b)| **b != B::NONE) {
             buttons |= button.when(down >> number & 1 != 0);
+            unknown &= !(1 << number);
         }
         let triggers = match self.triggers {
             Some([left, right]) => [(value(left) >> 8) as u8, (value(right) >> 8) as u8],
             None => [Buttons::LEFT_TRIGGER, Buttons::RIGHT_TRIGGER].map(|t| if buttons.has(t) { 255 } else { 0 }),
         };
-        Pad::new(buttons, stick(X, Y), self.right.map_or(Stick::default(), |[x, y]| stick(x, y)), triggers)
+        Pad { unknown, ..Pad::new(buttons, stick(X, Y), self.right.map_or(Stick::default(), |[x, y]| stick(x, y)), triggers) }
     }
 }
 

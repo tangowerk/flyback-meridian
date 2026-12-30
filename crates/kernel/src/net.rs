@@ -145,7 +145,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                         let only = sender.map(|(_, session, _)| session);
                         picture.count(data.len());
                         #[cfg(feature = "test-keys")]
-                        if osd::test_key(keys, data) {
+                        if osd::test_key(keys, data) || bluetooth.pretend(data, keys, &mut osd.beam.door.air) {
                             continue;
                         }
                         if !osd.beam.receiving {

@@ -29,6 +29,9 @@ impl Buttons {
     /// The sticks, pressed down.
     pub const LEFT_STICK: Self = Self(1 << 15);
     pub const RIGHT_STICK: Self = Self(1 << 16);
+    /// Also capture. Games have no use for it.
+    pub const SHARE: Self = Self(1 << 17);
+    pub const COUNT: usize = 18;
 
     /// All of `others`.
     pub fn has(self, others: Self) -> bool {
@@ -67,13 +70,13 @@ impl BitAnd for Buttons {
 }
 
 /// How far a stick must be tilted to be a direction, and how far back until it is none again. Of 32768.
-const TILTED: u32 = 14_000;
+pub const TILTED: u32 = 14_000;
 const UPRIGHT: u32 = 10_000;
 /// In the menu a touch by accident does more harm.
 const MENU_TILTED: u32 = 20_000;
 const MENU_UPRIGHT: u32 = 14_000;
 /// Worn sticks rest this far from their middle.
-const DEAD_ZONE: u32 = 8000;
+pub const DEAD_ZONE: u32 = 8000;
 const FULL: u32 = 32_767;
 
 /// Right and down are positive.
@@ -149,15 +152,17 @@ pub struct Pad {
     pub right: Stick,
     /// Left and right, 255 is pulled all the way.
     pub triggers: [u8; 2],
+    /// Held, but nobody knows what they are: bit 0 is the first button in the controller's own order.
+    pub unknown: u32,
 }
 
 /// From here on a trigger is a button.
-const PULLED: u8 = 64;
+pub const PULLED: u8 = 64;
 
 impl Pad {
-    pub(crate) fn new(buttons: Buttons, left: Stick, right: Stick, triggers: [u8; 2]) -> Self {
+    pub fn new(buttons: Buttons, left: Stick, right: Stick, triggers: [u8; 2]) -> Self {
         let pulled = Buttons::LEFT_TRIGGER.when(triggers[0] >= PULLED) | Buttons::RIGHT_TRIGGER.when(triggers[1] >= PULLED);
-        Self { buttons: buttons | pulled, left, right, triggers }
+        Self { buttons: buttons | pulled, left, right, triggers, unknown: 0 }
     }
 
     /// What it means in the menu. `stick`: the stick's direction, see `Stick::arrow`.

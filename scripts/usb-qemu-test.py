@@ -519,6 +519,35 @@ def two(kernel, folder):
     rig.end()
 
 
+def page(kernel, folder):
+    """What the page that shows the controllers has to say: every press, how far a stick and a trigger are, and that one was gone."""
+    rig = Pads(kernel, folder)
+    new = lambda: usb_pads.Device(folder, "x", (0x045E, 0x0B12), usb_pads.XBOX_ONE)
+    pad = rig.put(new(), 1)
+    pad.wait(lambda d: len(d.told) >= 3)
+
+    def says(pattern, act):
+        since = len(rig.log)
+        act()
+        rig.expect(rf"page 0: {pattern}", 10, since)
+
+    def state(low=0, high=0, left=0, x=0, y=0):
+        return [0x20, 0, 1, 14, low, high, *left.to_bytes(2, "little"), 0, 0, *x.to_bytes(2, "little", signed=True), *y.to_bytes(2, "little", signed=True), 0, 0, 0, 0]
+
+    presses = lambda a, lt=0: rf"presses \[0, 0, 0, 0, {a}, 0, 0, 0, 0, 0, {lt}, .*\]"
+    says(presses(1), lambda: pad.say(*state(0x10)))
+    pad.say(*state())
+    says(presses(2), lambda: pad.say(*state(0x10)))
+    pad.say(*state())
+    # A stick half way is a direction, a trigger with more than a quarter of its way is a button.
+    says(presses(2, 1) + r", sticks 16384 -1 0 -1, counts as 0x8, triggers \[128, 0\], gone false, came back 0", lambda: pad.say(*state(left=512, x=16384)))
+    says(presses(2, 1) + ", .*gone true", lambda: rig.take(pad))
+    pad = rig.put(new(), 1)
+    pad.wait(lambda d: len(d.told) >= 3)
+    says(presses(3, 1) + ", .*gone false, came back 1", lambda: pad.say(*state(0x10)))
+    rig.end()
+
+
 def alike(kernel, folder):
     """Two of a kind are told apart by their sockets; and two in one plug."""
     rig = Pads(kernel, folder)
@@ -582,7 +611,7 @@ def shy(kernel, folder):
 
 
 # These need a QEMU that was built with usbredir.
-PADS = [two, alike, shy, broken]
+PADS = [two, page, alike, shy, broken]
 TESTS = [superspeed, high, hub, mouse, early, several, exfat, formatted, pulled, *PADS]
 
 
