@@ -1,7 +1,7 @@
 //! Commands to the chip and what comes back.
 
 use crate::{desk::Desk, link::Link, packet::{Packet, Packets}};
-use alloc::{boxed::Box, collections::VecDeque, rc::Rc, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::{cell::RefCell, fmt, future::poll_fn, task::Poll};
 
 const COMMAND: u8 = 1;
@@ -12,7 +12,7 @@ const HARDWARE_ERROR: u8 = 0x10;
 const PATIENCE_US: u64 = 1_000_000;
 /// Taken from the wire in one turn.
 const PIECE: usize = 256;
-/// Events that nobody has asked for yet; the oldest go first.
+/// Events that are kept; the oldest go first.
 const NEWS: usize = 32;
 
 /// The serial line to the chip. Nothing in it waits.
@@ -68,69 +68,93 @@ impl fmt::Display for Error {
 pub struct Radio {
     pub wire: Box<dyn Wire>,
     packets: Packets,
-    news: VecDeque<Packet>,
+    /// Events that nobody has asked for yet: codes and contents.
+    news: Vec<(u8, Vec<u8>)>,
     pub(crate) links: Vec<Link>,
+    /// Packets that the chip has room for.
+    pub(crate) room: u16,
     pub(crate) desk: Rc<RefCell<Desk>>,
 }
 
+// Whatever waits is compiled once, not for each kind of answer: it counts in the kernel's size.
 impl Radio {
-    pub fn new(wire: Box<dyn Wire>) -> Self {
-        Self { wire, packets: Packets::default(), news: VecDeque::new(), links: Vec::new(), desk: Rc::default() }
+    pub fn new(wire: Box<dyn Wire>, desk: Rc<RefCell<Desk>>) -> Self {
+        Self { wire, packets: Packets::default(), news: Vec::new(), links: Vec::new(), room: 1, desk }
     }
 
-    /// Bytes from the wire that belonged to nothing.
-    pub fn strange(&self) -> u32 {
-        self.packets.strange
+    /// Takes what has come. True: something has.
+    fn hear(&mut self) -> bool {
+        let packet = (0..PIECE).map_while(|_| self.wire.receive()).find_map(|byte| self.packets.take(byte));
+        match packet {
+            Some(Packet::Event { code, data }) => {
+                if self.is_of_use(code, &data) {
+                    if self.news.len() == NEWS {
+                        self.news.remove(0);
+                    }
+                    self.news.push((code, data));
+                }
+                true
+            }
+            Some(Packet::Data { handle, data }) => {
+                self.take(handle, &data);
+                true
+            }
+            None => false,
+        }
     }
 
-    pub(crate) fn hear(&mut self) -> Option<Packet> {
-        (0..PIECE).map_while(|_| self.wire.receive()).find_map(|byte| self.packets.take(byte)).and_then(|p| self.sort(p))
-    }
-
-    /// Asks once per turn until there is an answer; `None` after `us`.
-    pub(crate) async fn wait<T>(&mut self, us: u64, mut answer: impl FnMut(&mut Self) -> Option<T>) -> Option<T> {
+    /// Asks once per turn until `done` says yes. False: it didn't in so many microseconds.
+    pub(crate) async fn wait(&mut self, us: u64, done: &mut dyn FnMut(&mut Self) -> bool) -> bool {
         let end = self.wire.now() + us;
-        poll_fn(|_| match answer(self) {
-            None if self.wire.now() < end => Poll::Pending,
-            answer => Poll::Ready(answer),
+        poll_fn(|_| {
+            self.hear();
+            if done(self) {
+                Poll::Ready(true)
+            } else if self.wire.now() < end {
+                Poll::Pending
+            } else {
+                Poll::Ready(false)
+            }
         })
         .await
     }
 
     pub async fn pause(&mut self, us: u64) {
-        self.wait::<()>(us, |_| None).await;
+        self.wait(us, &mut |_| false).await;
     }
 
     /// Until the next turn of the main loop.
     pub(crate) async fn turn(&mut self) {
-        let mut done = false;
-        poll_fn(|_| if core::mem::replace(&mut done, true) { Poll::Ready(()) } else { Poll::Pending }).await;
+        let mut turns = 0;
+        self.wait(u64::MAX / 2, &mut |_| {
+            turns += 1;
+            turns == 2
+        })
+        .await;
     }
 
-    /// Waits for an event that `answer` knows; the others stay for later.
-    pub(crate) async fn event<T>(&mut self, us: u64, answer: impl Fn(u8, &[u8]) -> Option<T>) -> Option<T> {
-        self.wait(us, |r| {
-            if let Some(packet) = r.hear() {
-                r.keep(packet);
-            }
-            let (at, found) = r.news.iter().enumerate().find_map(|(i, p)| match p {
-                Packet::Event { code, data } => Some((i, answer(*code, data)?)),
-                Packet::Data { .. } => None,
-            })?;
-            r.news.remove(at);
-            Some(found)
+    /// Takes the first event out that `is` knows.
+    pub(crate) fn event(&mut self, is: &dyn Fn(u8, &[u8]) -> bool) -> Option<Vec<u8>> {
+        let at = self.news.iter().position(|(code, data)| is(*code, data))?;
+        Some(self.news.remove(at).1)
+    }
+
+    /// Waits for it.
+    pub(crate) async fn await_event(&mut self, us: u64, is: &dyn Fn(u8, &[u8]) -> bool) -> Option<Vec<u8>> {
+        let mut found = None;
+        self.wait(us, &mut |r| {
+            found = r.event(is);
+            found.is_some()
         })
-        .await
+        .await;
+        found
     }
 
     pub(crate) async fn send(&mut self, packet: &[u8]) {
         let mut sent = 0;
-        self.wait(PATIENCE_US, |r| {
+        self.wait(PATIENCE_US, &mut |r| {
             sent += r.wire.send(&packet[sent..]);
-            if let Some(packet) = r.hear() {
-                r.keep(packet);
-            }
-            (sent == packet.len()).then_some(())
+            sent == packet.len()
         })
         .await;
     }
@@ -143,55 +167,52 @@ impl Radio {
         self.links.clear();
     }
 
-    /// The next packet that isn't an answer, for so long.
-    pub async fn next(&mut self, us: u64) -> Option<Packet> {
-        self.wait(us, |r| r.news.pop_front().or_else(|| r.hear())).await
-    }
-
     /// Changes the speed at our end, once everything has left.
     pub async fn set_speed(&mut self, speed: u32) {
-        self.wait(PATIENCE_US, |r| r.wire.is_sent().then_some(())).await;
+        self.wait(PATIENCE_US, &mut |r| r.wire.is_sent()).await;
         self.wire.set_speed(speed);
     }
 
     /// Sends a command and waits for its answer, which comes without the number that says that all is well.
     pub async fn command(&mut self, command: u16, with: &[u8]) -> Result<Vec<u8>, Error> {
         let [low, high] = command.to_le_bytes();
-        let mut message = Vec::with_capacity(4 + with.len());
-        message.extend([COMMAND, low, high, with.len() as u8]);
-        message.extend(with);
-        let mut sent = 0;
-        let answer = self.wait(PATIENCE_US, |r| {
-            sent += r.wire.send(&message[sent..]);
-            let packet = r.hear()?;
-            let Packet::Event { code, data } = &packet else {
-                r.keep(packet);
-                return None;
-            };
-            match (*code, &data[..]) {
-                (COMPLETE, [_, a, b, why, rest @ ..]) if [*a, *b] == [low, high] => Some(if *why == 0 { Ok(rest.to_vec()) } else { Err(Error::Refused(command, *why)) }),
-                (STATUS, [why, _, a, b, ..]) if [*a, *b] == [low, high] => Some(if *why == 0 { Ok(Vec::new()) } else { Err(Error::Refused(command, *why)) }),
-                (HARDWARE_ERROR, [why, ..]) => Some(Err(Error::Broken(*why))),
-                // Of a question that was given up.
-                (COMPLETE | STATUS, _) => None,
-                _ => {
-                    r.keep(packet);
-                    None
-                }
+        let mut message = Vec::from([COMMAND, low, high, with.len() as u8]);
+        message.extend_from_slice(with);
+        // Of a question that was given up.
+        while self.event(&|code, _| matches!(code, COMPLETE | STATUS)).is_some() {}
+        self.send(&message).await;
+        let is = |code, data: &[u8]| match (code, data) {
+            (COMPLETE, [_, a, b, ..]) | (STATUS, [_, _, a, b, ..]) => (*a, *b) == (low, high),
+            (code, _) => code == HARDWARE_ERROR,
+        };
+        let mut answer = self.await_event(PATIENCE_US, &is).await.ok_or(Error::Silent(command))?;
+        // The status alone comes as status, room, command; an answer as room, command, status, answer.
+        let why = match answer[..] {
+            [_, a, b, why, ..] if (a, b) == (low, high) => {
+                answer.drain(..4);
+                why
             }
-        });
-        answer.await.unwrap_or(Err(Error::Silent(command)))
+            [why, _, a, b, ..] if (a, b) == (low, high) => {
+                answer.clear();
+                why
+            }
+            _ => return Err(Error::Broken(answer.first().copied().unwrap_or(0))),
+        };
+        if why == 0 { Ok(answer) } else { Err(Error::Refused(command, why)) }
     }
 
-    /// The first `N` bytes of an answer.
-    pub async fn ask<const N: usize>(&mut self, command: u16, with: &[u8]) -> Result<[u8; N], Error> {
-        self.command(command, with).await?.first_chunk().copied().ok_or(Error::Short(command))
-    }
-
-    pub(crate) fn keep(&mut self, packet: Packet) {
-        if self.news.len() == NEWS {
-            self.news.pop_front();
+    /// Several commands whose answers say nothing.
+    pub(crate) async fn commands(&mut self, all: &[(u16, &[u8])]) -> Result<(), Error> {
+        for (command, with) in all {
+            self.command(*command, with).await?;
         }
-        self.news.push_back(packet);
+        Ok(())
+    }
+
+    /// The specification's "e": AES with all bytes backwards. The chip computes it.
+    pub(crate) async fn aes(&mut self, key: &[u8; 16], block: &[u8; 16]) -> Result<[u8; 16], Error> {
+        const LE_ENCRYPT: u16 = 0x2017;
+        let answer = self.command(LE_ENCRYPT, &[*key, *block].concat()).await?;
+        answer.first_chunk().copied().ok_or(Error::Short(LE_ENCRYPT))
     }
 }

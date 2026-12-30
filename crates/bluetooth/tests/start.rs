@@ -1,6 +1,8 @@
 mod chip;
 
 use chip::{Line, run};
+use std::rc::Rc;
+
 use luneo_beam_bluetooth::{About, Around, Error, Kind, Packets, Radio, own_address, scan, start};
 
 const ADDRESS: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];
@@ -8,7 +10,7 @@ const ADDRESS: [u8; 6] = [2, 0x11, 0x22, 0x33, 0x44, 0x55];
 const PATCH: &[u8] = &[0x4C, 0xFC, 5, 1, 2, 3, 4, 5, 0x4C, 0xFC, 0, 0x4E, 0xFC, 4, 0xFF, 0xFF, 0xFF, 0xFF];
 
 fn try_start(line: &Line, patch: Option<&[u8]>) -> Result<About, Error> {
-    let mut radio = Radio::new(Box::new(line.clone()));
+    let mut radio = Radio::new(Box::new(line.clone()), Rc::default());
     run(line, start(&mut radio, patch, ADDRESS))
 }
 
@@ -16,7 +18,7 @@ fn try_start(line: &Line, patch: Option<&[u8]>) -> Result<About, Error> {
 fn starts_with_a_patch() {
     let line = Line::default();
     let about = try_start(&line, Some(PATCH)).unwrap();
-    assert_eq!(about, About { version: 9, manufacturer: 0x131, firmware: 0x6119, build: 0x15A, curves: true, room: (1021, 8), le_room: (251, 8) });
+    assert_eq!(about, About { build: 0x15A, curves: true, room: 8 });
     let chip = line.0.borrow();
     assert!(chip.patched && chip.ours == 3_000_000 && chip.its == 3_000_000);
     assert_eq!(chip.address, [0x55, 0x44, 0x33, 0x22, 0x11, 2]);
@@ -50,13 +52,13 @@ fn says_what_got_no_answer() {
 }
 
 fn call(address: u8, kind: u8, parts: &[u8]) -> Vec<u8> {
-    chip::call_of([address, 0, 0, 0, 0, 0xC0], kind, parts)
+    chip::call_of([address, 0, 0, 0, 0, 0xC0], kind, true, parts)
 }
 
 fn look(around: Vec<Vec<u8>>) -> Around {
     let line = Line::default();
     line.0.borrow_mut().around = around;
-    let mut radio = Radio::new(Box::new(line.clone()));
+    let mut radio = Radio::new(Box::new(line.clone()), Rc::default());
     run(&line, async {
         start(&mut radio, None, ADDRESS).await.unwrap();
         scan(&mut radio, 2).await.unwrap()

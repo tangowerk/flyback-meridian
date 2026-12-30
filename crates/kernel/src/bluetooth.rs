@@ -60,7 +60,8 @@ impl Bluetooth {
         Self { state: State::Off, desk, devices: Vec::new() }
     }
 
-    /// Call in every turn of the main loop.
+    /// Call in every turn of the main loop. Rarely more than a look at two things: it needn't be in there.
+    #[inline(never)]
     pub fn poll(&mut self, wanted: bool, mac: [u8; 6], keys: &Keys, shelf: &mut Shelf) {
         match &mut self.state {
             State::Off if wanted => self.state = State::Reads(Vec::new()),
@@ -68,7 +69,7 @@ impl Bluetooth {
             _ if !wanted => {
                 self.state = State::Off;
                 stop();
-                self.desk.borrow_mut().news.clear();
+                while self.desk.borrow_mut().take_news().is_some() {}
                 self.devices.drain(..).for_each(|d| d.gone(keys));
                 println!("bluetooth: off");
             }
@@ -90,7 +91,7 @@ impl Bluetooth {
             State::On(flow) => {
                 _ = flow.as_mut().poll(&mut Context::from_waker(Waker::noop()));
                 loop {
-                    let news = self.desk.borrow_mut().news.pop_front();
+                    let news = self.desk.borrow_mut().take_news();
                     let Some(news) = news else { break };
                     self.hear(news, keys);
                 }
@@ -98,6 +99,7 @@ impl Bluetooth {
         }
     }
 
+    #[inline(never)]
     fn hear(&mut self, news: News, keys: &Keys) {
         match news {
             News::Ready(about) => println!("bluetooth: ready, {about:?}"),

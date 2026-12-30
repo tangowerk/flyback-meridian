@@ -1,7 +1,7 @@
 //! What the system wants of the radio, and what it hears of it. The radio's flow and the main loop share it.
 
 use crate::{attributes::Input, link::Peer, pairing::Bond, radio::Error, scan::Kind, start::About};
-use alloc::{collections::VecDeque, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 
 /// Reports that nobody has fetched; the oldest go first.
 const MOST: usize = 64;
@@ -50,17 +50,26 @@ pub struct Desk {
     pub bonds: Vec<Bond>,
     pub found: Vec<Found>,
     /// For the device in use with this number: handle and report.
-    pub messages: VecDeque<(u16, u16, Vec<u8>)>,
-    pub news: VecDeque<News>,
+    pub messages: Vec<(u16, u16, Vec<u8>)>,
+    pub(crate) news: Vec<News>,
+}
+
+/// The oldest one.
+pub(crate) fn first<T>(list: &mut Vec<T>) -> Option<T> {
+    if list.is_empty() { None } else { Some(list.remove(0)) }
 }
 
 impl Desk {
+    pub fn take_news(&mut self) -> Option<News> {
+        first(&mut self.news)
+    }
+
     pub(crate) fn tell(&mut self, news: News) {
         if self.news.len() >= MOST
             && let Some(at) = self.news.iter().position(|n| matches!(n, News::Report { .. }))
         {
             self.news.remove(at);
         }
-        self.news.push_back(news);
+        self.news.push(news);
     }
 }

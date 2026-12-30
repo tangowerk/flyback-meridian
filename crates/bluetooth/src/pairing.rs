@@ -5,7 +5,6 @@
 //! newer way.
 
 use crate::{link::{PAIRING, Peer}, radio::{Error, Radio}};
-use aes::{Aes128Enc, cipher::{BlockCipherEncrypt, KeyInit}};
 use alloc::vec::Vec;
 
 const REQUEST: u8 = 1;
@@ -44,31 +43,25 @@ pub struct Bond {
 
 impl Bond {
     /// Whether it is this device that calls.
-    pub fn is(&self, who: Peer) -> bool {
+    pub(crate) async fn is(&self, who: Peer, radio: &mut Radio) -> Result<bool, Error> {
         // The two highest bits of a random address: 01 if it can be recognised by a key.
-        self.peer == who || who.random && who.address[5] >> 6 == 1 && self.identity != [0; 16] && {
-            let [hash @ .., r0, r1, r2] = who.address;
-            let mut block = [0; 16];
-            block[..3].copy_from_slice(&[r0, r1, r2]);
-            encrypt(&self.identity, block)[..3] == hash
+        if self.peer == who || !who.random || who.address[5] >> 6 != 1 || self.identity == [0; 16] {
+            return Ok(self.peer == who);
         }
+        let [hash @ .., r0, r1, r2] = who.address;
+        let mut block = [0; 16];
+        block[..3].copy_from_slice(&[r0, r1, r2]);
+        Ok(radio.aes(&self.identity, &block).await?[..3] == hash)
     }
 }
 
-/// The specification's "e": AES with all bytes backwards.
-fn encrypt(key: &[u8; 16], mut block: [u8; 16]) -> [u8; 16] {
-    let mut key = *key;
-    key.reverse();
-    block.reverse();
-    let mut block = block.into();
-    Aes128Enc::new(&key.into()).encrypt_block(&mut block);
-    let mut block: [u8; 16] = block.into();
-    block.reverse();
-    block
+fn mix(mut a: [u8; 16], b: [u8; 16]) -> [u8; 16] {
+    a.iter_mut().zip(b).for_each(|(a, b)| *a ^= b);
+    a
 }
 
 /// "c1" with a key of zeros: a promise of a random number that can't be changed afterwards.
-fn promise(random: [u8; 16], request: &[u8; 7], response: &[u8; 7], us: Peer, them: Peer) -> [u8; 16] {
+async fn promise(radio: &mut Radio, random: [u8; 16], request: &[u8; 7], response: &[u8; 7], us: Peer, them: Peer) -> Result<[u8; 16], Error> {
     let mut first = [us.random as u8; 16];
     first[1] = them.random as u8;
     first[2..9].copy_from_slice(request);
@@ -76,19 +69,12 @@ fn promise(random: [u8; 16], request: &[u8; 7], response: &[u8; 7], us: Peer, th
     let mut second = [0; 16];
     second[..6].copy_from_slice(&them.address);
     second[6..12].copy_from_slice(&us.address);
-    let with = |a: [u8; 16], b: [u8; 16]| encrypt(&[0; 16], core::array::from_fn(|i| a[i] ^ b[i]));
-    with(with(random, first), second)
+    let half = radio.aes(&[0; 16], &mix(random, first)).await?;
+    radio.aes(&[0; 16], &mix(half, second)).await
 }
 
-/// "s1" with a key of zeros: the key for now.
-fn first_key(theirs: [u8; 16], ours: [u8; 16]) -> [u8; 16] {
-    let mut both = ours;
-    both[8..].copy_from_slice(&theirs[..8]);
-    encrypt(&[0; 16], both)
-}
-
-fn random<const N: usize>() -> Result<[u8; N], Error> {
-    let mut out = [0; N];
+fn random() -> Result<[u8; 16], Error> {
+    let mut out = [0; 16];
     getrandom::fill(&mut out).map_err(|_| Error::Pairing("no random numbers"))?;
     Ok(out)
 }
@@ -100,22 +86,24 @@ impl Radio {
         with.extend(name);
         with.extend(key);
         self.command(LE_ENCRYPT_LINK, &with).await?;
-        let done = self.event(PATIENCE_US, |code, data| match (code, data) {
-            (ENCRYPTED, [why, low, high, on]) if u16::from_le_bytes([*low, *high]) == handle => Some(*why == 0 && *on != 0),
-            (KEY_CHANGED, [why, low, high]) if u16::from_le_bytes([*low, *high]) == handle => Some(*why == 0),
-            _ => None,
-        });
-        Ok(done.await == Some(true))
+        // Why not, its handle, and whether it is on; the second event has no such thing.
+        let is = |code, data: &[u8]| matches!(code, ENCRYPTED | KEY_CHANGED) && data.get(1..3) == Some(&handle.to_le_bytes());
+        Ok(self.await_event(PATIENCE_US, &is).await.is_some_and(|e| e[0] == 0 && e.get(3) != Some(&0)))
     }
 
-    async fn next_key<const N: usize>(&mut self, handle: u16, kind: u8) -> Result<[u8; N], Error> {
+    /// The next message, which has to be of this kind: always 16 bytes, whatever is meant to be in it.
+    async fn next_key(&mut self, handle: u16, kind: u8, len: usize) -> Result<[u8; 16], Error> {
         loop {
             let message = self.told(handle, PAIRING, PATIENCE_US).await.ok_or(Error::Pairing("it doesn't go on"))?;
             match message[..] {
                 [FAILED, ..] => return Err(Error::Pairing("it says no")),
                 // "Please pair": we are at it.
                 [0x0B, ..] => {}
-                [k, ref rest @ ..] if k == kind => return rest.try_into().map_err(|_| Error::Pairing("a message of the wrong length")),
+                [k, ref rest @ ..] if k == kind && rest.len() == len => {
+                    let mut key = [0; 16];
+                    key[..len].copy_from_slice(rest);
+                    return Ok(key);
+                }
                 _ => return Err(Error::Pairing("a message out of turn")),
             }
         }
@@ -133,70 +121,45 @@ impl Radio {
         let mut request = [REQUEST; 7];
         request[1..].copy_from_slice(&how);
         self.give(handle, REQUEST, &how).await;
-        let theirs: [u8; 6] = self.next_key(handle, RESPONSE).await?;
+        let theirs = self.next_key(handle, RESPONSE, 6).await?;
         let mut response = [RESPONSE; 7];
-        response[1..].copy_from_slice(&theirs);
-        let [_, _, _, longest, ours, its] = theirs;
+        response[1..].copy_from_slice(&theirs[..6]);
+        let [_, _, _, longest, ours, its, ..] = theirs;
         if longest < WHOLE || its & 1 == 0 {
             return Err(Error::Pairing("it doesn't keep whole keys"));
         }
 
-        let random_of_ours = random::<16>()?;
-        self.give(handle, CONFIRM, &promise(random_of_ours, &request, &response, us, them)).await;
-        let promised: [u8; 16] = self.next_key(handle, CONFIRM).await?;
+        let random_of_ours = random()?;
+        let promised = promise(self, random_of_ours, &request, &response, us, them).await?;
+        self.give(handle, CONFIRM, &promised).await;
+        let promised = self.next_key(handle, CONFIRM, 16).await?;
         self.give(handle, RANDOM, &random_of_ours).await;
-        let random_of_its: [u8; 16] = self.next_key(handle, RANDOM).await?;
-        if promise(random_of_its, &request, &response, us, them) != promised {
+        let random_of_its = self.next_key(handle, RANDOM, 16).await?;
+        if promise(self, random_of_its, &request, &response, us, them).await? != promised {
             self.give(handle, FAILED, &[4]).await;
             return Err(Error::Pairing("it broke its promise"));
         }
-        if !self.encrypt(handle, &first_key(random_of_its, random_of_ours), &[0; 10]).await? {
+        // "s1" with a key of zeros: the key for now.
+        let mut both = random_of_ours;
+        both[8..].copy_from_slice(&random_of_its[..8]);
+        let key = self.aes(&[0; 16], &both).await?;
+        if !self.encrypt(handle, &key, &[0; 10]).await? {
             return Err(Error::Pairing("no encryption"));
         }
 
         // First it, then we. Some only count themselves as paired when they have ours (xpadneo, issue 449), although nobody needs them.
-        let mut bond = Bond { peer: them, key: self.next_key(handle, KEY).await?, name: self.next_key(handle, KEY_NAME).await?, identity: [0; 16] };
+        let mut bond = Bond { peer: them, key: self.next_key(handle, KEY, 16).await?, name: [0; 10], identity: [0; 16] };
+        bond.name.copy_from_slice(&self.next_key(handle, KEY_NAME, 10).await?[..10]);
         if its & 2 != 0 {
-            bond.identity = self.next_key(handle, IDENTITY).await?;
-            let [random, address @ ..] = self.next_key::<7>(handle, ADDRESS).await?;
-            bond.peer = Peer { random: random & 1 != 0, address };
+            bond.identity = self.next_key(handle, IDENTITY, 16).await?;
+            let [random, a, b, c, d, e, f, ..] = self.next_key(handle, ADDRESS, 7).await?;
+            bond.peer = Peer { random: random & 1 != 0, address: [a, b, c, d, e, f] };
         }
-        if ours & 1 != 0 {
-            self.give(handle, KEY, &random::<16>()?).await;
-            self.give(handle, KEY_NAME, &random::<10>()?).await;
-        }
-        if ours & 2 != 0 {
-            self.give(handle, IDENTITY, &random::<16>()?).await;
-            let [a, b, c, d, e, f] = us.address;
-            self.give(handle, ADDRESS, &[us.random.into(), a, b, c, d, e, f]).await;
+        let [a, b, c, d, e, f] = us.address;
+        let own: [(u8, u8, &[u8]); 4] = [(1, KEY, &random()?), (1, KEY_NAME, &random()?[..10]), (2, IDENTITY, &random()?), (2, ADDRESS, &[us.random.into(), a, b, c, d, e, f])];
+        for (_, kind, key) in own.into_iter().filter(|(wanted, ..)| ours & wanted != 0) {
+            self.give(handle, kind, key).await;
         }
         Ok(bond)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // The examples of the specification (2.2.3, 2.2.4, D.7), as Linux has them in net/bluetooth/smp.c.
-    #[test]
-    fn computes_as_the_specification_does() {
-        let r = [0xe0, 0x2e, 0x70, 0xc6, 0x4e, 0x27, 0x88, 0x63, 0x0e, 0x6f, 0xad, 0x56, 0x21, 0xd5, 0x83, 0x57];
-        let us = Peer { random: true, address: [0xa6, 0xa5, 0xa4, 0xa3, 0xa2, 0xa1] };
-        let them = Peer { random: false, address: [0xb6, 0xb5, 0xb4, 0xb3, 0xb2, 0xb1] };
-        let promised = promise(r, &[1, 1, 0, 0, 0x10, 7, 7], &[2, 3, 0, 0, 8, 0, 5], us, them);
-        assert_eq!(promised, [0x86, 0x3b, 0xf1, 0xbe, 0xc5, 0x4d, 0xa7, 0xd2, 0xea, 0x88, 0x89, 0x87, 0xef, 0x3f, 0x1e, 0x1e]);
-        let half = |b: [u8; 8]| core::array::from_fn(|i| if i < 8 { b[i] } else { 0xEE });
-        let key = first_key(half([0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]), half([0, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99]));
-        assert_eq!(key, [0x62, 0xa0, 0x6d, 0x79, 0xae, 0x16, 0x42, 0x5b, 0x9b, 0xf4, 0xb0, 0xe8, 0xf0, 0xe1, 0x1f, 0x9a]);
-    }
-
-    #[test]
-    fn knows_a_changing_address() {
-        let identity = [0x9b, 0x7d, 0x39, 0x0a, 0xa6, 0x10, 0x10, 0x34, 0x05, 0xad, 0xc8, 0x57, 0xa3, 0x34, 0x02, 0xec];
-        let bond = Bond { peer: Peer { random: false, address: [1; 6] }, key: [0; 16], name: [0; 10], identity };
-        let who = |address| Peer { random: true, address };
-        assert!(bond.is(who([0xaa, 0xfb, 0x0d, 0x94, 0x81, 0x70])));
-        assert!(!bond.is(who([0xaa, 0xfb, 0x0e, 0x94, 0x81, 0x70])) && !bond.is(who([1; 6])) && bond.is(bond.peer));
     }
 }

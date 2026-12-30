@@ -65,7 +65,7 @@ pub fn name(call: &[u8]) -> String {
 #[cfg(feature = "count")]
 mod count {
     use super::*;
-    use crate::{Packet, radio::{Error, Radio}};
+    use crate::radio::{Error, Radio};
     use alloc::vec::Vec;
 
     const INQUIRE: u16 = 0x0401;
@@ -113,9 +113,8 @@ mod count {
             }
         }
 
-        fn take(&mut self, packet: &Packet) {
-            let Packet::Event { code, data } = packet else { return };
-            match (*code, &data[..]) {
+        fn take(&mut self, data: &[u8], classic: bool) {
+            match (if classic { INQUIRY_RESULT } else { LE_EVENT }, data) {
                 // Lists of addresses, 3 bytes about each, their classes and clocks.
                 (INQUIRY_RESULT, [count, rest @ ..]) => {
                     let count = *count as usize;
@@ -151,12 +150,13 @@ mod count {
         let units = (seconds as u32 * 100 / 128).clamp(1, 0x30) as u8;
         let inquired = radio.command(INQUIRE, &[0x33, 0x8B, 0x9E, units, 0]).await;
         let end = radio.wire.now() + seconds as u64 * 1_000_000;
-        while let now = radio.wire.now()
-            && now < end
-        {
-            if let Some(packet) = radio.next(end - now).await {
-                around.take(&packet);
+        while radio.wire.now() < end {
+            for code in [INQUIRY_RESULT, LE_EVENT] {
+                while let Some(data) = radio.event(&|c, _| c == code) {
+                    around.take(&data, code == INQUIRY_RESULT);
+                }
             }
+            radio.turn().await;
         }
         radio.command(LE_SCAN, &[0, 0]).await?;
         inquired?;

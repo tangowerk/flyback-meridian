@@ -32,7 +32,7 @@ impl House {
     fn news(&mut self, turns: u32) -> Option<News> {
         (0..turns).find_map(|_| {
             self.turn();
-            self.desk.borrow_mut().news.pop_front()
+            self.desk.borrow_mut().take_news()
         })
     }
 
@@ -83,7 +83,7 @@ fn pairs_plays_and_comes_back() {
     let News::Report { link: from, number: 1, data } = h.next() else { panic!() };
     assert_eq!((from, &data[..]), (link, &[1, 2, 3][..]));
     // Rumble goes the other way.
-    h.desk.borrow_mut().messages.push_back((link, 35, vec![9; 8]));
+    h.desk.borrow_mut().messages.push((link, 35, vec![9; 8]));
     (0..20).for_each(|_| h.turn());
     assert_eq!(h.line.0.borrow().pads[0].written.last(), Some(&(35, vec![9; 8])));
 
@@ -203,7 +203,48 @@ fn nonsense_from_a_device_does_no_harm() {
         }
         h.turn();
     }
-    h.desk.borrow_mut().news.clear();
+    while h.desk.borrow_mut().take_news().is_some() {}
     h.line.0.borrow_mut().press(0, &[5]);
     while !matches!(h.next(), News::Report { data, .. } if data == [5]) {}
+}
+
+// The examples of the specification (2.2.3, 2.2.4, D.7), as Linux has them in net/bluetooth/smp.c: our made-up pad has to compute as real ones do.
+#[test]
+fn the_pad_computes_as_the_specification_does() {
+    let r = [0xe0, 0x2e, 0x70, 0xc6, 0x4e, 0x27, 0x88, 0x63, 0x0e, 0x6f, 0xad, 0x56, 0x21, 0xd5, 0x83, 0x57];
+    let promised = pad::promise((true, [0xa6, 0xa5, 0xa4, 0xa3, 0xa2, 0xa1]), (false, [0xb6, 0xb5, 0xb4, 0xb3, 0xb2, 0xb1]), &r, &[1, 1, 0, 0, 0x10, 7, 7], &[2, 3, 0, 0, 8, 0, 5]);
+    assert_eq!(promised, [0x86, 0x3b, 0xf1, 0xbe, 0xc5, 0x4d, 0xa7, 0xd2, 0xea, 0x88, 0x89, 0x87, 0xef, 0x3f, 0x1e, 0x1e]);
+    let both = [0, 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11];
+    assert_eq!(pad::encrypt([0; 16], both), [0x62, 0xa0, 0x6d, 0x79, 0xae, 0x16, 0x42, 0x5b, 0x9b, 0xf4, 0xb0, 0xe8, 0xf0, 0xe1, 0x1f, 0x9a]);
+}
+
+#[test]
+fn knows_a_changing_address() {
+    let mut h = House::new(one(Trick::None));
+    h.pair();
+    opened(h.next());
+    // From here on it calls under others. Only the first is one that its key explains.
+    let hash = |identity, r: [u8; 3]| {
+        let mut block = [0; 16];
+        block[..3].copy_from_slice(&r);
+        let h = pad::encrypt(identity, block);
+        [h[0], h[1], h[2], r[0], r[1], r[2]]
+    };
+    let r = [0x94, 0x81, 0x70];
+    assert_eq!(hash([0x9b, 0x7d, 0x39, 0x0a, 0xa6, 0x10, 0x10, 0x34, 0x05, 0xad, 0xc8, 0x57, 0xa3, 0x34, 0x02, 0xec], r), [0xaa, 0xfb, 0x0d, 0x94, 0x81, 0x70]);
+    for (identity, comes) in [([4; 16], false), (pad::IDENTITY, true)] {
+        let mut chip = h.line.0.borrow_mut();
+        if chip.pads[0].connected {
+            chip.lose(0);
+        }
+        chip.pads[0].other = Some(hash(identity, r));
+        drop(chip);
+        while let Some(news) = h.news(50_000) {
+            if let News::Opened { .. } = news {
+                assert!(comes);
+                return;
+            }
+        }
+    }
+    panic!("it never came");
 }

@@ -11,8 +11,8 @@ repository.workspace = true
 count = []
 
 [dependencies]
-aes = "0.9"
 getrandom = "0.4"
 
 [dev-dependencies]
 luneo-beam-bluetooth = { path = ".", features = ["count"] }
+aes = "0.9"

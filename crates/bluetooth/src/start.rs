@@ -8,7 +8,6 @@ const SET_LE_HOST: u16 = 0x0C6D;
 const READ_VERSION: u16 = 0x1001;
 const READ_COMMANDS: u16 = 0x1002;
 const READ_ADDRESS: u16 = 0x1009;
-const READ_BUFFERS: u16 = 0x1005;
 const LE_SET_EVENTS: u16 = 0x2001;
 const LE_READ_BUFFERS: u16 = 0x2002;
 /// The chip's own ones.
@@ -29,17 +28,12 @@ const AFTER_PATCH_US: u64 = 250_000;
 /// What the chip says of itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct About {
-    /// 9 is Bluetooth 5.0.
-    pub version: u8,
-    pub manufacturer: u16,
-    pub firmware: u16,
-    /// Changes with the patch.
+    /// Of its firmware: changes with the patch.
     pub build: u16,
     /// It computes with P-256 for us, which newer pairings need.
     pub curves: bool,
-    /// Bytes in a packet and how many of them it holds: classic, and LE.
-    pub room: (u16, u16),
-    pub le_room: (u16, u16),
+    /// Packets that it has room for.
+    pub room: u8,
 }
 
 /// An address of our own made from that of the network socket: marked as not given by a maker, so nobody else has it.
@@ -81,28 +75,24 @@ pub async fn start(radio: &mut Radio, patch: Option<&[u8]>, address: [u8; 6]) ->
     let mut backwards = address;
     backwards.reverse();
     radio.command(SET_ADDRESS, &backwards).await?;
-    if radio.ask::<6>(READ_ADDRESS, &[]).await? != backwards {
+    if radio.command(READ_ADDRESS, &[]).await? != backwards {
         return Err(Error::Refused(SET_ADDRESS, 0));
     }
-
-    let [version, build_low, build_high, _, maker_low, maker_high, low, high] = radio.ask(READ_VERSION, &[]).await?;
-    let known: [u8; 64] = radio.ask(READ_COMMANDS, &[]).await?;
-    let [a, b, _, c, d, _, _] = radio.ask(READ_BUFFERS, &[]).await?;
-    let [e, f, count] = radio.ask(LE_READ_BUFFERS, &[]).await?;
-    // Everything of the first version, and those of LE. Of LE all of 4.2 but one that wants an answer: a device asking for
-    // another rhythm.
-    radio.command(SET_EVENTS, &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, 0, 0x20]).await?;
-    radio.command(LE_SET_EVENTS, &[0xDF, 1, 0, 0, 0, 0, 0, 0]).await?;
-    radio.command(SET_LE_HOST, &[1, 0]).await?;
-    Ok(About {
-        version,
-        manufacturer: u16::from_le_bytes([maker_low, maker_high]),
-        firmware: u16::from_le_bytes([low, high]),
-        build: u16::from_le_bytes([build_low, build_high]),
-        curves: known[34] & 6 == 6,
-        room: (u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d])),
-        le_room: (u16::from_le_bytes([e, f]), count.into()),
-    })
+    let version = radio.command(READ_VERSION, &[]).await?;
+    let known = radio.command(READ_COMMANDS, &[]).await?;
+    let room = radio.command(LE_READ_BUFFERS, &[]).await?;
+    let ([_, low, high, ..], Some(known), [_, _, room, ..]) = (&version[..], known.get(34), &room[..]) else { return Err(Error::Short(READ_VERSION)) };
+    radio.room = (*room).max(1).into();
+    radio
+        .commands(&[
+            // Everything of the first version, and those of LE.
+            (SET_EVENTS, &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, 0, 0x20]),
+            // Of LE all of 4.2 but one that wants an answer: a device asking for another rhythm.
+            (LE_SET_EVENTS, &[0xDF, 1, 0, 0, 0, 0, 0, 0]),
+            (SET_LE_HOST, &[1, 0]),
+        ])
+        .await?;
+    Ok(About { build: u16::from_le_bytes([*low, *high]), curves: known & 6 == 6, room: *room })
 }
 
 async fn speed_up(radio: &mut Radio) -> Result<(), Error> {

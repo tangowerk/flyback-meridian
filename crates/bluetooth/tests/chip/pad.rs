@@ -33,6 +33,8 @@ pub enum Trick {
 pub struct Pad {
     pub address: [u8; 6],
     pub calls: bool,
+    /// A random one under which it calls now.
+    pub other: Option<[u8; 6]>,
     pub trick: Trick,
     /// Keeps the key; without, it has forgotten us.
     pub bonded: bool,
@@ -51,7 +53,7 @@ pub struct Pad {
     pub granted: Option<u16>,
 }
 
-fn encrypt(key: [u8; 16], mut block: [u8; 16]) -> [u8; 16] {
+pub fn encrypt(key: [u8; 16], mut block: [u8; 16]) -> [u8; 16] {
     let mut key = key;
     key.reverse();
     block.reverse();
@@ -62,9 +64,11 @@ fn encrypt(key: [u8; 16], mut block: [u8; 16]) -> [u8; 16] {
     out
 }
 
-fn promise(random: &[u8], request: &[u8], response: &[u8], central: [u8; 6], pad: [u8; 6]) -> Vec<u8> {
-    // Both addresses are public ones.
-    let first = [&[0, 0], request, response].concat();
+/// Whether an address is a random one, and the address.
+type Who = (bool, [u8; 6]);
+
+pub fn promise((central_random, central): Who, (pad_random, pad): Who, random: &[u8], request: &[u8], response: &[u8]) -> Vec<u8> {
+    let first = [&[central_random as u8, pad_random as u8], request, response].concat();
     let second = [&pad[..], &central, &[0; 4]].concat();
     let one = encrypt([0; 16], std::array::from_fn(|i| random[i] ^ first[i]));
     encrypt([0; 16], std::array::from_fn(|i| one[i] ^ second[i])).to_vec()
@@ -72,13 +76,14 @@ fn promise(random: &[u8], request: &[u8], response: &[u8], central: [u8; 6], pad
 
 const RESPONSE: [u8; 7] = [2, 3, 0, 1, 16, 3, 3];
 const RANDOM: [u8; 16] = [9; 16];
+pub const IDENTITY: [u8; 16] = [3; 16];
 
 type Message = (u16, Vec<u8>);
 
 impl Pad {
     pub fn call(&self) -> Vec<u8> {
         let parts = [&[3, 0x19, 0xC4, 3, LE_NAME.len() as u8 + 1, 9], LE_NAME].concat();
-        super::call_of(self.address, 0, &parts)
+        super::call_of(self.other.unwrap_or(self.address), 0, self.other.is_some(), &parts)
     }
 
     pub fn connect(&mut self) -> Vec<Message> {
@@ -109,11 +114,11 @@ impl Pad {
             }
             3 => {
                 self.promised = m[1..].to_vec();
-                vec![[&[3][..], &promise(&RANDOM, &self.request, &RESPONSE, central, self.address)].concat()]
+                vec![[&[3][..], &promise((false, central), (false, self.address), &RANDOM, &self.request, &RESPONSE)].concat()]
             }
             4 if self.trick == Trick::Stops => vec![],
             4 => {
-                assert_eq!(promise(&m[1..], &self.request, &RESPONSE, central, self.address), self.promised, "we keep ours");
+                assert_eq!(promise((false, central), (false, self.address), &m[1..], &self.request, &RESPONSE), self.promised, "we keep ours");
                 let mut both = [0; 16];
                 both[..8].copy_from_slice(&m[1..9]);
                 both[8..].copy_from_slice(&RANDOM[..8]);
@@ -145,7 +150,7 @@ impl Pad {
         self.encrypted = true;
         let mut identity = vec![9, 0];
         identity.extend(self.address);
-        Some([[&[6][..], &KEY].concat(), [&[7][..], &KEY_NAME].concat(), [&[8][..], &[3; 16]].concat(), identity].map(|m| (6, m)).into())
+        Some([[&[6][..], &KEY].concat(), [&[7][..], &KEY_NAME].concat(), [&[8][..], &IDENTITY].concat(), identity].map(|m| (6, m)).into())
     }
 
     /// Handle, type and value.

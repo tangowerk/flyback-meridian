@@ -1,7 +1,7 @@
 //! What the radio does all day: it waits for devices that are known, connects them and passes on what they report.
 
 use crate::attributes::Input;
-use crate::desk::{Desk, Found, News, Wish};
+use crate::desk::{Desk, Found, News, Wish, first};
 use crate::link::Peer;
 use crate::pairing::Bond;
 use crate::radio::{Error, Radio, Wire};
@@ -42,8 +42,7 @@ struct Servant {
 /// Everything about the radio, from its start on. It never ends. Boxed, wire and flow: nothing here may depend on a type of the kernel's, or all of it
 /// is compiled there, for speed, and is twice as large.
 pub fn run(wire: Box<dyn Wire>, patch: Option<Vec<u8>>, address: [u8; 6], desk: Rc<RefCell<Desk>>) -> Pin<Box<dyn Future<Output = ()>>> {
-    let mut radio = Radio::new(wire);
-    radio.desk = desk.clone();
+    let radio = Radio::new(wire, desk.clone());
     let mut backwards = address;
     backwards.reverse();
     let mut servant = Servant { radio, us: Peer { random: false, address: backwards }, ears: Ears::Closed, look: 0, sulks: None };
@@ -111,14 +110,14 @@ impl Servant {
             let ears = if self.radio.wire.now() < self.look { Ears::Asking } else if waits { Ears::Quiet } else { Ears::Closed };
             self.listen(ears).await?;
             // Not a whole turn without a look at the rest.
-            let Some(call) = self.radio.event(0, Call::read).await else {
+            let Some(call) = self.radio.event(&|code, _| code == LE_EVENT).and_then(|data| Call::read(&data)) else {
                 self.radio.turn().await;
                 continue;
             };
             if ears == Ears::Asking {
                 self.note(&call);
             }
-            if let Some(bond) = self.known(&call) {
+            if let Some(bond) = self.known(&call).await? {
                 self.listen(Ears::Closed).await?;
                 if mild(self.greet(call.peer, &bond).await)?.is_err() {
                     self.sulks = Some((call.peer, self.radio.wire.now() + SULK_US));
@@ -137,21 +136,25 @@ impl Servant {
         self.ears = Ears::Closed;
         if ears != Ears::Closed {
             // 30 of 100 ms: the rest of the time is for those that are connected.
-            self.radio.command(LE_SCAN_HOW, &[(ears == Ears::Asking) as u8, 0xA0, 0, 0x30, 0, 0, 0]).await?;
             // Each call again, not only the first: a device that is known may have been out of reach.
-            self.radio.command(LE_SCAN, &[1, 0]).await?;
+            self.radio.commands(&[(LE_SCAN_HOW, &[(ears == Ears::Asking) as u8, 0xA0, 0, 0x30, 0, 0, 0]), (LE_SCAN, &[1, 0])]).await?;
             self.ears = ears;
         }
         Ok(())
     }
 
     /// The device that calls, if it is known, not in use, and wants to be connected.
-    fn known(&self, call: &Call) -> Option<Bond> {
+    async fn known(&mut self, call: &Call) -> Result<Option<Bond>, Error> {
         if !call.connects || self.radio.links.len() >= LINKS || self.sulks.is_some_and(|(peer, until)| peer == call.peer && self.radio.wire.now() < until) {
-            return None;
+            return Ok(None);
         }
-        let desk = self.radio.desk.borrow();
-        desk.bonds.iter().find(|b| b.is(call.peer) && !self.radio.links.iter().any(|l| l.peer == Some(b.peer))).cloned()
+        let bonds = self.radio.desk.borrow().bonds.clone();
+        for bond in bonds {
+            if !self.radio.links.iter().any(|l| l.peer == Some(bond.peer)) && bond.is(call.peer, &mut self.radio).await? {
+                return Ok(Some(bond));
+            }
+        }
+        Ok(None)
     }
 
     fn note(&self, call: &Call) {
@@ -255,19 +258,15 @@ impl Servant {
     }
 
     async fn answer_questions(&mut self) {
-        let asked = self.radio.links.iter_mut().find_map(|l| {
-            // Nobody is pairing now.
-            l.came.retain(|m| m.0 != crate::link::PAIRING);
-            let at = l.came.iter().position(|m| m.0 == crate::link::ATTRIBUTES)?;
-            Some((l.handle, l.came.remove(at)?.1))
-        });
-        if let Some((handle, question)) = asked {
+        // Nobody is pairing now.
+        while self.radio.pick(None, crate::link::PAIRING).is_some() {}
+        if let Some((handle, question)) = self.radio.pick(None, crate::link::ATTRIBUTES) {
             self.radio.refuse(handle, &question).await;
         }
     }
 
     async fn send_messages(&mut self) {
-        let message = self.radio.desk.borrow_mut().messages.pop_front();
+        let message = first(&mut self.radio.desk.borrow_mut().messages);
         if let Some((link, at, report)) = message
             && self.radio.is_linked(link)
         {
@@ -287,8 +286,8 @@ struct Call {
 }
 
 impl Call {
-    fn read(code: u8, data: &[u8]) -> Option<Self> {
-        let (LE_EVENT, [LE_REPORT, _, rest @ ..]) = (code, data) else { return None };
+    fn read(data: &[u8]) -> Option<Self> {
+        let [LE_REPORT, _, rest @ ..] = data else { return None };
         let ([how, random, address @ .., len], rest) = rest.split_first_chunk::<9>()?;
         let (call, rest) = rest.split_at_checked((*len).into())?;
         Some(Self {

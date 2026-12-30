@@ -132,11 +132,16 @@ impl Chip {
             0x200D => {
                 assert!(!self.listens && with.len() == 25);
                 self.say(&taken);
-                if let Some(i) = self.pads.iter().position(|p| p.address == with[6..12] && !p.connected && p.calls) {
+                if let Some(i) = self.pads.iter().position(|p| p.other.unwrap_or(p.address) == with[6..12] && p.other.is_some() == (with[5] == 1) && !p.connected && p.calls) {
                     self.say(&[&[4, 0x3E, 19, 1, 0, 0x40 + i as u8, 0, 0, 0], &with[6..12], &[9, 0, 0, 0, 200, 0, 0]].concat());
                     let said = self.pads[i].connect();
                     self.deliver(i, said);
                 }
+                return true;
+            }
+            0x2017 => {
+                let done = pad::encrypt(with[..16].try_into().unwrap(), with[16..].try_into().unwrap());
+                self.answer(command, 0, &done);
                 return true;
             }
             0x200E => {
@@ -233,8 +238,8 @@ impl Wire for Line {
 }
 
 /// An LE device's call, as the chip passes it on.
-pub fn call_of(address: [u8; 6], kind: u8, parts: &[u8]) -> Vec<u8> {
-    let body = [&[2, 1, kind, 0], &address[..], &[parts.len() as u8], parts, &[0xC8]].concat();
+pub fn call_of(address: [u8; 6], kind: u8, random: bool, parts: &[u8]) -> Vec<u8> {
+    let body = [&[2, 1, kind, random as u8], &address[..], &[parts.len() as u8], parts, &[0xC8]].concat();
     [&[4, 0x3E, body.len() as u8], &body[..]].concat()
 }
 
