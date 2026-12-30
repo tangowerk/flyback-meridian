@@ -140,15 +140,34 @@ awk '{ print } /^                    \*self = <\$t>::from_le_bytes\(b\);$/ { ins
             }
 RUST
 cat "$tmp/out" > "$src/state.rs"
-# The tables of combined waveforms as they are in their files, each number worked out when it is asked for: 64 KB less in the kernel.
+# The tables of combined waveforms as they are in their files, 64 KB less in the kernel. The lower four bits, which aren't in there, are those of
+# the waveforms that are worked out anyhow.
 once c64/sid.rs 'static WAVES: [[[[u16; 4096]; 2]; 4]; 2] = ['
+once c64/sid.rs 'const fn widen(e: u8, i: usize, combo: usize) -> u16 {'
+once c64/sid.rs '        let v = if self.table == 0 {'
 once c64/sid.rs '            let t = &WAVES[self.model as usize][(self.table - 1) as usize & 3];'
-once c64/sid.rs '            t[!settled as usize][(((acc ^ flip) >> 12) & 0xFFF) as usize] & (pulse | self.m_pulse)'
-sed -i -E -e '/^\/\/\/ File layout: slow ST, PT, PS, PST, then fast/,/^$/d' \
-    -e 's/^static WAVES: .*/\/\/\/ Changed by scripts\/sync-badline.sh: the files, `[slow, fast][combo]`, see `widen`.\nstatic WAVES: [[u8; 8 * 4096]; 2] = [/' \
-    -e 's/^    split_tables\((include_bytes!\(.*\))\),$/    *\1,/' \
-    -e 's/^            let t = &WAVES\[self\.model as usize\]\[(\(self\.table - 1\) as usize & 3)\];$/            let combo = \1;/' \
-    -e 's/^            t\[!settled as usize\]\[(.*) as usize\] & \(pulse/            let i = \1 as usize;\n            widen(WAVES[self.model as usize][(!settled as usize) << 14 | combo << 12 | i], i, combo) \& (pulse/' "$src/c64/sid.rs"
+sed -i -E -e '/^\/\/\/ File layout: slow ST, PT, PS, PST, then fast/,/^$/d' -e '/^\/\/\/ 12-bit output of a combination from its measured/,/^$/d' \
+    -e 's/^static WAVES: .*/\/\/\/ Changed by scripts\/sync-badline.sh: the files, `[slow, fast][ST, PT, PS, PST]`.\nstatic WAVES: [[u8; 8 * 4096]; 2] = [/' \
+    -e 's/^    split_tables\((include_bytes!\(.*\))\),$/    *\1,/' "$src/c64/sid.rs"
+awk '/^        let v = if self\.table == 0 \{$/ { inside = 1; while ((getline line < more) > 0) print line } !inside { print } inside && /^        };$/ { inside = 0 }' \
+    more=/dev/stdin "$src/c64/sid.rs" > "$tmp/out" <<'RUST'
+        // Changed by scripts/sync-badline.sh.
+        let msb = (acc ^ flip) >> 23 & 1;
+        let tri = (((acc ^ 0u32.wrapping_sub(msb)) >> 11) & 0xFFF) as u16;
+        let v = if self.table == 0 {
+            (tri | self.m_tri) & (saw | self.m_saw)
+        } else {
+            // Index = accumulator as the triangle sees it (ring flips its MSB). The low
+            // nibble is not observable via OSC3: it follows the plain AND where the
+            // byte's lowest bit is set (verify).
+            let i = (!settled as usize) << 14 | ((self.table - 1) as usize & 3) << 12 | (((acc ^ flip) >> 12) & 0xFFF) as usize;
+            let e = WAVES[self.model as usize][i] as u16;
+            // Of the index alone, without the accumulator's bit 11.
+            let low = (tri & 0xFFE | msb as u16 | self.m_tri) & (saw | self.m_saw);
+            e << 4 | low & 0xF & 0u16.wrapping_sub(e & 1)
+        } & (pulse | self.m_pulse);
+RUST
+cat "$tmp/out" > "$src/c64/sid.rs"
 cat >> "$src/state.rs" <<'RUST'
 
 /// Not from badline (scripts/sync-badline.sh): the format of a plain state, see `C64::save_plain`.

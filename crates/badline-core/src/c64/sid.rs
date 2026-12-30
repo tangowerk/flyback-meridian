@@ -233,30 +233,11 @@ impl SidModel {
     }
 }
 
-/// 12-bit output of a combination from its measured OSC3 byte `e` at table index `i`
-/// (pulse high): the low nibble is not observable via OSC3 – it follows the plain AND
-/// of the selected waveforms where the byte's lowest bit is set (verify).
-const fn widen(e: u8, i: usize, combo: usize) -> u16 {
-    let acc = (i as u32) << 12;
-    let tri = if acc & 0x80_0000 != 0 { !acc } else { acc };
-    let tri = ((tri >> 11) & 0xFFF) as u16;
-    let saw = i as u16;
-    // combo 0..3 = ST, PT, PS, PST
-    let and = match combo {
-        0 => tri & saw,
-        1 => tri,
-        2 => saw,
-        _ => tri & saw,
-    };
-    let e = e as u16;
-    (e << 4) | if e & 1 != 0 { and & 0xF } else { 0 }
-}
-
 /// Combined waveforms per model, 12-bit, by accumulator bits 23..12 (pulse high):
 /// OSC3 majority of the real-chip sweeps (`cargo xtask u64-waves`, SPEC "SID combined
 /// waveforms"). `[combo][0]` = index stable ("slow"), `[combo][1]` = index changing
 /// every cycle ("fast": pull-downs not settled yet).
-/// Changed by scripts/sync-badline.sh: the files, `[slow, fast][combo]`, see `widen`.
+/// Changed by scripts/sync-badline.sh: the files, `[slow, fast][ST, PT, PS, PST]`.
 static WAVES: [[u8; 8 * 4096]; 2] = [
     *include_bytes!("sid_waves/6581.bin"),
     *include_bytes!("sid_waves/8580.bin"),
@@ -509,17 +490,21 @@ impl Voice {
         let flip = !src_acc & ((self.ring as u32) << 23);
         let saw = (acc >> 12) as u16;
         let pulse = if high { 0xFFF } else { 0 };
+        // Changed by scripts/sync-badline.sh.
+        let msb = (acc ^ flip) >> 23 & 1;
+        let tri = (((acc ^ 0u32.wrapping_sub(msb)) >> 11) & 0xFFF) as u16;
         let v = if self.table == 0 {
-            let msb = (acc ^ flip) >> 23 & 1;
-            let tri = (((acc ^ 0u32.wrapping_sub(msb)) >> 11) & 0xFFF) as u16;
-            (tri | self.m_tri) & (saw | self.m_saw) & (pulse | self.m_pulse)
+            (tri | self.m_tri) & (saw | self.m_saw)
         } else {
-            let combo = (self.table - 1) as usize & 3;
-            // Index = accumulator as the triangle sees it (ring flips its MSB); a low
-            // pulse pulls every combination to 0.
-            let i = (((acc ^ flip) >> 12) & 0xFFF) as usize;
-            widen(WAVES[self.model as usize][(!settled as usize) << 14 | combo << 12 | i], i, combo) & (pulse | self.m_pulse)
-        };
+            // Index = accumulator as the triangle sees it (ring flips its MSB). The low
+            // nibble is not observable via OSC3: it follows the plain AND where the
+            // byte's lowest bit is set (verify).
+            let i = (!settled as usize) << 14 | ((self.table - 1) as usize & 3) << 12 | (((acc ^ flip) >> 12) & 0xFFF) as usize;
+            let e = WAVES[self.model as usize][i] as u16;
+            // Of the index alone, without the accumulator's bit 11.
+            let low = (tri & 0xFFE | msb as u16 | self.m_tri) & (saw | self.m_saw);
+            e << 4 | low & 0xF & 0u16.wrapping_sub(e & 1)
+        } & (pulse | self.m_pulse);
         v & (self.noise_cache | self.m_noise)
     }
 
