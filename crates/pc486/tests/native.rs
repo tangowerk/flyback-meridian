@@ -638,3 +638,21 @@ fn the_memory_for_code_is_full() {
     // Each has three ways; that there are more of them says that all code was made again.
     assert!(linked > 3 * 600, "{linked}");
 }
+
+/// Every way, every size and every number, of a register and in memory, with many values, and what the flags are after each.
+#[test]
+fn rotates_by_any_number() {
+    for way in 0..4u8 {
+        for size in 0..3 {
+            for by in 0..34u8 {
+                let op = [&[0xC0u8][..], &[0x66, 0xC1], &[0xC1]][size];
+                let at = 0x9000u32.to_le_bytes();
+                // a: ADD EAX,12345677h; rotate EAX; PUSHFD; POP EDX; ADC EBX,EDX; ADD [9000h],EAX; rotate [9000h]; PUSHFD; POP ESI; ADC EDI,ESI; JMP a
+                let mut code = [&[5, 0x77, 0x56, 0x34, 0x12], op, &[0xC0 | way << 3, by, 0x9C, 0x5A, 0x11, 0xD3, 1, 5], &at, op, &[5 | way << 3], &at, &[by, 0x9C, 0x5E, 0x11, 0xF7, 0xE9]].concat();
+                code.extend((code.len() as u32 + 4).wrapping_neg().to_le_bytes());
+                let (one, linked) = side_by_side(|| machine(&code, true), 1 << 20, 40, false);
+                assert!(linked > 0 && one.r[3] != 0, "way {way}, size {size}, by {by}");
+            }
+        }
+    }
+}
