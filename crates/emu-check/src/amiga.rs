@@ -556,3 +556,29 @@ pub fn scp(disk: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+/// As it was meant to be written: every sector is a block. The first encoder has only a value for the gap behind the last one, the second one
+/// says what is before a sector.
+pub fn ipf(disk: &[u8], encoder: u32) -> Vec<u8> {
+    use crate::ipf::{AMIGA, Block, Part, SPS, Track, write};
+    let mut coded = Vec::new();
+    let used = disk.iter().rposition(|b| *b != 0).map_or(0, |last| last / TRACK_DATA + 1);
+    let tracks: Vec<Track> = (0..used).map(|track| {
+        encode(&disk[track * TRACK_DATA..][..TRACK_DATA], track, &mut coded);
+        let blocks = coded.as_chunks::<1088>().0.iter().take(11).enumerate().map(|(i, sector)| {
+            let plain: Vec<u8> = sector[8..].as_chunks::<2>().0.iter().map(|c| (0..8).fold(0, |b, bit| b << 1 | (u16::from_be_bytes(*c) >> (14 - 2 * bit)) as u8 & 1)).collect();
+            let gap = if i == 10 { 4600 + 13 * track } else { 0 };
+            let mut parts = vec![Part::Sync(vec![0x44, 0x89, 0x44, 0x89]), Part::Data(plain)];
+            if encoder == SPS {
+                // The two zeros before the marks are the end of the gap.
+                let gap = gap + 32;
+                let before = if i == 10 { vec![(vec![0], 8, Some(16))] } else { vec![(vec![0], 8, None)] };
+                return Block { parts, gap, after: if i == 10 { vec![(vec![0], 8, None)] } else { Vec::new() }, before, ..Block::default() };
+            }
+            parts.insert(0, Part::Data(vec![0, 0]));
+            Block { parts, gap, ..Block::default() }
+        }).collect();
+        Track { track, density: 2, start: 4001 + 777 * track, blocks }
+    }).collect();
+    write(encoder, AMIGA, &tracks)
+}

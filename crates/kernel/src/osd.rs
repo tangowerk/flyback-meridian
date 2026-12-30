@@ -532,9 +532,6 @@ impl Osd {
         }
         self.reset |= core::mem::take(&mut self.beam.restart);
         if self.reset && self.leave(shelf, true) {
-            if let Some(settings) = self.menu.unsaved_now() {
-                let _ = card::save(&settings);
-            }
             self.later = Some(Action::Restart);
         }
         self.act_later(audio, shelf);
@@ -877,6 +874,12 @@ impl Osd {
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;
+            // What was set a moment ago still waits to be saved.
+            if !cfg!(feature = "bench")
+                && let Some(settings) = self.menu.unsaved_now()
+            {
+                save(&settings);
+            }
         }
         done
     }

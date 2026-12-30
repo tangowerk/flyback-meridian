@@ -39,6 +39,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "pc"
+test = false
+bench = false
+
+[[bin]]
 name = "probe"
 required-features = ["probe"]
 test = false

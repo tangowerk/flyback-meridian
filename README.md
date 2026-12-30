@@ -128,8 +128,10 @@ files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMOD
 
 ### Games
 
-Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine), `games/amiga` (ADF, also extended ones, SCP, HDF) or `games/nes` (NES). System ROMs belong into `roms/c64` (`basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks) and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included, and a NES needs none. They are known by their contents, so any name will do; changed ones for the C64 need these names. What is missing or wrong is said when a game starts. *Games* in the
+Copy them to the SD card in a PC, into `games/c64` (D64, PRG, CRT; folders in it are fine), `games/amiga` (ADF, also extended ones, SCP, IPF, HDF) or `games/nes` (NES). System ROMs belong into `roms/c64` (`basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks) and `roms/amiga` (Kickstart 1.3, for example as `kick13.rom`); none are included, and a NES needs none. They are known by their contents, so any name will do; changed ones for the C64 need these names. What is missing or wrong is said when a game starts. *Games* in the
 menu shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
+A game may stay in its .zip: it starts from there, with the states and settings it has as a file, and several disks in one .zip, or each in its own, are one game. Which system it is for is seen by what is in it.
+What a game writes to such a disk is kept with its states, the .zip never changes. If several games are in one, `ls NAME.zip/` lists them and `run NAME.zip/GAME` starts one. Images of hard disks have to be unpacked: they are read and written while the machine runs.
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
 controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
@@ -363,6 +365,7 @@ cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/a500` | the Amiga 500: 68000, chips and drives on one bus, clock by clock |
+| `crates/zip` | files out of a .zip in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |

@@ -158,6 +158,8 @@ fn like_a_real_one() {
         let all: Vec<_> = (0..threads).map(|_| s.spawn(|| some(&next, rounds))).collect();
         all.into_iter().map(|t| t.join().unwrap()).fold((0, 0f64), |a, b| (a.0 + b.0, a.1.max(b.1)))
     });
+    let info = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    println!("compared with {}", info.lines().find(|l| l.starts_with("model name")).unwrap_or("an unknown processor"));
     println!("{wrong} wrong; functions differ by at most {worst:e}");
     assert_eq!(wrong, 0);
 }
@@ -235,6 +237,11 @@ fn some(next: &AtomicUsize, rounds: usize) -> (usize, f64) {
             }
             // How far FPREM comes at once is its own business.
             if op == 1 && matches!(n, 0x35 | 0x38) && (u16_at(&image, 36) & 0x7FFF) > (u16_at(&image, 46) & 0x7FFF) + 50 {
+                continue;
+            }
+            // Processors differ here: something below the smallest normal number, by infinity, with the exception for underflow on. Some report it, others don't.
+            let head = |at: usize| u16_at(&image, at + 8) & 0x7FFF;
+            if op == 1 && matches!(n, 0x35 | 0x38) && head(28) == 0 && head(38) == 0x7FFF && image[45] == 0x80 && image[38..45] == [0; 7] && control & 0x10 == 0 {
                 continue;
             }
             let (mut a, mut b) = (memory, memory);

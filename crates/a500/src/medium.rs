@@ -1,9 +1,10 @@
 //! What is on a disk: the sectors of an image, or whole tracks as strings of bits, each as long and as dense as it is. Files of the second kind
-//! are extended ADFs (bits) and SCP (times between the changes of the field, as a real drive has seen them).
+//! are extended ADFs (bits), SCP (times between the changes of the field, as a real drive has seen them) and IPF (`ipf.rs`).
 
 use alloc::{sync::Arc, vec::Vec};
 
 use crate::floppy::{TRACK, TRACKS};
+use crate::ipf;
 
 /// Of one track, 11 sectors.
 pub const TRACK_DATA: usize = 11 * 512;
@@ -11,10 +12,10 @@ pub const TRACK_DATA: usize = 11 * 512;
 pub const LONGEST: usize = 130_000;
 const SHORTEST: usize = 1000;
 /// So many bits have a time of their own.
-const BLOCK: usize = 256;
+pub(crate) const BLOCK: usize = 256;
 /// Colour clocks of a bit where nothing else is known, and of a turn.
 const BIT: usize = 7;
-const TURN: u64 = crate::paula::CLOCK / 5;
+pub(crate) const TURN: u64 = crate::paula::CLOCK / 5;
 
 /// The bits of a track, which goes on at its beginning.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,10 +24,14 @@ pub struct Ring {
     pub len: usize,
     /// Colour clocks of each `BLOCK` bits; none: the usual ones.
     pub(crate) pace: Arc<[u16]>,
+    /// Bits that are read otherwise each time: from where, and how many, in this order.
+    pub(crate) weak: Arc<[(u32, u32)]>,
+    /// Some bits are meant to be longer than others.
+    pub(crate) is_uneven: bool,
 }
 
-/// No pace of its own. Not `Arc::default`: all empty ones share a counter among the program's variables, which a machine must not touch.
-pub(crate) fn no_pace() -> Arc<[u16]> {
+/// No pace of its own, or nothing weak. Not `Arc::default`: all empty ones share a counter among the program's variables, which a machine must not touch.
+pub(crate) fn no_pace<T>() -> Arc<[T]> {
     Arc::new([])
 }
 
@@ -39,7 +44,7 @@ impl Ring {
         if let Some(last) = bits.last_mut().filter(|_| !len.is_multiple_of(8)) {
             *last &= !(0xFF >> (len % 8));
         }
-        Some(Self { bits: bits.into(), len, pace: no_pace() })
+        Some(Self { bits: bits.into(), len, pace: no_pace(), weak: no_pace(), is_uneven: false })
     }
 }
 
@@ -74,6 +79,8 @@ pub enum Disk {
     /// An image as it is.
     Sectors(Arc<[u8]>),
     Tracks(Arc<[Medium]>),
+    /// Its tracks are made when the head gets there.
+    Original(ipf::Image),
 }
 
 impl From<Vec<u8>> for Disk {
@@ -91,6 +98,7 @@ fn little(data: &[u8], at: usize) -> Option<usize> {
 }
 
 const CUT: &str = "the file is damaged or cut off";
+const EMPTY: &str = "there is nothing on this disk";
 const DENSE: &str = "disks of high density don't fit into an Amiga 500";
 
 impl Disk {
@@ -102,12 +110,15 @@ impl Disk {
             first_extended(data).ok_or(CUT)?
         } else if data.starts_with(b"SCP") {
             flux(data)?
+        } else if data.starts_with(b"CAPS") {
+            let image = ipf::Image::read(data)?;
+            return if image.is_empty() { Err(EMPTY) } else { Ok(Disk::Original(image)) };
         } else {
             // Some have a few tracks more than the usual 80.
             let whole = data.len().is_multiple_of(2 * TRACK_DATA) && (80..=TRACKS / 2).contains(&(data.len() / (2 * TRACK_DATA)));
             return if whole { Ok(Disk::Sectors(data.into())) } else { Err("not the size of a disk") };
         };
-        if tracks.iter().all(|t| matches!(t, Medium::Empty)) { Err("there is nothing on this disk") } else { Ok(Disk::Tracks(tracks.into())) }
+        if tracks.iter().all(|t| matches!(t, Medium::Empty)) { Err(EMPTY) } else { Ok(Disk::Tracks(tracks.into())) }
     }
 
     /// The sectors of a track, if it is one of those.
@@ -115,16 +126,22 @@ impl Disk {
         match self {
             Disk::Sectors(image) => Some(image.get(track * TRACK_DATA..).map_or(&[], |t| &t[..t.len().min(TRACK_DATA)])),
             Disk::Tracks(tracks) => if let Some(Medium::Sectors(data)) = tracks.get(track) { Some(data) } else { None },
+            Disk::Original(_) => None,
         }
     }
 
-    pub(crate) fn bits(&self, track: usize) -> Option<&Ring> {
-        if let Disk::Tracks(tracks) = self && let Some(Medium::Bits(ring)) = tracks.get(track) { Some(ring) } else { None }
+    pub(crate) fn bits(&self, track: usize) -> Option<Ring> {
+        let medium = match self {
+            Disk::Sectors(_) => return None,
+            Disk::Tracks(tracks) => tracks.get(track)?.clone(),
+            Disk::Original(image) => image.track(track),
+        };
+        if let Medium::Bits(ring) = medium { Some(ring) } else { None }
     }
 
     /// Its tracks may begin anywhere, and none of its bytes need to begin where those of the drive do.
     pub(crate) fn is_loose(&self) -> bool {
-        matches!(self, Disk::Tracks(_))
+        !matches!(self, Disk::Sectors(_))
     }
 
     /// What it takes in memory.
@@ -136,6 +153,7 @@ impl Disk {
                 Medium::Sectors(data) => data.len(),
                 Medium::Bits(ring) => ring.bits.len() + 2 * ring.pace.len(),
             }).sum(),
+            Disk::Original(image) => image.size(),
         }
     }
 }

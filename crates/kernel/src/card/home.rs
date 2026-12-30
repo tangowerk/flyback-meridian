@@ -149,7 +149,7 @@ impl Shelf {
         let (mut step, mut at) = match self.making.take() {
             Some((p, step, at)) if p == path => (step, at),
             _ => {
-                let size = match ready!(self.at(User::Home, &path, |t, p| t.find(p))) {
+                let size = match ready!(self.find(User::Home, &path)) {
                     Ok(found) => found.entry.size,
                     Err(Fault::NotFound | Fault::NotAFolder) => 0,
                     Err(why) => return Poll::Ready(Err(why)),

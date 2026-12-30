@@ -27,6 +27,7 @@ import threading
 import time
 import traceback
 import types
+import zipfile
 import zlib
 
 import fake_web
@@ -1889,6 +1890,11 @@ def sticks(all, big, qmp_path, wait, port):
     assert wait("goes on", timeout=20), "it begins anew"
     ask("end|", 'Ok("done")')
     quiet(answered)
+    # One in a .zip, wherever it lies.
+    ask("list|/usb/HOLIDAY/Extra.zip", 'Ok("Probe.prg:Game:')
+    ask("start|/usb/HOLIDAY/Extra.zip", 'Ok("done")')
+    ask("end|", 'Ok("done")')
+    quiet(answered)
     # Written, and at once a restart: it waits for the stick.
     # QEMU stands still then: starting again it would load the images anew.
     command(qmp_path, "set-action", reboot="shutdown", shutdown="pause")
@@ -1915,9 +1921,11 @@ def test_sticks():
         shutil.copy(STICKS_CARD.with_suffix(".d64"), tmp / "games/c64/sub/Stick Disk.d64")
         (tmp / "big.bin").write_bytes(big)
         (tmp / "small.txt").write_text("small")
+        with zipfile.ZipFile(tmp / "Extra.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(ROOT / "crates/emu-check/c64/probe.prg", "Probe.prg")
         all = Sticks(tmp)
         all.make(0, "HOLIDAY")
-        all.put(0, tmp / "games", tmp / "big.bin", tmp / "small.txt")
+        all.put(0, tmp / "games", tmp / "big.bin", tmp / "small.txt", tmp / "Extra.zip")
         all.make(1, "HOLIDAY", fat=16, table=False)
         all.make(2, "NONE", table=False)
         with all.files[2].open("r+b") as f:
@@ -2402,6 +2410,8 @@ def nas(again, server, big, qmp_path, wait, port):
     assert wait("/net/Work: 1 files of games found", 1, 40), "its games aren't in the list"
     ask("start|/net/WORK/games/c64/Net Game.prg", 'Ok("done")')
     assert wait("play /net/WORK/games/c64/Net Game.prg")
+    ask("list|/net/WORK/Extra.zip", 'Ok("Probe.prg:Game:')
+    ask("start|/net/WORK/Extra.zip", 'Ok("done")')
     press("=44", "@1", *typed("stop"), ENTER, "@1")
     # The server goes in the middle of a copy.
     press(*typed("cp /big.bin /net/work/half.bin; cp /big.bin /net/work/half.bin; echo so weit > /home/after.txt"), ENTER)
@@ -2438,6 +2448,8 @@ def test_nas():
         subprocess.run(["mcopy", "-s", "-i", f"{NAS_CARD}@@1048576", roms.parent, "::"], check=True)
         (there / "big.bin").write_bytes(big)
         (there / "small.txt").write_text("small")
+        with zipfile.ZipFile(there / "Extra.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(ours / "probe.prg", "Probe.prg")
         for again in (False, True):
             log = run("nas again" if again else "nas", "keys", "ready", functools.partial(nas, again, server, big), ("-drive", f"if=sd,format=raw,file={NAS_CARD}"))
             assert "PANIC" not in log and "EXCEPTION" not in log
@@ -3271,6 +3283,120 @@ def test_nes():
         log = run("nes again" if again else "nes", "systems", "ready", functools.partial(nes, again), ("-drive", f"if=sd,format=raw,file={NES_CARD}"))
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(NES_CARD)
+
+
+ZIPS_CARD = ROOT / "target/test-zips-card.img"
+
+
+def zips(again, qmp_path, wait, port):
+    """Games in .zips: by themselves, by a name in them, from the list, their disks, and what is said of those that don't work. Their states are those of
+    the file itself, and `again`, after the power was gone, the other way round."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+
+    def until_said(line, want):
+        end = time.monotonic() + 30
+        while not answered(line, want, timeout=1):
+            assert time.monotonic() < end, f"{line}: never {want}"
+
+    def in_front(title):
+        """The number counts starts and resets, so only the name says who it is."""
+        end = time.monotonic() + 30
+        while True:
+            ask("opened|", "Ok(")
+            now = wait.log().rsplit("WORLD opened| = ", 1)[1].split("\n")[0]
+            if re.match(rf'Ok\("\d+ /open/{title} front', now):
+                return
+            assert time.monotonic() < end, f"{title} isn't in front: {now}"
+            time.sleep(0.2)
+
+    starts = "read|/nes/memory|24576"
+    if again:
+        ask("last|", 'Ok("(\\"Strange\\", \\"/games/c64/Strange.zip/NES/Probe (Europe).nes\\")")')
+        ask("start|/games/nes/Plain.nes", 'Ok("done")')
+        # Its state and what it had with its battery come from the same game in the .zip.
+        ask("list|/nes/states", 'Ok("last, ')
+        until_said(starts, 'Ok("64 \\"\\\\u{2}')
+        ask("last|", 'Ok("(\\"Plain\\", \\"/games/nes/Plain.nes\\")")')
+        quiet(answered)
+        return
+    ask("list|/games/nes", 'Ok("Mine.zip:Game:')
+    # Other things on the card change while it is read.
+    ask("restless|on", "Ok(")
+    ask("start|/games/nes/Mine.zip", 'Ok("done")')
+    ask("restless|", "Ok(")
+    until_said(starts, 'Ok("64 \\"\\\\u{1}')
+    ask("reset|", 'Ok("done")')
+    until_said(starts, 'Ok("64 \\"\\\\u{2}')
+    ask("last|", 'Ok("(\\"Mine\\", \\"/games/nes/Mine.zip/Probe.nes\\")")')
+    # The same one again, by its name.
+    ask("start|/games/nes/Mine.zip/probe.nes", 'Ok("done")')
+    in_front("Mine")
+    assert "Mine goes on" in wait.log(), "the same game was started a second time"
+
+    # Several in one.
+    ask("list|/games/c64/Two.zip", 'Ok("dir:Folder:0 | Probe.prg:Game:')
+    ask("list|/games/c64/two.zip/DIR", 'Ok("Disk.d64:Game:174848")')
+    ask("entry|/games/c64/Two.zip/dir/disk.D64", 'Ok("Entry { name: \\"Disk.d64\\", kind: Game, size: 174848')
+    ask("entry|/games/c64/Two.zip/nothing.prg", "Err(NotFound)")
+    ask("start|/games/c64/Two.zip/nothing.prg", "Err(NotFound)")
+    ask("start|/games/c64/Two.zip", 'Err(Other("several games are in it: Probe.prg and dir/Disk.d64. Take one: run Two.zip/NAME"))')
+    ask("start|/games/c64/Two.zip/dir/Disk.d64", 'Ok("done")')
+    ask("start|/games/c64/Two.zip/Probe.prg", 'Ok("done")')
+    in_front("Probe")
+    # A folder may have such a name, too.
+    ask("start|/games/c64/folder.zip/Probe.prg", 'Ok("done")')
+    ask("last|", 'Ok("(\\"Probe\\", \\"/games/c64/folder.zip/Probe.prg\\")")')
+
+    # Disks of one game, in one and each in its own.
+    for name, first in (("Disks.zip", 0), ("Disks.zip/D (Disk 2).d64", 1), ("Set (Disk 2).zip", 1)):
+        ask(f"start|/games/c64/{name}", 'Ok("done")')
+        until_said("disks|", f'Ok("Some(Disks {{ count: 2, drives: [Some({first})')
+
+    for name, why in (("Locked.zip", "it is locked with a password"), ("Text.zip", "it isn't a .zip, or the end of it is missing"), ("Broken.zip", "the .zip is damaged: the sum of the file in it is wrong"),
+                      ("Hard.zip", "work.hdf is a hard disk, which is read and written in pieces: unpack the .zip"), ("Bomb.zip", "a.d64 would have 20480 KB, more than any game for the Commodore 64"),
+                      ("Out.zip", "a file in the .zip has a name that leads out of its folder, or none that a file can have")):
+        ask(f"start|/games/c64/{name}", f'Err(Other("{why}"))')
+
+    # From the list, where it is a game for the C64 until somebody looks into it.
+    keys.press("127.0.0.1", "@0.5", "m0", "@0.5", "S", "S", "o", port=port)
+    in_front("Strange")
+    until_said(starts, 'Ok("64 \\"\\\\u{1}')
+    until_said("last|", 'Ok("(\\"Strange\\"')
+    quiet(answered)
+
+
+def test_zips():
+    fill_states(ZIPS_CARD)
+    ours = ROOT / "crates/emu-check"
+    probe, prg = (ours / "nes/probe.nes").read_bytes(), (ours / "c64/probe.prg").read_bytes()
+    disks = [bytes([n]) * 174848 for n in range(2)]
+    europe = probe[:0x3F10] + b"\0" + probe[0x3F11:]
+    all = {
+        "nes/Mine.zip": {"Read me.txt": b"hello", "Probe.nes": probe}, "c64/Two.zip": {"Probe.prg": prg, "dir/Disk.d64": disks[0]}, "c64/Strange.zip": {"NES/Probe (Europe).nes": europe},
+        "c64/Disks.zip": {"D (Disk 2).d64": disks[1], "D (Disk 1).d64": disks[0]}, "c64/Set (Disk 1).zip": {"a.d64": disks[0]}, "c64/Set (Disk 2).zip": {"b.d64": disks[1]},
+        "c64/Locked.zip": {"a.prg": prg}, "c64/Broken.zip": {"a.prg": prg}, "c64/Hard.zip": {"work.hdf": disks[0]}, "c64/Bomb.zip": {"a.d64": bytes(20 << 20)}, "c64/Out.zip": {"../a.prg": prg},
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        games = pathlib.Path(tmp, "games")
+        for name, files in all.items():
+            (path := games / name).parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                for inside, data in files.items():
+                    z.writestr(inside, data)
+        for name, sign, at, value in (("Locked", b"PK\1\2", 8, 1), ("Broken", b"PK\1\2", 16, 0)):
+            data = bytearray((path := games / f"c64/{name}.zip").read_bytes())
+            data[data.index(sign) + at] ^= value or 0xFF
+            path.write_bytes(data)
+        (games / "c64/Text.zip").write_bytes(b"This is only a text.")
+        (games / "nes/Plain.nes").write_bytes(probe)
+        (games / "c64/folder.zip").mkdir()
+        (games / "c64/folder.zip/Probe.prg").write_bytes(prg + b"\0")
+        subprocess.run(["mcopy", "-D", "o", "-s", "-i", f"{ZIPS_CARD}@@1048576", games, "::"], check=True)
+    for again in (False, True):
+        log = run("zips again" if again else "zips", "systems", "ready", functools.partial(zips, again), ("-drive", f"if=sd,format=raw,file={ZIPS_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(ZIPS_CARD)
 
 
 RINGLET_CARD = ROOT / "target/test-ringlet-card.img"
@@ -4620,6 +4746,34 @@ def app_files(_, wait, port):
         ask("read|/open/Probe/memory|0", 'Ok("64 ')
     ask("start|/p4.prb", 'Ok("done")')
     ask("read|/probe/video/red", 'Ok("2 \\"24')
+    # One that makes code of its own runs it, in the memory that it has for that, and goes on.
+    ask("start|/made.prb", 'Ok("done")')
+    press("=40", "@0.5", "=40")
+    ask("read|/probe/video/red", 'Ok("2 \\"64')
+    # So does the PC, which translates its programs. It has 16 MB here, and a state brings all of it back.
+    ask("start|/games/pc/Heavy.img", 'Ok("done")')
+    assert wait("IBM PC 486 comes from a file"), "not the file"
+
+    def said(line):
+        ask(line, 'Ok("')
+        return wait.log().rsplit(f"WORLD {line} = Ok(", 1)[1].split("\n", 1)[0]
+    assert f"size: {16 << 20}" in said("entry|/pc/memory"), said("entry|/pc/memory")
+
+    def screen():
+        return [said(f"peek|/pc/memory|{0x20000 + 320 * y + 100}") for y in range(40, 160, 20)]
+    before, end = screen(), time.monotonic() + 90
+    while screen() == before:
+        assert time.monotonic() < end, "the PC stands still"
+    while "it has begun" not in wait.log().rsplit("play /games/pc/Heavy.img", 1)[1]:
+        assert time.monotonic() < end + 90, "the PC never begins"
+        time.sleep(0.2)
+    ask(f"write|/pc/memory|{10 << 20}|still there", 'Ok("done")')
+    # Standing still it is saved.
+    ask("freeze|", 'Ok("done")')
+    quiet(answered)
+    ask("end|", 'Ok("done")')
+    ask("start|/games/pc/Heavy.img", 'Ok("done")')
+    ask(f"read|/pc/memory|{10 << 20}", 'Ok("64 \\"still there')
     quiet(answered)
 
 
@@ -4665,7 +4819,7 @@ def test_app_files():
     card = f"{FILES_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp:
         (apps := pathlib.Path(tmp, "apps")).mkdir()
-        for name in ("ringlet", "probe"):
+        for name in ("ringlet", "probe", "pc"):
             shutil.copy(ROOT / f"target/apps/{name}.app", apps)
         for name, (data, _, _) in bad_apps((apps / "ringlet.app").read_bytes()).items():
             (apps / f"{name}.app").write_bytes(data)
@@ -4673,10 +4827,13 @@ def test_app_files():
         for name in ("a.png", "a.mod", "strange.app"):
             (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
-        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES}
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56)}
         for name, (red, kind) in games.items():
             (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
+        (pc := pathlib.Path(tmp, "pc")).mkdir()
+        (pc / "Heavy.img").write_bytes((ROOT / "crates/pc/tests/heavy.bin").read_bytes().ljust(1 << 20, b"\0"))
+        subprocess.run(["mcopy", "-s", "-i", card, pc, "::games/"], check=True)
         (disks := pathlib.Path(tmp, "probe")).mkdir()
         for kind, n in itertools.product(DISKS, (1, 2)):
             (disks / f"crash{kind} (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, kind]))
@@ -5588,6 +5745,22 @@ def test_menu():
     assert "\nvolume 85\n" in text and "\nshift 480i60 2 1 -5 -4\n" in text, text
 
 
+def test_kept():
+    """What was set right before another kernel starts is there in that one: it isn't saved at once."""
+    def set_and_go(_, wait, port):
+        ask = asker(wait, port)[1]
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        ask("setting|volume", 'Ok("Some(Setting { value: 100')
+        ask("set|volume|40", 'Ok("done")')
+        assert update(port, "run", ROOT / "target/test.key", "keys").startswith("OK")
+        assert wait("address 10.0.2.15/24", 2), "the next kernel didn't start"
+        ask("setting|volume", 'Ok("Some(Setting { value: 40')
+
+    make_card(MENU_CARD)
+    log = run("settings before a restart", "keys", "ready", set_and_go, ("-drive", f"if=sd,format=raw,file={MENU_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+
+
 CLOCK_CARD = ROOT / "target/test-clock.sd"
 
 
@@ -5732,7 +5905,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

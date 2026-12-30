@@ -1,13 +1,13 @@
 //! Files that are whole, damaged, cut off, and made by somebody who means it.
 
-use luneo_beam_app::{App, BLOCK, CONTRACT, Error, LEAST_HEAP, MOST, Parts, PICTURES, Plan, ROOM, contract, write};
+use luneo_beam_app::{App, BLOCK, CONTRACT, Error, LEAST_HEAP, MADE, MOST, Parts, PICTURES, Plan, ROOM, contract, write};
 
 const PICTURE: [u8; 4 * 2 * 3] = [7; 24];
 
 fn parts() -> Parts<'static> {
     Parts {
         name: "RINGLET", title: "Ringlet", version: "0.1.0", picture: &PICTURE, picture_size: (4, 2), licence: "GPL-3.0-only\n", code: &[1; 400], constants: &[2; 300],
-        data: &[3; 50], zeros: 1000, entry: 16,
+        data: &[3; 50], zeros: 1000, entry: 16, makes_code: false,
     }
 }
 
@@ -28,7 +28,7 @@ fn is_safe(app: &App) {
     let (p, plan) = (&app.parts, app.plan);
     assert!(p.code.len() <= plan.code * BLOCK && p.constants.len() <= plan.constants * BLOCK);
     assert_eq!(plan.data, (plan.code + plan.constants) * BLOCK);
-    assert!(plan.data + p.data.len() + p.zeros <= plan.heap && plan.heap + LEAST_HEAP <= PICTURES && plan.heap.is_multiple_of(16));
+    assert!(plan.data + p.data.len() + p.zeros <= plan.heap && plan.heap + LEAST_HEAP <= plan.made().start * BLOCK && plan.made().end * BLOCK == PICTURES && plan.heap.is_multiple_of(16));
     assert!(p.entry.is_multiple_of(4) && p.entry + 4 <= p.code.len());
     assert!((1..=8).contains(&p.name.len()) && p.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()), "{:?}", p.name);
     assert!(!p.title.chars().chain(p.version.chars()).any(char::is_control));
@@ -40,7 +40,8 @@ fn what_is_written_is_read() {
     let file = write(&parts()).unwrap();
     let app = App::read(&file).unwrap();
     assert_eq!(app.parts, parts());
-    assert_eq!(app.plan, Plan { code: 1, constants: 1, data: 2 * BLOCK, heap: 2 * BLOCK + 1056 });
+    assert_eq!(app.plan, Plan { code: 1, constants: 1, data: 2 * BLOCK, heap: 2 * BLOCK + 1056, made: 0 });
+    assert!(app.plan.made().is_empty());
     is_safe(&app);
     let bare = Parts { picture: &[], picture_size: (0, 0), licence: "", constants: &[], data: &[], zeros: 0, ..parts() };
     is_safe(&App::read(&write(&bare).unwrap()).unwrap());
@@ -129,8 +130,28 @@ fn what_doesnt_fit() {
     for (entry, good) in [(0, true), (396, true), (400, false), (2, false), (usize::MAX, false)] {
         assert_eq!(write(&Parts { entry, ..parts() }).is_ok(), good, "{entry}");
     }
-    assert!(Plan::new(usize::MAX, 1, 1, 1).is_none() && Plan::new(1, 1, usize::MAX, usize::MAX).is_none());
+    assert!(Plan::new(usize::MAX, 1, 1, 1, false).is_none() && Plan::new(1, 1, usize::MAX, usize::MAX, true).is_none());
     for bad in [Parts { name: "TOOLONGNAME", ..parts() }, Parts { version: "0123456789abcdefg", ..parts() }, Parts { picture_size: (4, 3), ..parts() }, Parts { title: "", ..parts() }] {
         assert_eq!(write(&bad), Err(Error::Damaged));
+    }
+}
+
+#[test]
+fn memory_for_code_of_its_own() {
+    let file = write(&Parts { makes_code: true, ..parts() }).unwrap();
+    let app = App::read(&file).unwrap();
+    is_safe(&app);
+    assert!(app.parts.makes_code);
+    assert_eq!(app.plan.made(), (PICTURES - MADE) / BLOCK..PICTURES / BLOCK);
+    // That much less is left for the rest.
+    let most = PICTURES - MADE - LEAST_HEAP - 2 * BLOCK - 64;
+    assert!(write(&Parts { zeros: most, makes_code: true, ..parts() }).is_ok());
+    assert_eq!(write(&Parts { zeros: most + 64, makes_code: true, ..parts() }), Err(Error::TooLarge));
+    // Yes or no, and nothing behind it.
+    for (at, byte) in [(40, 2), (41, 1), (44, 1)] {
+        let mut file = file.clone();
+        file[at] = byte;
+        mend(&mut file);
+        assert_eq!(App::read(&file), Err(Error::Damaged), "{at}");
     }
 }

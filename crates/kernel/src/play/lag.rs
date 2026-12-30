@@ -27,7 +27,6 @@ pub struct Lag {
 
 impl Lag {
     pub fn pressed(&mut self, held: u32, vsync: u32) {
-        // What was held is taken back with every picture and looked at again.
         if held != self.held {
             (self.held, self.began) = (held, Some((vsync, time::micros(), None)));
         }

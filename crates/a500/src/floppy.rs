@@ -96,6 +96,9 @@ pub struct Drive {
     length: usize,
     offset: usize,
     pace: Arc<[u16]>,
+    /// See `Ring`.
+    weak: Arc<[(u32, u32)]>,
+    is_uneven: bool,
     /// The track under the head isn't in `written` as it is now.
     dirty: bool,
     written: Written,
@@ -264,6 +267,8 @@ impl Drive {
             length: 8 * TRACK,
             offset: 0,
             pace: medium::no_pace(),
+            weak: medium::no_pace(),
+            is_uneven: false,
             dirty: false,
             written: Written::new(),
             wrote: false,
@@ -322,7 +327,9 @@ impl Drive {
         }
         let Some(disk) = self.disk.clone() else { return };
         let ring = disk.bits(track);
-        let length = match (self.written().get(&(track as u8)).cloned(), ring) {
+        let written = self.written().get(&(track as u8)).cloned();
+        self.weak = ring.as_ref().filter(|_| written.is_none()).map_or_else(medium::no_pace, |r| r.weak.clone());
+        let length = match (written, &ring) {
             (Some(written), _) => written.lay(&mut self.track),
             (None, Some(ring)) => {
                 self.track.clear();
@@ -341,7 +348,9 @@ impl Drive {
             }
         };
         // Whoever writes doesn't change how fast the bits go by.
-        self.pace = ring.filter(|r| r.len == length).map_or_else(medium::no_pace, |r| r.pace.clone());
+        let ring = ring.filter(|r| r.len == length);
+        self.is_uneven = ring.as_ref().is_some_and(|r| r.is_uneven);
+        self.pace = ring.map_or_else(medium::no_pace, |r| r.pace);
         if length != self.length {
             // The disk hasn't turned meanwhile.
             self.offset = self.offset * length / self.length;
@@ -351,7 +360,7 @@ impl Drive {
     }
 
     /// The next byte passes the head, and is another one afterwards if one is written. Also whether the disk begins anew.
-    fn pass(&mut self, new: Option<u8>) -> (u8, bool) {
+    fn pass(&mut self, new: Option<u8>, now: u64) -> (u8, bool) {
         if self.disk.is_none() {
             return (0, false);
         }
@@ -369,15 +378,31 @@ impl Drive {
                 }
             }
             (self.dirty, self.wrote) = (true, true);
+            // All of the track is as it was read last then.
+            self.weak = medium::no_pace();
         }
         let byte = if whole {
             self.track[at / 8]
         } else {
             (0..8).map(|i| (at + i) % length).fold(0, |b, at| b << 1 | self.track[at / 8] >> (7 - at % 8) & 1)
         };
+        let byte = if self.weak.is_empty() { byte } else { byte ^ self.doubt(now) };
         let over = at + 8 >= length;
         self.offset = if over { at + 8 - length } else { at + 8 };
         (byte, over)
+    }
+
+    /// Which bits of the next byte are the other way round this time. By the time, so that it is the same again after a state.
+    #[cold]
+    fn doubt(&self, now: u64) -> u8 {
+        let n = self.weak.partition_point(|w| w.0 as usize <= self.offset);
+        let is_weak = |at: usize| self.weak[n.saturating_sub(1)..].iter().take(9).chain(self.weak.first()).any(|w| (w.0..w.0 + w.1).contains(&(at as u32)));
+        let mask = (0..8).fold(0, |m, i| m << 1 | is_weak((self.offset + i) % self.length) as u8);
+        // The end of splitmix64, by Sebastiano Vigna, in the public domain.
+        let x = (now << 20 ^ self.offset as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let x = (x ^ x >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let x = (x ^ x >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        mask & (x >> 40) as u8
     }
 
     /// Until the next byte has passed.
@@ -448,7 +473,7 @@ impl Board {
         };
         let d = &mut self.disk;
         let new = (d.state == State::Writes).then(|| d.next()).flatten();
-        let (byte, index) = drive.pass(new);
+        let (byte, index) = drive.pass(new, d.at);
         d.at += drive.time();
         let loose = drive.is_loose();
         if d.state == State::Writes {
@@ -557,6 +582,10 @@ impl Board {
         // Two turns to find the word, then all there is.
         self.drives[n].follow();
         let loose = self.drives[n].is_loose();
+        if self.drives[n].is_uneven {
+            // Somebody measures.
+            return;
+        }
         // Whoever wants the same track again at the same place didn't believe that it was there so soon: some loaders count the time. Now it takes as
         // long as it does.
         if 32 * (self.disk.length & 0x3FFF) as usize >= self.drives[n].length {
@@ -577,12 +606,12 @@ impl Board {
                     over |= self.disk_word();
                 }
                 let new = self.disk.next();
-                index |= self.drives[n].pass(new).1;
+                index |= self.drives[n].pass(new, self.now).1;
                 if self.disk.held == 0 {
                     self.disk.state = State::Off;
                 }
             } else {
-                let (byte, anew) = self.drives[n].pass(None);
+                let (byte, anew) = self.drives[n].pass(None, self.now);
                 index |= anew;
                 self.disk_reads(byte, loose);
                 over |= self.disk_word();
@@ -657,7 +686,7 @@ impl Keep for Controller {
 }
 impl Keep for Drive {
     fn keep(&mut self, k: &mut Keeper) {
-        let Self { connected, cylinder, side, motor, since, selected, changed, stepped, offset, length, disk: _, track: _, track_is: _, pace: _, dirty: _, written: _, wrote: _, moved: _ } = self;
+        let Self { connected, cylinder, side, motor, since, selected, changed, stepped, offset, length, disk: _, track: _, track_is: _, pace: _, weak: _, is_uneven: _, dirty: _, written: _, wrote: _, moved: _ } = self;
         connected.keep(k); cylinder.keep(k); side.keep(k); motor.keep(k); since.keep(k); selected.keep(k); changed.keep(k); stepped.keep(k);
         if k.version >= RINGS {
             offset.keep(k); length.keep(k);
@@ -674,6 +703,8 @@ const RINGS: u8 = 2;
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
+
     use super::*;
     use crate::medium::{Medium, Ring, TRACK_DATA};
 
@@ -697,16 +728,16 @@ mod tests {
         let mut drive = Drive::new(true);
         drive.insert(Some(disk.into()));
         assert!(drive.written().is_empty());
-        let before = drive.pass(None).0;
-        (1..TRACK).for_each(|_| _ = drive.pass(None));
-        drive.pass(Some(!before));
+        let before = drive.pass(None, 0).0;
+        (1..TRACK).for_each(|_| _ = drive.pass(None, 0));
+        drive.pass(Some(!before), 0);
         let written = drive.written().clone();
         assert!(drive.wrote && written.len() == 1);
         // Away and back again.
         drive.cylinder = 3;
-        drive.pass(None);
+        drive.pass(None, 0);
         (drive.cylinder, drive.offset) = (0, 0);
-        assert_eq!(drive.pass(None).0, !before);
+        assert_eq!(drive.pass(None, 0).0, !before);
         assert_eq!(*drive.written(), written);
     }
 
@@ -721,7 +752,7 @@ mod tests {
         // Three turns, and the index once in each.
         let (mut at, mut turns, first) = (0, 0, ring(rings[0]));
         while turns < 3 {
-            let (byte, over) = drive.pass(None);
+            let (byte, over) = drive.pass(None, 0);
             for i in (0..8).rev() {
                 assert_eq!(byte >> i & 1, bit(&first.bits, at % rings[0]));
                 at += 1;
@@ -730,13 +761,13 @@ mod tests {
             turns = at / rings[0];
         }
         // Another track under the head at the same angle.
-        (0..rings[0] / 16).for_each(|_| _ = drive.pass(None));
+        (0..rings[0] / 16).for_each(|_| _ = drive.pass(None, 0));
         drive.side = 1;
-        drive.pass(None);
+        drive.pass(None, 0);
         assert!(drive.offset.abs_diff(rings[1] / 2) < 50 && drive.length == rings[1], "{}", drive.offset);
         // Written over the end, and back again. The rest stays.
         drive.offset = rings[1] - 13;
-        (0..4).for_each(|_| _ = drive.pass(Some(0xA5)));
+        (0..4).for_each(|_| _ = drive.pass(Some(0xA5), 0));
         let written = drive.written()[&1].clone();
         let Track::Raw(bits, len) = &written else { panic!() };
         assert_eq!(*len, rings[1]);
@@ -747,6 +778,35 @@ mod tests {
         }
         assert_eq!(Track::raw(bits, *len).as_ref(), Some(&written));
         assert!(Track::raw(bits, len + 8).is_none() && Track::raw(&[], 0).is_none());
+    }
+
+    #[test]
+    fn weak_bits_differ_at_each_turn() {
+        let len = 50_003usize;
+        let mut ring = Ring::new(&vec![0x5A; len.div_ceil(8)], len).unwrap();
+        ring.weak = vec![(0, 3), (20_004, 50), (40_000, 7), (50_000, 3)].into();
+        let is_weak = |at: usize| ring.weak.iter().any(|w| (w.0..w.0 + w.1).contains(&(at as u32)));
+        let mut drive = Drive::new(true);
+        drive.insert(Some(Disk::Tracks(vec![Medium::Bits(ring.clone())].into())));
+        let bits = |drive: &mut Drive, begin: u64| -> Vec<u8> {
+            drive.offset = 0;
+            (0..len / 8).flat_map(|i| {
+                let byte = drive.pass(None, begin + 56 * i as u64).0;
+                (0..8).rev().map(move |i| byte >> i & 1)
+            }).collect()
+        };
+        let turns: Vec<_> = (0..40).map(|turn| bits(&mut drive, 709_379 * turn)).collect();
+        for at in 0..turns[0].len() {
+            let ones = turns.iter().filter(|t| t[at] != 0).count();
+            let wanted = 0x5A >> (7 - at % 8) & 1;
+            assert!(if is_weak(at) { (5..=35).contains(&ones) } else { ones == 40 * wanted }, "{at}: {ones}");
+        }
+        // The same at the same time, as after a state.
+        assert!(bits(&mut drive, 709_379 * 3) == turns[3]);
+        // Written over once it stays.
+        drive.offset = 0;
+        drive.pass(Some(0xFF), 0);
+        assert!(bits(&mut drive, 1) == bits(&mut drive, 709_379));
     }
 
     #[test]
