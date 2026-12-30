@@ -156,6 +156,14 @@ fn says_what_is_wrong() {
     assert!(failed(Some(&board), &zip(&[("readme.txt", vec![0; 9])])).starts_with("Not a game for the Neo Geo"));
     assert!(failed(Some(&board), &cartridge(|i| (i.wrapping_mul(0x9E37_79B9) >> 13) as u8)).contains("encrypted"));
     assert!(failed(Some(&board), &game[..game.len() - 30]).contains(".zip"));
+    // What is saved of such a start is no reason to complain later.
+    let mut e = start(None);
+    run(&mut e, 40, None, &game);
+    let state = e.save_state();
+    let mut e = start(None);
+    e.load_state(&state).unwrap();
+    run(&mut e, 40, Some(&board), &game);
+    assert_eq!(*e.progress(), Progress::Running);
     // Without its own program there is only this.
     let why = Emulator::load(System::NeoGeo, "a.zip", &[], &Roms::default(), 48_000, None).err().expect("not built in");
     assert!(why.to_string().contains("/apps/neogeo.app"));

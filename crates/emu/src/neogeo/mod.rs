@@ -86,7 +86,8 @@ impl NeoGeo {
         if let Some(changes) = self.changes.take() {
             self.take_battery(&changes);
         }
-        if let Some(state) = self.state.take()
+        // One of a start from which nothing came has no game in it.
+        if let Some(state) = self.state.take().filter(|s| state::open(s, STATE, 0).is_err())
             && let Err(why) = self.restore(&state)
         {
             // What was saved in the game is still good.
