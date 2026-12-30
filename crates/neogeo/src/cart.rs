@@ -119,7 +119,7 @@ impl Cart {
         // The maker's number of the game says it, nothing else does.
         let number = |p: &(Part, usize, usize)| files[p.1].0.rsplit('/').next()?.split_once('-')?.0.parse().ok();
         let is = |chip: u8, all: &[u32]| parts.iter().any(|p| p.0 == Part::Sprites(chip) && number(p).is_some_and(|n| all.contains(&n)));
-        let (halves, wide) = (is(1, &[40, 51, 52]), is(3, &[216]));
+        let (halves, wide) = (is(1, &[39, 40, 43, 44, 47, 51, 52, 53]), is(3, &[216]));
         for (part, i, size) in parts {
             let (kind, from, every) = match part {
                 Part::Program(9..17) if patched && size < BANK => {
