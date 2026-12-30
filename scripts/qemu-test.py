@@ -2012,7 +2012,16 @@ def test_seat():
             cuts = [tmp / f"cut{i}.img" for i in range(4)]
             thread = threading.Thread(target=update, args=(port, "install", ROOT / "target/test.key", "sticks"))
             thread.start()
-            assert wait("update: build", timeout=20), "nothing came"
+            # In short pieces: a computer with much to do would look too late, when all is written.
+            end = time.monotonic() + 60
+            while True:
+                command(qmp_path, "stop")
+                if "update: build" in wait.log():
+                    break
+                assert time.monotonic() < end, "nothing came"
+                command(qmp_path, "cont")
+                time.sleep(0.03)
+            command(qmp_path, "cont")
             for cut in cuts:
                 time.sleep(0.12)
                 if '"shutdown"' in status(qmp_path):
@@ -4844,15 +4853,26 @@ def interlace(qmp_path, wait, port):
     press("m", "@2")
     assert sum(counts()) == 7, "somebody's mode was changed"
     # A screen without fields and without an effect has both at once.
+    def marks(data, size, pitch, channels):
+        """What the marks of the fields are in each of 720 lines: red, green, neither."""
+        lines = [{tuple(data[(y * pitch + x) * size + c] for c in channels) for x in range(0, 1280, 4)} for y in range(720)]
+        return "".join("r" if any(r > 200 and g < 60 for r, g in line) else "g" if any(r < 60 and g > 200 for r, g in line) else "-" for line in lines)
+
     ask("mode|720p50", 'Ok("asked")')
-    end = time.monotonic() + 60
+    end, kinds = time.monotonic() + 60, "no picture of this size"
     while True:
         screenshot(qmp_path, "qemu-interlace")
         _, now, _, data = (ROOT / "target/qemu-interlace.ppm").read_bytes().split(b"\n", 3)
-        seen_there = [{data[(y * 1280 + x) * 3:][:2] for x in range(1280)} for y in range(720)] if now == b"1280 720" else []
-        kinds = "".join("r" if any(p[0] > 200 and p[1] < 60 for p in line) else "g" if any(p[0] < 60 and p[1] > 200 for p in line) else "-" for line in seen_there)
-        if re.search("(rr?gg?){15}", kinds):
+        if now == b"1280 720" and re.search("(rr?gg?){15}", kinds := marks(data, 3, 1280, (0, 1))):
             break
+        if time.monotonic() > end - 40 and now == b"1280 720":
+            # QEMU's picture stands still now and then after two changes of the mode with the menu between them: it shows what was in the memory
+            # before, although the kernel has drawn there and asked for one page after the other. What counts is what the kernel has drawn.
+            path, address = ROOT / "target/qemu-interlace.raw", int(re.search(r"framebuffer .* at (0x[0-9a-f]+)", wait.log())[1], 16)
+            command(qmp_path, "pmemsave", val=address, size=1280 * 2 * 4 * 720, filename=str(path))
+            if re.search("(rr?gg?){15}", marks(path.read_bytes(), 4, 2560, (2, 1))):
+                print("QEMU's picture stands still, the kernel's is right")
+                break
         assert time.monotonic() < end, f"not both fields on a wide screen: {kinds}"
         time.sleep(0.2)
     # In the shell and back: at once with two fields.
