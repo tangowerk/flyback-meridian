@@ -76,6 +76,13 @@ pub struct Drives {
     pub inside: [Option<usize>; DRIVES],
 }
 
+/// A machine by one name, for people: which options it sets, and to what, all by their words.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Whole {
+    pub name: &'static str,
+    pub sets: &'static [(&'static str, &'static str)],
+}
+
 /// Something that can be set for a game, one of a few words. Kept by these words: they are never changed, others may be added.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -84,6 +91,16 @@ pub struct Choice {
     pub values: &'static [&'static str],
     /// Which of `values` holds if nobody has said anything.
     pub standard: usize,
+}
+
+impl Whole {
+    /// The options it sets, by their places in all those of its system, and to which of their values.
+    pub fn places<'a>(&self, options: impl Iterator<Item = &'a Choice> + Clone) -> impl Iterator<Item = (usize, usize)> {
+        self.sets.iter().filter_map(move |(name, value)| {
+            let (i, option) = options.clone().enumerate().find(|(_, o)| o.name == *name)?;
+            Some((i, option.values.iter().position(|v| v == value)?))
+        })
+    }
 }
 
 impl Choice {
@@ -470,6 +487,19 @@ impl System {
     /// What holds as long as nobody has said anything.
     pub fn standard(self) -> impl Iterator<Item = usize> {
         self.options().iter().map(|o| o.standard)
+    }
+
+    /// Whole machines for people to whom the options say nothing, the usual one first. Each sets the same options.
+    pub fn machines(self) -> &'static [Whole] {
+        match self {
+            // Early games don't expect more memory than there was, late ones want more of it where the chips see it.
+            Self::Amiga => &[
+                Whole { name: "A500 1 MB, as usual", sets: &[("chips", "ocs"), ("chip-memory", "512k"), ("slow-memory", "512k")] },
+                Whole { name: "A500 512 KB, early games", sets: &[("chips", "ocs"), ("chip-memory", "512k"), ("slow-memory", "none")] },
+                Whole { name: "A500 1.5 MB, late games", sets: &[("chips", "ecs"), ("chip-memory", "1m"), ("slow-memory", "512k")] },
+            ],
+            _ => &[],
+        }
     }
 
     /// An app that shows or plays files. One of each is enough: another file goes to the one that is open.

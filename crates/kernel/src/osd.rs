@@ -795,6 +795,7 @@ impl Osd {
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
             Action::Bind { all, button, bind } => self.play.set_button(all, button, bind),
             Action::ResetButtons { all } => self.play.reset_buttons(all),
+            Action::SetMachine(machine) => self.play.set_machine(machine.into()),
             Action::SetOption { option, value } => _ = self.play.set_option(option.into(), value.into()),
             // What is on trial would become permanent under another name.
             Action::PreviousKernel | Action::Clock { .. } if self.clock.is_some_and(|c| c.trial) => self.menu.tell(format_args!("On trial: it is decided in a minute"), time::micros()),

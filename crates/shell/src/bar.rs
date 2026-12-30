@@ -672,7 +672,7 @@ impl Shell {
             l.sheet("Disks...", Sheet::Disks);
         }
         if menus.options {
-            l.sheet("Settings...", Sheet::Options);
+            l.sheet(if menus.machines { "Machine, settings..." } else { "Settings..." }, Sheet::Options);
         }
         if menus.buttons {
             l.sheet("Controller...", Sheet::Buttons);
