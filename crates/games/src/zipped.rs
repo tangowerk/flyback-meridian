@@ -64,7 +64,9 @@ pub fn pick(zip: &str, names: &[&str], wanted: Option<&str>) -> Result<Picked, S
         if let Some(row) = &row {
             return row.clone();
         }
-        let key = |g: &File| (g.one.map(|o| o.number), g.name);
+        fn key<'a>(g: &File<'a>) -> (Option<u16>, &'a str) {
+            (g.one.map(|o| o.number), g.name)
+        }
         let mut all: Vec<&File> = Vec::new();
         for g in games.iter().filter(|g| g.is_with(one)) {
             all.insert(all.partition_point(|a| key(a) <= key(g)), g);
