@@ -49,7 +49,10 @@ pub struct Fake {
     pub asked: u64,
     /// Every question waits so many times at most.
     pub slow: u64,
-    waits: Option<(String, u64)>,
+    /// One question is open for each place: see `World::queue`.
+    waits: BTreeMap<String, (String, u64)>,
+    /// What is in `/usb` are volumes of their own, and this one takes so many turns for every question.
+    pub apart: Option<(&'static str, u64)>,
     /// Nobody but the shell asks, and it has only one question at a time.
     pub alone: bool,
     /// How often somebody else asked while one was open.
@@ -139,7 +142,8 @@ impl Fake {
             broken: None,
             remarks: Vec::new(), asked: 0,
             slow: 3,
-            waits: None,
+            waits: BTreeMap::new(),
+            apart: None,
             alone: false,
             others: 0,
             loading: false,
@@ -210,15 +214,18 @@ impl Fake {
     }
 
     pub fn is_waiting(&self) -> bool {
-        self.waits.is_some()
+        !self.waits.is_empty()
     }
 
     fn wait(&mut self, question: String) -> bool {
         self.asked += 1;
-        let left = match self.waits.take() {
+        let place = self.apart.and_then(|_| question.split("/usb/").nth(1)).and_then(|p| p.split_once('/')).map_or(String::new(), |p| p.0.to_string());
+        assert!(self.apart.is_none() || self.waits.keys().all(|p| *p == place || !p.is_empty() && !place.is_empty()), "{question} while others are open: {:?}", self.waits);
+        let left = match self.waits.remove(&place) {
             // As in the kernel: one at a time has the card, until it doesn't come back for its answer.
             Some((q, left)) if q != question && !self.alone && self.others < 1000 => {
-                (self.waits, self.others) = (Some((q, left)), self.others + 1);
+                self.waits.insert(place, (q, left));
+                self.others += 1;
                 return true;
             }
             Some((q, left)) if q == question || self.alone => {
@@ -226,6 +233,7 @@ impl Fake {
                 left
             }
             Some(_) => 0,
+            None if self.apart.is_some_and(|(slow, _)| slow == place) => self.apart.map_or(0, |a| a.1),
             None => {
                 self.random = self.random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                 (self.random >> 33) % (self.slow + 1)
@@ -233,7 +241,7 @@ impl Fake {
         };
         self.others = 0;
         if left > 0 {
-            self.waits = Some((question, left - 1));
+            self.waits.insert(place, (question, left - 1));
         }
         left > 0
     }
@@ -273,6 +281,11 @@ macro_rules! slowly {
 impl World for Fake {
     fn memory(&self) -> Vec<(&'static str, u64, u64)> {
         vec![("Mem", 4 << 20, 112 << 20), ("Games", 32 << 20, 256 << 20)]
+    }
+
+    fn queue(&mut self, path: &str) -> Option<u32> {
+        let (name, _) = path.strip_prefix("/usb/")?.split_once('/')?;
+        self.apart.map(|_| name.bytes().fold(0, |sum, b| sum * 31 + b as u32))
     }
 
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>> {

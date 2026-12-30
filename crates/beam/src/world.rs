@@ -268,6 +268,11 @@ pub trait World {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Of what `path` lies on. On a large card it takes a while until that is counted; nobody waits for it.
     fn room(&mut self, path: &str) -> Answer<Room>;
+    /// Where the answers to questions about this path come from, as a number. Questions about different places may be open at the same time;
+    /// `None`: this one has to be alone.
+    fn queue(&mut self, _path: &str) -> Option<u32> {
+        None
+    }
     /// Whether everything that was written at this path is there for good: a stick may still be busy with it.
     fn settle(&mut self, _path: &str) -> Answer<()> {
         Poll::Ready(Ok(()))

@@ -69,6 +69,17 @@ impl Line {
         }
     }
 
+    /// For tests: somebody who came in.
+    #[cfg(test)]
+    pub fn of(who: Known) -> Self {
+        Self { who: Some(who), inside: true, wants: Wants::Files, ..Self::new("a test".into(), 0) }
+    }
+
+    #[cfg(test)]
+    pub fn take_said(&mut self) -> Vec<u8> {
+        core::mem::take(&mut self.out)
+    }
+
     /// Who it is, once the key was proved. It may be one that nobody knows.
     pub fn who(&self) -> Option<&Known> {
         self.who.as_ref().filter(|_| self.inside)

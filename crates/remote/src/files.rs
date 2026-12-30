@@ -71,6 +71,8 @@ pub struct Files {
     used: usize,
     /// Number of the request, and what it wants.
     job: Option<(u32, What)>,
+    /// The world was asked for it.
+    begun: bool,
     handles: [Option<Handle>; MOST_HANDLES],
 }
 
@@ -116,24 +118,24 @@ impl<'a> Fields<'a> {
     }
 }
 
-struct Reply(Vec<u8>);
+pub struct Reply(Vec<u8>);
 
 impl Reply {
-    fn new(kind: u8, id: u32) -> Self {
+    pub fn new(kind: u8, id: u32) -> Self {
         Self([&[0, 0, 0, 0, kind][..], &id.to_be_bytes()].concat())
     }
 
-    fn number(mut self, n: u32) -> Self {
+    pub fn number(mut self, n: u32) -> Self {
         self.0.extend(n.to_be_bytes());
         self
     }
 
-    fn long(mut self, n: u64) -> Self {
+    pub fn long(mut self, n: u64) -> Self {
         self.0.extend(n.to_be_bytes());
         self
     }
 
-    fn string(self, bytes: &[u8]) -> Self {
+    pub fn string(self, bytes: &[u8]) -> Self {
         let mut all = self.number(bytes.len() as u32);
         all.0.extend(bytes);
         all
@@ -145,7 +147,7 @@ impl Reply {
         self.number(1 | 4 | 8).long(e.size).number(mode(path, e)).number(time).number(time)
     }
 
-    fn done(mut self) -> Vec<u8> {
+    pub fn done(mut self) -> Vec<u8> {
         let n = self.0.len() as u32 - 4;
         self.0[..4].copy_from_slice(&n.to_be_bytes());
         self.0
@@ -225,13 +227,34 @@ impl Files {
 
     /// Asked the world something, and has to ask the same again.
     pub fn is_asking(&self) -> bool {
-        self.job.is_some()
+        self.begun
     }
 
-    /// One step. `Ok(None)`: nothing to do, or the world needs time. `Err`: the PC doesn't speak the protocol.
-    pub fn turn(&mut self, world: &mut dyn World) -> Result<Option<Vec<u8>>, ()> {
-        if let Some((id, what)) = self.job.take() {
-            return Ok(self.go_on(id, what, world));
+    /// The path that the world is to be asked for next.
+    pub fn wants(&self) -> Option<String> {
+        Some(match &self.job.as_ref()?.1 {
+            // What is in it counts: that may come from somewhere else.
+            What::Folder(path) => inside(path, "*"),
+            What::Write(i, ..) => match self.handles.get(*i) {
+                Some(Some(Handle::File { path, .. })) => path.clone(),
+                _ => "/".into(),
+            },
+            What::Open(path, _) | What::Empty(path, _) | What::Entry(path) | What::Read(path, ..) | What::MakeFolder(path) => path.clone(),
+            What::Remove { path, .. } | What::Close { path, .. } | What::Rename { from: path, .. } => path.clone(),
+        })
+    }
+
+    /// Asks the world for that. `None`: it needs time, and has to be asked again.
+    pub fn ask(&mut self, world: &mut dyn World) -> Option<Vec<u8>> {
+        let (id, what) = self.job.take()?;
+        self.go_on(id, what, world)
+    }
+
+    /// Reads the next request, if the last one has its answer. That is all if the world needn't be asked: then this is the answer.
+    /// `Err`: the PC doesn't speak the protocol.
+    pub fn read(&mut self) -> Result<Option<Vec<u8>>, ()> {
+        if self.job.is_some() {
+            return Ok(None);
         }
         let Some(n) = self.next() else { return Ok(None) };
         if n == 0 || n > LONGEST {
@@ -242,12 +265,12 @@ impl Files {
         }
         let input = core::mem::take(&mut self.input);
         let from = self.used + 4;
-        let answer = self.answer(&input[from..from + n], world);
+        let answer = self.answer(&input[from..from + n]);
         (self.input, self.used) = (input, from + n);
         answer
     }
 
-    fn answer(&mut self, packet: &[u8], world: &mut dyn World) -> Result<Option<Vec<u8>>, ()> {
+    fn answer(&mut self, packet: &[u8]) -> Result<Option<Vec<u8>>, ()> {
         let mut f = Fields(&packet[1..]);
         if packet[0] == 1 {
             // The version, then what else there is.
@@ -255,7 +278,10 @@ impl Files {
         }
         let id = f.number().ok_or(())?;
         match self.request(packet[0], id, &mut f).ok_or(())? {
-            Ok(what) => Ok(self.go_on(id, what, world)),
+            Ok(what) => {
+                self.job = Some((id, what));
+                Ok(None)
+            }
             Err(reply) => Ok(Some(reply)),
         }
     }
@@ -386,19 +412,22 @@ impl Files {
     /// Asks the world; what has no answer yet stays for the next turn.
     fn go_on(&mut self, id: u32, mut what: What, world: &mut dyn World) -> Option<Vec<u8>> {
         loop {
-            match self.ask(id, &mut what, world) {
+            match self.question(id, &mut what, world) {
                 Poll::Pending => {
-                    self.job = Some((id, what));
+                    (self.job, self.begun) = (Some((id, what)), true);
                     return None;
                 }
-                Poll::Ready(Ok(reply)) => return Some(reply),
+                Poll::Ready(Ok(reply)) => {
+                    self.begun = false;
+                    return Some(reply);
+                }
                 Poll::Ready(Err(next)) => what = next,
             }
         }
     }
 
     /// The reply, or what to ask next.
-    fn ask(&mut self, id: u32, what: &mut What, world: &mut dyn World) -> Poll<Result<Vec<u8>, What>> {
+    fn question(&mut self, id: u32, what: &mut What, world: &mut dyn World) -> Poll<Result<Vec<u8>, What>> {
         let ready = |reply| Poll::Ready(Ok(reply));
         macro_rules! ask {
             ($question:expr) => {
@@ -526,6 +555,12 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Files {
+        fn turn(&mut self, world: &mut dyn World) -> Result<Option<Vec<u8>>, ()> {
+            Ok(self.read()?.or_else(|| self.ask(world)))
+        }
+    }
 
     /// Whoever opens the largest folder again and again gets it once.
     #[test]

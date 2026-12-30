@@ -741,6 +741,15 @@ impl World for Turn<'_> {
         }
     }
 
+    fn queue(&mut self, path: &str) -> Option<u32> {
+        // Folders in the root and those with apps are put together from several places, and a look into a .zip there is only one for each user.
+        let folder = path.trim_start_matches('/').split_once('/')?.0;
+        if !matches!(self.place(path), Place::Card) || folder.eq_ignore_ascii_case(APPS) || luneo_beam_emu::in_zip(path).is_some() {
+            return None;
+        }
+        Some(self.shelf.volume(path)).filter(|v| *v != u32::MAX)
+    }
+
     fn settle(&mut self, path: &str) -> Answer<()> {
         self.shelf.settled(self.user, path)
     }
