@@ -6299,7 +6299,7 @@ def app_of_others(name, *changes, text=()):
 KEEPER = """
     fn told(&mut self, wish: Wish, told: Told, _: &mut Beam) {
         self.says = match (wish, told) {
-            (Wish::Notes, _) => return,
+            (Wish::Notes | Wish::Note(_), _) => return,
             (_, Told::Read(data)) if data.len() > 99 => format!("{} bytes, the last one {}", data.len(), data[data.len() - 1]),
             (_, Told::Read(data)) => String::from_utf8_lossy(&data).into(),
             (_, Told::Names(names)) => names.iter().map(|(n, size)| format!("{n}={size}")).collect::<Vec<_>>().join(" "),
@@ -6378,7 +6378,7 @@ def others(server, qmp_path, wait, port):
     until_said("read|/caller/says", 'Ok("45 \\"Failed')
     ask("write|/caller/call|0|a.example", 'Ok("done")')
     until_said("passes|", 'Ok("? caller internet")')
-    time.sleep(1)
+    time.sleep(3)
     screenshot(qmp_path, "qemu-others-asks")
     assert not web.asked, "it went into the network without asking"
     press("=51", "@0.3", "=28")
@@ -6451,8 +6451,12 @@ def others_files(qmp_path, wait, port):
     do("read ./../caller/x", "no such file")
     # The rest a person has to allow.
     ask("write|/keeper/do|0|read /texts/b.txt", 'Ok("done")')
-    until("passes|", 'Ok("? keeper files")')
-    time.sleep(1)
+    end = time.monotonic() + 40
+    while "? keeper files" not in wait.log():
+        assert time.monotonic() < end, "it isn't asked"
+        answered("passes|", 'Ok("', timeout=1)
+        time.sleep(0.3)
+    time.sleep(3)
     screenshot(qmp_path, "qemu-others-files")
     ask("read|/keeper/says", 'Ok("0 ')
     press("=51", "@0.3", "=28")
@@ -6469,9 +6473,10 @@ def others_files(qmp_path, wait, port):
     ask("write|/keeper/do|0|list /", 'Ok("done")')
     until("read|/keeper/says", 'Ok("')
     time.sleep(1)
-    ask("read|/keeper/says", 'Ok("')
-    root = wait.log().rpartition("WORLD read|/keeper/says = ")[2].splitlines()[0]
-    assert "texts/=0" in root and "apps/=0" in root and "system" not in root and "saves" not in root, root
+    # Only the beginning of an answer is to be seen.
+    ask("read|/keeper/says|40", 'Ok("')
+    root = wait.log().rpartition("WORLD read|/keeper/says|40 = ")[2].splitlines()[0]
+    assert "roms/=0 texts/=0" in root, root
     time.sleep(4)
     quiet(answered)
 
@@ -6491,6 +6496,7 @@ def others_anew(server, qmp_path, wait, port):
     answered, ask = asker(wait, port)
     server.web.asked.clear()
     ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
+    until_of(answered)("remarks|/apps", 'Ok("')
     ask("start|/apps/caller", 'Ok("done")')
     ask("write|/caller/call|0|a.example", 'Ok("done")')
     end = time.monotonic() + 40

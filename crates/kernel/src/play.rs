@@ -2530,7 +2530,9 @@ impl Play {
                         (None, None)
                     };
                     if caller.by.is_some() && !system.is_other() {
-                        self.told = Some(format!("{}.app came neither with this Beam nor with an update: it counts as by others", caller.app));
+                        let why = format!("{}.app came neither with this Beam nor with an update: it counts as by others", caller.app);
+                        println!("{why}");
+                        self.told = Some(why);
                     }
                     (self.memory.data, self.memory.caller) = (own_data, caller);
                     // One that is reset keeps its disk, or not, and doesn't go on from a state.
