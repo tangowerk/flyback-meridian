@@ -4773,7 +4773,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "saved_cut", "menu", "broken_card", "modes", "nas", "net")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote")}
-NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "pull", "viewer", "ringlet", "player", "apps", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("harddisk", "open", "crashes", "hostile", "switching", "systems", "pull", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}}
 NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed")}
