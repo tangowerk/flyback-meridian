@@ -2224,6 +2224,56 @@ mod tests {
         Place { x, y, ..Place::default() }
     }
 
+    /// It is left with B held for a second, or at once by a key, to where one came from; and everything fits, however much there is.
+    #[test]
+    fn controllers_live() {
+        use luneo_beam_usb::{Buttons, Link, Pad, Seats, Stick};
+        let mut seats = Seats::NONE;
+        let long = "A Controller with a name as long as makers like them, and longer";
+        for count in 0..=2 {
+            if count > 0 {
+                seats.plug(count - 1, (0xFFFF, 0xFFFF), 0);
+                seats.name(count - 1, Link::Bluetooth, long);
+            }
+            seats.look(false, |_| Pad::default());
+            seats.look(true, |_| Pad::default());
+            let edge = Stick { x: i16::MIN, y: i16::MIN };
+            for i in 0..2000 {
+                let buttons = if i % 2 == 0 { Buttons(!0 >> 14 & !Buttons::B.0 & !Buttons::START.0 & !Buttons::GUIDE.0) } else { Buttons::NONE };
+                (0..count).for_each(|player| seats.report(player, Pad { unknown: !0, ..Pad::new(buttons, edge, edge, [255; 2]) }, S + i));
+            }
+            for (name, mode) in Mode::PRESETS {
+                let f = Facts { pads: seats.all(), ..facts(name) };
+                let mut m = menu();
+                open(&mut m, S, &f, Sheet::Pads, &[]);
+                assert!(m.watches() && m.moves());
+                let (width, height) = (mode.width(), mode.height());
+                let v = m.view((width, height), S + 2000, 0, &f);
+                assert!(v.has_all_in_it(), "{count} in {name}");
+                // Nothing at the edge: it would be beside the page.
+                let page = drawn(&m, (width, height), &f).0;
+                assert!((0..height).all(|y| page[y * width] == 0 && page[y * width + width - 1] == 0) && page[..width].iter().chain(&page[(height - 1) * width..]).all(|p| *p == 0), "{count} in {name}");
+            }
+        }
+        let f = Facts { pads: seats.all(), ..facts("480i60") };
+        for (key, from_bar) in [(Back, true), (Ok, true), (Back, false)] {
+            let mut m = menu();
+            if from_bar { open(&mut m, S, &f, Sheet::Pads, &[]) } else { m.show_pads(S) };
+            m.tick(S + 3600 * S, &f);
+            assert!(m.watches());
+            press(&mut m, S, &f, &[key]);
+            assert_eq!((m.is_open(), m.take_return()), (false, from_bar));
+        }
+        let mut m = menu();
+        open(&mut m, S, &f, Sheet::Pads, &[]);
+        seats.report(1, Pad { buttons: Buttons::B, ..Pad::default() }, 2 * S);
+        let f = Facts { pads: seats.all(), ..facts("480i60") };
+        m.tick(3 * S - 10_001, &f);
+        assert!(m.watches());
+        m.tick(3 * S, &f);
+        assert!(!m.is_open() && m.is_returning());
+    }
+
     #[test]
     fn a_size_on_trial_goes_back_by_itself() {
         let (mut m, f) = (menu(), facts("480i60"));

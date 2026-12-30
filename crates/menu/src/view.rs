@@ -188,6 +188,12 @@ impl View {
         Some(Cover { across: left..right, lines: top..bottom, under: Vec::with_capacity((right - left) * (bottom - top)) })
     }
 
+    /// Nothing was left out because there was no room for it, also not a sign and the pointer.
+    #[cfg(test)]
+    pub(crate) fn has_all_in_it(&self) -> bool {
+        self.count + 20 + SIGN < ITEMS && self.text.len < 1500
+    }
+
     fn push(&mut self, item: Item) {
         if let Some(place) = self.items.get_mut(self.count) {
             *place = item;

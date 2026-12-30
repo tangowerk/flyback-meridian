@@ -143,7 +143,7 @@ While a game runs, the arrows with the right control key, the keypad, a remote's
 controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
 joystick port, fast forward, ten seconds back, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
-*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [docs/controller.md](docs/controller.md).
+*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [docs/controller.md](docs/controller.md). *Controllers* in the menu *Beam*, or `pads`, shows live what they send, to try one.
 
 Every system has a signal of its own over SCART, with exactly its lines, pixels and pictures a second. It is chosen by itself and stands in the menu's list of
 modes under the system's name: *Geometry* moves and stretches it, in the game or without one, and leaves all other modes as they are.
@@ -354,7 +354,7 @@ that is pushed on at the upper edge. A game stands still as long.
 
 | Menu | |
 |---|---|
-| *Beam* | help, sound with test tones, USB disks, diagnostics, a lag test, the start mode, the output, restart |
+| *Beam* | help, sound with test tones, USB disks, what the controllers send, diagnostics, a lag test, the start mode, the output, restart |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line |
 | *View* | 40 or 80 columns, mode, geometry, shape, effects, test images |

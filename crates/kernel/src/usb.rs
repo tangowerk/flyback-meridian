@@ -881,7 +881,7 @@ impl Tree<'_> {
             }
         }
         // Those that were asked before they were set up have said it.
-        let to_name = device.name.is_empty() && (device.keys.iter().any(Option::is_some) || device.controllers.iter().any(Option::is_some));
+        let to_name = about[4] != OWN_CLASS && (device.keys.iter().any(Option::is_some) || device.controllers.iter().any(Option::is_some));
         let speed = match slot.speed {
             FULL => "12 Mbit/s",
             HIGH => "480 Mbit/s",

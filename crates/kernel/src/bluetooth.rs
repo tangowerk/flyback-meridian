@@ -166,6 +166,23 @@ self.state = State::On(luneo_beam_bluetooth::run(Box::new(Line::new()), core::me
         };
     }
 
+    /// A made-up controller, as if the radio had it: `o`, how long its name is, the name and its description; `r` and the number and the bytes of a report; `c`: it has gone.
+    #[cfg(feature = "test-keys")]
+    pub fn pretend(&mut self, data: &[u8], keys: &Keys, air: &mut Air) -> bool {
+        const LINK: u16 = 0xFFF;
+        let news = match data.strip_prefix(b"LB-AIR") {
+            Some([b'o', len, rest @ ..]) if let Some((name, description)) = rest.split_at_checked(*len as usize) => {
+                let input = luneo_beam_bluetooth::Input { name: String::from_utf8_lossy(name).into_owned(), vendor: 0x045E, product: 0x0B13, description: description.to_vec(), reports: Vec::new() };
+                News::Opened { link: LINK, who: 7, input }
+            }
+            Some([b'r', number, data @ ..]) => News::Report { link: LINK, number: *number, data: data.to_vec() },
+            Some(b"c") => News::Closed { link: LINK },
+            _ => return false,
+        };
+        self.take(news, keys, air);
+        true
+    }
+
     fn take(&mut self, news: News, keys: &Keys, air: &mut Air) {
         match news {
             News::Ready(about) => {

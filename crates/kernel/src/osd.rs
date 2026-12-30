@@ -1227,7 +1227,7 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         for (i, seat) in keys.seats.borrow().all().iter().enumerate() {
             let Some(seat) = seat else { continue };
             let (g, now) = (&seat.gauge, time::micros());
-            println!("pads: {i} {:?} {:?}, {} presses {:?}, holds {:#x}, counts as {:#x}, gap {:?} quiet {:?}, came back {}, {}", seat.name, seat.link, if seat.gone(now).is_some() { "gone" } else { "there" }, g.presses, g.pad.buttons.0, g.stick.0, g.gap(now), g.quiet(now), seat.returns, if keys.seats.borrow().is_looked_at() { "watched" } else { "not watched" });
+            println!("pads: {i} {:?} {:?}, {}, presses {:?}, holds {:#x}, counts as {:#x}, gap {:?} quiet {:?}, came back {}, {}", seat.name, seat.link, if seat.gone(now).is_some() { "gone" } else { "there" }, g.presses, g.pad.buttons.0, g.stick.0, g.gap(now), g.quiet(now), seat.returns, if keys.seats.borrow().is_looked_at() { "watched" } else { "not watched" });
         }
         return true;
     }

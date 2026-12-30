@@ -160,7 +160,7 @@ pub struct Pad {
 pub const PULLED: u8 = 64;
 
 impl Pad {
-    pub(crate) fn new(buttons: Buttons, left: Stick, right: Stick, triggers: [u8; 2]) -> Self {
+    pub fn new(buttons: Buttons, left: Stick, right: Stick, triggers: [u8; 2]) -> Self {
         let pulled = Buttons::LEFT_TRIGGER.when(triggers[0] >= PULLED) | Buttons::RIGHT_TRIGGER.when(triggers[1] >= PULLED);
         Self { buttons: buttons | pulled, left, right, triggers, unknown: 0 }
     }
