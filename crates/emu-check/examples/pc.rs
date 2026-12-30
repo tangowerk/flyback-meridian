@@ -2,6 +2,7 @@
 //!
 //! `pc IMAGE [do ...]`; one after the other: `@N` wait N pictures, `=text` type it (`~` is Enter), `+XX` press the key with this USB usage, `mX,Y` move the mouse so far and click,
 //! `!file.ppm` write the picture, `wfile.wav` write the sound since the last one, `s` go on from a state in a new machine, `?` tell signal, times and size of a state.
+//! `SPEED=0` to `3` in the environment: the first choice of its settings.
 
 use std::io::Write;
 use std::time::{Duration, Instant};
@@ -17,7 +18,8 @@ struct Player {
 }
 
 fn start() -> Emulator {
-    Emulator::load_game(System::Pc, &Game { name: "a.img", disks: &[&[]], first: 0, options: &[] }, &Roms::default(), 48_000, None).unwrap()
+    let options: Vec<usize> = std::env::var("SPEED").iter().map(|s| s.parse().unwrap()).collect();
+    Emulator::load_game(System::Pc, &Game { name: "a.img", disks: &[&[]], first: 0, options: &options }, &Roms::default(), 48_000, None).unwrap()
 }
 
 impl Player {

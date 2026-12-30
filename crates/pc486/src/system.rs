@@ -3,7 +3,7 @@
 use crate::blocks::Step;
 use crate::flags::{self, RF, VM, ZF};
 use crate::ops::{ANY, REG, jumps, ops};
-use crate::segments::{CS, SS, Segment};
+use crate::segments::{CS, SS, Segment, cost};
 use crate::{Bus, Cpu, Done, MP, EM, PE, PG, TS, WP};
 
 impl<B: Bus> Cpu<B> {
@@ -50,6 +50,7 @@ impl<B: Bus> Cpu<B> {
     }
 
     fn set_cr0(&mut self, v: u32) -> Done {
+        self.count += cost::CONTROL;
         if v & PG != 0 && v & PE == 0 {
             return self.gp(0);
         }
@@ -118,6 +119,7 @@ ops! {
     /// LGDT, LIDT; with S of 2 bytes only 24 bits of the base.
     fn load_table[I: bool, S: u8](c, o) {
         c.supervisor()?;
+        c.count += cost::TABLE;
         let at = c.address(o);
         let limit = c.load::<1>(o.seg, at)?;
         let base = c.load::<2>(o.seg, at.wrapping_add(2) & !0 >> (o.short & 31))?;
@@ -139,6 +141,7 @@ ops! {
     fn lldt[M: u8](c, o) {
         if !c.descriptors() { return c.undefined(); }
         c.supervisor()?;
+        c.count += cost::TABLE;
         let selector = c.read::<1, M>(o)? as u16;
         let code = selector & !3;
         if code == 0 {
@@ -155,6 +158,7 @@ ops! {
     fn ltr[M: u8](c, o) {
         if !c.descriptors() { return c.undefined(); }
         c.supervisor()?;
+        c.count += 2 * cost::TABLE;
         let selector = c.read::<1, M>(o)? as u16;
         let code = selector & !3;
         if code == 0 || selector & 4 != 0 { return c.gp(code); }
