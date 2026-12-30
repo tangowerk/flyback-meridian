@@ -43,7 +43,7 @@ impl File<'_> {
     }
 }
 
-fn last(name: &str) -> &str {
+pub(crate) fn last(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
 }
 

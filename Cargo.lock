@@ -577,6 +577,8 @@ version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-systems",
+ "luneo-beam-zip",
+ "miniz_oxide",
 ]
 
 [[package]]

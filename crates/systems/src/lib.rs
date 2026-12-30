@@ -165,6 +165,8 @@ macro_rules! systems {
         impl System {
             pub const ALL: &[System] = &[$($(#[$when])* System::$system,)*];
 
+            /// Never inline: every crate that asks would have a copy of all this in the kernel, 6 KB each.
+            #[inline(never)]
             pub const fn about(self) -> &'static About {
                 match self {
                     $($(#[$when])* System::$system => const { &$about },)*

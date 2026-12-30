@@ -4,7 +4,7 @@
 //! before the vsync after it. The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, sweep::{self, Sweep}, time, zipped::{Inside, Packed, is_same}};
+use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, roms, sweep::{self, Sweep}, time, zipped::Packed};
 use crate::bench::{Part, timed};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::any::Any;
@@ -16,7 +16,7 @@ use luneo_beam_emu::ask::{self, Ask};
 use luneo_beam_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout};
 use luneo_beam_emu::desk::{Desk, Host};
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
-use luneo_beam_games::{GameId, Load, OneOf, Slow, State, Stored};
+use luneo_beam_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Fit, Look};
 use luneo_beam_home::{Answer, Door, Fault, Kind, Net};
 use luneo_beam_menu::{Saved, States, made_for};
@@ -654,7 +654,7 @@ impl Finder {
     /// `None`: it isn't there.
     fn poll(&mut self, shelf: &mut Shelf) -> Poll<Option<String>> {
         let Some(folder) = self.folders.last() else { return Poll::Ready(None) };
-        let list = core::task::ready!(shelf.at(User::Play, folder, |t, p| t.list(p)));
+        let list = core::task::ready!(shelf.list(User::Play, folder));
         let folder = self.folders.pop().unwrap_or_default();
         for found in list.unwrap_or_default() {
             let path = format!("{folder}/{}", found.entry.name);
@@ -686,7 +686,7 @@ impl Hard {
         }
         let (folder, name) = self.path.rsplit_once('/').unwrap_or(("", &self.path));
         let folder_or_root = if folder.is_empty() { "/" } else { folder };
-        let list = core::task::ready!(shelf.at(User::Play, folder_or_root, |t, p| t.list(p))).map_err(|why| why.to_string())?;
+        let list = core::task::ready!(shelf.list(User::Play, folder_or_root)).map_err(|why| why.to_string())?;
         let volume = shelf.volume(&self.path);
         // Others are damaged, or something else: they aren't in the way of the hard disk.
         let usual = emu::blank_disk(system, None).map(|d| d.len() as u64);
@@ -2719,7 +2719,7 @@ impl Play {
             }
             if self.parked[at].bench.is_some() {
                 let own = self.parked[at].memory.own.as_ref();
-                let found = match own.map(|own| (own, shelf.at(User::Play, &own.path, |t, p| t.find(p)))) {
+                let found = match own.map(|own| (own, shelf.find(User::Play, &own.path))) {
                     Some((_, Poll::Pending)) => return Found::Nothing,
                     Some((own, Poll::Ready(Ok(found)))) if shelf.volume(&own.path) != own.volume || shelf.whose(&found, &own.path) != own.whose => Err(Fault::NotFound),
                     Some((_, Poll::Ready(found))) => found.map(|_| ()),
@@ -2762,7 +2762,7 @@ impl Play {
         let is_it = |p: &Parked| match (app, wanted, &p.choice) {
             (Some(app), Choice::File(path), Some(Choice::File(first))) => p.system == app && path.eq_ignore_ascii_case(&at_file(first, p.bench.as_ref().and_then(|b| b.now.file.as_deref()))),
             (Some(_), ..) => false,
-            _ => found.as_ref().is_ok_and(|f| p.stored == f.stored && is_same(p.inside.as_ref(), f.zip.as_ref().and_then(|z| z.1.as_deref()))),
+            _ => found.as_ref().is_ok_and(|f| p.stored == f.stored && p.inside.as_ref().is_none_or(|i| i.is(f.zip.as_ref().and_then(|z| z.1.as_deref())))),
         };
         if let Some(at) = self.parked.iter().position(is_it) {
             if self.parked[at].bench.is_some() {
@@ -2810,7 +2810,7 @@ impl Play {
             _ => (whole, None),
         };
         if self.beside.as_ref().is_none_or(|b| b.0 != path) {
-            match ready!(shelf.at(User::Play, path, |t, p| t.find(p))) {
+            match ready!(shelf.find(User::Play, path)) {
                 Ok(found) => self.beside = Some((path.to_string(), found)),
                 Err(Fault::NotFound | Fault::NotAFolder) if zipped.is_some() && wanted.is_none() => {
                     self.no_file = Some(whole.to_string());
@@ -2829,7 +2829,7 @@ impl Play {
         let (mut disks, volume) = (Vec::new(), shelf.volume(path));
         if let Some((system, one)) = one {
             let folder = path.rsplit_once('/').map_or("/", |(folder, _)| if folder.is_empty() { "/" } else { folder });
-            match ready!(shelf.at(User::Play, folder, |t, p| t.list(p))) {
+            match ready!(shelf.list(User::Play, folder)) {
                 Ok(all) => {
                     let files = all.iter().filter(|f| f.entry.size > 0);
                     disks.extend(files.filter_map(|f| Some((OneOf::new(system, &f.entry.name).filter(|o| o.is_with(&one))?.number, Stored::new(f.cluster, f.size()).on(volume)))));
@@ -3100,7 +3100,7 @@ impl Asking {
             if let Wish::Write { .. } = self.wish
                 && !self.same
             {
-                let found = core::task::ready!(shelf.at(User::Guest, &own.path, |t, p| t.find(p)));
+                let found = core::task::ready!(shelf.find(User::Guest, &own.path));
                 match found {
                     Ok(found) if shelf.whose(&found, &own.path) == own.whose => self.same = true,
                     Ok(_) => return Poll::Ready(Told::Failed("another file has taken its place".to_string())),
@@ -3115,7 +3115,7 @@ impl Asking {
         match &self.wish {
             Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
-            Wish::Names => match core::task::ready!(shelf.at(User::Guest, if folder.is_empty() { "/" } else { folder }, |t, p| t.list(p))) {
+            Wish::Names => match core::task::ready!(shelf.list(User::Guest, if folder.is_empty() { "/" } else { folder })) {
                 Ok(list) => {
                     let ours = list.into_iter().filter(|f| f.entry.kind == luneo_beam_home::Kind::File && system.can_load(&f.entry.name));
                     Poll::Ready(Told::Names(ours.map(|f| (f.entry.name, f.entry.size)).collect()))

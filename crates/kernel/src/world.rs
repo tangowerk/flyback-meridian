@@ -7,6 +7,7 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_app as app;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
+use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Media, Menus, Mount, Mounted, Net, Open, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, Menu};
@@ -272,19 +273,19 @@ impl Turn<'_> {
         Some(Poll::Ready(result.map_err(Fault::Other)))
     }
 
-    /// What is at this path in a .zip, if there is no file of this name: `f` picks it from all that is in it. `None`: it isn't about a .zip.
-    fn in_zip<T>(&mut self, path: &str, f: impl FnOnce(&[luneo_beam_zip::Entry], &str, &str) -> Option<T>) -> Option<Answer<T>> {
-        let (file, name) = luneo_beam_emu::in_zip(path).or_else(|| luneo_beam_emu::is_zip(path).then_some((path, "")))?;
+    /// All that is in this .zip.
+    #[inline(never)]
+    fn in_zip(&mut self, file: &str) -> Answer<Vec<luneo_beam_zip::Entry>> {
         let user = self.user;
         // One look for each of them: whoever asks for something else has given up the last one.
         self.beam.looks.retain(|l| l.is_wanted() && (l.user != user || l.is_at(user, file)));
         if self.beam.looks.iter().all(|l| l.user != user) {
             self.beam.looks.push(zipped::Look::new(user, file));
         }
-        let look = self.beam.looks.iter_mut().find(|l| l.user == user)?;
-        let Poll::Ready(all) = look.poll(self.shelf) else { return Some(Poll::Pending) };
+        let Some(look) = self.beam.looks.iter_mut().find(|l| l.user == user) else { return Poll::Pending };
+        let all = ready!(look.poll(self.shelf));
         self.beam.looks.retain(|l| l.user != user);
-        Some(Poll::Ready(all.and_then(|all| f(&all, file, name).ok_or(Fault::NotFound))))
+        Poll::Ready(all)
     }
 
     /// Whether this user is just looking into the .zip that is meant by this path.
@@ -379,7 +380,7 @@ impl Turn<'_> {
     fn list_home(&mut self) -> Answer<Vec<Entry>> {
         let Home::Here(_, _, name) = self.shelf.home() else { return Poll::Ready(Ok(Vec::new())) };
         let root = format!("/{USB}/{name}");
-        self.shelf.at(self.user, &root, |t, p| t.list(p)).map_ok(|l| l.into_iter().map(|f| f.entry).filter(|e| home::moves(&e.name)).collect())
+        self.shelf.list(self.user, &root).map_ok(|l| l.into_iter().map(|f| f.entry).filter(|e| home::moves(&e.name)).collect())
     }
 
     /// Something that changes the card at `path`.
@@ -459,14 +460,15 @@ impl World for Turn<'_> {
             Place::Card => {
                 let at_home = self.shelf.home().is_disk();
                 if at_home && path.trim_matches('/').eq_ignore_ascii_case(home::CARD) {
-                    let list = ready!(self.shelf.at(self.user, "/", |t, p| t.list(p)));
+                    let list = ready!(self.shelf.list(self.user, "/"));
                     return Poll::Ready(list.map(|l| l.into_iter().map(|f| f.entry).filter(|e| home::moves(&e.name)).collect()));
                 }
-                let list = if self.looks_into(path) { Err(Fault::NotAFolder) } else { ready!(self.shelf.at(self.user, path, |t, p| t.list(p))) };
+                let list = if self.looks_into(path) { Err(Fault::NotAFolder) } else { ready!(self.shelf.list(self.user, path)) };
                 if matches!(list, Err(Fault::NotFound | Fault::NotAFolder))
-                    && let Some(inside) = self.in_zip(path, |all, file, folder| zipped::list(all, file, folder))
+                    && let Some((file, folder)) = luneo_beam_emu::in_zip(path).or_else(|| luneo_beam_emu::is_zip(path).then_some((path, "")))
                 {
-                    return inside;
+                    let all = ready!(self.in_zip(file))?;
+                    return Poll::Ready(members(&all, file, folder).map(|list| list.into_iter().map(zipped::entry).collect()).ok_or(Fault::NotFound));
                 }
                 // What is there of the home's folders, instead of the card's.
                 let moved = match self.shelf.home().mount().filter(|_| path.trim_matches('/').is_empty()) {
@@ -518,7 +520,7 @@ impl World for Turn<'_> {
             Place::Nowhere => Err(Fault::NotFound),
             Place::Apps => {
                 // The folder comes with the first file.
-                let files = ready!(self.shelf.at(self.user, path, |t, p| t.list(p))).unwrap_or_default();
+                let files = ready!(self.shelf.list(self.user, path)).unwrap_or_default();
                 let mut list = files.into_iter().map(|f| f.entry).collect();
                 apps().for_each(|a| insert(&mut list, a));
                 Ok(list)
@@ -551,12 +553,13 @@ impl World for Turn<'_> {
             }
             Place::Card if self.shelf.home().is_disk() && path.trim_matches('/').eq_ignore_ascii_case(home::CARD) => Ok(folder(home::CARD)),
             Place::Card => {
-                let found = if luneo_beam_emu::in_zip(path).is_some() && self.looks_into(path) { Err(Fault::NotFound) } else { ready!(self.shelf.at(self.user, path, |t, p| t.find(p))) };
+                let found = if luneo_beam_emu::in_zip(path).is_some() && self.looks_into(path) { Err(Fault::NotFound) } else { ready!(self.shelf.find(self.user, path)) };
                 // The .zip itself isn't there either, or it would have been found.
-                if matches!(found, Err(Fault::NotFound | Fault::NotAFolder)) && luneo_beam_emu::in_zip(path).is_some()
-                    && let Some(inside) = self.in_zip(path, zipped::entry)
+                if matches!(found, Err(Fault::NotFound | Fault::NotAFolder))
+                    && let Some((file, name)) = luneo_beam_emu::in_zip(path)
                 {
-                    return inside;
+                    let all = ready!(self.in_zip(file))?;
+                    return Poll::Ready(member(&all, file, name).map(zipped::entry).ok_or(Fault::NotFound));
                 }
                 found.map(|f| with_kind(f.entry))
             }
@@ -805,8 +808,8 @@ impl World for Turn<'_> {
         if !system.endings().iter().any(|e| !e.whole && luneo_beam_emu::has_ending(from, e.name)) {
             return Poll::Ready(Ok(None));
         }
-        let old = ready!(self.shelf.at(self.user, from, |t, p| t.find(p)))?;
-        let new = ready!(self.shelf.at(self.user, to, |t, p| t.find(p)))?;
+        let old = ready!(self.shelf.find(self.user, from))?;
+        let new = ready!(self.shelf.find(self.user, to))?;
         Poll::Ready(Ok(Some(Moved::line(self.shelf.whose(&new, to), self.shelf.whose(&old, from), from))))
     }
 
