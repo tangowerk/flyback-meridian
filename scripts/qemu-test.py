@@ -2622,7 +2622,8 @@ def rounds(wait, port):
     """Two functions for the Amiga that works with its hard disk: a register, and to wait until it has done so many rounds."""
     def value(name):
         line = f"read|/amiga/cpu/{name}"
-        told = lambda: re.findall(rf"^WORLD {re.escape(line)} = (.*)$", wait.log().replace("\r", ""), re.M)
+        # Only whole lines: half a number is one, too.
+        told = lambda: re.findall(rf"^WORLD {re.escape(line)} = (.*)\n", wait.log().replace("\r", ""), re.M)
         before, end = len(told()), time.monotonic() + 20
         while time.monotonic() < end:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
