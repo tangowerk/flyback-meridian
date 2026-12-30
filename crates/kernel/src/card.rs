@@ -323,6 +323,10 @@ pub fn build() -> Result<u64, Error> {
     with_card(|root| Ok(config::build(Config::read(root, CONFIG)?.text())))
 }
 
+#[path = "card/apps.rs"]
+pub mod apps;
+#[path = "card/bring.rs"]
+pub mod bring;
 #[path = "card/home.rs"]
 mod at_home;
 
@@ -372,6 +376,10 @@ pub enum User {
     Lists,
     /// Looks for Beam's home, and writes states there.
     Home,
+    /// Looks at the apps that are files.
+    Apps,
+    /// Writes one that an update brings.
+    Update,
     /// The questions of a test. Not the shell's: they would drop what that is just writing.
     #[cfg(feature = "test-keys")]
     Test,
@@ -444,16 +452,21 @@ pub struct Shelf {
     moved: Moved,
     /// Mounts whose mark was read, and what is read of the next one.
     looked: Vec<u32>,
+    /// There was no disk at the start that Beam was started from.
+    unseated: bool,
     look: Option<Look>,
     /// Files there that are as long as they are to be, by the mount; and the one that is made so long, with where it ends.
     long: Vec<(u32, String, usize)>,
     making: Option<(String, Step, u64)>,
     /// Folders of states that are made there: how many of a path are there.
     folders: u8,
+    /// The apps that are files.
+    pub apps: apps::Apps,
 }
 
 /// A stick that may be the home.
 struct Look {
+    /// 0: the one that Beam was started from.
     mount: u32,
     name: String,
     mark: Option<Mark>,
@@ -622,7 +635,7 @@ impl Shelf {
             library: unsafe { LIBRARY.get() },
             files: None, wanted: Cell::new(false), began: 0, longest: 0, saves: VecDeque::new(), lost: None, rooms: Vec::new(),
             tree: None, place: Default::default(), tree_of: 0, tree_on: 0, spent: 0, most: 0, careful: false, user: (User::Shell, 0), faults: 0, changed: None, old: false, states: 0, reserves: false, counts: false, tickets: (0, 0),
-            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), look: None, long: Vec::new(), making: None, folders: 0,
+            home: Home::Unknown, start: time::micros(), moved: Moved::default(), looked: Vec::new(), unseated: false, look: None, long: Vec::new(), making: None, folders: 0, apps: Default::default(),
         }
     }
 
@@ -910,6 +923,7 @@ impl Shelf {
             }
         }
         self.settle();
+        self.poll_apps();
         self.poll_sticks();
         None
     }
@@ -1103,14 +1117,14 @@ impl Shelf {
         }
     }
 
-    /// 0 for the card, else what a stick or share is known by at any time.
+    /// 0 for the card, else what a stick or share is known by at any time, also the one that Beam was started from.
     pub fn identity(&self, path: &str) -> u64 {
         if let Some((name, _)) = nas::split(path) {
             return self.nets.identity(name).unwrap_or(u64::MAX);
         }
         let find = |(name, _): (&str, &str)| self.sticks.find(name).map(|i| self.sticks.mounts.borrow()[i].identity);
         match self.resolve(path) {
-            Poll::Ready(Ok(path)) => sticks::split(&path).map_or(0, |parts| find(parts).unwrap_or(u64::MAX)),
+            Poll::Ready(Ok(path)) => sticks::split(&path).map_or_else(seat::identity, |parts| find(parts).unwrap_or(u64::MAX)),
             _ => u64::MAX,
         }
     }
@@ -1118,7 +1132,8 @@ impl Shelf {
     /// The number of the image of a hard disk at this path. A copy in the home has that of the original, and so its states and its journal.
     pub fn whose(&self, found: &luneo_beam_files::Found, path: &str) -> u64 {
         let number = crate::play::whose(found, self.identity(path));
-        if self.home.mount() == Some(self.volume(path)) { self.moved.number(number) } else { number }
+        // `moved` is empty on a card.
+        if self.home.mount().unwrap_or(0) == self.volume(path) { self.moved.number(number) } else { number }
     }
 
     /// Where the folders of a volume begin: "" for the home, "/usb/NAME" for a stick, "/net/NAME".
@@ -1233,6 +1248,9 @@ impl Shelf {
     pub fn changed(&mut self, path: &str) {
         let Poll::Ready(Ok(path)) = self.resolve(path) else { return };
         let path = &*path;
+        if self.has_apps(path) {
+            self.apps.forget();
+        }
         if let Some((name, rest)) = sticks::split(path)
             && self.home.is_on(name)
             && rest.split('/').next().is_some_and(|f| f.eq_ignore_ascii_case("saves"))

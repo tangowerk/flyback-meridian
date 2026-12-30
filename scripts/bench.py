@@ -4,13 +4,15 @@
 Starts target/bench.img from RAM (feature `bench`, crates/kernel/src/bench.rs): games of our own on a stick in RAM that is Beam's home, so nothing is
 written to the card or a disk. PARTS: `alone` (each step with made-up pictures), or GAME:MODE[:EFFECT], for example c64:576i50 or amiga:720p60:tube.
 Without any: `alone` and all games over SCART in 288p50 and 576i50 and in the mode of their own (`own`), with --hdmi also in 720p60. Each takes about
-8 s. All times are microseconds per picture of the game. With --places also the functions in which core 1 spends its time. In the end the kernel of the card is started again.
+8 s. All times are microseconds per picture of the game. With --places also the functions in which core 1 spends its time. With --lag how long a button
+takes to be seen: PARTS are GAME:MODE[:PICTURES AHEAD] then, a minute each (docs/lag.md). In the end the kernel of the card is started again.
 """
 import argparse
 import bisect
 import collections
 import os
 import pathlib
+import random
 import re
 import shutil
 import signal
@@ -20,10 +22,14 @@ import sys
 import tempfile
 import time
 
+import keys
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IMAGE, STICK = ROOT / "target/bench.img", ROOT / "target/bench-stick.bin"
 TOOL = ROOT / "target/release/beam-update"
 GAMES = {"c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img", "pc32": "/games/pc/heavy32.img", "nes": "/games/nes/heavy.nes"}
+# Red as long as the fire button of the first controller is down, two pictures later for the C64 and the Amiga, one for the NES.
+LAGS = {"c64": "/games/c64/lag.prg", "amiga": "/games/amiga/lag.adf", "nes": "/games/nes/lag.nes"}
 SECONDS = 5
 
 
@@ -103,7 +109,9 @@ class Pi:
         time.sleep(2)
 
     def back(self):
-        """To the kernel of the card, by Ctrl+Alt+Del."""
+        """To the kernel of the card, by Ctrl+Alt+Del over the menu bar: with a game in front it would only reset that."""
+        self.send("LB-KEY=\x45")
+        time.sleep(1)
         self.send("LB-KEY=\x4c\xe0\xe2")
         for _ in range(60):
             time.sleep(1)
@@ -150,6 +158,29 @@ def places(pi, elf, part):
         print(f"{100 * n / sums.total():5.1f} %  {name[:150]}")
 
 
+def lag(pi, part, times=40):
+    """Presses and lets go at any time of a picture. The kernel writes for each how long it took, and where the time went."""
+    game, mode, ahead = (part.split(":") + ["0"])[:3]
+    pi.ask(f"bench|mode|{mode}")
+    pi.ask(f"start|{LAGS[game]}", 60)
+    pi.ask(f"option|run-ahead|{int(ahead) + 1}")
+    # Pictures begin later and later at first, until they are just ready in time.
+    time.sleep(35)
+    line = r"^lag: (\d+) vsyncs, (\d+) pictures, (\d+) us .*?: (\d+) .*?, (\d+) .*?, (\d+) .*?, (\d+) .*?, (\d+) .*?; (\d+)"
+    for n in range(times):
+        keys.press(pi.address, "^" if n % 2 else "^a")
+        time.sleep(0.13 + random.random() * 0.06)
+    # The log forgets its beginning, so nothing can be counted from there.
+    seen = [list(map(int, found)) for found in re.findall(line, pi.log().rpartition(f"WORLD option|run-ahead|{int(ahead) + 1} = ")[2], re.M)]
+    steady = re.findall(r"^game: \d+ pictures.*?(\d+) not at their vsync, begun (\d+) us .*?(\d+) gaps", pi.log(), re.M)[-1]
+    pi.ask("end|")
+    time.sleep(3)
+    vsyncs, _, drawn, *way, left = (sum(column) / len(seen) for column in zip(*seen))
+    names = ("until it is read", "game", "computed", "waits", "drawn", "to the vsync")
+    return {"vsyncs": f"{vsyncs:.2f}", "ms": f"{(drawn + left) / 1000:.1f}", **{name: f"{us / 1000:.1f}" for name, us in zip(names, (*way, left))}, "times": str(len(seen)),
+            "begun": f"{int(steady[1]) / 1000:.1f}", "missed": steady[0], "gaps": steady[2]}
+
+
 def values(text):
     return {" ".join(words[:-1]): words[-1] for part in text.split(" | ") if (words := part.split())}
 
@@ -164,6 +195,7 @@ def main():
     parser.add_argument("--features", nargs="*", default=[])
     parser.add_argument("--soak", type=int, default=0, metavar="MINUTES", help="only play the first part that long, and say how warm the chip gets")
     parser.add_argument("--places", action="store_true", help="also where core 1 is while it computes: the functions, and target/places-PART.txt for llvm-objdump")
+    parser.add_argument("--lag", action="store_true", help="how long a button takes to be seen, in ms")
     parser.add_argument("parts", nargs="*")
     args = parser.parse_args()
     if args.build:
@@ -171,7 +203,7 @@ def main():
     if not TOOL.exists():
         subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
     modes = ["own", "288p50", "576i50"]
-    parts = args.parts or ["alone", *(f"{game}:{mode}" for game in GAMES for mode in modes), *(f"{game}:720p60:tube" for game in GAMES if args.hdmi)]
+    parts = args.parts or [f"{game}:own" for game in LAGS] if args.lag else args.parts or ["alone", *(f"{game}:{mode}" for game in GAMES for mode in modes), *(f"{game}:720p60:tube" for game in GAMES if args.hdmi)]
     pi = Pi(args.address)
     # Also when somebody ends this, the Pi goes back to its own kernel.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended from outside"))
@@ -180,6 +212,10 @@ def main():
     rows = []
     try:
         for part in parts:
+            if args.lag:
+                rows.append((part, lag(pi, part)))
+                print(f"  {part}", file=sys.stderr, flush=True)
+                continue
             if part == "alone":
                 pi.ask("bench|alone", 60)
                 for name in ("fit", "plain", "chip", "copy"):

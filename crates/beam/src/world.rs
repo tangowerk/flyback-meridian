@@ -252,6 +252,10 @@ pub trait World {
     /// In the order they are to be shown in: folders first, then by name.
     fn list(&mut self, path: &str) -> Answer<Vec<Entry>>;
     fn entry(&mut self, path: &str) -> Answer<Entry>;
+    /// What people should know of what is in this folder.
+    fn remarks(&mut self, _path: &str) -> Answer<Vec<String>> {
+        Poll::Ready(Ok(Vec::new()))
+    }
     /// How many bytes there were at `from`; 0: the end.
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize>;
     /// Makes the file if there is none. `from` is 0 (a new file, whatever was there), or where the last writing ended.

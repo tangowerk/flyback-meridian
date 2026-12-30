@@ -370,7 +370,7 @@ def reload_after_fault():
 
 def update(port, action, key, kernel, *args):
     r = subprocess.run([ROOT / "target/release/beam-update", action, "--key", key, "--kernel", ROOT / f"target/test-{kernel}.img",
-                        "--no-wait", *args, f"127.0.0.1:{port}"],
+                        "--no-wait", *([] if "--apps" in args else ["--no-apps"]), *args, f"127.0.0.1:{port}"],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
     print("update:", r.stdout.strip())
     return r.stdout
@@ -531,6 +531,121 @@ def start_modes():
 
     log = run("start mode from the card", "card", "ready", picture, SD)
     assert "start mode 576i50 after" in log and "PANIC" not in log and "EXCEPTION" not in log
+
+
+BRING_CARD = ROOT / "target/test-bring-card.img"
+
+
+def changed_app(name, contract=None, build=None):
+    """One of target/apps with another contract or build."""
+    app = bytearray((ROOT / f"target/apps/{name}.app").read_bytes())
+    if contract is not None:
+        app[8:12] = struct.pack("<I", contract)
+    if build is not None:
+        app[56:64] = struct.pack("<Q", build)
+    app[48:56] = struct.pack("<Q", app_sum(app))
+    return bytes(app)
+
+
+def with_data(app, data):
+    """An app with data of its own behind its program, as in crates/app."""
+    app = bytearray(app)
+    app[44:48], app[64:72] = struct.pack("<I", struct.unpack_from("<I", app, 44)[0] | 1), struct.pack("<Q", len(data))
+    app[48:56] = struct.pack("<Q", app_sum(app))
+    return bytes(app).ljust(-(-len(app) // 512) * 512, b"\0") + data
+
+
+def test_bring():
+    """An update brings apps: beside the kernel, for the kernel that comes after it, and none if there is no room."""
+    card, key = f"{BRING_CARD}@@1048576", ROOT / "target/test.key"
+    extra = ("-drive", f"if=sd,format=raw,file={BRING_CARD}")
+    trial = (*extra, *device_tree(1, 1700000000))
+    make_card(BRING_CARD)
+    names = lambda: {pathlib.PurePath(line).name for line in subprocess.run(["mdir", "-b", "-i", card, "::apps"], check=True, stdout=subprocess.PIPE, text=True).stdout.split()}
+    content = lambda name: subprocess.run(["mtype", "-i", card, f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
+    app = lambda name: (ROOT / f"target/apps/{name}.app").read_bytes()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+
+        def put(name, data):
+            (tmp / "file").write_bytes(data)
+            subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
+
+        subprocess.run(["mmd", "-i", card, "::apps"], check=True)
+        put("apps/ringlet.app", changed_app("ringlet", build=100))
+        shutil.copytree(ROOT / "target/apps", tmp / "apps")
+
+        def with_kernel(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            said = update(port, "install", key, "keys", "--apps", tmp / "apps")
+            assert "with the apps ringlet" in said and "neogeo.app is on the card" in said and "ringlet.app is on the card" in said and "OK installed" in said, said
+            assert "viewer" not in said and "left out" not in said, said
+            assert wait("written to the card"), "no kernel"
+
+        log = run("apps with an update", "keys", "ready", with_kernel, extra)
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(BRING_CARD)
+        assert names() == {"neogeo.app", "ringlet.app"} and content("apps/neogeo.app") == app("neogeo") and content("apps/ringlet.app") == app("ringlet"), names()
+
+        # One for another Beam waits beside the one that this one has, and goes when its kernel doesn't come.
+        (tmp / "other.app").write_bytes(other := changed_app("neogeo", contract=1000, build=9000000000))
+        subprocess.run([ROOT / "target/release/examples/sign_app", key, tmp / "other.app", "neogeo", "9000000000", tmp / "other.update"], check=True)
+
+        def for_another(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            _, ask = asker(wait, port)
+            said = subprocess.run([ROOT / "target/release/beam-update", "send", tmp / "other.update", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
+            assert "neogeo.app is on the card, for the kernel that comes next" in said, said
+            ask("remarks|/apps", 'Ok("")')
+            ask("list|/apps", 'Ok("')
+            assert "neogeo.next" not in wait.log()[wait.log().rindex("WORLD list|/apps"):], "it is in the list"
+
+        log = run("an app for another Beam", "keys", "ready", for_another, extra)
+        assert "PANIC" not in log and "apps: Remove" not in log
+        assert names() == {"neogeo.app", "neogeo.next", "ringlet.app"} and content("apps/neogeo.next") == other and content("apps/neogeo.app") == app("neogeo"), names()
+        # Only one from the card tidies up: that one stays.
+        log = run("its kernel never came", "keys", "started from Card", lambda _, wait, port: wait('apps: Remove("neogeo.next")') and time.sleep(1), (*extra, *device_tree(0, 1700000000)))
+        assert names() == {"neogeo.app", "ringlet.app"}, names()
+        check_card(BRING_CARD, cut=True)
+
+        # The other way round: this is the kernel that it was for, on trial.
+        put("apps/neogeo.app", other)
+        put("apps/neogeo.next", app("neogeo"))
+
+        def on_trial(_, wait, port):
+            _, ask = asker(wait, port)
+            assert wait("is permanent"), "not permanent"
+            assert wait('apps: Replace("neogeo.next", "neogeo.app")'), "it stays beside its place"
+            ask("remarks|/apps", 'Ok("")')
+            time.sleep(1)
+
+        log = run("the kernel that it was for", "keys", "started from Trial", on_trial, trial)
+        assert log.index("is permanent") < log.index("apps: Replace") and "PANIC" not in log, "too early"
+        assert names() == {"neogeo.app", "neogeo.last", "ringlet.app"} and content("apps/neogeo.app") == app("neogeo") and content("apps/neogeo.last") == other, names()
+        check_card(BRING_CARD, cut=True)
+
+        # Without room the kernel comes alone, and the receiver says what is missing, also after the next start.
+        put("apps/neogeo.app", changed_app("neogeo", contract=0))
+        subprocess.run(["mdel", "-i", card, "::apps/neogeo.last"], check=True)
+        free = int(re.sub(r"\D", "", re.search(r"([\d ]+) bytes free", subprocess.run(["mdir", "-i", card, "::"], check=True, stdout=subprocess.PIPE, text=True).stdout)[1]))
+        put("large.bin", bytes(free - (3 << 20)))
+
+        def full(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            said = update(port, "install", key, "keys", "--apps", tmp / "apps")
+            assert "neogeo is left out: receiver: ERROR no room for neogeo.app" in said and "OK installed" in said, said
+            assert wait("written to the card"), "no kernel"
+
+        run("no room for an app", "keys", "ready", full, extra)
+        assert b"neogeo " in content("apps/left-out.txt")
+        check_card(BRING_CARD)
+
+        def says(_, wait, port):
+            _, ask = asker(wait, port)
+            assert wait("neogeo: the card had no room for the one of the last update"), "nobody says so after the start"
+            ask("remarks|/apps", 'Ok("neogeo: the card had no room for the one of the last update. Make some, then update again')
+
+        run("an app was left out", "keys", "ready", says, extra)
 
 
 MENU_CARD = ROOT / "target/test-menu-card.img"
@@ -1213,6 +1328,7 @@ def through_time(what, qmp_path, wait, port):
     until("reset", lambda at: at == start)
     press("[e2+4b", "@2", "]4b+e2")
     assert still() == start
+    quiet(asker(wait, port)[0])
 
 
 def in_time(what):
@@ -1238,7 +1354,8 @@ def ahead(_qmp_path, wait, port):
     line = r"lag: (\d+) vsyncs, (\d+) pictures"
 
     def lag():
-        """Of each of some presses and releases, in pictures."""
+        """Of most of some presses and releases, in pictures. Where QEMU is nearly as fast as a Pi, now and then a picture comes too late to be drawn, or
+        the next one while it is drawn: then it is one more or less."""
         time.sleep(1)
         before = len(re.findall(line, wait.log()))
         for i in range(8):
@@ -1247,31 +1364,33 @@ def ahead(_qmp_path, wait, port):
             time.sleep(0.1 + 0.013 * i)
         found = re.findall(line, wait.log())[before:]
         print("lag: vsyncs", [int(v) for v, _ in found], "pictures", [int(p) for _, p in found])
-        return {int(p) for _, p in found}
+        most, count = collections.Counter(int(p) for _, p in found).most_common(1)[0]
+        assert count >= 6, "it differs from press to press"
+        return most
 
     ask("start|/games/c64/Lag.prg", 'Ok("done")')
     assert wait("game in 384x272") and wait("it has begun "), "no game"
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (off)")')
-    assert lag() == {2} and "run-ahead:" not in wait.log(), "it isn't off by default"
+    assert lag() == 2 and "run-ahead:" not in wait.log(), "it isn't off by default"
     for value, pictures in ((2, 1), (3, 0)):
         ask(f"option|run-ahead|{value}", 'Ok("done")')
         assert wait(f"run-ahead: {value - 1} pictures"), "it doesn't hold at once"
-        assert lag() == {pictures}, f"{value - 1} ahead"
+        assert lag() == pictures, f"{value - 1} ahead"
     # A state is of the machine that isn't ahead, and so is what goes on from it.
     press("m2", "@0.3", "o")
     assert wait("S1: ") and wait("KB written"), "not saved"
     press("m3", "@0.3", "o")
-    assert lag() == {0}, "after a state"
+    assert lag() == 0, "after a state"
     # Nothing is ahead while it goes fast or back, and it goes on after that.
     press("[e2+4e", "@1", "]4e+e2", "[e2+4b", "@1", "]4b+e2")
     assert wait("forward: ") and wait("back: "), "it doesn't go fast, or not back"
-    assert lag() == {0}, "after going back"
+    assert lag() == 0, "after going back"
     # For all games in the menu, where this one goes with them again: the row behind those of the game.
     ask("option|run-ahead|0", 'Ok("done")')
     assert wait("run-ahead: 0 pictures"), "it is still on"
     press("m", "@0.3", "SS", "o", "@0.3", "ddo", "@0.3", "m")
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (1)")')
-    assert lag() == {1}, "in all games"
+    assert lag() == 1, "in all games"
     quiet(answered)
     ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1')
     press("m6")
@@ -1281,6 +1400,7 @@ def ahead(_qmp_path, wait, port):
     while "run-ahead: 1 pictures" not in wait.log().rsplit("game in 384x272", 1)[1]:
         assert time.monotonic() < end, "not in another game"
         time.sleep(0.2)
+    quiet(answered)
 
 
 def test_ahead():
@@ -1731,15 +1851,17 @@ def status(qmp_path):
 
 
 STICK_MB = 64
+# Of a disk with holes: see usb_sim.rs.
+PIECE = 256 << 10
 
 
 class Sticks:
     """Images of sticks: QEMU has them in RAM, where the kernel with usb-sim plugs them in (crates/kernel/src/usb_sim.rs)."""
 
     def __init__(self, folder):
-        self.folder, self.files, self.at = folder, {}, {}
+        self.folder, self.files, self.at, self.large = folder, {}, {}, {}
 
-    def make(self, n, label, fat=32, table=True):
+    def make(self, n, label, fat=32, table=True, cluster=None):
         file = self.files[n] = self.folder / f"stick{n}.img"
         with file.open("wb") as f:
             f.truncate(STICK_MB << 20)
@@ -1747,7 +1869,7 @@ class Sticks:
         if table:
             subprocess.run(["sfdisk", "--quiet", "--label", "dos", file], input=b"start=2048, type=c", check=True)
         # Clusters like those of a stick that is much larger, as far as it goes.
-        subprocess.run(["mkfs.fat", "-F", str(fat), "-s", "1" if fat == 32 else "4", "-n", label, *(["--offset", "2048"] if table else []), file, str((STICK_MB << 10) - (self.at[n] >> 10))],
+        subprocess.run(["mkfs.fat", "-F", str(fat), "-s", str(cluster or (1 if fat == 32 else 4)), "-n", label, *(["--offset", "2048"] if table else []), file, str((STICK_MB << 10) - (self.at[n] >> 10))],
                        check=True, stdout=subprocess.DEVNULL)
 
     def make_exfat(self, n, label):
@@ -1767,7 +1889,7 @@ class Sticks:
         subprocess.run(["mcopy", "-s", "-i", f"{self.files[n]}@@{self.at[n]}", *files, to], check=True)
 
     def get(self, n, name):
-        return subprocess.run(["mtype", "-i", f"{self.files[n]}@@{self.at[n]}", f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
+        return subprocess.run(["mtype", "-i", f"{self.large.get(n, self.files[n])}@@{self.at[n]}", f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
 
     def extra(self):
         return [word for n, file in self.files.items() for word in ("-device", f"loader,file={file},addr={0x4000_0000 + n * 0x0800_0000:#x},force-raw=on")]
@@ -1776,8 +1898,77 @@ class Sticks:
         """These are plugged in from the start."""
         return [word for n in some for word in ("-device", f"loader,addr={0x5fff_f000 + n * 4:#x},data={STICK_MB << 10},data-len=4")]
 
+    def make_large(self, n, label, clusters, size=2_000_398_934_016):
+        """A disk with FAT32 that is much larger than this RAM: QEMU gets only the pieces that aren't empty (`Holes` in usb_sim.rs)."""
+        file = self.folder / f"disk{n}.img"
+        file.unlink(missing_ok=True)
+        with file.open("wb") as f:
+            f.truncate(size)
+        self.at[n] = 4 << 20
+        blocks = (size - self.at[n]) // 512 // 8192 * 8192
+        subprocess.run(["sfdisk", "--quiet", "--label", "dos", file], input=f"start=8192, size={blocks}, type=c".encode(), check=True)
+        subprocess.run(["mkfs.fat", "-F", "32", "-s", str(clusters), "-n", label, "--offset", "8192", file, str(blocks // 2)], check=True, stdout=subprocess.DEVNULL)
+        self.large[n], self.files[n] = file, self.folder / f"stick{n}.img"
+        self.pack(n)
+
+    def pack(self, n):
+        file, pieces, at = self.large[n], {}, 0
+        with file.open("rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            while True:
+                try:
+                    at = f.seek(at, os.SEEK_DATA) // PIECE
+                except OSError:
+                    break
+                f.seek(at * PIECE)
+                if any(data := f.read(PIECE)):
+                    pieces[at] = data.ljust(PIECE, b"\0")
+                at = (at + 1) * PIECE
+        head = struct.pack("<8sQI", b"HOLES", size // 512, len(pieces)) + b"".join(struct.pack("<I", i) for i in pieces)
+        assert PIECE * (len(pieces) + 1) < (128 << 20) - 4096, "too much on it"
+        self.files[n].write_bytes(head.ljust(PIECE, b"\0") + b"".join(pieces.values()))
+
+    def unpack(self, n, window, file):
+        """The disk as it is in RAM, as a file with holes."""
+        with window.open("rb") as f, file.open("r+b" if file.exists() else "w+b") as to:
+            magic, blocks, count = struct.unpack("<8sQI", f.read(20))
+            assert magic.rstrip(b"\0") == b"HOLES"
+            places = struct.unpack(f"<{count}I", f.read(4 * count))
+            to.truncate(0)
+            to.truncate(blocks * 512)
+            for i, piece in enumerate(places):
+                f.seek((i + 1) * PIECE)
+                to.seek(piece * PIECE)
+                to.write(f.read(PIECE))
+
+    def check_large(self, n, cut=False):
+        """fsck wants a partition that begins at the start of a file: the pieces once more, 4 MB further to the front."""
+        part = self.folder / "check.img"
+        part.unlink(missing_ok=True)
+        with self.large[n].open("rb") as f, part.open("wb") as to:
+            size, at = f.seek(0, os.SEEK_END), self.at[n]
+            to.truncate(size - at)
+            while True:
+                try:
+                    at = f.seek(at, os.SEEK_DATA)
+                except OSError:
+                    break
+                end = f.seek(at, os.SEEK_HOLE)
+                while at < end:
+                    f.seek(at)
+                    to.seek(at - self.at[n])
+                    data = f.read(min(1 << 20, end - at))
+                    to.write(data)
+                    at += len(data)
+        check_files(part, cut)
+        part.unlink()
+
     def fetch(self, qmp_path, n, file=None):
         """What is on the stick now."""
+        if n in self.large:
+            window = self.folder / "window.img"
+            command(qmp_path, "pmemsave", val=0x4000_0000 + n * 0x0800_0000, size=(128 << 20) - 4096, filename=str(window))
+            return self.unpack(n, window, file or self.large[n])
         file = file or self.files[n]
         command(qmp_path, "pmemsave", val=0x4000_0000 + n * 0x0800_0000, size=STICK_MB << 20, filename=str(file))
 
@@ -1791,9 +1982,10 @@ class Sticks:
         assert out.returncode == 0 and ": clean." in out.stdout and (files is None or f"files {files}" in out.stdout), out.stdout
 
     def check(self, n, cut=False):
+        """`cut`: it was pulled out while something was written. That may have been between the two tables."""
         whole = self.folder / "check.img"
         whole.write_bytes((b"" if self.at[n] else bytes(1 << 20)) + self.files[n].read_bytes())
-        check_card(whole, cut)
+        check_card(whole, cut, behind=cut)
 
 
 def sticks(all, big, qmp_path, wait, port):
@@ -2182,6 +2374,215 @@ def test_bootdisk():
         for name, data in firmware.items():
             assert all.get(1, name) == data, name
         assert all.get(1, "config.txt") == (ROOT / "boot/config.txt").read_bytes() and all.get(1, "kernel8.img") == (tmp / "kernel8.img").read_bytes()
+
+
+def turned(wait, answered, what):
+    """The longest turn of the main loop since this was asked last, for whoever reads this."""
+    assert answered("turns|", "Ok(")
+    print(f"    {what}: {re.findall(r'WORLD turns. = Ok.\"(.*?)\"', wait.log())[-1]}", flush=True)
+
+
+def test_one_disk():
+    """One disk of 2 TB with FAT32 for everything: it becomes the home, gets the system, and Beam starts from it without a card. What was saved
+    while it was only the home is there, also the states of hard disks, and the other way round. Then a PC copies all of it to a new disk."""
+    card = ROOT / "target/test-one-card.img"
+    fill_states(card, 128)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = pathlib.Path(tmp)
+        subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.DEVNULL)
+        shutil.copy(ROOT / "target/test-sticks.img", tmp / "kernel8.img")
+        # The test tells only that they are copied: QEMU starts without them.
+        firmware = {name: random.Random(name).randbytes(size) for name, size in (("start4.elf", 2 << 20), ("fixup4.dat", 5000), ("bcm2711-rpi-4-b.dtb", 50000))}
+        firmware["update.pub"] = (ROOT / "target/test.pub").read_bytes()
+        for name, data in firmware.items():
+            (tmp / name).write_bytes(data)
+        me = ssh_test.Pc(tmp, "me", 0)
+        (tmp / "ssh").mkdir()
+        shutil.copy(f"{me.key}.pub", tmp / "ssh/authorized_keys")
+        image = lambda *words: subprocess.run([words[0], "-i", f"{card}@@1048576", *words[1:]], check=True)
+        image("mmd", "::roms/amiga", "::games/amiga", "::games/amiga/hard")
+        image("mcopy", tmp / "free.rom", "::roms/amiga/")
+        image("mcopy", tmp / "user.adf", "::games/amiga/hard/User.adf")
+        image("mcopy", tmp / "work.hdf", "::games/amiga/hard/Work.hdf")
+        image("mcopy", "-s", "-o", *(tmp / n for n in ("kernel8.img", "ssh", *firmware)), "::")
+        game = "start|/games/amiga/hard/Work.hdf"
+        all = Sticks(tmp)
+        all.make_large(0, "T7", 64)
+        # Copies and what is told of them take a while on a computer with much to do.
+        patience = 90
+
+        def by(answered, line, want):
+            end = time.monotonic() + patience
+            while not answered(line, want, timeout=1):
+                assert time.monotonic() < end, f"{line}: never {want}"
+                time.sleep(0.1)
+
+        def line(port, text, yes=True):
+            time.sleep(0.5)
+            keys.press("127.0.0.1", *typed(text), "=28", port=port)
+            if yes:
+                # Until it has looked at all files and asks.
+                time.sleep(8)
+                keys.press("127.0.0.1", "=4f", "@0.2", "=28", port=port)
+
+        def up(wait, port):
+            assert wait("address 10.0.2.15/24", timeout=patience) and wait("start screen", timeout=patience), "not up"
+            keys.press("127.0.0.1", "=2c", port=port)
+            assert wait("post: over", timeout=patience), "the start was never told to its end"
+
+        def keep(qmp_path):
+            command(qmp_path, "stop")
+            all.fetch(qmp_path, 0)
+
+        def restarts(qmp_path, wait):
+            if not wait("card: all written", timeout=patience):
+                screenshot(qmp_path, "qemu-one-disk")
+                raise AssertionError("no restart, see target/qemu-one-disk.ppm")
+            time.sleep(1)
+            all.fetch(qmp_path, 0)
+
+        def plays(wait, port, least, to):
+            """The hard disk and its state are the ones from before."""
+            answered, ask = asker(wait, port)
+            value, until = rounds(wait, port)
+            begun = time.monotonic()
+            ask(game, 'Ok("done")')
+            assert wait("game in ", timeout=patience), "no game"
+            print(f"    game after {time.monotonic() - begun:.1f} s", flush=True)
+            if least:
+                assert wait(", goes on", timeout=patience), "its state isn't there"
+                assert value("d5") >= least, "that is an old state"
+            until(to)
+            assert value("d3") == 0
+            left = wait.log().count("mode 480p60 after")
+            ask("end|", 'Ok("done")')
+            assert wait("mode 480p60 after", left + 1, timeout=patience), "it doesn't end"
+            quiet(answered)
+            turned(wait, answered, "longest turn with a game")
+
+        def moves(qmp_path, wait, port):
+            up(wait, port)
+            by(asker(wait, port)[0], "list|/usb", 'Ok("T7:Folder:0")')
+            plays(wait, port, 0, 15)
+            line(port, "home T7")
+            restarts(qmp_path, wait)
+
+        def copies(qmp_path, wait, port):
+            up(wait, port)
+            assert wait("Beam's home is /usb/T7", timeout=patience), "no home"
+            answered, ask = asker(wait, port)
+            turned(wait, answered, "longest turn until the home is there")
+            plays(wait, port, 15, 25)
+            line(port, "bootdisk T7")
+            by(answered, "entry|/usb/T7/start4.elf", "Ok(")
+            by(answered, "settle|/usb/T7/start4.elf", "Ok(")
+            quiet(answered)
+            time.sleep(1)
+            keep(qmp_path)
+
+        def without(qmp_path, wait, port):
+            up(wait, port)
+            assert wait("start disk: T7, FAT32") and wait("home: the disk that Beam was started from"), "not from the disk"
+            answered, ask = asker(wait, port)
+            turned(wait, answered, "longest turn of the start")
+            ask("home|", 'Ok("Card")')
+            assert "isn't there. This time" not in wait.log()
+            plays(wait, port, 25, 35)
+            # The first writing on a disk of which nobody knows how much is free, and counting that.
+            begun = time.monotonic()
+            ask("write|/home/first.txt|0|text", 'Ok("done")')
+            ask("settle|/home/first.txt", 'Ok("done")')
+            print(f"    first writing {time.monotonic() - begun:.1f} s", flush=True)
+            begun = time.monotonic()
+            by(answered, "room|/", 'Ok("Room {')
+            print(f"    room {time.monotonic() - begun:.1f} s", flush=True)
+            assert wait("KB free of", timeout=patience), "never counted"
+            print(f"    counted {time.monotonic() - begun:.1f} s", flush=True)
+            turned(wait, answered, "longest turn while it counts")
+            # Two times the power goes while something is written.
+            for i in range(2):
+                ask(f"write|/home/cut{i}.txt|0|Hallo |100000", 'Ok("done")')
+                time.sleep(0.05 + i * 0.3)
+                command(qmp_path, "stop")
+                all.fetch(qmp_path, 0)
+                all.check_large(0, cut=True)
+                assert all.get(0, "home/first.txt") == b"text" and all.get(0, "config.txt") == config
+                command(qmp_path, "cont")
+                ask(f"settle|/home/cut{i}.txt", 'Ok("done")')
+            # Out in the middle, and in again.
+            quiet(answered)
+            ask("pull|0", "Ok(")
+            ask("write|/home/none.txt|0|text", "Err(")
+            ask("plug|0|1", 'Ok("done")')
+            assert wait("start disk: T7", 2, timeout=patience), "not taken again"
+            by(answered, "read|/home/first.txt|0", 'Ok("4 ')
+            update(port, "install", ROOT / "target/test.key", "sticks")
+            assert wait("written to the card", timeout=patience), "not installed"
+            end = time.monotonic() + patience
+            while '"shutdown"' not in status(qmp_path):
+                assert time.monotonic() < end, "no restart"
+                time.sleep(0.2)
+            all.fetch(qmp_path, 0)
+
+        def trial(qmp_path, wait, port):
+            assert wait("start disk: T7, FAT32", timeout=patience) and wait("is permanent", timeout=patience), "trial not passed"
+            time.sleep(1)
+            keep(qmp_path)
+
+        def fetched(qmp_path, wait, port):
+            up(wait, port)
+            assert wait("Beam's home is /usb/T7", timeout=patience), "no home"
+            plays(wait, port, 35, 45)
+            me.call(ssh_ports[port])
+            copy_disk("fetch", tmp / "copy")
+            copy_disk("check", tmp / "copy")
+            (tmp / "copy/files/home/first.txt").write_text("TEXT")
+            copy_disk("check", tmp / "copy", good=False)
+            (tmp / "copy/files/home/first.txt").write_text("text")
+            line(port, "home card")
+            restarts(qmp_path, wait)
+
+        def copy_disk(what, folder, good=True):
+            r = subprocess.run([ROOT / "scripts/disk-copy.py", "-F", "none", "-i", me.key, *(w for o in me.options[5::2] for w in ("-o", o)), what, me.host, "/usb/T7", folder], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            print(re.sub("^", "    ", r.stdout.strip(), flags=re.M), flush=True)
+            assert (r.returncode == 0) == good, r.stdout
+
+        def back(qmp_path, wait, port):
+            up(wait, port)
+            by(asker(wait, port)[0], "list|/usb", 'Ok("T7:Folder:0")')
+            me.call(ssh_ports[port])
+            copy_disk("back", tmp / "copy")
+            line(port, "home T7")
+            restarts(qmp_path, wait)
+
+        def again(qmp_path, wait, port):
+            up(wait, port)
+            assert wait("Beam's home is /usb/T7", timeout=patience), "no home"
+            plays(wait, port, 45, 50)
+            keep(qmp_path)
+
+        config = (ROOT / "boot/config.txt").read_bytes()
+        for name, go, mode, on_trial in (("home", moves, 1, 0), ("bootdisk", copies, 1, 0), ("without a card", without, 4, 0), ("trial", trial, 4, 1), ("with the card", fetched, 1, 0), ("a new disk", back, 1, 0), ("the copy", again, 1, 0)):
+            if go is back:
+                old = all.get(0, "home/first.txt")
+                all.make_large(0, "T7", 64)
+            else:
+                all.pack(0)
+            before = card.read_bytes()
+            log = run(f"one disk, {name}", "sticks", "started from", go, ("-drive", f"if=sd,format=raw,file={card}", "-action", "reboot=shutdown,shutdown=pause", *all.extra(), *all.there(0), *device_tree(on_trial, 1700000001, mode=mode)))
+            assert "PANIC" not in log and "EXCEPTION" not in log and "not all written" not in log, name
+            assert mode == 1 or card.read_bytes() == before, "the card was written to"
+            all.check_large(0, cut=True)
+            if go is copies:
+                for file, data in firmware.items():
+                    assert all.get(0, file) == data, file
+                assert all.get(0, "config.txt") == config and all.get(0, "kernel8.img") == (tmp / "kernel8.img").read_bytes()
+            elif go is without:
+                assert all.get(0, "config.txt") == config and b"kernel=kernelb.img" in all.get(0, "tryboot.txt")
+            elif go is trial:
+                assert "started from Trial" in log and b"kernel=kernelb.img" in all.get(0, "config.txt")
+        assert all.get(0, "home/first.txt") == old and all.get(0, "saves/moved.txt")
 
 
 def sayer(port):
@@ -2876,8 +3277,8 @@ def harddisk(folder, step, qmp_path, wait, port):
         while value("d5") >= held:
             assert time.monotonic() < end, "not loaded"
         until(60)
-        # In the middle of its work: Ctrl+Alt+Del.
-        press("=4c+e0+e2")
+        # In the middle of its work: Ctrl+Alt+Del, which is Beam's own over the bar.
+        press("=45", "@0.5", "=4c+e0+e2")
         assert wait("restart by Ctrl+Alt+Del"), "no restart"
         assert wait("luneo-beam 0.", 2, timeout=30), "it doesn't restart"
     elif step == 1:
@@ -2922,6 +3323,21 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("game in ", 2, timeout=20), "no reset"
         # What it left on the disk makes another sum: only that nothing goes wrong.
         until(10)
+        # The keys of an Amiga that restart it, and nothing else: it stands at its beginning until one of them goes up. The menu key is the right Amiga key, too.
+        for held in (("[e0+e3+e7", "]e7+e3+e0"), ("[e0+e3", "[65", "]65+e3+e0")):
+            before = until(value("d5") + 5)
+            press(*held[:-1])
+            end = time.monotonic() + 20
+            while value("pc") != 0xFC0008:
+                assert time.monotonic() < end, "the keys don't restart it"
+            time.sleep(0.5)
+            assert value("pc") == 0xFC0008, "it doesn't wait for the keys"
+            press(held[-1])
+            end = time.monotonic() + 60
+            while value("d5") >= before:
+                assert time.monotonic() < end, "it doesn't start again"
+            until(3)
+        assert wait.log().count("game in ") == 2 and "restart by" not in wait.log(), "more than the Amiga has started again"
         ask("start|/games/c64/Probe.prg", 'Ok("done")')
         assert wait("game in 384x272", timeout=20), "no other game"
         time.sleep(1)
@@ -3082,6 +3498,40 @@ def test_stick_disk():
     check_card(STICK_DISK_CARD)
 
 
+def two_places(ask, wait):
+    """Apps on the card and in the home are one folder, and the newer one of two counts. On the card is one of build 100, and /late.app is one of 120, /early.app of 50."""
+    def copy(path, to):
+        ask(f"copy|{path}|{to}", 'Ok("done")')
+
+    def runs(path):
+        ask("start|/apps/ringlet.app", 'Ok("done")')
+        assert re.findall(r"^(\S+ringlet.app) read", wait.log(), re.M)[-1] == path, f"not {path}"
+        ask("end|", 'Ok("done")')
+
+    at_home, on_card = "/usb/T7/apps/ringlet.app", "/apps/ringlet.app"
+    ask("list|/card", 'Ok("apps:Folder:0 | games')
+    runs(on_card)
+    ask("folder|/usb/T7/apps", 'Ok("done")')
+    copy("/early.app", at_home)
+    runs(on_card)
+    copy("/late.app", at_home)
+    runs(at_home)
+    # One name in the list, and the file that counts behind it.
+    ask("list|/apps", 'Ok("')
+    assert wait.log().rsplit("WORLD list|/apps", 1)[1].split("\n", 1)[0].count("ringlet.app") == 1, "not one name for both"
+    ask("read|/apps/ringlet.app|56", 'Ok("64 \\"x')
+    ask("read|/card/apps/ringlet.app|56", 'Ok("64 \\"d')
+    # New ones go to the card, whatever is in the home.
+    copy("/early.app", on_card)
+    ask("read|/card/apps/ringlet.app|56", 'Ok("64 \\"2')
+    runs(at_home)
+    ask("remove|/apps/ringlet.app", 'Ok("done")')
+    ask("entry|/usb/T7/apps/ringlet.app", "Err(NotFound)")
+    runs(on_card)
+    ask("remove|/apps/ringlet.app", 'Ok("done")')
+    ask("entry|/apps/ringlet.app", "Err(NotFound)")
+
+
 def housed(folder, all, step, qmp_path, wait, port):
     """Beam's home on a USB disk: copied, broken off and copied again; then it is there, pulled out and back; then it isn't there at the start."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -3145,7 +3595,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         assert wait("Beam's home is /usb/T7"), "no home"
         ask("home|", 'Ok("Disk(\\"T7\\")")')
         by("list|/", 'Ok("amiga:Folder:0 | apps:Folder:0 | card:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0 | usb:Folder:0 | ')
-        by("list|/card", 'Ok("games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0")')
+        by("list|/card", 'Ok("apps:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0")')
         by("games|", 'Ok("Disk in  | Probe in  | User in hard | Work in hard")')
         # The state and the journal of the original are those of the copy.
         ask(game, 'Ok("done")')
@@ -3155,6 +3605,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         leave()
         assert wait("at home"), "its state isn't written there"
         ask("write|/home/note.txt|0|text", 'Ok("done")')
+        two_places(ask, wait)
         ask("eject|T7x", "Err(")
         begun = wait.log().count("game in ")
         ask(game, 'Ok("done")')
@@ -3223,7 +3674,8 @@ def housed(folder, all, step, qmp_path, wait, port):
 
 def test_housed():
     subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
-    for kind in ("exfat", "fat"):
+    # Large clusters as on a large disk: more than 8 KB don't go with one of this size.
+    for kind in ("exfat", "fat", "large"):
         card = ROOT / f"target/test-housed-{kind}.img"
         fill_states(card, 128)
         with tempfile.TemporaryDirectory() as tmp:
@@ -3235,8 +3687,15 @@ def test_housed():
             image("mcopy", tmp / "free.rom", "::roms/amiga/")
             image("mcopy", tmp / "user.adf", "::games/amiga/hard/User.adf")
             image("mcopy", tmp / "work.hdf", "::games/amiga/hard/Work.hdf")
+            (tmp / "apps").mkdir()
+            for name, build in (("apps/ringlet", 100), ("late", 120), ("early", 50)):
+                app = bytearray((ROOT / "target/apps/ringlet.app").read_bytes())
+                app[56:64] = struct.pack("<Q", build)
+                app[48:56] = struct.pack("<Q", app_sum(app))
+                (tmp / f"{name}.app").write_bytes(app)
+            image("mcopy", "-s", tmp / "apps", tmp / "late.app", tmp / "early.app", "::")
             all = Sticks(tmp)
-            all.make_exfat(0, "T7") if kind == "exfat" else all.make(0, "T7")
+            all.make_exfat(0, "T7") if kind == "exfat" else all.make(0, "T7", *((16, True, 16) if kind == "large" else ()))
             all.make(1, "OTHER")
             (tmp / "beam-home.txt").write_text(f"id: {7:032x}\ndisk: T7\n")
             all.put(1, tmp / "beam-home.txt")
@@ -3637,6 +4096,11 @@ def ringlet(again, qmp_path, wait, port):
     press("=29", "@0.5", "=29")
     until_said("guest|", 'Ok("None')
     quiet(answered)
+    # It is no imitated machine: Ctrl+Alt+Del is Beam's own there.
+    ask("start|/apps/ringlet", 'Ok("done")')
+    until_said("read|/ringlet/memory|0", 'Ok("64 ')
+    press("=4c+e0+e2")
+    assert wait("restart by Ctrl+Alt+Del") and wait("card: all written") and wait("luneo-beam 0", 2, timeout=20), "no restart"
 
 
 def test_ringlet():
@@ -3771,6 +4235,16 @@ def joysticks(qmp_path, wait, port):
     press("m5", "@0.3", "2")
     assert wait("it has begun ", begun + 1), "no reset"
     sees("swapped after a reset", "peek|/c64/memory|1536", both(1, 4 | 16))
+    # By Ctrl+Alt+Del, too: once, however long it is held and Del is pressed, and only this machine. It can be undone.
+    ask("write|/c64/memory|49152|here", 'Ok("done")')
+    begun = wait.log().count("it has begun ")
+    press("[e0+e2+4c", "@0.3", "]4c", "[4c", "@1", "]4c", "[4c")
+    assert wait(": reset by Ctrl+Alt+Del") and wait("it has begun ", begun + 1), "no reset by Ctrl+Alt+Del"
+    sees("another memory", "peek|/c64/memory|49152", lambda text: text[:8] != b"here".hex(), 60)
+    press("]4c+e2+e0", "@1")
+    assert wait.log().count("it has begun ") == begun + 1 and "restart by" not in wait.log(), "more than one reset"
+    press("m3", "@0.3", "9")
+    sees("the reset undone", "peek|/c64/memory|49152", lambda text: text[:8] == b"here".hex(), 60)
     press("m2", "@0.3", "o")
     assert wait("S1: ") and wait("KB written"), "not saved"
     press("m3", "@0.3", "o", "@1")
@@ -3831,6 +4305,22 @@ def joysticks(qmp_path, wait, port):
     sees("A of a controller", f"peek|/pc/memory|{0x417}", lambda text: int(text[:2], 16) & 4)
     press("^", "^up", "@0.2", "^")
     sees("up of a controller", f"peek|/pc/memory|{0x41E}", lambda text: text[34:36] == "48")
+    # Ctrl+Alt+Del is for its BIOS, which reads the first sector again.
+    begun = wait.log().count("it has begun ")
+    ask(f"write|/pc/memory|{0x7D00}|here", 'Ok("done")')
+    press("[4c+e0+e2", "@1.5", "]4c+e2+e0")
+    sees("started again by its BIOS", f"peek|/pc/memory|{0x7D00}", lambda text: text[:8] == "0" * 8, 60)
+    sees("the program again", f"peek|/pc/memory|{0x7C00}", lambda text: text.startswith("fbf4ebfd"), 60)
+    assert wait.log().count("it has begun ") == begun and "restart by" not in wait.log(), "not by its BIOS"
+    # One that hangs with its interrupts off is reset from outside.
+    ask("start|/games/pc/Hung.img", 'Ok("done")')
+    sees("the hung one", f"peek|/pc/memory|{0x7C00}", lambda text: text.startswith("faebfe"), 90)
+    begun = wait.log().count("it has begun ")
+    ask(f"write|/pc/memory|{0x7D00}|here", 'Ok("done")')
+    press("[4c+e0+e2", "@1", "]4c+e2+e0")
+    assert wait("reset, as Ctrl+Alt+Del didn't start it again", timeout=60) and wait("it has begun ", begun + 1, timeout=30), "it stays hung"
+    sees("the hung one anew", f"peek|/pc/memory|{0x7D00}", lambda text: text[:8] == "0" * 8, 60)
+    assert "restart by" not in wait.log(), "all of Beam"
 
 
 def test_joysticks():
@@ -3839,10 +4329,11 @@ def test_joysticks():
     card = f"{JOYSTICKS_CARD}@@1048576"
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([ROOT / "target/release/examples/harddisk", tmp], check=True, stdout=subprocess.DEVNULL)
-        # A disk to start from which only waits, with interrupts: sti; hlt; jmp back.
-        pathlib.Path(tmp, "Keys.img").write_bytes((b"\xfb\xf4\xeb\xfd".ljust(510, b"\0") + b"\x55\xaa").ljust(4 << 20, b"\0"))
+        # Disks to start from which only wait, with interrupts: sti; hlt; jmp back, and without: cli; jmp there.
+        for name, program in (("Keys.img", b"\xfb\xf4\xeb\xfd"), ("Hung.img", b"\xfa\xeb\xfe")):
+            pathlib.Path(tmp, name).write_bytes((program.ljust(510, b"\0") + b"\x55\xaa").ljust(4 << 20, b"\0"))
         subprocess.run(["mmd", "-i", card, "::games/amiga", "::games/pc", "::roms/amiga"], check=True)
-        for name, folder in (("free.rom", "roms/amiga"), ("plain.adf", "games/amiga"), ("Keys.img", "games/pc")):
+        for name, folder in (("free.rom", "roms/amiga"), ("plain.adf", "games/amiga"), ("Keys.img", "games/pc"), ("Hung.img", "games/pc")):
             subprocess.run(["mcopy", "-i", card, f"{tmp}/{name}", f"::{folder}/"], check=True)
     log = run("joysticks", "systems", "ready", joysticks, ("-drive", f"if=sd,format=raw,file={JOYSTICKS_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
@@ -4471,9 +4962,9 @@ def mcp(me, other, qmp_path, wait, port):
     ai.call("run", command="run one")
     assert wait("game in 240p60-256 of 256x240"), "no game"
     value = lambda name: int(ai.call("run", command=f"cat /probe/video/{name}"))
-    x = value("x")
+    start = value("x")
     ai.call("pad", buttons=["right"], ms=300)
-    assert value("x") > x, "the pad does nothing"
+    assert value("x") > start, "the pad does nothing"
     ai.call("mouse", from_corner=True, dx=40, dy=30)
     assert value("x") == 40, "the mouse went somewhere else"
     ai.call("mouse", action="down", button="right", look=True)
@@ -4484,6 +4975,12 @@ def mcp(me, other, qmp_path, wait, port):
     assert at(0, 0) == b"\x40\x80\xc0" and at(39, 35) == at(0, 0) != at(40, 35) == at(55, 45), "not the picture of the game"
     assert len({data[i:i + 3] for i in range(0, len(data), 3)}) == 2, "the sign is in the picture"
     assert "It changed" not in ai.call("wait", timeout_ms=300, **{"for": "change"})
+    # Whoever lets go what they held aren't a person at the TV set: a button that was down, and keys so long that they come in two questions.
+    ai.call("mouse", action="up", button="right")
+    ai.call("press", keys=["alt+pagedown"], hold_ms=20_000)
+    ai.call("press", keys=["alt+pagedown"], hold_ms=500)
+    ai.call("mouse", action="down", button="right")
+    assert value("mouse") == 2
     # Somebody takes the keys: the button isn't held any more, and nothing else gets in.
     press("=04")
     assert value("mouse") == 0, "still held"
@@ -4495,8 +4992,30 @@ def mcp(me, other, qmp_path, wait, port):
     assert wait("mode 480p60"), "not to the shell"
     ai.call("wait", **{"for": "still"}, still_ms=500)
     assert "the shell" in ai.call("status")
+    # No menu that hangs from the bar is covered by the sign, which is beside it. (Over a game that stands still QEMU shows neither.)
+    ai.call("press", keys=["F12"])
+    # Those of Beam and that of the game which is open, from whichever it begins with.
+    for title in range(6):
+        ai.call("wait", **{"for": "still"}, still_ms=300)
+        assert signs(), f"no sign beside menu {title}"
+        shutil.copy(ROOT / "target/qemu-mcp.ppm", ROOT / f"target/qemu-mcp-menu{title}.ppm")
+        _, size, _, shown = (ROOT / "target/qemu-mcp.ppm").read_bytes().split(b"\n", 3)
+        size = int(size.split()[0])
+        menu, reds = ([i // 3 for i in range(0, len(shown), 3) if shown[i:i + 3] == colour] for colour in (b"\x1a\x12\x06", b"\xe0\x20\x20"))
+        assert menu, f"no menu {title}"
+        (left, right), (top, bottom) = ((min(all), max(all)) for all in ([i % size for i in menu], [i // size for i in menu]))
+        assert not any(left <= i % size <= right and top <= i // size <= bottom for i in reds), f"the sign covers menu {title}"
+        ai.call("press", keys=["right"])
+    ai.call("press", keys=["escape", "escape"])
     ai.call("open", name="ONE")
     assert "a game" in ai.call("status")
+    # The game alone starts from the beginning.
+    ai.call("mouse", from_corner=True, dx=90, dy=30)
+    assert value("x") == 90
+    begun = wait.log().count("game in 240p60-256")
+    ai.call("press", keys=["ctrl+alt+delete"], hold_ms=1000)
+    assert wait("One: reset by Ctrl+Alt+Del") and wait("game in 240p60-256", begun + 1), "no reset"
+    assert value("x") == start and "restart by" not in wait.log(), "not from the beginning"
     ai.call("open", name="shell")
     said = ai.call("run", command="run '/games/probe/Two (Disk 1 of 2).prb'")
     assert "Disk 1 of 2" in ai.call("status"), said
@@ -4725,6 +5244,7 @@ def game_modes(again, qmp_path, wait, port):
     # Any other mode for a moment, with whole lines.
     press("m", "@0.3", "ll", "@0.3", "M", "o", "@0.3", "8", "@0.5", "o", "@0.3", "m")
     until("cut at the border", cut)
+    quiet(asker(wait, port)[0])
 
 
 def test_game_modes():
@@ -4895,6 +5415,7 @@ def interlace(qmp_path, wait, port):
     right()
     ask("end|", 'Ok("done")')
     until("the end", (720, 480))
+    quiet(answered)
 
 
 def test_interlace():
@@ -4961,6 +5482,7 @@ def crashes(qmp_path, wait, port):
     ask("freeze|", 'Ok("done")')
     ask("end|", 'Ok("done")')
     ask("guest|", 'Ok("None ')
+    quiet(asker(wait, port)[0])
 
 
 # Far too much sound, and a wrong byte in every answer: nobody can say what comes of that, but the kernel goes on.
@@ -4993,6 +5515,7 @@ def odd(_, wait, port):
         ask("start|/good.prb", 'Ok("done")')
         ask("read|/probe/video/red", 'Ok("2 \\"32')
         ask("list|/", 'Ok("')
+    quiet(answered)
 
 
 def leaves(_, wait, port):
@@ -5072,6 +5595,7 @@ def app_sum(data):
 def bad_apps(good):
     """Files under the names of other apps, what starts them, and what a person is told."""
     whole = bytearray(good)
+    whole[128:136] = b"VIEWER\0\0"
     whole[1000] ^= 1
     # One whose maker knows how to calculate the sum: a program of any bytes.
     noise = bytearray(good)
@@ -5081,7 +5605,8 @@ def bad_apps(good):
     noise[at:at + code] = random.Random(7).randbytes(code)
     noise[48:56] = struct.pack("<Q", app_sum(noise))
     return {
-        "weather": (good, "/apps/weather", "the file has another app: Ringlet"), "radio": (good[:-100], "/apps/radio", "the app's file is damaged"),
+        # The built-in one runs instead of these.
+        "weather": (good, "/apps/weather", ""), "radio": (good[:-100], "/apps/radio", ""),
         "viewer": (bytes(whole), "/a.png", "the app's file is damaged"), "player": (bytes(noise), "/a.mod", "crashed: "),
     }
 
@@ -5107,8 +5632,10 @@ def app_files(_, wait, port):
     ask("write|/ringlet/memory|0|\u0007", 'Ok("done")')
     # Damaged ones, and one of nothing but noise: a clear word, and the one that is open goes on.
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
-        ask(f"start|{path}", f'Err(Other("{why}')
+        ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again. The built-in one runs | weather.app has another app in it. The built-in one runs")')
+    ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
         ask(f"start|/p{n}.prb", 'Ok("done")')
@@ -5148,6 +5675,10 @@ def app_files(_, wait, port):
     ask("start|/made.prb", 'Ok("done")')
     press("=40", "@0.5", "=40")
     ask("read|/probe/video/red", 'Ok("2 \\"64')
+    # One with data of its own reads all of it: 5 MB, and no more than there is.
+    ask("start|/own.prb", 'Ok("done")')
+    press("=40", "@0.1", "=40")
+    until_said("read|/probe/card/bytes", 'Ok("4 \\"5120')
     # So does the PC, which translates its programs. It has 16 MB here, and a state brings all of it back.
     ask("start|/games/pc/Heavy.img", 'Ok("done")')
     assert wait("IBM PC 486 comes from a file"), "not the file"
@@ -5203,17 +5734,24 @@ def other_beams(_, wait, port):
     """Apps that were made for another Beam say so."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
-    ask("start|/apps/ringlet", "Err(Other(\"the app needs a newer Beam")
-    ask("start|/apps/weather", "Err(Other(\"the app is too old for this Beam")
-    ask("start|/apps/radio", "Err(Other(\"not an app")
-    ask("start|/a.png", "Err(Other(\"the app is too large")
-    # A file by its own name, and those that nobody knows.
-    ask("start|/apps/ringlet.app", "Err(Other(\"the app needs a newer Beam")
+    assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("radio.app is no app. The built-in one runs | ringlet.app is for a newer Beam: update Beam. The built-in one runs | viewer.app is no app. The built-in one runs'
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps. The built-in one runs")')
+    for path in ("/apps/ringlet", "/apps/weather", "/apps/radio", "/apps/ringlet.app"):
+        ask(f"start|{path}", 'Ok("done")')
+    # The built-in one has looked at it.
+    ask("start|/a.png", 'Err(Other("not a picture')
+    # Those that nobody knows.
     ask("start|/apps/strange.app", "Err(Other(\"this Beam doesn't know the app strange.app")
     ask("start|/strange.app", "Err(Other(\"the file of an app has to be in /apps")
     for path in ("/apps/strange.app", "/apps/weather.app"):
         ask(f"remove|{path}", 'Ok("')
-    ask("start|/apps/weather", 'Ok("done")')
+    ask("remarks|/apps", 'Ok("radio.app is no app. The built-in one runs | ringlet.app')
+    # What an update has left out, until it is there.
+    ask("write|/apps/left-out.txt|0|neogeo 9000000000", 'Ok("done")')
+    ask("remarks|/apps", 'Ok("neogeo: the card had no room for the one of the last update. Make some, then update again | radio')
+    ask("list|/apps", 'Ok("')
+    assert "left-out" not in wait.log().rsplit("WORLD list|/apps", 1)[1]
     quiet(answered)
 
 
@@ -5233,13 +5771,16 @@ def test_app_files():
         (apps := pathlib.Path(tmp, "apps")).mkdir()
         for name in ("ringlet", "probe", "pc"):
             shutil.copy(ROOT / f"target/apps/{name}.app", apps)
+        # Each four bytes are their number.
+        own = b"".join(struct.pack("<I", n) for n in range((5 << 20) // 4 + 25))
+        (apps / "probe.app").write_bytes(with_data((apps / "probe.app").read_bytes(), own))
         for name, (data, _, _) in bad_apps((apps / "ringlet.app").read_bytes()).items():
             (apps / f"{name}.app").write_bytes(data)
         subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
         for name in ("a.png", "a.mod", "strange.app"):
             (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
-        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56)}
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57)}
         for name, (red, kind) in games.items():
             (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
@@ -5268,6 +5809,7 @@ def test_app_files():
             (apps / f"{name}.app").write_bytes(data)
         subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
     log = run("apps for other Beams", "systems", "ready", other_beams, extra)
+    assert "comes from a file" not in log, "one of them was taken"
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(FILES_CARD)
     subprocess.run(["mdeltree", "-i", card, "::apps"], check=True)
@@ -5341,6 +5883,7 @@ def hostile(_, wait, port):
         ask("opened|", 'Ok("')
         for number in re.findall(rf"(\d+) \S*hurt{kind}\b", re.findall(r"WORLD opened\| = .*", wait.log())[-1]):
             ask(f"shut|{number}", 'Ok("done")')
+    quiet(answered)
 
 
 def test_hostile():
@@ -6338,8 +6881,8 @@ def test_key(name):
 
 
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto",
-                "--bins", "--example", "send", "--target-dir", "target"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
+                "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 test_key("other")
 test_key("test")
@@ -6347,18 +6890,18 @@ os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("ssh", "shell", "world", "faults", "play", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "modes", "nas", "net")}
-NEEDS |= {name: {"keys"} for name in ("games", "remote")}
+NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "app_files", "viewer", "ringlet", "player", "apps", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"card_key": {"card"}}
-NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk")}
+NEEDS |= {name: {"sticks"} for name in ("sticks", "stick_disk", "housed", "bootdisk", "one_disk")}
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
 for name, features in KERNELS.items():
     if name in wanted:
         build(name, features)
-if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files"} & set(sys.argv[1:]):
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 
@@ -6422,7 +6965,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_clock, test_games, test_play, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_sticks, test_seat, test_bootdisk, test_one_disk, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_app_files, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
@@ -6449,9 +6992,10 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(TESTS), os.proces
     tests = [pool.submit(attempt, test) for test in TESTS if not sys.argv[1:] or test.__name__.removeprefix("test_") in sys.argv[1:]]
 failed = [test.exception() for test in tests if test.exception()]
 del os.environ["LUNEO_BEAM_UPDATE_PUB"]
-subprocess.run([ROOT / "scripts/build.sh"], check=True, stdout=subprocess.DEVNULL)  # leave the normal kernel
+# Before the last build, which may fail, too.
 for e in failed:
     traceback.print_exception(e)
+subprocess.run([ROOT / "scripts/build.sh"], check=True, stdout=subprocess.DEVNULL)  # leave the normal kernel
 if failed:
     sys.exit(f"{len(failed)} FAILED")
 print("OK")

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel and the licenses and folders for games, music and pictures on one FAT32 partition.
+# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, the licenses and folders for games, music and pictures on one FAT32 partition.
 # HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=576i50 or another mode: what the receiver
 # shows after power on (default 480p60 over HDMI; SCART from 240p60, 288p50, 480i60, 576i50).
 # Needs curl, python, mtools, dosfstools and sfdisk; no root.
@@ -22,6 +22,7 @@ case ${START:=480p60} in
     *) echo "no mode $START" >&2; exit 1 ;;
 esac
 scripts/build.sh
+apps=$(scripts/apps.sh shipped)
 mkdir -p "$firmware"
 while read -r _ file; do
     [ -f "$firmware/$file" ] ||
@@ -37,6 +38,10 @@ printf 'luneo-beam: fresh card, may grow' | dd of="$image" bs=1 seek=256 conv=no
 mkfs.fat -F 32 -s 1 -n LUNEO-BEAM --offset $start "$image" $(((sectors - start) / 2)) > /dev/null
 mcopy -i "$image@@$((start * 512))" "$firmware"/* $config "${LUNEO_BEAM_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
 mcopy -s -i "$image@@$((start * 512))" boot/card/* ::
+mmd -i "$image@@$((start * 512))" ::/apps
+for app in $apps; do
+    mcopy -i "$image@@$((start * 512))" "target/apps/$app.app" ::/apps/
+done
 scripts/licenses.py target/licenses.txt
 mcopy -i "$image@@$((start * 512))" LICENSE ::/gpl-3.0.txt
 mcopy -i "$image@@$((start * 512))" target/licenses.txt ::

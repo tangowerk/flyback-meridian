@@ -59,6 +59,9 @@ const BY_ITSELF: u32 = 1;
 const ABORT: u32 = R1_BUSY | 3 << 22;
 const DATA_LINE: u32 = 1 << 20;
 
+/// What the chip says of itself: its version is in the last byte.
+const CHIP: usize = 0xFC40_4000;
+const CHIP_C0: u32 = 0x20;
 const EMMC2_CLOCK: u32 = 12;
 /// On the firmware's GPIO expander: 1.8 V instead of 3.3 V for the card's signals.
 const LOW_VOLTAGE: u32 = 128 + 4;
@@ -402,13 +405,14 @@ impl Card {
             return part.map(|_| Self { blocks: true });
         }
         let card = Self::start()?;
-        if SLOW.load(Relaxed) || card.hurry().is_ok() {
+        if SLOW.load(Relaxed) {
             return Ok(card);
         }
+        let Err(why) = card.hurry() else { return Ok(card) };
         // Out of whatever it is in now.
         FAST.store(false, Relaxed);
         SLOW.store(true, Relaxed);
-        println!("card: it doesn't get faster than 25 MHz");
+        println!("card: it doesn't get faster than 25 MHz: {why}");
         Self::start()
     }
 
@@ -529,10 +533,13 @@ impl Card {
         Ok(())
     }
 
-    /// Whether the controller copies to where it should. The first chips see the RAM at 3 GB, later ones where it is; at the wrong place
-    /// is memory that nobody uses, or none.
+    /// Whether the controller copies to where it should. The first chips show it the RAM at 3 GB, those from C0 on where it is. Never to be found out by
+    /// trying: at the wrong place there is no memory with 2 GB, and with more of it any list, that sends the controller anywhere.
     fn prove(&self, known: &[u8; 512]) {
-        for offset in [0xC000_0000, 0] {
+        // SAFETY: a register without side effects, on every Pi 4.
+        let chip = unsafe { read_volatile(CHIP as *const u32) };
+        let offset = if chip & 0xFF < CHIP_C0 { 0xC000_0000 } else { 0 };
+        for _ in 0..2 {
             area(0)[..512].fill(0xA5);
             OFFSET.store(offset, Relaxed);
             let done = self.launch(0, 0, 1, false).and_then(|()| finish());
@@ -541,9 +548,11 @@ impl Card {
             if done.is_ok() && area(0)[..512] == *known {
                 return;
             }
+            println!("card: the controller doesn't copy by itself, chip {chip:#x}: {done:?}");
+            // The card goes on sending, and the next command would get that for its answer.
+            time::sleep(1000);
         }
         OFFSET.store(NOT_ITSELF, Relaxed);
-        println!("card: the controller doesn't copy by itself");
     }
 
     /// An answer of a few bytes on the data lines. `special`: of the commands that come after another one.

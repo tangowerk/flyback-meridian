@@ -81,6 +81,8 @@ const ROMS: usize = 192 << 10;
 pub struct Pc {
     pub cpu: Cpu<Board>,
     pub voice: Voice,
+    /// How often it has started again by itself since it is there, a program or a key having wanted it.
+    pub restarts: u32,
 }
 
 impl Pc {
@@ -103,7 +105,7 @@ impl Pc {
         unpack(VGA_BIOS, &mut mem[rom..rom + VGA_BIOS_LEN]);
         unpack(BIOS, &mut mem[rom + ROMS - BIOS_LEN..]);
         mem.copy_within(rom + ROMS - BIOS_LEN.., TOP);
-        Self { cpu: Cpu::new(Board::new(config, size), mem), voice: Voice::new() }
+        Self { cpu: Cpu::new(Board::new(config, size), mem), voice: Voice::new(), restarts: 0 }
     }
 
     /// Off and on again, perhaps with another disk, in the same memory.
@@ -149,7 +151,8 @@ impl Pc {
     fn look(&mut self) {
         let cpu = &mut self.cpu;
         if cpu.shut_down || cpu.bus.take_reset() {
-            // Programs of the 286 leave protected mode this way: the memory stays, and the BIOS finds out.
+            // Programs of the 286 leave protected mode this way: the memory stays, and the BIOS finds out by what they have left in the clock.
+            self.restarts = self.restarts.wrapping_add((cpu.bus.clock.memory[clock::SHUTDOWN] == 0) as u32);
             cpu.reset();
         }
         if cpu.bus.vga.changed && cpu.bus.vga.settle(&mut cpu.mem) {

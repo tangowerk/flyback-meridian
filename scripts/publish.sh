@@ -1,5 +1,5 @@
 #!/bin/sh
-# Signs the kernel of a release that CI has left as a draft, adds it as luneo-beam.update and publishes the release:
+# Signs the kernel and the apps of a release that CI has left as a draft, adds them as luneo-beam.update and NAME.app.update and publishes the release:
 # scripts/publish.sh vX.Y.Z. The secret key never leaves this computer.
 set -eu
 cd "$(dirname "$0")/.."
@@ -12,6 +12,10 @@ mkdir -p "$dir"
 gh release download "$tag" --repo $repo --dir "$dir"
 (cd "$dir" && sha256sum --quiet -c sha256sums.txt)
 cargo run --quiet --release --package luneo-beam-tool -- pack --key "$key" "$dir/luneo-beam.update" --kernel "$dir/kernel8.img"
-(cd "$dir" && sha256sum luneo-beam.img.zip kernel8.img licenses.txt luneo-beam.update > sha256sums.txt)
-gh release upload "$tag" --repo $repo --clobber "$dir/luneo-beam.update" "$dir/sha256sums.txt"
+for app in "$dir"/*.app; do
+    [ ! -f "$app" ] || cargo run --quiet --release --package luneo-beam-tool -- pack --key "$key" "$app.update" --app "$app"
+done
+rm "$dir/sha256sums.txt"
+(cd "$dir" && sha256sum -- * > "../sums-$tag.txt" && mv "../sums-$tag.txt" sha256sums.txt)
+gh release upload "$tag" --repo $repo --clobber "$dir"/*.update "$dir/sha256sums.txt"
 gh release edit "$tag" --repo $repo --draft=false

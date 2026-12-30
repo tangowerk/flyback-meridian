@@ -27,4 +27,4 @@ pub use states::{Age, Saved, States};
 pub use tone::{Player, Tone};
 pub use pace::{Along, Pace, Push};
 pub use pull::{Pull, Room};
-pub use view::{Text, View, mix};
+pub use view::{Cover, Text, View, mix};

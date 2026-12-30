@@ -48,6 +48,9 @@ const UPDATE: u8 = 0x10;
 const ALARM: u8 = 0x20;
 const PERIODIC: u8 = 0x40;
 
+/// Where a program notes how the BIOS is to go on after a reset; 0: from the beginning.
+pub const SHUTDOWN: usize = 0x0F;
+
 /// Its time comes in 1/32768 seconds.
 pub const RATE: u32 = 32768;
 

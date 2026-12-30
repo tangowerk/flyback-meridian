@@ -16,7 +16,7 @@ use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec:
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
-use luneo_beam_app::{self as app, App};
+use luneo_beam_app::{App, choice::Parts};
 use luneo_beam_emu::ahead::{Ahead, Off};
 use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
 use luneo_beam_emu::ask::{self, Ask, Ran, Run};
@@ -26,7 +26,7 @@ use luneo_beam_emu::pace::{Clock, Drawn as Came, Pace, Passed};
 use luneo_beam_emu::{self as emu, DRIVES, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
 use luneo_beam_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Fit, Look};
-use luneo_beam_home::{Answer, Door, Fault, Kind, Net};
+use luneo_beam_home::{Answer, Door, Fault, Net};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
@@ -132,6 +132,8 @@ struct Now {
     screen: Option<&'static str>,
     /// It has ended itself.
     over: bool,
+    /// Ctrl+Alt+Del didn't reach anybody in it.
+    stuck: bool,
     /// The file it is at.
     file: Option<String>,
     /// Its options that can be set within, and a bit for each that somebody has set there.
@@ -358,10 +360,10 @@ impl Bench {
             (_, Err(e)) => self.error = Some(e),
             _ => {}
         }
-        let Facts { starting, failed, drives, inside, has_disk, screen, over, file, options } = facts;
+        let Facts { starting, failed, drives, inside, has_disk, screen, over, stuck, file, options } = facts;
         let set = self.now.options.iter().zip(&options).enumerate().fold(self.now.set, |set, (i, (old, new))| set | ((old.is_some() && old != new) as u8) << i);
         let disks = self.now.drives.disks;
-        self.now = Now { starting, failed, drives: Drives { disks, count: drives, inside: known(inside, disks) }, has_disk, screen, over, file, options, set };
+        self.now = Now { starting, failed, drives: Drives { disks, count: drives, inside: known(inside, disks) }, has_disk, screen, over, stuck, file, options, set };
     }
 }
 
@@ -510,58 +512,81 @@ struct Files {
     past: Past,
 }
 
-/// The file of an app that isn't built in: `/apps/FOLDER.app`.
+/// The file of an app that isn't built in: of those of `/apps/FOLDER.app` the one that counts.
 enum Program {
     /// Still to be looked for.
     New,
+    /// It is here. How much memory it needs is still to be asked.
+    Found(String, Parts),
     /// So many bytes, and what is read of them.
-    Reads(usize, Vec<u8>),
+    Reads(OwnData, usize, Vec<u8>),
     /// `None`: it is built in.
-    There(Option<Vec<u8>>),
+    There(Option<(Vec<u8>, OwnData)>),
+}
+
+/// The data that an app has in its file.
+struct OwnData {
+    path: String,
+    /// As in `Own`.
+    volume: u32,
+    whose: u64,
+    at: u64,
+    len: u64,
 }
 
 impl Program {
     /// The next piece. An error is for people.
     fn poll(&mut self, system: System, shelf: &mut Shelf) -> Poll<Result<(), String>> {
         const PIECE: usize = 16 << 10;
-        let path = format!("/apps/{}.{}", system.folder(), app::ENDING);
         match self {
             Program::There(_) => return Poll::Ready(Ok(())),
             Program::New => {
-                *self = match ready!(shelf.tree(User::Play, |t| t.find(&path))) {
-                    Ok(found) if found.entry.kind == Kind::Folder => Program::There(None),
+                *self = match ready!(shelf.app(system.folder())) {
+                    Ok(Some(file)) if file.fits.is_ok() => Program::Found(file.path, file.parts),
+                    Ok(Some(_)) if system.is_built_in() => {
+                        shelf.remark(system.folder()).inspect(|r| println!("{r}"));
+                        Program::There(None)
+                    }
+                    Ok(Some(file)) => {
+                        let why = shelf.remark(system.folder()).or_else(|| file.fits.err().map(|e| e.to_string()));
+                        return Poll::Ready(Err(why.unwrap_or_default()));
+                    }
+                    // Without one it says what it needs.
+                    _ if !system.is_built_in() && let Some(why) = shelf.remark(system.folder()) => return Poll::Ready(Err(why)),
+                    _ => Program::There(None),
+                };
+            }
+            Program::Found(path, parts) => {
+                *self = match ready!(shelf.find(User::Play, path)) {
                     // As long as there is one built in, too.
                     Ok(_) if heap::apps().is_empty() => {
                         println!("{path}: this Pi has too little memory for apps from files, the one that is built in runs");
                         Program::There(None)
                     }
                     Ok(found) => {
-                        let len = usize::try_from(found.entry.size).ok().filter(|n| *n <= app::MOST);
-                        let Some(len) = len else { return Poll::Ready(Err(app::Error::TooLarge.to_string())) };
+                        let (len, (at, own)) = (parts.program, parts.own);
                         if len + LARGEST > heap::kernel_free() {
                             return Poll::Ready(Err("too little memory is free".to_string()));
                         }
-                        Program::Reads(len, Vec::with_capacity(len))
+                        let (volume, whose) = (shelf.volume(path), shelf.whose(&found, path));
+                        Program::Reads(OwnData { path: core::mem::take(path), volume, whose, at, len: own }, len, Vec::with_capacity(len))
                     }
-                    // No card, no folder, no file.
-                    Err(_) => Program::There(None),
+                    Err(why) => return Poll::Ready(Err(format!("{path}: {why}"))),
                 };
             }
-            Program::Reads(len, data) => {
+            Program::Reads(own, len, data) => {
+                let path = &own.path;
                 let mut piece = [0; PIECE];
                 let n = PIECE.min(*len - data.len());
-                let got = match ready!(shelf.tree(User::Play, |t| t.read(&path, data.len() as u64, &mut piece[..n]))) {
+                let got = match ready!(shelf.at(User::Play, path, |t, p| t.read(p, data.len() as u64, &mut piece[..n]))) {
                     Ok(got) => got,
                     Err(why) => return Poll::Ready(Err(format!("{path}: {why}"))),
                 };
                 data.extend_from_slice(&piece[..got]);
-                // One that was made for another Beam needn't be read to its end.
-                if let Some(other) = app::contract(data).filter(|c| *c != app::CONTRACT) {
-                    return Poll::Ready(Err(app::Error::Contract(other).to_string()));
-                }
                 if got == 0 || data.len() == *len {
                     println!("{path} read");
-                    *self = Program::There(Some(core::mem::take(data)));
+                    let Program::Reads(own, _, data) = core::mem::replace(self, Program::New) else { return Poll::Pending };
+                    *self = Program::There(Some((data, own)));
                 }
             }
         }
@@ -837,6 +862,8 @@ pub struct Play {
     parks: bool,
     /// Somebody has chosen it by its file, not one that is open: an app begins there then, wherever it was the last time.
     anew: bool,
+    /// Ctrl+Alt+Del went to a machine that may be hung.
+    chord: bool,
     /// Without a state on the card: nobody shall wait.
     quick: bool,
     /// The one in front is being pulled away, for the wanted one.
@@ -991,6 +1018,8 @@ struct Memory {
     /// Sum of the game's file.
     game: u64,
     own: Option<Own>,
+    /// `None`: its program is built in.
+    data: Option<OwnData>,
     /// Blocks for a state that it goes on from: the largest there are.
     room: usize,
     folder: &'static str,
@@ -1133,7 +1162,7 @@ impl Play {
         Self {
             held: false,
             drive_sound: emu::DRIVE_SOUND_STANDARD,
-            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
+            stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, chord: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None,
             pace: Pace::default(), rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), goes_on: false, #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
             #[cfg(feature = "test-keys")]
@@ -1159,6 +1188,7 @@ impl Play {
             self.memory.new_disk = None;
         }
         self.anew = from.is_none() && !matches!(choice, Choice::Open(_));
+        self.chord = false;
         // It may be another file by now.
         self.beside = None;
         (self.wanted, self.from, self.from_file, self.result, self.quick, self.sinks, self.began) = (Some(choice), from, None, None, false, false, time::micros());
@@ -1549,6 +1579,21 @@ impl Play {
             self.memory.new_disk = Some(new_disk);
             self.choose(game, None);
         }
+    }
+
+    /// Ctrl+Alt+Del with this one in front: an imitated machine starts from the beginning. False: it is an app of Beam's own, which has none.
+    pub fn chord(&mut self) -> bool {
+        if self.system.about().app {
+            return false;
+        }
+        if self.system == System::Pc {
+            // It has the keys already, and its BIOS or its system does what it does on a real one. Only if that doesn't start again ...
+            self.chord = !self.is_changing();
+        } else if !self.is_changing() {
+            println!("{}: reset by Ctrl+Alt+Del", self.title);
+            self.reset(false);
+        }
+        true
     }
 
     /// 1 to 8.
@@ -2159,6 +2204,7 @@ impl Play {
         let answer = match &self.game {
             _ if asking.answer.is_some() => Poll::Pending,
             _ if let Some(answer) = of_app => answer,
+            _ if matches!(&asking.wish, Wish::Read { file, .. } if file == emu::DATA) => asking.own_data(self.memory.data.as_ref(), shelf),
             Some(Choice::File(path)) => asking.poll(path.rsplit_once('/').map_or("", |(folder, _)| folder), self.system, &self.memory, shelf),
             // Its place on the card is being looked for.
             Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
@@ -2406,7 +2452,8 @@ impl Play {
                     }
                     let Stage::Files(files) = core::mem::replace(&mut self.stage, Stage::Building) else { return None };
                     let Files { system, name, disks, first, roms, program, .. } = *files;
-                    let program = if let Program::There(file) = program { file } else { None };
+                    let (program, own_data) = if let Program::There(Some((file, own))) = program { (Some(file), Some(own)) } else { (None, None) };
+                    self.memory.data = own_data;
                     // One that is reset keeps its disk, or not, and doesn't go on from a state.
                     let changes = self.memory.reset.take().flatten().filter(|_| state.is_none());
                     let data = disks.get(first).map_or(&[][..], |d| &d[..]);
@@ -2474,6 +2521,12 @@ impl Play {
                 self.serve(shelf);
                 if self.bench.as_ref().is_some_and(|b| b.now.over) {
                     self.end();
+                    return event;
+                }
+                // ... it is reset from outside.
+                if self.chord && self.bench.as_ref().is_some_and(|b| b.now.stuck) {
+                    println!("{}: reset, as Ctrl+Alt+Del didn't start it again", self.title);
+                    self.reset(false);
                     return event;
                 }
                 // Another mode, by its own wish.
@@ -3404,6 +3457,34 @@ impl Asking {
 }
 
 impl Asking {
+    /// A piece of the data in the app's file. That is still the one it was started from.
+    fn own_data(&mut self, own: Option<&OwnData>, shelf: &mut Shelf) -> Poll<Told> {
+        let failed = |why: &str| Poll::Ready(Told::Failed(why.to_string()));
+        let (Some(own), Wish::Read { from, len, .. }) = (own.filter(|o| o.len > 0), &self.wish) else { return failed("it has no data of its own") };
+        if shelf.volume(&own.path) != own.volume {
+            return failed("the storage with the app isn't there any more");
+        }
+        if !self.same {
+            match core::task::ready!(shelf.find(User::Guest, &own.path)) {
+                Ok(found) if shelf.whose(&found, &own.path) == own.whose => self.same = true,
+                Ok(_) => return failed("another file has taken the place of the app's"),
+                Err(why) => return failed(&why.to_string()),
+            }
+        }
+        // `from` is what a guest says.
+        let len = own.len.saturating_sub(*from).min((*len).min(emu::MOST) as u64) as usize;
+        let mut piece = [0; PIECE];
+        while self.data.len() < len {
+            let n = PIECE.min(len - self.data.len());
+            match core::task::ready!(shelf.at(User::Guest, &own.path, |t, p| t.read(p, own.at + from + self.data.len() as u64, &mut piece[..n]))) {
+                Ok(0) => break,
+                Ok(got) => self.data.extend_from_slice(&piece[..got]),
+                Err(why) => return failed(&why.to_string()),
+            }
+        }
+        Poll::Ready(Told::Read(core::mem::take(&mut self.data)))
+    }
+
     /// If it is about the journal, which lies beside the states and whose place is known: not a file like others.
     fn journal(&mut self, folder: &'static str, own: &Own, shelf: &mut Shelf) -> Option<Poll<Told>> {
         let failed = || Some(Poll::Ready(Told::Failed("the journal can't be used".to_string())));
@@ -3590,7 +3671,7 @@ impl Hands {
                 self.tapped.set(usage, true);
             }
         });
-        self.alt = ALT.iter().any(|&k| self.keys.has(k)) && (self.alt || keys.rush() != 0);
+        self.alt = ALT.iter().any(|&k| self.keys.has(k)) && (self.alt || keys.rush() != 0) && !keys.is_reset();
         // A button that was pressed in the menu doesn't count until it is let go.
         self.clicks.push(keys.clicks());
         for i in 0..2 {

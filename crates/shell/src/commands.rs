@@ -71,7 +71,7 @@ pub const COMMANDS: &[(&str, &str, &str)] = &[
     ("format", "format [disk [fat32|exfat] [name]]", "erase a USB disk and make it new"),
     ("mount", "mount [//server/share [name] [-u user]] [-k name]", "storage in the network as /net/name; -k keeps it for the next start"),
     ("umount", "umount [name]", "store everything there and end it"),
-    ("home", "home [/usb/NAME|card]", "keep games and states on a USB disk"),
+    ("home", "home [/usb/NAME|card|note]", "keep games and states on a USB disk"),
     ("bootdisk", "bootdisk [/usb/NAME]", "make a USB disk that Beam starts from without a card"),
     ("grow", "grow", "give the files the whole card"),
     ("reboot", "reboot", "restart the device, as Ctrl+Alt+Del does"),
@@ -122,10 +122,10 @@ pub const GRAMMAR: &[(&str, &[&str])] = &[
     ("unzip", &["unzip a.zip takes all out of it, to where you are; -d games/pc somewhere else. What is there already is only replaced if you say so, or with -o.", "unzip a.zip disk.img \"*.txt\": only these. unzip -l a.zip lists what is in it."]),
     ("mkdisk", &["mkdisk save.adf Games: formatted, with that name. Without a name as out of the box: programs format it.", "mkdisk work.hdf 20M: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it.", "On the hard disk, once: format drive dh0: name Work"]),
     ("dial", &["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough.", "dial add asks; or: dial add \"My BBS\" telnet -t petscii bbs.example 6400", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
-    ("format", &["format alone shows the disks and sticks, each with a number. format 1, or by its name: format HOLIDAY.", "It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB. exfat: larger files, PCs and newer TV sets. The table is MBR.", "What has a game open can't be formatted, nor the card that Beam starts from."]),
+    ("format", &["format alone shows the disks and sticks, each with a number. format 1, or by its name: format HOLIDAY.", "It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB, and Beam can start from it. exfat: larger files, PCs and newer TV sets. The table is MBR.", "What has a game open can't be formatted, nor the card that Beam starts from."]),
     ("columns", &["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
-    ("bootdisk", &["bootdisk /usb/NAME copies the system (firmware, kernel, settings, apps) from what Beam was started from to that disk or stick, and compares it. Nothing is erased or formatted.", "It has to be FAT32: from exFAT a Raspberry Pi can't start. A large disk with exFAT stays the home, and a small stick beside it has the system.", "To start from it switch off, take the card out and switch on. Most Raspberry Pis look at the card first, some at USB: bootdisk says which one this is, and how to get back to the card.", "Both systems have their own settings and updates, so they may have different versions. While Beam runs from the disk it doesn't touch the card."]),
-    ("home", &["home /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Beam. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Beam starts from.", "With its start Beam looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home card goes back to the card, home alone tells how it is."]),
+    ("bootdisk", &["bootdisk /usb/NAME copies the system (firmware, kernel, settings, apps) from what Beam was started from to that disk or stick, and compares it. Nothing is erased or formatted.", "It has to be FAT32: from exFAT a Raspberry Pi can't start. A disk with FAT32 can be both, the home and what Beam starts from. One with exFAT stays the home, and a small stick beside it has the system.", "To start from it switch off, take the card out and switch on. Most Raspberry Pis look at the card first, some at USB: bootdisk says which one this is, and how to get back to the card.", "Both systems have their own settings and updates, so they may have different versions. While Beam runs from the disk it doesn't touch the card."]),
+    ("home", &["home /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Beam. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Beam starts from.", "With its start Beam looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home card goes back to the card, home alone tells how it is, also whether Beam could start from that disk.", "home note, before a PC copies everything of the home to another disk: which hard disk is which. home /usb/NAME reads that there, and they find their states."]),
     ("grow", &["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
     ("telnet", &["telnet bbs.example 6400: a terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
     ("ssh", &["ssh user@name: a terminal there; with a command only what it says, also through pipes. F9 and Enter ~ . as in telnet.", "ssh key shows the key of this device, for authorized_keys there. ssh hosts [forget name]: computers that are known.", "ssh pair lets a PC in here, ssh forget 1 never again, ssh off nobody."]),
@@ -996,6 +996,11 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
                 inside.retain(|e| hidden || !path::is_hidden(&e.name));
                 in_order(&mut inside);
                 all.add(&f.path, inside).map_err(named_ls)?;
+                // For people, not for scripts.
+                if ctx.screen {
+                    let path = f.path.clone();
+                    all.remarks.extend(ctx.world(move |w| w.remarks(&path)).await.unwrap_or_default());
+                }
             } else {
                 // The folder itself, as it was typed.
                 some.push(if named && f.is_folder() { Entry { name: w.text.clone(), ..f.entry } } else { f.entry });
@@ -1429,8 +1434,30 @@ pub(crate) async fn copy_file(ctx: &Ctx, from: &str, to: &str, over: bool, done:
     result
 }
 
+/// From this size on a file is too long for FAT32.
+const LONG_FILE: u64 = 1 << 32;
+/// So much of a file is copied before anybody asks how long it is: most are shorter.
+const SHORT_FILE: u64 = 64 << 20;
+
+/// Where files of any size can be: a USB disk with exFAT, also as the home, and the network. Not the card.
+async fn takes_long(ctx: &Ctx, to: &str) -> bool {
+    let to = to.trim_start_matches('/');
+    let mut parts = to.split('/');
+    let name = match parts.next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "net" => return true,
+        "usb" => parts.next().map(String::from),
+        _ => match ctx.now(|w| w.home()).await {
+            Where::Disk(name) if crate::home::moves(to) => Some(name),
+            _ => None,
+        },
+    };
+    let volumes = ctx.now(|w| w.volumes()).await;
+    name.is_some_and(|n| volumes.iter().any(|v| v.name.eq_ignore_ascii_case(&n) && v.kind == "exFAT"))
+}
+
 async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done: &mut Done) -> Res<()> {
     let mut at = 0;
+    let mut asked = false;
     loop {
         let data = ctx.read(from, at, piece(to)).await?;
         let len = data.len() as u64;
@@ -1440,6 +1467,10 @@ async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done:
         writer.write(data).await.map_err(|f| says(to, &f))?;
         at += len;
         done.bytes += len;
+        // Else it would be told after 4 GB.
+        if at >= SHORT_FILE && !core::mem::replace(&mut asked, true) && ctx.look(from).await?.is_some_and(|f| f.entry.size >= LONG_FILE) && !takes_long(ctx, to).await {
+            return Err(format!("{} has 4 GB or more, and FAT32 has no room for such a file: only a disk with exFAT takes it", path::shown(from)));
+        }
         if done.bytes >= done.told + TELL {
             done.told = done.bytes;
             ctx.status(format!("{}  {}", text::count(done.files, "file"), text::size(done.bytes)));

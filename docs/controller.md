@@ -33,13 +33,18 @@ Buttons count by their place, not by their letter: the lowest of the four is A h
 | PlayStation 4 and 5 (DualShock 4, DualSense) | as it describes itself; without lights and touchpad | no |
 | Nintendo Switch Pro | is greeted first, then its own reports; the lights show the player. The middle of the sticks is the usual one, not the one measured in the factory | no |
 | Others made for the Switch, by cable | as they describe themselves | no |
-| 8BitDo | switch at X: as an Xbox 360 controller, at S: as a Switch Pro, at D: as it describes itself, with the buttons by a table | no |
+| 8BitDo NEOGEO Wireless Controller, with its receiver for 2.4 GHz | as an Xbox 360 controller | **yes** |
+| Other 8BitDo | switch at X: as an Xbox 360 controller, at S: as a Switch Pro, at D: as it describes itself, with the buttons by a table | no |
 | Cheap ones like a Super Nintendo's (0079:0011, 081f:e401 and others) | as they describe themselves, with the buttons by a table | no |
 | Adapters for two old controllers | the second one has its place when a button on it is pressed | no |
 | Any other gamepad or joystick for a PC | as it describes itself; buttons may be in the wrong places | no |
 
 "No" means: only made-up reports, built after public descriptions of the real ones, were read (`crates/usb/tests/makers.rs`), and made-up devices for some of them were
 plugged into an emulated computer (`scripts/usb-qemu-test.py two alike broken`). If yours does something else, the log says what it sent (`usb: ... controller sent ...`).
+
+**Controllers by radio with a receiver in a USB socket** need some distance to disks with USB 3: these disturb just the 2.4 GHz that the receivers use. With the receiver in a
+socket of the Pi, beside an SSD, the 8BitDo was gone after half a minute to a minute, again and again, in the black sockets, too; in a hub at the end of its cable it stayed. An extension cable
+does the same. Beam's warning about the current of all devices counts what they say that they may take, and many receivers say 500 mA without needing them.
 
 Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other receivers that don't behave as one of these.
 
