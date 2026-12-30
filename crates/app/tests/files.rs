@@ -1,13 +1,13 @@
 //! Files that are whole, damaged, cut off, and made by somebody who means it.
 
-use luneo_beam_app::{App, BLOCK, CONTRACT, Error, HEAD, Head, LEAST_HEAP, MADE, MOST, Parts, PICTURES, Plan, ROOM, contract, write};
+use luneo_beam_app::{App, BLOCK, CONTRACT, Error, HEAD, Head, KNOWN, LEAST_HEAP, MADE, MOST, Parts, PICTURES, Plan, ROOM, contract, write};
 
 const PICTURE: [u8; 4 * 2 * 3] = [7; 24];
 
 fn parts() -> Parts<'static> {
     Parts {
         name: "RINGLET", title: "Ringlet", version: "0.1.0", build: 1_767_000_000, picture: &PICTURE, picture_size: (4, 2), licence: "GPL-3.0-only\n", code: &[1; 400], constants: &[2; 300],
-        data: &[3; 50], zeros: 1000, entry: 16, makes_code: false,
+        data: &[3; 50], zeros: 1000, entry: 16, makes_code: false, needs: 0,
     }
 }
 
@@ -120,6 +120,20 @@ fn another_contract_is_said_before_anything_else() {
     assert_eq!(App::read(b"PRG").unwrap_err().to_string(), "not an app");
 }
 
+/// What it needs is said before its sum, too: files with such a need may look different behind the head.
+#[test]
+fn what_this_beam_doesnt_have() {
+    let needs = KNOWN | 1 << 31;
+    assert_eq!(write(&Parts { needs, ..parts() }), Err(Error::Needs(1 << 31)));
+    let mut file = write(&parts()).unwrap()[..HEAD].to_vec();
+    file[44..48].copy_from_slice(&needs.to_le_bytes());
+    assert_eq!((App::read(&file), Head::read(&file)), (Err(Error::Needs(1 << 31)), Err(Error::Needs(1 << 31))));
+    assert_eq!(App::read(&file).unwrap_err().to_string(), "the app needs a newer Beam");
+    // Another contract comes first: there the same bits may say something else.
+    file[8] = CONTRACT as u8 + 1;
+    assert_eq!(App::read(&file), Err(Error::Contract(CONTRACT + 1)));
+}
+
 #[test]
 fn the_head_alone() {
     let file = write(&parts()).unwrap();
@@ -170,8 +184,8 @@ fn memory_for_code_of_its_own() {
     let most = PICTURES - MADE - LEAST_HEAP - 2 * BLOCK - 64;
     assert!(write(&Parts { zeros: most, makes_code: true, ..parts() }).is_ok());
     assert_eq!(write(&Parts { zeros: most + 64, makes_code: true, ..parts() }), Err(Error::TooLarge));
-    // Yes or no, and nothing behind it.
-    for (at, byte) in [(40, 2), (41, 1), (44, 1)] {
+    // Yes or no.
+    for (at, byte) in [(40, 2), (41, 1)] {
         let mut file = file.clone();
         file[at] = byte;
         mend(&mut file);

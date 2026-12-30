@@ -6,7 +6,7 @@
 //! and a file has no list of places to write to.
 //!
 //! ```text
-//! 0    magic, contract, sizes, entry, sum, build (little endian, see `HEAD`)
+//! 0    magic, contract, sizes, entry, what it needs, sum, build (little endian, see `HEAD`)
 //! 128  name 8, title 40, version 16, padded with zeros
 //! 192  picture, licence, code, constants, data, one after the other, to the end of the file
 //! ```
@@ -22,8 +22,11 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
 
-/// Grows with every change of what kernel and guests say to each other. An app only starts with the kernel it was made for.
+/// Grows with every change of what kernel and guests say to each other. An app only starts with the kernel it was made for. What is only added,
+/// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
 pub const CONTRACT: u32 = 1;
+/// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
+pub const KNOWN: u32 = 0;
 /// Where the program finds itself: behind all memory and devices that there are.
 pub const BASE: usize = 0x2_0000_0000;
 /// What each app has, with everything in it.
@@ -48,6 +51,7 @@ const MAGIC: &[u8; 8] = b"BEAMAPP\n";
 const NAMES: usize = 128;
 /// So much of a file tells what it is, see `Head`.
 pub const HEAD: usize = 192;
+const NEEDS: usize = 44;
 const SUM: Range<usize> = 48..56;
 const BUILD: Range<usize> = 56..64;
 
@@ -74,6 +78,8 @@ pub struct Parts<'a> {
     pub entry: usize,
     /// Whether it makes code of its own.
     pub makes_code: bool,
+    /// Bits of `KNOWN`.
+    pub needs: u32,
 }
 
 /// A file that can be loaded.
@@ -112,6 +118,8 @@ pub enum Error {
     NoApp,
     /// The contract it was made for.
     Contract(u32),
+    /// The bits that aren't in `KNOWN`.
+    Needs(u32),
     Damaged,
     TooLarge,
 }
@@ -121,6 +129,7 @@ impl fmt::Display for Error {
         match self {
             Error::NoApp => f.write_str("not an app"),
             Error::Contract(n) if *n > CONTRACT => f.write_str("the app needs a newer Beam"),
+            Error::Needs(_) => f.write_str("the app needs a newer Beam"),
             Error::Contract(_) => f.write_str("the app is too old for this Beam"),
             Error::Damaged => f.write_str("the app's file is damaged"),
             Error::TooLarge => f.write_str("the app is too large"),
@@ -185,6 +194,18 @@ pub fn contract(file: &[u8]) -> Option<u32> {
     file.starts_with(MAGIC).then(|| number(file, 8)).flatten()
 }
 
+/// Whether an app can be read at all: that is said before anything else, whatever such a file looks like.
+fn suits(file: &[u8]) -> Result<(), Error> {
+    match contract(file) {
+        None => Err(Error::NoApp),
+        Some(CONTRACT) => match number(file, NEEDS).unwrap_or(0) & !KNOWN {
+            0 => Ok(()),
+            more => Err(Error::Needs(more)),
+        },
+        Some(other) => Err(Error::Contract(other)),
+    }
+}
+
 /// A number of the head.
 fn size(head: &[u8], at: usize) -> Option<usize> {
     number(head, at).map(|n| n as usize)
@@ -193,11 +214,7 @@ fn size(head: &[u8], at: usize) -> Option<usize> {
 impl<'a> Head<'a> {
     /// `file`: its beginning, `HEAD` bytes or more.
     pub fn read(file: &'a [u8]) -> Result<Self, Error> {
-        match contract(file) {
-            None => return Err(Error::NoApp),
-            Some(CONTRACT) => {}
-            Some(other) => return Err(Error::Contract(other)),
-        }
+        suits(file)?;
         Self::parts(file).ok_or(Error::Damaged)
     }
 
@@ -216,11 +233,7 @@ impl<'a> Head<'a> {
 impl<'a> App<'a> {
     /// All that is needed to load it, or why not.
     pub fn read(file: &'a [u8]) -> Result<Self, Error> {
-        match contract(file) {
-            None => return Err(Error::NoApp),
-            Some(CONTRACT) => {}
-            Some(other) => return Err(Error::Contract(other)),
-        }
+        suits(file)?;
         if file.len() > MOST {
             return Err(Error::TooLarge);
         }
@@ -238,13 +251,13 @@ impl<'a> App<'a> {
         let (width, height) = (side & 0xFFFF, side >> 16);
         // 0 or 1; files from before this have zeros there.
         let makes_code = number(head, 40)?;
-        if makes_code > 1 || head[44..SUM.start].iter().chain(&head[BUILD.end..NAMES]).any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
+        if makes_code > 1 || head[BUILD.end..NAMES].iter().any(|b| *b != 0) || width.max(height) > MOST_SIDE || (width == 0) != (height == 0) || licence > MOST_LICENCE {
             return None;
         }
         let mut take = |n: usize| rest.split_off(..n);
         let parts = Parts {
             name, title, version, build, picture: take(width * height * 3)?, picture_size: (width as u16, height as u16), licence: core::str::from_utf8(take(licence)?).ok()?,
-            code: take(code)?, constants: take(constants)?, data: take(data)?, zeros, entry, makes_code: makes_code != 0,
+            code: take(code)?, constants: take(constants)?, data: take(data)?, zeros, entry, makes_code: makes_code != 0, needs: number(head, NEEDS)?,
         };
         if !rest.is_empty() || !entry.is_multiple_of(4) || entry.checked_add(4)? > code {
             return None;
@@ -261,7 +274,7 @@ pub fn write(parts: &Parts) -> Result<Vec<u8>, Error> {
     if parts.picture.len() != width as usize * height as usize * 3 {
         return Err(Error::Damaged);
     }
-    for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16, parts.makes_code as u32] {
+    for n in [CONTRACT, small(parts.entry)?, small(parts.code.len())?, small(parts.constants.len())?, small(parts.data.len())?, small(parts.zeros)?, small(parts.licence.len())?, width as u32 | (height as u32) << 16, parts.makes_code as u32, parts.needs] {
         file.extend(n.to_le_bytes());
     }
     file.resize(BUILD.start, 0);
