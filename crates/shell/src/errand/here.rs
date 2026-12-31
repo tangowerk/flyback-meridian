@@ -259,13 +259,14 @@ impl Errand {
         self.made.borrow_mut().tell(&mut self.ctx.port.borrow_mut());
         match (take(&mut self.looks), reply) {
             (Looks::Notes, Reply::Bytes(Ok(data))) => self.ways.said(&text::decode(&data.0)),
+            (Looks::Pipe, Reply::Input(Ok(None))) => self.leave.piped(&self.ctx.folder, None),
             (Looks::Pipe, Reply::Input(Ok(Some(data)))) => {
-                self.leave.piped(&self.ctx.folder, &data.0);
+                self.leave.piped(&self.ctx.folder, Some(&data.0));
                 if self.name == "ftp" {
                     self.ways.said(&text::decode(&data.0[..data.0.len().min(PIPED)]));
                 }
             }
-            (Looks::Entry(path), Reply::Entry(Ok(entry))) => self.leave.is_there_as(&path, &entry.name),
+            (Looks::Entry(path), Reply::Entry(Ok(entry))) => self.leave.is_there(&path, entry),
             _ => (),
         }
     }

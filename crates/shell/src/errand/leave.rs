@@ -2,11 +2,11 @@
 //! there would speak with the shell in its place. With whom it may speak is in `ways`.
 
 use super::{Favour, STORY, talk::{Job, State, Tell}};
-use crate::{gopher::PICTURE, path, program::{is_state, seen_from}, safe, work::Port};
+use crate::{gopher::PICTURE, parse, path, program::{is_state, seen_from}, safe, work::Port};
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use beam_app::reach;
-use luneo_beam_classic::ftp::Address;
-use luneo_beam_home::{Fault, Way, places};
+use luneo_beam_classic::ftp::{Address, known};
+use luneo_beam_home::{Entry, Fault, Kind as Sort, Way, places};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deed {
@@ -44,13 +44,19 @@ pub struct Leave {
     named: Vec<String>,
     /// And what was typed or came through the pipe since.
     said: VecDeque<String>,
-    /// Where `patch` is at work.
+    /// Files that `ftp` takes from here: folder and pattern.
+    patterns: VecDeque<(String, String)>,
+    /// Where `patch` is at work, or `ftp` after `lcd`.
     folder: String,
-    /// Of a script for `ed`: a line that goes on in the next piece.
-    rest: String,
+    /// Where `lcd` leads, if that is there.
+    leads_to: Option<String>,
+    /// Of a script: a line that goes on in the next piece.
+    rest: Vec<u8>,
 }
 
 const MOST_SAID: usize = 4096;
+/// In one line.
+const MOST_WORDS: usize = 256;
 /// No disk takes a longer path.
 const LONGEST: usize = 1024;
 
@@ -76,7 +82,12 @@ impl Leave {
         if !matches!(kind, Kind::Edits | Kind::Patches) {
             named.push(job.folder.clone());
         }
-        Self { command, kind, own, named, said: VecDeque::new(), folder, rest: String::new() }
+        let mut leave = Self { command, kind, own, named, said: VecDeque::new(), patterns: VecDeque::new(), folder, leads_to: None, rest: Vec::new() };
+        if kind == Kind::Carries && job.flags.iter().any(|f| f.0 == 'u') {
+            // The first one is where they go.
+            job.words.iter().skip(1).filter(|w| !w.1).for_each(|w| leave.takes(&w.0));
+        }
+        leave
     }
 
     fn is_named(&self, is: impl Fn(&str) -> bool) -> bool {
@@ -90,46 +101,91 @@ impl Leave {
         self.said.push_back(name);
     }
 
+    /// What fits there may be read, if it is a pattern.
+    fn takes(&mut self, word: &str) {
+        let whole = path::whole(&self.folder, word);
+        if path::is_pattern(path::name(&whole)) {
+            if self.patterns.len() == MOST_SAID {
+                self.patterns.pop_front();
+            }
+            self.patterns.push_back((path::parent(&whole).into(), path::name(&whole).into()));
+        }
+    }
+
+    /// A command for `ftp`. `script`: the first one that fails ends it, so if there is a next one this one went well.
+    fn says_to_ftp(&mut self, line: &str, script: bool) {
+        self.leads_to = None;
+        let mut words = parse::tokens(line).into_iter().filter(|t| t.mark == parse::Mark::Word).map(|t| t.text);
+        let Some(command) = words.next().and_then(|w| known(&w).ok()) else { return };
+        match command {
+            "lcd" => {
+                let to = path::whole(&self.folder, &words.next().unwrap_or(".".into()));
+                self.says(to.clone());
+                if script || to == "/" { self.folder = to } else { self.leads_to = Some(to) }
+            }
+            "put" | "mput" | "get" | "reget" | "mget" => {
+                for word in words.take(MOST_WORDS) {
+                    if command == "mput" {
+                        self.takes(&word);
+                    }
+                    self.says(path::whole(&self.folder, &word));
+                }
+            }
+            _ => (),
+        }
+    }
+
     /// A person has typed this for it.
     pub fn typed(&mut self, folder: &str, line: &str) {
-        if self.kind == Kind::Edits {
-            if let Some(name) = name_for_ed(line) {
-                self.says(path::whole(folder, name));
+        self.line(folder, line, false);
+    }
+
+    fn line(&mut self, folder: &str, line: &str, script: bool) {
+        match self.kind {
+            Kind::Edits => {
+                if let Some(name) = name_for_ed(line) {
+                    self.says(path::whole(folder, name));
+                }
+                return;
             }
-            return;
+            Kind::Carries => return self.says_to_ftp(line, script),
+            _ => (),
         }
         let bare = |w: &str| path::whole(folder, w.trim_matches(['"', '\'']));
         let words: Vec<String> = line.split_whitespace().take(16).map(bare).chain(line.trim().split_once(' ').map(|l| bare(l.1.trim()))).collect();
         words.into_iter().for_each(|w| self.says(w));
     }
 
-    /// This has come through the pipe: for `ed` that is what a person could type.
-    pub fn piped(&mut self, folder: &str, data: &[u8]) {
-        if self.kind != Kind::Edits {
-            return;
-        }
-        for line in data.split_inclusive(|b| *b == b'\n') {
+    /// This has come through the pipe, `None`: that was all. For `ed` and `ftp` it is what a person could type.
+    pub fn piped(&mut self, folder: &str, data: Option<&[u8]>) {
+        let firsts: &[u8] = match self.kind {
+            Kind::Edits => b"wWreEfgv/?'",
+            Kind::Carries => b"lLpPgGmMrRsS\"'\\",
+            _ => return,
+        };
+        for line in data.unwrap_or(b"\n").split_inclusive(|b| *b == b'\n') {
             // Most of them are text: that is seen without a copy.
             let is_whole = line.ends_with(b"\n");
             let first = line.iter().find(|b| !b.is_ascii_digit() && !b" \t.$%,;+-^".contains(b));
-            if self.rest.is_empty() && is_whole && !first.is_some_and(|b| b"wWreEfgv/?'".contains(b)) {
+            if self.rest.is_empty() && is_whole && !first.is_some_and(|b| firsts.contains(b)) {
                 continue;
             }
             let room = (2 * LONGEST).saturating_sub(self.rest.len());
-            self.rest += &crate::text::decode(&line[..line.len().min(room)]);
+            self.rest.extend(&line[..line.len().min(room)]);
             if is_whole {
-                let line = core::mem::take(&mut self.rest);
-                if let Some(name) = name_for_ed(line.trim_end_matches('\n')) {
-                    self.says(path::whole(folder, name));
-                }
+                let line = crate::text::decode(&core::mem::take(&mut self.rest));
+                self.line(folder, line.trim_end_matches('\n'), true);
             }
         }
     }
 
-    /// A file that was looked for is there under this name: a FAT disk has two for some.
-    pub fn is_there_as(&mut self, path: &str, name: &str) {
-        if self.kind == Kind::Edits && !path::same(path::name(path), name) && self.is_named(|n| path::same(n, path)) {
-            self.says(path::join(path::parent(path), name));
+    /// Something that was looked for is there. A FAT disk has two names for some files.
+    pub fn is_there(&mut self, path: &str, entry: &Entry) {
+        if self.kind == Kind::Edits && !path::same(path::name(path), &entry.name) && self.is_named(|n| path::same(n, path)) {
+            self.says(path::join(path::parent(path), &entry.name));
+        }
+        if entry.kind == Sort::Folder && self.leads_to.as_ref().is_some_and(|to| path::same(to, path)) {
+            self.folder = self.leads_to.take().unwrap_or_default();
         }
     }
 
@@ -163,8 +219,18 @@ impl Leave {
         !is_kept(path) || self.is_named(|n| is_kept(n) && path::inside(path, n).is_some())
     }
 
-    fn no(&self, path: &str) -> Fault {
+    /// Whether it fits a pattern of what is to go to the server, or is the folder of one.
+    fn is_taken(&self, path: &str) -> bool {
+        self.patterns.iter().any(|(folder, pattern)| path::same(folder, path) || path::same(folder, path::parent(path)) && path::fits(pattern, path::name(path)))
+    }
+
+    fn no(&self, path: &str, deed: Deed) -> Fault {
+        if self.kind == Kind::Carries && deed == Deed::Read && is_kept(path) {
+            let who = if starts(path) { "Beam starts what is there" } else { "a game or an app keeps it" };
+            return Fault::Other(format!("{} may not read that, as {who}, unless you name it", self.command));
+        }
         let more = match self.kind {
+            _ if matches!(deed, Deed::Look | Deed::Read) => return Fault::Other(format!("{} has no business there", self.command)),
             Kind::Edits | Kind::Patches | Kind::Saves | Kind::Carries if starts(path) => "may not write there, as Beam starts what is there",
             Kind::Patches | Kind::Saves | Kind::Carries if is_kept(path) => "may not write there, as a game or an app keeps it",
             _ => return Fault::Other(format!("{} has no business there", self.command)),
@@ -191,23 +257,23 @@ impl Leave {
             (Kind::Own, _) | (_, Deed::Folder) => false,
             (Kind::Saves | Kind::Carries, Deed::Look) => !is_beams(path),
             (Kind::Saves, Deed::Read) => self.is_scratch(path),
-            (Kind::Carries, Deed::Read) => !is_beams(path) && self.may_touch(path),
+            (Kind::Carries, Deed::Read) => !is_beams(path) && (self.may_touch(path) || self.is_taken(path)),
             (Kind::Saves | Kind::Carries, Deed::Write) => self.is_open(path),
             (Kind::Saves | Kind::Carries, Deed::Remove) => self.is_open(path) && (made.has(path) || self.is_scratch(path) || self.kind == Kind::Carries && path.ends_with(".part")),
         };
-        if may { Ok(()) } else { Err(self.no(path)) }
+        if may { Ok(()) } else { Err(self.no(path, deed)) }
     }
 
     /// Whether one takes the place of the other: only what was written beside it for that.
     pub fn replaces(&self, from: &str, to: &str, made: &Made) -> Result<(), Fault> {
         let is_its = is_beside(from, to) || self.is_scratch(from) && self.is_scratch(to) || self.kind == Kind::Carries && is_part(from, to);
-        self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if is_its { Ok(()) } else { Err(self.no(from)) })
+        self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if is_its { Ok(()) } else { Err(self.no(from, Deed::Write)) })
     }
 
     /// `reget` goes on with a file that somebody else has begun.
     pub fn renames(&self, from: &str, to: &str, made: &Made) -> Result<(), Fault> {
         let is_called = || self.is_named(|n| path::same(path::name(n), path::name(from)));
-        self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if self.kind == Kind::Carries && is_part(to, from) && is_called() { Ok(()) } else { Err(self.no(from)) })
+        self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if self.kind == Kind::Carries && is_part(to, from) && is_called() { Ok(()) } else { Err(self.no(from, Deed::Write)) })
     }
 
     pub fn way(&self, way: &Way) -> bool {

@@ -140,3 +140,158 @@ fn old_servers() {
     assert!(run(&mut d, &format!("printf 'cd none\\ndelete readme.txt\\n' | ftp ftp://192.168.7.9:{port}/")).contains("No such folder"));
     assert_eq!(run(&mut d, &format!("curl -s ftp://192.168.7.9:{port}/ | grep read")), "readme.txt");
 }
+
+/// With files that Beam starts, or a game keeps. The server has old ones of the same names.
+fn kept(servers: &Servers) -> (Desk, String) {
+    let mut d = desk(80);
+    for folder in ["/saves", "/saves/C64", "/home/bin", "/tmp"] {
+        d.world.put(folder, Kind::Folder, b"");
+    }
+    for (path, text) in [("/home/a.txt", "apple\n"), ("/home/autoexec.sh", "echo 1\n"), ("/home/bin/tool.sh", "echo 2\n"), ("/saves/C64/1.sav", "state\n"), ("/tmp/old", "old\n")] {
+        d.world.put(path, Kind::File, text.as_bytes());
+    }
+    let at = format!("ftp://192.168.7.9:{}", servers.port("ftp"));
+    for name in ["a.txt", "autoexec.sh", "tool.sh", "1.sav"] {
+        assert!(run(&mut d, &format!("ftp -u {at}/in/{name} /tmp/old")).starts_with("in/"));
+    }
+    (d, at)
+}
+
+const OLD: [&str; 4] = ["old"; 4];
+
+/// `a.txt`, `autoexec.sh`, `tool.sh` and `1.sav` as the server has them.
+fn there(d: &mut Desk, at: &str) -> [String; 4] {
+    ["a.txt", "autoexec.sh", "tool.sh", "1.sav"].map(|name| run(d, &format!("curl -s {at}/in/{name}")))
+}
+
+/// A line at the prompt; whatever is asked gets the first answer.
+fn say_yes(d: &mut Desk, line: &str) -> String {
+    let before = d.last().len();
+    d.shell.text(line);
+    d.shell.text("\n");
+    d.turn();
+    for _ in 0..50 {
+        let asks = |d: &Desk| d.shell.transcript().blocks.iter().flat_map(|b| &b.parts).any(|p| matches!(p, luneo_beam_home::Part::Buttons(_)));
+        until(d, line, |d| d.shell.is_reading() || !d.shell.is_busy() || asks(d));
+        if !asks(d) {
+            d.settle();
+            return d.last()[before..].into();
+        }
+        d.press(0x28);
+    }
+    panic!("{line}: asks for ever");
+}
+
+fn call(d: &mut Desk, servers: &Servers) {
+    d.shell.text(&format!("ftp 192.168.7.9 {}\n", servers.port("ftp")));
+    until(d, "name", |d| d.shell.is_reading());
+    for line in ["", "cd in", "prompt"] {
+        say(d, line);
+    }
+}
+
+/// Whatever a person names goes there whole, also with a pattern, and in the folder where `lcd` has led.
+#[test]
+fn what_is_named_goes() {
+    for (lines, new) in [
+        (&["mput *"][..], ["apple", "echo 1", "old", "old"]), (&["mput *.sh"], ["old", "echo 1", "old", "old"]), (&["mput bin/*"], ["old", "old", "echo 2", "old"]), (&["put autoexec.sh"], ["old", "echo 1", "old", "old"]),
+        (&["lcd /saves/C64", "mput *"], ["old", "old", "old", "state"]), (&["lcd /saves/C64", "put 1.sav"], ["old", "old", "old", "state"]), (&["put /saves/C64/1.sav"], ["old", "old", "old", "state"]),
+        (&["lcd bin", "mput t*"], ["old", "old", "echo 2", "old"]), (&["lcd /saves", "lcd /none", "lcd ../home", "put autoexec.sh"], ["old", "echo 1", "old", "old"]), (&["lcd /", "lcd home/bin", "put tool.sh"], ["old", "old", "echo 2", "old"]),
+    ] {
+        let servers = Servers::start();
+        let (mut d, at) = kept(&servers);
+        call(&mut d, &servers);
+        for line in lines {
+            say_yes(&mut d, line);
+        }
+        assert!(say(&mut d, "pwd").contains("/in"), "{lines:?}: {}", d.last());
+        say(&mut d, "bye");
+        assert_eq!(there(&mut d, &at), new, "{lines:?}");
+    }
+}
+
+/// The same through the pipe, where names that are there already end it: these are new ones.
+#[test]
+fn what_a_script_names_goes() {
+    let servers = Servers::start();
+    let (mut d, at) = kept(&servers);
+    for (n, (lines, whole)) in [
+        ("put autoexec.sh NEW", "echo 1"), ("put /saves/C64/1.sav NEW\\n", "state"), ("lcd /saves/C64\\nput 1.sav NEW", "state"), ("lcd /saves\\nlcd C64\\nput 1.sav NEW\\nbye\\n", "state"), ("lcd bin\\nput tool.sh NEW\\n", "echo 2"),
+    ].into_iter().enumerate() {
+        let name = format!("new{n}");
+        let said = run(&mut d, &format!("printf 'cd in\\n{}' | ftp {at}/", lines.replace("NEW", &name)));
+        assert_eq!(run(&mut d, &format!("curl -s {at}/in/{name}")), whole, "{lines}: {said}");
+    }
+    run(&mut d, &format!("printf 'mkdir some\\ncd some\\nprompt\\nmput *.sh' | ftp {at}/"));
+    assert_eq!(run(&mut d, &format!("curl -s {at}/some/autoexec.sh")), "echo 1");
+    // In one line, too.
+    for (line, name, whole) in [("ftp -u AT/one/ bin/*.sh", "tool.sh", "echo 2"), ("cd /; ftp -u AT/one/ home/*.sh; cd", "autoexec.sh", "echo 1"), ("cd /saves; ftp -u AT/one/ C64/*.sav; cd", "1.sav", "state")] {
+        run(&mut d, &line.replace("AT", &at));
+        assert_eq!(run(&mut d, &format!("curl -s {at}/one/{name}")), whole, "{line}");
+    }
+    assert_eq!(there(&mut d, &at), OLD);
+}
+
+/// What can't be read here leaves the server's file as it was, and what breaks off in the middle says so. The line stays.
+#[test]
+fn what_cant_be_read_stays_there() {
+    let servers = Servers::start();
+    let (mut d, at) = kept(&servers);
+    call(&mut d, &servers);
+    d.world.broken = Some("/home/a.txt".into());
+    for line in ["put a.txt", "mput a*", "put /system/none a.txt", "put bin a.txt"] {
+        let said = say_yes(&mut d, line);
+        assert!(!said.contains("cut off") && !said.contains("/s\n"), "{line}: {said}");
+        assert!(say(&mut d, "pwd").contains("/in"), "{line}");
+    }
+    say(&mut d, "bye");
+    assert_eq!(there(&mut d, &at), OLD);
+    // It begins well.
+    d.world.put("/home/big.bin", Kind::File, &big());
+    (d.world.broken, d.world.broken_at) = (Some("/home/big.bin".into()), 300_000);
+    call(&mut d, &servers);
+    let said = say_yes(&mut d, "put big.bin");
+    assert!(said.contains("the card can't be read") && said.contains("big.bin there may be cut off now"), "{said}");
+    assert!(say_yes(&mut d, "put a.txt").contains("a.txt, 6, "), "{}", d.last());
+    say(&mut d, "bye");
+    // Nothing at all is a file as well.
+    d.world.put("/home/empty", Kind::File, b"");
+    run(&mut d, &format!("ftp -u {at}/in/empty empty"));
+    assert_eq!(run(&mut d, &format!("curl -s {at}/in/ | grep empty; curl -s {at}/in/a.txt")), "empty\napple");
+}
+
+/// `*` of what a server has isn't a word for what Beam starts here.
+#[test]
+fn what_a_server_has_starts_nothing() {
+    let servers = Servers::start();
+    let (mut d, at) = kept(&servers);
+    d.world.nodes.remove("/home/autoexec.sh");
+    let said = run(&mut d, &format!("printf 'cd in\\nprompt\\nmget *.sh' | ftp {at}/"));
+    assert!(said.contains("ftp may not write there, as Beam starts what is there"), "{said}");
+    assert!(!d.world.has("/home/autoexec.sh"));
+}
+
+/// If the server has nothing to send, all is here as it was.
+#[test]
+fn nothing_here_goes_before_it_comes() {
+    let servers = Servers::start();
+    let (mut d, _) = kept(&servers);
+    for (name, text) in [("cut.bin", "mine"), ("none.bin.part", "half"), ("none.bin", "whole")] {
+        d.world.put(&format!("/home/{name}"), Kind::File, text.as_bytes());
+    }
+    call(&mut d, &servers);
+    for line in ["get none.bin", "reget none.bin", "get none.bin a.txt", "reget none.bin a.txt", "mget none*"] {
+        say_yes(&mut d, line);
+        assert_eq!(["cut.bin", "none.bin.part", "none.bin", "a.txt"].map(|n| d.world.data(&format!("/home/{n}"))), ["mine", "half", "whole", "apple\n"], "{line}");
+        assert!(!d.world.has("/home/a.txt.part") && say(&mut d, "pwd").contains("/in"), "{line}");
+    }
+    // The size is known, but then it is gone.
+    say(&mut d, "cd ../pub");
+    let said = say_yes(&mut d, "reget lost.bin cut.bin");
+    assert!(said.contains("No such file") && d.world.data("/home/cut.bin") == "mine" && !d.world.has("/home/cut.bin.part"), "{said}");
+    // One that another program has left goes on.
+    d.world.put("/home/two.txt", Kind::File, b"2");
+    say(&mut d, "reget two.txt");
+    assert_eq!(d.world.data("/home/two.txt"), "2\r\n");
+    say(&mut d, "bye");
+}

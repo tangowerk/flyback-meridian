@@ -38,7 +38,7 @@ class Ftp:
     def __init__(self):
         self.files = {
             "/readme.txt": b"hello\r\nfrom there\r\n", "/pub/big.bin": BIG, "/pub/cut.bin": BIG, "/pub/a b.txt": b"spaces\r\n", "/pub/one.txt": b"1\r\n", "/pub/two.txt": b"2\r\n",
-            "/pub/\x1b[31mred": b"x", "/pub/gr\u00fcn.txt": b"green", "/pub/empty": b"",
+            "/pub/\x1b[31mred": b"x", "/pub/gr\u00fcn.txt": b"green", "/pub/empty": b"", "/pub/lost.bin": BIG,
         }
         self.folders = {"/", "/pub", "/in"}
         self.said = []
@@ -109,7 +109,7 @@ class Ftp:
                 if door is None:
                     say("425 no line")
                     continue
-                if verb == "RETR" and path not in self.files:
+                if verb == "RETR" and (path not in self.files or path == "/pub/lost.bin"):
                     say("550 No such file")
                     door.close()
                     continue
@@ -120,14 +120,21 @@ class Ftp:
                 with data:
                     if verb == "STOR":
                         got = b""
-                        while some := data.recv(65536):
-                            got += some
-                            if path.startswith("/in/full"):
-                                break
+                        lost = False
+                        try:
+                            while some := data.recv(65536):
+                                got += some
+                                if path.startswith("/in/full"):
+                                    break
+                        except ConnectionError:
+                            lost = True
                         if path.startswith("/in/full"):
                             say("552 The disk is full")
                             continue
                         self.files[path] = got
+                        if lost:
+                            say("426 The line broke")
+                            continue
                     elif verb == "RETR":
                         out = self.files[path][rest:]
                         broken = path == "/pub/cut.bin" and cut
