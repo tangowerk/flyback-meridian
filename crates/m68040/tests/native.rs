@@ -370,3 +370,84 @@ fn the_same_as_the_interpreter() {
     println!("{words} words, {links} links");
     assert!(rounds < 100 || words > rounds as usize * 1000 && links > rounds as usize * 10, "{words} words, {links} links");
 }
+
+/// One instruction, and then a jump back to it.
+fn both(code: &[u16]) -> [Cpu<Board>; 2] {
+    let code = [code, &[0x4EF9, 0, CODE as u16]].concat();
+    let mut two = [machine(&code), machine(&code)];
+    two[0].translate_into(Zone::of_linux(1 << 16));
+    two[0].translate_after(1);
+    two
+}
+
+/// Numbers at the ends of what there is, in every pair, for whatever calculates: D0 and D1, and X and Z as they may be before.
+#[test]
+fn numbers_at_the_ends() {
+    const ENDS: [u32; 18] = [0, 1, 2, 7, 8, 31, 32, 33, 0x7F, 0x80, 0xFF, 0x7FFF, 0x8000, 0xFFFF, 0x1_0000, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF];
+    let mut codes: Vec<Vec<u16>> = vec![vec![0x80C1], vec![0x81C1], vec![0xC0C1], vec![0xC1C1]];
+    // DIVU.L, DIVS.L, MULU.L, MULS.L: short and long, the second register another one or the same.
+    codes.extend([0x4C41, 0x4C01].iter().flat_map(|c| [0, 2, 0x400, 0x402, 0x800, 0x802, 0xC00, 0xC02].map(|n| vec![*c, n])));
+    for size in 0..3 {
+        // OR, SUB, CMP, AND, ADD, SUBX, ADDX; NEG, NOT; by D1 and by one: all that shift, but for ROXL and ROXR by D1.
+        codes.extend([0x8001, 0x9001, 0xB001, 0xC001, 0xD001, 0x9101, 0xD101, 0x4400, 0x4600].iter().map(|c| vec![c | size << 6]));
+        codes.extend((0..16).map(|n| vec![0xE200 | (n & 1) << 8 | (n >> 1 & 3) << 3 | (n >> 3) << 5 | size << 6]));
+        codes.extend((0..8).map(|n| vec![0xE000 | (n & 1) << 8 | (n >> 1) << 3 | size << 6]));
+    }
+    // Bit fields in D0, by numbers and by D1 and D2.
+    codes.extend((0..8).flat_map(|n| [0x3000, 0x3105, 0x3788, 0x3860, 0x3065, 0x3841].map(|e| vec![0xE8C0 | n << 8, e])));
+    for code in codes {
+        let mut two = both(&code);
+        for (i, (x, y)) in ENDS.iter().flat_map(|x| ENDS.map(|y| (*x, y))).enumerate() {
+            for (sr, high) in [(0x2700, 0), (0x271F, y), (0x2710, u32::MAX), (0x2704, x >> 1)] {
+                for c in &mut two {
+                    [x, y, high, 0x1234_5678].iter().enumerate().for_each(|(n, v)| c.set_d(n, *v));
+                    c.set_sr(sr);
+                    c.set_pc(CODE);
+                    let until = c.count + 1;
+                    c.run(until);
+                }
+                assert!(registers(&two[0]) == registers(&two[1]), "{code:x?} {i}: {x:x} {y:x} {high:x} sr {sr:x}\n{:x?}\n{:x?}", registers(&two[0]), registers(&two[1]));
+            }
+        }
+        assert!(two[0].translated().0 > 0);
+    }
+}
+
+/// The frame of an exception may be written over the address of its handler, which is read afterwards.
+#[test]
+fn a_frame_over_the_handlers() {
+    let mut two = both(&[0xA123]);
+    for sp in (0x20..0x40).step_by(2).chain([0x1000, 0x8002]) {
+        for c in &mut two {
+            c.mem[0x28..0x2C].copy_from_slice(&(HANDLERS + 0x100).to_be_bytes());
+            c.set_sr(0x2715);
+            c.set_a(7, sp);
+            c.set_pc(CODE);
+            let until = c.count + 1;
+            c.run(until);
+        }
+        same(&two[0], &two[1], &format!("a7 {sp:x}"));
+    }
+}
+
+/// Code that never leaves by itself comes back when its time is over, and at once for an interrupt that is allowed only now.
+#[test]
+fn comes_back_in_time() {
+    // BRA to itself.
+    let mut two = both(&[0x60FE]);
+    for until in [1, 2, 100, 101, 100_000] {
+        two.iter_mut().for_each(|c| c.run(until));
+        same(&two[0], &two[1], &until.to_string());
+        assert_eq!(two[0].count, until);
+    }
+    // ADDQ.L #1,D0; MOVE #$2000,SR; ADDQ.L #1,D1, again and again: with level 3 D1 never counts.
+    let mut two = both(&[0x5280, 0x46FC, 0x2000, 0x5281, 0x60F6]);
+    for (level, i) in [0, 3, 0, 3].into_iter().zip(1..) {
+        for c in &mut two {
+            c.bus.level = level;
+            c.set_level(level);
+            c.run(i * 1000);
+        }
+        same(&two[0], &two[1], &format!("level {level}"));
+    }
+}
