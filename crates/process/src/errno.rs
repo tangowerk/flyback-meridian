@@ -23,3 +23,6 @@ pub const RANGE: i32 = 34;
 pub const NAMETOOLONG: i32 = 36;
 pub const NOSYS: i32 = 38;
 pub const NOTEMPTY: i32 = 39;
+pub const PIPE: i32 = 32;
+pub const TIMEDOUT: i32 = 110;
+pub const CONNREFUSED: i32 = 111;

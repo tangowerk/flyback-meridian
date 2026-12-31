@@ -9,7 +9,7 @@ use crate::{
     files::{Data, Kind, MOST_KEPT, Open, PIECE},
     space::Rights,
 };
-use alloc::{format, string::String, vec, vec::Vec};
+use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 
 /// Bytes of `struct termios` as the kernel has it.
 pub const TERMIOS: usize = 36;
@@ -132,6 +132,17 @@ impl Facts {
 fn rights(prot: u64) -> Result<Rights, i32> {
     // Code that it makes itself: that is for apps.
     if prot & 4 != 0 { Err(errno::ACCES) } else { Ok(Rights { read: prot & 3 != 0, write: prot & 2 != 0, run: false }) }
+}
+
+/// Bytes that go over a line at a time.
+const SENT: usize = 16 << 10;
+
+/// A line to another computer.
+pub struct Line {
+    pub id: u32,
+    /// Came, but wasn't read yet.
+    came: VecDeque<u8>,
+    ends: bool,
 }
 
 impl Process {
@@ -409,6 +420,18 @@ impl Process {
             "/dev/tty" if self.person[1] => Some(Kind::Person),
             _ => None,
         };
+        if let Some((secure, to)) = path.strip_prefix("/dev/tcp/").map(|to| (false, to)).or(path.strip_prefix("/dev/tls/").map(|to| (true, to))) {
+            let (host, port) = to.split_once('/').ok_or(errno::NOENT)?;
+            let port = port.parse().ok().filter(|p| *p != 0).ok_or(errno::NOENT)?;
+            if host.is_empty() || host.len() > 253 {
+                return Err(errno::NOENT.into());
+            }
+            let Reply::Line(id) = self.asks(|| Want::Call { host: host.into(), port, secure })? else { return Err(errno::IO.into()) };
+            self.lines.push(Line { id, came: VecDeque::new(), ends: false });
+            open.kind = Kind::Line(id);
+            (open.reads, open.writes) = (true, true);
+            return Ok(self.files.add(open, 0)? as u64);
+        }
         if let Some(kind) = device {
             open.kind = kind;
             return Ok(self.files.add(open, 0)? as u64);
@@ -539,6 +562,12 @@ impl Process {
     }
 
     fn close(&mut self, n: u64) -> Got {
+        if let Some(id) = self.files.last_line(n)? {
+            match self.asks(|| Want::HangUp(id)) {
+                Err(Stop::Wait) => return Err(Stop::Wait),
+                _ => self.lines.retain(|l| l.id != id),
+            }
+        }
         let stored = match self.files.last_of(n)? {
             Some(image) => match self.store(image, true) {
                 Err(Stop::Wait) => return Err(Stop::Wait),
@@ -638,6 +667,7 @@ impl Process {
             Kind::Out => return Ok(device(person[1])),
             Kind::Errors => return Ok(device(person[2])),
             Kind::Person | Kind::Null | Kind::Zero | Kind::Noise => return Ok(device(true)),
+            Kind::Line(_) => return Ok(device(false)),
             Kind::Folder { path, .. } => return Ok(Facts { number: number_of(path), mode: FOLDER, size: 0, time: 0 }),
             Kind::File(i) => *i,
         };
@@ -758,6 +788,14 @@ impl Process {
                 self.noise.fill(&mut noise);
                 self.put(host, pieces, &noise)
             }
+            Kind::Line(id) => {
+                if !self.hears(false, &[id], if hasty { Some(0) } else { None })? {
+                    return Err(errno::AGAIN.into());
+                }
+                let line = self.lines.iter_mut().find(|l| l.id == id).ok_or(errno::BADF)?;
+                let bytes: Vec<u8> = line.came.drain(..most.min(line.came.len())).collect();
+                self.put(host, pieces, &bytes)
+            }
             Kind::Folder { .. } => Err(errno::ISDIR.into()),
             Kind::Out | Kind::Errors => Err(errno::BADF.into()),
             Kind::File(i) => {
@@ -794,27 +832,50 @@ impl Process {
         Ok(out)
     }
 
-    /// Whether there is something, or never will be. `us`: how long to wait for that.
     fn has_input(&mut self, us: Option<u64>) -> Got<bool> {
+        self.hears(true, &[], us)
+    }
+
+    /// Whether there is something at the keys or the pipe (`keys`) or on one of these lines, or never will be. `us`: how long to wait for that.
+    fn hears(&mut self, keys: bool, lines: &[u32], us: Option<u64>) -> Got<bool> {
         if let Some(reply) = self.reply.take() {
-            if let Reply::Input { data, end } = reply {
-                let returns = self.mode.raw && flags(&self.terminal, INPUT) & ICRNL != 0;
-                self.late = data.is_empty() && !end;
-                self.input_ends |= end;
-                self.input.extend(data.into_iter().map(|b| if returns && b == b'\r' { b'\n' } else { b }));
-            } else {
-                self.input_ends = true;
+            match reply {
+                Reply::Input { data, end } => {
+                    let returns = self.mode.raw && flags(&self.terminal, INPUT) & ICRNL != 0;
+                    self.late = data.is_empty() && !end;
+                    self.input_ends |= end;
+                    self.input.extend(data.into_iter().map(|b| if returns && b == b'\r' { b'\n' } else { b }));
+                }
+                Reply::Came { line, data, end } => {
+                    if let Some(line) = self.lines.iter_mut().find(|l| l.id == line) {
+                        line.ends |= end;
+                        line.came.extend(data);
+                    }
+                }
+                // Nobody can say it: then there is nothing more.
+                _ => {
+                    self.input_ends |= keys;
+                    self.lines.iter_mut().filter(|l| lines.contains(&l.id)).for_each(|l| l.ends = true);
+                }
             }
         }
-        if !self.input.is_empty() || self.input_ends {
+        if keys && self.is_heard(None) || lines.iter().any(|id| self.is_heard(Some(*id))) {
             self.late = false;
             return Ok(true);
         }
         if core::mem::take(&mut self.late) {
             return Ok(false);
         }
-        self.asks(|| Want::Input { us })?;
+        self.asks(|| Want::Input { us, keys, lines: lines.into() })?;
         Ok(false)
+    }
+
+    /// Whether reading wouldn't wait: from this line, or from the keys or the pipe.
+    fn is_heard(&self, line: Option<u32>) -> bool {
+        match line {
+            None => !self.input.is_empty() || self.input_ends,
+            Some(id) => self.lines.iter().find(|l| l.id == id).is_none_or(|l| !l.came.is_empty() || l.ends),
+        }
     }
 
     fn read_input(&mut self, host: &mut dyn Host, pieces: &[(u64, u64)], most: usize, hasty: bool) -> Got {
@@ -863,6 +924,11 @@ impl Process {
                 Ok(n)
             }
             Kind::Null | Kind::Zero | Kind::Noise => Ok(most as u64),
+            Kind::Line(line) => {
+                let data = if self.reply.is_some() { Vec::new() } else { self.gather(host, pieces, most.min(SENT))? };
+                self.asks(|| Want::Send { line, data })?;
+                Ok(most.min(SENT) as u64)
+            }
             Kind::Folder { .. } => Err(errno::ISDIR.into()),
             Kind::File(i) => {
                 let size = self.files.image(i)?.size();
@@ -988,9 +1054,19 @@ impl Process {
         Ok(0)
     }
 
-    /// Whether reading, or writing, wouldn't wait now.
-    fn is_input(&mut self, n: u64) -> Result<bool, i32> {
-        Ok(matches!(self.files.open(n)?.kind, Kind::In | Kind::Person))
+    /// What reading there may wait for: `Some(None)` the keys or the pipe, `Some(Some(..))` a line, `None`: nothing.
+    fn waits_for(&mut self, n: u64) -> Result<Option<Option<u32>>, i32> {
+        Ok(match self.files.open(n)?.kind {
+            Kind::In | Kind::Person => Some(None),
+            Kind::Line(id) => Some(Some(id)),
+            _ => None,
+        })
+    }
+
+    /// The same as `hears` for all of these.
+    fn hears_any(&mut self, sources: &[Option<u32>], us: Option<u64>) -> Got<bool> {
+        let lines: Vec<u32> = sources.iter().copied().flatten().collect();
+        self.hears(sources.contains(&None), &lines, us)
     }
 
     fn ppoll(&mut self, host: &mut dyn Host, at: u64, count: u64, timeout: u64) -> Got {
@@ -1003,15 +1079,17 @@ impl Process {
         let us = if timeout == 0 { None } else { Some(self.time_at(host, timeout)?) };
         let mut all = vec![0; 8 * count as usize];
         self.space.read(host, at, &mut all)?;
-        let (mut ready, mut waits) = (0, false);
+        let (mut ready, mut waits) = (0, Vec::new());
         for one in all.as_chunks_mut::<8>().0 {
             let n = i32::from_le_bytes([one[0], one[1], one[2], one[3]]);
             let wants = u16::from_le_bytes([one[4], one[5]]);
             let is = match u64::try_from(n) {
                 Err(_) => 0,
                 Ok(n) if !self.files.is_open(n) => NOT_OPEN,
-                Ok(n) if self.is_input(n)? && wants & IN != 0 => {
-                    waits = true;
+                Ok(n) if wants & IN != 0
+                    && let Some(source) = self.waits_for(n)? =>
+                {
+                    waits.push(source);
                     wants & OUT
                 }
                 Ok(_) => wants & (IN | OUT),
@@ -1019,15 +1097,19 @@ impl Process {
             ready += (is != 0) as u64;
             one[6..].copy_from_slice(&is.to_le_bytes());
         }
-        if waits && self.has_input(if ready > 0 { Some(0) } else { us })? {
+        if !waits.is_empty() && self.hears_any(&waits, if ready > 0 { Some(0) } else { us })? {
             for one in all.as_chunks_mut::<8>().0 {
                 let n = i32::from_le_bytes([one[0], one[1], one[2], one[3]]);
-                if one[4] & IN as u8 != 0 && u64::try_from(n).is_ok_and(|n| self.is_input(n) == Ok(true)) {
+                if one[4] & IN as u8 != 0
+                    && let Ok(n) = u64::try_from(n)
+                    && let Ok(Some(source)) = self.waits_for(n)
+                    && self.is_heard(source)
+                {
                     ready += (one[6] == 0) as u64;
                     one[6] |= IN as u8;
                 }
             }
-        } else if !waits && ready == 0 {
+        } else if waits.is_empty() && ready == 0 {
             self.wait(us.unwrap_or(u64::MAX))?;
         }
         self.space.write(host, at, &all)?;
@@ -1045,16 +1127,25 @@ impl Process {
         }
         let mask = if count >= 64 { u64::MAX } else { (1 << count) - 1 };
         let [mut read, write, _] = all.map(|set| set & mask);
-        let mut inputs = 0;
+        let (mut inputs, mut sources) = (0, Vec::new());
         for n in (0..64).filter(|n| (read | write) >> n & 1 != 0) {
-            if self.is_input(n)? {
-                inputs |= read & 1 << n;
+            if let Some(source) = self.waits_for(n)?
+                && read >> n & 1 != 0
+            {
+                inputs |= 1 << n;
+                sources.push(source);
             }
         }
         read &= !inputs;
         let ready = read.count_ones() + write.count_ones();
-        if inputs != 0 && self.has_input(if ready > 0 { Some(0) } else { us })? {
-            read |= inputs;
+        if inputs != 0 && self.hears_any(&sources, if ready > 0 { Some(0) } else { us })? {
+            for n in (0..64).filter(|n| inputs >> n & 1 != 0) {
+                if let Some(source) = self.waits_for(n)?
+                    && self.is_heard(source)
+                {
+                    read |= 1 << n;
+                }
+            }
         } else if inputs == 0 && ready == 0 {
             self.wait(us.unwrap_or(u64::MAX))?;
         }

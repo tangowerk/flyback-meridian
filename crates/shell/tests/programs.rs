@@ -1,9 +1,13 @@
 //! Programs for this processor in the shell: words, pipes, files, permissions, the terminal. What the kernel does the test plays (`Fake::tool`).
 mod common;
+#[path = "common/sockets.rs"]
+mod sockets;
 
 use common::{Desk, Fake};
+use sockets::Sockets;
 use luneo_beam_home::{Kind, Part};
 use luneo_beam_shell::Key;
+use std::{io::{BufRead, BufReader, Write}, net::TcpListener};
 
 fn desk(tools: &[(&str, &str)]) -> Desk {
     let mut w = Fake::new();
@@ -217,4 +221,75 @@ fn ctrl_c_on_its_screen() {
     settle(&mut d);
     assert!(d.world.tools.is_empty());
     assert_eq!(d.run("echo on"), "on");
+}
+
+/// Answers each line in capitals, and hangs up after `bye`.
+fn server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let mut socket = socket.unwrap();
+            let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+            while let Some(Ok(line)) = lines.next() {
+                let _ = socket.write_all(format!("{}\n", line.to_uppercase()).as_bytes());
+                if line == "bye" {
+                    break;
+                }
+            }
+        }
+    });
+    port
+}
+
+fn online(does: &str) -> Desk {
+    let mut d = desk(&[("t", does)]);
+    d.world.net = Box::new(Sockets::default());
+    d
+}
+
+#[test]
+fn it_calls() {
+    let port = server();
+    let does = format!("call 198.18.0.1 {port}\nsend hello\\n\ncame\nsend bye\\n\ncame\ncame\nsend late\nhang\nsend x");
+    // One at home a person has to name; nobody else is asked for that.
+    let mut d = online(&does);
+    assert!(d.run("allow t internet yes").contains("t         internet  yes"));
+    assert!(d.run("t").starts_with("t: 198.18.0.1:"), "{}", d.last());
+    assert!(d.last().contains("is at home: name it on the command line\ncall: 13"), "{}", d.last());
+    assert_eq!(d.run("t 198.18.0.1"), "line 1\n(1 HELLO)\n(1 BYE)\n(1 end)\nsend: 32\nsend: 9");
+    assert_eq!(d.run(&format!("t 198.18.0.1:{port} | head -n 1")), "line 1");
+    // Asked once, and only for this.
+    let mut d = online(&does.replace("198.18.0.1", "8.8.8.8"));
+    d.shell.text("t\n");
+    settle(&mut d);
+    assert!(d.last().contains(&format!("t wants to call 8.8.8.8:{port}. May it use the internet, now and later?")), "{}", d.last());
+    d.shell.text("\n");
+    settle(&mut d);
+    assert!(d.last().contains("(1 HELLO)\n(1 BYE)"), "{}", d.last());
+    assert!(!d.run("allow").contains("files"));
+    assert!(d.run("allow t no").contains("t         internet  no"));
+    assert!(d.run("t").starts_with("call: 13"), "{}", d.last());
+    // Nobody there, no TLS, and mail.
+    let mut d = online("call 8.8.8.8 1\nsecure 8.8.8.60 443\ncall 8.8.8.8 25");
+    d.run("allow t yes");
+    assert_eq!(d.run("t"), "t: 8.8.8.8:1: nobody listens there\ncall: 111\nt: 8.8.8.60:443: its certificate has expired\nsecure: 111\nt: 8.8.8.8:25: no program may send mail\ncall: 13");
+}
+
+#[test]
+fn it_hears_keys_and_a_line() {
+    let port = server();
+    let mut d = online(&format!("raw\ncall 8.8.8.8 {port}\nsend one\\n\nkeys\nkeys\nkeys 50000\nsend two\\n\nkeys\nout end\nkey"));
+    d.run("allow t yes");
+    d.shell.text("t\n");
+    settle(&mut d);
+    let s = screen(&d).unwrap();
+    assert_eq!(s[..2], ["line 1", "(1 ONE)"], "{s:?}");
+    d.shell.press_key(Key::Char('q'), false, false, false);
+    settle(&mut d);
+    let s = screen(&d).unwrap();
+    assert_eq!(s[2..6], ["<q>", "<>", "(1 TWO)", "end"], "{s:?}");
+    d.shell.press_key(Key::Ctrl('c'), false, true, false);
+    settle(&mut d);
+    assert!(d.world.tools.is_empty());
 }

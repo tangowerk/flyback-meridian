@@ -165,7 +165,7 @@ impl Tool {
             }
             "exit" | "crash" => return Some(Look { end: Some(End { code: rest.parse().unwrap_or(139), why: (what == "crash").then(|| "read at 0x0, an address that is empty (at 0x1234)".into()) }), ..look }),
             // Until the end, in capitals.
-            "cat" => match ask(Want::Input { us: None }) {
+            "cat" => match ask(Want::Input { us: None, keys: true, lines: vec![] }) {
                 Some(Reply::Input { data, end }) => {
                     if !data.is_empty() {
                         look.news.push(News::Out(data.to_ascii_uppercase()));
@@ -178,7 +178,7 @@ impl Tool {
                 None => return Some(look),
             },
             // `key 1000`: so long.
-            "line" | "key" => match ask(Want::Input { us: rest.parse().ok() }) {
+            "line" | "key" => match ask(Want::Input { us: rest.parse().ok(), keys: true, lines: vec![] }) {
                 Some(Reply::Input { data, end }) => look.news.push(News::Out(format!("<{}{}>\n", String::from_utf8_lossy(&data).escape_debug(), if end { " end" } else { "" }).into())),
                 Some(r) => panic!("{r:?}"),
                 None => return Some(look),
@@ -196,6 +196,12 @@ impl Tool {
                     "mkdir" => Want::MakeFolder(path),
                     "rm" => Want::Remove { path, folder: false },
                     "mv" => Want::Rename { from: path, to },
+                    // `call name port`, then `send`, `came` and `hang` are about the last line; `keys` hears both.
+                    "call" | "secure" => Want::Call { host: rest.split(' ').next().unwrap().into(), port: more.parse().unwrap(), secure: what == "secure" },
+                    "send" => Want::Send { line: 1, data: rest.replace("\\n", "\n").into() },
+                    "came" => Want::Input { us: None, keys: false, lines: vec![1] },
+                    "keys" => Want::Input { us: rest.parse().ok(), keys: true, lines: vec![1] },
+                    "hang" => Want::HangUp(1),
                     _ => panic!("{line}"),
                 };
                 match ask(want) {
@@ -203,9 +209,11 @@ impl Tool {
                     Some(Reply::Done) => (),
                     Some(Reply::Bytes(b)) => look.news.push(News::Out(b)),
                     Some(Reply::No(n)) => look.news.push(out(format!("{what}: {n}\n"))),
+                    Some(Reply::Line(n)) => look.news.push(out(format!("line {n}\n"))),
+                    Some(Reply::Came { line, data, end }) => look.news.push(out(format!("({line} {}{})\n", String::from_utf8_lossy(&data).trim_end(), if end { "end" } else { "" }))),
+                    Some(Reply::Input { data, end }) => look.news.push(out(format!("<{}{}>\n", String::from_utf8_lossy(&data).trim_end(), if end { " end" } else { "" }))),
                     Some(Reply::Entry(e)) => look.news.push(out(format!("{} {:?} {}\n", e.name, e.kind, e.size))),
                     Some(Reply::Entries(all)) => look.news.push(out(all.iter().map(|e| format!("{}\n", e.name)).collect())),
-                    Some(r) => panic!("{r:?}"),
                 }
             }
         }

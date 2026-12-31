@@ -213,7 +213,7 @@ fn it_says_and_hears() {
     assert_eq!([b.p.news(), b.p.news(), b.p.news(), b.p.news()], [Some(News::Out(b"hello\n".into())), Some(News::Errors(b"oh".into())), Some(News::Out(b"!".into())), None]);
     let input = |data: &[u8], end| Reply::Input { data: data.into(), end };
     let read = [0, SPARE, 4];
-    assert_eq!(b.with(63, &read, [input(b"abcdef", false)]), (4, vec![Want::Input { us: None }]));
+    assert_eq!(b.with(63, &read, [input(b"abcdef", false)]), (4, vec![Want::Input { us: None, keys: true, lines: vec![] }]));
     assert_eq!((b.m.see(SPARE, 4), b.ask(63, &read)), (b"abcd".to_vec(), 2));
     assert_eq!((b.with(63, &read, [input(b"", true)]).0, b.ask(63, &read)), (0, 0));
     // Nobody listens: it waits, and says all of it in the end.
@@ -405,7 +405,7 @@ fn a_terminal() {
     b.put(SPARE + 200, &[0, 0, 0, 0, 1, 0, 0, 0]);
     b.put(SPARE + 208, &[0u64.to_le_bytes(), 100_000_000u64.to_le_bytes()].concat());
     let poll = [SPARE + 200, 1, SPARE + 208, 0];
-    assert_eq!(b.with(73, &poll, [Reply::Input { data: vec![], end: false }]), (0, vec![Want::Input { us: Some(100_000) }]));
+    assert_eq!(b.with(73, &poll, [Reply::Input { data: vec![], end: false }]), (0, vec![Want::Input { us: Some(100_000), keys: true, lines: vec![] }]));
     assert_eq!((b.with(73, &poll, [Reply::Input { data: b"q".into(), end: false }]).0, b.m.see(SPARE + 206, 1), b.ask(63, &[0, SPARE, 1])), (1, vec![1], 1));
     assert_eq!(b.with(101, &[SPARE + 208, 0], [Reply::Done]).1, [Want::Wait { us: 100_000 }]);
     let mut b = Bench::new();
@@ -488,4 +488,40 @@ fn nonsense_does_no_harm() {
             }
         }
     }
+}
+
+#[test]
+fn it_calls_others() {
+    let mut b = Bench::new();
+    for wrong in ["/dev/tcp/host", "/dev/tcp/host/", "/dev/tcp/host/0", "/dev/tcp/host/65536", "/dev/tcp//80", "/dev/tls/host/80/x"] {
+        assert_eq!(b.open(wrong, 2, []), -errno::NOENT as i64, "{wrong}");
+    }
+    assert_eq!(b.open("/dev/tls/example.org/443", 2, [no(errno::CONNREFUSED)]), -errno::CONNREFUSED as i64);
+    let n = b.open("/dev/tcp/example.org/80", 2, [Reply::Line(7)]) as u64;
+    let hears = |us| Want::Input { us, keys: false, lines: vec![7] };
+    let came = |data: &[u8], end| Reply::Came { line: 7, data: data.into(), end };
+    b.put(SPARE, b"hello");
+    assert_eq!(b.with(64, &[n, SPARE, 5], [Reply::Done]), (5, vec![Want::Send { line: 7, data: b"hello".into() }]));
+    assert_eq!(b.with(64, &[n, SPARE, 5], [no(errno::PIPE)]).0, -errno::PIPE as i64);
+    assert_eq!(b.with(63, &[n, SPARE, 3], [came(b"abcde", false)]), (3, vec![hears(None)]));
+    assert_eq!((b.m.see(SPARE, 3), b.ask(63, &[n, SPARE, 3])), (b"abc".to_vec(), 2));
+    // It doesn't want to wait.
+    assert_eq!(b.ask(25, &[n, 4, 0x802]), 0);
+    assert_eq!(b.with(63, &[n, SPARE, 3], [Reply::Input { data: vec![], end: false }]), (-errno::AGAIN as i64, vec![hears(Some(0))]));
+    // `poll` for the keys and for it: only one has something.
+    let polls = |b: &mut Bench| b.put(SPARE + 200, &[&[0, 0, 0, 0, 1, 0, 0, 0], &(n as u32).to_le_bytes()[..], &[1, 0, 0, 0]].concat());
+    polls(&mut b);
+    let poll = [SPARE + 200, 2, 0, 0];
+    assert_eq!(b.with(73, &poll, [came(b"x", false)]), (1, vec![Want::Input { us: None, keys: true, lines: vec![7] }]));
+    assert_eq!((b.m.see(SPARE + 206, 1), b.m.see(SPARE + 214, 1)), (vec![0], vec![1]));
+    // It has it still, and doesn't ask for that again.
+    polls(&mut b);
+    assert_eq!(b.ask(73, &poll), 1);
+    // The same with `select`.
+    b.put(SPARE + 300, &(1u64 | 1 << n).to_le_bytes());
+    assert_eq!((b.ask(72, &[n + 1, SPARE + 300, 0, 0, 0, 0]), b.m.see(SPARE + 300, 1)), (1, vec![1 << n]));
+    assert_eq!((b.ask(63, &[n, SPARE, 3]), b.with(63, &[n, SPARE, 3], [came(b"", true)]).0, b.ask(63, &[n, SPARE, 3])), (1, 0, 0));
+    // Two numbers for it: only with the second one it hangs up.
+    let m = b.ask(23, &[n]) as u64;
+    assert_eq!((b.ask(57, &[n]), b.with(57, &[m], [Reply::Done]), b.ask(57, &[m])), (0, (0, vec![Want::HangUp(7)]), -errno::BADF as i64));
 }

@@ -9,6 +9,7 @@
 
 use crate::{
     call::{self, Call, Did},
+    net::{self, Wire},
     path,
     safe::Writer,
     script::Env,
@@ -17,9 +18,9 @@ use crate::{
     work::{Ctx, Out, Res, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
-use core::{cell::Cell, future::poll_fn, mem::take, task::Poll::{Pending, Ready}};
+use core::{cell::Cell, future::{Future, poll_fn}, mem::take, pin::pin, task::Poll::{Pending, Ready}};
 use beam_app::reach;
-use luneo_beam_home::{Entry as Node, Fault, Kind as NodeKind, Look, places, process::{self, Begin, End, Entry, Kind, Mode, News, Reply, Want, errno}};
+use luneo_beam_home::{Entry as Node, Fault, Kind as NodeKind, Look, News as Talked, SocketAddrV4, Stage, Use, Way, is_outside, places, process::{self, Begin, End, Entry, Kind, Mode, News, Reply, Want, errno}};
 use luneo_beam_tty::{Held, Key, Kind as Speech, Terminal};
 use sha2::{Digest, Sha256};
 
@@ -36,6 +37,10 @@ const FRAME: u64 = 16_666;
 /// Whoever only asks whether there is something in the pipe leaves time for it to come.
 const PIPE_US: u64 = 5_000;
 const STOPPED: i32 = 130;
+/// Calls at a time, how long one may ring, and what may wait to be read.
+const MOST_LINES: usize = 6;
+const CALL_US: u64 = 20 * net::SECOND;
+const MOST_CAME: usize = 1 << 20;
 
 const MENU: &[&str] = &["End it", "Go on"];
 const MAY: &[&str] = &["Always", "Not now", "Never"];
@@ -56,6 +61,7 @@ pub async fn run(env: &Env, path: String, words: Vec<String>, values: Vec<String
     let name = path::name(&path).to_string();
     let own = path::join(OWN, &name.to_lowercase());
     let named = named(&ctx, &words[1..]);
+    let words_of = words[1..].to_vec();
     let begin = Begin { values: surround(&ctx, values, &own, person).await, words, folder: ctx.folder.clone(), person, size: size(&ctx), now: ctx.now(|w| w.now()).await, seed: [0; 32] };
     let start = file.clone();
     let id = ctx.world(move |w| w.start_tool(&start, &begin)).await.map_err(|f| format!("{name}: {f}"))?;
@@ -77,6 +83,10 @@ pub async fn run(env: &Env, path: String, words: Vec<String>, values: Vec<String
         errors: Vec::new(),
         screen: None,
         writers: Vec::new(),
+        lines: Vec::new(),
+        called: 0,
+        nets: words_of,
+        online: None,
         ctx,
     };
     let end = code.clone();
@@ -182,6 +192,30 @@ impl Stream for Talk {
     }
 }
 
+/// To another computer.
+struct Line {
+    id: u32,
+    wire: Wire,
+    /// Came while it was sending.
+    came: Vec<u8>,
+    ends: bool,
+}
+
+impl Line {
+    /// Sends what it can of `out`: how much. Whatever comes is in `came` then.
+    async fn turn(&mut self, out: Vec<u8>) -> usize {
+        let (sent, news, stage) = self.wire.turn(out).await;
+        let is_idle = news.is_empty();
+        for news in news {
+            if let Talked::Bytes(bytes, _) = news {
+                self.came.extend(bytes);
+            }
+        }
+        self.ends |= is_idle && matches!(stage, Stage::Ended(_) | Stage::Failed(_)) || self.came.len() > MOST_CAME;
+        sent
+    }
+}
+
 /// A file that comes in pieces.
 struct Large {
     path: String,
@@ -211,6 +245,13 @@ struct Tool {
     errors: Vec<u8>,
     screen: Option<Screen>,
     writers: Vec<Large>,
+    lines: Vec<Line>,
+    /// Its words: computers that a person has named.
+    nets: Vec<String>,
+    /// What a person has said about the internet.
+    online: Option<bool>,
+    /// How many there were.
+    called: u32,
 }
 
 impl Tool {
@@ -253,6 +294,9 @@ impl Tool {
     }
 
     async fn leave(mut self, end: End, tap: &Tap) -> Res<i32> {
+        for line in take(&mut self.lines) {
+            line.wire.finish().await;
+        }
         for large in take(&mut self.writers) {
             if let Some(mut writer) = large.writer {
                 writer.give_up().await;
@@ -356,7 +400,16 @@ impl Tool {
     /// `None`: it is to end.
     async fn answer(&mut self, want: Want) -> Option<Reply> {
         Some(match want {
-            Want::Input { us } => return self.hear(us).await,
+            Want::Input { us, keys: true, lines } if lines.is_empty() => return self.hear(us).await,
+            Want::Input { us, keys, lines } => return self.hear_all(us, keys, &lines).await,
+            Want::Call { host, port, secure } => return self.call(host, port, secure).await,
+            Want::Send { line, data } => return self.send(line, data).await,
+            Want::HangUp(line) => {
+                if let Some(i) = self.lines.iter().position(|l| l.id == line) {
+                    self.lines.remove(i).wire.finish().await;
+                }
+                Reply::Done
+            }
             Want::Wait { us } => {
                 let until = self.now().saturating_add(us);
                 while self.now() < until {
@@ -434,6 +487,140 @@ impl Tool {
             }
             crate::work::pause().await;
         }
+    }
+
+    /// The same for the keys or the pipe (`keys`) and lines: from whichever there is something first.
+    async fn hear_all(&mut self, us: Option<u64>, keys: bool, ids: &[u32]) -> Option<Reply> {
+        if let Some(line) = ids.iter().copied().find(|id| !self.lines.iter().any(|l| l.id == *id)) {
+            return Some(Reply::Came { line, data: Vec::new(), end: true });
+        }
+        let until = us.map_or(u64::MAX, |us| self.now().saturating_add(us));
+        // Out of here, so that both can wait at the same time.
+        let mut lines = take(&mut self.lines);
+        let ctx = self.ctx.clone();
+        let reply = {
+            let mut there = pin!(async {
+                loop {
+                    for line in lines.iter_mut().filter(|l| ids.contains(&l.id)) {
+                        if line.came.is_empty() && !line.ends {
+                            line.turn(Vec::new()).await;
+                        }
+                        if !line.came.is_empty() || line.ends {
+                            let data = take(&mut line.came);
+                            return Reply::Came { line: line.id, end: line.ends && data.is_empty(), data };
+                        }
+                    }
+                    if ctx.port.borrow().now >= until {
+                        return Reply::Input { data: Vec::new(), end: false };
+                    }
+                    crate::work::pause().await;
+                }
+            });
+            let mut here = pin!(async {
+                if keys {
+                    // Until the lines say that it is over: they are asked once in any case.
+                    return self.hear(None).await;
+                }
+                while self.tick(false).await {
+                    crate::work::pause().await;
+                }
+                None
+            });
+            poll_fn(|cx| match here.as_mut().poll(cx) {
+                Ready(reply) => Ready(reply),
+                Pending => there.as_mut().poll(cx).map(Some),
+            })
+            .await
+        };
+        self.lines = lines;
+        if keys {
+            // Whoever was typing a line for it goes on when it asks again.
+            let mut port = self.ctx.port.borrow_mut();
+            (port.reading, port.over) = (false, None);
+        }
+        reply
+    }
+
+    /// `None`: somebody ended it meanwhile.
+    async fn beside<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
+        let mut work = pin!(work);
+        loop {
+            if let Ready(done) = poll_fn(|cx| Ready(work.as_mut().poll(cx))).await {
+                return Some(done);
+            }
+            if !self.tick(false).await {
+                return None;
+            }
+            crate::work::pause().await;
+        }
+    }
+
+    async fn call(&mut self, host: String, port: u16, secure: bool) -> Option<Reply> {
+        if self.lines.len() >= MOST_LINES {
+            return Some(Reply::No(errno::MFILE));
+        }
+        let place = format!("{host}:{port}");
+        // Mail is not a thing for programs from somewhere.
+        if matches!(port, 25 | 465 | 587) {
+            self.tell(format!("{place}: no program may send mail")).await;
+            return Some(Reply::No(errno::ACCES));
+        }
+        if self.online.is_none() {
+            let short = format!("may not call {place}: allow {} internet yes", self.name);
+            let long = format!("{} wants to call {place}. May it use the internet, now and later?", self.name);
+            self.online = self.ask(Use::Internet, short, long).await;
+        }
+        if self.online != Some(true) {
+            return Some(Reply::No(errno::ACCES));
+        }
+        // Only a person leads it to a computer at home.
+        let is_named = self.nets.iter().any(|w| w.eq_ignore_ascii_case(&host) || w.eq_ignore_ascii_case(&place) || w.split_once("://").is_some_and(|(_, w)| w.split('/').next().is_some_and(|w| w.eq_ignore_ascii_case(&host) || w.eq_ignore_ascii_case(&place))));
+        let ctx = self.ctx.clone();
+        let work = async move {
+            let address = net::find(&ctx, &host).await.map_err(|why| (errno::NOENT, why))?;
+            if !is_named && !ctx.now(move |w| is_outside(address, w.net().link().as_ref())).await {
+                return Err((errno::ACCES, format!("{host} is at home: name it on the command line")));
+            }
+            let to = SocketAddrV4::new(address, port);
+            let wire = Wire::open(&ctx, if secure { Way::Tls { to, host } } else { Way::Tcp(to) }).await.map_err(|why| (errno::IO, why))?;
+            let until = ctx.port.borrow().now + CALL_US;
+            match wire.opens(until).await {
+                Ok(true) => Ok(wire),
+                Ok(false) => Err((errno::TIMEDOUT, "no answer".into())),
+                Err(why) => Err((errno::CONNREFUSED, why.to_string())),
+            }
+        };
+        Some(match self.beside(work).await? {
+            Ok(wire) => {
+                self.called += 1;
+                self.lines.push(Line { id: self.called, wire, came: Vec::new(), ends: false });
+                Reply::Line(self.called)
+            }
+            Err((errno, why)) => {
+                self.tell(format!("{place}: {why}")).await;
+                Reply::No(errno)
+            }
+        })
+    }
+
+    async fn send(&mut self, id: u32, data: Vec<u8>) -> Option<Reply> {
+        let Some(i) = self.lines.iter().position(|l| l.id == id) else { return Some(Reply::No(errno::BADF)) };
+        let mut line = self.lines.remove(i);
+        let work = async move {
+            let mut out = &data[..];
+            while !out.is_empty() && !line.ends {
+                let sent = line.turn(out[..out.len().min(net::PIECE)].to_vec()).await;
+                out = &out[sent..];
+                if sent == 0 {
+                    crate::work::pause().await;
+                }
+            }
+            let is_sent = out.is_empty();
+            (line, is_sent)
+        };
+        let (line, is_sent) = self.beside(work).await?;
+        self.lines.push(line);
+        Some(if is_sent { Reply::Done } else { Reply::No(errno::PIPE) })
     }
 
     async fn files(&mut self, want: Want) -> Result<Reply, i32> {
@@ -524,7 +711,7 @@ impl Tool {
                 self.ctx.world(move |w| if over { w.replace(&from, &to) } else { w.rename(&from, &to) }).await.map_err(number)?;
                 Ok(Reply::Done)
             }
-            Want::Input { .. } | Want::Wait { .. } => Err(errno::INVAL),
+            _ => Err(errno::INVAL),
         }
     }
 
@@ -658,12 +845,17 @@ impl Tool {
             return Err(errno::ACCES);
         }
         if self.may.is_none() {
-            self.may = self.ask(path, write).await;
+            let does = if write { "write to" } else { "read" };
+            let shown = path::shown(path);
+            let short = format!("may not {does} {shown}: name the file on its command line, or: allow {} yes", self.name);
+            let long = format!("{} wants to {does} {shown}, which you haven't given it. May it use all your files, now and later?", self.name);
+            self.may = self.ask(Use::Files, short, long).await;
         }
         if self.may == Some(true) { Ok(()) } else { Err(errno::ACCES) }
     }
 
-    async fn ask(&mut self, path: &str, write: bool) -> Option<bool> {
+    /// `short`: what is said if nobody can be asked.
+    async fn ask(&mut self, what: Use, short: String, long: String) -> Option<bool> {
         let sum = sum(&self.file).await;
         let name = self.name.to_lowercase();
         let n = name.clone();
@@ -672,28 +864,25 @@ impl Tool {
         let port = self.ctx.port.clone();
         let said = self.ctx.world(move |w| {
             let door = w.door();
-            if door.ready || port.borrow().now > until { Ready(door.passes.of_tool(&n, &sum)) } else { Pending }
+            if door.ready || port.borrow().now > until { Ready(door.passes.of_tool(&n, &sum, what)) } else { Pending }
         });
         if let Some(may) = said.await {
             return Some(may);
         }
-        let does = if write { "write to" } else { "read" };
-        let shown = path::shown(path);
         if !self.env.has_person() {
-            self.tell(format!("may not {does} {shown}: name the file on its command line, or: allow {} yes", self.name)).await;
+            self.tell(short).await;
             return Some(false);
         }
         if let Some(screen) = &mut self.screen {
             screen.draw(&self.ctx, false);
         }
-        let words = format!("{} wants to {does} {shown}, which you haven't given it. May it use all your files, now and later?", self.name);
-        let may = match self.ctx.ask(words, MAY).await {
+        let may = match self.ctx.ask(long, MAY).await {
             0 => true,
             2 => false,
             // It isn't asked again until it ends.
             _ => return Some(false),
         };
-        self.ctx.now(move |w| w.door().passes.say_of_tool(&name, sum, Some(may))).await;
+        self.ctx.now(move |w| w.door().passes.say_of_tool(&name, sum, what, Some(may))).await;
         Some(may)
     }
 }
@@ -708,15 +897,16 @@ async fn sum(file: &[u8]) -> [u8; 32] {
     sum.finalize().into()
 }
 
-/// `allow NAME`: what a program may do with all files, said before it asks. False: there is no program of this name.
-pub async fn allow(ctx: &Ctx, name: &str, may: Option<bool>) -> Res<bool> {
+/// `allow NAME`: what a program may do, said before it asks; `None`: all. False: there is no program of this name.
+pub async fn allow(ctx: &Ctx, name: &str, what: Option<Use>, may: Option<bool>) -> Res<bool> {
     for path in [ctx.whole(name), path::join(places::BIN, name), path::join(places::OLD_BIN, name), path::join("/apps", name)] {
         if !matches!(ctx.find(&path).await, Ok(found) if found.entry.kind == NodeKind::File) || !is_tool(&ctx.read(&path, 0, 4).await?) {
             continue;
         }
         let sum = sum(&read(ctx, &path).await?).await;
         let name = path::name(&path).to_string();
-        ctx.now(move |w| w.door().passes.say_of_tool(&name, sum, may)).await;
+        let uses: Vec<Use> = Use::ALL.into_iter().filter(|u| what.is_none_or(|w| w == *u)).collect();
+        ctx.now(move |w| uses.iter().for_each(|u| w.door().passes.say_of_tool(&name, sum, *u, may))).await;
         return Ok(true);
     }
     Ok(false)

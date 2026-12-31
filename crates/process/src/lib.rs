@@ -107,8 +107,13 @@ pub enum Want {
     MakeFolder(String),
     Remove { path: String, folder: bool },
     Rename { from: String, to: String },
-    /// What comes through the pipe or from the keys. `us`: no longer than this.
-    Input { us: Option<u64> },
+    /// What comes through the pipe or from the keys, if it wants `keys`, or over one of these lines, whichever is first. `us`: no longer than this.
+    Input { us: Option<u64>, keys: bool, lines: Vec<u32> },
+    /// A line to this computer in the network, with TLS if `secure`.
+    Call { host: String, port: u16, secure: bool },
+    Send { line: u32, data: Vec<u8> },
+    /// What was sent still gets there.
+    HangUp(u32),
     /// Only time.
     Wait { us: u64 },
 }
@@ -124,6 +129,10 @@ pub enum Reply {
     Bytes(Vec<u8>),
     /// Nothing: the time is over. `end`: there won't be more.
     Input { data: Vec<u8>, end: bool },
+    /// It has this line now.
+    Line(u32),
+    /// The same as `Input` from a line.
+    Came { line: u32, data: Vec<u8>, end: bool },
 }
 
 /// How its terminal is to work.
@@ -208,6 +217,7 @@ pub struct Process {
     reply: Option<Reply>,
     input: VecDeque<u8>,
     input_ends: bool,
+    lines: Vec<calls::Line>,
     /// The time to wait for it is over.
     late: bool,
     /// Its files are being stored, and then it is over.
@@ -245,6 +255,7 @@ impl Process {
             reply: None,
             input: VecDeque::new(),
             input_ends: false,
+            lines: Vec::new(),
             late: false,
             leaves: None,
             end: None,

@@ -1289,7 +1289,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
         let name = String::from(app);
         let n = name.clone();
         let is_tool = move |w: &mut dyn luneo_beam_home::World| !w.door().passes.apps.iter().any(|a| path::same(&a.app, &n));
-        let done = if what != Some(Use::Internet) && ctx.now(is_tool).await && program::allow(ctx, app, may).await? { Ok(()) } else { ctx.now(move |w| {
+        let done = if ctx.now(is_tool).await && program::allow(ctx, app, what, may).await? { Ok(()) } else { ctx.now(move |w| {
             let passes = &mut w.door().passes;
             // Without a word all that it wants.
             let all: Vec<Use> = passes.rows().filter(|(a, u, _)| path::same(&a.app, &name) && what.is_none_or(|w| w == *u)).map(|r| r.1).collect();

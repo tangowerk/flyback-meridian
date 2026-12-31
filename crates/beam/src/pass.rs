@@ -174,20 +174,20 @@ impl Passes {
         self.of(&self.front, what) == Some(true)
     }
 
-    /// Whether this tool of the shell may use files that nobody has given it; `None`: nobody has said it of this program.
-    pub fn of_tool(&self, name: &str, sum: &Sum) -> Option<bool> {
+    /// Whether this tool of the shell may do that; `None`: nobody has said it of this program.
+    pub fn of_tool(&self, name: &str, sum: &Sum, what: Use) -> Option<bool> {
         let name = word(name);
-        self.given.iter().find(|p| p.what == Use::Files && p.sum.as_ref() == Some(sum) && p.app == name).map(|p| p.may)
+        self.given.iter().find(|p| p.what == what && p.sum.as_ref() == Some(sum) && p.app == name).map(|p| p.may)
     }
 
     /// `None`: it is to ask again.
-    pub fn say_of_tool(&mut self, name: &str, sum: Sum, may: Option<bool>) {
-        self.keep(&word(name), Use::Files, Some(sum), may);
+    pub fn say_of_tool(&mut self, name: &str, sum: Sum, what: Use, may: Option<bool>) {
+        self.keep(&word(name), what, Some(sum), may);
     }
 
     /// Those that aren't apps, with what was said last.
     pub fn tools(&self) -> impl Iterator<Item = &Pass> {
-        self.given.iter().filter(|p| p.what == Use::Files && p.sum.is_some() && !self.apps.iter().any(|a| a.app.eq_ignore_ascii_case(&p.app)))
+        self.given.iter().filter(|p| p.sum.is_some() && !self.apps.iter().any(|a| a.app.eq_ignore_ascii_case(&p.app)))
     }
 
     /// Nobody needs an answer to this any more.

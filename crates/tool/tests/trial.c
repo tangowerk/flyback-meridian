@@ -1,7 +1,9 @@
 /* What programs do, and what they shouldn't: for scripts/qemu-test.py and scripts/app_test.py. */
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <math.h>
+#include <poll.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
@@ -85,7 +87,8 @@ int main(int argc, char **argv) {
     } else if (IS("abort")) {
         abort();
     } else if (IS("null")) {
-        *(volatile int *)(with - strlen(with) > (char *)0 ? 0 : 1) = 1;
+        volatile int *volatile nowhere = NULL;
+        *nowhere = 1;
     } else if (IS("kernel")) {
         printf("%d\n", *(volatile int *)0x80000);
     } else if (IS("code")) {
@@ -94,6 +97,22 @@ int main(int argc, char **argv) {
         __asm__("mrs x0, sctlr_el1" ::: "x0");
     } else if (IS("deep")) {
         return deep(0);
+    } else if (IS("call")) {
+        /* call HOST PORT WORD: says it and shows what comes, while it also listens to its input. */
+        snprintf(line, sizeof line, "/dev/tcp/%s/%s", with, argv[3]);
+        int n = open(line, O_RDWR);
+        if (n < 0) return perror(line), 1;
+        dprintf(n, "%s\n", argv[4]);
+        struct pollfd both[2] = {{.fd = n, .events = POLLIN}, {.fd = 0, .events = POLLIN}};
+        ssize_t got = 1;
+        while (got > 0 && poll(both, 2, 10000) > 0) {
+            if (both[1].revents) {
+                if ((got = read(0, line, sizeof line)) > 0) write(n, line, (size_t)got);
+                else both[1].fd = -1, got = 1;
+            }
+            if (both[0].revents && (got = read(n, line, sizeof line)) > 0) write(1, line, (size_t)got);
+        }
+        close(n);
     } else if (IS("spin")) {
         for (;;) __asm__("");
     } else if (IS("upper")) {

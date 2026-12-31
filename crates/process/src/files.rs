@@ -24,6 +24,8 @@ pub enum Kind {
     /// One of `images`.
     File(usize),
     Folder { path: String, entries: Option<Vec<Entry>> },
+    /// To another computer.
+    Line(u32),
 }
 
 pub struct Open {
@@ -184,6 +186,15 @@ impl Files {
         let Kind::File(i) = open.kind else { return Ok(None) };
         let is_last = open.refs == 1 && self.images[i].as_ref().is_some_and(|image| image.refs == 1 && image.is_unsaved());
         Ok(is_last.then_some(i))
+    }
+
+    /// The line that nobody has any more once this number is closed.
+    pub fn last_line(&self, n: u64) -> Result<Option<u32>, i32> {
+        let open = self.opens[self.place(n)?].as_ref().ok_or(errno::BADF)?;
+        Ok(match open.kind {
+            Kind::Line(id) if open.refs == 1 => Some(id),
+            _ => None,
+        })
     }
 
     pub fn unsaved(&self) -> Option<usize> {

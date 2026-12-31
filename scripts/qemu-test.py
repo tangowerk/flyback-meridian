@@ -8009,7 +8009,7 @@ def tools(me, wait, port):
     assert wait("post: over"), "the start was never told to its end"
 
     def said(line, out="", errors="", code=0, data=b""):
-        r = me.run(line, data, timeout=60)
+        r = me.run("cd /home; " + line, data, timeout=60)
         got = r.stdout.decode(), re.sub(r"Warning: Permanently added.*\r\n", "", r.stderr.decode()), r.returncode
         assert got[0] == out and re.fullmatch(errors, got[1], re.S) and got[2] == code, (line, got)
 
@@ -8031,6 +8031,25 @@ def tools(me, wait, port):
     # What nobody has given it.
     said("cd /; echo secret > /home/s.txt; trial sum home/s.txt; cd /home; echo $?", tools_sum("secret\n") + "\n0\n")
     said("sh -c 'cp /home/s.txt /games/s.txt; trial list /games'", "s.txt\n")
+    # A computer in the network, once somebody has allowed it, and at home only by its name.
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def serve():
+            while True:
+                try:
+                    line, _ = server.accept()
+                except OSError:
+                    return
+                with line, line.makefile("rw") as words:
+                    for word in words:
+                        words.write(word.upper())
+                        words.flush()
+                        if word == "end\n":
+                            break
+        threading.Thread(target=serve, daemon=True).start()
+        there = server.getsockname()[1]
+        said(f"trial call 10.0.2.2 {there} hello", errors=f"trial: may not call 10.0.2.2:{there}: allow trial internet yes\n.*Permission denied\n", code=1)
+        said("allow trial internet yes | grep trial", "trial     internet  yes\n")
+        said(f"printf 'more\\nend\\n' | trial call 10.0.2.2 {there} hello", "HELLO\nMORE\nEND\n")
     # What goes wrong is told, and only the program ends.
     for does, code, why in (("null", 139, "wrote at 0x[01].*"), ("kernel", 139, "read at 0x80000.*"), ("deep", 139, "wrote at.*"), ("code", 132, "an instruction.*"), ("system", 132, "an instruction.*"), ("abort", 134, "gave up.*")):
         said(f"trial {does}", errors=f"trial: {why}\n", code=code)
