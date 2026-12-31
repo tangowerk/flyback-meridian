@@ -1037,7 +1037,7 @@ def play(qmp_path, wait, port):
     assert wait("mode 480p60"), "the mode before isn't back"
     # A disk needs one more ROM.
     press("@0.5", "m0", "@0.2", "D", "o")
-    assert wait("missing: roms/c64/dos1541.rom (1541 DOS, 16384 bytes)"), "nothing said"
+    assert wait("the 1541 DOS isn't included with Beam: copy it to /roms/c64/dos1541.rom (16384 bytes)"), "nothing said"
     # The Amiga's is there, but another one.
     press("@0.5", "m0", "@0.2", "Z", "o")
     assert wait("wrong ROM: roms/amiga/old.rom is Kickstart 1.2, 33.180. Needed: Kickstart 1.3, 262144 bytes, for example as kick13.rom"), "not looked at"
@@ -4500,6 +4500,7 @@ def test_neogeo():
 
 
 VECTREX_CARD = ROOT / "target/test-vectrex-card.img"
+HOMEBREW = "/games/vectrex/Homebrew"
 
 
 def vectrex(turn, qmp_path, wait, port):
@@ -4543,8 +4544,9 @@ def vectrex(turn, qmp_path, wait, port):
         ask("entry|/games/Plain.bin", 'Ok("Entry { name: \\"Plain.bin\\", kind: File')
         return
     if turn == 1:
-        ask("start|/apps/vectrex", 'Err(Other("')
-        assert wait("Vectrex ROM"), "nothing said"
+        # Who has only what is on the card image: the console itself, and a game that came with Beam.
+        for path in ("/apps/vectrex", f"{HOMEBREW}/Quartz's Quest.bin", f"{HOMEBREW}/Demos/Springs.bin"):
+            ask(f"start|{path}", 'Err(Other("the Vectrex ROM isn\'t included with Beam: copy it to /roms/vectrex/exec_rom.bin (8192 bytes)"))')
         return
     press("=2c")
     assert wait("post: over"), "the start was never told to its end"
@@ -4611,6 +4613,7 @@ def test_vectrex():
         shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games / "Probe.vec")
         shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games / "Plain.bin")
         shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games.parent / "Plain.bin")
+        shutil.copytree(ROOT / f"boot/card{HOMEBREW}", games / "Homebrew")
         shutil.copy(ROOT / "crates/vectrex/programs/rom.bin", roms / "vectrex.rom")
         for turn in range(4):
             bring = [[games.parent], None, [roms.parent], []][turn]
@@ -8330,7 +8333,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     me.says("mv /roms/c64/kernal.rom /home")
     assert wait("ROMs read in", 2), "the list isn't read again"
     r = me.run("run probe")
-    assert r.returncode != 0 and b"missing: roms/c64/kernal.rom (KERNAL, 8192 bytes)" in r.stdout + r.stderr, r
+    assert r.returncode != 0 and b"the KERNAL isn't included with Beam: copy it to /roms/c64/kernal.rom (8192 bytes)" in r.stdout + r.stderr, r
     me.says("mv /home/kernal.rom /roms/c64; run probe")
     assert wait("game in 384x272"), "no game"
     terminal = ssh_test.Terminal(me)

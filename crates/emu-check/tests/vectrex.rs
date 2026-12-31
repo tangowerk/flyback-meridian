@@ -128,6 +128,39 @@ fn real_games() {
     assert!(dark.len() <= 3, "nothing to be seen of {dark:?}");
 }
 
+/// The free games on the card image, by name.
+fn homebrew() -> Vec<(String, Vec<u8>)> {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../boot/card/games/vectrex/Homebrew");
+    let files = [folder.clone(), folder.join("Demos")].into_iter().flat_map(|f| std::fs::read_dir(f).unwrap()).map(|f| f.unwrap().path());
+    let mut all: Vec<_> = files.filter(|f| System::Vectrex.can_load(f.to_str().unwrap())).map(|f| (f.file_name().unwrap().to_str().unwrap().to_string(), std::fs::read(&f).unwrap())).collect();
+    all.sort();
+    assert_eq!(all.len(), 13);
+    all
+}
+
+/// Beam takes each of them for a cartridge.
+#[test]
+fn free_games_are_cartridges() {
+    homebrew().iter().for_each(|(name, data)| drop(started(name, data, &roms(), &[])));
+}
+
+/// And they run, if the ROM of the machine is there: half a minute each, as above.
+#[test]
+fn free_games_play() {
+    let Some(folder) = folder() else {
+        eprintln!("skipped: LUNEO_BEAM_VECTREX names no folder with a Vectrex's ROM");
+        return;
+    };
+    let mut roms = Roms::default();
+    roms.add("exec_rom.bin", &std::fs::read(folder.join("bios/exec_rom.bin")).unwrap());
+    let (games, roms) = (&homebrew(), &roms);
+    std::thread::scope(|s| {
+        for t in 0..6 {
+            s.spawn(move || games.iter().enumerate().skip(t).step_by(6).for_each(|(i, (name, data))| assert!(plays(100 + i, data, roms, 1500), "nothing to be seen of {name}")));
+        }
+    });
+}
+
 /// Whether something was to be seen.
 fn plays(number: usize, data: &[u8], roms: &Roms, pictures: u32) -> bool {
     let name = if data.is_empty() { "" } else { "a.vec" };
