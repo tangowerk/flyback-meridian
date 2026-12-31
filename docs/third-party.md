@@ -18,6 +18,7 @@ luneo-beam itself is GPL-3.0-only, see `LICENSE`. Only `crates/beam-app`, which 
 | Test programs Czech and Praxix | `crates/story/tests`, not in what is built | Amir Karger; Andrew Plotkin and Dannii Willis | Czech's own, see `crates/story/tests/README.md`; public domain |
 | Rust's own library | the kernel | The Rust Project Contributors | MIT OR Apache-2.0 |
 | The roots that https trusts | `/apps/https.app`, by the crate [webpki-roots](https://github.com/rustls/webpki-roots) | Mozilla's list | CDLA-Permissive-2.0 |
+| ring, the cryptography of https, with parts of BoringSSL, fiat-crypto and once_cell | `vendor/ring`, `/apps/https.app` | [ring](https://github.com/briansmith/ring), Brian Smith and others; the authors of BoringSSL, fiat-crypto and once_cell | Apache-2.0 AND ISC |
 | Rust crates | the kernel, `/apps/https.app` | listed one by one in `licenses.txt` | MIT, ISC, BSD-3-Clause, 0BSD, Apache-2.0 |
 | Program for the Bluetooth chip | only the card image: `/system/firmware/BCM4345C0.hcd`, fetched by `scripts/sdcard.sh` | Cypress Semiconductor (Infineon), from Raspberry Pi's [bluez-firmware](https://github.com/RPi-Distro/bluez-firmware) | `LICENSE.cypress` beside it: only for use with chips of Cypress |
 | Boot firmware | only the card image | Raspberry Pi Ltd, Broadcom | `LICENCE.broadcom`: only for use with a Raspberry Pi |

@@ -20,6 +20,7 @@ pub const ALL: &[Target] = &[
     Target { name: "pc", seeds: || seeds(&PC), run: |d| play(&PC, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "neogeo", seeds: || seeds(&NEOGEO), run: |d| play(&NEOGEO, d), longest: 4 * KB, memory: LARGE, cases: 20 },
     Target { name: "mac", seeds: || seeds(&MAC), run: |d| play(&MAC, d), longest: 4 * KB, memory: LARGE, cases: 20 },
+    Target { name: "vectrex", seeds: || seeds(&VECTREX), run: |d| play(&VECTREX, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "player", seeds: || seeds(&PLAYER), run: |d| play(&PLAYER, d), longest: 14 * KB, memory: GUEST, cases: 40 },
 ];
 
@@ -73,6 +74,7 @@ static MAC: LazyLock<Vec<Sample>> = LazyLock::new(|| {
     // The program of the ROM is right behind its first two numbers.
     vec![sample(System::Mac, "disk.img", mac::disk(true), &[0..2 * KB]), sample(System::Mac, "quadra800.rom", mac::rom(), &[0..2 * KB])]
 });
+static VECTREX: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Vectrex, &[0..KB]));
 static PLAYER: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Player, &[ALL_OF_IT]));
 
 /// Which one, what else happens to it, and its parts.
@@ -199,7 +201,7 @@ mod tests {
 
     #[test]
     fn the_examples_start() {
-        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &MAC, &PLAYER] {
+        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &MAC, &VECTREX, &PLAYER] {
             for (s, seed) in all.iter().zip(seeds(all)) {
                 let begin = std::time::Instant::now();
                 let room = if s.system == System::Mac { LARGE } else { GUEST };

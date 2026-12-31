@@ -570,6 +570,7 @@ dependencies = [
  "luneo-beam-term",
  "luneo-beam-tty",
  "luneo-beam-tune",
+ "luneo-beam-vectrex",
  "luneo-beam-web",
  "luneo-beam-ym2610",
  "luneo-beam-zip",
@@ -928,6 +929,13 @@ dependencies = [
 [[package]]
 name = "luneo-beam-usb"
 version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-vectrex"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "luneo-beam-web"

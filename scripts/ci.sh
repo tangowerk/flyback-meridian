@@ -9,9 +9,10 @@ export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 
 deps=(base-devel git rustup)
 case "${1:-}" in
-    test) deps+=(mtools dosfstools exfatprogs python openssh samba) ;;
-    qemu) deps+=(qemu-system-aarch64 qemu-user qemu-hw-usb-redirect python openssh dtc mtools dosfstools exfatprogs ffmpeg samba zig aarch64-linux-gnu-gcc aarch64-linux-gnu-glibc) ;;
-    image) deps+=(mtools dosfstools python zip) ;;
+    test) deps+=(mtools dosfstools exfatprogs python openssh openssl samba) ;;
+    # clang: ring, for https.app.
+    qemu) deps+=(clang qemu-system-aarch64 qemu-user qemu-hw-usb-redirect python openssh dtc mtools dosfstools exfatprogs ffmpeg samba zig aarch64-linux-gnu-gcc aarch64-linux-gnu-glibc) ;;
+    image) deps+=(clang mtools dosfstools python zip) ;;
     *) sed -n '2,5p' "$0"; exit 2 ;;
 esac
 pacman -Syu --noconfirm --needed "${deps[@]}" >/dev/null
@@ -49,8 +50,9 @@ image)
     # The own tune, never a song from the builder's home.
     LUNEO_BEAM_SONG= scripts/sdcard.sh
     cp target/kernel8.img target/licenses.txt target/showcase.zip "$out/"
-    # Built for the image just now.
-    for app in $(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps); do cp "target/apps/$app.app" "$out/"; done
+    # Built for the image just now. In one file: GitHub takes none whose name ends with .app.
+    apps=$(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps)
+    (cd target/apps && zip -q -9 "$out/apps.zip" $(printf '%s.app ' $apps))
     (cd target && zip -q -9 "$out/luneo-beam.img.zip" luneo-beam.img)
     rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl >/dev/null
     scripts/pc-tools.sh "$out"

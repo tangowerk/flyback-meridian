@@ -242,9 +242,11 @@ pub fn guests() -> usize {
     THERE.load(Relaxed)
 }
 
-/// Whether one of the other cores was at the kernel's memory when it crashed: then nothing can be saved.
+/// Whether one of the other cores was at the kernel's memory when it crashed: then nothing can be saved. Those that go on may be at it right now,
+/// and one that core 0 has stopped wasn't (see `with`).
 pub fn is_broken() -> bool {
-    !matches!(KERNELS.0.owner.load(Acquire), FREE | 0)
+    let owner = KERNELS.0.owner.load(Acquire);
+    !matches!(owner, FREE | 0) && cores::has_crashed(owner)
 }
 
 /// Bytes that a guest has, by its own word.

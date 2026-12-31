@@ -29,6 +29,7 @@ luneo-beam-systems = { path = "../systems" }
 luneo-beam-term = { path = "../term" }
 luneo-beam-tty = { path = "../tty" }
 luneo-beam-tune = { path = "../tune" }
+luneo-beam-vectrex = { path = "../vectrex" }
 luneo-beam-web = { path = "../web" }
 luneo-beam-ym2610 = { path = "../ym2610" }
 luneo-beam-zip = { path = "../zip" }

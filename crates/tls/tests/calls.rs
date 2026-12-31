@@ -3,8 +3,8 @@
 mod common;
 
 use common::{BOTH, NOW, Pair, ask, engine, server};
-use sha2::{Digest, Sha256};
 use luneo_beam_secure::{MOST_CALLS, PIECE, Stage, What, Why};
+use ring::digest::{SHA256, digest};
 
 #[test]
 fn there_and_back() {
@@ -95,8 +95,8 @@ fn whoever_it_is() {
             let (mut engine, config) = (engine(), server(name, "leaf", &[version]));
             for call in 0..2 {
                 let mut pair = Pair::open(&mut engine, &config, call, What::Trust("b.example"), NOW);
-                let print = Sha256::digest(&common::chain(name)[0]);
-                assert_eq!((pair.stage, &pair.client_heard[..]), (Stage::Open, &print[..]), "{name}, {version:?}");
+                let print = digest(&SHA256, &common::chain(name)[0]);
+                assert_eq!((pair.stage, &pair.client_heard[..]), (Stage::Open, print.as_ref()), "{name}, {version:?}");
                 pair.say(&mut engine, NOW, b"gemini://b.example/\r\n", false);
                 pair.serve(&mut engine, NOW, b"20 text/gemini\r\n");
                 assert_eq!((&pair.server_heard[..], &pair.client_heard[32..]), (&b"gemini://b.example/\r\n"[..], &b"20 text/gemini\r\n"[..]));
@@ -159,7 +159,8 @@ fn in_record(bytes: &[u8], at: usize) -> Option<(u8, usize)> {
 fn damaged_on_the_way() {
     for version in BOTH {
         let config = server("good", "leaf", &[version]);
-        for at in (0..2600usize).step_by(7) {
+        // With a made-up processor each takes a tenth of a second.
+        for at in (0..2600usize).step_by(if cfg!(feature = "as-on-the-pi") { 61 } else { 7 }) {
             let mut engine = engine();
             let mut server = rustls::ServerConnection::new(config.clone()).unwrap();
             let mut said = ask(&mut engine, NOW, 1, What::Open("a.example"));

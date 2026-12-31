@@ -1,6 +1,6 @@
 # Build
 
-Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
+Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the helper for https clang, or gcc for ARM (`aarch64-linux-gnu-gcc`), without any library: `scripts/c-compiler.sh` takes the first that is there; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
 or later and dtc. `scripts/build.sh` works with a profile of how the emulators run ([crates/kernel/profile](../crates/kernel/profile/README.md)): it says how much of
 it fits, and a kernel without it is only slower.
 
@@ -13,6 +13,7 @@ scripts/smb_test.py         # storage in the network, with a Samba of its own th
 scripts/usb-qemu-test.py    # the USB driver with sticks, disks, controllers and keyboards that QEMU makes up
 scripts/ssh_test.py         # the shell over SSH with the real ssh, scp and sftp, without a Pi
 scripts/damage-all.py 600 8  # looks 10 minutes on 8 processors for damaged input that does harm (crates/damage); cargo test tries some thousand cases
+scripts/arm-test.sh         # translated code and the cryptography of https on a made-up ARM processor (qemu-user)
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/stories.sh          # fetches Zork I to III for the image, and checks their sums
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
@@ -68,6 +69,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/jit` | what translators of processors have in common |
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
 | `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
+| `crates/vectrex` | the Vectrex: its 6809, 6522 and AY-3-8912, the beam with its integrators, and how its light becomes a picture; `tools/vectrex/compare.py` runs random programs in it and in MAME |
 | `crates/story` | the Z-machine for text adventures, with its screen and its states; `scripts/stories.sh tests` fetches two more test programs than those it has |
 | `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |

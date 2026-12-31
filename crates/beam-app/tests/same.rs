@@ -12,7 +12,7 @@ fn input() -> emu::Input {
     let mut keys = emu::Keys::default();
     [0x04, 0x29, 0xE1].into_iter().for_each(|k| keys.set(k, true));
     let mouse = emu::Mouse { x: -3, y: 300, wheel: -2, left: true, middle: true, ..Default::default() };
-    emu::Input { pads: [emu::Pad::UP | emu::Pad::START, emu::Pad(0xFFFF)], keys, mouse }
+    emu::Input { pads: [emu::Pad::UP | emu::Pad::START, emu::Pad(0xFFFF)], keys, mouse, sticks: [[0; 2]; 2] }
 }
 
 fn all_told() -> Vec<emu::Told> {
@@ -88,6 +88,9 @@ fn bytes_stay_as_they_are() {
         out
     };
     assert_eq!((bytes(&|out| Layout.put(out)), bytes(&|out| app::Told::Layout(app::Layout::Us).put(out))), (vec![20], vec![12, 1]));
+    // A bit where no button is, and four bytes behind all others: whoever gets none sees no difference.
+    let (before, after) = (bytes(&|out| input().put(out)), bytes(&|out| emu::Input { sticks: [[-128, 127], [3, 0]], ..input() }.put(out)));
+    assert_eq!((after[1], &after[2..before.len()], &after[before.len()..]), (before[1] | 0x80, &before[2..], &[0x80, 0x7F, 3, 0][..]));
 }
 
 #[test]

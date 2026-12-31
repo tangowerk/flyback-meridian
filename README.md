@@ -6,7 +6,7 @@ One user, one app, every cycle.
 ![The start screen: LUNEO BEAM over a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
 
 **Beam** is an operating system of its own for a Raspberry Pi 4 and a tube. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files, the shell and the emulators.
-It plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Macintosh and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
+It plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex, a Macintosh and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
 
 It is for people who still have a CRT TV set, or like a small computer that does one thing at a time: only what is in front runs, and it gets the whole machine. A display with HDMI works as well.
 
@@ -28,7 +28,7 @@ It is for people who still have a CRT TV set, or like a small computer that does
 - For a CRT: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Else a display with HDMI.
 - A USB keyboard, German or US. For games and menus a [controller](docs/controller.md) or a wireless remote will do.
 - Ethernet for all that has to do with the network. There is no Wi-Fi.
-- For the C64, the Amiga, the Macintosh and the Neo Geo their system ROMs, for the Macintosh a system, too, and for the PC a DOS. They are not included, and neither are games. A NES needs nothing.
+- For the C64, the Amiga, the Macintosh, the Neo Geo and the Vectrex their system ROMs, for the Macintosh a system, too, and for the PC a DOS. They are not included, and neither are games. A NES needs nothing.
 
 ## Install
 
@@ -65,7 +65,7 @@ scp game.nes ADDRESS:/games/nes/
 
 | More about | In short |
 |---|---|
-| [Games](docs/games.md) | C64, Amiga 500, NES, Neo Geo, a Macintosh with a 68040 and a PC with a 486, from files or out of a .zip. On a CRT each has the signal of its machine, 50.12 Hz for the C64. States, going back, and pictures ahead for a quicker answer |
+| [Games](docs/games.md) | C64, Amiga 500, NES, Neo Geo, Vectrex, a Macintosh with a 68040 and a PC with a 486, from files or out of a .zip. On a CRT each has the signal of its machine, 50.12 Hz for the C64. States, going back, and pictures ahead for a quicker answer |
 | [Text adventures](docs/stories.md) | Zork I to III are on the card, and it takes any other story for the Z-machine. In amber or green, if you like |
 | [Shell](docs/shell.md) | commands, pipes and scripts as [POSIX](docs/posix.md) has them, an editor and `vi`. What it answers stays alive: open a folder, start a game, move a slider |
 | [Menu bar and screen](docs/screen.md) | for a mouse, a keyboard, a controller or a remote. Place and shape of the picture, test images, effects over HDMI |
@@ -85,12 +85,12 @@ Every game and app runs in a room of its own, guarded by the processor. One that
 **Early: version 0.1.** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. What to know before you begin:
 
 - No Wi-Fi.
-- https works, for `curl`, `wget`, the weather, the radio and other apps. But its cryptography is a pre-release that nobody has audited: don't put passwords through it that matter. [More about it](docs/https.md#what-it-doesnt-promise).
+- https works, for `curl`, `wget`, the weather, the radio and other apps, with rustls and ring. [What it doesn't promise](docs/https.md#what-it-doesnt-promise).
 - HDMI had far less testing than SCART. Its effects and its sound were measured, but hardly seen and heard on a real display.
 - Shares were only tried with Samba and one NAS, not yet with Windows.
 - By Bluetooth an Xbox controller and Apple's keyboard, which is paired with a code, were tried. Others should work, too, also those with Low Energy, and mice; no real one was tried yet.
 - Of the controllers by cable or with a receiver few were tried with a real one: [the list](docs/controller.md#which-ones-work).
-- Neo Geo cartridges with encrypted chips don't run. The PC has no joystick: a controller presses keys there.
+- Neo Geo cartridges with encrypted chips don't run. The Vectrex has no 3D glasses. The PC has no joystick: a controller presses keys there.
 - The programs for the PC (`beam-update`, `beam-mcp`, `beam-record`) are for Linux only.
 - Anybody in your network can read the device's log, and send a picture while it receives. [Use it at home](docs/network.md#safety).
 

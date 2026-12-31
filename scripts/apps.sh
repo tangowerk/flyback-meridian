@@ -25,6 +25,7 @@ list='ringlet 1.0 small
 player 1.0
 viewer 1.0
 neogeo 1.0
+vectrex 1.0 small
 pc 1.1 small
 mac 0.1
 radio 1.0 small
@@ -47,12 +48,13 @@ app() {
     esac
     cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} $needs
 }
-# A helper isn't an app: crates/NAME, a folder for the file, features. Random numbers come from the kernel.
+# A helper isn't an app: crates/NAME, a folder for the file, features. It has parts in C and assembler (vendor/ring).
 helper() {
     name=$1 version=$2 to=$3
     shift 3
     mkdir -p "$to"
-    CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags --cfg getrandom_backend=\"custom\"" \
+    . scripts/c-compiler.sh
+    CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags" \
         cargo build --quiet --release --locked --manifest-path "crates/$name/Cargo.toml" --target-dir target --target $target "$@"
     cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "$to/$name.app"
 }

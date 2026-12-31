@@ -6,17 +6,18 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# All of these to the last digit: who changes one reads what is new there, and docs/https.md first. The provider is a pre-release.
+# All of these to the last digit: who changes one reads what is new there, and docs/https.md first. For the Pi crates/https takes ring from vendor/ring.
 [dependencies]
 luneo-beam-secure = { path = "../secure" }
-rustls = { version = "=0.23.49", default-features = false, features = ["tls12"] }
-rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc", "tls12", "zeroize"] }
-sha2 = { version = "0.11", default-features = false }
+ring = { version = "=0.17.14", default-features = false, features = ["alloc"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "=1.0.12"
 
 [features]
 # `Engine::default` believes only the made-up root of tests/chains.
 test-root = []
+# For tests on another ARM: ring calculates as on the Pi, whose processor has no instructions for AES and SHA-2.
+as-on-the-pi = ["ring/unstable-testing-arm-no-hw"]
 
 # The other side, in tests.
 [dev-dependencies]
