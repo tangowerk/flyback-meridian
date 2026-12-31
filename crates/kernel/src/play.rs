@@ -1923,6 +1923,11 @@ impl Play {
         self.runs().then_some((self.title.as_str(), self.frozen, self.frame))
     }
 
+    /// The number of the program that has the screen: none while the shell is before it.
+    pub fn front(&self) -> Option<u32> {
+        (self.runs() && !self.frozen).then_some(self.id)
+    }
+
     /// See `System::has_super`.
     pub fn has_super(&self) -> bool {
         self.system().is_some_and(System::has_super)

@@ -647,11 +647,11 @@ impl Menu {
         self.note = Some((Note::Message, now + MESSAGE_US + long * LETTER_US));
     }
 
-    /// Call in every turn, with the mode of the display and whether its signal is there. `bar`: that is open. True: it is told from now on, or no more.
-    pub fn follow_mode(&mut self, mode: Mode, stands: bool, bar: bool, now: u64) -> bool {
+    /// Call in every turn, with the mode of the display and whether its signal is there. `front`: the program that has the screen. `bar`: that is open. True: it is told from now on, or no more.
+    pub fn follow_mode(&mut self, mode: Mode, front: Option<u32>, stands: bool, bar: bool, now: u64) -> bool {
         // A message has a place of its own, and one comes with most games. What a key has called has all of the screen.
         let hidden = bar || self.is_open() || self.returns || self.note.is_some_and(|(note, _)| note != Note::Message);
-        self.change.poll(mode, stands, hidden, self.settings.show_mode, now)
+        self.change.poll(mode, front, stands, hidden, self.settings.show_mode, now)
     }
 
     /// The mode that is told now.
@@ -2697,18 +2697,18 @@ mod tests {
             let other = facts(if name == "720p50" { "480p60" } else { "720p50" }).mode;
             let new = || {
                 let mut m = menu();
-                assert!(!m.follow_mode(other, true, false, S - 1) && !m.follow_mode(f.mode, true, false, S));
+                assert!(!m.follow_mode(other, None, true, false, S - 1) && !m.follow_mode(f.mode, None, true, false, S));
                 m
             };
             let mut m = new();
-            assert!(m.follow_mode(f.mode, true, false, SHOWN) && m.told_mode() == Some(f.mode));
+            assert!(m.follow_mode(f.mode, None, true, false, SHOWN) && m.told_mode() == Some(f.mode));
             let told = drawn(&m, size, &f).0;
             // All of it within what every TV set shows, and nothing in the middle.
             let lit: Vec<_> = told.iter().enumerate().filter(|(_, p)| **p != 0).map(|(i, _)| (i % size.0, i / size.0)).collect();
             assert!(!lit.is_empty() && lit.iter().all(|(x, y)| x * 14 >= size.0 && x * 14 <= size.0 * 13 && y * 14 >= size.1 && y * 10 < size.1 * 3), "{name}");
             // A message and the sign of somebody from afar have other places.
             m.tell(format_args!("Goes on where you stopped"), SHOWN);
-            assert!(!m.follow_mode(f.mode, true, false, SHOWN + 1));
+            assert!(!m.follow_mode(f.mode, None, true, false, SHOWN + 1));
             let both = drawn(&m, size, &f).0;
             assert!(both != told && told.iter().zip(&both).all(|(t, b)| *t == 0 || t == b), "{name}");
             m.sign = Some(Sign { name: "somebody".into(), waits: false, beside: None });
@@ -2718,15 +2718,15 @@ mod tests {
             // It goes for good when the volume is changed, a page opens or the bar comes, and after its time.
             for how in 0..4 {
                 let mut m = new();
-                m.follow_mode(f.mode, true, false, SHOWN);
+                m.follow_mode(f.mode, None, true, false, SHOWN);
                 let later = SHOWN + if how == 3 { crate::change::SHOW_US } else { 1 };
                 match how {
                     0 => _ = m.key(VolumeUp, true, later, &f),
                     1 => _ = m.open_sheet(Sheet::Mode, later, &f),
                     _ => (),
                 }
-                assert!(m.follow_mode(f.mode, true, how == 2, later) && m.told_mode().is_none(), "{name} {how}");
-                assert!(!m.follow_mode(f.mode, true, false, later + 1), "{name} {how}");
+                assert!(m.follow_mode(f.mode, None, true, how == 2, later) && m.told_mode().is_none(), "{name} {how}");
+                assert!(!m.follow_mode(f.mode, None, true, false, later + 1), "{name} {how}");
             }
         }
     }

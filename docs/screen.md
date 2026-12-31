@@ -61,7 +61,7 @@ When the mode has changed, two lines in the upper right corner say for three sec
 ```
 
 That is the picture's size, how often it (interlaced: each half of it) comes in a second, how many lines the TV set draws in a second, and which standard that is; signals of arcade boards are neither PAL nor NTSC. Over HDMI it is
-the size and the rate. The time begins a second after the picture is there, as a tube needs a moment. A program that changes fast is told of once, when it has come to rest for four seconds. The menu, the volume and questions go first. *Tell a new mode* in the menu
+the size and the rate. The time begins a second after the picture is there, as a tube needs a moment. Whoever goes from one open program to another is told each time, also if both have the same mode. A program that changes on and on by itself is told of once more when it has come to rest for four seconds. The menu, the volume and questions go first. *Tell a new mode* in the menu
 *View* or `set show-mode off` switches it off.
 
 A signal that could harm a TV set is refused, and each one is measured before it gets to the pins.

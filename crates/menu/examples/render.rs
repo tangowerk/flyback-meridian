@@ -160,9 +160,9 @@ fn main() {
             // As after a change, with a message and somebody from afar.
             menu.tell(format_args!("Goes on where you stopped"), 1_000_000);
             menu.sign = Some(luneo_beam_menu::Sign { name: "pc".into(), waits: false, beside: None });
-            menu.follow_mode(if mode == Mode::Hdmi720p50 { Mode::Hdmi480p60 } else { Mode::Hdmi720p50 }, true, false, 0);
-            menu.follow_mode(mode, true, false, 0);
-            menu.follow_mode(mode, true, false, 1_500_000);
+            menu.follow_mode(if mode == Mode::Hdmi720p50 { Mode::Hdmi480p60 } else { Mode::Hdmi720p50 }, None, true, false, 0);
+            menu.follow_mode(mode, None, true, false, 0);
+            menu.follow_mode(mode, None, true, false, 1_500_000);
         }
         let view = menu.view(size, 1_900_000, 40, &facts);
         // Over something like a picture, stretched to 4:3.
