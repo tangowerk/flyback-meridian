@@ -209,6 +209,12 @@ impl Tube {
         }
     }
 
+    /// Somebody is back at this program: they have read it already.
+    pub fn known(&mut self, id: u32) {
+        self.none();
+        (self.id, self.is_loose) = (Some(id), true);
+    }
+
     /// What there is of it just now, and its number. `None`: everything.
     pub fn coming(&self) -> Option<(&Part, u32)> {
         self.part.as_ref().filter(|_| self.is_behind).map(|p| (p, self.number))

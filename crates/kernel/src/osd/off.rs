@@ -75,7 +75,8 @@ impl Osd {
         self.beam.off = match core::mem::take(&mut self.beam.off) {
             Off::Idle => return,
             Off::Refused(_, since) if now > since + REFUSED_US => Off::Idle,
-            Off::Wanted { anyway, by_shell } => match self.would_lose(shelf) {
+            // The shell has asked about that itself.
+            Off::Wanted { anyway, by_shell } => match self.beam.unsaved.as_ref().filter(|_| !by_shell).map(|file| format!("{file} is still open and isn't saved")).or_else(|| self.would_lose(shelf)) {
                 Some(why) if !anyway => self.refuse(why, by_shell),
                 _ => {
                     println!("switching off");

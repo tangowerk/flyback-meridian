@@ -20,6 +20,8 @@ pub enum Means {
     /// Buttons that a command waits for.
     Answer,
     Guest(Card),
+    /// One of the shell's own that stands still, by its number.
+    Program(u32),
 }
 
 /// What is known of a guest that is shown.
@@ -47,6 +49,17 @@ struct Live {
     cleared: bool,
     /// That all of it needs, by and large.
     bytes: usize,
+}
+
+/// What was in the block of a program that stands still.
+pub struct Laid {
+    block: Block,
+    means: Vec<Means>,
+    status: bool,
+    cleared: bool,
+    bytes: usize,
+    /// Part and choice.
+    focus: Option<(usize, usize)>,
 }
 
 /// Bytes that a part needs, by and large.
@@ -703,6 +716,63 @@ impl Answers {
                 card.open = all.iter().find(|o| o.id == id).map(|o| crate::path::name(&o.folder).into());
                 self.stands(block, part);
             }
+        }
+    }
+
+    /// The line of a command.
+    pub fn typed(&self, id: u32) -> Option<&str> {
+        self.transcript.blocks[self.index(id)?].typed.as_deref()
+    }
+
+    /// Of a program that somebody leaves only a line stays, which leads back to it.
+    pub fn lay_aside(&mut self, id: u32, number: u32, title: &str) -> Laid {
+        let Some(i) = self.index(id) else { return Laid { block: Block::default(), means: Vec::new(), status: false, cleared: false, bytes: 0, focus: None } };
+        let focus = self.transcript.focus.filter(|f| f.block == i).map(|f| (f.part, f.choice));
+        let block = &mut self.change().blocks[i];
+        let line = Block { folder: block.folder.clone(), typed: block.typed.clone(), ..Block::default() };
+        let block = core::mem::replace(block, line);
+        let live = &mut self.live[i];
+        let laid = Laid { block, means: core::mem::take(&mut live.means), status: live.status, cleared: live.cleared, bytes: live.bytes, focus };
+        (live.status, live.cleared, live.bytes) = (false, false, title.len());
+        self.set_focus(None);
+        self.set_back(0);
+        self.shifted = true;
+        self.add(id, Part::Guest { title: title.into(), stands: Stands::Open, lines: vec![] }, Means::Program(number));
+        self.slow.hurry(id);
+        laid
+    }
+
+    fn line_of(&self, number: u32) -> Option<Place> {
+        let find = |l: &Live| l.means.iter().position(|m| matches!(m, Means::Program(n) if *n == number));
+        self.live.iter().enumerate().rev().find_map(|(block, l)| find(l).map(|part| Place { block, part, choice: 0 }))
+    }
+
+    /// It is in front again, below everything that was said meanwhile. Returns the number of its block.
+    pub fn take_up(&mut self, laid: Laid, number: u32) -> u32 {
+        let origin = self.line_of(number).and_then(|p| {
+            self.change().blocks.remove(p.block);
+            self.live.remove(p.block).origin
+        });
+        self.shifted = true;
+        let id = self.push(laid.block, origin);
+        let block = self.live.len() - 1;
+        let live = &mut self.live[block];
+        (live.means, live.status, live.cleared, live.bytes) = (laid.means, laid.status, laid.cleared, laid.bytes);
+        self.set_focus(laid.focus.map(|(part, choice)| Place { block, part, choice }));
+        self.set_back(0);
+        self.slow.hurry(id);
+        self.tube.known(id);
+        id
+    }
+
+    /// `why`: if nobody wanted that.
+    pub fn program_ended(&mut self, number: u32, why: Option<Line>) {
+        let Some(p) = self.line_of(number) else {
+            return why.into_iter().for_each(|why| self.say(why));
+        };
+        self.live[p.block].means[p.part] = Means::Nothing;
+        if let Part::Guest { stands, lines, .. } = &mut self.change().blocks[p.block].parts[p.part] {
+            (*stands, *lines) = (Stands::Gone, why.into_iter().collect());
         }
     }
 

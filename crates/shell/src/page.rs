@@ -107,6 +107,15 @@ impl Page {
         *self.saved != *self.sheet.text()
     }
 
+    /// The name of its file, if that isn't as it is here.
+    pub fn unsaved(&self) -> Option<String> {
+        self.is_changed().then(|| path::name(&self.path).into())
+    }
+
+    pub fn is_saving(&self) -> bool {
+        self.saving
+    }
+
     /// Only waits for keys.
     pub fn is_idle(&self) -> bool {
         !self.saving && self.wish.is_none()

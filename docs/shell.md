@@ -41,6 +41,22 @@ Any USB mouse will do. What lights up under the pointer does something.
 Several lines that are pasted stay several, and none of them runs before Enter. In `edit` they go to the cursor, in `vi` only while letters are typed (`i` first). Ctrl+Shift+C copies again what is
 marked. `ls | clip` copies what a command says, `clip` alone says what was copied, and `clip > file` keeps it.
 
+### Several programs
+
+A program that fills the screen, like `edit`, `vi`, `less`, `mc`, `irc` or a text adventure, is switched like a game. Super+Escape goes from it to the prompt at once, and pressed again back. Super+Tab
+goes round all that is open: the games, these programs, the prompt. Whatever one leaves stands still and stays open just as it was, with its text, its question and its place, also if the text isn't saved.
+
+- In the transcript a line stays of it, and Enter there goes back. `go zork1`, `go notes.txt` and the menu *Apps* do so, too. `ps` and `open` list what stands still, `kill 501` ends it: an open text that
+  isn't saved asks first, but not with `kill -9`.
+- Four of them may stand still. For the fifth one of them has to end first.
+- They really stand still, as a game does: a `top` counts nothing, and what `mc` copies goes on when one is back. Only `irc` stays in the network, and a story still keeps where it is. A call with `ssh` or `telnet`
+  stands still, too, and the other computer may end it after some time.
+- A program from a file stands still as soon as it wants something of Beam. One that only calculates goes on until then.
+- `poweroff`, `reboot` and the menu say so if a text isn't saved. Ctrl+Alt+Del doesn't ask.
+- A line that has ended up in such a program goes on with its own values: what is set at the prompt meanwhile isn't seen there, and the other way round.
+- If a game was started out of `mc`, Super+Escape leads from the game to `mc`, and pressed again back to the game.
+- Whoever works over SSH has the screen that all see. What they have open isn't put aside from the device.
+
 `vi`, `ssh` and `telnet` have the whole screen. There the bar comes with Super+space, or when the pointer is pushed on at the upper edge.
 
 **Pull it down.** The whole picture can be pulled down at its bar, as on an Amiga: hold the left button on the bar between the titles, or on the clock, and pull. Without a mouse: *Pull down* in the menu
@@ -137,8 +153,8 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 |---|---|
 | `run name` | a game, a song, a picture or an app (`ls /apps`). A [text adventure](stories.md) has the shell's own screen. `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
 | `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back. `ls /apps` says if a file doesn't fit this Beam |
-| Super+Escape, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
-| Super+Tab, or select and right shoulder | the next game or app that is open; the shell is one of them |
+| Super+Escape, or Back on a remote over a game | from a game or a program to the prompt and back. It stands still meanwhile |
+| Super+Tab, or select and right shoulder | the next of all that is open: games and apps, [programs of the shell](#several-programs), the prompt |
 | Super+Page Up, or select and left trigger, held | back in the game, and on from where they are let go. Not on a PC, nor on an Amiga with a hard disk |
 | Super+Page Down, or select and right trigger, held | faster than time. Super+End, or select and left shoulder, keeps it so, and ends it |
 | `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
@@ -277,7 +293,7 @@ Four things leave it out:
 - `ps` lists the games and apps that are open, with their numbers, and below them the parts of Beam. STATE is `running`, `frozen`, `stored` (its machine had to make room, its state is on the card) or `hangs`.
   CPU% is the share of one of the four processors in the last second, TIME all of it since the start; of a game that is the processor that computes it, not those that help. `top` shows it again
   and again, what is busy first, until a key is pressed. `kill 3` or `kill gal` ends a game or an app at once, also one that hangs: what it did since its last state is lost, the state stays. `stop` is
-  the gentle way. Parts of Beam can't be ended.
+  the gentle way. [Programs of the shell](#several-programs) that stand still are in the list, too. Parts of Beam can't be ended.
 - `poweroff` (also `shutdown -h now`, `halt`), or *Switch off* in the first menu: games keep their states as with a restart, card, disks and shares are stored, connections and Bluetooth end. Then the screen
   says that the plug can be pulled, for six seconds, and goes dark: the Pi halts. If something can't be stored, because a disk was pulled out, it says so and asks before anything ends. Not in a script. A Pi has no
   switch: to have it back, pull the plug and put it in again. Its red light stays on as long as it has power.

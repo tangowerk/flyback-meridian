@@ -215,6 +215,21 @@ impl State {
         Ok(Self { _names: Some(Rc::new(names)), traps: None, locals: vec![Vec::new(); self.locals.len().min(1)], ..self.clone() })
     }
 
+    /// The same for a prompt, while the line that has this one waits: outside of the functions that line is in.
+    pub fn beside(&self) -> Res<Self> {
+        let mut new = self.copy()?;
+        for (name, old) in self.locals.iter().rev().flat_map(|frame| frame.iter().rev()) {
+            match old {
+                Some(value) => _ = new.vars.insert(name.clone(), value.clone()),
+                None => _ = new.vars.remove(name),
+            }
+        }
+        if !self.locals.is_empty() {
+            (new.args, new.locals) = (Args::default(), Vec::new());
+        }
+        Ok(new)
+    }
+
     /// `set -e`, or `set +e` if not `on`. `name`: that of `set -o name`.
     fn switch(&mut self, letter: char, name: &str, on: bool) -> Res<()> {
         *match (letter, name) {

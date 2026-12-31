@@ -26,6 +26,7 @@ They go into `games/story` on the card, a USB disk or a share. Newer ones are at
 | Key | |
 |---|---|
 | Escape, or Back on a remote | leaves; next time it goes on there |
+| Super+Escape | to the prompt and back, [as with a game](shell.md#several-programs): the story stays open |
 | Page up, page down, the wheel | looks back at what was said |
 | Up, down | the lines you typed before |
 | F9 | colours: white, amber, green, blue. The amber and the green screen have one colour and show no others |

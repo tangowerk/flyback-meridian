@@ -1295,21 +1295,24 @@ impl Play {
         front.into_iter().chain(self.parked.iter().rev().filter(|p| !p.closing).map(|p| Opened { id: p.id, title: &p.title, system: p.system, game: p.memory.game, whole: p.bench.is_some(), room: p.bench.as_ref().map(|b| b.room), state: if p.bench.is_some() { "frozen" } else { "stored" } }))
     }
 
-    /// To the next of all that is open and in memory, at once: the games in the order in which they were opened, then the shell, and round again.
-    pub fn next(&mut self) {
-        if self.wanted.is_some() {
-            return;
-        }
-        let playing = self.runs() && !self.frozen;
+    /// What is open and in memory, so that one can go there at once.
+    pub fn at_hand(&self) -> Vec<u32> {
         let front = self.runs().then_some(self.id);
-        let ids = self.parked.iter().filter(|p| p.bench.is_some() && !p.closing).map(|p| p.id).chain(front);
-        match ids.filter(|id| !playing || *id > self.id).min() {
-            Some(id) if front == Some(id) => _ = self.go_on(),
-            Some(id) => {
-                self.choose(Choice::Open(id), None);
-                self.quick = true;
-            }
-            None => self.freeze(),
+        self.parked.iter().filter(|p| p.bench.is_some() && !p.closing).map(|p| p.id).chain(front).collect()
+    }
+
+    /// Something else is about to come.
+    pub fn is_choosing(&self) -> bool {
+        self.wanted.is_some()
+    }
+
+    /// At once to one of those.
+    pub fn jump(&mut self, id: u32) {
+        if self.runs() && id == self.id {
+            self.go_on();
+        } else {
+            self.choose(Choice::Open(id), None);
+            self.quick = true;
         }
     }
 

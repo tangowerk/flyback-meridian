@@ -71,7 +71,12 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
 /// A text adventure has the screen until it is over.
 pub(crate) async fn story(ctx: &Ctx, found: &Found) -> Res<()> {
     call::needs_person(ctx, "run")?;
-    run(ctx, STORY, Vec::new(), [Word { text: found.path.clone(), quoted: true }].into(), None).await.map(drop)
+    let name = crate::path::name(&found.path);
+    ctx.port.borrow_mut().title = Some(name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_lowercase());
+    let ended = run(ctx, STORY, Vec::new(), [Word { text: found.path.clone(), quoted: true }].into(), None).await.map(drop);
+    // Whoever has started it may go on.
+    ctx.port.borrow_mut().title = None;
+    ended
 }
 
 /// The program, if it is there and Beam's own. What people hear if not says what to do.

@@ -7,12 +7,14 @@ use luneo_beam_home::{BarSpot, Event, Tick};
 use luneo_beam_menu::{Along, Button, Pace, Push};
 use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_usb::{Key, Way};
-use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseButton, NOTCH, Shell};
+use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseButton, NOTCH, Seat, Shell, next_seat};
 
 /// So long without a key, and the start screen comes back.
 const IDLE_US: u64 = 600_000_000;
 /// Once on each card, as text that comes in slowly isn't for everybody.
 const SLOW: &str = "Text comes in at 300 baud, as on a terminal of the 70s. Any key shows the rest at once, baud off ends it for good.";
+/// How often it is looked whether a text that is open was saved, in microseconds.
+const LOOK_US: u64 = 250_000;
 /// How far the pointer is pushed on at the upper edge until the bar comes, in pictures: over a game, whose own pointer often goes there, and
 /// elsewhere.
 const FAR: i32 = 3;
@@ -68,6 +70,12 @@ pub struct Front {
     /// The mouse is moved from afar, where a push into the corner is how a program finds out where the pointer is.
     afar: bool,
     pull: Pull,
+    /// Where Super+Escape came from to the prompt, and leads again.
+    from: Option<Seat>,
+    /// The program of the shell that was behind a game when Super+Escape stopped it: from there it leads to the game again.
+    below: Option<Seat>,
+    /// When the texts were looked at that are open.
+    looked: u64,
     /// Held on the screen of another computer.
     there: Option<MouseButton>,
     pub remote: Remote,
@@ -82,6 +90,9 @@ impl Front {
         Self {
             shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, greeted: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
             pull: Pull::new(),
+            from: None,
+            below: None,
+            looked: 0,
             there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
         }
@@ -113,6 +124,9 @@ impl Front {
             (self.started, self.used, self.intro) = (true, now, false);
         }
         self.keys(keys, free, sender, osd, now);
+        if let Some(button) = osd.take_lead() {
+            self.lead(button, osd, now);
+        }
         if self.shell.is_grabbing() {
             self.mark();
         }
@@ -182,6 +196,13 @@ impl Front {
         self.shell.set_rows(rows.0, rows.1);
         let mut world = osd.world(User::Shell, shelf, audio);
         self.shell.turn(&mut world, columns);
+        if let Some(news) = self.shell.take_news() {
+            osd.tell(format_args!("{news}"));
+        }
+        if osd.is_open() && now > self.looked + LOOK_US {
+            // Only the pages of the menu want to know.
+            (osd.programs, osd.beam.unsaved, self.looked) = (self.shell.standing(), self.shell.unsaved(), now);
+        }
         // What a person reads on the screen, a test has only here. Not in other kernels: names of files are in it.
         if cfg!(feature = "test-keys") && let Some(why) = self.shell.take_complaint() {
             println!("shell: no: {why}");
@@ -254,6 +275,40 @@ impl Front {
         if now > self.logged + 60_000_000 {
             println!("shell: longest turn {} us, {} lines drawn; pull: {} us", core::mem::take(&mut self.longest), self.home.take_lines(), self.pull.take_longest());
             self.logged = now;
+        }
+    }
+
+    /// Super+Tab goes round all that is open: games, programs of the shell and the prompt. Super+Escape goes to the prompt and back.
+    fn lead(&mut self, button: Button, osd: &mut Osd, now: u64) {
+        let Some(games) = osd.games() else { return };
+        let programs = self.shell.programs();
+        let at = osd.front().map_or_else(|| self.shell.seat(), Seat::Game);
+        let is_there = |s: &Seat| match s {
+            Seat::Game(id) => games.contains(id),
+            Seat::Program(n) => programs.contains(n),
+            Seat::Prompt => false,
+        };
+        let (from, below) = (self.from.take().filter(is_there), self.below.take());
+        let to = match (button, at) {
+            (Button::Next, _) => next_seat(&games, &programs, at),
+            // The shell is as somebody left it: they may have started the game from the files there.
+            (_, Seat::Game(_)) => {
+                self.below = Some(self.shell.seat()).filter(|s| *s != Seat::Prompt);
+                self.below.unwrap_or(Seat::Prompt)
+            }
+            (_, Seat::Program(_)) => from.filter(|_| below == Some(at)).unwrap_or(Seat::Prompt),
+            (_, Seat::Prompt) => from.or(osd.frozen().map(Seat::Game)).or(self.shell.standing().last().map(|s| Seat::Program(s.1.number))).unwrap_or(Seat::Prompt),
+        };
+        if to == Seat::Prompt || self.below.is_some() {
+            self.from = Some(at).filter(|s| *s != Seat::Prompt);
+        }
+        if let Seat::Game(id) = to {
+            return osd.jump(Some(id));
+        }
+        osd.jump(None);
+        self.shell.go_to(to);
+        if to != at {
+            (self.started, self.used, self.intro) = (true, now, false);
         }
     }
 

@@ -1,14 +1,15 @@
 //! `ps`, `top` and `kill`: what is at work, and how to end what doesn't end by itself.
 
 use crate::{
-    commands::{is_seen, none, opened, say_all},
+    aside::Standing,
+    commands::{Meant, is_seen, meant, none, say_all},
     info,
     less::{self, How, Pager},
     path,
     streams::Input,
     table::how_to,
     text,
-    work::{Ctx, Res},
+    work::{Ctx, Res, idle},
 };
 use alloc::{format, string::String, vec::Vec};
 use core::{future::poll_fn, task::Poll};
@@ -37,13 +38,22 @@ fn rows(tasks: &[Task], wide: bool) -> Vec<String> {
     rows
 }
 
+/// Games and apps, then the shell's programs that stand still, then the parts of Beam.
+async fn tasks(ctx: &Ctx) -> Vec<Task> {
+    let mut tasks = ctx.now(|w| w.tasks()).await;
+    let programs: Vec<Task> = ctx.port.borrow().rack.borrow().all.iter().map(|o| Task { id: Some(o.number), name: o.title.clone(), state: o.state(), memory: None, spent: None, share: 0 }).collect();
+    let at = tasks.iter().position(|t| t.id.is_none()).unwrap_or(tasks.len());
+    tasks.splice(at..at, programs);
+    tasks
+}
+
 pub async fn ps(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     // `ps aux` and the like: here it is always all of it.
     let is_known = |w: &str| w.chars().all(|c| "aefluwx".contains(c));
     if let Some(word) = words.iter().find(|w| !is_known(w)) {
         return Err(format!("ps: {word}? It shows everything: ps | grep {word}"));
     }
-    let tasks = ctx.now(|w| w.tasks()).await;
+    let tasks = tasks(ctx).await;
     let mut rows = rows(&tasks, !is_seen(ctx) || ctx.columns >= WIDE);
     if is_seen(ctx) {
         // A long title would take a line of its own.
@@ -54,7 +64,7 @@ pub async fn ps(ctx: &Ctx, words: &[&str]) -> Res<Input> {
 
 /// What is busy stands above, then what may be ended, each with as much of it as there is room for.
 async fn sight(ctx: &Ctx, wide: bool) -> Res<String> {
-    let mut tasks = ctx.now(|w| w.tasks()).await;
+    let mut tasks = tasks(ctx).await;
     tasks.sort_by_key(|t| (core::cmp::Reverse(t.share), t.id.is_none()));
     let memory = ctx.now(|w| w.memory()).await;
     let memory: Vec<_> = memory.iter().map(|(name, used, all)| format!("{name} {} of {}", text::size(*used), text::size(*all))).collect();
@@ -88,16 +98,43 @@ pub async fn top(ctx: &Ctx, every: Option<&str>, times: Option<&str>, once: bool
     Ok(none())
 }
 
-pub async fn kill(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
-    // `kill -15 3`: there is only one way here.
+/// Ends a program of the shell that stands still. What is said about it, `None`: it stays.
+pub async fn end(ctx: &Ctx, command: &str, one: Standing, anyway: bool) -> Res<Option<String>> {
+    let (title, number) = (&one.title, one.number);
+    if let Some(file) = one.unsaved.as_ref().filter(|_| !anyway) {
+        if ctx.sure || !is_seen(ctx) {
+            return Err(format!("{command}: {file} isn't saved: go {number} leads there, kill -9 {number} gives it up"));
+        }
+        if ctx.ask(format!("{file} isn't saved. What was typed since is lost."), &["Keep it open", "End it"]).await != 1 {
+            return Ok(None);
+        }
+    }
+    ctx.port.borrow().rack.borrow_mut().ends.push(number);
+    // It is gone in the same turn.
+    idle().await;
+    Ok(Some(match &one.unsaved {
+        Some(file) => format!("{title} is ended, and {file} is as it was saved last."),
+        None => format!("{title} is ended."),
+    }))
+}
+
+pub async fn kill(ctx: &Ctx, words: Vec<String>, anyway: bool) -> Res<Input> {
+    // `kill -15 3`: there is only one way here, but -9 doesn't ask.
     let names: Vec<String> = words.into_iter().filter(|w| !w.strip_prefix('-').is_some_and(|n| n.parse::<u8>().is_ok())).collect();
     if names.is_empty() {
         return Err(format!("kill: which one? ps shows them. {}", how_to("kill")));
     }
     let mut said = Vec::new();
     for name in names {
-        let open = match opened(ctx, "kill", &name).await {
-            Ok(open) => open,
+        let open = match meant(ctx, "kill", &name).await {
+            Ok(Meant::Game(open)) => open,
+            Ok(Meant::Program(one)) => {
+                match end(ctx, "kill", one, anyway).await {
+                    Ok(words) => said.extend(words),
+                    Err(why) => ctx.fault(why),
+                }
+                continue;
+            }
             Err(why) => {
                 let n = name.clone();
                 let is_part = ctx.now(move |w| w.tasks().iter().any(|t| t.id.is_none() && path::same(&t.name, &n))).await;

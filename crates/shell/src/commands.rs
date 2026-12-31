@@ -2,6 +2,7 @@
 
 use crate::{
     complete::Names,
+    aside::Standing,
     filters::{self, Cut, Find, Tee, Test, Tr, Uniq, Wanted},
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
@@ -252,7 +253,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(0)?;
             crate::tasks::top(ctx, args.value('d'), args.value('n'), args.has('b')).await
         }
-        "kill" => crate::tasks::kill(ctx, args.words.into_iter().map(|w| w.text).collect()).await,
+        "kill" => {
+            let anyway = args.has('9');
+            crate::tasks::kill(ctx, args.words.into_iter().map(|w| w.text).collect(), anyway).await
+        }
         "uptime" => {
             args.at_most(0)?;
             info::uptime(ctx, args.has('p'), args.has('s')).await
@@ -754,6 +758,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             if ctx.sure && !ctx.elsewhere {
                 return Err("reboot: not in a script, it might never end".into());
             }
+            if !may_lose(ctx, "reboot", &["Not now", "Restart anyway"]).await? {
+                return Ok(none());
+            }
             ctx.world(|w| w.restart()).await.map_err(|f| format!("reboot: {f}"))?;
             Ok(say("It restarts"))
         }
@@ -828,20 +835,27 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "open" => {
             args.at_most(0)?;
             let open = ctx.now(|w| w.opened()).await;
-            if open.is_empty() {
+            let programs: Vec<String> = ctx.port.borrow().rack.borrow().all.iter().rev().map(|o| format!("{}: {}, go {}", o.title, o.state(), o.number)).collect();
+            if open.is_empty() && programs.is_empty() {
                 return Ok(say("Nothing is open. run starts a game or an app."));
             }
+            let programs = programs.into_iter().map(|p| Thing::Row(text::line(Ink::Normal, p), None));
             Ok(Fixed::of(open.into_iter().map(|o| {
                 let entry = Entry { name: path::name(&o.folder).into(), kind: Kind::Folder, size: 0, time: 0 };
                 let note = format!("{}{}", o.what, if o.front { ", in front" } else if o.whole { "" } else { ", on the card" });
                 Thing::Entry(Found { note: Some(note), ..Found::new(o.folder, entry) })
-            })))
+            }).chain(programs)))
         }
         "go" => {
             go(ctx, args.name()).await
         }
         "save" | "load" => places(ctx, args).await,
         "stop" => {
+            if let Some(name) = args.name()
+                && let Meant::Program(one) = meant(ctx, "stop", &name).await?
+            {
+                return Ok(crate::tasks::end(ctx, "stop", one, false).await?.map_or(none(), say));
+            }
             let title = match args.name() {
                 None => {
                     let title = ctx.now(|w| w.guest()).await.ok_or("stop: nothing is running")?.title;
@@ -2370,6 +2384,30 @@ pub async fn opened(ctx: &Ctx, command: &str, typed: &str) -> Res<Open> {
     }
 }
 
+/// What is open: a game or an app, or a program of the shell that stands still.
+pub enum Meant {
+    Game(Open),
+    Program(Standing),
+}
+
+/// The one that is meant, as with `opened`.
+pub async fn meant(ctx: &Ctx, command: &str, typed: &str) -> Res<Meant> {
+    let find = |whole| ctx.port.borrow().rack.borrow().find(typed, whole).cloned();
+    if let Some(one) = find(true) {
+        return Ok(Meant::Program(one));
+    }
+    match opened(ctx, command, typed).await {
+        Ok(open) => Ok(Meant::Game(open)),
+        Err(why) => find(false).map(Meant::Program).ok_or(why),
+    }
+}
+
+/// It comes when this line is over.
+fn bring(ctx: &Ctx, number: u32) -> Input {
+    ctx.port.borrow().rack.borrow_mut().bring = Some(number);
+    none()
+}
+
 /// `save` and `load`: the places for states of an open game.
 async fn places(ctx: &Ctx, mut args: Args) -> Res<Input> {
     const PLACES: u8 = 8;
@@ -2421,9 +2459,19 @@ async fn places(ctx: &Ctx, mut args: Args) -> Res<Input> {
 
 async fn go(ctx: &Ctx, name: Option<String>) -> Res<Input> {
     let wanted = match name {
-        Some(name) => Some(opened(ctx, "go", &name).await?),
+        Some(name) => match meant(ctx, "go", &name).await? {
+            Meant::Game(open) => Some(open),
+            Meant::Program(one) => return Ok(bring(ctx, one.number)),
+        },
         // Without one in front the one used last is meant.
-        None => ctx.now(|w| w.opened()).await.into_iter().next().filter(|o| !o.front),
+        None => {
+            let open = ctx.now(|w| w.opened()).await;
+            let last = ctx.port.borrow().rack.borrow().all.last().map(|o| o.number);
+            if let Some(number) = last.filter(|_| open.is_empty()) {
+                return Ok(bring(ctx, number));
+            }
+            open.into_iter().next().filter(|o| !o.front)
+        }
     };
     ctx.port.borrow_mut().leaving = true;
     let gone = match wanted.filter(|o| !o.front) {
@@ -2795,10 +2843,23 @@ pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
 /// The card's own speed is 12 MB/s.
 const BYTES_A_SECOND: u64 = 8_000_000;
 
+/// Whether it may go on: a text in a program that stands still may not be on the card yet.
+async fn may_lose(ctx: &Ctx, command: &str, buttons: &[&str]) -> Res<bool> {
+    let open = ctx.port.borrow().rack.borrow().all.iter().find_map(|o| Some((o.unsaved.clone()?, o.number)));
+    let Some((file, number)) = open else { return Ok(true) };
+    if ctx.sure || !is_seen(ctx) {
+        return Err(format!("{command}: {file} is still open and isn't saved: go {number} leads there, kill -9 {number} gives it up"));
+    }
+    Ok(ctx.ask(format!("{file} is still open and isn't saved."), buttons).await == 1)
+}
+
 /// It asks before something is lost, if there is somebody to be asked.
 async fn power_off(ctx: &Ctx) -> Res<Input> {
     if ctx.sure && !ctx.elsewhere {
         return Err("poweroff: not in a script: nobody could switch it on again from here".into());
+    }
+    if !may_lose(ctx, "poweroff", LOSE).await? {
+        return Ok(none());
     }
     let mut anyway = false;
     while let Err(why) = ctx.world(move |w| w.power_off(anyway)).await {

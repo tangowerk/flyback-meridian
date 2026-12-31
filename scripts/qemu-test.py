@@ -8837,6 +8837,78 @@ def test_files():
         assert (out / "home/from/made").is_dir()
 
 
+def aside(me, qmp_path, wait, port):
+    """Programs of the shell are switched like games: a text that isn't saved, a story and a game, with the keys at the device."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press, (answered, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
+    me.call(ssh_ports[port])
+    time.sleep(1)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    there = ssh_test.Terminal(me)
+    there.until("^/", 60)
+    super_tab = "=2b+e3"
+    game = lambda frozen: ask("guest|", f'Ok("Some(Guest {{ title: \\"Probe\\", folder: \\"/c64\\", frozen: {frozen}')
+    press(*typed("edit /home/notes.txt"), ENTER, "@1", *typed("not saved"), "@0.5")
+    there.until(r"^ *1 not saved", 30)
+    # To the prompt and back, and what was typed is still there.
+    press(TO_SHELL)
+    there.until(r"edit notes\.txt stands still", 30)
+    press(*typed("echo at the prompt"), ENTER)
+    there.until(r"^at the prompt", 30)
+    press(TO_SHELL)
+    there.until(r"^ *1 not saved", 30)
+    press(*typed(" yet"))
+    there.until(r"^ *1 not saved yet", 30)
+    press(TO_SHELL, "@1", *typed("run czech"), ENTER)
+    there.until(r"MORE", 60)
+    press(TO_SHELL, "@1", *typed("ps"), ENTER)
+    there.until(r"501 frozen .*edit notes\.txt", 30)
+    there.until(r"502 (frozen|running) .*czech", 30)
+    press(*typed("run /games/c64/probe.prg"), ENTER)
+    assert wait("it has begun", timeout=60), "no game"
+    time.sleep(1)
+    # Round all that is open, twice: the text, the story, the prompt, the game.
+    for _ in range(2):
+        press(super_tab)
+        there.until(r"^ *1 not saved yet", 30)
+        game("true")
+        press(super_tab)
+        there.until(r"MORE", 30)
+        press(super_tab, "@0.5", *typed("echo round"), ENTER)
+        there.until(r"^round", 30)
+        press(super_tab, "@0.5")
+        game("false")
+    # From the game to the shell and back.
+    press(TO_SHELL, "@0.5")
+    game("true")
+    press(TO_SHELL, "@0.5")
+    game("false")
+    press(TO_SHELL, "@0.5", *typed("reboot"), ENTER)
+    there.until(r"notes\.txt is still open and isn't saved", 30)
+    screenshot(qmp_path, "qemu-aside")
+    press(ESCAPE, "@0.5", *typed("kill -9 501 502"), ENTER)
+    there.until(r"czech is ended", 30)
+    quiet(answered)
+
+
+ASIDE_CARD = ROOT / "target/test-aside-card.img"
+
+
+def test_aside():
+    fill_states(ASIDE_CARD)
+    add_commands(ASIDE_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        me, tmp = ssh_test.Pc(folder, "me", 0), pathlib.Path(folder, "card")
+        for name, data in {"ssh/authorized_keys": pathlib.Path(f"{me.key}.pub").read_bytes(), "home/notes.txt": b"", "games/story/Czech.z5": (ROOT / "crates/story/tests/czech.z5").read_bytes()}.items():
+            (tmp / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / name).write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-o", "-i", f"{ASIDE_CARD}@@1048576", tmp / "home", tmp / "ssh", tmp / "games", "::"], check=True)
+        log = run("aside", "keys", "ready", functools.partial(aside, me), ("-drive", f"if=sd,format=raw,file={ASIDE_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(ASIDE_CARD)
+
+
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
 KEYBOARD_CARD = ROOT / "target/qemu-keyboard.img"
 SLOW_CARD = ROOT / "target/qemu-slow.img"
@@ -9644,7 +9716,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -9660,7 +9732,7 @@ make_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -9674,7 +9746,7 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh", "others"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
-elif {"autoexec", "classics", "story", "tools"} & set(sys.argv[1:]):
+elif {"autoexec", "classics", "story", "aside", "tools"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", "commands"], check=True, stdout=subprocess.DEVNULL)
 if "vectrex" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "vectrex"], check=True, stdout=subprocess.DEVNULL)
