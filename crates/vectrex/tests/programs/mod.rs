@@ -341,6 +341,42 @@ again:  ldx #$4000
         bra wave
 ";
 
+/// Shows a film (crates/vectrex/src/film.rs), a piece a picture. Ours have the number of lines in a piece, its own number, and for each line where it begins
+/// and where it goes to from there: up and to the right.
+const FILM: &str = "
+        fcb 'g, $20, 'G, 'C, 'E, $20, $80, 0
+        org $0010
+main:   lda #2
+        sta $7FFF
+        lda $4000
+        sta $C8A0
+        ldu #$4003
+each:   ldd ,u++
+        jsr place
+        ldd ,u++
+        jsr line
+        dec $C8A0
+        bne each
+        jsr wait
+        bra main
+";
+
+/// So many pieces: a square that grows and shrinks, and a line through it that turns.
+pub fn film(pieces: usize) -> Vec<u8> {
+    (0..pieces).flat_map(|i| {
+        let size = (i % 64).abs_diff(32) as u8 + 8;
+        let turn = i as f32 / 20.0;
+        let (up, right) = ((turn.sin() * 50.0) as i8, (turn.cos() * 50.0) as i8);
+        let mut piece = vec![5, i as u8, (i >> 8) as u8];
+        let less = size.wrapping_neg();
+        for line in [[less, less, 2 * size, 0], [size, less, 0, 2 * size], [size, size, less.wrapping_mul(2), 0], [less, size, 0, less.wrapping_mul(2)], [0, 0, up as u8, right as u8]] {
+            piece.extend(line);
+        }
+        piece.resize(luneo_beam_vectrex::film::PIECE, 0);
+        piece
+    }).collect()
+}
+
 fn with_names(text: &str, from: u16, size: usize, more: &[(&str, u16)]) -> Vec<u8> {
     let names: String = more.iter().map(|(name, at)| format!("{name}: equ {at}\n")).collect();
     assemble(&format!("{NAMES}{names}{text}"), from, size, 0xD0)
@@ -363,6 +399,10 @@ fn cart(text: &str, size: usize) -> Vec<u8> {
 
 pub fn probe() -> Vec<u8> {
     cart(PROBE, 0x100)
+}
+
+pub fn film_player() -> Vec<u8> {
+    cart(FILM, 0x80)
 }
 
 pub fn heavy() -> Vec<u8> {

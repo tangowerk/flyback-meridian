@@ -4555,6 +4555,11 @@ def vectrex(turn, qmp_path, wait, port):
     first = counter()
     sees("the game in the ROM", "peek|/vectrex/memory|51328", lambda text: int(text[:2], 16) != first)
     shows("the game in the ROM")
+    if turn == 2:
+        # A film that is larger than any cartridge: further than what is read at once.
+        ask("start|/games/vectrex/Film.vec", 'Ok("done")')
+        sees("the film", "peek|/vectrex/memory|16385", lambda text: 200 < int.from_bytes(bytes.fromhex(text[:4]), "little") < 600, 90)
+        shows("the film")
     ask(f"start|{probe}", 'Ok("done")')
     # Buttons, whose lines are low, and the way of the stick: to the right, up.
     sees("nothing held", seen, lambda text: text[:6] == "ff0000", 60)
@@ -4614,6 +4619,10 @@ def test_vectrex():
         shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games / "Plain.bin")
         shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games.parent / "Plain.bin")
         shutil.copytree(ROOT / f"boot/card{HOMEBREW}", games / "Homebrew")
+        shutil.copy(ROOT / "crates/vectrex/programs/film.bin", games / "Film.vec")
+        # Each piece: one line, its number, where that begins and where it goes.
+        pieces = (bytes([1, i & 255, i >> 8, i % 100, 0xE0, 0, 0x40]).ljust(1536, b"\0") for i in range(600))
+        (games / "vec.bin").write_bytes(b"".join(pieces))
         shutil.copy(ROOT / "crates/vectrex/programs/rom.bin", roms / "vectrex.rom")
         for turn in range(4):
             bring = [[games.parent], None, [roms.parent], []][turn]

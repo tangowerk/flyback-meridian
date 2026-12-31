@@ -186,6 +186,15 @@ The left stick of a controller counts as far as it is pushed, the cross is a sti
 
 Over HDMI all 576 lines are shown at once.
 
+### Films
+
+A film doesn't fit a cartridge. For the flash cartridges of Sprite_tm and VEXTREME it comes as two files: a small program, and `vec.bin`, of any size. Put both into one folder, `games/vectrex/My film` for example, and start the
+program; `vec.bin` keeps its name. Beam brings no films.
+
+For who writes such a program: a 2 written to `$7FFF` puts the next 1536 bytes of `vec.bin` at `$4000`. They are there with the next instruction: if the card is too slow, the whole machine stands still until then. After the last
+whole piece comes the first one again. What is in a piece is the program's business. Cartridges of more than 32 KB can't do this, and nothing else of those flash cartridges is there: no menu, no lights, no writing. The files with the
+ending `v4e` for a VecFever are something else and don't run.
+
 ### Free games
 
 Seven games and six small demos that their authors let everybody pass on are on the card image, in `games/vectrex/Homebrew`. They need the machine's ROM like all others.
