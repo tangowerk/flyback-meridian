@@ -88,6 +88,8 @@ impl Store {
                 self.asks = [SYSTEM, SSH, Ask::WriteSecret(LOGIN, seed)].into();
             }
         }
+        let door = world.door();
+        door.storing = door.ready && !self.asks.is_empty();
         let Some(ask) = self.asks.front_mut() else { return };
         let done = match ask {
             Ask::Secret(path) => {

@@ -11,7 +11,7 @@ use luneo_beam_emu::{System, answer::MOST_STATE};
 use luneo_beam_files::LOST;
 use luneo_beam_games::{Files, Library, Load, State, Stored};
 use luneo_beam_files::wait;
-use luneo_beam_home::{Answer, Fault, Kind, places};
+use luneo_beam_home::{Answer, Fault, Kind, Make, places};
 use luneo_beam_menu::{FILE_LEN, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
@@ -446,6 +446,24 @@ pub fn receive(trial: bool) -> bool {
 /// The name in the network that config.txt gives, if it does. `Err`: nobody can read it.
 pub fn name(trial: bool) -> Result<Option<String>, Error> {
     with_card(|root| Ok(config::name(Config::read(root, if trial { TRIAL } else { CONFIG })?.text()).map(String::from)))
+}
+
+/// What runs here. Takes milliseconds.
+pub fn make(origin: restart::Origin) -> Make {
+    let started = match origin {
+        restart::Origin::Ram => None,
+        restart::Origin::Card => with_card(|root| Config::read(root, CONFIG)).ok(),
+        restart::Origin::Trial => with_card(|root| Config::read(root, TRIAL)).ok(),
+    };
+    let text = started.as_ref().map(Config::text).unwrap_or_default();
+    Make {
+        codename: luneo_beam_intro::release().into(),
+        built: Some(config::build(text)).filter(|b| *b > 0),
+        kernel: config::kernel(text).map_or("", |k| config::KERNELS[k]).into(),
+        on_trial: origin == restart::Origin::Trial,
+        from_usb: crate::seat::is_usb(),
+        board: crate::mailbox::property(crate::mailbox::BOARD_REVISION, [0]).map_or(0, |[board]| board),
+    }
 }
 
 /// The build that always starts.

@@ -200,13 +200,13 @@ const SAME: &[(&str, &str)] = &[
     ("ncftp lftp", "ftp"),
     ("cls", "clear"),
     ("info", "help"),
+    ("version winver neofetch fastfetch lsb_release", "ver"),
     ("md5", "md5sum"),
     ("sha256", "sha256sum"),
 ];
 
 /// What others call it where it isn't quite the same: nobody is surprised by what it does here.
 pub const NEARLY: &[(&str, &str)] = &[
-    ("sync", "eject"),
     ("smbclient cifs samba smb nas net", "mount"),
     ("mkfs fdisk parted sfdisk diskpart", "format"),
     ("pause", "freeze"),
@@ -343,8 +343,8 @@ const FILES: &[Command] = &[
         .more(&["The first word goes without its -, too. Links and names that no file can have here are left out, and told."]),
     row("cpio", "cpio -o|-i|-t|-p [-d] [-u] [-v] [-H newc|odc] [-F file] [-D folder] [folder|name ...]", "files into one, by names from the pipe, and out again").how(FILTER)
         .options("-o  makes one of the files whose names come through the pipe\n-i  takes all out of it, or only what fits these names\n-t  lists what is in it\n-p  copies the files, whose names come, into this folder\n-F file  the archive; else the pipe\n-H form  writes newc, or the old odc; it knows by itself what it reads\n-c  the same as -H newc\n-d  makes folders that are missing\n-u  also over files that are as new, or newer\n-v  says each name\n-0  a zero byte ends each name, as find -print0 has it\n-D folder  works there, not where you are\n-q  doesn't say how many files it were\n-m -a -B  taken")
-        .examples("find . | cpio -o > all.cpio\ncpio -id < all.cpio\ncpio -itv -F all.cpio\nfind . -name \"*.d64\" | cpio -pd /usb/STICK/disks")
-        .more(&["An archive may be packed with gzip: it is read as it is. Links and devices are left out, and told; a file with several names is there several times.", "It asks nothing. What is there and as new stays, unless you say -u."]),
+        .examples("find . | cpio -o > all.cpio\ncpio -id < all.cpio")
+        .more(&["cpio -itv -F all.cpio shows what is in one, find . -name \"*.d64\" | cpio -pd /usb/STICK/disks copies these files with their folders.", "An archive may be packed with gzip: it is read as it is. Links and devices are left out, and told; a file with several names is there several times.", "It asks nothing. What is there and as new stays, unless you say -u."]),
     row("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below").how(FINDS | RAW)
         .options("-name -iname pattern  names like this\n-path pattern  the whole path\n-type f|d  files, or folders\n-size +100k  larger; -100k: smaller\n-mtime -7  changed in the last 7 days; +7: before\n-newer file  changed after this one\n-empty  nothing is in it\n-mindepth -maxdepth n  so many folders deep\n-prune  doesn't go into it\n-print -print0  show it\n-exec -ok command {} ;  runs it for each\n-delete  removes them\n-a -and  both; it is so anyway\n-o -or  one of both\n-not  the opposite, as !")
         .examples("find / -name \"*.sid\"\nfind . -name \"*.txt\" -mtime -7"),
@@ -356,6 +356,9 @@ const FILES: &[Command] = &[
         .examples("df\ndf /usb/STICK"),
     row("usb", "usb", "what is plugged in").how(NO_FILES),
     row("eject", "eject [name]", "store everything on a USB stick, so that it can be pulled out").examples("eject\neject HOLIDAY"),
+    row("sync", "sync [name ...]", "wait until all that was written is really stored").how(FINDS)
+        .examples("sync\nsync /usb/STICK && echo done")
+        .more(&["Alone it is for the card, all sticks and all storage in the network. A stick may still be pulled out only after eject."]),
     row("format", "format [disk [fat32|exfat|system] [name]]", "erase a USB disk and make it new")
         .examples("format  # shows them, with numbers\nformat 1 system T7  # for Beam without a card")
         .more(&["It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB, and Beam can start from it. exfat: larger files, PCs and newer TV sets. The table is MBR.", "system: two partitions. A small one with FAT32, BEAM-SYSTEM, that Beam can start from, and all the rest with exFAT, which gets the name, for games and states. Another computer then has nothing to write where the system is.", "What has a game open can't be formatted, nor the card that Beam starts from."]),
@@ -521,6 +524,8 @@ const DEVICE: &[Command] = &[
     row("uname", "uname [-a] [-s] [-n] [-r] [-m]", "what system this is").how(NO_FILES)
         .options("-a  all of it\n-s  the system\n-n  the name in the network\n-r  the version\n-m  the processor")
         .examples("uname -a\nuname -n"),
+    row("ver", "ver", "which Beam this is, since when, and on what Pi").how(NO_FILES)
+        .more(&["The name of the version, when it was built, the file it was started from (kernel8.img and kernelb.img take turns with each update), and the Raspberry Pi. uname -r has the bare version, for scripts."]),
     row("hostname", "hostname [-I]", "what it is called in the network").how(NO_FILES)
         .options("-I  its address")
         .examples("hostname\nhostname -I")

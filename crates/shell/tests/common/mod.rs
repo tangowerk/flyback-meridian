@@ -83,6 +83,9 @@ pub struct Fake {
     /// Names of sticks: `/usb/NAME`. What was written there and isn't stored yet.
     pub sticks: Vec<String>,
     pub unstored: Vec<String>,
+    /// How often all was stored.
+    pub synced: usize,
+    pub make: Make,
     pub erased: Vec<(u32, Format)>,
     pub home: Where,
     /// What it was set to.
@@ -422,6 +425,8 @@ impl Fake {
             zone: Zone::Utc,
             sticks: Vec::new(),
             unstored: Vec::new(),
+            synced: 0,
+            make: Make::default(),
             erased: Vec::new(),
             home: Where::Card,
             homes: Vec::new(),
@@ -776,6 +781,17 @@ impl World for Fake {
         slowly!(self, "settle {path}");
         self.unstored.clear();
         Poll::Ready(Ok(()))
+    }
+
+    fn sync(&mut self) -> Answer<()> {
+        slowly!(self, "sync");
+        self.synced += 1;
+        self.unstored.clear();
+        Poll::Ready(Ok(()))
+    }
+
+    fn make(&self) -> Make {
+        self.make.clone()
     }
 
     fn doubt(&mut self, path: &str) -> Answer<()> {

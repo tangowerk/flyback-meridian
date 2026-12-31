@@ -114,6 +114,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         osd.change_nothing();
     }
     osd.beam.receive(cfg!(feature = "receive") || card::receive(boot.origin == restart::Origin::Trial));
+    osd.beam.make = card::make(boot.origin);
     let mut front = Front::new(&display, &osd, boot.origin);
     let mut next_words = 0;
     // SAFETY: the caller calls once.

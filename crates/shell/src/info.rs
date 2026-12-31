@@ -254,6 +254,40 @@ pub async fn uname(ctx: &Ctx, flags: &Flags) -> Input {
     say(words.join(" "))
 }
 
+pub async fn ver(ctx: &Ctx) -> Input {
+    let make = ctx.now(|w| w.make()).await;
+    let name = if make.codename.is_empty() { String::new() } else { format!(" \"{}\"", make.codename) };
+    let mut lines = vec![format!("Beam {}{name}", env!("CARGO_PKG_VERSION"))];
+    // As it was where it was built: the clock here has nothing to do with it.
+    lines.extend(make.built.map(|at| {
+        let at = Zone::default().local(at);
+        format!("built {} {} UTC", text::date(at), text::clock(at))
+    }));
+    lines.push(match make.kernel.as_str() {
+        "" => "started from RAM".into(),
+        file => format!("{file} on the {}{}", if make.from_usb { "USB disk" } else { "card" }, if make.on_trial { ", on trial" } else { "" }),
+    });
+    if make.board != 0 {
+        lines.push(board(make.board));
+    }
+    say_all(lines)
+}
+
+/// From the number that is burnt into each: what it is, its revision and its memory.
+fn board(code: u32) -> String {
+    const NAMES: [(u32, &str); 5] = [(0x11, "4 Model B"), (0x13, "400"), (0x14, "Compute Module 4"), (0x15, "Compute Module 4S"), (0x17, "5")];
+    // Before 2012 it was only a number.
+    if code & 1 << 23 == 0 {
+        return format!("Raspberry Pi ({code:x})");
+    }
+    let name = NAMES.iter().find(|n| n.0 == code >> 4 & 0xFF).map_or("", |n| n.1);
+    let memory = match code >> 20 & 7 {
+        n @ 0..2 => format!("{} MB", 256 << n),
+        n => format!("{} GB", 1 << (n - 2)),
+    };
+    format!("Raspberry Pi {name} 1.{}, {memory} ({code:x})", code & 15).replace("  ", " ")
+}
+
 pub async fn hostname(ctx: &Ctx, address: bool) -> Res<Input> {
     let (name, at) = ctx.now(|w| (w.door().name.clone(), w.door().address.clone())).await;
     if address { at.map(say).ok_or_else(|| "hostname: there is no address yet".into()) } else { Ok(say(name)) }

@@ -25,6 +25,23 @@ pub struct Room {
     pub about: bool,
 }
 
+/// What of Beam runs here, and on what.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Make {
+    /// Of this release, for people.
+    pub codename: String,
+    /// When it was built, seconds since 1970; `None`: nobody knows.
+    pub built: Option<u64>,
+    /// The file it was started from. Empty: from RAM.
+    pub kernel: String,
+    /// It runs once, until it has shown that it can.
+    pub on_trial: bool,
+    /// Started from a disk at USB.
+    pub from_usb: bool,
+    /// As the Pi's firmware tells it, 0: unknown.
+    pub board: u32,
+}
+
 /// What a new partition for the whole card would bring, in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Growth {
@@ -266,6 +283,13 @@ pub trait World {
     /// Whether everything that was written at this path is there for good: a stick may still be busy with it.
     fn settle(&mut self, _path: &str) -> Answer<()> {
         Poll::Ready(Ok(()))
+    }
+    /// Whether that is so for all of the card, with what Beam itself has still to write there: states, settings and lists.
+    fn sync(&mut self) -> Answer<()> {
+        self.settle("/")
+    }
+    fn make(&self) -> Make {
+        Make::default()
     }
     /// Stores everything on the disk with this path, lets it rest, and forgets what is known of its contents: whoever reads then hears from the
     /// disk itself whether it has kept them. Takes seconds.

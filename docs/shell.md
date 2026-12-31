@@ -94,6 +94,8 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `dd if=disk.img of=boot.bin bs=512 count=1` | some of the bytes of a file; `printf '\1' \| dd of=a.prg bs=1 seek=100 conv=notrunc` changes one in the middle |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
+| `sync` | waits until all that was written is stored for good: on the card, on sticks and in the network |
+| `ver` | which Beam this is, when it was built, the file it was started from, and what Raspberry Pi |
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
 | `format 1 system T7` | the same with two partitions: a small one that Beam can start from, `/usb/BEAM-SYSTEM`, and the rest as `/usb/T7` |
 | `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |

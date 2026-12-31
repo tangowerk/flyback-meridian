@@ -2797,7 +2797,7 @@ async fn quick(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
             }
         }
         // Scripts from elsewhere say it, and there is nothing to do. Who types it is told why.
-        "chmod" | "chown" | "chgrp" | "umask" | "ulimit" | "sync" if env.state.borrow().sure => (),
+        "chmod" | "chown" | "chgrp" | "umask" | "ulimit" if env.state.borrow().sure => (),
         "rmdir" => {
             let ctx = env.ctx();
             for a in &args {

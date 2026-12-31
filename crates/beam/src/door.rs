@@ -76,6 +76,8 @@ pub struct Door {
     pub shares_known: bool,
     /// `shares` are to be written to the card.
     pub shares_changed: bool,
+    /// Something of it is on its way to the card.
+    pub storing: bool,
     /// The lists are just read from the card.
     pub looking: bool,
     /// The public half of the key this device shows others, as a line for their `authorized_keys`. Set `wants_login` to have one made.
@@ -91,6 +93,11 @@ impl Door {
     /// Whether anybody listens at all.
     pub fn is_open(&self) -> bool {
         self.ready && (self.pairing || !self.off && !self.known.is_empty())
+    }
+
+    /// Whether the card has all that was changed here.
+    pub fn is_stored(&self) -> bool {
+        !self.ready || !(self.storing || self.changed || self.hosts_changed || self.shares_changed || self.passes.changed || self.air.changed)
     }
 
     pub fn finds(&self, key: &[u8; 32]) -> Option<&Known> {

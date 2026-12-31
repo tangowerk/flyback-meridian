@@ -423,6 +423,11 @@ impl Ctx {
         self.with(path, |w, p| w.settle(p)).await.map_err(|f| says(path, &f))
     }
 
+    /// For all of the card.
+    pub async fn sync(&self) -> Res<()> {
+        self.world(|w| w.sync()).await.map_err(|f| says("/", &f))
+    }
+
     pub async fn doubt(&self, path: &str) -> Res<()> {
         self.with(path, |w, p| w.doubt(p)).await.map_err(|f| says(path, &f))
     }

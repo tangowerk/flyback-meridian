@@ -268,6 +268,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(0)?;
             Ok(info::uname(ctx, &args.flags).await)
         }
+        "ver" => {
+            args.at_most(0)?;
+            Ok(info::ver(ctx).await)
+        }
+        "sync" => sync(ctx, &args.words).await,
         "hostname" => {
             args.at_most(0)?;
             info::hostname(ctx, args.has('I')).await
@@ -1434,6 +1439,31 @@ async fn eject(ctx: &Ctx, name: Option<String>) -> Res<Input> {
         *ctx.moved.borrow_mut() = Some("/".into());
     }
     Ok(say(format!("{} can be pulled out", names.join(" and "))))
+}
+
+/// Waits until all is stored that was written: here, or on the card, on every stick and in the network.
+async fn sync(ctx: &Ctx, words: &[Word]) -> Res<Input> {
+    let mut all = Vec::new();
+    for w in words {
+        match ctx.find(&ctx.whole(&w.text)).await {
+            Ok(found) => all.push(found.path),
+            Err(why) => ctx.fault(why),
+        }
+    }
+    if words.is_empty() {
+        // One that doesn't work keeps nobody from storing the others.
+        if let Err(why) = ctx.sync().await {
+            ctx.fault(why);
+        }
+        all = others(ctx).await;
+    }
+    for path in all {
+        ctx.status(format!("storing {}", path::shown(&path)));
+        if let Err(why) = ctx.settle(&path).await {
+            ctx.fault(why);
+        }
+    }
+    Ok(none())
 }
 
 /// What apps may do. The first time each of them asks by itself.
