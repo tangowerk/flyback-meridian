@@ -99,7 +99,7 @@ const STATUS_BLOCK: usize = 64;
 const MIN_FRAME: usize = 60;
 const MTU: usize = 1514;
 /// After a frame came: the next one, or the answer to ours, is often there within this time.
-const AWAKE_US: u64 = 1000;
+const AWAKE_US: u64 = 2000;
 
 #[repr(C, align(64))]
 struct Buffers<const N: usize>([[u8; BUFFER]; N]);

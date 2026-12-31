@@ -521,7 +521,7 @@ impl<L: Listener> Xhci<L> {
             self.start_moving(slot, index, data, len);
         }
         if self.bulks.iter().any(|b| !b.moving.is_empty()) {
-            rest::not_now();
+            rest::not_for(rest::STEP_US);
         }
     }
 

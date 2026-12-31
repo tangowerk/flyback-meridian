@@ -338,7 +338,7 @@ pub fn is_missing() -> bool {
 /// Somebody has to wait. If the CPU copies, asking again is what makes it go on.
 fn waits() {
     WAITS.fetch_or(flight().is_some_and(|f| f.by_itself), Relaxed);
-    rest::not_now();
+    rest::not_for(rest::STEP_US);
 }
 
 /// Whether somebody had to wait for the card since this was asked: then it is no use to ask again in the same turn.

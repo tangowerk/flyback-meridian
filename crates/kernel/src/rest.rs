@@ -3,7 +3,7 @@
 //!
 //! Why nothing comes later for it: the timer wakes it with an event at least every `1 << BIT + 1` ticks, whatever happens. That is a small part of what a turn may take
 //! anyway, so all that can wait for a turn (the sound's ring, frames of the network, the vsync, the radio) can wait for this. It takes no interrupt, and another
-//! core that is done with its work ends it at once (`wake`). Who would notice says `not_now` or `not_for`: transfers that go from one turn to the next, where each would cost a sleep.
+//! core that is done with its work ends it at once (`wake`). Who would notice says `not_for`: transfers that go from one turn to the next, where each would cost a sleep.
 
 use crate::time;
 use core::arch::asm;
@@ -15,10 +15,10 @@ const BIT: u32 = 11;
 static NOW: AtomicU32 = AtomicU32::new(0);
 /// Another core is done with something.
 static WOKEN: AtomicBool = AtomicBool::new(false);
-/// The next turn has to come at once.
-static NOT_NOW: AtomicBool = AtomicBool::new(false);
-/// And all of them until then, in microseconds.
+/// Until then, in microseconds, every turn has to come at once.
 static NOT_BEFORE: AtomicU64 = AtomicU64::new(0);
+/// From one step to the next, for disks, the card and a game's picture.
+pub const STEP_US: u64 = 500;
 /// Microseconds asleep since the start.
 static ASLEEP: AtomicU64 = AtomicU64::new(0);
 /// Turns that were short.
@@ -42,14 +42,9 @@ pub fn start() {
     set(BIT);
 }
 
-/// Somebody waits for what comes within microseconds, and asks again in the next turn.
-pub fn not_now() {
-    NOT_NOW.store(true, Relaxed);
-}
-
-/// Something was there, and more of it may follow soon.
+/// Something came, was sent or is on its way: the next step comes within this time, and everybody would wait for a sleep in between.
 pub fn not_for(us: u64) {
-    NOT_BEFORE.store(time::micros() + us, Relaxed);
+    NOT_BEFORE.fetch_max(time::micros() + us, Relaxed);
 }
 
 /// On another core: core 0 has been waiting for this.
@@ -64,7 +59,7 @@ pub fn rest() -> bool {
     let begin = time::micros();
     let was_short = begin - BEGAN.swap(begin, Relaxed) < SHORT_US;
     QUIET.fetch_add(was_short as u64, Relaxed);
-    if NOT_NOW.swap(false, Relaxed) || !was_short || begin < NOT_BEFORE.load(Relaxed) || NOW.load(Relaxed) == 0 {
+    if !was_short || begin < NOT_BEFORE.load(Relaxed) || NOW.load(Relaxed) == 0 {
         return false;
     }
     // Every atomic operation of the last turn has left an event behind (a store that ends an exclusive access is one): the first `wfe` takes it away. That of
