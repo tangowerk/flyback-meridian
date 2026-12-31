@@ -77,7 +77,7 @@ impl Call {
     }
 
     pub fn of_files() -> Self {
-        Self { is_story: true, is_files: true, wants_mouse: true, ..Self::default() }
+        Self { own: true, is_files: true, wants_mouse: true, ..Self::default() }
     }
 
     /// From the bar at the top.
