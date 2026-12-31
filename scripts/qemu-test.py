@@ -872,8 +872,8 @@ def fill_games(card):
 
 
 def page_text(name):
-    """What the page with a list has: what is below its title (of whom, and the place in the list), the rows, the lines beside them, and those of the
-    buttons at the end. Letters are in any of three colours."""
+    """What the page with a list has: what is below its title (of whom, and the place in the list), the rows, the lines beside them, and what the
+    buttons do (with a ? for each button's sign). Letters are in any of four colours."""
     _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
     assert size == b"720 480", size
     colours = {b"\xff\xff\xff", b"\xc4\xcc\xe6", b"\x74\x84\xb4", b"\xff\xa8\x20"}
@@ -890,7 +890,7 @@ def page_text(name):
 
     # As in column.rs, on a screen of 360 by 240.
     beside = [text for y in range(50, 200) if (text := read(240, y, 12).strip()) and "?" not in text]
-    return line(33), [line(52 + i * 15) for i in range(10)], beside, line(206)
+    return line(33), [line(52 + i * 15) for i in range(10)], beside, read(60, 206, 20).strip()
 
 
 def games(big, qmp_path, wait, port):
@@ -5101,12 +5101,12 @@ def pull(qmp_path, wait, port):
     seen(lambda at, _: not at, "the game doesn't come")
     ask("guest|", 'Ok("Some')
     assert "frozen: false" in wait.log().rsplit("WORLD guest|", 1)[1], "the game is frozen"
-    # With keys: the last entry but one of the game's menu, some steps down, and one up. Less than half of the bar would be the top again.
-    press("m", "@0.3", "u", "u", "o", "@0.5", "d" * 7, "u", "@0.2", "o", "@0.3")
+    # With keys: above Reset and End in the game's menu, some steps down, and one up. Less than half of the bar would be the top again.
+    press("m", "@0.3", "uuu", "o", "@0.5", "d" * 7, "u", "@0.2", "o", "@0.3")
     steps = seen(lambda at, _: len(at) == 2, "no arrow pulls")
     assert 25 <= steps[1] - steps[0] <= 60, steps
     # Back leaves it where it was, and the shell comes by its key whatever is pulled.
-    press("m", "@0.3", "u", "u", "o", "@0.5", "d", "d", "b", "@0.3")
+    press("m", "@0.3", "uuu", "o", "@0.5", "d", "d", "b", "@0.3")
     assert seen(lambda at, _: len(at) == 2, "it is gone") == steps
     press("=44")
     assert wait("mode 480i60 after", 3), "the shell's key does nothing"
@@ -7234,8 +7234,8 @@ def shell(again, qmp_path, wait, port):
         while has_bar() != wanted:
             assert time.monotonic() < end, "no bar over the game" if wanted else "the bar stays"
             time.sleep(0.2)
-    # The remote's way: the menu of the game, its last entry.
-    press("m", "@0.3", "u", "o")
+    # The remote's way: the menu of the game, its second entry.
+    press("m", "@0.3", "d", "o")
     assert wait("mode 480p60", 3), "not frozen by the menu"
     time.sleep(1)
     # As on a PC, from anywhere; the game keeps its state.
