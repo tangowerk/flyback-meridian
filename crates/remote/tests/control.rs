@@ -104,8 +104,11 @@ impl Test {
 #[test]
 fn a_picture_is_whole() {
     let mut t = Test::new();
+    assert_eq!((t.turn(), t.control.looked), (None, false));
     t.ask(Ask::Picture);
     assert_eq!(t.turn(), None);
+    // No screen saver may come over what is looked at. Nobody has pressed anything, though.
+    assert!(t.control.looked && !t.control.used);
     // Another page comes while the first one is packed.
     t.desk.page = 1;
     t.desk.pixels = (0..320 * 200).map(|i| (i * 77) & 0xFF_FFFF).collect();
