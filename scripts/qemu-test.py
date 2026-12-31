@@ -624,7 +624,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "vectrex", "weather", "ringlet", *LEFT)}
+        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "vectrex", "weather", "ringlet", "badapple", *LEFT)}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -725,6 +725,15 @@ def test_left():
         files = [f"{name}.app" for name in sorted(LEFT)]
         are = ", ".join(files) + (" is missing: update Beam again, or copy it into /apps" if len(files) == 1 else " are missing: update Beam again, or copy them into /apps")
 
+        def stays(_, wait, port):
+            """And has written down what it writes then: a file that is just being replaced has two names, as it should, but fsck.fat doesn't know that."""
+            assert wait("is permanent"), "it doesn't stay"
+            time.sleep(2)
+            end = time.monotonic() + 20
+            while "moved.txt.new" in image("mdir", "-b", "::system").decode().lower():
+                assert time.monotonic() < end, "it is still being written"
+                time.sleep(0.2)
+
         def fails(why, _, wait, port):
             assert wait(f"trial: {why}"), "it doesn't say why"
             assert wait("going back", timeout=30) and wait("luneo-beam 0", 2, timeout=20), "it stays"
@@ -744,13 +753,13 @@ def test_left():
         run("damaged without a trial", "keys", "started from Card", functools.partial(tells, f"{LEFT[0]}.app is damaged: copy it again"), usual)
         assert not is_noted(), "noted without them"
         bring_app(LEFT_CARD, *LEFT)
-        run("a trial with the apps", "keys", "started from Trial", lambda _, wait, port: wait("is permanent") and time.sleep(2), trial)
+        run("a trial with the apps", "keys", "started from Trial", stays, trial)
         assert b"kernelb.img" in image("mtype", "::config.txt") and is_noted()
         # Whoever removes them now wanted that, and gets the next update.
         image("mdel", *(f"::apps/{name}" for name in files))
         new.write_bytes(config)
         image("mcopy", "-D", "o", new, "::")
-        run("they were removed", "keys", "started from Trial", lambda _, wait, port: wait("is permanent"), trial)
+        run("they were removed", "keys", "started from Trial", stays, trial)
         assert b"kernelb.img" not in image("mtype", "::config.txt")
         # A receiver that took no apps: they come while the kernel is on trial.
         image("mdel", "::system/apart.txt")
@@ -764,8 +773,7 @@ def test_left():
             assert wait(f"trial: {are}"), "it doesn't wait for them"
             said = subprocess.run([ROOT / "target/release/beam-update", "send", *packed, f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
             assert said.count("is on the card") == len(LEFT), said
-            assert wait("is permanent"), "it doesn't stay"
-            time.sleep(2)
+            stays(_, wait, port)
 
         run("they come during the trial", "keys", "started from Trial", late, trial)
         assert b"kernelb.img" in image("mtype", "::config.txt") and is_noted()

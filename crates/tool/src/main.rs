@@ -100,9 +100,14 @@ struct Packed {
 /// Demos in folders of their own, built with beam-app as those of anybody else.
 const DEMOS: [&str; 1] = ["badapple"];
 
-/// The apps that aren't in the kernel, but come with it, its helpers and the demos.
+/// The apps that aren't in the kernel, but that it can't do without, and its helpers.
+fn needed() -> impl Iterator<Item = &'static str> {
+    System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(luneo_beam_app::HELPERS)
+}
+
+/// What comes with a kernel: these and the demos.
 fn shipped() -> impl Iterator<Item = &'static str> {
-    System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(luneo_beam_app::HELPERS).chain(DEMOS)
+    needed().chain(DEMOS)
 }
 
 fn send(action: Action, args: &[String]) -> Result<()> {
@@ -173,9 +178,10 @@ fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, w
     Ok(())
 }
 
-/// The new kernel has no such app itself, the one that runs now may have it: whoever updates must not lose it without a word.
+/// The new kernel has no such app itself, the one that runs now may have it: whoever updates must not lose it without a word. A demo that has no room
+/// keeps nobody from an update.
 fn no_trap<'a>(there: impl Iterator<Item = &'a String> + Clone, without: bool) -> Result<()> {
-    let mut missing: Vec<&str> = shipped().filter(|s| !there.clone().any(|t| t == s)).collect();
+    let mut missing: Vec<&str> = needed().filter(|s| !there.clone().any(|t| t == s)).collect();
     missing.sort();
     if missing.is_empty() {
         return Ok(());

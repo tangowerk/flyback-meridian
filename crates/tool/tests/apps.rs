@@ -168,10 +168,10 @@ fn a_kernel_without_its_apps_stays_here() {
     let (address, told) = receiver(0, " pc radio", true);
     let install = format!("install --key key --kernel kernel --apps apps {address}");
     let (good, said) = desk.run(&install);
-    assert!(!good && said.contains("neogeo is left out: receiver: ERROR no room for neogeo.app") && said.contains("would be missing: amiga, badapple, c64, commands, https, mac, neogeo, nes, vectrex, weather."), "{said}");
+    assert!(!good && said.contains("neogeo is left out: receiver: ERROR no room for neogeo.app") && said.contains("would be missing: amiga, c64, commands, https, mac, neogeo, nes, vectrex, weather."), "{said}");
     assert!(sent(&told).is_empty());
     let (good, said) = desk.run(&install.replace("--apps apps", "--no-apps"));
-    assert!(good && sent(&told) == ["kernel"] && said.contains("not on the card: amiga, badapple, c64, commands, https, mac, neogeo, nes, vectrex, weather. They won't run"), "{said}");
+    assert!(good && sent(&told) == ["kernel"] && said.contains("not on the card: amiga, c64, commands, https, mac, neogeo, nes, vectrex, weather. They won't run"), "{said}");
     // An older file of each is there: it still runs.
     let (address, told) = receiver(0, " amiga badapple c64 commands https mac neogeo nes pc radio vectrex weather", true);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
@@ -213,7 +213,7 @@ fn packages_of_a_release() {
     assert!(good && sent(&told) == ["neogeo"], "{said}");
     // The kernel alone would leave somebody without them.
     let (good, said) = desk.run(&format!("send beam.update {address} --no-wait"));
-    assert!(!good && said.contains("would be missing: amiga, badapple, c64, commands, https, mac, neogeo, nes, pc, radio, vectrex, weather.") && sent(&told).is_empty(), "{said}");
+    assert!(!good && said.contains("would be missing: amiga, c64, commands, https, mac, neogeo, nes, pc, radio, vectrex, weather.") && sent(&told).is_empty(), "{said}");
     let (good, said) = desk.run(&format!("send beam.update {address} --no-wait --no-apps"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
     let (address, told) = receiver(0, " amiga badapple c64 commands https mac neogeo nes pc radio vectrex weather", false);
