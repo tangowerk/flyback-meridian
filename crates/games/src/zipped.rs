@@ -21,6 +21,20 @@ pub struct Picked {
     pub only: bool,
 }
 
+/// Whether these are the chips of a cartridge for the Neo Geo, `999-p1.p1`, `999-c1.c1` and so on: its .zip stays whole, and nothing in it is a game alone.
+pub fn is_cartridge<'a>(names: impl Iterator<Item = &'a str>) -> bool {
+    // Its program, two chips with sprites, and the program for its sound.
+    let mut there = [false; 4];
+    for name in names {
+        let (stem, ending) = last(name).rsplit_once('.').unwrap_or((name, ""));
+        let chip = stem.rsplit(['-', '_']).next().unwrap_or_default();
+        for (is, called) in there.iter_mut().zip([&["p1", "pg1"][..], &["c1"], &["c2"], &["m1"]]) {
+            *is |= called.iter().any(|c| ending.eq_ignore_ascii_case(c) || chip.eq_ignore_ascii_case(c));
+        }
+    }
+    there == [true; 4]
+}
+
 /// A name in a .zip that is one of a game.
 pub(crate) struct File {
     at: usize,
@@ -138,6 +152,17 @@ mod tests {
     fn of(zip: &str, names: &[&str], wanted: Option<&str>) -> Result<(System, Vec<usize>, usize, bool), String> {
         let games: Vec<File> = names.iter().enumerate().filter_map(|(at, name)| file(zip, at, name)).collect();
         pick(zip, &games, wanted).map(|p| (p.system, p.files, p.first, p.only))
+    }
+
+    #[test]
+    fn chips_of_a_cartridge() {
+        let is = |names: &[&str]| is_cartridge(names.iter().copied());
+        assert!(is(&["000-lo.lo", "999-c1.c1", "999-c2.c2", "999-m1.m1", "999-p1.p1", "999-s1.s1", "sp-s2.sp1"]));
+        assert!(is(&["set/game-C1.rom", "set/game-c2.rom", "set/game-m1.rom", "set/game-pg1.rom"]));
+        assert!(is(&["999-c1.bin", "999-c2.bin", "999-m1.bin", "999-pg1.p1"]));
+        assert!(!is(&["999-c1.c1", "999-c2.c2", "999-m1.m1"]) && !is(&["a.d64", "readme.txt"]) && !is(&[]));
+        // The board's own chips.
+        assert!(!is(&["000-lo.lo", "sfix.sfix", "sm1.sm1", "sp-s2.sp1", "uni-bios_3_2.rom"]));
     }
 
     #[test]

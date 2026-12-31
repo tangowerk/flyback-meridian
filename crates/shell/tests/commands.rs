@@ -1723,6 +1723,8 @@ fn files_out_of_a_zip() {
     let noise: Vec<u8> = (0..700_000).map(|i| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); if i < 300_000 { (seed >> 24) as u8 & 0x7F } else { b'a' + (i / 1000 % 26) as u8 } }).collect();
     let whole = zip(&[("Read me.txt", b"hello"), ("dos/Disk.img", &noise), ("dos/sub/b.txt", b"b"), ("empty", b"")]);
     d.world.put("/home/My Games.zip", Kind::File, &whole);
+    d.world.put("/999.zip", Kind::Game, &zip(&[("999-c1.c1", b"x"), ("999-c2.c2", b"x"), ("999-m1.m1", b"x"), ("999-p1.p1", b"x")]));
+    assert_eq!(d.run("run /999.zip"), "run: /999.zip is a game for the Neo Geo and belongs into its folder: mv /999.zip /games/neogeo");
     assert_eq!(d.run("unzip -l 'My Games.zip'"), "     5  Read me.txt\n  683k  dos/Disk.img\n     1  dos/sub/b.txt\n     0  empty\n  683k  4 files");
     assert_eq!(d.run("unzip 'My Games.zip'"), "4 files, 683k");
     assert!(d.world.data("/home/dos/Disk.img").as_bytes() == noise);

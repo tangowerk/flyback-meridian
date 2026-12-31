@@ -129,6 +129,7 @@ fn page(host: &str, path: &str) -> (u16, String, Vec<u8>) {
         ("csdb.dk", "/getinternalfile.php/1/red.prg") => ok(b"RED"),
         ("club.example", "/list.txt") => ok(b"# ours\nCave | files/cave.zip | Kim | 1990 | 500 | CC0\nSong | song.mod\nDisk | disk.img\nStory | story.z5\nThing | thing.xyz\nTraps | traps.zip\nSlow | slow.prg\nUnknown | unknown.prg\n"),
         ("club.example", "/files/cave.zip") => ok(&pack::zip(&[("CAVE.EXE", b"MZ"), ("CAVE.DAT", b"x"), ("TITLE.GIF", b"x")])),
+        ("club.example", "/files/999.zip") => ok(&pack::zip(&[("000-lo.lo", b"x"), ("999-c1.c1", b"x"), ("999-c2.c2", b"x"), ("999-m1.m1", b"x"), ("999-p1.p1", b"x"), ("sp-s2.sp1", b"x")])),
         ("club.example", "/song.mod") => ok(b"MOD"),
         ("club.example", "/disk.img") => ok(b"DISK"),
         ("club.example", "/story.z5") => ok(b"Z5"),
@@ -254,6 +255,9 @@ fn a_list_of_ones_own() {
     assert_eq!(all, "  1  http://club.example/files/cave.zip  Cave, Kim, 1990, 500, CC0");
     let all = run(&mut d, "get -n 1 -s club cave");
     assert!(all.contains("saved: /games/pc/cave.zip") && all.contains("hdimage /games/pc/cave.zip makes a disk of it"), "{all}");
+    // The chips of a cartridge stay together.
+    let all = run(&mut d, "get http://club.example/files/999.zip");
+    assert!(all.starts_with("saved: /games/neogeo/999.zip, ") && !d.world.has("/games/neogeo/999/999-p1.p1"), "{all}");
     assert_eq!(run(&mut d, "get http://club.example/song.mod"), "saved: /music/song.mod, 3");
     // Two systems have such files.
     assert_eq!(run(&mut d, "get -t mac http://club.example/disk.img"), "saved: /games/mac/disk.img, 4");
