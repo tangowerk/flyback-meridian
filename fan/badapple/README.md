@@ -21,8 +21,9 @@ At its end it begins again. The option `pictures` is 50 (576i50) or 60 (480i60).
 
 ## Whose it is
 
-- **The theme** is "Bad Apple!!" from the game *Lotus Land Story* (1998), by **ZUN, Team Shanghai Alice**. The arrangement here was written for this
-  demo by ear, note by note in [src/score.rs](src/score.rs): no MIDI file, no module, no samples, no words of any song.
+- **The theme** is "Bad Apple!!" from the game *Lotus Land Story* (1998), composed by **ZUN, Team Shanghai Alice**. Only his melody is
+  used. The arrangement is our own, written note by note in [src/score.rs](src/score.rs): chords, bass, drums, fills and form. No recording and no arrangement of anybody else is
+  used, and no MIDI file, module, samples or words of any song.
 - **The figures** are after characters of *Touhou Project* by **ZUN, Team Shanghai Alice**. Their shapes and dances here are drawn and made up for this demo.
 - **What made it famous**, and what gave us the idea of a play of shadows: the arrangement by **Alstroemeria Records** (Masayoshi Minoshima, sung by nomico) and
   the shadow film by **Anira**. Nothing is taken from either: no sound, no words, no picture, no outline, no order of scenes. Thank you.

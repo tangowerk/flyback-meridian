@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use luneo_beam_shadow::synth::{Drum, Kit, Patch, Synth, Wave};
 
-use crate::score::{BAR, CB, CHORUS, Chord, DB, EBM, ON_CHORUS, ON_CHORUS_END, ON_VERSE, VERSE, word};
+use crate::score::{BAR, BB, CHORUS, Chord, EBM, ON_CHORUS, ON_CHORUS_END, ON_VERSE, VERSE, word};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -30,7 +30,7 @@ pub enum Group {
 /// Bars: the solo, the theme, the break, the chorus, and a last stroke.
 pub const SOLO: usize = 8;
 const THEME: usize = 16;
-const STOP: usize = 4;
+const STOP: usize = 2;
 const LAST: usize = SOLO + THEME + STOP + 16;
 pub const BARS: usize = LAST + 1;
 
@@ -65,17 +65,17 @@ const CLUB_SOLO: [Beats; 8] = [
     &[(Kick, "X..x..x...x....."), (Snare, "....F..-.-..X..."), (High, "........xx......"), (Tom, "..........x..xx."), (Floor, "...............X")],
     &[(Kick, "X..x..x...x..x.."), (Snare, "....F.......X..-"), (Hat, "X-x-X-x-X-x-X-x-"), (Open, "..x...x...x....."), (Floor, "..............xX")],
     &[(Kick, "X...X...X...X.X."), (High, "xoX............."), (Tom, "....xoX........."), (Floor, "........xoX.xxXX"), (Snare, "...F...F...F....")],
-    &[(Crash, "X..............."), (Kick, "X...X...X...X..."), (Clap, "....X.......X..."), (Snare, "....X..-....X..-"), (Hat, "x-.xx-.xx-.xx-.x"), (Open, "..X...X...X...X.")],
-    &[(Kick, "X...X...X...X.x."), (Clap, "....X.......X..."), (Snare, "....X..x.xo.X.xx"), (Hat, "x-.xx-.xx-.xx-.x"), (Open, "..X...X...X...X."), (Tom, "..........x....."), (Floor, "...........x....")],
+    &[(Crash, "X..............."), (Kick, "X...X...X...X..."), (Clap, "....X.......X..."), (Snare, "....X..-....X..-"), (Hat, "xx.xxx.xxx.xxx.x"), (Open, "..X...X...X...X.")],
+    &[(Kick, "X...X...X...X.x."), (Clap, "....X.......X..."), (Snare, "....X..x.xo.X.xx"), (Hat, "xx.xxx.xxx.xxx.x"), (Open, "..X...X...X...X."), (Tom, "..........x....."), (Floor, "...........x....")],
     &[(Rise, "x..............."), (Kick, "X.x.X.x.X.x.X.x."), (Snare, "-.-.o.o.o-o-xoxo"), (Hat, "X.X.X.X.X.X.X.X.")],
     &[(Kick, "X.X.X.X.X......."), (Snare, "xxxxrrrrF......."), (Clap, "........X......."), (Crash, "........X......."), (Boom, "........X......."), (Floor, "........X......X"), (Tom, "..............X.")],
 ];
 const BREAK_SOLO: [Beats; 8] = [
     &[(Crash, "X..............."), (Kick, "X..x.....x.x...."), (Snare, "....F.-...-.X.-o"), (Hat, "X.x.X.x.X.x.X.x.")],
     &[(Kick, "X.x..x...x...x.."), (Snare, "....X..-.-..X-.-"), (Hat, "X.x.X.x.X.x.X.x."), (Floor, "..............ox")],
-    &[(Kick, "X..x.....x.x...."), (Snare, "....F.-.x.-.X.-o"), (Hat, "X-xxX-xxX-xxX-xx"), (Open, "......x.......x.")],
+    &[(Kick, "X..x.....x.x...."), (Snare, "....F.-.x.-.X.-o"), (Hat, "XxxxXxxxXxxxXxxx"), (Open, "......x.......x.")],
     &[(Kick, "X..X..X..X..X..."), (Snare, "F--X--X--F--X-X-"), (High, ".xo............."), (Tom, "....xo.xo......."), (Floor, "..........xo.x.X")],
-    &[(Crash, "X..............."), (Kick, "X..x..X..x.x..x."), (Snare, "-.-.F-.-x-.-X-.x"), (Hat, "X-xxX-xxX-xxX-xx"), (Open, "......X.......X.")],
+    &[(Crash, "X..............."), (Kick, "X..x..X..x.x..x."), (Snare, "-.-.F-.-x-.-X-.x"), (Hat, "XxxxXxxxXxxxXxxx"), (Open, "......X.......X.")],
     &[(Kick, "X.x.....x..x.x.."), (Snare, "...-X..x-.-xX-rr"), (Hat, "X-xxX-xxX-xxX..."), (Open, "..x.......x.....")],
     &[(Rise, "x..............."), (Kick, "X..X..X..X..X.X."), (Snare, "F-ox-oF-ox-oX-xx"), (High, "........xx......"), (Tom, "..........xx...."), (Floor, "............xxXX")],
     &[(Kick, "X...X.X.X......."), (Snare, "rrrrXrXrF.....rr"), (Crash, "........X......."), (Boom, "........X......."), (Floor, "........X.......")],
@@ -91,45 +91,45 @@ const PUNK_SOLO: [Beats; 8] = [
     &[(Kick, "X.X.X.X.X......."), (Snare, "rrrrrrrrF......."), (Crash, "........X......."), (Boom, "........X......."), (Floor, "X...X...X......."), (Hat, "..........X.X.X.")],
 ];
 
-const CLUB: Beats = &[(Kick, "X...X...X...X..."), (Clap, "....X.......X..."), (Snare, "....X.......X..."), (Hat, "x-.xx-.xx-.xx-.x"), (Open, "..X...X...X...X.")];
-const CLUB_MORE: Beats = &[(Kick, "X...X...X...X..."), (Clap, "....X.......X..."), (Snare, "....X..-.-..X..o"), (Hat, "xo.xxo.xxo.xxo.x"), (Open, "..X...X...X...X.")];
-const CLUB_FILL: Beats = &[(Kick, "X...X...X..X...."), (Clap, "....X..........."), (Snare, "....X..x.x..FxXX"), (Hat, "x-.xx-.x........"), (Open, "..X...X........."), (Tom, "..........x....."), (Floor, "...........x....")];
-const CLUB_FILL_2: Beats = &[(Kick, "X...X...X...X..."), (Clap, "....X..........."), (Snare, "....X...F......."), (Hat, "x-.xx-.x........"), (Open, "..X...X........."), (High, ".........xx....."), (Tom, "...........xx..."), (Floor, ".............xXX")];
+const CLUB: Beats = &[(Kick, "X...X...X...X..."), (Clap, "....X.......X..."), (Snare, "....X.......X..."), (Hat, "xx.xxx.xxx.xxx.x"), (Open, "..X...X...X...X.")];
+const CLUB_MORE: Beats = &[(Kick, "X...X...X...X..."), (Clap, "....X.......X..."), (Snare, "....X..-.-..X..o"), (Hat, "xX.XxX.XxX.XxX.X"), (Open, "..X...X...X...X.")];
+const CLUB_FILL: Beats = &[(Kick, "X...X...X..X...."), (Clap, "....X..........."), (Snare, "....X..x.x..FxXX"), (Hat, "xx.xxx.x........"), (Open, "..X...X........."), (Tom, "..........x....."), (Floor, "...........x....")];
+const CLUB_FILL_2: Beats = &[(Kick, "X...X...X...X..."), (Clap, "....X..........."), (Snare, "....X...F......."), (Hat, "xx.xxx.x........"), (Open, "..X...X........."), (High, ".........xx....."), (Tom, "...........xx..."), (Floor, ".............xXX")];
 
-const BREAKS: Beats = &[(Kick, "X..x.....x.x...."), (Snare, "....F.-...-.X.-."), (Hat, "X-xxX-xxX-xxX-xx"), (Open, "......x.........")];
-const BREAKS_2: Beats = &[(Kick, "X.x..x...x...x.."), (Snare, "....X..-.-..X-.o"), (Hat, "X-xxX-xxX-xxX-xx"), (Open, "..............x.")];
-const BREAKS_FILL: Beats = &[(Kick, "X..x..X..X..X..."), (Snare, "....F-.X-.X-Xrxr"), (Hat, "X-xxX-xx........"), (Open, "......x.........")];
-const BREAKS_FILL_2: Beats = &[(Kick, "X.x..x..X..X..X."), (Snare, "....X..-F-.F-.Xr"), (Hat, "X-xxX-xx........"), (Tom, "..........x..x.."), (Floor, ".............x.X")];
+const BREAKS: Beats = &[(Kick, "X..x.....x.x...."), (Snare, "....F.-...-.X.-."), (Hat, "XxxxXxxxXxxxXxxx"), (Open, "......x.........")];
+const BREAKS_2: Beats = &[(Kick, "X.x..x...x...x.."), (Snare, "....X..-.-..X-.o"), (Hat, "XxxxXxxxXxxxXxxx"), (Open, "..............x.")];
+const BREAKS_FILL: Beats = &[(Kick, "X..x..X..X..X..."), (Snare, "....F-.X-.X-Xrxr"), (Hat, "XxxxXxxx........"), (Open, "......x.........")];
+const BREAKS_FILL_2: Beats = &[(Kick, "X.x..x..X..X..X."), (Snare, "....X..-F-.F-.Xr"), (Hat, "XxxxXxxx........"), (Tom, "..........x..x.."), (Floor, ".............x.X")];
 
-const PUNK: Beats = &[(Kick, "X...X...X...X..."), (Snare, "..X...X...X...X."), (Hat, "X.x.X.x.X.x.X.x.")];
+const PUNK: Beats = &[(Kick, "X...X...X...X..."), (Snare, "..X...X...X...X."), (Hat, "XxxxXxxxXxxxXxxx")];
 const PUNK_HALF: Beats = &[(Kick, "X.X..X..X.X..X.."), (Snare, "....F.......F..."), (Crash, "X.......o......."), (Hat, "..X.X.X.X.X.X.X.")];
 const PUNK_FILL: Beats = &[(Kick, "X...X...X...X..."), (Snare, "..X...X.F.xXF.XX"), (Hat, "X.x.X.x.........")];
 const PUNK_FILL_2: Beats = &[(Kick, "X...X...X.X.X.X."), (Snare, "..X...X.Xx......"), (Hat, "X.x.X.x........."), (Tom, "..........Xx...."), (Floor, "............XxXX")];
 
 const SAWS: Patch = Patch {
-    wave: Wave::Saw, level: 0.42, attack: 0.001, decay: 0.16, sustain: 0.66, release: 0.045, cutoff: 9000.0, sweep: 1.2, fall: 0.05, dull: 0.7, beside: 0.13, both: true, drive: 1.3, thin: 420.0, vibrato: 0.18, wait: 0.14, echo: 0.17,
+    wave: Wave::Saw, level: 0.86, attack: 0.001, decay: 0.16, sustain: 0.66, release: 0.045, cutoff: 9000.0, sweep: 1.2, fall: 0.05, dull: 0.7, beside: 0.13, both: true, drive: 1.3, thin: 1100.0, vibrato: 0.18, wait: 0.14, echo: 0.17,
     room: 0.05, duck: 0.10, ..Patch::PLAIN
 };
 /// The attack of the lead: a short pulse that comes from an octave above, as on a sound chip.
 const HARD_EDGE: Patch = Patch {
     wave: Wave::Pulse(0.5, 0.0, 0.0), level: 0.22, attack: 0.0005, decay: 0.09, sustain: 0.35, release: 0.03, cutoff: 11_000.0, bend: 12.0, slide: 0.004, thin: 500.0, ..Patch::PLAIN
 };
-const SQUARE: Patch = Patch { wave: Wave::Pulse(0.5, 0.06, 0.5), level: 0.35, beside: 0.09, drive: 1.8, cutoff: 7600.0, sweep: 1.6, fall: 0.06, echo: 0.24, ..SAWS };
+const SQUARE: Patch = Patch { wave: Wave::Pulse(0.5, 0.06, 0.5), level: 0.72, thin: 1700.0, beside: 0.09, drive: 1.8, cutoff: 7600.0, sweep: 1.6, fall: 0.06, echo: 0.24, ..SAWS };
 const RAW: Patch = Patch {
-    wave: Wave::Pulse(0.25, 0.0, 0.0), level: 0.36, attack: 0.0005, decay: 0.10, sustain: 0.72, release: 0.02, cutoff: 15_000.0, thin: 380.0, bend: 12.0, slide: 0.005, vibrato: 0.28, wait: 0.10, echo: 0.10, room: 0.02, ..Patch::PLAIN
+    wave: Wave::Pulse(0.25, 0.0, 0.0), level: 0.56, attack: 0.0005, decay: 0.10, sustain: 0.72, release: 0.02, cutoff: 15_000.0, thin: 1100.0, bend: 12.0, slide: 0.005, vibrato: 0.28, wait: 0.10, echo: 0.10, room: 0.02, ..Patch::PLAIN
 };
 const THIN_RAW: Patch = Patch { wave: Wave::Pulse(0.125, 0.0, 0.0), level: 0.15, bend: 0.0, ..RAW };
 
 const ROLL: Patch = Patch {
-    wave: Wave::Saw, level: 0.31, attack: 0.001, decay: 0.07, sustain: 0.55, release: 0.015, cutoff: 520.0, sweep: 2.6, fall: 0.035, dull: 0.34, beside: 0.06, drive: 2.6, thin: 45.0, duck: 0.75, ..Patch::PLAIN
+    wave: Wave::Saw, level: 0.20, attack: 0.001, decay: 0.07, sustain: 0.55, release: 0.015, cutoff: 520.0, sweep: 2.6, fall: 0.035, dull: 0.34, beside: 0.06, drive: 2.6, thin: 45.0, duck: 0.75, ..Patch::PLAIN
 };
 const GROWL: Patch = Patch {
-    wave: Wave::Saw, level: 0.24, attack: 0.002, decay: 0.3, sustain: 0.85, release: 0.02, cutoff: 400.0, sweep: 2.0, fall: 0.11, dull: 0.42, beside: 0.33, both: true, drive: 3.0, thin: 90.0, duck: 0.70, ..Patch::PLAIN
+    wave: Wave::Saw, level: 0.11, attack: 0.002, decay: 0.3, sustain: 0.85, release: 0.02, cutoff: 400.0, sweep: 2.0, fall: 0.11, dull: 0.42, beside: 0.33, both: true, drive: 3.0, thin: 90.0, duck: 0.70, ..Patch::PLAIN
 };
 const PICKED: Patch = Patch {
-    wave: Wave::Pulse(0.5, 0.0, 0.0), level: 0.27, attack: 0.0005, decay: 0.09, sustain: 0.6, release: 0.012, cutoff: 1300.0, sweep: 1.4, fall: 0.03, dull: 0.6, drive: 3.6, thin: 45.0, duck: 0.45, ..Patch::PLAIN
+    wave: Wave::Pulse(0.5, 0.0, 0.0), level: 0.17, attack: 0.0005, decay: 0.09, sustain: 0.6, release: 0.012, cutoff: 1300.0, sweep: 1.4, fall: 0.03, dull: 0.6, drive: 3.6, thin: 45.0, duck: 0.45, ..Patch::PLAIN
 };
-const DEEP: Patch = Patch { wave: Wave::Triangle, level: 0.26, attack: 0.002, decay: 0.2, sustain: 0.95, release: 0.02, cutoff: 260.0, duck: 0.85, ..Patch::PLAIN };
+const DEEP: Patch = Patch { wave: Wave::Triangle, level: 0.27, attack: 0.002, decay: 0.2, sustain: 0.95, release: 0.02, cutoff: 150.0, duck: 0.85, ..Patch::PLAIN };
 
 const STAB: Patch = Patch {
     wave: Wave::Saw, level: 0.105, attack: 0.001, decay: 0.07, sustain: 0.15, release: 0.03, cutoff: 1700.0, sweep: 1.6, fall: 0.04, dull: 0.5, beside: 0.10, thin: 260.0, echo: 0.10, room: 0.10, duck: 0.6, ..Patch::PLAIN
@@ -226,6 +226,8 @@ impl Writer {
 
     fn bass(&mut self, style: Style, bar: usize, chord: &Chord, n: usize, is_chorus: bool) {
         let root = chord[3];
+        // As deep as a loudspeaker goes: between 41 and 73 Hz.
+        let deep = if root > 38.0 { root - 12.0 } else { root };
         let at = bar * 16;
         match style {
             Style::Club => {
@@ -235,7 +237,7 @@ impl Writer {
                     for (step, up, loud) in [(1, 0.0, 0.62), (2, if is_chorus { 12.0 } else { 0.0 }, 1.0), (3, top, 0.8)] {
                         self.note(Group::Bass, BASS, &ROLL, at + beat * 4 + step, 0.85, root + up, loud);
                     }
-                    self.note(Group::Bass, SUB, &DEEP, at + beat * 4 + 1, 2.7, root, 1.0);
+                    self.note(Group::Bass, SUB, &DEEP, at + beat * 4 + 1, 2.9, deep, 1.0);
                 }
             }
             Style::Breaks => {
@@ -243,17 +245,20 @@ impl Writer {
                 for (step, long, up) in steps {
                     let key = if *up == -2.0 { below(root, 1) } else if *up == 3.0 { root + 7.0 } else { root + up };
                     self.note(Group::Bass, BASS, &GROWL, at + step, *long, key + if key < 36.0 { 12.0 } else { 0.0 }, 1.0);
-                    self.note(Group::Bass, SUB, &DEEP, at + step, *long, root, 1.0);
+                    self.note(Group::Bass, SUB, &DEEP, at + step, *long, deep, 1.0);
                 }
             }
             Style::Punk => {
-                for i in 0..8 {
+                // A gallop: long, short, short.
+                for (i, (step, long)) in [(0, 1.7), (2, 0.8), (3, 0.8)].into_iter().cycle().take(12).enumerate() {
                     let up = match (i, n % 4) {
-                        (7, 3) => 7.0,
-                        (6, 1) => 12.0,
+                        (11, 3) => 7.0,
+                        (10, 1) => 12.0,
                         _ => 0.0,
                     };
-                    self.note(Group::Bass, BASS, &PICKED, at + i * 2, 1.75, root + up, if i % 2 == 0 { 1.0 } else { 0.86 });
+                    let at = at + i / 3 * 4 + step;
+                    self.note(Group::Bass, BASS, &PICKED, at, long, root + up, if step == 0 { 1.0 } else { 0.9 });
+                    self.note(Group::Bass, SUB, &DEEP, at, long, deep, 1.0);
                 }
             }
         }
@@ -313,25 +318,18 @@ impl Writer {
             }
             play(self, bar, n, if n >= 8 && style == Style::Club { 2 } else { 0 });
         }
-        // Everything stops. The lead alone, a stroke to answer it; then it builds up, stops once more, and the pick-up leads into the chorus.
+        // Everything stops: the lead alone, and a stroke to answer it. Then two beats of rolls, a hole, and the pick-up leads into the chorus.
         let bar = SOLO + THEME;
-        self.beats(bar, &[(Boom, "X..............."), (Crash, "X..............."), (Kick, "X..............."), (Snare, "............X.X.")], |_| 1.0);
-        self.beats(bar + 1, &[(Kick, "X..............."), (Snare, "X.............rr"), (Floor, "X...........xx..")], |_| 1.0);
-        self.beats(bar + 2, &[(Rise, "x..............."), (Kick, "X...X...X...X..."), (Snare, "x.x.x.x.x.x.x.x.")], |step| 0.5 + 0.02 * step as f32);
-        self.beats(bar + 3, &[(Kick, "X.X.X.X.X......."), (Snare, "xxxxrrrrF......."), (Crash, "........X......."), (Boom, "........X.......")], |step| if step < 8 { 0.75 + 0.03 * step as f32 } else { 1.0 });
-        self.lead(style, bar, "eb4 f4 gb4 ab4 .:8", false);
-        self.lead(style, bar + 1, ".:4 bb4 eb5 db5 .:6", false);
-        for (n, chord) in [CB, DB].iter().enumerate() {
-            for step in (0..if n == 0 { 16 } else { 8 }).step_by(2) {
-                let patch = match style {
-                    Style::Club => ROLL,
-                    Style::Breaks => Patch { sustain: 0.6, ..GROWL },
-                    Style::Punk => PICKED,
-                };
-                self.note(Group::Bass, BASS, &patch, (bar + 2 + n) * 16 + step, 1.4, chord[3], 1.0);
-            }
-        }
-        self.lead(style, bar + 3, ".:12 ab4 bb4", true);
+        self.beats(bar, &[(Boom, "X..............."), (Crash, "X..............."), (Kick, "X..........X.X.."), (Snare, "............X.XX")], |_| 1.0);
+        self.lead(style, bar, "eb4 f4 gb4 ab4 bb4:4 .:4", false);
+        self.beats(bar + 1, &[(Kick, "X.X.X.X.X......."), (Snare, "xxxxrrrrF......."), (Crash, "........X......."), (Boom, "........X.......")], |step| if step < 8 { 0.75 + 0.03 * step as f32 } else { 1.0 });
+        let patch = match style {
+            Style::Club => ROLL,
+            Style::Breaks => Patch { sustain: 0.6, ..GROWL },
+            Style::Punk => PICKED,
+        };
+        (0..8).for_each(|step| self.note(Group::Bass, BASS, &patch, (bar + 1) * 16 + step, 0.85, BB[3], 1.0));
+        self.lead(style, bar + 1, ".:12 ab4 bb4", true);
         for (n, line) in CHORUS.iter().enumerate() {
             let (bar, chord) = (bar + STOP + n, if n >= 12 { &ON_CHORUS_END[n % 4] } else { &ON_CHORUS[n % 4] });
             self.lead(style, bar, line, true);
@@ -361,11 +359,11 @@ impl Trial {
     pub fn new(style: Style, rate: u32, who: usize, level: f32) -> Self {
         let mut writer = Writer { events: Vec::new() };
         writer.write(style);
-        // All three equally loud: -10.6 LUFS.
+        // How far each is driven into the limiter.
         let (own, kit) = match style {
-            Style::Club => (0.630, Kit::HARD),
-            Style::Breaks => (0.598, Kit { kick: [57.0, 0.075, 1.1, 2.0], snare: [212.0, 0.05, 0.095, 2.4], hat: [7000.0, 0.020, 0.075], duck: [0.9, 0.08], ..Kit::HARD }),
-            Style::Punk => (0.473, Kit { kick: [60.0, 0.060, 1.4, 2.6], snare: [178.0, 0.06, 0.115, 3.0], hat: [6400.0, 0.024, 0.10], duck: [0.8, 0.06], ..Kit::HARD }),
+            Style::Club => (0.62, Kit::HARD),
+            Style::Breaks => (0.62, Kit { kick: [56.0, 0.14, 1.1, 2.2], snare: [212.0, 0.040, 0.085, 2.4], hat: [5200.0, 0.020, 0.065], duck: [0.9, 0.08], loud: [0.66, 0.44, 0.13, 0.12, 0.36, 0.14, 0.20, 0.42, 0.40] }),
+            Style::Punk => (0.50, Kit { kick: [58.0, 0.12, 1.4, 2.6], snare: [178.0, 0.045, 0.095, 3.0], hat: [4800.0, 0.018, 0.06], loud: [0.70, 0.36, 0.13, 0.12, 0.36, 0.14, 0.20, 0.42, 0.40], duck: [0.8, 0.06] }),
         };
         let mut synth = Synth::new(rate, VOICES, BAR * 3.0 / 16.0).with(kit);
         synth.level = own * level;

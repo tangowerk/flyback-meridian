@@ -244,7 +244,7 @@ pub struct Kit {
 }
 
 impl Kit {
-    pub const HARD: Kit = Kit { kick: [51.0, 0.11, 0.9, 2.2], snare: [190.0, 0.055, 0.085, 2.0], hat: [7600.0, 0.017, 0.085], loud: [0.60, 0.54, 0.16, 0.18, 0.40, 0.24, 0.30, 0.50, 0.42], duck: [1.0, 0.11] };
+    pub const HARD: Kit = Kit { kick: [57.0, 0.14, 0.9, 2.2], snare: [190.0, 0.040, 0.075, 2.0], hat: [5200.0, 0.020, 0.070], loud: [0.66, 0.46, 0.17, 0.15, 0.36, 0.17, 0.24, 0.42, 0.40], duck: [1.0, 0.10] };
 }
 
 /// What fades: how much of it is left, and what is left of that a sample later.
@@ -292,6 +292,11 @@ pub struct Synth {
     voices: Vec<Voice>,
     drums: [Beat; DRUMS],
     noise: u32,
+    /// What is loudest just now, how far all steps back for it, and what is still to come.
+    peak: f32,
+    back: f32,
+    ahead: [[f32; 2]; 96],
+    ahead_at: usize,
     kit: Kit,
     /// The six bells that make the hats and the crash.
     metal: [f32; 6],
@@ -314,7 +319,7 @@ impl Synth {
         let comb = |more: f32| [0.0297, 0.0371, 0.0411, 0.0437].map(|t| len(t + more));
         let pass = |more: f32| [0.0050, 0.0017].map(|t| len(t + more));
         Self {
-            rate, voices: vec![QUIET; voices], drums: [Beat::default(); DRUMS], noise: 0x1234_5678, kit: Kit::HARD, metal: [0.0; 6], duck: 0.0, echo: [len(echo), len(echo)], dull: [0.0; 2],
+            rate, voices: vec![QUIET; voices], drums: [Beat::default(); DRUMS], noise: 0x1234_5678, peak: 0.0, back: 1.0, ahead: [[0.0; 2]; 96], ahead_at: 0, kit: Kit::HARD, metal: [0.0; 6], duck: 0.0, echo: [len(echo), len(echo)], dull: [0.0; 2],
             combs: [comb(0.0), comb(0.0007)], damp: [[0.0; 4]; 2], passes: [pass(0.0), pass(0.0003)], level: 1.0,
         }
     }
@@ -499,7 +504,17 @@ impl Synth {
             }
             out[s] += sum * 0.22;
         }
-        out.map(|x| bend(x * self.level * 1.15))
+        // Dense and still not broken: two thousandths of a second ahead it is known what comes, and the whole steps back in time. What is left is rounded off.
+        const MOST: f32 = 0.85;
+        const PUSH: f32 = 1.25;
+        // A little room above: between two samples a wave is higher than at them.
+        const HIGH: f32 = 0.84;
+        let out = out.map(|x| x * self.level * 1.15);
+        self.peak = (self.peak * (1.0 - 1.0 / (0.050 * self.rate))).max(out[0].abs()).max(out[1].abs());
+        self.back += (MOST / self.peak.max(MOST) - self.back) * 0.06;
+        let ahead = core::mem::replace(&mut self.ahead[self.ahead_at], out);
+        self.ahead_at = (self.ahead_at + 1) % self.ahead.len();
+        ahead.map(|x| (bend(x * self.back * PUSH) * (HIGH / bend(MOST * PUSH))).clamp(-1.0, 1.0))
     }
 }
 
@@ -574,8 +589,8 @@ mod tests {
         let kick = hit(Drum::Kick);
         // Full after three thousandths of a second, its body between 45 and 60 Hz, and gone before the next one.
         assert!(kick[..150].iter().fold(0.0f32, |m, v| m.max(v.abs())) > 0.4);
-        assert!(part(&kick[4800..14_400], 52.0) > 4.0 * part(&kick[4800..14_400], 120.0));
-        assert!(loud(&kick, 0.42, 0.45) < 0.1 * loud(&kick, 0.0, 0.05));
+        assert!(part(&kick[4800..14_400], 57.0) > 4.0 * part(&kick[4800..14_400], 120.0));
+        assert!(loud(&kick, 0.42, 0.45) < 0.2 * loud(&kick, 0.0, 0.05));
         // The snare is there right away and has wires; three toms go down.
         let snare = hit(Drum::Snare);
         assert!(loud(&snare, 0.0, 0.004) > 0.12 && loud(&snare, 0.3, 0.4) < 0.02);

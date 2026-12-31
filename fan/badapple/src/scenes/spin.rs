@@ -16,9 +16,9 @@ use crate::score::BAR;
 
 /// Who is on in each half bar, and what she does there.
 const DANCE: [(Who, Pose); 16] = [
-    (Who::Maiden, dance::WIDE), (Who::Witch, dance::LIFT), (Who::Maid, dance::RING), (Who::Vampire, dance::BACK), (Who::Gatekeeper, dance::WIDE), (Who::Flower, dance::BIRD), (Who::Princess, dance::LIFT),
-    (Who::Maiden, dance::LEAP), (Who::Maid, dance::BIRD), (Who::Vampire, dance::RING), (Who::Witch, dance::BACK), (Who::Princess, dance::WIDE), (Who::Gatekeeper, dance::LEAP), (Who::Maiden, dance::RING),
-    (Who::Flower, dance::LIFT), (Who::Vampire, dance::LEAP),
+    (Who::Maiden, dance::WIDE), (Who::Witch, dance::LIFT), (Who::Maid, dance::RING), (Who::Vampire, dance::CALM), (Who::Gatekeeper, dance::WIDE), (Who::Flower, dance::BIRD), (Who::Princess, dance::LIFT),
+    (Who::Maiden, dance::LEAP), (Who::Maid, dance::BIRD), (Who::Vampire, dance::CURTSY), (Who::Witch, dance::WIDE), (Who::Princess, dance::UP), (Who::Gatekeeper, dance::LEAP), (Who::Maiden, dance::RING),
+    (Who::Flower, dance::LIFT), (Who::Vampire, dance::UP),
 ];
 
 pub struct Spin {

@@ -21,15 +21,18 @@ impl Maiden {
     }
 }
 
+/// As she waits: the wand away from her, so that both are to be seen.
+const WAITS: Pose = Pose { hands: [v3(0.28, -0.32, -0.04), v3(-0.36, -0.14, 0.02)], elbows: [0.4, 0.5], ..dance::CALM };
+
 /// Where she stands and what she does, by bars.
 fn act(b: f32) -> (Place, Pose) {
     const KEYS: [(f32, Pose); 10] = [
-        (0.0, dance::CALM), (1.75, dance::CALM), (2.5, dance::LIFT), (3.5, dance::WIDE), (4.25, dance::BACK), (5.0, dance::LIFT), (5.75, dance::RING), (6.5, dance::RING), (7.0, dance::WIDE), (7.6, dance::LOW),
+        (0.0, WAITS), (1.75, WAITS), (2.5, dance::LIFT), (3.5, dance::WIDE), (4.25, dance::BACK), (5.0, dance::LIFT), (5.75, dance::RING), (6.5, dance::RING), (7.0, dance::WIDE), (7.6, dance::LOW),
     ];
     let mut pose = Pose::along(&KEYS, b);
     pose.hip.y += 0.006 * sin(b * 9.0);
     // Turns: slowly until the wind comes, then once around quickly, and once more.
-    let turn = -0.9 + 1.0 * smooth(part(0.0, 3.0, b)) + TAU * smooth(part(3.4, 4.6, b)) + 2.0 * TAU * smooth(part(5.3, 7.0, b));
+    let turn = -0.45 + 0.55 * smooth(part(0.0, 3.0, b)) + TAU * smooth(part(3.4, 4.6, b)) + 2.0 * TAU * smooth(part(5.3, 7.0, b));
     (Place::HOME.yaw(turn), pose)
 }
 
@@ -43,7 +46,7 @@ impl Scene for Maiden {
         let air = Air { wind: wind(to.bars, to.seconds), ..Air::default() };
         // The wand: it follows her hand, and swings with it.
         let b = to.bars;
-        self.she.hold = v3(-0.35 + 0.5 * sin(b * 2.4), 0.9, 0.35).unit();
+        self.she.hold = v3(-0.62 + 0.25 * sin(b * 2.4), 0.8, 0.10).unit();
         self.she.go(from.seconds, to.seconds, &air, &|t| act(t / crate::score::BAR));
     }
 

@@ -64,12 +64,16 @@ fn act(seconds: f32, i: usize) -> (Place, Pose) {
         return (Place::HOME.yaw(turn), step(b));
     }
     let side = if i == 0 { 1.0f32 } else { -1.0 };
-    let a = 0.25 * sin(b * 1.2) + TAU * smooth(part(3.0, 4.0, b)) + 2.0 * TAU * smooth(part(4.6, 7.6, b));
-    let r = mix(0.60, 0.36, smooth(part(2.6, 3.2, b))) + 0.16 * smooth(part(4.0, 5.0, b));
+    // They change places, each time quickly: while one is before the other they are one shadow, and nobody can read that.
+    let swaps: f32 = [2.5, 4.5, 5.0, 6.5, 7.0].into_iter().map(|at| smooth(part(at, at + 0.46, b))).sum();
+    let a = 0.16 * sin(b * 1.2) + TAU / 2.0 * swaps;
+    let r = 0.70;
     let at = v3(cos(a) * side * r, 0.0, sin(a) * side * r);
-    // Back to back.
+    // Which of them is on the right now, and half turned away from the other: what an arm does is only seen from in front.
+    let right = cos(a) * side;
     let pose = step(b);
-    (Place::at(at).yaw(side * TAU / 5.0 - a + TAU * side * smooth(part(1.5, 2.0, b % 2.0))), if i == 0 { pose } else { pose.mirror() })
+    // The arm that goes up is the outer one.
+    (Place::at(at).yaw(right * 0.42 + TAU * side * smooth(part(1.5, 2.0, b % 2.0))), pose.mix(&pose.mirror(), smooth(part(-0.6, 0.6, right))))
 }
 
 impl Scene for Double {

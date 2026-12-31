@@ -113,7 +113,7 @@ impl Scene for Witch {
             let (place, _) = act(now.seconds);
             Place { at: place.point(v3(0.0, 0.715, 0.0)), x: place.x, y: place.z, z: -place.y }
         };
-        props::broom(sheet, &camera, &broom, 1.0, 0.0);
+        props::broom(sheet, &camera, &broom, 1.0);
         sheet.ink(Ink::WHITE);
         self.she.draw(sheet, &camera, 1.0, 0.0);
         let white = leave(part(7.6, 8.0, b));

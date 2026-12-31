@@ -5,14 +5,11 @@ use alloc::vec::Vec;
 
 use luneo_beam_shadow::body::{Joints, Pose};
 use luneo_beam_shadow::cloth::{Air, Skirt, Strand};
-use luneo_beam_shadow::math::{Dice, Place, TAU, V3, cos, mix, sin, sqrt, v3};
+use luneo_beam_shadow::math::{Dice, Place, TAU, V3, cos, mix, part, sin, smooth, sqrt, v3};
 use luneo_beam_shadow::sheet::{Ink, Sheet};
 use luneo_beam_shadow::solid::{Blob, Camera, cloth, hull, limb};
 
 use crate::props;
-
-/// In parts of the picture's height of 3: what keeps an arm apart from the dress behind it, about two and a half lines.
-const GAP: f32 = 0.013;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Who {
@@ -65,8 +62,6 @@ pub struct Figure {
     cuffs: [Strand; 2],
     sleeve: Sleeve,
     has_apron: bool,
-    /// Where a light seam goes round the skirt, in parts of its length from above.
-    seam: Option<f32>,
     pub joints: Joints,
     /// What her right hand holds: where its upper end points to. Nothing: she holds nothing.
     pub hold: V3,
@@ -124,52 +119,52 @@ impl Figure {
     pub fn new(who: Who) -> Self {
         let mut locks = Vec::new();
         let l = &mut locks;
-        let (cut, sleeve, has_apron, seam) = match who {
+        let (cut, sleeve, has_apron) = match who {
             Who::Maiden => {
                 back_hair(l, 11, 0.46, 0.030, 0.012, 1);
                 side_hair(l, 0.27, 0.021);
                 tails(l, Base::Head, v3(0.0, 0.085, -0.115), 0.34, 0.030);
-                (skirt(0.47, 0.30, 0.02, 0.018, 1.5), Sleeve::Loose(0.30), false, Some(0.82))
+                (skirt(0.47, 0.30, 0.02, 0.018, 1.5), Sleeve::Loose(0.30), false)
             }
             Who::Witch => {
                 back_hair(l, 11, 0.56, 0.034, 0.012, 2);
                 side_hair(l, 0.30, 0.024);
                 tails(l, Base::Hips, v3(0.0, 0.10, -0.09), 0.40, 0.030);
-                (skirt(0.52, 0.33, 0.05, 0.02, 1.4), Sleeve::Puff, true, None)
+                (skirt(0.52, 0.33, 0.05, 0.02, 1.4), Sleeve::Puff, true)
             }
             Who::Maid => {
                 back_hair(l, 9, 0.17, 0.030, 0.06, 3);
                 side_hair(l, 0.23, 0.017);
                 tails(l, Base::Hips, v3(0.0, 0.10, -0.09), 0.46, 0.034);
-                (skirt(0.36, 0.27, 0.04, 0.03, 1.35), Sleeve::Puff, true, None)
+                (skirt(0.36, 0.27, 0.04, 0.03, 1.35), Sleeve::Puff, true)
             }
             Who::Vampire => {
                 back_hair(l, 9, 0.20, 0.034, 0.05, 4);
                 side_hair(l, 0.15, 0.022);
                 tails(l, Base::Hips, v3(0.0, 0.08, -0.09), 0.42, 0.036);
-                (skirt(0.45, 0.27, 0.05, 0.02, 1.4), Sleeve::Puff, false, Some(0.84))
+                (skirt(0.45, 0.27, 0.05, 0.02, 1.4), Sleeve::Puff, false)
             }
             Who::Gatekeeper => {
                 back_hair(l, 11, 0.36, 0.036, 0.03, 5);
                 side_hair(l, 0.26, 0.024);
-                (skirt(0.62, 0.33, 0.03, 0.014, 1.5), Sleeve::Long, false, Some(0.88))
+                (skirt(0.62, 0.33, 0.03, 0.014, 1.5), Sleeve::Long, false)
             }
             Who::Flower => {
                 back_hair(l, 11, 0.24, 0.036, 0.04, 6);
                 side_hair(l, 0.18, 0.024);
-                (skirt(0.60, 0.29, 0.01, 0.014, 1.5), Sleeve::Long, false, None)
+                (skirt(0.60, 0.29, 0.01, 0.014, 1.5), Sleeve::Long, false)
             }
             Who::Princess => {
                 back_hair(l, 11, 0.22, 0.036, 0.04, 7);
                 side_hair(l, 0.18, 0.024);
                 tails(l, Base::Hips, v3(0.0, 0.08, -0.09), 0.62, 0.03);
-                (skirt(0.66, 0.27, 0.0, 0.012, 1.5), Sleeve::Loose(0.42), false, Some(0.9))
+                (skirt(0.66, 0.27, 0.0, 0.012, 1.5), Sleeve::Loose(0.42), false)
             }
         };
         let wide = if let Sleeve::Loose(wide) = sleeve { wide } else { 0.1 };
         let cuff = Strand::new(3, wide * 0.62, 0.02, [v3(0.0, 0.3, -0.6), v3(0.0, 0.1, -1.0)]);
         Self {
-            who, size: 1.0, locks, skirt: cut, cuffs: [cuff.clone(), cuff], sleeve, has_apron, seam, joints: Joints::new(&Place::HOME, &Pose::STAND, 1.0), hold: V3::ZERO, open: 1.0, is_new: true,
+            who, size: 1.0, locks, skirt: cut, cuffs: [cuff.clone(), cuff], sleeve, has_apron, joints: Joints::new(&Place::HOME, &Pose::STAND, 1.0), hold: V3::ZERO, open: 1.0, is_new: true,
         }
     }
 
@@ -236,108 +231,53 @@ impl Figure {
         }
     }
 
-    fn sleeve(&self, sheet: &mut Sheet, camera: &Camera, i: usize, more: f32) {
+    fn sleeve(&self, sheet: &mut Sheet, camera: &Camera, i: usize) {
         let (j, s) = (&self.joints, self.size);
         let (shoulder, elbow, hand) = (j.shoulders[i], j.elbows[i], &j.hands[i]);
         match self.sleeve {
             Sleeve::Puff => {
                 let at = shoulder.mix(elbow, 0.22);
-                hull(sheet, camera, &[Blob::ball(at, 0.062 * s), Blob::ball(shoulder.mix(elbow, 0.42), 0.046 * s)], more);
+                hull(sheet, camera, &[Blob::ball(at, 0.062 * s), Blob::ball(shoulder.mix(elbow, 0.42), 0.046 * s)], 0.0);
             }
             Sleeve::Long => {
-                limb(sheet, camera, &[(shoulder, 0.048 * s), (elbow, 0.040 * s), (hand.at.mix(elbow, 0.12), 0.036 * s)], more);
-                hull(sheet, camera, &[Blob::ball(hand.at.mix(elbow, 0.2), 0.03 * s), Blob::egg(hand, v3(0.0, -0.012, 0.0) * s, v3(0.044, 0.006, 0.044) * s)], more);
+                limb(sheet, camera, &[(shoulder, 0.048 * s), (elbow, 0.040 * s), (hand.at.mix(elbow, 0.12), 0.036 * s)], 0.0);
+                hull(sheet, camera, &[Blob::ball(hand.at.mix(elbow, 0.2), 0.03 * s), Blob::egg(hand, v3(0.0, -0.012, 0.0) * s, v3(0.044, 0.006, 0.044) * s)], 0.0);
             }
             Sleeve::Loose(_) => {
                 let from = shoulder.mix(elbow, 0.55);
                 let cuff = &self.cuffs[i].points;
-                hull(sheet, camera, &[Blob::ball(from, 0.040 * s), Blob::ball(elbow, 0.044 * s)], more);
+                hull(sheet, camera, &[Blob::ball(from, 0.040 * s), Blob::ball(elbow, 0.044 * s)], 0.0);
                 let mouth = Blob::egg(hand, v3(0.0, -0.012, 0.0) * s, v3(0.03, 0.006, 0.045) * s);
-                hull(sheet, camera, &[Blob::ball(elbow, 0.044 * s), mouth, Blob::ball(cuff[1], 0.02 * s), Blob::ball(cuff[2], 0.012 * s)], more);
+                hull(sheet, camera, &[Blob::ball(elbow, 0.044 * s), mouth, Blob::ball(cuff[1], 0.02 * s), Blob::ball(cuff[2], 0.012 * s)], 0.0);
             }
         }
     }
 
-    /// The seam of a wide sleeve, a little inside of its mouth.
-    fn cuff_line(&self, sheet: &mut Sheet, camera: &Camera, i: usize) {
-        if let Sleeve::Loose(_) = self.sleeve {
-            let (hand, elbow, cuff) = (self.joints.hands[i].at, self.joints.elbows[i], &self.cuffs[i].points);
-            let back = |p: V3, by: f32| p.mix(elbow, by);
-            limb(sheet, camera, &[(back(hand, 0.17), 0.0045 * self.size), (back(cuff[2], 0.15), 0.0045 * self.size)], 0.0);
-        }
-    }
-
-    /// `paper`: what is behind her, for the lines between dark and dark.
+    /// One closed shape, as a shadow is: nothing inside of it tells an arm from the dress behind it, so poses are made for their outline.
+    /// Only an apron is light, as it is on the costume. `paper`: how light.
     pub fn draw(&self, sheet: &mut Sheet, camera: &Camera, ink: f32, paper: f32) {
-        let (j, s) = (&self.joints, self.size);
-        let (ink, paper) = (Ink::Tone(ink), Ink::Tone(paper));
-        let near = |p: V3| camera.depth(j.chest.at) - camera.depth(p);
-        let to_us = (camera.place.at - j.chest.at).unit();
-        let faces = j.head.z.dot(to_us);
-        // An arm that is in front of her gets a gap around it, and one behind her nothing.
-        let is_front = [0, 1].map(|i| near(j.elbows[i].mix(j.hands[i].at, 0.6)) > 0.03 * s);
-
-        if self.who == Who::Vampire {
-            props::bat_wings(sheet, camera, &j.chest, self.open, s);
-        }
-        for i in (0..2).filter(|i| !is_front[*i]) {
-            j.arm(sheet, camera, i, 0.0);
-            self.sleeve(sheet, camera, i, 0.0);
-        }
-        if !is_front[1] {
-            self.prop(sheet, camera, 0.0);
-        }
-        sheet.ink(ink);
-        let far = if near(j.knees[0]) < near(j.knees[1]) { 0 } else { 1 };
-        j.leg(sheet, camera, far, 0.0);
-        sheet.ink(ink);
-        // The other leg, with a line where both are dark.
-        j.leg(sheet, camera, 1 - far, GAP * 0.8);
-        sheet.ink(paper);
-        j.leg(sheet, camera, 1 - far, 0.0);
-        j.leg(sheet, camera, far, 0.0);
-        // Only what the gap has cut away of the far one is left out: its knee is under the skirt.
-        sheet.ink(ink);
-        j.torso(sheet, camera, 0.0);
-        cloth(sheet, camera, &self.skirt.points, self.skirt.columns, true);
-        if faces >= 0.0 {
-            self.locks(sheet, camera, &|l| !l.is_front);
-        }
-        if self.sleeve == Sleeve::Puff || self.sleeve == Sleeve::Long {
-            (0..2).for_each(|i| hull(sheet, camera, &[Blob::ball(j.shoulders[i], 0.045 * s), Blob::ball(j.chest.point(v3(0.0, -0.03, 0.0) * s), 0.05 * s)], 0.0));
-        }
-        sheet.ink(ink);
-        self.trims(sheet, camera, to_us);
-        if faces > -0.2 {
-            self.outline(sheet, camera);
-        }
-        sheet.ink(paper);
-        if faces < 0.0 {
-            self.locks(sheet, camera, &|l| !l.is_front);
-        }
-        self.head(sheet, camera);
-        sheet.ink(ink);
-        self.head_lines(sheet, camera, faces);
-        sheet.ink(paper);
-        for i in (0..2).filter(|i| is_front[*i]) {
-            j.arm(sheet, camera, i, GAP);
-            self.sleeve(sheet, camera, i, GAP);
-            if i == 1 {
-                self.prop(sheet, camera, GAP);
+        self.shade(sheet, camera, Ink::Tone(ink));
+        // From the side only a line would be left of it, and lines there are none: it comes as she turns to us.
+        let faces = self.joints.hips.z.dot((camera.place.at - self.joints.hips.at).unit());
+        let there = smooth(part(0.45, 0.75, faces));
+        if self.has_apron && there > 0.0 && self.apron(sheet, camera) {
+            sheet.ink(Ink::Veil(paper, there));
+            // What is before it.
+            let (j, s) = (&self.joints, self.size);
+            let near = |p: V3| camera.depth(j.hips.at) - camera.depth(p) > 0.03 * s;
+            for i in (0..2).filter(|i| near(j.elbows[*i].mix(j.hands[*i].at, 0.6))) {
+                j.arm(sheet, camera, i, 0.0);
+                self.sleeve(sheet, camera, i);
+                if i == 1 {
+                    self.prop(sheet, camera);
+                }
             }
-            sheet.ink(paper);
-            j.arm(sheet, camera, i, 0.0);
-            self.sleeve(sheet, camera, i, 0.0);
-            if i == 1 {
-                self.prop(sheet, camera, 0.0);
-            }
-            sheet.ink(ink);
-            self.cuff_line(sheet, camera, i);
-            sheet.ink(paper);
+            self.locks(sheet, camera, &|l| l.is_front);
+            sheet.ink(Ink::Tone(ink));
         }
     }
 
-    /// All of her in one ink, without a line inside.
+    /// All of her in one ink.
     pub fn shade(&self, sheet: &mut Sheet, camera: &Camera, ink: Ink) {
         self.shape(sheet, camera);
         sheet.ink(ink);
@@ -351,17 +291,17 @@ impl Figure {
         }
         for i in 0..2 {
             j.arm(sheet, camera, i, 0.0);
-            self.sleeve(sheet, camera, i, 0.0);
+            self.sleeve(sheet, camera, i);
             j.leg(sheet, camera, i, 0.0);
         }
-        self.prop(sheet, camera, 0.0);
+        self.prop(sheet, camera);
         j.torso(sheet, camera, 0.0);
         cloth(sheet, camera, &self.skirt.points, self.skirt.columns, true);
         self.locks(sheet, camera, &|l| !l.is_front);
         self.head(sheet, camera);
     }
 
-    fn prop(&self, sheet: &mut Sheet, camera: &Camera, more: f32) {
+    fn prop(&self, sheet: &mut Sheet, camera: &Camera) {
         if self.hold == V3::ZERO {
             return;
         }
@@ -369,18 +309,19 @@ impl Figure {
         let at = j.hands[1].point(v3(0.012, 0.045, 0.012) * self.size);
         let place = Place::along(at, self.hold, j.chest.z);
         match self.who {
-            Who::Maiden => props::wand(sheet, camera, &place, self.size, more),
-            Who::Witch => props::broom(sheet, camera, &place, self.size, more),
-            Who::Maid => props::knife(sheet, camera, &place, self.size, more),
-            Who::Gatekeeper => props::scythe(sheet, camera, &place, self.size, more),
-            Who::Flower => props::parasol(sheet, camera, &place, self.open, self.size, more),
-            Who::Princess => props::fan(sheet, camera, &place, self.open, self.size, more),
+            Who::Maiden => props::wand(sheet, camera, &place, self.size),
+            Who::Witch => props::broom(sheet, camera, &place, self.size),
+            Who::Maid => props::knife(sheet, camera, &place, self.size),
+            Who::Gatekeeper => props::scythe(sheet, camera, &place, self.size),
+            Who::Flower => props::parasol(sheet, camera, &place, self.open, self.size),
+            Who::Princess => props::fan(sheet, camera, &place, self.open, self.size),
             Who::Vampire => {}
         }
     }
 
-    /// Light on dark: the apron, and seams.
-    fn trims(&self, sheet: &mut Sheet, camera: &Camera, to_us: V3) {
+    /// The apron, where the front of the skirt is seen; false: it isn't.
+    fn apron(&self, sheet: &mut Sheet, camera: &Camera) -> bool {
+        let to_us = (camera.place.at - self.joints.hips.at).unit();
         let (columns, points) = (self.skirt.columns, &self.skirt.points);
         let on = |row: f32, c: usize| {
             let (r, part) = ((row as usize).min(self.skirt.rows - 2), row - (row as usize).min(self.skirt.rows - 2) as f32);
@@ -388,37 +329,21 @@ impl Figure {
         };
         // Which side of the cloth is seen: only its outside has something on it.
         let is_outside = |a: V3, b: V3, c: V3| (b - a).cross(c - a).dot(to_us) > 0.0;
-        let mut strip = |c: usize, from: [f32; 2], to: [f32; 2]| {
-            let (a, b, d, e) = (on(from[0], c), on(from[1], c + 1), on(to[0], c), on(to[1], c + 1));
+        let last = (self.skirt.rows - 1) as f32;
+        // Round at its lower corners.
+        let deep = |c: i32| last * (0.80 - 0.05 * (c * c) as f32 / 6.0);
+        let mut is_seen = false;
+        for c in -5i32..5 {
+            let column = (c + columns as i32) as usize;
+            let (a, b, d, e) = (on(0.35, column), on(0.35, column + 1), on(deep(c), column), on(deep(c + 1), column + 1));
             // It goes round to her left, from above to below: seen from outside a, d, b turn to the left.
             if is_outside(a, d, b) && is_outside(b, d, e) {
                 camera.flat(sheet, &[a, b, e]);
                 camera.flat(sheet, &[a, e, d]);
-            }
-        };
-        let last = (self.skirt.rows - 1) as f32;
-        if let Some(seam) = self.seam {
-            for c in 0..columns {
-                strip(c, [seam * last; 2], [seam * last + 0.24; 2]);
+                is_seen = true;
             }
         }
-        if self.has_apron {
-            // Round at its lower corners.
-            let deep = |c: i32| last * (0.80 - 0.05 * (c * c) as f32 / 6.0);
-            for c in -5i32..5 {
-                strip((c + columns as i32) as usize, [0.35; 2], [deep(c), deep(c + 1)]);
-            }
-        }
-    }
-
-    /// Jaw and the locks in front of the ears, for the gap between them and what is behind.
-    fn outline(&self, sheet: &mut Sheet, camera: &Camera) {
-        self.joints.face(sheet, camera, GAP);
-        for lock in self.locks.iter().filter(|l| l.is_front) {
-            let n = lock.strand.points.len();
-            let balls: Vec<(V3, f32)> = lock.strand.points.iter().enumerate().skip(1).map(|(i, p)| (*p, mix(lock.wide[1], lock.wide[2], i as f32 / (n - 1) as f32) * self.size)).collect();
-            limb(sheet, camera, &balls, GAP * 0.8);
-        }
+        is_seen
     }
 
     fn head(&self, sheet: &mut Sheet, camera: &Camera) {
@@ -456,16 +381,6 @@ impl Figure {
             Who::Vampire | Who::Princess => props::cap(sheet, camera, &head.moved(v3(0.0, 0.065, -0.02) * s).pitch(-0.2), s),
             Who::Gatekeeper => props::sun_hat(sheet, camera, &head.moved(v3(0.0, 0.08, -0.02) * s).pitch(-0.14), s),
             Who::Flower => {}
-        }
-    }
-
-    fn head_lines(&self, sheet: &mut Sheet, camera: &Camera, faces: f32) {
-        let (s, head) = (self.joints.head_size, &self.joints.head);
-        match self.who {
-            Who::Witch => props::hat_band(sheet, camera, &head.moved(v3(0.0, 0.075, -0.02) * s).pitch(-0.16), s),
-            Who::Maid if faces > 0.2 => props::head_dress_line(sheet, camera, &head.moved(v3(0.0, 0.03, -0.01) * s), s),
-            Who::Gatekeeper => props::hat_band(sheet, camera, &head.moved(v3(0.0, 0.08, -0.02) * s).pitch(-0.14), s * 0.98),
-            _ => {}
         }
     }
 }

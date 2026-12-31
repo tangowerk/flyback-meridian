@@ -24,8 +24,8 @@ impl Flower {
     }
 }
 
-const HOLD: Pose = Pose { elbows: [0.3, 0.5], nod: 0.08, look: 0.2, hands: [v3(0.16, -0.40, 0.08), v3(-0.10, -0.16, 0.20)], ..Pose::STAND };
-const PROUD: Pose = Pose { elbows: [0.8, 0.5], nod: -0.15, look: 0.35, lean: 0.05, hands: [v3(0.30, -0.22, 0.10), v3(-0.10, -0.12, 0.18)], ..Pose::STAND };
+const HOLD: Pose = Pose { elbows: [0.5, 0.6], nod: 0.08, look: 0.2, hands: [v3(0.27, -0.32, 0.02), v3(-0.27, -0.22, 0.10)], ..Pose::STAND };
+const PROUD: Pose = Pose { elbows: [1.25, 0.6], nod: -0.15, look: 0.35, lean: 0.05, hands: [v3(0.13, -0.27, 0.02), v3(-0.27, -0.22, 0.10)], ..Pose::STAND };
 
 /// Bars at which the parasol opens, and at which we are above her.
 const OPENS: f32 = 1.0;
@@ -36,7 +36,7 @@ fn act(seconds: f32) -> (Place, Pose) {
     const KEYS: [(f32, Pose); 6] = [(0.0, HOLD), (0.8, HOLD), (1.4, PROUD), (2.6, PROUD), (3.4, dance::CURTSY), (4.0, HOLD)];
     let mut pose = Pose::along(&KEYS, b);
     pose.hands[1] = HOLD.hands[1];
-    (Place::HOME.yaw(-0.5 + 0.7 * smooth(part(0.0, 1.5, b)) + 0.2 * drift(b * 0.4) + TAU * smooth(part(2.4, 3.8, b))), pose)
+    (Place::HOME.yaw(-0.35 + 0.55 * smooth(part(0.0, 1.5, b)) + 0.2 * drift(b * 0.4) + TAU * smooth(part(2.4, 3.8, b))), pose)
 }
 
 /// Sunflowers in rows to both sides. All look at her, and nod with the beat.
@@ -89,10 +89,10 @@ impl Scene for Flower {
     fn go(&mut self, from: Now, to: Now) {
         let b = to.bars;
         self.she.open = 0.02 + 0.98 * swing(part(OPENS, OPENS + 0.28, b)).clamp(0.0, 1.06);
-        // Closed it points to the ground before her, then up it goes and over her shoulder; above her it stands straight.
+        // Closed it is a stick at her side, then up it goes and over her head; above her it stands straight.
         let up = smooth(part(0.55, 1.0, b));
         let straight = smooth(part(3.0, 3.9, b));
-        self.she.hold = v3(0.35, -0.9, 0.55).mix(v3(-0.38, 0.95, -0.30 + 0.25 * straight).mix(v3(0.05, 1.0, 0.0), straight), up).unit();
+        self.she.hold = v3(-0.25, -0.96, 0.05).mix(v3(0.0, 0.97, -0.25 + 0.20 * straight).mix(v3(0.05, 1.0, 0.0), straight), up).unit();
         if b < ABOVE + 1.0 {
             self.she.go(from.seconds, to.seconds, &Air { wind: v3(0.5 + 0.4 * drift(to.seconds * 0.6), 0.0, 0.1), ..Air::default() }, &act);
         }

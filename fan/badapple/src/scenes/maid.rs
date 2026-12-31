@@ -30,10 +30,10 @@ fn hers(b: f32) -> f32 {
     b - STILL.iter().map(|(from, to)| (b - from).clamp(0.0, to - from)).sum::<f32>()
 }
 
-/// By her own bars: she throws in every half bar, with the right hand from the left, and back.
-const READY: Pose = Pose { twist: 0.75, bow: 0.12, nod: 0.05, look: -0.5, elbows: [0.6, 0.9], hands: [v3(0.26, -0.18, 0.14), v3(0.12, 0.02, 0.26)], feet: [v3(0.12, 0.0, 0.10), v3(-0.12, 0.0, -0.08)], ..Pose::STAND };
+/// By her own bars: she throws in every half bar, over her shoulder and down.
+const READY: Pose = Pose { twist: -0.80, bow: -0.06, nod: 0.05, look: 0.4, elbows: [0.6, 0.9], hands: [v3(0.40, 0.06, 0.08), v3(-0.32, 0.26, -0.10)], feet: [v3(0.12, 0.0, 0.10), v3(-0.12, 0.0, -0.08)], ..Pose::STAND };
 const THROWN: Pose =
-    Pose { twist: -0.85, bow: 0.16, lean: 0.10, look: 0.6, elbows: [0.6, 0.6], hands: [v3(0.22, -0.30, -0.10), v3(-0.36, 0.10, 0.18)], feet: [v3(0.14, 0.0, 0.12), v3(-0.14, 0.0, -0.10)], ..Pose::STAND };
+    Pose { twist: -0.20, bow: 0.20, lean: 0.12, look: -0.4, elbows: [0.7, 0.6], hands: [v3(0.33, -0.24, -0.14), v3(-0.41, -0.08, 0.06)], feet: [v3(0.14, 0.0, 0.12), v3(-0.14, 0.0, -0.10)], ..Pose::STAND };
 
 fn act(seconds: f32) -> (Place, Pose) {
     let b = seconds / BAR;
@@ -62,7 +62,7 @@ fn knives(sheet: &mut Sheet, camera: &Camera, b: f32) {
             let far = 0.30 + age * dice.range(3.2, 4.4);
             let at = v3(-0.05, 1.10, 0.12) + way * far;
             if camera.depth(at) > 0.4 {
-                props::knife(sheet, camera, &Place::along(at, way, v3(0.0, 0.0, 1.0)).yaw(age * 9.0 + i as f32), 1.15, 0.0);
+                props::knife(sheet, camera, &Place::along(at, way, v3(0.0, 0.0, 1.0)).yaw(age * 9.0 + i as f32), 1.15);
             }
         }
     }
@@ -100,7 +100,7 @@ fn clock(sheet: &mut Sheet, camera: &Camera, b: f32, tone: f32) {
 impl Scene for Maid {
     fn go(&mut self, from: Now, to: Now) {
         let (a, b) = (hers(from.bars) * BAR, hers(to.bars) * BAR);
-        self.she.hold = if (0.7..2.0).contains(&hers(to.bars)) || hers(to.bars) > 3.0 { v3(-0.5, 0.7, 0.5) } else { V3::ZERO };
+        self.she.hold = if (0.7..2.0).contains(&hers(to.bars)) || hers(to.bars) > 3.0 { v3(-0.7, 0.7, 0.1) } else { V3::ZERO };
         // While time stands still, nothing of her moves.
         if b > a + 1e-5 || to.seconds < 0.1 {
             self.she.go(a, b.max(a + 1e-3), &Air { wind: v3(0.3, 0.0, 0.0), ..Air::default() }, &act);

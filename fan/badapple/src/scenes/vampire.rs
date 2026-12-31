@@ -29,8 +29,8 @@ const APART: f32 = 5.5;
 /// Hands crossed on her breast, feet together: folded.
 const FOLDED: Pose =
     Pose { nod: 0.55, bow: 0.15, elbows: [0.2, 0.2], toes: [1.1, 1.1], hands: [v3(-0.05, -0.12, 0.13), v3(0.05, -0.14, 0.14)], feet: [v3(0.03, 0.04, 0.0), v3(-0.03, 0.02, -0.03)], ..Pose::STAND };
-const OPEN: Pose = Pose { nod: -0.35, bow: -0.12, elbows: [0.7, 0.7], toes: [1.1, 1.2], hands: [v3(0.36, -0.10, 0.06), v3(-0.36, -0.06, 0.06)], feet: [v3(0.03, 0.06, 0.02), v3(-0.05, 0.22, -0.10)], ..Pose::STAND };
-const POINT: Pose = Pose { hip: v3(0.0, HIP, 0.0), nod: -0.05, look: -0.5, twist: 0.25, elbows: [0.9, 0.5], toes: [1.1, 1.2], hands: [v3(0.22, -0.30, 0.0), v3(-0.36, 0.14, 0.22)], feet: [v3(0.04, 0.14, 0.04), v3(-0.04, 0.0, -0.06)], ..Pose::STAND };
+const OPEN: Pose = Pose { nod: -0.35, bow: -0.12, elbows: [0.7, 0.7], toes: [1.1, 1.2], hands: [v3(0.29, -0.33, 0.03), v3(-0.29, -0.32, 0.03)], feet: [v3(0.03, 0.06, 0.02), v3(-0.05, 0.22, -0.10)], ..Pose::STAND };
+const POINT: Pose = Pose { hip: v3(0.0, HIP, 0.0), nod: -0.05, look: -0.5, twist: 0.25, elbows: [0.9, 0.5], toes: [1.1, 1.2], hands: [v3(0.29, -0.33, 0.0), v3(-0.20, 0.40, 0.04)], feet: [v3(0.04, 0.14, 0.04), v3(-0.04, 0.0, -0.06)], ..Pose::STAND };
 
 /// How far her wings are open: once with a bang, and then a stroke with every second beat.
 fn wings(b: f32) -> f32 {

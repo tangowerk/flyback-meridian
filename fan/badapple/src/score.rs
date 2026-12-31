@@ -1,6 +1,6 @@
 //! The music. The melody is "Bad Apple!!" by ZUN (Team Shanghai Alice), from the game Lotus Land Story of 1998: it isn't ours, and not under the
-//! licence of this program. Harmony, bass, drums, the hook between the verses and all sounds are our own arrangement, written for this play: nothing
-//! is taken from other arrangements, from a recording or from a file.
+//! licence of this program. Harmony, bass, drums, the hook between the verses and all sounds are our own arrangement, written for this play: no
+//! recording and no arrangement of anybody else is used, and no file.
 
 use alloc::{vec, vec::Vec};
 
@@ -37,8 +37,9 @@ pub(crate) const ABM: Chord = [51.0, 56.0, 59.0, 44.0];
 pub(crate) const BB: Chord = [50.0, 53.0, 58.0, 34.0];
 
 pub(crate) const ON_VERSE: [Chord; 8] = [EBM, GB, CB, BB, EBM, GB, CB, DB];
-pub(crate) const ON_CHORUS: [Chord; 4] = [CB, DB, EBM, GB];
-pub(crate) const ON_CHORUS_END: [Chord; 4] = [CB, DB, EBM, EBM];
+/// Not the chords that are known from the arrangement everybody has heard: ours go down from the major key and come back by the dominant.
+pub(crate) const ON_CHORUS: [Chord; 4] = [GB, EBM, ABM, BB];
+pub(crate) const ON_CHORUS_END: [Chord; 4] = [GB, ABM, CB, EBM];
 const ON_HOOK: [Chord; 4] = [EBM, DB, CB, DB];
 const ON_BRIDGE: [Chord; 8] = [CB, DB, EBM, GB, ABM, EBM, CB, BB];
 

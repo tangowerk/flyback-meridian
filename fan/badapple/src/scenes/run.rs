@@ -56,15 +56,18 @@ fn leap(b: f32) -> (f32, f32) {
 fn act(seconds: f32) -> (Place, Pose) {
     let b = seconds / BAR;
     let (up, share) = leap(b);
-    let pose = dance::run(b * 4.0 / 2.0).mix(&dance::LEAP, share);
+    let pose = dance::run(b * 4.0 / 2.0).mix(&dance::BOUND, share);
     (Place::at(v3(0.0, up, 0.0)).yaw(TAU / 4.0 + 0.10), pose)
 }
 
-/// Seven places on the hill, in a row that isn't quite one.
+/// Seven places on the hill, each with light around it. She with the wings is in the middle and flies: they need the room above the others.
 fn spot(i: usize) -> V3 {
     let x = i as f32 - 3.0;
-    v3(x * 0.56, -0.035 * x * x, if i.is_multiple_of(2) { 0.0 } else { -0.35 })
+    v3(x * 0.68, if i == 3 { 0.66 } else { -0.050 * x * x }, 0.0)
 }
+
+/// How far the hats reach above the middle of the head: there is where the apple goes.
+const HIGH: [f32; 7] = [0.30, 0.46, 0.27, 0.28, 0.30, 0.25, 0.28];
 
 /// Which of them has the apple, and when it goes on to the next one: a beat each.
 const PASS: f32 = 12.0;
@@ -73,13 +76,13 @@ fn act_on_hill(seconds: f32, i: usize) -> (Place, Pose) {
     let b = seconds / BAR;
     let mine = PASS + i as f32 * 0.25;
     // Hands up for the apple, and all together at the end.
-    const TAKE: Pose = Pose { elbows: [0.6, 0.6], nod: -0.35, hands: [v3(0.14, 0.24, 0.20), v3(-0.14, 0.24, 0.20)], ..Pose::STAND };
-    let own = [dance::CALM, dance::LIFT, dance::CURTSY, dance::BACK, dance::WIDE, dance::CALM, dance::LIFT][i];
+    const TAKE: Pose = Pose { elbows: [0.6, 0.6], nod: -0.35, hands: [v3(0.29, 0.31, 0.02), v3(-0.29, 0.31, 0.02)], ..Pose::STAND };
+    let own = [dance::LIFT, dance::CALM, dance::CURTSY, dance::RING, dance::UP.mirror(), dance::CALM.mirror(), dance::LIFT.mirror()][i];
     let take = smooth(part(mine - 0.3, mine - 0.05, b)) * (1.0 - smooth(part(mine + 0.15, mine + 0.5, b)));
     let end = smooth(part(14.0, 14.5, b));
-    let mut pose = own.mix(&dance::CALM, smooth(part(11.2, 11.8, b))).mix(&TAKE, take).mix(&if i.is_multiple_of(2) { dance::LIFT } else { dance::LIFT.mirror() }, end);
+    let mut pose = own.mix(&if i < 3 { dance::CALM } else { dance::CALM.mirror() }, smooth(part(11.2, 11.8, b))).mix(&TAKE, take).mix(&[dance::LIFT, dance::UP, dance::UP, dance::RING, dance::UP.mirror(), dance::UP.mirror(), dance::LIFT.mirror()][i], end);
     pose.hip.y += 0.012 * sin(b * TAU * 2.0 + i as f32);
-    let turn = (3.0 - i as f32) * 0.14 + TAU * smooth(part(13.9, 14.8, b)) * if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let turn = (3.0 - i as f32) * 0.08 + TAU * smooth(part(13.9, 14.8, b)) * if i.is_multiple_of(2) { 1.0 } else { -1.0 };
     (Place::at(spot(i)).yaw(turn), pose)
 }
 
@@ -147,13 +150,13 @@ impl Scene for Run {
         }
         // Night on the hill, and a moon that rises behind all of them.
         let c = part(HILL, 16.0, b);
-        let far = mix(7.4, 11.0, smooth(part(0.0, 0.55, c)));
+        let far = mix(8.4, 12.6, smooth(part(0.0, 0.55, c)));
         let camera = Camera::new(frame, v3(mix(-2.2, 0.4, smooth(c)), 0.6, far), v3(mix(-0.9, 0.0, smooth(part(0.0, 0.5, c))), 0.98, 0.0), 8.6, 0.0);
         stars(sheet, &frame, Ink::Tone(0.8), 2.0, 80, 0.0);
         let foot = camera.see(v3(0.0, 0.0, 0.0)).map_or(p2(0.0, -1.0), |f| f.0);
         moon(sheet, &frame, p2(foot.x * 0.5, mix(-0.55, 0.06, arrive(part(0.0, 0.45, c)))), 1.80 + 0.015 * beat, Ink::WHITE);
         let scale = 8.6 / far;
-        let hill = |x: f32| foot.y - 0.005 - 0.035 * (x - foot.x) * (x - foot.x) / 0.36 / scale;
+        let hill = |x: f32| foot.y - 0.005 - 0.050 * (x - foot.x) * (x - foot.x) / 0.46 / scale;
         for f in &self.hill {
             f.draw(sheet, &camera, 0.0, 1.0);
         }
@@ -162,7 +165,7 @@ impl Scene for Run {
         // The apple goes from hand to hand, and then up.
         if b >= PASS - 0.5 {
             let n = (b - PASS) * 4.0;
-            let hands = |i: usize| self.hill[i].joints.hands[0].at.mix(self.hill[i].joints.hands[1].at, 0.5) + v3(0.0, 0.12, 0.1);
+            let hands = |i: usize| self.hill[i].joints.head.at + v3(0.0, HIGH[i], 0.0);
             let at = if n < 0.0 {
                 hands(0) + v3(-1.6 * -n / 2.0, 1.0 * -n / 2.0, 0.0)
             } else if n < 6.0 {
@@ -170,10 +173,10 @@ impl Scene for Run {
                 hands(i).mix(hands(i + 1), smooth(t)) + v3(0.0, 0.45 * 4.0 * t * (1.0 - t), 0.0)
             } else {
                 let t = part(6.0, 11.0, n);
-                hands(6).mix(v3(0.0, 2.05, 0.0), smooth(t)) + v3(0.0, 0.35 * sin(t * TAU / 2.0), 0.0)
+                hands(6).mix(v3(0.0, 2.78, 0.0), smooth(t)) + v3(0.0, 0.35 * sin(t * TAU / 2.0), 0.0)
             };
             props::apple(sheet, &camera, &Place::at(at).roll(b * 5.0).pitch(0.2), 0.17);
-            sheet.ink(Ink::Flip);
+            sheet.ink(Ink::BLACK);
         }
         petals(sheet, &camera, now.seconds, 46, v3(1.2, -0.3, 0.2), 0.034);
         let flash = hit(b - HILL, 6.0);

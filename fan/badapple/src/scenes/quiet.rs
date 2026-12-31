@@ -27,9 +27,9 @@ impl Quiet {
     }
 }
 
-const SHY: Pose = Pose { elbows: [0.3, 0.6], nod: 0.15, look: 0.3, hands: [v3(0.14, -0.36, 0.12), v3(-0.06, -0.02, 0.24)], ..Pose::STAND };
-const OUT: Pose = Pose { elbows: [0.6, 0.7], nod: -0.12, look: -0.4, lean: -0.05, hands: [v3(0.30, 0.0, 0.18), v3(-0.38, 0.10, 0.14)], feet: [v3(0.05, 0.0, 0.05), v3(-0.10, 0.0, -0.05)], ..Pose::STAND };
-const HIGH: Pose = Pose { elbows: [0.6, 1.0], nod: -0.25, hands: [v3(0.26, -0.24, 0.12), v3(-0.18, 0.40, 0.10)], feet: [v3(0.03, 0.0, 0.05), v3(-0.07, 0.0, -0.08)], ..Pose::STAND };
+const SHY: Pose = Pose { elbows: [0.3, 0.6], nod: 0.15, look: 0.3, hands: [v3(0.28, -0.31, 0.02), v3(-0.30, -0.10, 0.08)], ..Pose::STAND };
+const OUT: Pose = Pose { elbows: [0.6, 0.7], nod: -0.12, look: -0.4, lean: -0.05, hands: [v3(0.40, -0.02, 0.04), v3(-0.41, 0.08, 0.04)], feet: [v3(0.05, 0.0, 0.05), v3(-0.10, 0.0, -0.05)], ..Pose::STAND };
+const HIGH: Pose = Pose { elbows: [0.6, 1.0], nod: -0.25, hands: [v3(0.33, -0.24, 0.0), v3(-0.33, 0.30, 0.0)], feet: [v3(0.03, 0.0, 0.05), v3(-0.07, 0.0, -0.08)], ..Pose::STAND };
 
 /// The screens change here.
 const LINES: f32 = 0.5;
@@ -45,7 +45,7 @@ fn act(seconds: f32) -> (Place, Pose) {
 /// The maiden in the snow: she looks up, stretches out a hand, turns.
 fn act_in_snow(seconds: f32) -> (Place, Pose) {
     let b = seconds / BAR - LETTERS;
-    const KEYS: [(f32, Pose); 8] = [(0.0, dance::WIDE), (1.0, dance::LIFT), (2.0, dance::RING), (3.0, dance::RING), (3.7, dance::WIDE), (4.6, dance::BACK), (5.6, dance::CALM), (7.0, dance::CALM)];
+    const KEYS: [(f32, Pose); 8] = [(0.0, dance::WIDE), (1.0, dance::LIFT), (2.0, dance::WIDE), (3.0, dance::LIFT), (3.7, dance::WIDE), (4.6, dance::BACK), (5.6, dance::CALM), (7.0, dance::CALM)];
     (Place::HOME.yaw(0.3 + TAU * smooth(part(1.4, 3.4, b)) + TAU * smooth(part(4.0, 5.4, b)) - 0.3 * smooth(part(5.4, 7.0, b))), Pose::along(&KEYS, b))
 }
 
@@ -85,7 +85,7 @@ impl Scene for Quiet {
         if b < LETTERS + 1.0 {
             self.princess.open = smooth(part(1.6, 2.2, b)) * (0.94 + 0.06 * sin(b * TAU));
             let (place, _) = act(to.seconds);
-            let hold = v3(-0.25 + 0.35 * sin(b * 2.0), 1.0, 0.15);
+            let hold = v3(-0.45 + 0.25 * sin(b * 2.0), 1.0, 0.05);
             self.princess.hold = (place.point(hold) - place.at).unit();
             self.princess.go(from.seconds, to.seconds, &air, &act);
         }

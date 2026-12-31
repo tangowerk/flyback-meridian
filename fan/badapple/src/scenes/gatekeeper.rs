@@ -27,10 +27,10 @@ const CUTS: [(f32, P2, f32); 9] = [
     (7.0, p2(0.0, 0.0), -0.80),
 ];
 
-const REST: Pose = Pose { elbows: [0.4, 0.7], look: 0.25, hands: [v3(0.20, -0.36, 0.05), v3(-0.24, -0.08, 0.10)], ..Pose::STAND };
-const RAISED: Pose = Pose { twist: -0.70, lean: -0.08, look: 0.5, elbows: [0.7, 0.9], hands: [v3(-0.10, 0.12, 0.26), v3(-0.30, 0.24, 0.02)], feet: [v3(0.12, 0.0, 0.14), v3(-0.14, 0.0, -0.10)], ..Pose::STAND };
+const REST: Pose = Pose { elbows: [0.4, 0.7], look: 0.25, hands: [v3(0.27, -0.33, 0.03), v3(-0.34, -0.12, 0.06)], ..Pose::STAND };
+const RAISED: Pose = Pose { twist: -0.70, lean: -0.08, look: 0.5, elbows: [0.7, 0.9], hands: [v3(-0.02, -0.06, 0.30), v3(-0.38, 0.18, 0.02)], feet: [v3(0.12, 0.0, 0.14), v3(-0.14, 0.0, -0.10)], ..Pose::STAND };
 const MOWN: Pose = Pose { twist: 0.85, bow: 0.30, lean: 0.10, look: -0.3, elbows: [0.6, 0.6], hands: [v3(0.36, -0.16, 0.02), v3(0.08, -0.16, 0.34)], feet: [v3(0.17, 0.0, 0.10), v3(-0.19, 0.0, -0.10)], ..Pose::STAND };
-const OVER: Pose = Pose { bow: -0.15, nod: -0.2, elbows: [0.9, 0.9], hands: [v3(0.10, 0.36, 0.12), v3(-0.14, 0.38, 0.08)], feet: [v3(0.10, 0.0, 0.10), v3(-0.12, 0.0, -0.12)], ..Pose::STAND };
+const OVER: Pose = Pose { bow: -0.15, nod: -0.2, elbows: [0.9, 0.9], hands: [v3(0.31, 0.30, 0.04), v3(-0.31, 0.32, 0.02)], feet: [v3(0.10, 0.0, 0.10), v3(-0.12, 0.0, -0.12)], ..Pose::STAND };
 
 /// The last cut that is over at `b`, and how long; and how long it is until the next.
 fn around(b: f32) -> (Option<(usize, f32)>, f32) {

@@ -16,19 +16,10 @@ pub struct Fall;
 const CATCH: f32 = 7.0;
 
 /// The wrist of the hand that takes it, and how large that is.
-pub(super) const PALM: V3 = v3(0.52, -0.92, 0.0);
+pub(super) const PALM: V3 = v3(0.60, -0.92, 0.0);
 pub(super) const APPLE_Y: f32 = -0.44;
 const LARGE: f32 = 6.2;
 
-/// With a line of light around it, where dark lies on dark.
-fn lit_apple(sheet: &mut Sheet, camera: &Camera, place: &Place, rim: f32) {
-    if rim > 0.0 {
-        props::apple(sheet, camera, place, SIZE * 1.045);
-        sheet.ink(Ink::Tone(rim));
-    }
-    props::apple(sheet, camera, place, SIZE);
-    sheet.ink(Ink::BLACK);
-}
 pub(super) const SIZE: f32 = 0.66;
 
 /// Its fingers point to the left and a little up, its palm up.
@@ -36,24 +27,20 @@ fn wrist(at: V3) -> Place {
     Place { x: v3(0.0, 0.0, -1.0), y: v3(-1.0, 0.0, 0.0), z: v3(0.0, 1.0, 0.0), at }.pitch(0.10).yaw(0.12)
 }
 
-/// The thumb of an open hand, which lies before what is in it.
-pub(super) fn thumb(sheet: &mut Sheet, camera: &Camera, at: V3, shut: f32, more: f32) {
-    props::thumb(sheet, camera, &wrist(at), mix(0.05, 0.42, shut), 1.0, -1.0, LARGE, more);
+/// The thumb of an open hand: on the near side of what is in it, with light between them.
+fn thumb(sheet: &mut Sheet, camera: &Camera, at: V3, shut: f32) {
+    props::thumb(sheet, camera, &wrist(at), mix(0.55, 1.02, shut), mix(0.05, 0.20, shut), 0.0, -1.0, LARGE);
 }
 
-/// An open hand, seen from its thumb's side, with an apple in it: fingers behind that, the thumb in front.
-pub(super) fn palm(sheet: &mut Sheet, camera: &Camera, at: V3, shut: f32, apple: Option<(&Place, f32)>) {
-    let finger = mix(0.16, 0.50, shut);
-    props::hand(sheet, camera, &wrist(at), [finger, finger * 0.98, finger * 0.94, finger * 0.90], mix(1.2, 0.7, shut), -1.0, LARGE, 0.0);
-    sheet.ink(Ink::BLACK);
-    let mut rim = 0.42;
-    if let Some((place, r)) = apple {
-        lit_apple(sheet, camera, place, r);
-        rim = r;
+/// An open hand, seen from its thumb's side, with an apple in it that it holds from below: fingers are seen on one side of that, each for itself, the
+/// thumb on the other.
+pub(super) fn palm(sheet: &mut Sheet, camera: &Camera, at: V3, shut: f32, apple: Option<&Place>) {
+    let finger = |i: f32| mix(0.12 + 0.05 * i, 0.17 + 0.075 * i, shut);
+    props::hand(sheet, camera, &wrist(at), [finger(0.0), finger(1.0), finger(2.0), finger(3.0)], mix(1.2, 0.7, shut), -1.0, LARGE);
+    thumb(sheet, camera, at, shut);
+    if let Some(place) = apple {
+        props::apple(sheet, camera, place, SIZE);
     }
-    thumb(sheet, camera, at, shut, 0.016);
-    sheet.ink(Ink::Tone(rim));
-    thumb(sheet, camera, at, shut, 0.0);
     sheet.ink(Ink::BLACK);
 }
 
@@ -107,9 +94,10 @@ impl Scene for Fall {
         let rise = arrive(part(4.6, 6.4, b));
         let shut = swing(part(CATCH - 0.10, CATCH + 0.22, b));
         if fall > 0.0 && rise > 0.0 {
-            palm(sheet, &camera, v3(PALM.x, mix(-2.6, PALM.y, rise) + given, PALM.z), shut, Some((&place, 0.42)));
+            palm(sheet, &camera, v3(PALM.x, mix(-2.6, PALM.y, rise) + given, PALM.z), shut, Some(&place));
         } else if fall > 0.0 {
-            lit_apple(sheet, &camera, &place, 0.42);
+            props::apple(sheet, &camera, &place, SIZE);
+            sheet.ink(Ink::BLACK);
         }
         // Said openly, and before anything else.
         let shown = smooth(part(1.1, 1.6, b)) * (1.0 - smooth(part(3.9, 4.4, b)));
@@ -165,7 +153,7 @@ impl Scene for Throw {
             let place = Place::at(v3(0.0, y, 0.0)).yaw(6.0 + b * 3.0).pitch(0.25 - flown * TAU * 2.0).roll(0.12);
             let wrist = PALM + v3(0.0, dip - climb * 0.8, 0.0);
             if wrist.y > -3.4 {
-                palm(sheet, &camera, wrist, 1.0 - gone, (flown <= 0.0).then_some((&place, 1.0)));
+                palm(sheet, &camera, wrist, 1.0 - gone, (flown <= 0.0).then_some(&place));
             }
             if flown > 0.0 {
                 props::apple(sheet, &camera, &place, mix(SIZE, 0.80, smooth(part(2.4, 3.8, b))));

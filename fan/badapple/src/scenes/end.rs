@@ -37,12 +37,9 @@ impl Scene for End {
             let camera = close(frame.seen(p2(0.0, 0.0), 1.0 + 0.10 * smooth(part(0.0, OFF, b)), 0.0));
             moon(sheet, &frame, p2(0.0, -0.05), 1.25, Ink::Tone(there));
             let place = Place::at(v3(0.0, APPLE_Y + 0.02, 0.0)).yaw(0.5 + b * 0.35).roll(0.12).pitch(0.22);
-            palm(sheet, &camera, PALM, 1.0, Some((&place, 1.0)));
+            palm(sheet, &camera, PALM, 1.0, Some(&place));
             props::apple(paper.red, &camera, &place, SIZE);
             paper.red.ink(Ink::WHITE);
-            // The thumb lies before it.
-            super::apple::thumb(paper.red, &camera, PALM, 1.0, 0.016);
-            paper.red.ink(Ink::BLACK);
             if flat < 1.0 {
                 // What is above and below of what is left.
                 for side in [1.0f32, -1.0] {
