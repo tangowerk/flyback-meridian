@@ -572,7 +572,8 @@ impl World for Fake {
     }
 
     fn tell_tool(&mut self, id: u32, reply: process::Reply) {
-        let tool = self.tools.iter_mut().find(|t| t.id == id).unwrap();
+        // As in the kernel: the line may have been stopped before this came.
+        let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) else { return };
         assert!(tool.asked && tool.reply.is_none(), "{reply:?}");
         tool.reply = Some(reply);
     }

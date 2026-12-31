@@ -8408,7 +8408,7 @@ def tools(me, wait, port):
     said("seq 9 > o; seq 9 | sed s/5/x/ > n; diff -u o n | patch o; cmp o n && echo same; rm o n", "patching file o\nsame\n")
     said("mv /apps/commands.app /apps/c; ed -s s.txt < /dev/null; echo $?", "2\n", r"ed: commands\.app is missing: update Beam again, or copy the one of this Beam into /apps\n")
     said("cp /home/bin/hello /apps/commands.app; ed -s s.txt < /dev/null", "", r"ed: commands\.app can't be used \(.*\): update Beam again, or copy .*\n", 2)
-    said("rm /apps/commands.app; mv /apps/c /apps/commands.app; echo here | ed -s 2>&1", "?\n", "", 1)
+    said("rm /apps/commands.app; mv /apps/c /apps/commands.app; echo 1p | ed -s", "?\n", "", 1)
     # In Rust, and with glibc or musl, whichever the compiler has.
     said("ls /home/bin | hello - | head -n 1", "   1  hello\n")
     # Files: large ones, too, and changed in the middle.
