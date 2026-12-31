@@ -228,6 +228,29 @@ fn it_says_and_hears() {
     assert_eq!((b.p.resume(&mut b.m), b.p.registers.x[0]), (Next::Go, 10));
 }
 
+/// Whoever hears it takes all of it in one turn, so it can't be many small things.
+#[test]
+fn it_says_little_at_once() {
+    let mut b = Bench::person([true; 3]);
+    let (dot, mode) = (b.put(SPARE, b"."), SPARE + 0x100);
+    assert_eq!(b.ask(29, &[0, 0x5401, mode]), 0);
+    let before = b.m.see(mode, 36);
+    let mut raw = before.clone();
+    // ICANON
+    raw[12] ^= 2;
+    for says in [false, true] {
+        for i in 0..200_000 {
+            b.put(mode, if i % 2 == 0 { &raw } else { &before });
+            assert_eq!(b.ask(29, &[0, 0x5402, mode]), 0);
+            if says && b.begin(64, &[1 + i % 2, dot, 1]) == Next::Stop {
+                break;
+            }
+        }
+        let n = std::iter::from_fn(|| b.p.news()).count();
+        assert!(n < 3000, "{n}");
+    }
+}
+
 #[test]
 fn files_are_read_in_large_pieces() {
     let mut b = Bench::new();
