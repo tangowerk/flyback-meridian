@@ -183,8 +183,20 @@ impl Mac {
             // It goes on from a state: what isn't there any more is taken out of its drive.
             for (i, cd) in self.cds.iter_mut().enumerate() {
                 if !found.iter().any(|(name, size)| name == cd.image.file() && *size == cd.size) {
-                    cd.inside = false;
+                    *cd = Cd::new("", 0);
                     self.core.insert(FIRST_CD + i, 0);
+                }
+            }
+            // And what is new goes into the empty ones.
+            for (name, size) in found {
+                if self.cds.iter().any(|cd| cd.image.file() == name && cd.size == *size) {
+                    continue;
+                }
+                let cd = Cd::new(name, *size);
+                if self.cds.len() < CDS {
+                    self.cds.push(cd);
+                } else if let Some(empty) = self.cds.iter_mut().find(|cd| cd.size == 0) {
+                    *empty = cd;
                 }
             }
         } else {
@@ -199,9 +211,14 @@ impl Mac {
         if let Some(disk) = &self.disk {
             self.core.attach(DISK, false, disk.size.filter(|_| disk.broken.is_none()).unwrap_or(0) / SECTOR as u64);
         }
-        for (i, cd) in self.cds.iter_mut().enumerate() {
-            cd.inside = i == 0 && from_cd;
-            self.core.attach(FIRST_CD + i, true, if cd.inside { cd.sectors() } else { 0 });
+        // All drives are there, as the system looks for them only now: a CD may come later.
+        for i in 0..CDS {
+            let first = self.cds.get_mut(i).filter(|_| i == 0 && from_cd);
+            let sectors = first.map_or(0, |cd| {
+                cd.inside = true;
+                cd.sectors()
+            });
+            self.core.attach(FIRST_CD + i, true, sectors);
         }
         let clock = &mut self.core.cpu.bus.clock;
         (clock.kept, self.keeps) = (self.kept, (self.kept, 0));
@@ -314,7 +331,7 @@ impl Mac {
             None => {
                 self.take_input(input);
                 if self.is_up() {
-                    for (i, cd) in self.cds.iter_mut().enumerate().filter(|(_, cd)| !cd.inside && cd.image.broken.is_none()) {
+                    for (i, cd) in self.cds.iter_mut().enumerate().filter(|(_, cd)| !cd.inside && cd.size > 0 && cd.image.broken.is_none()) {
                         cd.inside = true;
                         self.core.insert(FIRST_CD + i, cd.sectors());
                     }
@@ -474,6 +491,7 @@ impl Machine for Mac {
             let sectors = disk.wanted_size() / SECTOR as u64;
             drives[DISK] = Some((false, sectors));
         }
+        drives[FIRST_CD..][..CDS].fill(Some((true, 0)));
         let mut cds = Vec::new();
         for i in 0..r.byte()? as usize {
             let (inside, len) = (r.byte()? != 0, r.byte()? as usize);

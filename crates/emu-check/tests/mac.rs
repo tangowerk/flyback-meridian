@@ -185,6 +185,26 @@ fn a_cd_that_is_gone_is_taken_out() {
     assert_eq!(*e.progress(), Progress::Running);
 }
 
+/// Whoever copies a game's CD beside the disk later goes on from a state as well.
+#[test]
+fn a_cd_that_is_new_is_put_in() {
+    let mut card = Card::new(1, true);
+    let cds = card.files.split_off(1);
+    card.files.push(cds[2].clone());
+    let mut e = load(NAME, &FROM_ITS_DISK, &rom()).unwrap();
+    run(&mut e, &mut card, 60);
+    assert_eq!(counter(&mut e), 0);
+    for cd in &cds[..2] {
+        let state = e.save_state();
+        card.files.push(cd.clone());
+        card.wish = None;
+        e.load_state(&state).unwrap();
+        run(&mut e, &mut card, 60);
+    }
+    assert!(counter(&mut e) > 0);
+    all_is_done(&mut e, &card);
+}
+
 #[test]
 fn starts_from_a_cd_alone() {
     let mut card = Card::new(1, true);
