@@ -98,7 +98,7 @@ fn unpacked(zip: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// All games of a folder with `bios` and `games`, `LUNEO_BEAM_VECTREX` or the usual one, with buttons and sticks that are used: none ends, each draws something,
-/// and one that goes on from its state is the same. `SHOTS`, a folder, gets pictures; `PICTURES`: so many of each.
+/// and one that goes on from its state is the same. `SHOTS`, a folder, gets pictures, `MODE` says in which mode; `PICTURES`: so many of each.
 #[test]
 fn real_games() {
     let Some(folder) = folder() else {
@@ -131,7 +131,9 @@ fn real_games() {
 /// Whether something was to be seen.
 fn plays(number: usize, data: &[u8], roms: &Roms, pictures: u32) -> bool {
     let name = if data.is_empty() { "" } else { "a.vec" };
-    let mut e = started(name, data, roms, &[]);
+    let mode = std::env::var("MODE").unwrap_or("576i50".into());
+    let set = [("mode", &mode[..])];
+    let mut e = started(name, data, roms, &set);
     let (mut seen, mut sound) = (false, Vec::new());
     let input = |i: u32| {
         let mut input = Input::default();
@@ -155,7 +157,7 @@ fn plays(number: usize, data: &[u8], roms: &Roms, pictures: u32) -> bool {
             }
         }
     }
-    let (state, mut other) = (e.save_state(), started(name, data, roms, &[]));
+    let (state, mut other) = (e.save_state(), started(name, data, roms, &set));
     other.load_state(&state).unwrap();
     for i in pictures..pictures + 60 {
         let mut sounds = [Vec::new(), Vec::new()];
