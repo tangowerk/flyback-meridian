@@ -58,7 +58,7 @@ A call that Beam doesn't know fails with `ENOSYS`.
 - **Files** are kept in memory while they are open, up to 16 MB of them, and come to the card with `fclose` or at the end: either all of the new file or the old one, also if somebody pulls the plug.
   Larger ones are read and written in pieces, in order.
 - **Time.** It runs when nobody else needs the fourth processor, in slices of a few milliseconds. So it may compute as long as it likes, a game beside it still has its sound, and the
-  start takes a few milliseconds. While a game has the screen the shell stands still, and its programs with it; those of somebody who came over SSH go on.
+  start of a small one takes about a millisecond. While a game has the screen the shell stands still, and its programs with it; those of somebody who came over SSH go on.
 - **The end.** Ctrl+C ends it, `kill` too (`ps` shows it), and whatever is open then isn't stored. Codes as elsewhere: 126 it can't start, 130 Ctrl+C, 132 an instruction that there isn't, 134 `abort`, 137 no memory,
   139 an address that isn't its own; then a line says where, for `addr2line -e`.
 
@@ -125,7 +125,7 @@ tcc hello.c -o hello && ./hello
 tcc life.c -lcurses -o /home/life
 ```
 
-It is quick and its programs are about half as fast as those of a large compiler. Everything on this page holds for them. `tcc -run` isn't possible here: no program may make code and run it by itself.
+It needs about a fifth of a second for `hello.c` on a Pi 4. It hardly optimizes: of our two trials one was as fast as from a large compiler, the other a fifth slower. Everything on this page holds for them. `tcc -run` isn't possible here: no program may make code and run it by itself.
 
 ## Trouble
 
