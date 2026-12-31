@@ -159,4 +159,10 @@ mod tests {
             assert!(out.is_empty());
         }
     }
+
+    #[test]
+    fn a_program_of_0_2_0_answers_the_same() {
+        let secret = core::array::from_fn(|i| i as u8);
+        assert_eq!(hello(&secret, &[7; CHALLENGE]), [0x8F, 0x8C, 0x63, 0x6A, 0x4C, 0x97, 0x92, 0x78, 0x03, 0xDC, 0x20, 0xF2, 0x3F, 0xE6, 0x58, 0x97]);
+    }
 }
