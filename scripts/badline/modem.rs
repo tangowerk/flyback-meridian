@@ -218,7 +218,7 @@ impl Modem {
     }
 
     /// The modem may have done something.
-    fn after(&mut self, now: u64) {
+    pub(crate) fn after(&mut self, now: u64) {
         if self.dcd != self.hayes.carrier() {
             self.dcd = self.hayes.carrier();
             self.dcd_changed();

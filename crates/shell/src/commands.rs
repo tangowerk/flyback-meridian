@@ -1275,7 +1275,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             let (app, may) = (String::from(*app), if *said == "ask" { None } else { Some(*said == "yes") });
             let known = ctx.now(move |w| {
                 let door = w.door();
-                let known = door.apps.iter().any(|a| path::same(a, &app));
+                let known = door.callers().iter().any(|a| path::same(a, &app));
                 if known {
                     door.set_pass(&app, may);
                 }
@@ -1289,7 +1289,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     }
     let all = ctx.now(|w| {
         let door = &*w.door();
-        door.apps.iter().map(|a| (a.clone(), door.may_call(a))).collect::<Vec<_>>()
+        door.callers().into_iter().map(|a| (door.may_call(&a), a)).map(|(may, a)| (a, may)).collect::<Vec<_>>()
     });
     let all = all.await;
     if all.is_empty() {

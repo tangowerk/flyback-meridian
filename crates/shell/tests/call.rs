@@ -524,6 +524,10 @@ fn apps_get_the_network_by_a_word() {
     assert!(d.world.door.passes_changed && d.world.door.may_call("weather") == Some(true));
     assert_eq!(d.run("allow radio no"), "weather   yes\nradio     no");
     assert_eq!(d.run("allow weather ask"), "weather   it asks the first time\nradio     no");
+    // A game whose modem has dialled is there as soon as somebody has said something.
+    d.world.door.set_pass("c64/term", Some(true));
+    assert_eq!(d.run("allow C64/term no"), "weather   it asks the first time\nradio     no\nc64/term  no");
+    assert_eq!(d.run("allow c64/term ask"), "weather   it asks the first time\nradio     no");
     assert!(d.run("allow gal yes").contains("there is no app gal") && d.run("allow radio perhaps").contains("allow [app yes|no|ask]"));
 }
 

@@ -9,9 +9,9 @@ use crate::{
     work::{Ctx, Out, Res, Target},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Fault, Ink, Item};
+use luneo_beam_home::{Fault, Ink, Item, places};
 
-pub const FILE: &str = "/home/dial.txt";
+pub const FILE: &str = places::DIAL;
 /// Nobody's list is longer.
 const LARGEST: u64 = 64 << 10;
 const KINDS: &[&str] = &["PC", "C64", "Amiga", "SSH"];

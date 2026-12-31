@@ -68,6 +68,7 @@ name = "badline-core"
 version = "0.0.13"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "lz4_flex",
 ]
 
@@ -547,6 +548,7 @@ dependencies = [
  "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-modem",
  "luneo-beam-neogeo",
  "luneo-beam-nes",
  "luneo-beam-pc",
@@ -557,6 +559,7 @@ dependencies = [
  "luneo-beam-scene",
  "luneo-beam-systems",
  "luneo-beam-term",
+ "luneo-beam-tty",
  "luneo-beam-tune",
  "luneo-beam-web",
  "luneo-beam-ym2610",
@@ -664,6 +667,13 @@ dependencies = [
  "luneo-beam-saves",
  "luneo-beam-signal",
  "luneo-beam-usb",
+]
+
+[[package]]
+name = "luneo-beam-modem"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-synth",
 ]
 
 [[package]]
@@ -825,6 +835,10 @@ dependencies = [
  "luneo-beam-files",
  "luneo-beam-home",
 ]
+
+[[package]]
+name = "luneo-beam-synth"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-systems"

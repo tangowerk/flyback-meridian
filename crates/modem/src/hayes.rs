@@ -45,11 +45,25 @@ pub struct Lines {
 /// What its speaker plays.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sounding {
-    pub heard: Heard,
-    /// Microseconds, in the time of `heard`.
+    /// `None`: of data, with this speed.
+    course: Option<Course>,
+    speed: u32,
+    /// Not while it dials.
+    is_shy: bool,
+    /// Microseconds, in the time of the course.
     pub now: u64,
     /// Up to 1.
     pub loud: f32,
+}
+
+impl Sounding {
+    /// `None`: nothing at this time.
+    pub fn at(&self, now: u64) -> Option<Heard> {
+        let Some(course) = &self.course else { return Some(Course::data(self.speed)) };
+        let heard = course.at(now);
+        let is_on = course.ends_at().is_none_or(|end| now < end) && !(self.is_shy && matches!(heard.near, crate::Signal::Two(..) | crate::Signal::Pulses(_)));
+        is_on.then_some(heard)
+    }
 }
 
 const REGISTERS: usize = 40;
@@ -302,13 +316,8 @@ impl Modem {
             return None;
         }
         let loud = [0.35, 0.35, 0.6, 1.0][(self.set.loud & 3) as usize];
-        if let Some(course) = &self.course {
-            let now = self.micros(now.saturating_sub(self.began));
-            // Of a call that is through the speaker says nothing more.
-            let is_on = course.ends_at().is_none_or(|end| now < end) && (self.set.speaker != 3 || !matches!(course.at(now).near, crate::Signal::Two(..) | crate::Signal::Pulses(_)));
-            return is_on.then(|| Sounding { heard: course.at(now), now, loud });
-        }
-        (self.set.speaker == 2 && self.carrier).then(|| Sounding { heard: Course::data(self.speed), now: 0, loud })
+        let is_on = self.course.is_some() || self.set.speaker == 2 && self.carrier;
+        is_on.then(|| Sounding { course: self.course, speed: self.speed, is_shy: self.set.speaker == 3, now: self.micros(now.saturating_sub(self.began)), loud })
     }
 
     // ---- The side of the computer.

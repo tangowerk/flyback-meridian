@@ -254,7 +254,7 @@ fn a_call_takes_as_long_as_it_sounds() {
     r.say("ATM2L1DT5\r");
     r.m.connected(Ok(()), r.now);
     r.hear(20_000_000);
-    assert_eq!(r.m.sounding(r.now).map(|s| s.heard), Some(Course::data(2400)));
+    assert_eq!(r.m.sounding(r.now).unwrap().at(0), Some(Course::data(2400)));
 }
 
 /// Whatever is typed and whatever the network says: it goes on, and a state in between makes no difference.

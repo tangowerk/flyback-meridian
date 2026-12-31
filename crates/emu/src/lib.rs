@@ -64,6 +64,7 @@ mod nes;
 pub mod pace;
 mod page;
 mod pc;
+mod phone;
 mod player;
 #[cfg(feature = "probe")]
 mod probe;
@@ -89,8 +90,10 @@ pub use crew::{Alone, Chip, Crew, DRAWS, Draw, Job};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use inside::Inside;
 pub use lace::Field;
+pub use luneo_beam_modem::{Book, Dialled, Modem, Target};
 pub use luneo_beam_pc486::Zone;
 pub use luneo_beam_systems::{Choice, Rom, System, buttons};
+pub use phone::WRONG_NUMBER;
 pub use rom::{Roms, Search};
 pub use wish::{Calling, DATA, JOURNAL, MOST, NOISE, PIECE, Told, Wish};
 
@@ -318,6 +321,12 @@ pub trait Machine: Send {
         let _ = answer;
     }
 
+    /// Its modem, if there is one at its serial port, and the time by the clock that the modem goes by. What the network has to do with it, and that it
+    /// is heard, is done outside for all machines ([`phone`]).
+    fn with_modem(&mut self, f: &mut dyn FnMut(&mut Modem, u64)) {
+        let _ = f;
+    }
+
     /// Another one that is the same and goes its own way.
     fn copy(&self) -> Box<dyn Machine>;
 }
@@ -415,8 +424,12 @@ pub fn blank_disk(system: System, name: Option<&str>) -> Option<Vec<u8>> {
 pub struct Emulator {
     system: System,
     machine: Box<dyn Machine>,
+    /// Samples per second.
+    rate: u32,
     /// Of its drives. Outside of the machine, so that nothing in it depends on whether it is heard.
     noise: drives::Mixer,
+    /// What its modem says goes this way, also outside.
+    phone: phone::Phone,
 }
 
 impl rewind::Marked for Emulator {
@@ -435,7 +448,7 @@ impl rewind::Marked for Emulator {
 
 impl Clone for Emulator {
     fn clone(&self) -> Self {
-        Self { system: self.system, machine: self.machine.copy(), noise: self.noise.clone() }
+        Self { system: self.system, machine: self.machine.copy(), rate: self.rate, noise: self.noise.clone(), phone: self.phone.clone() }
     }
 }
 
@@ -462,7 +475,7 @@ impl Emulator {
         if !missing.is_empty() {
             return Err(Error::Roms(missing));
         }
-        let mut emulator = Emulator { system, machine: (core.load)(game, roms, changes)?, noise: drives::Mixer::default() };
+        let mut emulator = Emulator { system, machine: (core.load)(game, roms, changes)?, rate: 0, noise: drives::Mixer::default(), phone: phone::Phone::default() };
         emulator.set_drive_sound(system.drive_sound().map_or(0, |i| drive_sound(game.option(system, i), DRIVE_SOUND_STANDARD)));
         emulator.set_sound_rate(sound_rate);
         Ok(emulator)
@@ -489,6 +502,29 @@ impl Emulator {
         let before = sound.len();
         self.machine.run_frame_with(input, sound, crew);
         self.noise.add(&mut *self.machine, &mut sound[before..]);
+        let mut sounding = None;
+        self.machine.with_modem(&mut |modem, now| sounding = modem.sounding(now));
+        self.phone.turn();
+        self.phone.add(sounding, self.rate, &mut sound[before..]);
+    }
+
+    /// See [`Machine::wants`]; and what its modem wants.
+    pub fn wants(&mut self) -> Option<Wish> {
+        if let Some(wish) = self.machine.wants() {
+            return Some(wish);
+        }
+        let mut wish = None;
+        self.machine.with_modem(&mut |modem, _| wish = self.phone.wants(modem));
+        wish
+    }
+
+    /// See [`Machine::told`].
+    pub fn told(&mut self, told: &Told) {
+        if self.phone.waits() {
+            self.machine.with_modem(&mut |modem, now| self.phone.told(told, modem, now));
+        } else {
+            self.machine.told(told);
+        }
     }
 
     /// A picture of what will be if nothing changes, only to be looked at: nobody hears it, nor its drives. Whoever wants one goes back to a mark of just
@@ -501,10 +537,23 @@ impl Emulator {
     /// It is somewhere else than its drives were heard.
     pub fn went_back(&mut self) {
         self.noise.forget();
+        self.hang_up();
+    }
+
+    /// What it waits for is only news of its modem: they can come in any picture.
+    pub fn is_on_the_phone(&self) -> bool {
+        self.phone.waits()
+    }
+
+    /// Whoever was on the line isn't any more.
+    fn hang_up(&mut self) {
+        self.phone.forget();
+        self.machine.with_modem(&mut |modem, now| modem.forget_call(now));
     }
 
     /// See [`Machine::set_sound_rate`].
     pub fn set_sound_rate(&mut self, rate: u32) {
+        self.rate = rate;
         self.machine.set_sound_rate(rate);
         self.noise.set_rate(rate);
     }
@@ -513,6 +562,7 @@ impl Emulator {
     pub fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
         self.machine.load_state(state)?;
         self.noise.forget();
+        self.hang_up();
         Ok(())
     }
 

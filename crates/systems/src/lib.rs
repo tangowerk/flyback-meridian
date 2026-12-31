@@ -77,6 +77,8 @@ pub fn drive_sound(own: usize, all: usize) -> usize {
 pub const RUN_AHEAD: Choice = Choice { name: "run-ahead", values: &["as set", "off", "1", "2"], standard: 0 };
 
 /// Most options of a system.
+/// The name of the option that says whether there is a modem, `off` first.
+const MODEM: &str = "modem";
 pub const OPTIONS: usize = 8;
 /// Most drives of a system.
 pub const DRIVES: usize = 4;
@@ -221,7 +223,12 @@ systems! {
         draws: false,
         home: "",
         shared: &[],
-        options: &[DRIVE_SOUND, RUN_AHEAD],
+        options: &[
+            DRIVE_SOUND,
+            RUN_AHEAD,
+            // At the user port, as those of the time were, or as a cartridge for faster ones (SwiftLink).
+            Choice { name: MODEM, values: &["off", "user-port", "swiftlink"], standard: 0 },
+        ],
         endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
@@ -615,6 +622,11 @@ impl System {
             System::Probe => true,
             _ => false,
         }
+    }
+
+    /// Whether there may be a modem at its serial port, which dials for the game.
+    pub fn has_modem(self) -> bool {
+        self.options().iter().any(|o| o.name == MODEM)
     }
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
