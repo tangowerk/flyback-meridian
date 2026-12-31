@@ -544,6 +544,12 @@ fn as_a_column() {
     d.shell.menu_key(true);
     d.settle();
     assert!(!d.shell.is_bar_open(), "either of them closes it");
+    // That was the controller's key, and this is the keyboard's.
+    d.press(F2);
+    d.settle();
+    assert_eq!((is_column(&d), d.shell.is_bar_open()), ((false, false), true));
+    d.press(F2);
+    d.settle();
     d.shell.menu_key(true);
     d.settle();
     assert_eq!((is_column(&d), d.marked()), ((true, false), ("Beam", "About Beam")));

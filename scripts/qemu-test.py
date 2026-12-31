@@ -4825,6 +4825,22 @@ def pads(qmp_path, wait, port):
     press("=29")
     says("Escape", "not watched")
     press("b", "@0.3")
+    # A controller has the same menu at the left edge, also in the shell, and Guide closes it, too.
+    def edge(name):
+        """How many of the dots at the left edge, where the column has the signs of its menus, are of its ground."""
+        screenshot(qmp_path, name)
+        _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
+        w, h = map(int, size.split())
+        dots = [dot(data, y * w + x) for y in range(0, h, 8) for x in range(0, w // 9, 8)]
+        return sum(max(p[0], p[1]) < 0x18 and 0x18 < p[2] < 0x30 for p in dots) / len(dots)
+
+    assert edge("qemu-guide") < 0.1, "a column before anybody called it"
+    press("^guide", "^", "@0.5")
+    assert (seen := edge("qemu-guide")) > 0.6, f"no column: {seen}"
+    press("C", "@0.2", "^a", "^")
+    says("from the column", ", watched")
+    press("=29", "@0.3", "^guide", "^", "@0.5")
+    assert (seen := edge("qemu-guide")) < 0.1, f"the column is still there: {seen}"
     # Over a game: it stands, and goes on from there.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     assert wait("it has begun "), "no game"

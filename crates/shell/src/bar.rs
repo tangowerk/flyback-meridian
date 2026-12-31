@@ -249,12 +249,13 @@ impl Shell {
     }
 
     pub(crate) fn toggle_bar(&mut self, far: bool) {
+        let wants_column = core::mem::take(&mut self.bar.wants_column);
         if self.bar.which.is_some() {
             return self.close_bar();
         }
         self.held = None;
         self.bar.far = far;
-        self.bar.column = !far && (core::mem::take(&mut self.bar.wants_column) || self.is_over());
+        self.bar.column = !far && (wants_column || self.is_over());
         let has_thing = !self.transcript().starting && !self.is_writing() && self.transcript().focus.is_some_and(|p| !self.actions(p).is_empty());
         let menu = match () {
             _ if self.is_over() && self.bar.guest.is_some() => Menu::Program,

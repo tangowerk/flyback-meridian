@@ -33,6 +33,8 @@ pub struct Home {
     pub hover: Option<Place>,
     /// The picture is pulled down: the bar stays, and the pointer isn't in the page.
     pub pulled: bool,
+    /// Without a compositor: something lay over the last page, and was drawn into it.
+    blended: bool,
     /// Lines drawn since `take_lines`.
     lines: usize,
 }
@@ -43,7 +45,7 @@ impl Home {
     }
 
     fn with(mode: Mode, large: bool, faces: Arc<Faces>) -> Self {
-        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, hover: None, pulled: false, lines: 0 }
+        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, hover: None, pulled: false, blended: false, lines: 0 }
     }
 
     /// How it looks behind something else in this mode.
@@ -128,7 +130,7 @@ impl Home {
     }
 
     fn start(&mut self, mode: Mode, large: bool) {
-        *self = Self { pointer: self.pointer, hover: self.hover, pulled: self.pulled, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
+        *self = Self { pointer: self.pointer, hover: self.hover, pulled: self.pulled, blended: self.blended, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
     }
 
     /// Drawn since the last call.
@@ -153,8 +155,9 @@ impl Home {
                 self.seq = Some(display.count());
                 (self.screen.pointer, self.screen.hover, self.screen.has_bar) = (self.pointer.filter(|_| !self.pulled), self.hover, self.pulled);
                 self.screen.show(t, now);
-                // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time.
-                if !display.has_hardware() && (display.overlay().is_some() || self.pulled) {
+                // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time, and one more once that is gone.
+                let over = !display.has_hardware() && (display.overlay().is_some() || self.pulled);
+                if core::mem::replace(&mut self.blended, over) || over {
                     self.keys = Default::default();
                 }
                 self.keys[page].resize(height, 0);
