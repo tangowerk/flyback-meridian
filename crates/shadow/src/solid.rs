@@ -31,6 +31,12 @@ impl Frame {
         p2((p.x / 4.0 + 0.5) * self.width as f32, (0.5 - p.y / 3.0) * self.height as f32)
     }
 
+    /// Where a pixel is: `point` the other way.
+    pub fn back(&self, pixel: P2) -> P2 {
+        let p = p2((pixel.x / self.width as f32 - 0.5) * 4.0, (0.5 - pixel.y / self.height as f32) * 3.0);
+        p.turn(-self.roll) * (1.0 / self.zoom) + self.at
+    }
+
     /// The polygon in pixels goes to the shape that is being made.
     pub fn add(&self, sheet: &mut Sheet, points: impl IntoIterator<Item = P2>) {
         sheet.polygon(points.into_iter().map(|p| self.point(p)));
@@ -158,7 +164,7 @@ pub fn limb(sheet: &mut Sheet, camera: &Camera, balls: &[(V3, f32)], more: f32) 
 
 /// A cloth of rows and columns; `round`: the last column is beside the first one.
 pub fn cloth(sheet: &mut Sheet, camera: &Camera, points: &[V3], columns: usize, round: bool) {
-    let mut seen = [None; 256];
+    let mut seen = [None; 768];
     assert!(points.len() <= seen.len());
     for (seen, p) in seen.iter_mut().zip(points) {
         *seen = camera.point(*p);
@@ -215,6 +221,13 @@ mod tests {
         assert!((two - 17854.0).abs() < 200.0, "{two}");
         let edge = sum(&print(|s| hull(s, &c, &[Blob { at: V3::ZERO, axes: [v3(0.5, 0.0, 0.0), V3::ZERO, v3(0.0, 0.0, 0.5)] }], 0.02)));
         assert!((250.0..460.0).contains(&edge), "a disc from its side is a line: {edge}");
+    }
+
+    #[test]
+    fn frames_go_there_and_back() {
+        let frame = Frame::new(720, 480).seen(p2(0.3, -0.2), 1.7, 0.6);
+        let p = p2(0.9, 0.4);
+        assert!((frame.back(frame.point(p)) - p).length() < 1e-4);
     }
 
     #[test]

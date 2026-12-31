@@ -1,0 +1,24 @@
+[package]
+name = "badapple"
+description = "A shadow play in real time for the tube, a fan work based on Touhou Project (not official)"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/tangowerk/luneo-beam"
+publish = false
+
+# Apart from Beam: nothing there needs this folder, and no build of Beam looks into it. See README.md for whose work this is based on.
+[workspace]
+
+[dependencies]
+beam-app = { path = "../../crates/beam-app" }
+luneo-beam-shadow = { path = "../../crates/shadow" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+opt-level = 2

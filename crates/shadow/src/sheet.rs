@@ -105,6 +105,20 @@ impl Sheet {
         self.shapes.push(Shape { polygons, ink, top, bottom });
     }
 
+    /// The shape that is being made once more for each number below `times`, but every corner goes somewhere else.
+    pub fn again(&mut self, times: usize, to: impl Fn(usize, P2) -> P2) {
+        let (from, until) = (self.done, self.polygons.len());
+        let mut work = Vec::new();
+        for n in 0..times {
+            for i in from..until {
+                let begin = if i == 0 { 0 } else { self.polygons[i - 1] };
+                work.clear();
+                work.extend(self.points[begin..self.polygons[i]].iter().map(|p| to(n, *p)));
+                self.polygon(work.iter().copied());
+            }
+        }
+    }
+
     /// The whole picture.
     pub fn flood(&mut self, ink: Ink) {
         self.polygon([p2(-9.0, -9.0), p2(9e3, -9.0), p2(9e3, 9e3), p2(-9.0, 9e3)]);
@@ -338,6 +352,19 @@ mod tests {
         s.polygon([p2(97.5, 10.0), p2(500.0, 10.0), p2(500.0, 20.0), p2(97.5, 20.0)]);
         s.ink(Ink::WHITE);
         assert!((sum(&print(&s)) - 25.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn again_and_again() {
+        let mut s = Sheet::default();
+        s.polygon(circle(20.0, 20.0, 5.0));
+        s.ink(Ink::WHITE);
+        s.polygon(circle(20.0, 40.0, 5.0));
+        // One of them mirrored: it is still filled.
+        s.again(2, |n, p| if n == 0 { p + p2(30.0, 0.0) } else { p2(100.0 - p.x, p.y) });
+        s.ink(Ink::WHITE);
+        assert_eq!(s.counts()[..2], [2, 4]);
+        assert!((sum(&print(&s)) - 4.0 * 78.4).abs() < 1.5);
     }
 
     #[test]
