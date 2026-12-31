@@ -4,6 +4,7 @@
 Needs qemu-system-m68k. `m68040-qemu.py [KIND...] [--images N] [--first N]`; without a kind all of them."""
 
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -12,16 +13,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FOLDER = ROOT / "target" / "m68040"
 RECORDED = ROOT / "crates" / "m68040" / "tests" / "recorded"
-KINDS = ["any", "supervisor", "many", "float", "floatrest"]
+KINDS = ["any", "supervisor", "many", "float", "floatrest", "mmu"]
 DONE, MAGIC = 0x610, "0x600df00d"
 RAM = 0x900000
 
 
 def qemu(image, dump):
     """Loads the image, lets it run to its end and writes down its memory."""
+    with open(image, "rb") as f:
+        start = int.from_bytes(f.read(8)[4:], "big")
     machine = subprocess.Popen(
         ["qemu-system-m68k", "-M", "none", "-cpu", "m68040", "-m", "16M", "-display", "none", "-nodefaults", "-monitor", "stdio",
-         "-device", f"loader,file={image},addr=0,force-raw=on", "-device", "loader,addr=0x400,cpu-num=0"],
+         "-device", f"loader,file={image},addr=0,force-raw=on", "-device", f"loader,addr={start:#x},cpu-num=0"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=0)
 
     def ask(line):
@@ -65,7 +68,7 @@ def main():
             RECORDED.mkdir(exist_ok=True)
             recorded.unlink(missing_ok=True)
         for _ in range(args.images):
-            image, dump = FOLDER / f"{kind}.img", FOLDER / f"{kind}.out"
+            image, dump = FOLDER / f"{kind}-{os.getpid()}.img", FOLDER / f"{kind}-{os.getpid()}.out"
             text = subprocess.run([tool, "make", kind, str(first), image], check=True, capture_output=True, text=True).stdout
             qemu(image, dump)
             result = subprocess.run([tool, "check", kind, str(first), dump] + [recorded] * args.record, capture_output=True, text=True)

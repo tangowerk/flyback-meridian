@@ -17,6 +17,7 @@ fn kind(name: &str) -> Kind {
         "many" => Kind::Many,
         "float" => Kind::Float,
         "floatrest" => Kind::FloatRest,
+        "mmu" => Kind::Mmu,
         _ => panic!("which kind is {name}?"),
     }
 }
@@ -33,6 +34,7 @@ fn main() {
         println!("{}", show(&case));
         let mut image = maker.image([]);
         image[case.slot as usize..][..SLOT as usize].copy_from_slice(&case.page);
+        image[case.extra_at as usize..][..case.extra.len()].copy_from_slice(&case.extra);
         set_long(&mut image, CURRENT, case.slot);
         set_long(&mut image, END, case.slot + SLOT);
         return steps(image);

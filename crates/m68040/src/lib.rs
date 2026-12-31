@@ -323,6 +323,7 @@ impl<B: Bus> Cpu<B> {
         };
         loop {
             let (block, ops) = blocks.enter(at);
+            let begin = self.r[PC];
             self.count += ops.len() as u64;
             for (i, op) in ops.iter().enumerate() {
                 let done = (op.run)(self, op);
@@ -340,7 +341,6 @@ impl<B: Bus> Cpu<B> {
                     return;
                 }
             }
-            let begin = self.r[PC];
             if !block.jumps {
                 self.r[PC] = begin.wrapping_add(block.len as u32);
             }

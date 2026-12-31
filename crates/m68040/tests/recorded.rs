@@ -46,4 +46,6 @@ recorded! {
     float_2 Float "float" 2
     rest_of_the_fpu FloatRest "floatrest" 0
     rest_of_the_fpu_1 FloatRest "floatrest" 1
+    mmu_0 Mmu "mmu" 0
+    mmu_1 Mmu "mmu" 1
 }
