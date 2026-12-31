@@ -80,7 +80,9 @@ pub enum Unsaid {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Passes {
     pub given: Vec<Pass>,
-    /// `given` is to be written to the card.
+    /// Which app opens links of a kind: `https`, and the name of its folder.
+    pub openers: Vec<(String, String)>,
+    /// One of them is to be written to the card.
     pub changed: bool,
     /// All that there are.
     pub apps: Vec<Wants>,
@@ -114,7 +116,7 @@ impl Use {
 impl Passes {
     pub const fn new() -> Self {
         let front = Caller { app: String::new(), title: String::new(), by: None };
-        Self { given: Vec::new(), changed: false, apps: Vec::new(), asks: None, told: None, front, later: Vec::new(), seen: Vec::new() }
+        Self { given: Vec::new(), openers: Vec::new(), changed: false, apps: Vec::new(), asks: None, told: None, front, later: Vec::new(), seen: Vec::new() }
     }
 
     /// The app in front, in every turn. True: another one was there before.
@@ -172,6 +174,25 @@ impl Passes {
     /// Whether a person has already allowed the app in front to do this. Nobody is asked.
     pub fn has(&self, what: Use) -> bool {
         self.of(&self.front, what) == Some(true)
+    }
+
+    /// The app that a person has chosen for links of this kind.
+    pub fn opener(&self, kind: &str) -> Option<&str> {
+        self.openers.iter().find(|o| o.0 == kind).map(|o| &*o.1)
+    }
+
+    /// `None`: nobody any more.
+    pub fn open_with(&mut self, kind: &str, app: Option<&str>) {
+        self.openers.retain(|o| o.0 != kind);
+        if self.openers.len() < MOST {
+            self.openers.extend(app.map(|app| (kind.into(), app.to_ascii_lowercase())));
+        }
+        self.changed = true;
+    }
+
+    pub fn forget_openers(&mut self) {
+        self.openers.clear();
+        self.changed = true;
     }
 
     /// Whether this tool of the shell may do that; `None`: nobody has said it of this program.
@@ -255,10 +276,18 @@ impl Passes {
         Ok(())
     }
 
-    /// Lines `weather yes` for Beam's own, which only ever want the internet, and `notes files yes SUM` for others.
+    /// Lines `weather yes` for Beam's own, which only ever want the internet, and `notes files yes SUM` for others. `open https flash`
+    /// is who opens links: there is no app of this name, and what is said about a tool has four words.
     pub fn read(&mut self, text: &str) {
         self.given.clear();
+        self.openers.clear();
         for line in text.lines() {
+            if let ["open", kind, app] = line.split_whitespace().collect::<Vec<_>>()[..] {
+                if self.openers.len() < MOST && self.opener(kind).is_none() {
+                    self.openers.push((kind.into(), app.into()));
+                }
+                continue;
+            }
             let mut words = line.split_whitespace();
             let (Some(app), Some(second)) = (words.next(), words.next()) else { continue };
             let may = |word: &str| match word {
@@ -287,7 +316,7 @@ impl Passes {
                 Some(sum) => format!("{} {} {may} {}\n", p.app, p.what.word(), sum.iter().map(|b| format!("{b:02x}")).collect::<String>()),
             }
         };
-        self.given.iter().map(line).collect()
+        self.given.iter().map(line).chain(self.openers.iter().map(|(kind, app)| format!("open {kind} {app}\n"))).collect()
     }
 }
 
@@ -324,6 +353,26 @@ mod tests {
     fn ask(p: &mut Passes, who: &Caller, what: Use) -> May {
         p.enter(who);
         p.ask(what, true, 0, 0)
+    }
+
+    #[test]
+    fn links_have_an_app() {
+        let mut p = Passes::default();
+        p.say_of_tool("open", [1; 32], Use::Files, Some(true));
+        p.open_with("https", Some("Flash"));
+        p.open_with("http", Some("other"));
+        p.open_with("https", Some("flash"));
+        p.open_with("gopher", Some("other"));
+        p.open_with("gopher", None);
+        let mut q = Passes::default();
+        q.read(&p.text());
+        assert_eq!((&q.given, &q.openers), (&p.given, &p.openers));
+        assert_eq!((q.opener("http"), q.opener("https"), q.opener("gopher"), q.opener("files")), (Some("other"), Some("flash"), None, None));
+        q.forget_openers();
+        assert!(q.changed && q.opener("http").is_none());
+        // An older Beam sees nothing in it.
+        q.read("open https flash and more\nopen https\nopen");
+        assert!(q.openers.is_empty() && q.given.is_empty());
     }
 
     #[test]

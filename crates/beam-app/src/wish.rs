@@ -22,6 +22,14 @@ pub const MOST: usize = 256 << 10;
 /// Bytes of the notes of an app, and of one piece of a call.
 pub const PIECE: usize = 16 << 10;
 
+/// Of the words that an app is started with.
+pub const MOST_WORDS: usize = 2000;
+
+/// Whether an app can get these: some, not too many, and nothing in them that isn't seen.
+pub fn are_words(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MOST_WORDS && !text.chars().any(char::is_control)
+}
+
 /// Which file is meant says the beginning of its name:
 ///
 /// - `a.txt` lies beside the file that the app was started with. An app without a file has none of these.
@@ -72,6 +80,9 @@ pub enum Wish {
     Remove(String),
     /// What is printed on the keys, for [`crate::Typing`].
     Layout,
+    /// Nobody asks for these: `told` has it with [`Told::Words`], when somebody has typed more behind the name of an app that is open already, or opened
+    /// a link with it. The app is in front again then.
+    Words,
 }
 
 impl Wish {
@@ -124,6 +135,8 @@ pub enum Told {
     HungUp,
     Noise([u8; NOISE]),
     Layout(crate::Layout),
+    /// As `Start::words`, for an app that is open already: it comes without a question, also between a wish and its answer.
+    Words(String),
     /// In words for a person.
     Failed(String),
 }

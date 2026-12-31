@@ -673,7 +673,7 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
         Favour::Edit(path) => crate::page::edit(ctx, &path, false).await,
         Favour::Launch(path) => {
             let found = ctx.find(&path).await?;
-            let shown = commands::launch(ctx, found).await;
+            let shown = commands::launch(ctx, found, None).await;
             ctx.port.borrow_mut().leaving = false;
             // From here on this only goes on once the picture isn't in front any more.
             pause().await;

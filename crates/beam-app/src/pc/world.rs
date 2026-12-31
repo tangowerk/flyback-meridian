@@ -224,6 +224,7 @@ impl World {
             }
             // A window hands keys over by their names, and those are an American keyboard's.
             Wish::Layout => Told::Layout(Layout::Us),
+            Wish::Words => return no("words come by themselves"),
             Wish::Journal => return no("no journal"),
             Wish::Dial(_) => return no("it has no modem"),
             Wish::Time => {

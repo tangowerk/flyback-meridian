@@ -855,8 +855,15 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
         },
+        "open" if !args.words.is_empty() || args.has('a') => {
+            args.at_most(1)?;
+            let address = args.texts().first().copied();
+            match args.value('a') {
+                Some(name) => Box::pin(crate::links::set(ctx, name, address)).await,
+                None => Box::pin(crate::links::open(ctx, address.unwrap_or_default())).await,
+            }
+        }
         "open" => {
-            args.at_most(0)?;
             let open = ctx.now(|w| w.opened()).await;
             let programs: Vec<String> = ctx.port.borrow().rack.borrow().all.iter().rev().map(|o| format!("{}: {}, go {}", o.title, o.state(), o.number)).collect();
             if open.is_empty() && programs.is_empty() {
@@ -1545,10 +1552,11 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
         passes.rows().map(|(a, what, may)| (String::from(a), what, may)).chain(passes.tools().map(|p| (p.app.clone(), p.what, Some(p.may)))).collect::<Vec<_>>()
     });
     let all = all.await;
-    if all.is_empty() {
+    let openers = ctx.now(|w| w.door().passes.openers.clone()).await;
+    if all.is_empty() && openers.is_empty() {
         return Ok(say("No app wants the internet or your files."));
     }
-    let width = all.iter().map(|a| a.0.chars().count() + 2).max().unwrap_or(0).max(10);
+    let width = all.iter().map(|a| &a.0).chain(openers.iter().map(|o| &o.1)).map(|a| a.chars().count() + 2).max().unwrap_or(0).max(10);
     Ok(Fixed::of(all.into_iter().map(|(app, what, may)| {
         let may = match may {
             Some(true) => "yes",
@@ -1556,7 +1564,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             None => "it asks the first time",
         };
         Thing::Row([text::span(Ink::Normal, format!("{app:<width$}{:<10}", what.word())), text::span(Ink::Dim, may)].into(), None)
-    })))
+    }).chain(openers.into_iter().map(|(kind, app)| Thing::Row([text::span(Ink::Normal, format!("{app:<width$}{:<10}", "opens")), text::span(Ink::Dim, format!("{kind} links"))].into(), None)))))
 }
 
 /// The stick, the share or machine that a path belongs to, `None`: the card. Nothing can be renamed from one to the other.
@@ -2368,6 +2376,12 @@ async fn first_disks(all: Vec<Found>) -> Vec<Found> {
 }
 
 async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
+    // A box for the same reason as below.
+    if args.words.len() > 1
+        && let Some(done) = Box::pin(crate::links::run(ctx, &args)).await?
+    {
+        return Ok(done);
+    }
     let is_game = |k: Kind| matches!(k, Kind::Game | Kind::State);
     let found = match args.name() {
         None => piped("run", input).await?.into_iter().find(|f| is_game(f.entry.kind)).ok_or_else(|| format!("run: what? {}", args.usage()))?,
@@ -2412,7 +2426,7 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
     if !is_game(found.entry.kind) && !is_app {
         return Err(format!("{}: isn't a game, a song, a picture or a state", path::shown(&found.path)));
     }
-    launch(ctx, found).await
+    launch(ctx, found, None).await
 }
 
 /// Those that aren't in the kernel. In a box, that is made in here: a script that calls itself would have all of it on the stack each time.
@@ -2421,11 +2435,14 @@ fn outside(ctx: &Ctx, args: Args, input: Option<Input>) -> Pin<Box<dyn Future<Ou
     Box::pin(crate::errand::here::run(ctx, args.command, args.flags, args.words, input))
 }
 
-/// A game or a state, in front of everything.
-pub(crate) async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
+/// A game or a state, in front of everything, or an app with words behind its name.
+pub(crate) async fn launch(ctx: &Ctx, found: Found, words: Option<String>) -> Res<Input> {
     let p = found.path.clone();
     ctx.port.borrow_mut().leaving = true;
-    let started = ctx.world(move |w| w.start(&p)).await;
+    let started = ctx.world(move |w| match &words {
+        Some(words) => w.start_with(&p, words),
+        None => w.start(&p),
+    }).await;
     if started.is_err() {
         ctx.port.borrow_mut().leaving = false;
     }
@@ -2513,7 +2530,7 @@ async fn places(ctx: &Ctx, mut args: Args) -> Res<Input> {
     if loads {
         let state = ctx.look(&path::join(&folder, &place)).await?;
         let state = state.ok_or_else(|| if place.len() == 1 { format!("load: place {place} of {title} is empty") } else { format!("load: {title} has no such state yet") })?;
-        return launch(ctx, state).await;
+        return launch(ctx, state, None).await;
     }
     let (id, n) = (game.id, place.parse().unwrap_or(1));
     if let Err(why) = ctx.world(move |w| w.save(id, n)).await {

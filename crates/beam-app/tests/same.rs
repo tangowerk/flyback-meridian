@@ -29,7 +29,7 @@ fn all_told() -> Vec<emu::Told> {
 #[test]
 fn questions() {
     let rom = System::ALL.iter().flat_map(|s| s.roms()).nth(3).unwrap() as &'static Rom;
-    let start = ask::Start { system: System::Weather, name: "a.txt", disks: vec![b"one", b""], first: 1, options: vec![0, 5], roms: vec![(rom, b"rom")], state: Some(b"state"), changes: None };
+    let start = ask::Start { system: System::Weather, name: "a.txt", disks: vec![b"one", b""], first: 1, options: vec![0, 5], roms: vec![(rom, b"rom")], state: Some(b"state"), changes: None, words: "" };
     let run = ask::Run { input: input(), later: vec![input(), Default::default()], rate: 48_000, drive_sound: 2, side: 1, told: None, time: 20_000, fast: true, marks: true, back: 3, weave: true, ahead: 2 };
     let looks = [ask::Look::List(""), ask::Look::Entry("a/b"), ask::Look::Read { path: "x", from: 9, len: 100 }, ask::Look::Write { path: "x", from: 0, data: b"1" }, ask::Look::Remove("x"), ask::Look::Rename { from: "a", to: "b" }, ask::Look::Room("")];
     let mut all = vec![
@@ -88,6 +88,13 @@ fn bytes_stay_as_they_are() {
         out
     };
     assert_eq!((bytes(&|out| Layout.put(out)), bytes(&|out| app::Told::Layout(app::Layout::Us).put(out))), (vec![20], vec![12, 1]));
+    // Words lie behind all others: whoever gets none sees no difference.
+    let start = |words| bytes(&|out| ask::Ask::Load(ask::Start { system: System::Weather, name: "a", disks: vec![b"b"], first: 0, options: vec![1], roms: vec![], state: Some(b"s"), changes: None, words }).put(out));
+    let (without, with) = (start(""), start("ä b"));
+    assert_eq!((&with[..without.len()], &with[without.len()..]), (&without[..], &b"\x04\0\0\0\0\0\0\0\xC3\xA4 b"[..]));
+    let Some(app::ask::Ask::Load(came)) = app::ask::Ask::whole(&with) else { panic!() };
+    assert_eq!((came.words, came.changes), ("ä b", None));
+    assert_eq!((bytes(&|out| Words.put(out)), bytes(&|out| app::Told::Words("ä".into()).put(out))), (vec![21], [&[13, 2, 0, 0, 0, 0, 0, 0, 0][..], "ä".as_bytes()].concat()));
     // A bit where no button is, and four bytes behind all others: whoever gets none sees no difference.
     let (before, after) = (bytes(&|out| input().put(out)), bytes(&|out| emu::Input { sticks: [[-128, 127], [3, 0]], ..input() }.put(out)));
     assert_eq!((after[1], &after[2..before.len()], &after[before.len()..]), (before[1] | 0x80, &before[2..], &[0x80, 0x7F, 3, 0][..]));
@@ -117,7 +124,7 @@ impl App for Counter {
         }
         beam.ask(app::Wish::Time);
         beam.ask(app::Wish::Notes);
-        Ok(Self { n: start.option(0) as u32 + start.data.len() as u32, heard: Vec::new() })
+        Ok(Self { n: start.option(0) as u32 + start.data.len() as u32, heard: Vec::from_iter((!start.words.is_empty()).then(|| start.words.into())) })
     }
 
     fn size(&self) -> Size {
@@ -229,7 +236,7 @@ impl Beams {
 }
 
 fn start<'a>(name: &'a str, data: &'a [u8], state: Option<&'a [u8]>) -> ask::Ask<'a> {
-    ask::Ask::Load(ask::Start { system: System::Weather, name, disks: vec![data], first: 0, options: vec![5], roms: vec![], state, changes: None })
+    ask::Ask::Load(ask::Start { system: System::Weather, name, disks: vec![data], first: 0, options: vec![5], roms: vec![], state, changes: None, words: "" })
 }
 
 #[test]
@@ -281,4 +288,31 @@ fn an_app_at_work() {
     let out = beam.ask(ask::Ask::Run(run));
     let ran: ask::Ran = Bytes::new(&out[out.len() - 52..]).whole().unwrap();
     assert_eq!(ran.can, ask::CanGoBack::Never);
+}
+
+/// Words come with the start, also when it goes on from a state, and later between a wish and its answer.
+#[test]
+fn an_app_hears_words() {
+    let mut beam = Beams(Desk::new());
+    let with = |state| {
+        let ask::Ask::Load(start) = start("", b"", state) else { panic!() };
+        ask::Ask::Load(ask::Start { words: "hello you", ..start })
+    };
+    let heard = |beam: &mut Beams| String::from_utf8(beam.look::<Vec<u8>>(ask::Look::Read { path: "heard", from: 0, len: 1000 }).unwrap()).unwrap();
+    assert_eq!(beam.report(with(None)).done, Ok(false));
+    assert_eq!(heard(&mut beam), "hello you");
+    let state: Option<Vec<u8>> = Bytes::new(&beam.ask(ask::Ask::State)).whole().unwrap();
+    assert_eq!(beam.picture(Default::default(), None).wish, Some(emu::Wish::Time));
+    // It still waits for the time, and asks for nothing twice.
+    let report = beam.picture(Default::default(), Some(emu::Told::Words("more".into())));
+    assert_eq!((report.wish, report.content), (None, false));
+    assert_eq!(heard(&mut beam), "hello you\nWords: Words(\"more\")");
+    assert_eq!(beam.report(ask::Ask::Serve(Some(emu::Told::Time { now: 1, zone: 0 }))).wish, Some(emu::Wish::Notes));
+    assert!(beam.report(ask::Ask::Serve(Some(emu::Told::Notes(String::new())))).content);
+    // And one that waits for nothing.
+    assert!(beam.report(ask::Ask::Serve(Some(emu::Told::Words("again".into())))).content);
+    assert!(heard(&mut beam).ends_with("Words: Words(\"again\")"));
+    let mut beam = Beams(Desk::new());
+    assert_eq!(beam.report(with(state.as_deref())).done, Ok(true));
+    assert_eq!(heard(&mut beam), "hello you");
 }

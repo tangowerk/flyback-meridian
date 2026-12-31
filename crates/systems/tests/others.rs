@@ -18,7 +18,11 @@ fn they_get_a_place() {
     assert_eq!((notes.standard().collect::<Vec<_>>(), notes.options()[0].values, notes.may_call()), (vec![1], &["small", "large"][..], true));
     assert_eq!((notes.other().unwrap().author, System::every().last()), ("Somebody", Some(notes)));
     // Kinds of files that Beam knows stay with Beam.
+    assert!(!notes.takes_words() && notes.opens().is_empty());
+    let web = learn(&said("mine", "opens: http https")).unwrap();
+    assert!(web.takes_words() && web.opens() == ["http", "https"]);
     learn(&said("mine", "endings: xm nes own")).unwrap();
+    assert!(!web.takes_words());
     assert_eq!((System::of_file("a.nts"), System::of_file("a.XM"), System::of_path("/games/nes/a.nes"), System::of_file("a.own")), (Some(notes), Some(System::Player), Some(System::Nes), System::of_folder("mine")));
 
     for name in ["a.nts", "a.TXT", "a.own", "a.nothing", "nts", "a.dat"] {

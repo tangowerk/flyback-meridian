@@ -47,6 +47,8 @@ pub struct Start<'a> {
     pub state: Option<&'a [u8]>,
     /// What the game wrote to its disk.
     pub changes: Option<&'a [u8]>,
+    /// What somebody has typed behind its name, or a link. Only for an app that says it takes them.
+    pub words: &'a str,
 }
 
 impl Start<'_> {
@@ -69,14 +71,14 @@ impl<'a> Ask<'a> {
         let told = |told: &Option<Told>| match told {
             Some(Told::Names(names)) => names.iter().map(|(name, _)| name.len() + 16).sum(),
             Some(Told::Read(data) | Told::Taken(data, _)) => data.len(),
-            Some(Told::Notes(text) | Told::Failed(text)) => text.len(),
+            Some(Told::Notes(text) | Told::Failed(text) | Told::Words(text)) => text.len(),
             Some(Told::Journal { note, .. }) => note.len(),
             _ => 0,
         };
         REST + match self {
             Ask::Load(start) => {
                 let slices = start.disks.iter().copied().chain(start.roms.iter().map(|r| r.1)).chain(start.state).chain(start.changes);
-                start.name.len() + slices.map(|s| s.len() + 16).sum::<usize>() + start.options.len() * 8
+                start.name.len() + start.words.len() + 8 + slices.map(|s| s.len() + 16).sum::<usize>() + start.options.len() * 8
             }
             Ask::Picture { told: t, .. } | Ask::Serve(t) => told(t),
             Ask::Run(run) => told(&run.told) + run.later.len() * 64,
@@ -179,7 +181,7 @@ impl<'a> Ask<'a> {
 
 impl<'a> Start<'a> {
     fn put(&self, out: &mut Vec<u8>) {
-        let Self { system, name, disks, first, options, roms, state, changes } = self;
+        let Self { system, name, disks, first, options, roms, state, changes, words } = self;
         put_slice(system.about().name.as_bytes(), out);
         put_slice(name.as_bytes(), out);
         disks.len().put(out);
@@ -196,6 +198,10 @@ impl<'a> Start<'a> {
         });
         put_maybe(*state, out);
         put_maybe(*changes, out);
+        // An app from before there were any knows nothing of them: it never gets some.
+        if !words.is_empty() {
+            put_slice(words.as_bytes(), out);
+        }
     }
 
     fn get(from: &mut Bytes<'a>) -> Option<Self> {
@@ -203,6 +209,6 @@ impl<'a> Start<'a> {
         let disks = (0..usize::get(from)?).map(|_| slice(from)).collect::<Option<_>>()?;
         let (first, options) = (usize::get(from)?, many(from, usize::get)?);
         let roms = (0..usize::get(from)?).map(|_| Some((all_roms().nth(usize::get(from)?)?, slice(from)?))).collect::<Option<_>>()?;
-        Some(Self { system, name, disks, first, options, roms, state: maybe(from)?, changes: maybe(from)? })
+        Some(Self { system, name, disks, first, options, roms, state: maybe(from)?, changes: maybe(from)?, words: if from.is_empty() { "" } else { text(from)? } })
     }
 }

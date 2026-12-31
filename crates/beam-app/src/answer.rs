@@ -387,6 +387,7 @@ impl Answer for Wish {
                 put_slice(&number.as_bytes()[..number.floor_char_boundary(MOST_NAME)], out);
             }
             Wish::Layout => out.push(20),
+            Wish::Words => out.push(21),
         }
     }
 
@@ -412,6 +413,7 @@ impl Answer for Wish {
             12 => Wish::Noise,
             13 => Wish::Dial(String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned()),
             20 => Wish::Layout,
+            21 => Wish::Words,
             _ => return None,
         })
     }

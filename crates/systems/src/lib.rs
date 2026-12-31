@@ -798,6 +798,16 @@ impl System {
         }
     }
 
+    /// An app that gets the words that somebody types behind its name.
+    pub fn takes_words(self) -> bool {
+        self.other().is_some_and(|o| o.words)
+    }
+
+    /// Schemes of links that it says it can open.
+    pub fn opens(self) -> &'static [&'static str] {
+        self.other().map_or(&[], |o| o.opens)
+    }
+
     /// Whether there may be a modem at its serial port, which dials for the game.
     pub fn has_modem(self) -> bool {
         self.options().iter().any(|o| o.name == MODEM)

@@ -47,6 +47,7 @@ mod irc;
 /// Apps have the same.
 use beam_app::typing as keys;
 mod less;
+mod links;
 mod joshua;
 mod marks;
 mod menus;

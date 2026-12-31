@@ -131,7 +131,7 @@ impl<A: App> Desk<A> {
     fn load(&mut self, start: &ask::Start, host: &dyn Host) -> Result<bool, Error> {
         *self = Self::new();
         self.whose = state::sum(start.data());
-        let with = Start { name: start.name, data: start.data(), options: &start.options };
+        let with = Start { name: start.name, data: start.data(), options: &start.options, words: start.words };
         let app = self.with(0, host, |_, beam| A::start(&with, beam)).map_err(Error::Game)?;
         self.app = Some(Box::new(app));
         let Some(state) = start.state else { return Ok(false) };
@@ -178,6 +178,10 @@ impl<A: App> Desk<A> {
     }
 
     fn tell(&mut self, told: Option<&Told>, host: &dyn Host) {
+        if let Some(told @ Told::Words(_)) = told {
+            // Whatever it waits for still comes.
+            return self.with(0, host, |app, beam| if let Some(app) = app { app.told(Wish::Words, told.clone(), beam) });
+        }
         let Some(told) = told.filter(|_| core::mem::take(&mut self.waits)) else { return };
         let Some(wish) = self.wishes.pop_front() else { return };
         self.with(0, host, |app, beam| if let Some(app) = app { app.told(wish, told.clone(), beam) });

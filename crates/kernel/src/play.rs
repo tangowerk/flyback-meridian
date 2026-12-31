@@ -184,6 +184,8 @@ struct Start {
     changes: Option<Vec<u8>>,
     /// The file of the app, if it isn't built in.
     program: Option<Vec<u8>>,
+    /// Behind its name.
+    words: String,
 }
 
 impl Start {
@@ -208,8 +210,8 @@ impl Start {
 
     /// For the guest, with a state to go on from.
     fn ask<'a>(&'a self, state: Option<&'a [u8]>) -> Ask<'a> {
-        let Self { system, name, disks, first, options, roms, changes, program: _ } = self;
-        Ask::Load(ask::Start { system: *system, name, disks: disks.iter().map(|d| &d[..]).collect(), first: *first, options: options.clone(), roms: roms.iter().collect(), state, changes: changes.as_deref() })
+        let Self { system, name, disks, first, options, roms, changes, program: _, words } = self;
+        Ask::Load(ask::Start { system: *system, name, disks: disks.iter().map(|d| &d[..]).collect(), first: *first, options: options.clone(), roms: roms.iter().collect(), state, changes: changes.as_deref(), words })
     }
 }
 
@@ -1038,6 +1040,8 @@ pub struct Play {
     idle: u32,
     /// What the overlay tells, as long as somebody looks.
     counts: Option<Box<tally::Counts>>,
+    /// Words for this app, until it hears them.
+    words: Option<(System, String)>,
 }
 
 /// A wish on its way through the card.
@@ -1245,7 +1249,7 @@ impl Play {
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0, counts: None,
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0, counts: None, words: None,
         }
     }
 
@@ -1260,12 +1264,34 @@ impl Play {
         self.choose(app.map_or_else(|| Choice::File(path.to_string()), Choice::App), from);
     }
 
+    /// The app with these words, a link for example. One that is open already comes to the front and hears them there.
+    pub fn start_words(&mut self, app: System, words: &str) {
+        let front = (self.runs() && self.system == app).then_some(self.id);
+        let open = front.or_else(|| self.parked.iter().rev().find(|p| p.system == app && !p.closing).map(|p| p.id));
+        if !open.is_some_and(|id| self.bring(id, None)) {
+            self.choose(Choice::App(app), None);
+        }
+        self.words = Some((app, words.to_string()));
+    }
+
+    /// Words for an app that was open already, between two pictures. They are no answer to what it waits for.
+    fn say_words(&mut self) {
+        if let Some(bench) = self.bench.as_mut().filter(|b| b.whole && b.told.is_none())
+            && !self.frozen
+            && let Some((_, words)) = self.words.take_if(|(app, _)| *app == self.system)
+        {
+            bench.told = Some(Told::Words(words));
+        }
+    }
+
     fn choose(&mut self, choice: Choice, from: Option<Slot>) {
         let runs = self.runs();
         if self.game.as_ref() != Some(&choice) {
             self.memory.new_disk = None;
         }
         self.anew = from.is_none() && !matches!(choice, Choice::Open(_));
+        // They were for whoever was to come before.
+        self.words = None;
         self.chord = false;
         // It may be another file by now.
         self.beside = None;
@@ -2394,6 +2420,7 @@ impl Play {
             asking.answer = Some(told);
         }
         if let Some(bench) = &mut self.bench
+            && bench.told.is_none()
             && let Some(told) = asking.answer.take()
         {
             (bench.told, self.asking) = (Some(told), None);
@@ -2665,10 +2692,11 @@ impl Play {
                     self.room = room;
                     self.has_past = state.is_some();
                     let options = self.memory.options.clone();
+                    let words = self.words.take().filter(|(app, _)| *app == system && system.takes_words()).map(|w| w.1).unwrap_or_default();
                     gpu.leaves(room);
                     crate::spent::begins(room);
                     self.give(Box::new(Bench {
-                        room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
+                        room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program, words }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
                         side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, later: Later::default(), resumed: false, changed: false, wish: None, told: None, content: false, ran: None,
                     }), cores::PATIENCE_US);
                     None
@@ -2720,6 +2748,7 @@ impl Play {
             Stage::Running => {
                 let event = self.answers(audio, shelf).or_else(|| self.read_back(shelf));
                 self.keep_parked(paused, shelf);
+                self.say_words();
                 self.serve(shelf);
                 if self.bench.as_ref().is_some_and(|b| b.now.over) {
                     self.end();
@@ -3699,7 +3728,7 @@ impl Asking {
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
-            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout => bad(),
+            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout | Wish::Words => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
             // Only apps have a folder of their own.
             Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),

@@ -402,7 +402,10 @@ const GAMES: &[Command] = &[
         .more(&["Also one that hangs. A state that it had before stays. stop is the gentle way: it keeps what was reached.", "If a text isn't saved it asks first, but not with -9.", "Parts of Beam itself can't be ended."]),
     row("save", "save [1-8] [name]", "keep a state of the game in a place, or show them").words("1 2 3 4 5 6 7 8").examples("save 2\nsave 2 gal").more(STATES),
     row("load", "load [1-8|last|before] [name]", "go back to a state of the game").words("1 2 3 4 5 6 7 8 last before").examples("load 2\nload last gal").more(STATES),
-    row("open", "open", "all games, apps and programs that are open").how(NO_FILES),
+    row("open", "open [-a name] [address]", "all that is open, or the app for a link").how(NO_FILES)
+        .options("-a name  this app opens such links from now on, ask: nobody does")
+        .examples("open https://example.org  # asks which app, once\nopen -a flash")
+        .more(&["Which app opens a link is asked once for each kind, and kept: allow shows it. Beam opens gopher and gemini itself.", "An app that takes words gets those behind its name: run name words."]),
     row("reset", "reset [new]", "the running game or app from the beginning").words("new").how(NO_FILES).examples("reset\nreset new")
         .more(&["Its disks stay as the game left them. reset new takes them as they are in their files: what the game wrote on them is gone."]),
     row("fast", "fast [on|off]", "forward faster than time, or as usual again").words("on off").how(NO_FILES).examples("fast\nfast off"),

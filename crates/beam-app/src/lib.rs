@@ -79,7 +79,7 @@ pub use field::Field;
 pub use folder::{Entry, Fault, Kind};
 pub use input::{Input, Keys, Mouse, Pad};
 pub use typing::{Key, Layout, Typing};
-pub use wish::{Calling, DATA, JOURNAL, MOST, NOISE, PIECE, Told, Wish};
+pub use wish::{Calling, DATA, JOURNAL, MOST, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};
 
 /// Left and right.
 pub type Sample = [i16; 2];
@@ -130,6 +130,11 @@ pub struct Start<'a> {
     pub data: &'a [u8],
     /// Which value holds of each option in its description, from 0.
     pub options: &'a [usize],
+    /// What somebody has typed behind its name (`hello you there`), or the link that they have opened: at most [`MOST_WORDS`] bytes without control characters.
+    /// Beam knows nothing of them, so the app looks whether they are of any use. Empty: there are none. Only for an app whose app.txt says `words: yes` or `opens: http`.
+    ///
+    /// With them it may also go on from a state (`restore` comes after `start`): the words count then, they are newer.
+    pub words: &'a str,
 }
 
 impl Start<'_> {
@@ -155,7 +160,7 @@ pub trait App: Sized + 'static {
     /// it is asked for twice, or not at all.
     fn draw(&mut self, picture: &mut [u32], crew: &dyn Crew);
 
-    /// What became of something that it asked for.
+    /// What became of something that it asked for. Only [`Told::Words`] comes by itself.
     fn told(&mut self, wish: Wish, told: Told, beam: &mut Beam) {
         let _ = (wish, told, beam);
     }
