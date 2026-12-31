@@ -5,9 +5,10 @@
 use crate::{path, text};
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
 use core::{
-    cell::RefCell,
-    future::poll_fn,
-    task::Poll::{self, Pending, Ready},
+    cell::{Cell, RefCell},
+    future::{Future, poll_fn},
+    pin::Pin,
+    task::{Context, Poll::{self, Pending, Ready}},
 };
 use luneo_beam_home::{Answer, Cells, Entry, Event, Fault, Item, Kind, Line, World};
 
@@ -234,6 +235,8 @@ pub struct Ctx {
     pub before: bool,
     /// The folder it went to.
     pub moved: Rc<RefCell<Option<String>>>,
+    /// For commands that run others.
+    pub inner: Option<crate::outlet::Inner>,
 }
 
 /// What scripts expect everywhere: it takes all and has nothing, or has zeros without end.
@@ -269,34 +272,51 @@ impl Found {
     }
 }
 
+/// A question until it is answered. There are hundreds of them, so this is no `async fn`: each would be a program of its own.
+pub struct Asked<'a, T> {
+    port: &'a RefCell<Port>,
+    ask: Option<Ask>,
+    slot: Rc<Cell<Option<T>>>,
+}
+
+impl<T> Future for Asked<'_, T> {
+    type Output = T;
+
+    fn poll(mut self: Pin<&mut Self>, _: &mut Context) -> Poll<T> {
+        if let Some(value) = self.slot.take() {
+            return Ready(value);
+        }
+        put(self.port, &mut self.ask);
+        Pending
+    }
+}
+
+/// Somebody else's question may still be open.
+#[inline(never)]
+fn put(port: &RefCell<Port>, ask: &mut Option<Ask>) {
+    let mut port = port.borrow_mut();
+    if port.ask.is_none() && ask.is_some() {
+        port.ask = ask.take();
+    }
+}
+
 impl Ctx {
-    pub async fn world<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> Poll<T> + 'static) -> T {
-        let slot = Rc::new(RefCell::new(None));
+    pub fn world<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> Poll<T> + 'static) -> Asked<'_, T> {
+        let slot = Rc::new(Cell::new(None));
         let put = slot.clone();
-        let mut ask: Option<Ask> = Some(Box::new(move |w| match f(w) {
+        let ask: Ask = Box::new(move |w| match f(w) {
             Ready(value) => {
-                *put.borrow_mut() = Some(value);
+                put.set(Some(value));
                 true
             }
             Pending => false,
-        }));
-        poll_fn(move |_| {
-            if let Some(value) = slot.borrow_mut().take() {
-                return Ready(value);
-            }
-            let mut port = self.port.borrow_mut();
-            // Somebody else's question may still be open.
-            if port.ask.is_none() && ask.is_some() {
-                port.ask = ask.take();
-            }
-            Pending
-        })
-        .await
+        });
+        Asked { port: &self.port, ask: Some(ask), slot }
     }
 
     /// For what is answered at once.
-    pub async fn now<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> T + 'static) -> T {
-        self.world(move |w| Ready(f(w))).await
+    pub fn now<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> T + 'static) -> Asked<'_, T> {
+        self.world(move |w| Ready(f(w)))
     }
 
     async fn with<T: 'static>(&self, path: &str, f: fn(&mut dyn World, &str) -> Answer<T>) -> Result<T, Fault> {

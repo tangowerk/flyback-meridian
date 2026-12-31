@@ -67,9 +67,9 @@ fn at(command: &str) -> At {
         "irc" => Typed("one talks there, and talking wants a keyboard"),
         "gemini" => Typed("Gopher goes there, too: it is on its first page"),
         "echo" | "grep" | "sed" | "awk" | "head" | "tail" | "from" | "sort" | "uniq" | "cut" | "paste" | "fold" | "tr" | "tac" | "rev" | "nl" | "wc" | "tee" | "comm" | "cmp" | "diff" | "hex" | "xxd" | "od" | "strings"
-        | "md5sum" | "sha256sum" | "base64" | "join" | "split" => TEXT,
+        | "md5sum" | "sha256sum" | "base64" | "join" | "split" | "patch" | "ed" | "cksum" | "sum" | "uuencode" | "uudecode" | "dd" | "iconv" | "expand" | "unexpand" | "ts" => TEXT,
         "printf" | "seq" | "expr" | "basename" | "dirname" | "test" | "read" | "sleep" | "watch" | "bc" | "yes" | "time" | "xargs" | "sh" | "." | "command" | "alias" | "unalias" | "export" | "readonly" | "local" | "declare"
-        | "let" | "env" | "printenv" | "hash" | "unset" | "shift" | "getopts" | "eval" | "exec" | "trap" | "return" | "exit" | "break" | "continue" | "true" | "false" | "mktemp" | "realpath" | "readlink" | "source" => SCRIPT,
+        | "let" | "env" | "printenv" | "hash" | "unset" | "shift" | "getopts" | "eval" | "exec" | "trap" | "return" | "exit" | "break" | "continue" | "true" | "false" | "mktemp" | "realpath" | "readlink" | "source" | "pathchk" | "getconf" => SCRIPT,
         other => panic!("{other} is new: where do the menus have what it does? If only whoever types needs it, say so here"),
     }
 }
