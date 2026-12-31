@@ -157,7 +157,6 @@ impl Serial {
         let reg = if which & 2 != 0 { 8 } else { core::mem::take(&mut self.at) };
         let (pending, vector) = (self.pending(), self.vector());
         let i = (which & 1) as usize;
-        let shared = self.ports[0].w[9];
         let p = &mut self.ports[i];
         match reg {
             0 | 4 => p.status(),

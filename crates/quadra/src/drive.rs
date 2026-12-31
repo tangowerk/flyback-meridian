@@ -45,6 +45,8 @@ pub struct Drive {
     /// Bytes of a block as the machine counts them.
     block: u32,
     sense: (u8, u8),
+    /// How large the disk is that the machine has thrown out. It lies in the tray, and goes back in when the machine starts again.
+    thrown_out: u64,
     /// Somebody has put another disk in, and that isn't told yet.
     changed: bool,
     command: [u8; 12],
@@ -52,12 +54,22 @@ pub struct Drive {
 
 impl Drive {
     pub fn new(is_cd: bool, sectors: u64) -> Self {
-        Self { is_cd, sectors, block: if is_cd { 2048 } else { 512 }, sense: (0, 0), changed: false, command: [0; 12] }
+        Self { is_cd, sectors, block: if is_cd { 2048 } else { 512 }, sense: (0, 0), thrown_out: 0, changed: false, command: [0; 12] }
+    }
+
+    /// The bus was reset: blocks are as long as at the beginning. Mac OS 8.1 throws out the CD it starts from when it has to start again with
+    /// 32 bit addresses.
+    pub fn reset(&mut self) {
+        self.block = if self.is_cd { 2048 } else { 512 };
+        self.sense = (0, 0);
+        if self.sectors == 0 {
+            self.sectors = core::mem::take(&mut self.thrown_out);
+        }
     }
 
     /// Another disk, or none.
     pub fn insert(&mut self, sectors: u64) {
-        self.sectors = sectors;
+        (self.sectors, self.thrown_out) = (sectors, 0);
         self.block = if self.is_cd { 2048 } else { 512 };
         self.changed = sectors != 0;
     }
@@ -81,6 +93,11 @@ impl Drive {
         }
     }
 
+    /// Whether a disk is in it.
+    pub fn is_full(&self) -> bool {
+        self.sectors != 0
+    }
+
     pub fn command(&mut self, command: &[u8]) -> Next {
         self.command = [0; 12];
         let len = command.len().min(12);
@@ -101,8 +118,8 @@ impl Drive {
             _ if core::mem::take(&mut self.changed) => self.fail(CHANGED),
             0x1E | 0x01 | 0x0B | 0x2B | 0x16 | 0x17 => Next::Done(GOOD),
             0x1B => {
-                if c[4] & 3 == 2 && self.is_cd {
-                    self.sectors = 0;
+                if c[4] & 3 == 2 && self.is_cd && self.sectors != 0 {
+                    self.thrown_out = core::mem::take(&mut self.sectors);
                 }
                 Next::Done(GOOD)
             }

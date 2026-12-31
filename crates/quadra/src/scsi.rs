@@ -320,6 +320,7 @@ impl Scsi {
             3 => {
                 (self.chosen, self.asked, self.is_moving, self.is_choosing, self.is_coming, self.phase) = (None, None, false, false, false, 0);
                 self.data.clear();
+                self.drives.iter_mut().flatten().for_each(Drive::reset);
                 if self.config[0] & 0x40 == 0 {
                     self.soon(now, RESET);
                 }
