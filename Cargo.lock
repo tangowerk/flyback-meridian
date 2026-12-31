@@ -965,6 +965,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-story"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-home",
+]
+
+[[package]]
 name = "luneo-beam-systems"
 version = "0.1.0"
 
