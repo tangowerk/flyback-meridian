@@ -27,6 +27,10 @@ pub trait Stage {
     fn scene(&self) -> Scene;
     /// The menu is open.
     fn menu(&self) -> bool;
+    /// Something lies over the picture that whoever looks has to see, too: the menu, or what there is to know about the picture.
+    fn over(&self) -> bool {
+        self.menu()
+    }
     /// The shell's keyboard is a US one.
     fn us(&self) -> bool;
     /// Of the page on the screen, in pixels.
@@ -58,7 +62,7 @@ struct Shot {
 
 impl Shot {
     fn new(packs: bool, tries: u32, world: &dyn World, stage: &dyn Stage) -> Self {
-        let game = world.guest_picture().filter(|p| stage.scene() == Scene::Game && !stage.menu() && p.pixels.len() == p.width * p.height);
+        let game = world.guest_picture().filter(|p| stage.scene() == Scene::Game && !stage.over() && p.pixels.len() == p.width * p.height);
         let size = game.as_ref().map_or(stage.size(), |p| (p.width, p.height));
         Self { game, page: stage.page(), size, y: 0, look: Look::new(size), packer: packs.then(Packer::default), tries }
     }

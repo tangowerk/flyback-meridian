@@ -35,6 +35,7 @@ fn at(command: &str) -> At {
         "stop" => Page(Sheet::Open),
         "kill" | "open" | "ps" => Page(Sheet::Open),
         "freeze" => Entry("To the shell"),
+        "overlay" => Entry("Overlay"),
         "fast" => Entry("Fast forward"),
         "rewind" => Entry("Back 10 seconds"),
         "port" => Entry("Joystick in port 2"),
@@ -110,6 +111,7 @@ fn of_wish(wish: &Wish) -> &'static str {
         Wish::ToShell => "freeze",
         // Of the mouse and the arrows, and not of a line: nobody types with the picture half down.
         Wish::Pull => "menu",
+        Wish::Overlay => "overlay",
         Wish::Hurry => "fast",
         Wish::Rewind => "rewind",
         Wish::End => "stop",
@@ -247,6 +249,32 @@ fn modes_by_name() {
     assert!(d.world.wishes.is_empty());
     assert!(d.run("mode 576i50").contains("on trial"));
     assert_eq!(d.world.wishes, [Wish::Try("576i50")]);
+}
+
+#[test]
+fn the_overlay() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    for (line, is_on) in [("overlay off", false), ("overlay", true), ("overlay on", true), ("overlay", false), ("overlay on", true), ("overlay off", false)] {
+        assert_eq!((d.run(line).as_str(), d.world.overlay), ("", is_on), "{line}");
+    }
+    assert_eq!(d.run("overlay loud"), "overlay: on or off");
+    // The menu shows how it is, and over a game nothing but the box comes.
+    let mut d = desk(true);
+    for is_on in [false, true] {
+        d.shell.menu_key(true);
+        d.settle();
+        d.shell.bar_move(Some(luneo_beam_home::BarSpot::Title(3)));
+        d.settle();
+        let entries = &d.shell.transcript().bar.open.as_ref().unwrap().entries;
+        let at = entries.iter().position(|e| e.name == "Overlay").unwrap();
+        assert_eq!((entries[at].is_on, entries[at].note.as_str()), (is_on, "Super+F1"));
+        d.world.wishes.clear();
+        let spot = Some(luneo_beam_home::BarSpot::Entry(at));
+        d.shell.bar_down(spot);
+        d.shell.bar_up(spot);
+        d.settle();
+        assert_eq!((d.world.wishes.as_slice(), d.world.overlay), (&[Wish::Overlay][..], !is_on));
+    }
 }
 
 #[test]

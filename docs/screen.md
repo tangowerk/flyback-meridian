@@ -15,7 +15,7 @@ Only a mouse pushed on at the upper edge calls the bar over a game: there the pi
 | *Beam* | about, help, sound with test tones, what the controllers send, Bluetooth, USB disks, the network with its shares, the system (mode at the start, output, processor, keyboard, time zone, the kernel before), diagnostics, a lag test, whether `autoexec.sh` runs, restart, switch off |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line, and *Letters* to type with a controller |
-| *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images, whether a new mode is told |
+| *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images, the [overlay](#the-overlay), whether a new mode is told |
 | *Apps* | games, files in [two panes](shell.md#in-two-panes), apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what is open: to go on with it or to end it |
 | the program in front | go on, to the shell, states, back and fast forward, disks, its settings, its controller, joystick port, reset, end |
 
@@ -65,6 +65,37 @@ the size and the rate. The time begins a second after the picture is there, as a
 *View* or `set show-mode off` switches it off.
 
 A signal that could harm a TV set is refused, and each one is measured before it gets to the pins.
+
+## The overlay
+
+Super+F1 shows a box over whatever is on the screen: a game, an app, the shell, the start screen or a picture from a PC. It stays until Super+F1 comes again; a game goes on and keeps all its keys. *Overlay* in the menu *View*, `overlay` in
+the shell and the key with the microphone on a remote do the same. After a restart it is off.
+
+```
+576i50           SCART
+720x576i PAL  50.00 Hz
+Lines       15.625 kHz
+Position         +2 -1
+Speed     50.0 of 50.0
+fps                 25
+Load       34% top 41%
+Late, 10 s           0
+Gaps, 10 s           0
+Chip     52 C 1500 MHz
+```
+
+| | |
+|---|---|
+| the first two lines | the mode and where it goes, its size, and how often the picture (interlaced: each half of it) really comes, measured in the last second |
+| *Lines* | how many the TV set draws in a second |
+| *Position*, *Size*, *Black*, *Pincushion* ... | what *Geometry* and *Shape* have for this mode; whatever is 0 is left out. Over HDMI there is the *Effect* instead |
+| *Speed* | pictures that the machine makes in a second, and how many it should. Less than that, and the game is too slow |
+| *fps* | how many different pictures a second are on the screen. A machine always makes 50 or 60, but a game that only moves every second time has 25 or 30, and one that waits for a key 0 |
+| *Load* | how much of its time the machine needs for its pictures, and how much of the time for one the longest of the last ten seconds took |
+| *Late*, *Gaps* | in the last ten seconds: pictures that came too late, so that the one before stayed, and holes in the sound |
+| *Chip* | how warm and how fast the processor is; below it why, if the firmware has slowed it down |
+
+With a picture from a PC *fps* is how many come in a second, *Skipped* those that there was no room for, and *Repeated* how often the last one stayed, which is as it should be when nothing moves there.
 
 ## Effects
 

@@ -63,6 +63,8 @@ pub struct Fake {
     others: u32,
     random: u64,
     pub receives: bool,
+    /// The box over the picture.
+    pub overlay: bool,
     pub intros: usize,
     /// What only menus ask for.
     pub wishes: Vec<Wish>,
@@ -286,6 +288,7 @@ impl Fake {
             loading: false,
             random: 7,
             receives: false,
+            overlay: false,
             intros: 0,
             wishes: Vec::new(),
             net: Box::new(NoNet),
@@ -922,9 +925,14 @@ impl World for Fake {
         match wish {
             Wish::ToShell if self.guest.is_some() => self.freeze(),
             Wish::End => _ = self.end(),
+            Wish::Overlay => self.overlay ^= true,
             _ => (),
         }
         self.wishes.push(wish);
+    }
+
+    fn overlay(&self) -> bool {
+        self.overlay
     }
 
     fn receive(&mut self, on: bool) {

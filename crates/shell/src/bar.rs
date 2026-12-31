@@ -666,6 +666,8 @@ impl Shell {
                     Sheet::Effects => hdmi,
                     _ => true,
                 });
+                let entry = l.wish(Sign::Line, "Overlay", Wish::Overlay);
+                (entry.note, entry.is_on) = ("Super+F1".into(), world.overlay());
                 if let Some(s) = world.setting("show-mode") {
                     let entry = l.line(Sign::Line, "Tell a new mode", format!("set show-mode {}", if s.value == 0 { "on" } else { "off" }));
                     (entry.note, entry.is_on) = ("3 s".into(), s.value != 0);

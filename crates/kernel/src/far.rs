@@ -117,6 +117,7 @@ pub struct Eye<'a> {
     pub keys: &'a Keys,
     pub scene: Scene,
     pub menu: bool,
+    pub over: bool,
     pub us: bool,
     /// Where the sign that somebody controls is, on each page over the picture: whoever looks doesn't get it.
     pub private: [Private; 2],
@@ -129,6 +130,10 @@ impl Stage for Eye<'_> {
 
     fn menu(&self) -> bool {
         self.menu
+    }
+
+    fn over(&self) -> bool {
+        self.menu || self.over
     }
 
     fn us(&self) -> bool {
@@ -149,7 +154,7 @@ impl Stage for Eye<'_> {
         if !self.display.has_hardware() {
             return out.copy_from_slice(self.display.fb.seen(page, y));
         }
-        let over = self.display.overlay().filter(|_| self.menu);
+        let over = self.display.overlay().filter(|_| self.over());
         let hidden = over.and_then(|over| self.private[over].as_deref());
         self.display.seen_line(y, page, over, hidden, self.display.pulled(), out);
     }

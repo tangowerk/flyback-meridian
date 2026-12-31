@@ -3,6 +3,7 @@
 
 use crate::{mailbox::{self, Message}, println, time};
 use core::fmt;
+use luneo_beam_menu::Chip;
 
 const ARM: u32 = 3;
 /// Bits of GET_THROTTLED: now; the same 16 higher: at some time since the start.
@@ -42,6 +43,13 @@ impl Heat {
     }
 }
 
+impl Heat {
+    /// For the overlay.
+    pub fn chip(&self) -> Chip {
+        Chip { celsius: self.celsius, mhz: self.mhz, limit: REASONS.iter().find(|(bit, _)| self.limits & bit != 0).map(|r| r.1) }
+    }
+}
+
 impl fmt::Display for Heat {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{} C, {} MHz", self.celsius, self.mhz)?;
@@ -62,6 +70,8 @@ pub struct Watch {
     limits: u32,
     /// The answer is still to come, and is told in any case or only if something has changed. When that was, in microseconds.
     asked: Option<(bool, u64)>,
+    /// The last answer.
+    pub last: Option<Heat>,
 }
 
 impl Watch {
@@ -81,6 +91,7 @@ impl Watch {
             return;
         }
         let (heat, took) = (Heat::read(answer), time::micros() - since);
+        self.last = Some(heat);
         if cfg!(feature = "test-keys") && took > 1000 {
             println!("chip: the firmware took {took} us for an answer");
         }

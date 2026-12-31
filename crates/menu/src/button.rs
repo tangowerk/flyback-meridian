@@ -23,8 +23,8 @@ pub enum Button {
     /// Pictures from the network, on and off.
     Receive,
     Home,
-    /// A short line about the picture.
-    Status,
+    /// The box with what there is to know about the picture, on and off.
+    Overlay,
     PageUp,
     PageDown,
     Digit(u8),
@@ -58,7 +58,7 @@ impl Button {
             Key::Keyboard(0x65 | 0x3A) => Self::Main,
             Key::Consumer(0x40) => Self::Guide,
             Key::Keyboard(0x4A) | Key::Consumer(0x223) => Self::Home,
-            Key::Consumer(0xCF) => Self::Status,
+            Key::Consumer(0xCF) => Self::Overlay,
             Key::Keyboard(0x4B) => Self::PageUp,
             Key::Keyboard(0x4E) => Self::PageDown,
             Key::Keyboard(usage @ 0x1E..=0x27) => Self::Digit((usage - 0x1D) % 10),
@@ -91,10 +91,11 @@ impl Button {
     /// A key that goes down with the one with the window: `Hotkeys` says which are Beam's. The others of those go through the time of a game.
     pub fn with_super(usage: u8) -> Option<Self> {
         match usage {
-            // Tab, Escape, space, F10
+            // Tab, Escape, space, F1, F10
             0x2B => Some(Self::Next),
             0x29 => Some(Self::Shell),
             0x2C => Some(Self::Main),
+            0x3A => Some(Self::Overlay),
             0x43 => Some(Self::Receive),
             _ => None,
         }

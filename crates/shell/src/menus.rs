@@ -21,12 +21,26 @@ pub async fn run(ctx: &Ctx, command: &str, args: Args) -> Res<Input> {
     match command {
         "menu" => menu(ctx, word).await,
         "mode" => mode(ctx, word).await,
+        "overlay" => {
+            let is_on = ctx.now(|w| w.overlay()).await;
+            if switch(command, word, is_on)? == is_on { Ok(none()) } else { wish(ctx, Wish::Overlay).await }
+        }
         "port" => port(ctx, word).await,
         "pads" => {
             has_screen(ctx, command).await?;
             wish(ctx, Wish::Page(Sheet::Pads)).await
         }
         _ => through_time(ctx, command, word).await,
+    }
+}
+
+/// What `on`, `off` or no word at all makes of it.
+fn switch(command: &str, word: Option<String>, is_on: bool) -> Res<bool> {
+    match word.as_deref() {
+        None => Ok(!is_on),
+        Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        Some(_) => Err(format!("{command}: on or off")),
     }
 }
 
@@ -111,11 +125,5 @@ async fn through_time(ctx: &Ctx, command: &str, wanted: Option<String>) -> Res<I
     if command == "rewind" {
         return wish(ctx, Wish::Rewind).await;
     }
-    let wanted = match wanted.as_deref() {
-        None => !is_fast,
-        Some("on") => true,
-        Some("off") => false,
-        Some(_) => return Err("fast: on or off".into()),
-    };
-    if wanted == is_fast { Ok(none()) } else { wish(ctx, Wish::Hurry).await }
+    if switch(command, wanted, is_fast)? == is_fast { Ok(none()) } else { wish(ctx, Wish::Hurry).await }
 }

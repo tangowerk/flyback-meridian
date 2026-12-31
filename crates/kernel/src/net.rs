@@ -4,7 +4,6 @@
 
 use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, seat, spent::Part, status::{self, Status}, sticks::Sticks, time, uart, usb};
 use alloc::{format, vec::Vec};
-use core::fmt::Write;
 use luneo_beam_home::Link;
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
@@ -243,8 +242,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             if let Some((endpoint, session, _)) = sender {
                 if ready {
                     least_ready = least_ready.min(ready_us);
+                    picture.count.made.add(1, page.ready_us);
                 } else {
                     repeated += 1;
+                    picture.count.gaps = picture.count.gaps.wrapping_add(1);
                 }
                 let missing_lines = picture.missing(vsync.page, display.fb.height);
                 let report = Vsync {
@@ -400,6 +401,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         parts.done(Part::Network, "the link");
         led::set(up / 500_000 % 2 == 1);
         heat.poll();
+        osd.chip = heat.last.map(|h| h.chip());
         if up / 1_000_000 > seconds {
             seconds = up / 1_000_000;
             let frames = status.take_frames();
@@ -408,13 +410,14 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 usb_longest = 0;
             }
             // Right away when the firmware slows the processor down or lets it go again, and how warm it is with each line above.
-            if seconds.is_multiple_of(10) {
+            if seconds.is_multiple_of(10) || osd.has_overlay() {
                 heat.ask(seconds.is_multiple_of(60));
             }
             if interface.ipv4_addr().is_none() && seconds.is_multiple_of(10) {
                 eth.log_counters();
             }
             let s = picture.take_stats();
+            picture.count.late = picture.count.late.wrapping_add(s.skipped);
             if audio.missing() != audio_missing {
                 println!("audio: {} samples came too late or never", audio.missing().wrapping_sub(audio_missing));
                 audio_missing = audio.missing();
@@ -475,8 +478,6 @@ fn write_report(
     let mut r = Report::default();
     let mode = display.mode();
     let (mhz, hz) = (1_000_000_000_000 / display.period_ns(), 1_000_000_000 / display.line_ns());
-    let name = display.mode_name().unwrap_or("game");
-    let _ = write!(r.status, "{name} {}.{:02} Hz {}/s", mhz / 1000, mhz % 1000 / 10, last.frames);
     let line = |r: &mut Report, name: &str, value: core::fmt::Arguments| osd::line(r, name, value);
     match display.mode_name() {
         Some(name) => line(&mut r, "Mode", format_args!("{name}")),

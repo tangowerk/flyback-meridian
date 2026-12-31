@@ -7,7 +7,7 @@ use crate::change::{Change, words};
 use crate::column::{Form, Known, ROWS, Rail, plain, view as column};
 use crate::letters;
 use crate::view::{ACCENT, DARK, DIM, EDGE, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE};
-use crate::{Button, Image, Knob, Pace, Settings, States, Tone, laced, states, watch};
+use crate::{Button, Image, Knob, Meter, Pace, Settings, States, Tone, laced, overlay, states, watch};
 use crate::knobs::Said;
 use alloc::{format, string::String, vec::Vec};
 use core::fmt;
@@ -26,7 +26,6 @@ const TRIAL_US: u64 = 15_000_000;
 /// A page that only lists closes after this long without a key.
 const IDLE_US: u64 = 60_000_000;
 const NOTE_US: u64 = 2_500_000;
-const STATUS_US: u64 = 5_000_000;
 const MESSAGE_US: u64 = 5_000_000;
 /// More for every letter that is one more than fits in a line of 40.
 const LETTER_US: u64 = 60_000;
@@ -250,8 +249,6 @@ pub struct Facts<'a> {
     /// The one output there is. `None`: both, as in QEMU, which has neither.
     pub output: Option<Chosen>,
     pub sender: bool,
-    /// One line about the picture.
-    pub status: &'a str,
     /// Lines of a name, a tab and a value.
     pub details: &'a str,
     /// What the digits do at the sender, by name; nothing while it is locked.
@@ -371,7 +368,6 @@ struct Trial {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Note {
     Volume,
-    Status,
     Image,
     Failed,
     /// Not further in this direction.
@@ -432,6 +428,10 @@ pub struct Menu {
     note: Option<(Note, u64)>,
     /// The mode is told after it has changed.
     change: Change,
+    /// The box with what there is to know about the picture is there, until somebody takes it away. A page or the column goes over it.
+    pub overlay: bool,
+    /// The numbers in it. It only comes when somebody has counted.
+    pub meter: Meter,
     pub sign: Option<Sign>,
     message: Text<MESSAGE>,
     held: Option<(Button, u64)>,
@@ -545,7 +545,7 @@ fn output_row(facts: &Facts) -> usize {
 impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
-            settings, muted: false, page: Page::Closed, row: 0, trouble: String::new(), from_bar: false, returns: false, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, change: Change::default(), message: Text::new(), sign: None, held: None,
+            settings, muted: false, page: Page::Closed, row: 0, trouble: String::new(), from_bar: false, returns: false, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, change: Change::default(), overlay: false, meter: Meter::default(), message: Text::new(), sign: None, held: None,
             last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false, pointer: None, pace: Pace::default(), ends: false, answered: false,
         }
     }
@@ -651,7 +651,8 @@ impl Menu {
     pub fn follow_mode(&mut self, mode: Mode, front: Option<u32>, stands: bool, bar: bool, now: u64) -> bool {
         // A message has a place of its own, and one comes with most games. What a key has called has all of the screen.
         let hidden = bar || self.is_open() || self.returns || self.note.is_some_and(|(note, _)| note != Note::Message);
-        self.change.poll(mode, front, stands, hidden, self.settings.show_mode, now)
+        // The overlay tells it anyway.
+        self.change.poll(mode, front, stands, hidden, self.settings.show_mode && !self.overlay, now)
     }
 
     /// The mode that is told now.
@@ -906,11 +907,8 @@ impl Menu {
                 self.note = Some((Note::Volume, now + NOTE_US));
                 return Some(Action::Volume);
             }
-            Button::Status => {
-                self.note = match self.note {
-                    Some((Note::Status, _)) => None,
-                    _ => Some((Note::Status, now + STATUS_US)),
-                };
+            Button::Overlay => {
+                self.overlay = !self.overlay;
                 return None;
             }
             Button::Main | Button::Guide => {
@@ -2205,6 +2203,9 @@ impl Menu {
                 p.row(1, self.row == 1, if what == Sure::Off { "Yes, switch off" } else { "Yes, restart now" });
             }
         }
+        if self.shows_overlay(facts) {
+            overlay::view(&mut v, facts.mode, &self.settings, &self.meter);
+        }
         if let Some((note, _)) = self.note {
             self.show_note(note, &mut v, facts);
         }
@@ -2220,7 +2221,17 @@ impl Menu {
 
     /// The sign, if there is nothing else to see.
     pub fn only_sign(&self) -> Option<&Sign> {
-        self.sign.as_ref().filter(|_| self.page == Page::Closed && self.note.is_none() && self.change.shown().is_none())
+        self.sign.as_ref().filter(|_| !self.overlay && self.is_still())
+    }
+
+    /// Nothing is there that changes by itself, but for the sign and the overlay.
+    pub fn is_still(&self) -> bool {
+        self.page == Page::Closed && self.note.is_none() && self.change.shown().is_none()
+    }
+
+    /// Whether the overlay is on the screen now.
+    fn shows_overlay(&self, facts: &Facts) -> bool {
+        self.overlay && self.meter.number != 0 && self.page == Page::Closed && facts.bar.is_none()
     }
 
     fn shape_view(&self, v: &mut View, image: bool, facts: &Facts) {
@@ -2324,7 +2335,6 @@ impl Menu {
                 };
                 return;
             }
-            Note::Status => core::fmt::write(&mut text, format_args!("{}", facts.status)),
             Note::Image if self.page == Page::Images => {
                 core::fmt::write(&mut text, format_args!("{} {}", self.image + 1, Image::ALL[self.image].1))
             }
@@ -2608,7 +2618,7 @@ mod tests {
         static NO_PADS: [Option<Seat>; PLAYERS] = [const { None }; PLAYERS];
         static PASSES: Passes = Passes::new();
         static AROUND: std::sync::LazyLock<Around> = std::sync::LazyLock::new(Around::default);
-        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], pads: &NO_PADS, clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None, around: &AROUND, bar: None }
+        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], pads: &NO_PADS, clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None, around: &AROUND, bar: None }
     }
 
     #[test]
@@ -2729,6 +2739,86 @@ mod tests {
                 assert!(!m.follow_mode(f.mode, None, true, false, later + 1), "{name} {how}");
             }
         }
+    }
+
+    /// In every mode, with all that can be in it, the numbers as long as they get: within what a TV set shows, no text in another one or out of the box, and
+    /// nothing of a note, a message or the sign of somebody from afar over it.
+    #[test]
+    fn the_overlay_fits_in_every_mode() {
+        use crate::{Chip, Count, Tally, Who};
+        let own = Settings::default().made().flat_map(|(_, m)| [Some(m), laced(m)]).flatten().collect::<Vec<_>>();
+        for mode in Mode::PRESETS.iter().map(|p| p.1).chain(own).chain([Mode::from_name("384x256@55").unwrap()]) {
+            let size = (mode.width(), mode.height());
+            for who in [Who::Beam, Who::Program { id: 1, wanted: 59_940 }, Who::Still, Who::Sender] {
+                let mut meter = Meter::default();
+                (meter.line_ns, meter.chip) = (63_556, Some(Chip { celsius: 85, mhz: 1500, limit: Some("too little voltage") }));
+                for i in 1..5u32 {
+                    let all = |n: u32| Tally { count: i * n, last: i as u64 * S };
+                    meter.look(who, 1, i as u64 * S, Count { vsyncs: all(60), made: all(1200), fresh: all(1200), took: i as u64 * S, longest: 900_000, late: 200 * i, gaps: 200 * i });
+                }
+                let f = Facts { mode, ..facts("576i50") };
+                let mut m = menu();
+                m.meter = meter;
+                m.settings.set_place(mode, at(-12, 12));
+                m.settings.set_shape(mode, Shape { left: 200, right: 200, top: 200, bottom: 200, pincushion: -99, trapezoid: 99, slant: -99, bow: 99 });
+                assert_eq!(press(&mut m, S, &f, &[Overlay]), None);
+                assert!(m.overlay && !m.is_open() && m.is_still());
+                let v = m.view(size, S, 0, &f);
+                assert!(v.has_all_in_it() && v.is_within(), "{mode} {who:?}");
+                let alone = drawn(&m, size, &f).0;
+                let lit: Vec<_> = alone.iter().enumerate().filter(|(_, p)| **p != 0).map(|(i, _)| (i % size.0, i / size.0)).collect();
+                assert!(!lit.is_empty() && lit.iter().all(|(x, y)| x * 14 >= size.0 && x * 14 <= size.0 * 13 && y * 14 >= size.1 && y * 14 <= size.1 * 13), "{mode} {who:?}");
+                // A line is a name and a value, with a blank between them.
+                let words = v.words();
+                for two in words.split('|').collect::<Vec<_>>().chunks(2) {
+                    assert!(two.concat().trim_end().len() < 22, "{mode} {who:?}: {two:?}");
+                }
+                assert_eq!((words.contains("Speed"), words.contains("fps")), (!matches!(who, Who::Beam | Who::Sender), matches!(who, Who::Program { .. } | Who::Sender)), "{words}");
+                let mut before = alone;
+                for how in 0..3 {
+                    match how {
+                        0 => m.sign = Some(Sign { name: "somebody".into(), waits: false, beside: None }),
+                        1 => m.tell(format_args!("Goes on where you stopped"), S),
+                        _ => _ = press(&mut m, S, &f, &[VolumeUp]),
+                    }
+                    let after = drawn(&m, size, &f).0;
+                    // The volume takes the place of the message, and the sign may be wherever nothing else is.
+                    assert!(after != before && lit.iter().all(|(x, y)| after[y * size.0 + x] == before[y * size.0 + x]), "{mode} {who:?} {how}");
+                    before = after;
+                }
+                assert!(m.only_sign().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn the_overlay_stays_until_it_is_taken_away() {
+        let (bar, f) = (Bar::default(), facts("576i50"));
+        let there = |m: &Menu, f: &Facts| m.view((720, 576), S, 0, f).words().contains("Lines");
+        let mut m = menu();
+        assert!(!there(&m, &f));
+        // By the keyboard's key, and by the one of a remote.
+        assert_eq!((Button::with_super(0x3A), Button::from_key(luneo_beam_usb::Key::Consumer(0xCF))), (Some(Overlay), Some(Overlay)));
+        press(&mut m, S, &f, &[Overlay]);
+        // Not until somebody has counted.
+        assert!(!there(&m, &f));
+        m.meter.look(crate::Who::Beam, 1, S, crate::Count::default());
+        for later in [S, 100 * S, 10_000 * S] {
+            m.tick(later, &f);
+            assert!(there(&m, &f));
+        }
+        // A page and the column have the screen, and it comes back after them.
+        assert!(!there(&m, &Facts { bar: Some(&bar), ..facts("576i50") }));
+        open(&mut m, S, &f, Sheet::Sound, &[]);
+        assert!(!there(&m, &f));
+        press(&mut m, S, &f, &[Main]);
+        assert!(there(&m, &f));
+        // It tells the mode already.
+        for (mode, at) in [("576i50", 0), ("288p50", 1), ("288p50", 9)] {
+            assert!(!m.follow_mode(Mode::from_name(mode).unwrap(), None, true, false, at * S));
+        }
+        press(&mut m, S, &f, &[Overlay]);
+        assert!(!there(&m, &f) && m.view((720, 576), S, 0, &f).is_empty());
     }
 
     /// Puts the pointer there.
@@ -3705,7 +3795,7 @@ mod tests {
     /// Any keys on any page in any mode: nothing panics, and all fits on the screen.
     #[test]
     fn random_keys() {
-        let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
+        let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Overlay, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
         let sheets = [
             Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Passes, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
             Sheet::SaveState, Sheet::LoadState, Sheet::Disks, Sheet::Options, Sheet::Buttons, Sheet::Reset,
