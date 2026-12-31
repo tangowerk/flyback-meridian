@@ -77,9 +77,18 @@ pub fn drive_sound(own: usize, all: usize) -> usize {
 pub const RUN_AHEAD: Choice = Choice { name: "run-ahead", values: &["as set", "off", "1", "2"], standard: 0 };
 
 /// Most options of a system.
+pub const OPTIONS: usize = 12;
+/// So many of them, the first ones, can also be changed within an app. A part of what kernel and apps say to each other.
+pub const WITHIN: usize = 8;
+
 /// The name of the option that says whether there is a modem, `off` first.
 const MODEM: &str = "modem";
-pub const OPTIONS: usize = 8;
+/// One at a serial port, by the speed of its line in bits a second. `fast`: as fast as the port. It is no part of a state's machine: one goes on with any.
+const MODEM_SPEEDS: Choice = Choice { name: MODEM, values: &["off", "300", "2400", "14400", "33600", "fast"], standard: 0 };
+/// The same as a number, 0 for `fast`. `None`: there is no modem.
+pub fn modem_speed(value: usize) -> Option<u32> {
+    if value == 0 { None } else { MODEM_SPEEDS.values.get(value).map(|v| v.parse().unwrap_or(0)) }
+}
 /// Most drives of a system.
 pub const DRIVES: usize = 4;
 
@@ -283,6 +292,8 @@ systems! {
             DRIVE_SOUND,
             RUN_AHEAD,
             INTERLACE,
+            // At the serial port.
+            MODEM_SPEEDS,
         ],
         endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }, Ending { name: "SCP", disk: true, whole: true }, Ending { name: "IPF", disk: true, whole: true }],
         roms: &[Rom {
@@ -330,6 +341,8 @@ systems! {
             Choice { name: "speed", values: &["286", "386", "486", "full"], standard: 3 },
             // Pictures a second. A TV set shows 60: with 70 the games have their right speed, and some pictures are left out.
             Choice { name: "refresh", values: &["60", "70"], standard: 0 },
+            // At COM1.
+            MODEM_SPEEDS,
         ],
         endings: &[Ending { name: "IMG", disk: false, whole: false }],
         roms: &[],

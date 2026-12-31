@@ -123,6 +123,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-a500"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-modem",
+]
 
 [[package]]
 name = "luneo-beam-emu"
@@ -225,6 +228,7 @@ name = "luneo-beam-pc"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "luneo-beam-opl3",
  "luneo-beam-pc486",
  "lz4_flex",

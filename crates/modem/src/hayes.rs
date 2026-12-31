@@ -213,9 +213,11 @@ impl Modem {
         (self.most, self.sounds) = (most, sounds);
     }
 
-    /// The computer has set its port to this speed.
+    /// The computer has set its port to this speed, or as near to one of the usual ones as its clock comes.
     pub fn set_port(&mut self, speed: u32) {
-        self.port = speed.max(1);
+        const USUAL: [u32; 11] = [300, 1200, 2400, 4800, 9600, 14_400, 19_200, 31_250, 38_400, 57_600, 115_200];
+        let is_near = |usual: &u32| usual.abs_diff(speed) <= usual / 40;
+        self.port = USUAL.into_iter().find(is_near).unwrap_or(speed.max(1));
     }
 
     pub fn port(&self) -> u32 {

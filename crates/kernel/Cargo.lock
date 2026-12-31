@@ -518,6 +518,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "luneo-beam-a500"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-modem",
+]
 
 [[package]]
 name = "luneo-beam-app"
@@ -720,6 +723,7 @@ name = "luneo-beam-pc"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "luneo-beam-opl3",
  "luneo-beam-pc486",
  "lz4_flex",

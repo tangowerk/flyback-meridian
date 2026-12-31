@@ -137,7 +137,7 @@ struct Now {
     /// The file it is at.
     file: Option<String>,
     /// Its options that can be set within, and a bit for each that somebody has set there.
-    options: [Option<usize>; emu::OPTIONS],
+    options: [Option<usize>; emu::WITHIN],
     set: u8,
 }
 

@@ -84,7 +84,7 @@ use core::ops::{Deref, DerefMut};
 pub use hard::journal::note as journal_note;
 pub use luneo_beam_systems::{has_ending, in_zip, is_zip};
 
-pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, FOR_ALL, INTERLACE, RUN_AHEAD, drive_sound, OPTIONS, app_of};
+pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, FOR_ALL, INTERLACE, OPTIONS, RUN_AHEAD, WITHIN, app_of, drive_sound, modem_speed};
 
 pub use crew::{Alone, Chip, Crew, DRAWS, Draw, Job};
 pub use input::{Input, Keys, Mouse, Pad};

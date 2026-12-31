@@ -390,7 +390,7 @@ const GAMES: &[Command] = &[
     row("open", "open", "all games and apps that are open").how(NO_FILES),
     row("reset", "reset", "the running game or app from the beginning").how(NO_FILES),
     row("disk", "disk [number|none [drive]]", "change the disk of a game that has several").words("none").examples("disk 2\ndisk none 2  # nothing in the second drive"),
-    row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option\noption floppy fast"),
+    row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option\noption floppy fast\noption modem 2400"),
 ];
 
 const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one\n-b speed  as slow as a modem with 300 to 115200 bits a second, and sounds like it";
@@ -412,7 +412,8 @@ const NETWORK: &[Command] = &[
         .examples("dial hub\ndial add \"My BBS\" telnet -t petscii bbs.example 6400")
         .more(&["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough. dial add alone asks.", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     row("receive", "receive", "show the picture of a PC in the network").how(NO_FILES),
-    row("allow", "allow [app yes|no|ask]", "which apps may use the network").words("weather radio").examples("allow\nallow weather no"),
+    row("allow", "allow [app yes|no|ask]", "which apps and games may use the network").words("weather radio").examples("allow\nallow weather no")
+        .more(&["A game is asked about once, when its modem dials the first time. A device at home is only called if its address is in the list of dial."]),
     row("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers").how(NO_FILES)
         .options("-c n  so often, 0: until Ctrl+C\n-i seconds  between two\n-s bytes  how large\n-t n  over so many routers at most\n-W seconds  how long to wait")
         .examples("ping nas\nping -c 10 192.0.2.1"),

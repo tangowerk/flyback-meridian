@@ -18,12 +18,13 @@ mod dma;
 mod draw;
 mod interrupts;
 mod keyboard;
+mod serial;
 mod sound;
 mod timer;
 mod vga;
 mod voice;
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 use lz4_flex::block::decompress_into;
 use luneo_beam_pc486::Cpu;
@@ -32,6 +33,7 @@ use luneo_beam_pc486::keep::{Keep, Keeper};
 pub use board::Board;
 pub use clock::Date;
 pub use disk::{Asked, SECTOR};
+pub use serial::Serial;
 pub use sound::Event;
 pub use draw::{HEIGHT, WIDTH};
 pub use voice::Voice;
@@ -64,11 +66,13 @@ pub struct Config {
     /// Pictures of the VGA in 1000 seconds, whatever its registers say.
     pub pictures: u32,
     pub date: Date,
+    /// COM1 with a modem.
+    pub modem: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { speed: Speed::FULL, memory_mb: 16, sectors: 0, pictures: 60_000, date: Date { year: 1994, month: 1, day: 1, hour: 12, minute: 0, second: 0 } }
+        Self { speed: Speed::FULL, memory_mb: 16, sectors: 0, pictures: 60_000, date: Date { year: 1994, month: 1, day: 1, hour: 12, minute: 0, second: 0 }, modem: false }
     }
 }
 
@@ -229,6 +233,11 @@ impl Pc {
     /// How far it was moved, y grows downwards; buttons: 1 left, 2 right, 4 in the middle.
     pub fn mouse(&mut self, x: i32, y: i32, buttons: u8) {
         self.cpu.bus.keyboard.mouse(x, y, buttons);
+    }
+
+    /// COM1, if it has one. It isn't in what `save` gives.
+    pub fn serial(&mut self) -> &mut Option<Box<Serial>> {
+        &mut self.cpu.bus.serial
     }
 
     /// Instructions a second.

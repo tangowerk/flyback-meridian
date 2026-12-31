@@ -41,6 +41,8 @@ modems are through. Any key skips the rest, Ctrl+C ends the call.
 - `telnet -b 1200 name` is as slow as such a modem was, from 300 to 115200 bits a second, and sounds like it. Without `-b` a C64's terminal sounds like 2400, an Amiga's like 14400, all others like 33600, and all are as fast as the network. In the list:
   `Old times: telnet -b 300 bbs.example`. Files come at full speed.
 
+A C64, an Amiga or a PC reaches BBSes with its own terminal program and [a modem](games.md#a-modem), which knows the names in this list, too.
+
 ## Safety
 
 - **The shell** opens only to PCs with a key that somebody at the device said yes to. There are no passwords.
