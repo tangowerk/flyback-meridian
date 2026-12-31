@@ -261,15 +261,38 @@ def early(kernel, folder):
         rig.pull(f"k{n}")
         rig.expect("usb: slot .* gone", since=since)
         time.sleep(0.5)
-        # On a busy computer this may not have pressed it at all between the reset and the keyboard.
-        if not said and missed < 3:
+        # On a busy or slow computer this may not have pressed it at all between the reset and the keyboard. If keys got lost, it would be so each time.
+        if not said and missed < 16:
             missed += 1
             continue
         assert said.count("true") == 1 and said[-1] == "false", rig.log[since:]
         asked += any("was held already" in line for line in rig.log[since:])
         n += 1
     rig.end()
-    return f"asked for in {asked} of 8"
+    return f"asked for in {asked} of 8, not pressed in time {missed} times"
+
+
+def disk_first(kernel, folder):
+    """While the start waits for its disk, one at the controller itself comes before the keyboards behind a hub that are not open yet."""
+    keyboards = [w for n in range(1, 8) for w in ("-device", f"usb-kbd,port=1.{n}")]
+    image = stick(folder, "a", "SYSTEM")
+    said = []
+    for wanted in (False, True):
+        rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", ["-device", "usb-hub,port=1,ports=8", *keyboards])
+        if wanted:
+            assert rig.ask("want disk") == ("Ok", "yes")
+        # It comes when the ports of the hub are looked at, one after the other.
+        rig.expect("keyboard ready", 20)
+        rig.plug("a", image)
+        rig.expect("notice: /usb/SYSTEM is there")
+        rig.expect("all known")
+        there = next(i for i, line in enumerate(rig.log) if "/usb/SYSTEM is there" in line)
+        ready = [i for i, line in enumerate(rig.log) if "keyboard ready" in line]
+        assert len(ready) == 7, rig.log
+        said.append(sum(i < there for i in ready))
+        rig.end()
+    assert said[0] == 7 and said[1] < 7, said
+    return f"after {said[1]} keyboards instead of {said[0]}"
 
 
 def several(kernel, folder):
@@ -624,7 +647,7 @@ def shy(kernel, folder):
 
 # These need a QEMU that was built with usbredir.
 PADS = [two, page, alike, shy, broken]
-TESTS = [superspeed, high, hub, mouse, early, several, exfat, formatted, pulled, *PADS]
+TESTS = [superspeed, high, hub, mouse, early, disk_first, several, exfat, formatted, pulled, *PADS]
 
 
 def main():

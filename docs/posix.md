@@ -32,7 +32,7 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 |---|---|
 | there | `awk` `basename` `bc` `cat` `cmp` `comm` `cp` `cut` `date` `df` `diff` `dirname` `du` `echo` `expr` `find` `fold` `grep` `head` `join` `less` `ls` `mkdir` `mktemp` `mv` `nl` `od` `paste` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `split` `strings` `tail` `tar` `tee` `touch` `tr` `uniq` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` `man` `tree` `stat` `file` `watch` `free` `uptime` `uname` `hostname` `cal` `md5sum` `sha256sum` `base64` `xxd` `yes` |
 | no users | `chmod` `chown` `chgrp` `umask` `id` `su`: everything belongs to whoever sits in front of it, and the card (FAT) couldn't remember more. In a script `chmod`, `chown`, `chgrp`, `umask`, `ulimit` and `sync` do nothing and are content; who types them is told why |
-| no processes | `ps` `kill` `nice` `nohup`; `$$` is always 1. Ctrl+C stops what runs |
+| no processes | `nice` `nohup`; `$$` is always 1. Ctrl+C stops what runs. `ps` and `top` show the games and apps that are open and the parts of Beam (options like `aux` and `-ef` change nothing), `kill` ends a game or an app by its number or name; signals (`-9`) make no difference |
 | no links | `ln`: FAT has none, so `readlink -f` only tells the whole name |
 | not built | `ed` `make` `patch` `at` `cron` |
 

@@ -234,7 +234,8 @@ impl Rows for Library {
                 for system in System::ALL.iter().filter(|s| !s.about().app) {
                     v.text(x, y, ACCENT, format_args!("  games/{}", system.folder()));
                     let mut end = x + 14 * LETTER;
-                    for ending in system.endings() {
+                    // The usual ones: more have no room on a small screen, and the README there has them all.
+                    for ending in system.endings().iter().take(3) {
                         end = v.text(end, y, DIM, format_args!("{}", ending.name)) + LETTER;
                     }
                     y += TEXT;

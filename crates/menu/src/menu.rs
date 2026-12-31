@@ -3,6 +3,7 @@
 use crate::files::{Folder, ItemId};
 use crate::games::List;
 use crate::buttons::{self as pads, SCOPE};
+use crate::change::{Change, words};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
 use crate::{Button, Image, Pace, SOUND_OUTS, Settings, SoundOut, States, Tone, laced, states, watch};
 use alloc::{string::String, vec::Vec};
@@ -56,6 +57,8 @@ pub enum Action {
     Volume,
     Sound(Option<Tone>),
     Restart,
+    /// `anyway`: also if something can't be stored.
+    PowerOff { anyway: bool },
     PreviousKernel,
     /// The processor at 1800 MHz from the next start on, or as usual: first on trial.
     Clock { fast: bool },
@@ -250,7 +253,7 @@ enum Page {
     Effects,
     System,
     /// `alone`: not from the page of the system.
-    Sure { restart: bool, alone: bool },
+    Sure { what: Sure, alone: bool },
     /// How fast the processor is, and the question before that changes.
     Clock,
     Faster { fast: bool },
@@ -261,6 +264,20 @@ enum Page {
     Usb,
     Stick { number: u32 },
 }
+
+/// What nobody may do by accident.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sure {
+    Restart,
+    Previous,
+    Off,
+    /// To switch off although something isn't stored: `Menu::trouble`.
+    Lose,
+}
+
+/// Letters in a line about it, and as many lines as there is room for.
+const TROUBLE: usize = 28;
+const TROUBLE_LINES: usize = 7;
 
 /// A size nobody has said OK to: the place before, in which mode, and when it comes back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,6 +324,8 @@ pub struct Menu {
     page: Page,
     /// The marked row.
     row: usize,
+    /// Why it can't be switched off yet.
+    trouble: String,
     /// The page was chosen in the bar, and its end leads back there.
     from_bar: bool,
     returns: bool,
@@ -317,6 +336,8 @@ pub struct Menu {
     image: usize,
     tone: Option<Tone>,
     note: Option<(Note, u64)>,
+    /// The mode is told after it has changed.
+    change: Change,
     pub sign: Option<Sign>,
     message: Text<MESSAGE>,
     held: Option<(Button, u64)>,
@@ -390,7 +411,7 @@ fn output_row(facts: &Facts) -> usize {
 impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
-            settings, muted: false, page: Page::Closed, row: 0, from_bar: false, returns: false, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, message: Text::new(), sign: None, held: None,
+            settings, muted: false, page: Page::Closed, row: 0, trouble: String::new(), from_bar: false, returns: false, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, change: Change::default(), message: Text::new(), sign: None, held: None,
             last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false, pointer: None, pace: Pace::default(), ends: false, answered: false,
         }
     }
@@ -468,6 +489,12 @@ impl Menu {
         self.unsaved(u64::MAX)
     }
 
+    /// Something can't be stored before the power goes: asks whether it shall go nevertheless.
+    pub fn ask_to_lose(&mut self, why: &str, now: u64) {
+        (self.last_key, self.from_bar, self.returns, self.trouble) = (now, false, false, why.into());
+        self.open(Page::Sure { what: Sure::Lose, alone: true }, 0);
+    }
+
     /// The mode to try didn't work; the one before is back.
     pub fn failed(&mut self, now: u64) {
         if let Page::Trial { .. } = self.page {
@@ -484,6 +511,18 @@ impl Menu {
         let long = text.bytes().len().saturating_sub(40) as u64;
         self.message = text;
         self.note = Some((Note::Message, now + MESSAGE_US + long * LETTER_US));
+    }
+
+    /// Call in every turn, with the mode of the display and whether its signal is there. `bar`: that is open. True: it is told from now on, or no more.
+    pub fn follow_mode(&mut self, mode: Mode, stands: bool, bar: bool, now: u64) -> bool {
+        // A message has a place of its own, and one comes with most games. What a key has called has all of the screen.
+        let hidden = bar || self.is_open() || self.returns || self.note.is_some_and(|(note, _)| note != Note::Message);
+        self.change.poll(mode, stands, hidden, self.settings.show_mode, now)
+    }
+
+    /// The mode that is told now.
+    pub fn told_mode(&self) -> Option<Mode> {
+        self.change.shown()
     }
 
     /// What was said is over.
@@ -1096,7 +1135,7 @@ impl Menu {
                     (Pick::Row(3 | 4), _) => self.open(Page::Clock, facts.clock.is_some_and(|c| c.fast) as usize),
                     (Pick::Side(up), 0) => self.next_start(up, now, facts),
                     (Pick::Row(0), _) => self.next_start(true, now, facts),
-                    (Pick::Row(row), _) => self.open(Page::Sure { restart: row == 1, alone: false }, 0),
+                    (Pick::Row(row), _) => self.open(Page::Sure { what: if row == 1 { Sure::Restart } else { Sure::Previous }, alone: false }, 0),
                     _ => {}
                 }
                 None
@@ -1178,10 +1217,15 @@ impl Menu {
                     None
                 }
             },
-            Page::Sure { restart, alone } => match self.choose(button, 2)? {
+            Page::Sure { what, alone } => match self.choose(button, 2)? {
                 Pick::Row(1) => {
                     self.page = Page::Closed;
-                    Some(if restart { Action::Restart } else { Action::PreviousKernel })
+                    Some(match what {
+                        Sure::Restart => Action::Restart,
+                        Sure::Previous => Action::PreviousKernel,
+                        Sure::Off => Action::PowerOff { anyway: false },
+                        Sure::Lose => Action::PowerOff { anyway: true },
+                    })
                 }
                 Pick::Side(_) => None,
                 _ if alone => {
@@ -1189,7 +1233,7 @@ impl Menu {
                     None
                 }
                 _ => {
-                    self.open(Page::System, if restart { 1 } else { 2 });
+                    self.open(Page::System, if what == Sure::Restart { 1 } else { 2 });
                     None
                 }
             },
@@ -1232,7 +1276,8 @@ impl Menu {
                 self.lag = Lag { start: now, ..Lag::default() };
                 self.page = Page::Lag;
             }
-            Sheet::Restart => self.open(Page::Sure { restart: true, alone: true }, 0),
+            Sheet::Restart => self.open(Page::Sure { what: Sure::Restart, alone: true }, 0),
+            Sheet::PowerOff => self.open(Page::Sure { what: Sure::Off, alone: true }, 0),
             Sheet::SaveState | Sheet::LoadState => {
                 let save = sheet == Sheet::SaveState;
                 self.open(Page::States { save }, facts.game.map_or(0, |g| states::first_row(g.states, save)));
@@ -1691,15 +1736,31 @@ impl Menu {
                     p.words(2 + i, words);
                 }
             }
-            Page::Sure { restart, .. } => {
-                let title = if restart { "RESTART?" } else { "PREVIOUS KERNEL?" };
+            Page::Sure { what: Sure::Lose, .. } => {
+                let words: Vec<_> = lines(&self.trouble, TROUBLE).take(TROUBLE_LINES).collect();
+                let mut p = Panel::wide(&mut v, "NOT ALL OF IT IS STORED", 2 + words.len(), "OK select    Back", TROUBLE as i32);
+                p.row(0, self.row == 0, "Not now");
+                p.row(1, self.row == 1, "Switch off anyway");
+                for (i, words) in words.iter().enumerate() {
+                    p.words(2 + i, words);
+                }
+            }
+            Page::Sure { what, .. } => {
+                let title = match what {
+                    Sure::Restart => "RESTART?",
+                    Sure::Previous => "PREVIOUS KERNEL?",
+                    _ => "SWITCH OFF?",
+                };
                 let mut p = Panel::new(&mut v, title, 2, "OK select    Back");
                 p.row(0, self.row == 0, "No");
-                p.row(1, self.row == 1, "Yes, restart now");
+                p.row(1, self.row == 1, if what == Sure::Off { "Yes, switch off" } else { "Yes, restart now" });
             }
         }
         if let Some((note, _)) = self.note {
             self.show_note(note, &mut v, facts);
+        }
+        if let Some(mode) = self.change.shown().filter(|_| !self.is_open()) {
+            show_mode(mode, &mut v);
         }
         if let Some(sign) = &self.sign {
             sign.view(&mut v);
@@ -1710,7 +1771,7 @@ impl Menu {
 
     /// The sign, if there is nothing else to see.
     pub fn only_sign(&self) -> Option<&Sign> {
-        self.sign.as_ref().filter(|_| self.page == Page::Closed && self.note.is_none())
+        self.sign.as_ref().filter(|_| self.page == Page::Closed && self.note.is_none() && self.change.shown().is_none())
     }
 
     fn shape_view(&self, v: &mut View, image: bool, facts: &Facts) {
@@ -1844,6 +1905,17 @@ impl Menu {
         for (i, line) in lines(message, most).enumerate() {
             v.text(x + 8, y + 4 + i as i32 * 10, WHITE, format_args!("{line}"));
         }
+    }
+}
+
+/// Two lines on the right, below the bar of the shell, as far from the edge as the notes are.
+fn show_mode(mode: Mode, v: &mut View) {
+    let ((w, h), words) = (v.size(), words(mode));
+    let width = words.iter().map(|t| t.bytes().len()).max().unwrap_or(0) as i32 * LETTER + 16;
+    let (x, y) = (w - w / 12 - width, h / 9);
+    v.fill(x, y, width, 27, PANEL);
+    for (i, (text, colour)) in words.iter().zip([WHITE, LIGHT]).enumerate() {
+        v.text(x + 8, y + 4 + i as i32 * 11, colour, format_args!("{}", core::str::from_utf8(text.bytes()).unwrap_or("")));
     }
 }
 
@@ -2096,7 +2168,7 @@ mod tests {
             let f = facts(mode);
             let lit = |picture: &[u32]| picture.iter().filter(|p| **p == 0xFFE0_2020).count();
             for name in ["pc", "somebody@a-very-long-name.example"] {
-                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart];
+                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff];
                 for (sheet, keys) in [None].into_iter().chain(sheets.map(Some)).flat_map(|s| [(s, &[][..]), (s, &[Down, Down][..])]) {
                     let mut m = menu();
                     if let Some(sheet) = sheet {
@@ -2127,6 +2199,49 @@ mod tests {
             assert!(lit(&drawn(&m, size, &f).0) >= 36);
             m.sign = Some(Sign { name: String::new(), waits: true, beside: None });
             assert_eq!(lit(&drawn(&m, size, &f).0), 0);
+        }
+    }
+
+    #[test]
+    fn a_new_mode_is_told_beside_what_else_is_there() {
+        const SHOWN: u64 = S + 1_000_000;
+        for (name, _) in Mode::PRESETS {
+            let f = facts(name);
+            let size = (f.mode.width(), f.mode.height());
+            let other = facts(if name == "720p50" { "480p60" } else { "720p50" }).mode;
+            let new = || {
+                let mut m = menu();
+                assert!(!m.follow_mode(other, true, false, S - 1) && !m.follow_mode(f.mode, true, false, S));
+                m
+            };
+            let mut m = new();
+            assert!(m.follow_mode(f.mode, true, false, SHOWN) && m.told_mode() == Some(f.mode));
+            let told = drawn(&m, size, &f).0;
+            // All of it within what every TV set shows, and nothing in the middle.
+            let lit: Vec<_> = told.iter().enumerate().filter(|(_, p)| **p != 0).map(|(i, _)| (i % size.0, i / size.0)).collect();
+            assert!(!lit.is_empty() && lit.iter().all(|(x, y)| x * 14 >= size.0 && x * 14 <= size.0 * 13 && y * 14 >= size.1 && y * 10 < size.1 * 3), "{name}");
+            // A message and the sign of somebody from afar have other places.
+            m.tell(format_args!("Goes on where you stopped"), SHOWN);
+            assert!(!m.follow_mode(f.mode, true, false, SHOWN + 1));
+            let both = drawn(&m, size, &f).0;
+            assert!(both != told && told.iter().zip(&both).all(|(t, b)| *t == 0 || t == b), "{name}");
+            m.sign = Some(Sign { name: "somebody".into(), waits: false, beside: None });
+            assert!(m.only_sign().is_none());
+            let all = drawn(&m, size, &f).0;
+            assert!(all != both && both.iter().zip(&all).all(|(b, a)| *b == 0 || b == a), "{name}");
+            // It goes for good when the volume is changed, a page opens or the bar comes, and after its time.
+            for how in 0..4 {
+                let mut m = new();
+                m.follow_mode(f.mode, true, false, SHOWN);
+                let later = SHOWN + if how == 3 { crate::change::SHOW_US } else { 1 };
+                match how {
+                    0 => _ = m.key(VolumeUp, true, later, &f),
+                    1 => _ = m.open_sheet(Sheet::Mode, later, &f),
+                    _ => (),
+                }
+                assert!(m.follow_mode(f.mode, true, how == 2, later) && m.told_mode().is_none(), "{name} {how}");
+                assert!(!m.follow_mode(f.mode, true, false, later + 1), "{name} {how}");
+            }
         }
     }
 
@@ -2418,6 +2533,28 @@ mod tests {
     }
 
     #[test]
+    fn switching_off_asks_first() {
+        let (mut m, f) = (menu(), facts("480i60"));
+        for no in [Ok, Back] {
+            assert_eq!(open(&mut m, S, &f, Sheet::PowerOff, &[no]), None);
+            assert!(!m.is_open());
+        }
+        assert_eq!(open(&mut m, S, &f, Sheet::PowerOff, &[Down, Ok]), Some(Action::PowerOff { anyway: false }));
+        assert!(!m.is_open());
+        // And once more if something would be lost.
+        let why = "HOLIDAY isn't plugged in, and what Galaga has reached belongs there. ".repeat(9);
+        for (buttons, does) in [(&[Ok][..], None), (&[Back], None), (&[Down, Ok], Some(Action::PowerOff { anyway: true }))] {
+            m.ask_to_lose(&why, S);
+            assert!(m.is_open());
+            for mode in ["240p60", "480i60"] {
+                m.view((Mode::from_name(mode).unwrap().width(), Mode::from_name(mode).unwrap().height()), S, 0, &f);
+            }
+            assert_eq!(press(&mut m, S, &f, buttons), does);
+            assert!(!m.is_open() && !m.take_return());
+        }
+    }
+
+    #[test]
     fn each_output_has_its_own() {
         for (output, start, other, rows) in [(CRT, "240p60", "720p60", OUT_ROW), (HDMI, "480p60", "576i50", OUT_ROW + 1)] {
             let f = Facts { output: Some(output), ..facts(start) };
@@ -2496,7 +2633,7 @@ mod tests {
     #[test]
     fn back_leads_to_where_one_came_from() {
         let f = facts("480i60");
-        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart] {
+        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff] {
             for (button, returns) in [(Back, true), (Main, false)] {
                 let mut m = menu();
                 open(&mut m, S, &f, sheet, &[]);
@@ -2905,7 +3042,7 @@ mod tests {
     fn random_keys() {
         let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
         let sheets = [
-            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart,
+            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
             Sheet::SaveState, Sheet::LoadState, Sheet::Disks, Sheet::Options, Sheet::Buttons, Sheet::Reset,
         ];
         let (mut m, mut seed, mut now) = (menu(), 1u32, S);

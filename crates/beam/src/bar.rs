@@ -24,6 +24,7 @@ pub enum Sheet {
     Details,
     Lag,
     Restart,
+    PowerOff,
     // Of the program in front.
     SaveState,
     LoadState,

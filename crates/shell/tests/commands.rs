@@ -5,7 +5,7 @@ mod pack;
 
 use common::{Desk, Fake, flat};
 use pack::zip;
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Divide, Part, Setting, Stands, Where, World, places};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Divide, Part, Paired, Setting, Stands, Where, World, places};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -786,6 +786,106 @@ fn it_restarts() {
     assert_eq!((heard.out, heard.done, d.world.restarts), (b"It restarts\n".to_vec(), Some(0), 2));
 }
 
+#[test]
+fn what_is_at_work() {
+    let mut d = desk();
+    let table = d.run("ps");
+    assert_eq!(table, "
+ ID STATE    CPU%     MEM     TIME NAME
+  - on        0.4       -     0:05 shell
+  - on        2.1       -  1:02:05 sound
+  - off       0.0       -     0:00 bluetooth".trim_start_matches('\n'));
+    for line in ["ps aux", "ps -ef", "ps -A", "ps ax"] {
+        assert_eq!(d.run(line), table, "{line}");
+    }
+    assert!(d.run("ps kim").contains("ps | grep kim") && d.run("ps -k").contains("there is no -k"));
+    assert_eq!(d.run("ps | grep sound | awk '{ print $1, $5 }'"), "- 1:02:05");
+
+    // Two games, one of them in front.
+    d.run("run gal");
+    d.world.freeze();
+    d.settle();
+    let first = d.world.opened()[0].clone();
+    let line = d.run("ps | grep Gal");
+    assert!(line.starts_with(&format!("{:>3} frozen    0.0     32M", first.id)) && line.ends_with(&first.title), "{line}");
+    assert_eq!(d.run("ps | grep -c frozen"), "1");
+
+    // Nothing is asked, and it is told what became of it.
+    assert_eq!(d.run("kill shell"), "kill: shell is a part of Beam and can't be ended");
+    assert_eq!(d.run("kill nobody"), "kill: nobody isn't open");
+    assert!(d.run("kill").contains("which one? ps shows them. Use: kill"));
+    assert!(d.world.killed.is_empty());
+    assert_eq!(d.run(&format!("kill -9 {}", first.id)), format!("{} is ended. What it did since its last state is lost.", first.title));
+    assert_eq!((d.world.killed.clone(), d.world.opened().len()), (vec![first.id], 0));
+    d.run("run gal");
+    d.world.freeze();
+    d.settle();
+    d.world.put("/home/end.sh", Kind::File, b"kill -15 gal nobody\necho $?");
+    let said = d.run("/home/end.sh");
+    assert!(said.contains("is ended.") && said.contains("nobody isn't open") && said.ends_with('1'), "{said}");
+    assert_eq!(d.world.killed.len(), 2);
+}
+
+#[test]
+fn what_is_busy_again_and_again() {
+    for (columns, header) in [(80, " ID STATE    CPU%     MEM     TIME NAME"), (40, " ID STATE    CPU%     MEM NAME")] {
+        let mut d = Desk::new(Fake::new(), "/", columns);
+        d.shell.run("top");
+        (0..20).for_each(|_| d.turn());
+        let seen = d.last();
+        assert!(seen.contains(header) && seen.contains("up 0 min") && seen.contains("Mem 4.0M of 112M"), "{seen}");
+        // What is busy stands above.
+        assert!(seen.find("sound") < seen.find("shell"), "{seen}");
+        assert!(seen.lines().all(|l| l.chars().count() <= columns + 1), "{seen}");
+        // The next one after two seconds.
+        d.now += 61_000_000;
+        (0..20).for_each(|_| d.turn());
+        assert!(d.last().contains("up 1 min"), "{}", d.last());
+        // The arrows only move it.
+        d.press(0x51);
+        assert!(d.last().contains(header));
+        d.shell.text("x");
+        d.settle();
+        assert!(!d.last().contains(header) && d.shell.transcript().typing.is_empty());
+    }
+    let mut d = desk();
+    assert!(d.run("top -b | head -n 4").lines().nth(3).unwrap().starts_with(" ID"));
+    assert!(d.run("top -d x").contains("top: -d x: which number?"));
+    // Over SSH as a single line nobody would end it.
+    assert!(d.shell.exec("top"));
+    d.settle();
+    assert_eq!(d.shell.hear().done, Some(0));
+}
+
+#[test]
+fn it_switches_off() {
+    let mut d = desk();
+    for (line, n) in [("poweroff", 1), ("halt", 2), ("shutdown now", 3), ("shutdown -h now", 4), ("shutdown -P", 5)] {
+        assert_eq!((d.run(line), d.world.offs.len()), ("Everything is stored. It switches off".into(), n), "{line}");
+    }
+    assert_eq!((d.run("shutdown -r now"), d.world.restarts), ("It restarts".into(), 1));
+    for line in ["shutdown -h +5", "poweroff now now", "shutdown -k now", "shutdown -r now now"] {
+        assert!(d.run(line).contains("Use: poweroff"), "{line}: {}", d.last());
+    }
+    d.world.put("/home/off.sh", Kind::File, b"poweroff\necho on\n");
+    assert_eq!(d.run("/home/off.sh"), "poweroff: not in a script: nobody could switch it on again from here\non");
+    assert_eq!(d.world.offs, [false; 5]);
+    // What would be lost: a person says so, and nobody else does.
+    d.world.offs.clear();
+    d.world.unstorable = Some("HOLIDAY isn't plugged in");
+    assert_eq!(d.run("poweroff"), "HOLIDAY isn't plugged in.\n<Not now> <Switch off anyway>");
+    d.push(Button::Ok);
+    assert!(d.world.offs.is_empty());
+    assert!(d.shell.exec("poweroff"));
+    d.settle();
+    let heard = d.shell.hear();
+    assert_eq!((heard.errors, heard.done, d.world.offs.len()), (b"poweroff: HOLIDAY isn't plugged in\n".to_vec(), Some(1), 0));
+    d.run("poweroff");
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    assert!(d.last().ends_with("It switches off") && d.world.offs == [true], "{}", d.last());
+}
+
 /// What somebody types who hasn't been here before.
 #[test]
 fn a_stranger_is_helped() {
@@ -794,7 +894,7 @@ fn a_stranger_is_helped() {
     assert!(all.lines().count() < 50 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat less edit vi cp\n         mv rm mkdir rmdir touch mkdisk\n         hdimage unzip"), "{all}");
     for (line, said) in [
         ("cd /; dir -d /games", "/games"),
-        ("shutdown", "shutdown: no such command. Here it is reboot: restart the device, as Ctrl+Alt+Del does"),
+        ("pause", "pause: no such command. Here it is freeze: stop the running game or app for a while"),
         ("man pwd | cat", "pwd\nwhere you are\n-L -P  taken: there are no links"),
         ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-R] [-d]"),
         ("clear --help", "clear\nempty the screen"),
@@ -1116,6 +1216,16 @@ fn a_disk_to_start_from() {
     let said = yes(&mut d);
     assert!(said.contains("the copy isn't the same") && d.world.fitted.is_empty(), "{said}");
     d.world.garbles = false;
+    // Or it was right, and the disk loses it afterwards.
+    let before = d.world.nodes.clone();
+    for name in ["start4.elf", "list.txt", "BEAM-A.CFG"] {
+        d.world.loses = Some(name);
+        d.run("bootdisk SYS");
+        let said = yes(&mut d);
+        assert!(said.contains(&format!("{name}: this disk doesn't keep what is written to it. Use another one")) && d.world.fitted.is_empty(), "{name}: {said}");
+        d.world.nodes = before.clone();
+    }
+    d.world.loses = None;
     // Beside an exFAT home.
     d.world.home = Where::Disk("T7".into());
     d.world.put(places::HOME, Kind::File, b"id: 7");
@@ -1155,6 +1265,45 @@ fn a_disk_to_start_from() {
         assert_eq!(d.run("bootdisk SYS").contains("doesn't start from USB"), never, "{order:x?}");
         d.push(Button::Ok);
     }
+    // Pairings are keys: they only come along if somebody says so.
+    d.world.order = Some(0xf41);
+    let has = "/usb/SYS/system/bluetooth";
+    let paired = |line: &str| Paired::read(line).unwrap();
+    d.world.door.air.paired = vec![paired("p01 02 03 04 Kim's Keyboard")];
+    let asks = d.run("bootdisk SYS");
+    assert!(asks.contains("Copy the system") && !asks.contains("Bluetooth"), "{asks}");
+    let asks = yes(&mut d);
+    assert!(asks.contains("By Bluetooth 1 device is paired here. Do the pairings come along? They are keys") && !asks.contains("Kim"), "{asks}");
+    d.push(Button::Ok);
+    assert!(d.last().contains("SSH and Bluetooth have to be paired anew there.") && !d.world.has(has), "{}", d.last());
+    d.world.door.air.paired.push(paired("r05 06 07 08 A Pad"));
+    d.run("bootdisk SYS");
+    assert!(yes(&mut d).contains("By Bluetooth 2 devices are paired here."));
+    d.push(Button::Ok);
+    // Nothing else is written then.
+    let home = core::mem::replace(&mut d.world.home, Where::Card);
+    d.run("bootdisk SYS");
+    yes(&mut d);
+    d.world.garbles = true;
+    let said = yes(&mut d);
+    assert!(said.contains("system/bluetooth: the copy isn't the same") && !d.world.has(has), "{said}");
+    (d.world.garbles, d.world.home) = (false, home);
+    d.run("bootdisk SYS");
+    yes(&mut d);
+    let said = yes(&mut d);
+    assert!(said.contains("SSH has to be paired anew there."), "{said}");
+    assert_eq!(d.world.data(has), "p01 02 03 04 Kim's Keyboard\nr05 06 07 08 A Pad\n");
+    // Others in place of those, or not.
+    d.world.door.air.paired.pop();
+    for (takes, lines) in [(false, 2), (true, 1)] {
+        d.run("bootdisk SYS");
+        assert!(yes(&mut d).contains("come along, in place of those on the disk?"));
+        if takes { drop(yes(&mut d)) } else { d.push(Button::Ok) }
+        assert!(d.last().contains("SSH has to be paired anew there."), "{}", d.last());
+        assert_eq!(d.world.data(has).lines().count(), lines);
+    }
+    assert!(d.world.nodes.keys().all(|k| !k.contains(".new")));
+    d.world.door.air.paired.clear();
     // Once more: all is there. And one with another system isn't overwritten.
     d.world.fitted.clear();
     d.run("bootdisk SYS");
@@ -1380,12 +1529,13 @@ fn storage_in_the_network() {
     assert!(d.world.opened.is_empty());
     let card = d.run("df");
     // As a guest, and written as others do it.
-    assert_eq!(d.run("mount \"smb://192.0.2.9:4450/Public Files\" pub"), "/net/pub is there");
+    assert_eq!(d.run("mount \"smb://192.0.2.9:4450/Public Files\" pub"), "/net/pub is there\nShall pub come back after each start?\n<Not now> <Keep it>");
+    d.push(Button::Ok);
     let m = d.world.opened.pop().unwrap();
     assert_eq!((m.server.as_str(), m.port, m.share.as_str(), m.user), ("192.0.2.9", Some(4450), "Public Files", None));
     assert!(d.run("mount //nas/x PUB").contains("/net/PUB is there already"));
     // The password is typed, and nowhere to be seen.
-    for (word, says) in [("wrong7", "mount: nas: wrong user or password"), ("right", "/net/music is there")] {
+    for (word, says) in [("wrong7", "mount: nas: wrong user or password"), ("right", "whoever has the card can use it.\n<Not now> <Keep it>")] {
         d.run("mount //nas/music -u kim");
         assert!(d.last().ends_with("Password of kim for nas:"), "{}", d.last());
         d.shell.text(word);
@@ -1395,6 +1545,7 @@ fn storage_in_the_network() {
         assert!(d.last().ends_with(says), "{}", d.last());
         assert_eq!(d.world.opened.pop().unwrap().user, Some(("kim".into(), word.into())));
     }
+    // Another line is an answer, too.
     assert_eq!(d.run("mount"), "/net/pub  //192.0.2.9/Public Files as a guest: SMB 3.1.1, signed\n/net/music  //nas/music as kim: SMB 3.1.1, signed");
     assert!(d.run("mount -k music").contains("Whoever takes the card out"));
     assert!(!d.run("mount -k /net/pub").contains("card"));
@@ -1427,6 +1578,49 @@ fn storage_in_the_network() {
     assert_eq!(d.run("umount /net/MUSIC/"), "music is gone");
     assert_eq!(d.shell.folder(), "/");
     assert_eq!(d.run("umount"), "pub is gone");
+}
+
+/// Whether a share comes back after each start: only a person is asked, and once.
+#[test]
+fn a_share_may_be_kept() {
+    let mut d = desk();
+    let kept = |d: &Desk| d.world.mounts.iter().filter(|m| m.kept).map(|m| m.name.clone()).collect::<Vec<_>>();
+    let is_asked = |said: String| said.ends_with("<Not now> <Keep it>");
+    assert!(is_asked(d.run("mount //nas/music")));
+    d.push(Button::Ok);
+    assert!(!d.shell.is_asking() && kept(&d).is_empty());
+    d.run("umount music");
+    // Not again for the same one, however it is written, but for another one.
+    assert_eq!(d.run("mount //NAS:445/Music"), "/net/Music is there");
+    assert!(is_asked(d.run("mount //nas/films")));
+    // It is no question that anybody has to answer.
+    assert!(!d.shell.is_asking());
+    d.push(Button::Right);
+    d.push(Button::Ok);
+    assert!(d.last().ends_with("films comes back after each start, until umount films"), "{}", d.last());
+    assert_eq!(kept(&d), ["films"]);
+    // `-k` says it already.
+    assert!(!d.run("mount -k //nas/a").contains("Not now"));
+    // Nobody is there in a script, in a pipe or in what runs with the start.
+    d.world.put("/home/m.sh", Kind::File, b"mount //nas/b\necho on");
+    assert_eq!(d.run("/home/m.sh"), "/net/b is there\non");
+    assert_eq!(d.run("mount //nas/c | cat"), "/net/c is there");
+    d.world.put("/home/autoexec.sh", Kind::File, b"mount //nas/d\necho on");
+    d.shell.startup("/home/autoexec.sh");
+    d.settle();
+    assert!(d.last().ends_with("on") && !d.last().contains("Not now"), "{}", d.last());
+    // A line from elsewhere isn't asked, and ends a question that is open.
+    assert!(is_asked(d.run("mount //nas/e")));
+    assert!(d.shell.exec("mount //nas/f"));
+    d.settle();
+    assert_eq!(d.shell.hear().out, b"/net/f is there\n");
+    assert_eq!(kept(&d), ["films", "a"]);
+    // From a disk it is stored there.
+    d.world.from_usb = true;
+    d.run("mount //nas/g -u kim");
+    d.shell.text("right\n");
+    d.settle();
+    assert!(d.last().contains("stored on the disk then"), "{}", d.last());
 }
 
 /// `save` and `load`: the places of an open game.

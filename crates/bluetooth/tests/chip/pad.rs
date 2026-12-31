@@ -24,6 +24,8 @@ pub enum Trick {
     Lies,
     /// Says no.
     Refuses,
+    /// Takes the link, but never answers.
+    Sulks,
     /// Doesn't answer any more after its confirmation.
     Stops,
     /// Has no reports.
@@ -270,6 +272,7 @@ impl Pad {
         }
         let (code, response) = (code_of(self.typed), self.response());
         match m[0] {
+            1 if self.trick == Trick::Sulks => vec![],
             1 if self.trick == Trick::Refuses => vec![vec![5, 5]],
             1 => {
                 (self.request, self.typed) = (m.to_vec(), None);

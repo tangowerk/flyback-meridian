@@ -64,6 +64,8 @@ pub struct Unit<M> {
     pub lies: bool,
     /// Until it is told to start.
     pub stopped: bool,
+    /// While it is stopped it says that it has no medium.
+    pub hides: bool,
     /// Blocks that can't be read.
     pub bad: Vec<u64>,
     /// What was written, but isn't on the medium for good: in the order it came.
@@ -94,7 +96,7 @@ pub struct Device<M> {
 
 impl<M: Medium> Unit<M> {
     pub fn new(medium: Option<M>) -> Self {
-        Self { medium, kind: 0, removable: true, protected: false, block: 512, claims: None, lies: false, stopped: false, bad: Vec::new(), cache: Vec::new(), newest: BTreeMap::new(), sense: (0, 0, 0), attention: Some((6, 0x29, 0)), synced: 0 }
+        Self { medium, kind: 0, removable: true, protected: false, block: 512, claims: None, lies: false, stopped: false, hides: false, bad: Vec::new(), cache: Vec::new(), newest: BTreeMap::new(), sense: (0, 0, 0), attention: Some((6, 0x29, 0)), synced: 0 }
     }
 
     fn read(&self, at: u64, to: &mut Block) {
@@ -172,6 +174,7 @@ impl<M: Medium> Unit<M> {
                 self.sync();
                 Ok(Vec::new())
             }
+            _ if self.stopped && self.hides => Err(EMPTY),
             _ if self.stopped => Err((2, 4, 2)),
             0x00 => Ok(Vec::new()),
             0x1A => Ok(vec![3, 0, if self.protected { 0x80 } else { 0 }, 0]),

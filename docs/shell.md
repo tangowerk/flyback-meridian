@@ -19,7 +19,7 @@ run gal             # start the only game whose name begins like that
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard 2` is for a US keyboard, `keyboard 1` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI.
+- `keyboard 2` is for a US keyboard, `keyboard 1` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
@@ -76,7 +76,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `format 1 system T7` | the same with two partitions: a small one that Beam can start from, `/usb/BEAM-SYSTEM`, and the rest as `/usb/T7` |
 | `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |
 | `bootdisk /usb/STICK` | copies the system to a stick or disk with FAT32, so that Beam starts from it without the card; it can be the home, too |
-| `mount -u kim //nas/music` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` keeps it for the next start, `umount music` ends it |
+| `mount -u kim //nas/music` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` or "Keep it" keeps it for the next start, `umount music` ends it |
 | `grow` | gives the files the whole card; it says what it does and asks first |
 
 `|` gives what one command says to the next one, `>` writes it into a file, `>>` adds it at the end:
@@ -91,7 +91,7 @@ find / -name "*.txt" -mtime -7 | xargs grep -l disk      # texts of this week th
 diff old.txt new.txt                                     # what has changed
 ```
 
-And some that others have, too: `watch ls /usb` shows again and again what a command says, `free` the memory, `uptime` since when it is on, `cal` a calendar,
+And some that others have, too: `watch ls /usb` shows again and again what a command says, `free` the memory, `uptime` since when it is on, `top` what is busy, `cal` a calendar,
 `echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them.
 
 What the device starts from can't be changed or removed here. More about cards, USB disks and shares: [storage.md](storage.md).
@@ -102,7 +102,7 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 
 | | |
 |---|---|
-| `run name` | a game, a song, a picture or an app (`ls /apps`). `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
+| `run name` | a game, a song, a picture or an app (`ls /apps`). A [text adventure](stories.md) has the shell's own screen. `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
 | `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back. `ls /apps` says if a file doesn't fit this Beam |
 | F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
 | Alt+Tab | the next game or app that is open; the shell is one of them |
@@ -110,6 +110,7 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 | Alt+Page Down, or select and right trigger, held | faster than time. Alt+End, or select and left shoulder, keeps it so, and ends it |
 | `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
+| `ps`, `top`, `kill gal` | what is at work, the same every two seconds, end a game or an app at once, without a state |
 | `disk 2` | the second disk, when a game asks for it |
 | `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound`, `run-ahead` and `interlace` at once; `as set`: as `set drive-sound`, or the menu for the other two, says for all games) |
 | `reset` | from the beginning |
@@ -226,4 +227,11 @@ Four things leave it out:
 - Every command says what is wrong in the same way: its name, what it is about, and how it is used. `ls -Q` is answered with `ls: there is no -Q. Use: ls ...`; nothing that was typed is left out silently.
 - A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
 - "too much": there is no disk that memory could go to, so everything has a limit. One value, or the words of one command: 256 KB. All values, functions and running scripts together: 4 MB. A script: 64 KB. `sort` and `tail`: 10000 lines, about 3 MB. Files behind a pattern: 10000, with `rm -r`, `cp -r` and `find` 70000 at once.
+- `ps` lists the games and apps that are open, with their numbers, and below them the parts of Beam. STATE is `running`, `frozen`, `stored` (its machine had to make room, its state is on the card) or `hangs`.
+  CPU% is the share of one of the four processors in the last second, TIME all of it since the start; of a game that is the processor that computes it, not those that help. `top` shows it again
+  and again, what is busy first, until a key is pressed. `kill 3` or `kill gal` ends a game or an app at once, also one that hangs: what it did since its last state is lost, the state stays. `stop` is
+  the gentle way. Parts of Beam can't be ended.
+- `poweroff` (also `shutdown -h now`, `halt`), or *Switch off* in the first menu: games keep their states as with a restart, card, disks and shares are stored, connections and Bluetooth end. Then the screen
+  says that the plug can be pulled, for six seconds, and goes dark: the Pi halts. If something can't be stored, because a disk was pulled out, it says so and asks before anything ends. Not in a script. A Pi has no
+  switch: to have it back, pull the plug and put it in again. Its red light stays on as long as it has power.
 - Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost. With an imitated machine in front (C64, Amiga, PC ...) it only resets that: F12 first, then it is the device again, however hung the machine is.

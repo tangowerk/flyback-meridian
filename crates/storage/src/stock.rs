@@ -18,6 +18,8 @@ const PAUSE_US: u64 = 200_000;
 const CALM_US: u64 = 3_000_000;
 /// So long after its last piece the folder is told of a file that has grown, and so often while it grows.
 const REST_US: u64 = 300_000;
+/// Some sticks lose what they have just taken if they lose their power at once, whatever they say about it: so long they get.
+pub const DOUBT_US: u64 = 3_000_000;
 const BEHIND_US: u64 = 1_000_000;
 /// So long a device that was pulled out in the middle of something may take to come back, and one that has to begin anew.
 const OUT_US: u64 = 10_000_000;
@@ -175,6 +177,8 @@ pub struct Stock<D: Device> {
     /// Changes whenever a volume comes or goes.
     pub changes: Cell<u32>,
     leaving: RefCell<Option<Leaving>>,
+    /// The mount that `doubt` lets rest, and until when.
+    doubts: RefCell<Option<(u32, u64)>>,
     making: RefCell<Option<Making>>,
     /// All that were looked at and are still there, each with its number and slot.
     media: RefCell<Vec<(u32, Rc<Disk>, u8)>>,
@@ -197,7 +201,7 @@ impl<D: Device> Default for Stock<D> {
     fn default() -> Self {
         Self {
             new: RefCell::default(), mounts: RefCell::new(Vec::new()), others: RefCell::default(), names: RefCell::default(), next_mount: Cell::new(1), changes: Cell::new(0),
-            leaving: RefCell::default(), making: RefCell::default(), media: RefCell::default(), kept: RefCell::default(), next_media: Cell::new(1), away: RefCell::default(), missed: RefCell::default(), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(),
+            leaving: RefCell::default(), doubts: RefCell::default(), making: RefCell::default(), media: RefCell::default(), kept: RefCell::default(), next_media: Cell::new(1), away: RefCell::default(), missed: RefCell::default(), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(),
         }
     }
 }
@@ -635,10 +639,44 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.find(name).map_or(Err(Error::Gone), |i| self.mounts.borrow()[i].disk.is_stored())
     }
 
+    /// Notes at once how much is free, not only when it has been calm for a while: before `park`, or that would have to be done again. False
+    /// while a volume isn't ready with it.
+    pub fn is_tidy(&self) -> bool {
+        let mut mounts = self.mounts.borrow_mut();
+        let due = |m: &&mut Mount<D>| !m.leaves && m.disk.why_dead().is_none() && (m.files.is_tidying() || m.files.is_untidy() && !m.files.is_in_use());
+        mounts.iter_mut().filter(due).filter_map(|m| m.files.tidy().is_pending().then_some(())).count() == 0
+    }
+
     /// Whether nothing is being written anywhere: a restart should wait for that.
     pub fn is_quiet(&self) -> bool {
         self.making.borrow().as_ref().is_none_or(|m| matches!(m.stage, Stage::Done(..))) &&
         self.mounts.borrow().iter().all(|m| !m.files.is_changing() && !m.files.is_behind() && m.disk.is_stored().unwrap_or(true))
+    }
+
+    /// Lets the disk of this volume stop and rest, then nothing is known of it any more: whoever reads hears from itself what it has kept.
+    pub fn doubt(&self, name: &str, now: u64) -> Poll<Result<(), Error>> {
+        let Some(i) = self.find(name) else { return Poll::Ready(Err(Error::Gone)) };
+        let mounts = self.mounts.borrow();
+        let (m, mut doubts) = (&mounts[i], self.doubts.borrow_mut());
+        if let Some(why) = m.disk.why_dead() {
+            *doubts = None;
+            return Poll::Ready(Err(why));
+        }
+        match *doubts {
+            Some((mount, until)) if mount == m.mount => {
+                if now < until || !m.disk.forget() {
+                    return Poll::Pending;
+                }
+                *doubts = None;
+                Poll::Ready(Ok(()))
+            }
+            _ => {
+                if m.disk.park() {
+                    *doubts = Some((m.mount, now + DOUBT_US));
+                }
+                Poll::Pending
+            }
+        }
     }
 
     /// Before the power may go: true when every medium has stored everything and has stopped.

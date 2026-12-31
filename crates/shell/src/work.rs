@@ -102,6 +102,8 @@ pub struct Port {
     pub pairing: bool,
     /// A question is open that nobody has to answer: a line from elsewhere ends it.
     pub optional: bool,
+    /// Shares for which somebody was asked since the start whether they are to be kept.
+    pub asked_to_keep: Vec<String>,
     /// `home` copies: with it ends that no game may start.
     pub holding: bool,
     /// What the line from elsewhere said, until it is fetched.
@@ -276,6 +278,10 @@ impl Ctx {
     /// Waits until everything at this path is stored for good.
     pub async fn settle(&self, path: &str) -> Res<()> {
         self.with(path, |w, p| w.settle(p)).await.map_err(|f| says(path, &f))
+    }
+
+    pub async fn doubt(&self, path: &str) -> Res<()> {
+        self.with(path, |w, p| w.doubt(p)).await.map_err(|f| says(path, &f))
     }
 
     pub async fn remove(&self, path: &str) -> Res<()> {

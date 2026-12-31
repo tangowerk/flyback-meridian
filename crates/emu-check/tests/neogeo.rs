@@ -241,5 +241,6 @@ fn says_what_is_wrong() {
 /// What the kernel links, and what cards and updates bring instead, are the same list.
 #[test]
 fn the_kernel_has_what_nobody_brings() {
-    System::ALL.iter().for_each(|s| assert_eq!(luneo_beam_emu::built_in(*s).is_some(), s.is_built_in(), "{s:?}"));
+    // The shell has those that are texts.
+    System::ALL.iter().for_each(|s| assert_eq!(luneo_beam_emu::built_in(*s).is_some() || s.is_text(), s.is_built_in(), "{s:?}"));
 }

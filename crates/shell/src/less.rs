@@ -151,6 +151,8 @@ pub struct How {
     pub chop: bool,
     /// Large and small letters are the same.
     pub fold: bool,
+    /// Something that is only looked at: any key ends it but those that move the text.
+    pub glance: bool,
 }
 
 pub struct Pager {
@@ -204,6 +206,11 @@ impl Pager {
     /// Only waits for keys.
     pub fn is_idle(&self) -> bool {
         self.goal.is_none() && !self.over && (self.talks || !self.needs())
+    }
+
+    /// Letters in a line and lines of the screen that it has.
+    pub fn size(&self) -> (usize, usize) {
+        self.size
     }
 
     pub fn leave(&mut self) {
@@ -289,6 +296,9 @@ impl Pager {
     pub fn key(&mut self, key: Key) {
         self.changed = true;
         self.note.clear();
+        if self.how.glance && !matches!(key, Key::Down { .. } | Key::Up { .. } | Key::Left { .. } | Key::Right { .. } | Key::PageDown | Key::PageUp | Key::Home | Key::End) {
+            return self.over = true;
+        }
         if self.goal.take().is_some() && matches!(key, Key::Escape | Key::Ctrl('c')) {
             self.note = "stopped".into();
             return;
@@ -477,9 +487,10 @@ impl Pager {
     /// The lines below the text, and where somebody types in the first one. `last`: so many lines are in sight or before it.
     fn status(&self, width: usize, is_wide: bool, last: usize) -> (Vec<Line>, Option<usize>) {
         let mut keys = Line::new();
-        for (key, what) in [("Space", "on"), ("b", "back"), ("/", "find"), ("q", "end")] {
-            keys.push(text::span(Ink::Normal, key));
-            keys.push(text::span(Ink::Dim, format!(" {what}{}", if key == "q" { "" } else { "  " })));
+        let known: &[_] = if self.how.glance { &[("Any key", "ends it")] } else { &[("Space", "on"), ("b", "back"), ("/", "find"), ("q", "end")] };
+        for (i, (key, what)) in known.iter().enumerate() {
+            keys.push(text::span(Ink::Normal, *key));
+            keys.push(text::span(Ink::Dim, format!(" {what}{}", if i + 1 == known.len() { "" } else { "  " })));
         }
         let typed = self.typing.as_ref().map(|(what, word)| format!("{what}{word}")).or(self.count.map(|n| format!(":{n}")));
         let (first, cursor) = if let Some(typed) = typed {
@@ -493,6 +504,7 @@ impl Pager {
             let lines = self.text.lines();
             let place = match (self.goal, self.ended) {
                 (Some(_), _) => format!("  {} ...", text::size(self.text.len as u64)),
+                (None, true) if self.how.glance && last >= lines => String::new(),
                 (None, true) if last >= lines => format!("  {lines} (END)"),
                 (None, true) => format!("  {last}/{lines} {}%", last * 100 / lines.max(1)),
                 (None, false) => format!("  {last}"),

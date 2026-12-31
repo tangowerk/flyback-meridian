@@ -98,6 +98,8 @@ fn calculator() {
         ("echo '1/0' | bc; echo $?", "bc: divided by 0\n1"),
         ("echo '1 +' | bc", "bc: a number is missing at the end of a line"),
         ("echo 's(1)' | bc", "bc: s() is only there with -l"),
+        // 0 with places behind the point: they must not double with every bit of the power.
+        ("echo 'x=.00^9223372036854775807; x; scale(x); x+1.5; .00^2000000000000000000; .000^2000000000^2+2' | bc", "0\n2\n1.50\n0\n2.000"),
         ("echo '9^9^9' | bc", "bc: a number with more than 4000 digits"),
         ("echo 'define f(x) { return f(x) }; f(1)' | bc", "bc: too many functions inside each other"),
         ("echo 'for (i = 0; 1; i++) a[i] = 1' | bc", "bc: more than 10000 names"),

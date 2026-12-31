@@ -182,7 +182,8 @@ fn begin<D: Disk>(disk: &mut D, blocks: u64, partition: Option<u32>, tell: &mut 
             came_back = true;
             (old, first)
         }
-        Table::Single(place) if partition.is_none_or(|p| p < 2) => (place, first),
+        // One that ends behind the card has nothing to be asked for there.
+        Table::Single(place) if place.end() <= blocks && partition.is_none_or(|p| p < 2) => (place, first),
         _ => return Ok(Start::Nothing(None)),
     };
     let fresh = table::is_fresh(&first);

@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod button;
 mod buttons;
+mod change;
 mod files;
 mod games;
 mod image;
@@ -20,6 +21,7 @@ mod watch;
 pub mod view;
 
 pub use button::Button;
+pub use change::words as mode_words;
 pub use files::{Folder, Item};
 pub use image::Image;
 pub use menu::{Action, Clock, Facts, Menu, Passes, Running, Sign, Usb};

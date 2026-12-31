@@ -99,6 +99,8 @@ pub(crate) enum Order {
     Sync,
     /// To park: see `Disk::park`.
     Stop,
+    /// It did, and is needed again.
+    Start,
 }
 
 #[derive(Default)]
@@ -371,9 +373,10 @@ impl Disk {
     /// has to ask again.
     pub fn park(&self) -> bool {
         let s = &mut *self.state.borrow_mut();
-        s.park = true;
         s.hurry = s.waiting + s.cached > 0;
-        s.dead.is_some() || s.parked && !s.hurry
+        // Not for later, if it has stopped already: it would stop again after whatever is written next.
+        s.park = !s.parked || s.hurry;
+        s.dead.is_some() || !s.park
     }
 
     /// By what is in this block the medium is known again. It was just read.
@@ -446,7 +449,7 @@ impl Disk {
             s.stats.us[what] += now - since;
             s.stats.each[what] += 1;
         }
-        s.busy = order.as_ref().map(|o| (match o { Order::Read { .. } => 0, Order::Write { .. } => 1, Order::Sync | Order::Stop => 2 }, now));
+        s.busy = order.as_ref().map(|o| (match o { Order::Read { .. } => 0, Order::Write { .. } => 1, Order::Sync | Order::Stop | Order::Start => 2 }, now));
         order
     }
 
@@ -455,6 +458,10 @@ impl Disk {
         s.now = now;
         if s.dead.is_some() {
             return None;
+        }
+        // Some do nothing more until they are told to start again.
+        if s.parked && (s.wanted.is_some() || s.waiting > 0) {
+            return Some(Order::Start);
         }
         if let Some(at) = s.wanted.take() {
             // If it follows what was read before, that is known already; else only a little.
@@ -540,8 +547,37 @@ impl Disk {
         }
     }
 
+    /// Reads again from the device what it is asked for from now on. For whoever wants to know what it has kept; false while something is still
+    /// to be written, which would come from here.
+    pub fn forget(&self) -> bool {
+        let s = &mut *self.state.borrow_mut();
+        if s.waiting + s.cached > 0 || s.reading.is_some() {
+            return false;
+        }
+        (s.wanted, s.ahead) = (None, None);
+        s.runs.clear();
+        true
+    }
+
+    /// It was told to stop, and not to start again yet: some say then that they have no medium.
+    pub(crate) fn is_parked(&self) -> bool {
+        self.state.borrow().parked
+    }
+
+    /// By which it is the same medium, whatever it has lost of what was written last.
+    pub(crate) fn marks(&self) -> Extents {
+        self.state.borrow().marks.clone()
+    }
+
+    pub(crate) fn has_started(&self) {
+        let s = &mut *self.state.borrow_mut();
+        (s.parked, s.park) = (false, false);
+    }
+
     pub(crate) fn has_stopped(&self) {
-        self.state.borrow_mut().parked = true;
+        // What is written from now on stops it only if somebody asks again: some take a second for it each time.
+        let s = &mut *self.state.borrow_mut();
+        (s.parked, s.park) = (true, false);
     }
 
     /// The device was reset, or may have been: what of this round was in its cache may be lost.

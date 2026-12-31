@@ -53,6 +53,7 @@ mod chip_map;
 mod sd;
 mod seat;
 mod ssh;
+mod spent;
 mod status;
 mod sticks;
 mod sweep;

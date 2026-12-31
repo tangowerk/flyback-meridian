@@ -185,7 +185,7 @@ const SAME: &[(&str, &str)] = &[
     ("lsusb lsblk", "usb"),
     ("nano emacs pico", "edit"),
     ("vim", "vi"),
-    ("play start launch", "run"),
+    ("play start launch frotz", "run"),
     ("fg", "go"),
     ("tracert", "traceroute"),
     ("host", "nslookup"),
@@ -193,6 +193,9 @@ const SAME: &[(&str, &str)] = &[
     ("settings", "set"),
     ("timezone", "zone"),
     ("restart", "reboot"),
+    ("shutdown halt", "poweroff"),
+    ("killall pkill", "kill"),
+    ("htop", "top"),
     ("cls", "clear"),
     ("info", "help"),
     ("md5", "md5sum"),
@@ -201,13 +204,11 @@ const SAME: &[(&str, &str)] = &[
 
 /// What others call it where it isn't quite the same: nobody is surprised by what it does here.
 pub const NEARLY: &[(&str, &str)] = &[
-    ("shutdown poweroff halt", "reboot"),
     ("sync", "eject"),
     ("smbclient cifs samba smb nas net", "mount"),
     ("mkfs fdisk parted sfdisk diskpart", "format"),
     ("pause", "freeze"),
-    ("kill", "stop"),
-    ("ps top jobs", "open"),
+    ("jobs", "open"),
     ("config", "set"),
     ("mode stty width", "columns"),
     ("calc dc", "bc"),
@@ -357,7 +358,8 @@ const FILES: &[Command] = &[
         .more(&["It copies the system (firmware, kernel, settings, apps) from what Beam was started from to that disk or stick, and compares it. Nothing is erased or formatted.", "It has to be FAT32: from exFAT a Raspberry Pi can't start. A disk with FAT32 can be both, the home and what Beam starts from. One with exFAT stays the home, and a small stick beside it has the system, or a small partition on it: format with the word system makes both.", "To start from it switch off, take the card out and switch on. Most Raspberry Pis look at the card first, some at USB: bootdisk says which one this is, and how to get back to the card.", "Both systems have their own settings and updates, so they may have different versions. While Beam runs from the disk it doesn't touch the card."]),
     row("mount", "mount [-u user] [-k] [//server/share] [name]", "storage in the network as /net/name")
         .options("-u user  with this name there; it asks for the password\n-k  keeps it for the next start")
-        .examples("mount -u kim //nas/music\nmount -k music"),
+        .examples("mount -u kim //nas/music\nmount -k music")
+        .more(&["Whoever types it is asked once whether the share shall come back after each start. A script isn't asked: -k says it there."]),
     row("umount", "umount [name]", "store everything there and end it").examples("umount\numount music"),
     row("grow", "grow", "give the files the whole card").how(NO_FILES)
         .more(&["A card from the image has one small partition. grow makes one of the whole card behind it and copies all files there.", "They are compared before the new one counts: if the power goes, all files are still there.", "It asks first, and restarts for it. A fresh card does it by itself."]),
@@ -375,10 +377,14 @@ const FILES: &[Command] = &[
 const STATES: &[&str] = &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Beam keeps by itself. save or load alone shows all."];
 
 const GAMES: &[Command] = &[
-    row("run", "run name", "start a game, an app, a song, a picture or a state").examples("run gal  # the only one that begins so\nrun /music/theme.xm"),
+    row("run", "run name", "start a game, an app, a song, a picture or a state").examples("run gal  # the only one that begins so\nrun /music/theme.xm").more(&["Text adventures, as Zork: see help story."]),
     row("freeze", "freeze", "stop the running game or app for a while").how(NO_FILES),
     row("go", "go [name]", "go on with what is frozen, or with another open one").examples("go\ngo gal"),
     row("stop", "stop [name]", "end a game or an app, keep its state").examples("stop\nstop gal"),
+    row("kill", "kill name|number ...", "end a game or an app at once, without a state").how(NO_FILES)
+        .options("!-9")
+        .examples("kill 3\nkill gal")
+        .more(&["Also one that hangs. A state that it had before stays. stop is the gentle way: it keeps what was reached.", "Parts of Beam itself can't be ended."]),
     row("save", "save [1-8] [name]", "keep a state of the game in a place, or show them").words("1 2 3 4 5 6 7 8").examples("save 2\nsave 2 gal").more(STATES),
     row("load", "load [1-8|last|before] [name]", "go back to a state of the game").words("1 2 3 4 5 6 7 8 last before").examples("load 2\nload last gal").more(STATES),
     row("open", "open", "all games and apps that are open").how(NO_FILES),
@@ -444,6 +450,14 @@ const DEVICE: &[Command] = &[
     row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)
         .options("-b  in bytes\n-k  in kilobytes\n-m  in megabytes\n!-h")
         .examples("free\nfree -m"),
+    row("ps", "ps", "what is at work: games, apps, and the parts of Beam").how(NO_FILES)
+        .options("!-a -A -e -f -l -u -w -x")
+        .examples("ps\nps | grep frozen")
+        .more(&["Games and apps have a number, for kill, go and stop. CPU% is the share of one of the four processors in the last second, TIME all of it since the start."]),
+    row("top", "top [-d seconds] [-n times] [-b]", "the same again and again, what is busy first").how(NO_FILES)
+        .options("-d seconds  so long in between, else 2\n-n times  only so often\n-b  once, as lines for a pipe")
+        .examples("top\ntop -b | head -n 9")
+        .more(&["Any key ends it but the arrows, which move it."]),
     row("uptime", "uptime [-p] [-s]", "since when it is on").how(NO_FILES)
         .options("-p  only that, in words\n-s  the time when it began")
         .examples("uptime\nuptime -p"),
@@ -469,6 +483,9 @@ const DEVICE: &[Command] = &[
         .examples("history 20\nhistory | grep ssh"),
     row("clear", "clear", "empty the screen").how(NO_FILES),
     row("reboot", "reboot", "restart the device, as Ctrl+Alt+Del does").how(NO_FILES),
+    row("poweroff", "poweroff", "store everything and switch off").how(NO_FILES)
+        .options("!-h -P -r")
+        .more(&["Games keep their states, disks and shares are stored and ended. The screen says when the plug may be pulled, then it goes dark.", "If something can't be stored it asks first. The Pi has no switch: to have it back, pull the plug and put it in again."]),
     row("help", "help [command|group|all]", "what there is, and how it is used").examples("help cp\nhelp files"),
     row("man", "man [-k word] [command]", "the same page by page, as others call it").how(NO_FILES)
         .options("-k word  commands that have to do with it")
@@ -646,6 +663,7 @@ const SCRIPTS: &[Command] = &[
 pub const PAGES: &[(&str, &[&str])] = &[
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "pc.app there is the PC: without its file it doesn't run. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
+    ("story adventure zork", &["run zork: a text adventure from /games/story. Files that end in .z1 to .z8, or .dat of the old disks; .z6 has pictures and can't be played.", "Say in English what you do: open mailbox, go north, take all, inventory (i), look (l).", "Escape leaves, and next time it goes on there. restart begins anew, undo takes a move back.", "save and restore ask for a name. The states are in /saves/STORY, and other interpreters read them.", "PgUp looks back, the arrows bring back what was typed, F9 has the colours of old screens: amber, green, blue."]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),

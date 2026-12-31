@@ -42,6 +42,10 @@ pub struct Fake {
     /// Somebody has asked for it.
     pub grows: bool,
     pub restarts: u32,
+    pub killed: Vec<u32>,
+    /// Switched off, and whether something was lost by it; why something can't be stored.
+    pub offs: Vec<bool>,
+    pub unstorable: Option<&'static str>,
     /// Reading this fails.
     pub broken: Option<String>,
     /// What is to be known of a folder.
@@ -93,6 +97,8 @@ pub struct Fake {
     pub opened: Vec<Mount>,
     /// Writes something else than it was told.
     pub garbles: bool,
+    /// Files with this in their name are different once the disk was doubted.
+    pub loses: Option<&'static str>,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -142,6 +148,9 @@ impl Fake {
             growth: None,
             grows: false,
             restarts: 0,
+            killed: Vec::new(),
+            offs: Vec::new(),
+            unstorable: None,
             broken: None,
             remarks: Vec::new(), asked: 0,
             slow: 3,
@@ -175,6 +184,7 @@ impl Fake {
             mounts: Vec::new(),
             opened: Vec::new(),
             garbles: false,
+            loses: None,
             written: None,
         }
     }
@@ -286,6 +296,24 @@ macro_rules! slowly {
 impl World for Fake {
     fn memory(&self) -> Vec<(&'static str, u64, u64)> {
         vec![("Mem", 4 << 20, 112 << 20), ("Games", 32 << 20, 256 << 20)]
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        let game = |id: u32, name: &str, state| Task { id: Some(id), name: name.into(), state, memory: (state != "stored").then_some(32 << 20), spent: Some(83_000_000 * id as u64), share: if state == "running" { 341 } else { 0 } };
+        let front = self.guest.as_ref().map(|g| game(self.ids, &g.title, if g.frozen { "frozen" } else { "running" }));
+        let parts = [("shell", "on", 5_250_000, 4), ("sound", "on", 3_725_000_000, 21), ("bluetooth", "off", 0, 0)];
+        let parts = parts.map(|(name, state, spent, share)| Task { id: None, name: name.into(), state, memory: None, spent: Some(spent), share });
+        front.into_iter().chain(self.parked.iter().rev().map(|(id, name)| game(*id, name, "stored"))).chain(parts).collect()
+    }
+
+    fn kill(&mut self, id: u32) -> Answer<()> {
+        slowly!(self, "kill {id}");
+        self.killed.push(id);
+        if self.guest.is_some() && self.ids == id {
+            (self.guest, self.on_screen) = (None, false);
+        }
+        self.parked.retain(|p| p.0 != id);
+        Poll::Ready(Ok(()))
     }
 
     fn queue(&mut self, path: &str) -> Option<u32> {
@@ -425,6 +453,16 @@ impl World for Fake {
         Poll::Ready(Ok(()))
     }
 
+    fn doubt(&mut self, path: &str) -> Answer<()> {
+        slowly!(self, "doubt {path}");
+        self.unstored.clear();
+        if let Some(name) = self.loses {
+            let lost = self.nodes.iter_mut().filter(|(p, _)| stick(p).is_some() && p.contains(&name.to_lowercase()));
+            lost.filter_map(|(_, n)| n.data.last_mut()).for_each(|b| *b ^= 1);
+        }
+        Poll::Ready(Ok(()))
+    }
+
     fn volumes(&self) -> Vec<Volume> {
         let good = self.sticks.iter().map(|n| Volume { name: n.clone(), device: "Maker Stick".into(), kind: if self.exfat.contains(n) { "exFAT" } else { "FAT32" }.into(), bytes: 32 << 30, why: String::new() });
         let other = Volume { name: String::new(), device: "Maker Disk".into(), kind: "exFAT".into(), bytes: 64 << 30, why: "can't be read yet".into() };
@@ -552,6 +590,15 @@ impl World for Fake {
     fn restart(&mut self) -> Answer<()> {
         slowly!(self, "restart");
         self.restarts += 1;
+        Poll::Ready(Ok(()))
+    }
+
+    fn power_off(&mut self, anyway: bool) -> Answer<()> {
+        slowly!(self, "power_off");
+        if let Some(why) = self.unstorable.filter(|_| !anyway) {
+            return Poll::Ready(Err(Fault::Other(why.into())));
+        }
+        self.offs.push(anyway);
         Poll::Ready(Ok(()))
     }
 
@@ -743,7 +790,7 @@ impl World for Fake {
     }
 
     fn settings(&self) -> &'static [&'static str] {
-        &["volume", "keyboard", "brightness", "scanlines", "drive-sound"]
+        &["volume", "keyboard", "brightness", "scanlines", "drive-sound", "show-mode"]
     }
 
     fn outputs(&self) -> (bool, bool) {
