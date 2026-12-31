@@ -112,6 +112,16 @@ impl Zone {
         ready(from, 4);
     }
 
+    /// A number of eight bytes there.
+    pub fn get(&self, address: usize) -> u64 {
+        assert!(self.holds(address) && self.holds(address + 7) && address.is_multiple_of(8));
+        #[expect(unsafe_code, reason = "see above")]
+        // SAFETY: just looked at.
+        unsafe {
+            (address as *const u64).read_volatile()
+        }
+    }
+
     /// Changes a number of eight bytes there.
     pub fn set(&mut self, address: usize, value: u64) {
         assert!(self.holds(address) && self.holds(address + 7) && address.is_multiple_of(8));

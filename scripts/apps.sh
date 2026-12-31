@@ -27,6 +27,7 @@ viewer 1.0
 neogeo 1.0
 vectrex 1.0 small
 pc 1.1 small
+mac 0.1
 radio 1.0 small
 weather 1.0 small
 https 1.0

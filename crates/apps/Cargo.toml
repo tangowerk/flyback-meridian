@@ -59,6 +59,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "mac"
+test = false
+bench = false
+
+[[bin]]
 name = "radio"
 test = false
 bench = false
@@ -95,6 +100,12 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.luneo-beam-pc486]
+opt-level = 3
+
+[profile.release.package.luneo-beam-m68040]
+opt-level = 3
+
+[profile.release.package.luneo-beam-quadra]
 opt-level = 3
 
 [profile.release.package.luneo-beam-jit]

@@ -314,10 +314,10 @@ const FILES: &[Command] = &[
     row("touch", "touch [-c] file ...", "make an empty file, if there is none")
         .options("-c  makes none")
         .examples("touch new.txt\ntouch a b c"),
-    row("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf")
+    row("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf, img")
         .options("-f  replaces without asking")
-        .examples("mkdisk save.adf Games\nmkdisk work.hdf 20M")
-        .more(&["With a name it is formatted. Without one it is as out of the box: programs format it.", "hdf: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it, once: format drive dh0: name Work"]),
+        .examples("mkdisk save.adf Games\nmkdisk mac.img 500M")
+        .more(&["With a name it is formatted. Without one it is as out of the box: programs format it.", "hdf: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it, once: format drive dh0: name Work", "img: the same for the Macintosh, in /games/mac beside the image of its system's CD. It starts from the CD, whose Drive Setup or HD SC Setup prepares the disk."]),
     row("hdimage", "hdimage [-f] [-s size] [-d dos.img] [-r program] folder|file.zip [file.img]", "a hard disk for the PC, from the folder of a DOS game")
         .options("-f  replaces without asking\n-s size  how large, as 100M; else as needed\n-d dos.img  where DOS comes from\n-r program  what starts the game")
         .examples("hdimage cave.zip\nhdimage -r play -s 100M cave my.img")
@@ -746,7 +746,7 @@ const SCRIPTS: &[Command] = &[
 pub const PAGES: &[(&str, &[&str])] = &[
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("programs", &["A program of your own, in C or Rust, is a command as soon as it lies in /home/bin.", "It sees the files that you name behind it, and its own folder in /home/tools. For others it asks once: allow shows the answers.", "Ctrl+C ends it, and F9 one with the whole screen. How to make one: docs/tools.md in Beam's repository."]),
-    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "pc.app there is the PC: without its file it doesn't run. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
+    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "pc.app, mac.app and neogeo.app there are the PC, the Macintosh and the Neo Geo: without its file none of them runs. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
     ("story adventure zork", &["run zork: a text adventure from /games/story. Files that end in .z1 to .z8, or .dat of the old disks; .z6 has pictures and can't be played.", "Say in English what you do: open mailbox, go north, take all, inventory (i), look (l).", "Escape leaves, and next time it goes on there. restart begins anew, undo takes a move back.", "save and restore ask for a name. The states are in /saves/STORY, and other interpreters read them.", "PgUp looks back, the arrows bring back what was typed, F9 has the colours of old screens: amber, green, blue."]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),

@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 luneo-beam-jit = { path = "../jit" }
+luneo-beam-keep = { path = "../keep" }
 libm = "0.2"
 
 [dev-dependencies]

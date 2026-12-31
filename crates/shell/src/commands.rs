@@ -2061,12 +2061,12 @@ async fn make_disk(ctx: &Ctx, args: Args) -> Res<Input> {
     let Some(file) = args.words.first() else { return Err(format!("mkdisk: which name? {}", args.usage())) };
     let (to, word) = (ctx.whole(&file.text), args.words.get(1).map(|w| w.text.clone()));
     // The whole of it, or only its size: then it is full of zeros.
-    let (size, mut data) = if to.to_lowercase().ends_with(".hdf") {
+    let (size, mut data) = if [".hdf", ".img"].iter().any(|e| to.to_lowercase().ends_with(e)) {
         let size = word.as_deref().and_then(disk_size).ok_or_else(|| format!("mkdisk: how large, 256k to 2000M? {}", args.usage()))?;
         (size, Vec::new())
     } else {
         let (p, name) = (to.clone(), word);
-        let data = ctx.now(move |w| w.blank_disk(&p, name.as_deref())).await.ok_or_else(|| format!("mkdisk: d64, adf or hdf? {}", args.usage()))?;
+        let data = ctx.now(move |w| w.blank_disk(&p, name.as_deref())).await.ok_or_else(|| format!("mkdisk: d64, adf, hdf or img? {}", args.usage()))?;
         (data.len() as u64, data)
     };
     let (to, over) = match may_replace(ctx, &to, false, &mut Done { all: sure, ..Done::default() }).await? {

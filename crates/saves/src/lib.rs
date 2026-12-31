@@ -11,7 +11,7 @@ extern crate alloc;
 mod file;
 mod room;
 
-pub use file::{Check, HEAD, Head, Packer, THUMB, THUMB_BLOCKS, Thumb, head, pack, thumb, unpack};
+pub use file::{Check, HEAD, Head, Packer, THUMB, THUMB_BLOCKS, Thumb, head, pack, thumb, unpack, unpacked_size};
 pub use room::{Room, Run};
 
 pub const BLOCK: usize = 512;

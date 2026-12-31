@@ -1,0 +1,12 @@
+[package]
+name = "luneo-beam-quadra"
+description = "Macintosh Quadra 800 around crates/m68040, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+luneo-beam-keep = { path = "../keep" }
+luneo-beam-m68040 = { path = "../m68040" }

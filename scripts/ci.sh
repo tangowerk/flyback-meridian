@@ -28,7 +28,7 @@ test)
     cargo build --release --workspace --locked
     cargo test --release --workspace --locked
     # Code that only ARM compiles, which clippy on a PC never sees.
-    cargo clippy --locked --target aarch64-unknown-linux-musl --tests -p luneo-beam-jit -p luneo-beam-pc486 -p luneo-beam-emu-check -p luneo-beam-memory -- -D warnings
+    cargo clippy --locked --target aarch64-unknown-linux-musl --tests -p luneo-beam-jit -p luneo-beam-pc486 -p luneo-beam-m68040 -p luneo-beam-emu-check -p luneo-beam-memory -- -D warnings
     cargo test --manifest-path vendor/sunset/chacha/Cargo.toml --target-dir target/vendor
     scripts/licenses.py target/licenses.txt
     scripts/licenses.py --pc target/licenses-pc.txt

@@ -22,6 +22,7 @@ luneo-beam-pc = { path = "../pc" }
 luneo-beam-pc486 = { path = "../pc486" }
 luneo-beam-pictures = { path = "../pictures" }
 luneo-beam-proto = { path = "../proto" }
+luneo-beam-quadra = { path = "../quadra" }
 luneo-beam-ringlet = { path = "../ringlet" }
 luneo-beam-scene = { path = "../scene" }
 luneo-beam-systems = { path = "../systems" }

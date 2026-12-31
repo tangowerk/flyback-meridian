@@ -2,7 +2,7 @@
 resolver = "3"
 members = [
     "crates/a500", "crates/app", "crates/beam", "crates/control", "crates/damage",
-    "crates/badline-core", "crates/beam-app", "crates/bluetooth", "crates/classic", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/mcp", "crates/memory", "crates/menu", "crates/modem", "crates/neogeo", "crates/nes", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/post", "crates/process", "crates/proto", "crates/record", "crates/remote", "crates/ringlet", "crates/signal", "crates/vectrex", "crates/video",
+    "crates/badline-core", "crates/beam-app", "crates/bluetooth", "crates/classic", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/keep", "crates/m68040", "crates/mcp", "crates/memory", "crates/menu", "crates/modem", "crates/neogeo", "crates/nes", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/post", "crates/process", "crates/proto", "crates/quadra", "crates/record", "crates/remote", "crates/ringlet", "crates/signal", "crates/vectrex", "crates/video",
     "crates/saves", "crates/scene", "crates/secure", "crates/sftp", "crates/shell", "crates/smb", "crates/storage", "crates/story", "crates/synth", "crates/systems", "crates/term", "crates/tls", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb", "crates/web", "crates/ym2610", "crates/zip", "crates/z80",
 ]
@@ -35,6 +35,9 @@ opt-level = 2
 [profile.dev.package.luneo-beam-jit]
 opt-level = 3
 
+[profile.dev.package.luneo-beam-m68040]
+opt-level = 3
+
 [profile.dev.package.luneo-beam-pc]
 opt-level = 3
 
@@ -42,6 +45,9 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.luneo-beam-pictures]
+opt-level = 3
+
+[profile.dev.package.luneo-beam-quadra]
 opt-level = 3
 
 [profile.dev.package.luneo-beam-zip]

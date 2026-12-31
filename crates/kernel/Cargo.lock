@@ -563,6 +563,7 @@ dependencies = [
  "luneo-beam-pc486",
  "luneo-beam-pictures",
  "luneo-beam-proto",
+ "luneo-beam-quadra",
  "luneo-beam-ringlet",
  "luneo-beam-scene",
  "luneo-beam-systems",
@@ -630,6 +631,10 @@ name = "luneo-beam-jit"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-keep"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-kernel"
 version = "0.1.0"
 dependencies = [
@@ -667,6 +672,14 @@ dependencies = [
  "luneo-beam-zip",
  "sha2",
  "smoltcp",
+]
+
+[[package]]
+name = "luneo-beam-m68040"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-jit",
+ "luneo-beam-keep",
 ]
 
 [[package]]
@@ -745,6 +758,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "luneo-beam-jit",
+ "luneo-beam-keep",
 ]
 
 [[package]]
@@ -767,6 +781,14 @@ name = "luneo-beam-proto"
 version = "0.1.0"
 dependencies = [
  "luneo-beam-memory",
+]
+
+[[package]]
+name = "luneo-beam-quadra"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-keep",
+ "luneo-beam-m68040",
 ]
 
 [[package]]

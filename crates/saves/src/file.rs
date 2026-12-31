@@ -134,35 +134,61 @@ impl<S: AsRef<[u8]>> Packer<S> {
         &mut self.state
     }
 
+    /// Bytes of memory that the file has so far.
+    pub fn room(&self) -> usize {
+        self.out.capacity()
+    }
+
+    /// Bytes of memory that it takes beside these when the file has to grow for so many bytes of the state: by half, but never to more than all can become.
+    pub fn grows_to(&self, bytes: usize) -> usize {
+        let len = self.state.as_ref().len();
+        let of = |end: usize| self.out.len() + longest(end - self.literals) + BLOCK;
+        of(len).min(self.out.capacity() / 2 * 3).max(of(self.done.saturating_add(bytes).min(len)))
+    }
+
+    fn has_room_for(&mut self, more: usize) {
+        if self.out.capacity() - self.out.len() < more {
+            let size = self.grows_to(0).max(self.out.len() + more);
+            self.out.reserve_exact(size - self.out.len());
+        }
+    }
+
     /// Packs so many bytes more. True: that was all.
     pub fn step(&mut self, bytes: usize) -> bool {
-        let state = self.state.as_ref();
-        let end = self.done.saturating_add(bytes).min(state.len());
-        let block = lz4_flex::block::compress(&state[self.done..end]);
+        let len = self.state.as_ref().len();
+        let end = self.done.saturating_add(bytes).min(len);
+        let block = lz4_flex::block::compress(&self.state.as_ref()[self.done..end]);
         // Each block ends with literals only, and the next one begins with some. Made one sequence of these, all of them are one block.
         if let Some(Ends { first, literals, last, left }) = ends(&block) {
             let all = self.literals..self.done + literals;
+            self.has_room_for(longest(all.len()) + block.len());
             put_length(&mut self.out, all.len(), block[0] & 15);
-            self.out.extend(&state[all]);
+            self.out.extend(&self.state.as_ref()[all]);
             self.out.extend(&block[first + literals..last]);
             self.literals = end - left;
         }
         self.done = end;
-        end == state.len()
+        end == len
     }
 
     /// The rest, and the file.
     pub fn finish(mut self) -> Vec<u8> {
         while !self.step(usize::MAX) {}
-        let (state, mut out) = (self.state.as_ref(), self.out);
-        let rest = &state[self.literals..];
-        put_length(&mut out, rest.len(), 0);
-        out.extend(rest);
-        let packed = out.len() - HEAD * BLOCK < state.len() - state.len() / WORTH;
-        if !packed {
-            out.truncate(HEAD * BLOCK);
-            out.extend(state);
+        let (all, rest) = (self.state.as_ref().len(), self.literals..self.state.as_ref().len());
+        let packed = self.out.len() - HEAD * BLOCK + length_of(rest.len()) + rest.len() < all - all / WORTH;
+        if packed {
+            self.has_room_for(longest(rest.len()) + BLOCK);
+            put_length(&mut self.out, rest.len(), 0);
+            self.out.extend(&self.state.as_ref()[rest]);
+        } else {
+            // What there is goes first: there may be no room for both.
+            let head = self.out[..HEAD * BLOCK].to_vec();
+            self.out = Vec::new();
+            self.out.reserve_exact(HEAD * BLOCK + all + BLOCK);
+            self.out.extend(head);
+            self.out.extend(self.state.as_ref());
         }
+        let (state, mut out) = (self.state.as_ref(), self.out);
         let (raw, len) = (if packed { state.len() } else { 0 }, out.len() - HEAD * BLOCK);
         let (small, inside) = (sum(&out[BLOCK..HEAD * BLOCK]), sum(&out[HEAD * BLOCK..]));
         out.resize((HEAD * BLOCK + len).next_multiple_of(BLOCK), 0);
@@ -179,6 +205,16 @@ impl<S: AsRef<[u8]>> Packer<S> {
         first[SUM..].copy_from_slice(&check.to_le_bytes());
         out
     }
+}
+
+/// Bytes of a length in front of so many literals.
+fn length_of(literals: usize) -> usize {
+    1 + literals.checked_sub(15).map_or(0, |more| more / 255 + 1)
+}
+
+/// What so many bytes take at most, packed.
+fn longest(bytes: usize) -> usize {
+    bytes + bytes / 255 + 32
 }
 
 /// The beginning of a sequence: how many literals, and the lower half of the first byte, which is about what comes behind them.
@@ -265,7 +301,12 @@ pub fn thumb(data: &[u8]) -> Option<Thumb> {
     }))
 }
 
-/// The state, if it is whole.
+/// Bytes that `unpack` makes; 0: it takes them as they are.
+pub fn unpacked_size(data: &[u8]) -> usize {
+    head(data).filter(|_| data[..8] == *PACKED).map_or(0, |_| u32::from_le_bytes(number(data, UNPACKED)) as usize)
+}
+
+/// The state, if it is whole and there is memory for it.
 pub fn unpack(data: &[u8]) -> Option<(Head, Cow<'_, [u8]>)> {
     let head = head(data)?;
     let state = data.get(HEAD * BLOCK..)?.get(..head.state)?;
@@ -276,6 +317,10 @@ pub fn unpack(data: &[u8]) -> Option<(Head, Cow<'_, [u8]>)> {
         return Some((head, state.into()));
     }
     let size = u32::from_le_bytes(number(data, UNPACKED)) as usize;
-    let state = (size <= LARGEST).then(|| lz4_flex::block::decompress(state, size).ok()).flatten()?;
-    (state.len() == size).then_some((head, state.into()))
+    let mut all = Vec::new();
+    if size > LARGEST || all.try_reserve_exact(size).is_err() {
+        return None;
+    }
+    all.resize(size, 0);
+    (lz4_flex::block::decompress_into(state, &mut all).ok()? == size).then_some((head, all.into()))
 }

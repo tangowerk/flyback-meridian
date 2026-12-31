@@ -13,7 +13,7 @@ mod rewind;
 use crate::v3d::{Gpu, Progress as Drawn};
 use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, record, roms, sweep::{self, Sweep}, time, zipped::Packed};
 use crate::bench::{Part, timed};
-use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
@@ -31,10 +31,10 @@ use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Net, places};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
-use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
+use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, thumb, unpack, unpacked_size};
 use luneo_beam_usb::Clicks;
 use sha2::{Digest, Sha256};
-use later::Later;
+use later::{Later, packed};
 pub use rewind::{BACK, FORWARD, KEEP, Say};
 use files::{Pass, Steps};
 use lace::Fields;
@@ -162,9 +162,12 @@ enum Order {
     Restore(Arc<Vec<u8>>),
 }
 
-/// The state in a file, on core 1: a large one takes milliseconds. Nothing if it is damaged.
-fn unpacked(file: &[u8]) -> Option<Vec<u8>> {
-    unpack(file).map(|(_, state)| state.into_owned())
+/// The state in a file, on core 1: a large one takes milliseconds. Nothing if it is damaged, or if there is no room for it.
+fn unpacked(file: &[u8]) -> Option<Cow<'_, [u8]>> {
+    if heap::kernel_free() < unpacked_size(file) + (4 << 20) {
+        return None;
+    }
+    unpack(file).map(|(_, state)| state)
 }
 
 struct Start {
@@ -317,7 +320,7 @@ impl Bench {
                         later.begin(head, picture, width, state);
                         None
                     } else {
-                        Some(pack(head, picture, width, state))
+                        Some(packed(head, picture, width, state))
                     }
                 }
                 _ => None,
@@ -1200,7 +1203,10 @@ impl Memory {
                 return;
             }
         }
-        let Some(head) = head else { return };
+        let Some(head) = head else {
+            println!("no state of {:016x}: its memory is too full, or there is no room for the file", self.game);
+            return;
+        };
         match keep {
             Keep::Auto => {
                 self.auto = 1 - self.auto;
@@ -1469,7 +1475,7 @@ impl Play {
             p.keeping = Some(keep);
             // The next picture that core 1 makes there chooses its side again.
             self.put(User::Play, id, room, WHAT, || tell(&Ask::State), move |mut answer| match bool::get(&mut answer)? {
-                true => answer.slice(MOST_STATE).map(|state| pack(&head, heap::drawn(room, side, video.width * video.height), video.width, state)),
+                true => answer.slice(MOST_STATE).map(|state| packed(&head, heap::drawn(room, side, video.width * video.height), video.width, state)),
                 false => Some(Vec::new()),
             });
         }

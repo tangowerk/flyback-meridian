@@ -126,6 +126,28 @@ fn kinds() -> Vec<Vec<u8>> {
     vec![vec![], vec![7], vec![0; 100_000], noise, words]
 }
 
+/// The kernel has little more memory than one large state takes.
+#[test]
+fn takes_no_more_memory_than_it_needs() {
+    let noise = |n: usize| (0..n as u32).map(|i| (i.wrapping_mul(0x9E37_79B1) ^ i >> 3).wrapping_mul(0x85EB_CA6B).to_be_bytes()[0]).collect::<Vec<_>>();
+    for state in [noise(5 << 20), [noise(3 << 20), vec![7; 3 << 20]].concat()] {
+        let mut packer = Packer::new(&a_head(0), &[], 0, &state[..]);
+        loop {
+            let (before, most) = (packer.room(), packer.grows_to(1 << 20));
+            let done = packer.step(1 << 20);
+            assert!(packer.room() == before || packer.room() <= most, "{before} {most} {}", packer.room());
+            if done {
+                break;
+            }
+        }
+        assert!(packer.room() < state.len() + (1 << 16));
+        let file = packer.finish();
+        assert!(file.capacity() < state.len() + (1 << 16));
+        assert!(unpack(&file).unwrap().1 == state);
+        assert!(matches!(unpacked_size(&file), 0) == (state.len() == 5 << 20));
+    }
+}
+
 #[test]
 fn packed_in_pieces() {
     let h = Head { game: 1, number: 2, time: 3, title: "Pieces".into(), state: 0 };

@@ -32,6 +32,7 @@ mod waiting;
 use alloc::{vec, vec::Vec};
 
 pub use luneo_beam_jit::Zone;
+pub use luneo_beam_keep::kept;
 
 pub use memory::Map;
 pub use segments::{CS, DS, ES, FS, GS, SS, Segment};
