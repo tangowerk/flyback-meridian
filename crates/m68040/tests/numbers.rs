@@ -242,3 +242,30 @@ fn integers_out_of_range() {
         assert_eq!((exception(&cpu), cpu.fpu.fpsr & 0x2000 != 0), (None, bad && f != -32768.0), "{f}");
     }
 }
+
+#[test]
+fn only_some_conditions_mind_what_isnt_a_number() {
+    // FBcc.W with BSUN enabled, after something that isn't a number: 16 to 31 trap, 0 to 15 don't, and don't say so either.
+    for condition in 0..32u16 {
+        let mut cpu = machine(&[0xF280 | condition, 0x10]);
+        with(&mut cpu, 0x8000);
+        cpu.fpu.fpsr = 0x0100_0000;
+        cpu.step();
+        let minds = condition >= 16;
+        assert_eq!(exception(&cpu), minds.then_some(48), "{condition}");
+        assert_eq!(cpu.fpu.fpsr & 0x8080, if minds { 0x8080 } else { 0 }, "{condition}");
+    }
+}
+
+#[test]
+fn an_fpu_that_was_used_isnt_empty() {
+    // FSAVE after a reset has the frame of nothing, after one that changed something that of nothing special. FNOP doesn't.
+    for (code, first) in [(&[][..], 0u32), (&[0xF200, 0x9000], 0x4100_0000), (&[0xF210, 0xF001], 0x4100_0000), (&[0xF210, 0xD001], 0x4100_0000), (&[0xF280, 0], 0)] {
+        let mut all = code.to_vec();
+        all.push(0xF327);
+        let mut cpu = machine(&all);
+        cpu.set_a(0, 0x4000);
+        steps(&mut cpu, 1 + !code.is_empty() as usize);
+        assert_eq!(long(&cpu, cpu.a(7)), first, "{code:x?}");
+    }
+}

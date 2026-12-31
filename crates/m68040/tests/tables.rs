@@ -230,3 +230,15 @@ fn another_task() {
     cpu.step();
     assert_eq!(cpu.d(1) & 0xFF, 2);
 }
+
+#[test]
+fn ptest_looks_where_the_function_code_says() {
+    // MOVEC D3,DFC; MOVEC D5,URP; PTESTR (A0); MOVEC MMUSR,D1. Users have a table of their own here, without the page.
+    for (dfc, there) in [(1, false), (2, false), (5, true), (6, true)] {
+        let mut cpu = mapped(&[0x4E7B, 0x3001, 0x4E7B, 0x5806, 0xF568, 0x4E7A, 0x1805], REAL | 1, ON);
+        cpu.set_d(3, dfc);
+        cpu.set_d(5, 0x1_8000);
+        steps(&mut cpu, 4);
+        assert_eq!(cpu.d(1) & 1 != 0, there, "{dfc}");
+    }
+}

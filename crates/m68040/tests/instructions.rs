@@ -349,3 +349,20 @@ fn physical_places_over_the_end_of_a_page() {
     steps(&mut cpu, 2);
     assert_eq!((cpu.d(2), long(&cpu, 0x4FFD), long(&cpu, 0x4FF9) as u8), (0x1234_5678, 0x1234_5678, 0));
 }
+
+#[test]
+fn a_write_that_reaches_into_code() {
+    // MOVEQ #1,D0 and RTS where 128 bytes begin. MOVE.L D1,(A0) from 1 to 3 bytes before makes MOVEQ #2,D0 of it, or MOVEQ #1,D1.
+    for at in [0x2080u32, 0x2100, 0x3000] {
+        for (before, value, expected) in [(1, 0x0070_024E, (2, 0x0070_024E)), (2, 0x7002, (2, 0x7002)), (3, 0x72, (1, 1))] {
+            let mut cpu = machine(&[0x4EB9, 0, at as u16, 0x2081, 0x4EB9, 0, at as u16]);
+            words(&mut cpu, at, &[0x7001, 0x4E75]);
+            steps(&mut cpu, 3);
+            assert_eq!(cpu.d(0), 1);
+            cpu.set_a(0, at - before);
+            cpu.set_d(1, value);
+            steps(&mut cpu, 3);
+            assert_eq!((cpu.d(0), cpu.d(1)), expected, "{before} {at:x}");
+        }
+    }
+}
