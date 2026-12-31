@@ -96,7 +96,7 @@ impl Slow {
             }
             let is_quick = speed == 0 || own[n].cleared || self.id <= self.hurry;
             // Letter by letter that would take too long for one turn.
-            let step = if is_quick { self.to_end(&own[n], &blocks[n].parts) } else { self.look(&own[n], &blocks[n].parts, columns) };
+            let step = if is_quick { self.all_of(&own[n], &blocks[n].parts) } else { self.look(&own[n], &blocks[n].parts, columns) };
             let took = match step {
                 Step::End if n + 1 < own.len() => {
                     (self.id, self.part, self.line, self.letters) = (own[n + 1].id, 0, 0, 0);
@@ -145,7 +145,7 @@ impl Slow {
         Step::On
     }
 
-    fn to_end(&mut self, own: &Own, parts: &[Part]) -> Step {
+    fn all_of(&mut self, own: &Own, parts: &[Part]) -> Step {
         (self.part, self.line, self.letters) = match parts.last() {
             Some(_) if own.status => (parts.len() - 1, 0, 0),
             Some(Part::Text(lines)) if !lines.is_empty() => (parts.len() - 1, lines.len() - 1, length(&lines[lines.len() - 1])),

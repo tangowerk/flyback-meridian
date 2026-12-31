@@ -79,6 +79,7 @@ impl Noise {
     }
 
     /// From -1 to 1.
+    #[expect(clippy::should_implement_trait, reason = "it never ends, and nobody collects it")]
     pub fn next(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;

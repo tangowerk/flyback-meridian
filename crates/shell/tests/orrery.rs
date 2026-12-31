@@ -71,7 +71,7 @@ fn a_night_at_the_desk() {
         until(&mut d, "ALL DELIVERED.");
         until(&mut d, "WHAT SHALL IT BE?");
         assert!(page(&d).unwrap().rows.iter().all(|r| r.line.iter().map(|s| s.text.chars().count()).sum::<usize>() <= columns));
-        enter(&mut d, "3");
+        enter(&mut d, "4");
         until(&mut d, "GOOD NIGHT, KIM.");
         go(&mut d, 5000);
         assert!(page(&d).is_none() && !d.shell.is_busy());
@@ -122,8 +122,31 @@ fn arrows_are_enough_for_a_game() {
 }
 
 #[test]
+fn it_answers_to_wrong_names() {
+    for (name, words) in [("joshua", "NO JOSHUA"), ("WOPR", "WRONG CELLAR")] {
+        let mut d = desk(40);
+        d.shell.text(&format!("{name}\n"));
+        until(&mut d, words);
+        enter(&mut d, "");
+        enter(&mut d, "3");
+        for _ in 0..6 {
+            until_idle(&mut d);
+            if sight(&d).contains("GOOD NIGHT\n") && sight(&d).trim_end().ends_with("BE?") {
+                break;
+            }
+            d.shell.press_key(Key::Down { shift: false }, false, false, false);
+            d.shell.press_key(Key::Enter, false, false, false);
+            go(&mut d, 20);
+        }
+        enter(&mut d, "4");
+        until(&mut d, "GOOD NIGHT, SOMEBODY.");
+    }
+}
+
+#[test]
 fn nobody_is_told_of_it() {
     let mut d = desk(80);
+    assert!(["joshua", "wopr"].iter().all(|n| !d.run("help").to_lowercase().contains(n)));
     assert!(!d.run("help").to_lowercase().contains("orrery"));
     assert!(d.run("help orrery").contains("orrery"), "as with any word it doesn't know");
     // A script, a pipe or somebody's program gets the answer of a name that isn't there.

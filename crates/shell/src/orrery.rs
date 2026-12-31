@@ -3,8 +3,8 @@
 //! Like the text of `less` it has the whole screen and the keys as long as it is there.
 
 use crate::{keys::Key, text, work::{Ctx, Res, pause}};
-use alloc::{collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
-use core::{future::poll_fn, mem::take, task::Poll};
+use alloc::{boxed::Box, collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};
+use core::{future::{Future, poll_fn}, mem::take, pin::Pin, task::Poll};
 use luneo_beam_home::{Ink, Page as Sight, Row, Tick};
 
 /// Between two letters.
@@ -170,31 +170,54 @@ async fn ask(ctx: &Ctx, words: &str, offers: &[String]) -> Goes<String> {
     Ok(entered.trim().into())
 }
 
-pub async fn run(ctx: &Ctx, seed: u64) -> Res<()> {
+/// Names it answers to, and what it says to those that aren't its own.
+const NAMES: [(&str, &str); 3] = [
+    ("orrery", ""),
+    ("joshua", "NO JOSHUA ON THIS LINE. YOU HAVE REACHED THE OBSERVATORY."),
+    ("wopr", "WRONG CELLAR. THIS ONE ONLY HAS A TELESCOPE UPSTAIRS."),
+];
+
+/// What it says first to somebody who calls it so; `None`: that isn't meant for it.
+pub fn caller(name: &str) -> Option<&'static str> {
+    NAMES.iter().find(|n| n.0.eq_ignore_ascii_case(name)).map(|n| n.1)
+}
+
+/// In a box made here: scripts call whoever asks for this deep within itself, and would need room for all of it each time.
+#[inline(never)]
+pub fn open<'a>(ctx: &'a Ctx, caller: &'static str) -> Pin<Box<dyn Future<Output = Res<()>> + 'a>> {
+    let seed = ctx.port.borrow().now;
+    Box::pin(run(ctx, caller, seed))
+}
+
+async fn run(ctx: &Ctx, caller: &str, seed: u64) -> Res<()> {
     ctx.port.borrow_mut().stage = Some(Stage { changed: true, ..Stage::default() });
     // Until somebody has looked at it nobody knows how wide it is.
     while with(ctx, |s| s.size.0 == 0).unwrap_or(false) {
         pause().await;
     }
-    let _ = night(ctx, seed).await;
+    let _ = night(ctx, caller, seed).await;
     ctx.port.borrow_mut().stage = None;
     ctx.out(crate::work::Out::Left);
     Ok(())
 }
 
-async fn night(ctx: &Ctx, seed: u64) -> Goes<()> {
+async fn night(ctx: &Ctx, caller: &str, seed: u64) -> Goes<()> {
     let mut dice = Dice(seed | 1);
     say(ctx, "ORRERY   NIGHT DESK   LINE 3\nTHE DOME IS CLOSED: CLOUD.\n ").await?;
+    if !caller.is_empty() {
+        say(ctx, caller).await?;
+    }
     let name = ask(ctx, "WHO IS UP SO LATE?", &[]).await?;
     let name = if name.is_empty() { "SOMEBODY".to_string() } else { name };
     say(ctx, &format!(" \nGOOD EVENING, {name}.\nI TURN THE TELESCOPE. WITHOUT STARS I HAVE NOTHING TO DO UNTIL SIX, AND THE KETTLE DOESN'T TALK.")).await?;
     loop {
-        say(ctx, " \n 1  THREE PAWNS\n 2  THE NIGHT POST\n 3  GOOD NIGHT\n ").await?;
-        let what = ask(ctx, "WHAT SHALL IT BE?", &["1", "2", "3"].map(String::from)).await?;
+        say(ctx, " \n 1  THREE PAWNS\n 2  THE NIGHT POST\n 3  NOUGHTS AND CROSSES\n 4  GOOD NIGHT\n ").await?;
+        let what = ask(ctx, "WHAT SHALL IT BE?", &["1", "2", "3", "4"].map(String::from)).await?;
         match what.as_str() {
             "1" | "THREE PAWNS" | "PAWNS" => pawns(ctx, &mut dice).await?,
             "2" | "THE NIGHT POST" | "POST" => post(ctx).await?,
-            "3" | "GOOD NIGHT" => break,
+            "3" | "NOUGHTS AND CROSSES" => noughts(ctx, &mut dice).await?,
+            "4" | "GOOD NIGHT" => break,
             _ => say(ctx, "THAT ISN'T ON MY LIST. IT IS A SHORT LIST.").await?,
         }
     }
@@ -346,6 +369,57 @@ async fn pawns(ctx: &Ctx, dice: &mut Dice) -> Goes<()> {
     }
 }
 
+const LINES: [[usize; 3]; 8] = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+
+fn has_line(field: &[i8; 9], side: i8) -> bool {
+    LINES.iter().any(|l| l.iter().all(|&n| field[n] == side))
+}
+
+/// How it ends for `side`, whose turn it is, if nobody makes a mistake: 1 won, 0 nobody, -1 lost.
+fn worth(field: [i8; 9], side: i8) -> i8 {
+    if has_line(&field, -side) {
+        return -1;
+    }
+    (0..9).filter(|&n| field[n] == 0).map(|n| -worth(with_one(field, n, side), -side)).max().unwrap_or(0)
+}
+
+fn with_one(mut field: [i8; 9], n: usize, side: i8) -> [i8; 9] {
+    field[n] = side;
+    field
+}
+
+fn best(field: [i8; 9], dice: &mut Dice) -> Option<usize> {
+    let all: Vec<_> = (0..9).filter(|&n| field[n] == 0).map(|n| (n, -worth(with_one(field, n, ME), YOU))).collect();
+    let most = all.iter().map(|a| a.1).max()?;
+    let good: Vec<_> = all.iter().filter(|a| a.1 == most).collect();
+    Some(good[dice.roll(good.len())].0)
+}
+
+async fn noughts(ctx: &Ctx, dice: &mut Dice) -> Goes<()> {
+    say(ctx, " \nYOU ARE O AND BEGIN. THIS ONE I LEARNT FROM THE CARETAKER, WHO NEVER LOST EITHER.").await?;
+    let mut field = [0i8; 9];
+    loop {
+        say(ctx, &Board(field).draw()).await?;
+        let free: Vec<usize> = (0..9).filter(|&n| field[n] == 0).collect();
+        if has_line(&field, ME) {
+            return say(ctx, "THREE FOR ME. THE CARETAKER SENDS REGARDS.").await;
+        }
+        if free.is_empty() {
+            return say(ctx, "FULL, AND NOBODY HAS WON. WE USED TO CALL THAT TEA TIME.").await;
+        }
+        let names: Vec<String> = free.iter().map(|n| square(*n)).collect();
+        let typed = ask(ctx, "WHICH SQUARE?", &names).await?;
+        let Some(n) = names.iter().position(|n| *n == typed) else {
+            say(ctx, &format!("STILL FREE: {}.", names.join(", "))).await?;
+            continue;
+        };
+        field = with_one(field, free[n], YOU);
+        if let Some(mine) = best(field, dice) {
+            field = with_one(field, mine, ME);
+        }
+    }
+}
+
 /// Land of the chart, a bit for each letter, the leftmost one highest. From 170 degrees west on, and from 78 north to 56 south.
 const LAND: [u128; HIGH] = [
     0x000041fc00003fff80, 0x3ffff0f803fffffffe, 0x3ffffc002ffffffff8, 0x00fffe002fffffff00, 0x007ffc007ffffffe00, 0x003ff0007d1ffff900,
@@ -468,6 +542,23 @@ mod tests {
     fn it_learns_until_nobody_can_win() {
         assert_eq!((0..=LEARNT.len()).map(|lessons| can_lose(Board::START, lessons)).collect::<Vec<_>>(), [true, true, true, true, false]);
         assert_eq!(Board::START.moves(YOU), [(6, 3), (7, 4), (8, 5)]);
+    }
+
+    /// Whatever a person does, and whatever it chooses among equals.
+    fn never_wins(field: [i8; 9]) {
+        for n in (0..9).filter(|&n| field[n] == 0) {
+            let next = with_one(field, n, YOU);
+            assert!(!has_line(&next, YOU), "{next:?}");
+            let mut answers: Vec<_> = (0..12).filter_map(|seed| best(next, &mut Dice(seed * 99_991 + 1))).collect();
+            answers.sort();
+            answers.dedup();
+            answers.into_iter().map(|m| with_one(next, m, ME)).filter(|f| !has_line(f, ME)).for_each(never_wins);
+        }
+    }
+
+    #[test]
+    fn nobody_beats_the_caretaker() {
+        never_wins([0; 9]);
     }
 
     #[test]
