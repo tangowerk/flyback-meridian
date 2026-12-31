@@ -2,11 +2,12 @@
 //! anything has ended, as far as that can be known, and else before the power goes: then somebody has to decide.
 
 use super::{Osd, SAID_US, STICKS_US};
-use crate::{audio::Audio, bluetooth, card::Shelf, display::{self, Display, Pulled}, grow, led, println, restart, scart, sd, seat, time, uart};
+use crate::{audio::{self, Audio}, bluetooth, card::Shelf, display::{self, Display, Pulled}, grow, led, println, restart, scart, sd, seat, time, uart};
 use alloc::{format, string::String};
 use core::task::Poll;
 use luneo_beam_menu::View;
 use luneo_beam_storage::home::Home;
+use luneo_beam_synth::Event;
 
 /// The shell has to fetch a refusal by then.
 const REFUSED_US: u64 = 3_000_000;
@@ -15,6 +16,8 @@ const STATES_US: u64 = 10_000_000;
 /// Connections say goodbye.
 const GOODBYE_US: u64 = 1_500_000;
 const CLOSING_US: u64 = 300_000;
+/// The sound that says so ends first.
+const SOUND_US: u64 = 1_500_000;
 /// That the plug may be pulled can be read for so long. It is as true afterwards.
 const READ_US: u64 = 6_000_000;
 /// Two pictures in the slowest mode.
@@ -90,6 +93,7 @@ impl Osd {
                 Poll::Ready(stored) => match stored.err().or_else(|| self.has_lost(shelf)) {
                     Some(why) if !anyway => self.refuse(why, by_shell),
                     why => {
+                        audio::tell(Event::Off);
                         println!("off: {}", why.as_deref().unwrap_or("everything stored"));
                         Off::Stored { since: now, lost: why.is_some(), parked: false, left: false }
                     }
@@ -100,7 +104,7 @@ impl Osd {
                 let left = left || now > since + SAID_US && (shelf.nets.leave() || now > since + SAID_US + GOODBYE_US);
                 if parked && left { Off::Closing { until: now + CLOSING_US, lost } } else { Off::Stored { since, lost, parked, left } }
             }
-            Off::Closing { until, lost } if now > until && !display.is_changing() => off(display, audio, shelf, lost),
+            Off::Closing { until, lost } if now > until && (audio.desk.is_silent() || now > until + SOUND_US) && !display.is_changing() => off(display, audio, shelf, lost),
             still => still,
         };
     }

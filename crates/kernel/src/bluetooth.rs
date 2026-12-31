@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
 use luneo_beam_bluetooth::{Bond, Desk, Kind as Seen, News, Wire, Wish, own_address};
 use luneo_beam_home::{Air, Fault, Near, Paired, Seek, What, places};
-use luneo_beam_usb::{Battery, Buttons, Decoder, Link, Moved, Reader, Swap, Who, percent};
+use luneo_beam_usb::{Battery, Buttons, Decoder, Link, Moved, Reader, Swap, Who, is_low, percent};
 
 /// The chip's own firmware breaks down over the first encryption. This file comes from its maker and is on the card beside its licence.
 const PATCH: &str = places::RADIO;
@@ -352,7 +352,10 @@ impl Device {
         if self.charge == battery {
             return false;
         }
-        self.charge = battery;
+        let was_low = core::mem::replace(&mut self.charge, battery).is_some_and(|c| is_low(&c));
+        if !was_low && self.charge.as_deref().is_some_and(is_low) {
+            crate::audio::tell(luneo_beam_synth::Event::Battery);
+        }
         println!("bluetooth: {:04x}:{:04x}: battery {}", self.who.id.0, self.who.id.1, self.charge.as_deref().unwrap_or("not in use"));
         true
     }
