@@ -79,7 +79,7 @@ fn work(data: Option<&[u8]>, seen: &RefCell<Vec<Vec<u8>>>) {
     b.listener(443);
     let there = |port| SocketAddrV4::new(THERE, port);
     let ways = [
-        Way::Tcp(there(23)), Way::Listen(8000), Way::Udp(Some(5000)), Way::Echo, Way::Tls { to: there(443), host: "a.example".into() }, Way::Private { to: there(563), host: "a.example".into() },
+        Way::Tcp(there(23)), Way::Listen(8000), Way::Udp(Some(5000)), Way::Echo, Way::Tls { to: there(443), host: "a.example".into() }, Way::Private { to: there(563), host: "a.example".into() }, Way::Trust { to: there(1965), host: "a.example".into() },
         Way::Ssh { to: there(22), host: "pc".into(), user: "me".into(), command: None, term: "xterm".into(), size: (80, 25) },
     ];
     let lines: Vec<LineId> = ways.into_iter().filter_map(|w| b.lines.open(w).ok()).collect();

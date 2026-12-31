@@ -28,6 +28,7 @@ mod fetch;
 mod filters;
 mod format;
 mod ftp;
+mod gemini;
 mod gopher;
 mod grep;
 mod hdimage;

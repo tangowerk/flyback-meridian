@@ -7,6 +7,7 @@ use crate::{
     cable::{Cable, is_away},
     call,
     commands::{Done, May, launch, may_replace, none, piece},
+    gemini,
     net::find,
     notes,
     parse::Word,
@@ -18,7 +19,7 @@ use crate::{
     work::{Ctx, Res, pause},
 };
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
-use luneo_beam_classic::{flow, gopher::{Address, Item, Kind, menu, plain}, mime, text::{clean, line as shown}};
+use luneo_beam_classic::{flow, gemini::page, gopher::{Address, Item, Kind, menu, plain}, mime, text::{clean, line as shown}};
 use luneo_beam_home::{SocketAddrV4, Way, places};
 use luneo_beam_tty::Key;
 
@@ -29,7 +30,9 @@ const PLACES: &str = "# Places for gopher, a line for each. Name: gopher://addre
     Search with Veronica-2: gopher://gopher.floodgap.com/7/v2/vs\n\
     SDF, homes of many people: gopher://sdf.org/\n\
     Quux, news and a lot more: gopher://gopher.quux.org/\n\
-    Gopherpedia, all of Wikipedia: gopher://gopherpedia.com/\n";
+    Gopherpedia, all of Wikipedia: gopher://gopherpedia.com/\n\
+    Gemini, gopher's younger brother: gemini://geminiprotocol.net/\n\
+    Search in Gemini: gemini://kennedy.gemi.dev/search\n";
 /// Of a menu or a text.
 const LARGEST: usize = 512 << 10;
 /// Pages that are kept to go back to, and bytes of them.
@@ -39,7 +42,7 @@ const MARK: [(u8, &str); 3] = [(BRIGHT, " █▀▀ █▀█ █▀█ █ █ 
 
 fn sign(kind: Kind) -> (u8, char) {
     match kind {
-        Kind::Menu => (CYAN, '►'),
+        Kind::Menu | Kind::Gemini => (CYAN, '►'),
         Kind::Text => (BRIGHT, '≡'),
         Kind::Search => (GREEN, '?'),
         Kind::Picture => (PINK, '☼'),
@@ -48,18 +51,26 @@ fn sign(kind: Kind) -> (u8, char) {
         Kind::Page => (BLUE, '@'),
         Kind::Telnet => (GREEN, '♦'),
         Kind::Fault => (PINK, '!'),
-        Kind::Words => (NORMAL, ' '),
+        Kind::Heading => (BRIGHT, ' '),
+        Kind::Quote => (GREEN, ' '),
+        Kind::Words | Kind::Line | Kind::Drawn => (NORMAL, ' '),
     }
 }
 
-/// A line to the server of an address, that was asked for it, and whether that is out there. `from`: whether the one that has led there is.
-async fn call(ctx: &Ctx, a: &Address, from: Option<bool>) -> Res<(Cable, bool)> {
+/// Where the server of an address is, and whether that is out there. `from`: whether the one that has led there is.
+pub async fn reach(ctx: &Ctx, a: &Address, from: Option<bool>) -> Res<(SocketAddrV4, bool)> {
     let host = find(ctx, &a.host).await.map_err(|why| if why.starts_with(&a.host) { why } else { format!("{}: {why}", a.host) })?;
     let to = SocketAddrV4::new(host, a.port);
     let outside = is_away(ctx, to).await;
     if from == Some(true) && !outside {
         return Err(format!("a server out there leads to {}, into the network at home. If you want to go there, type it", a.place()));
     }
+    Ok((to, outside))
+}
+
+/// A line to it, that was asked for this.
+async fn call(ctx: &Ctx, a: &Address, from: Option<bool>) -> Res<(Cable, bool)> {
+    let (to, outside) = reach(ctx, a, from).await?;
     let mut cable = Cable::on(ctx, &a.place(), to, Way::Tcp(to)).await?;
     cable.send(&a.request().ok_or("that is no address")?);
     Ok((cable, outside))
@@ -107,6 +118,12 @@ async fn rows(body: &Body, columns: usize) -> Vec<Row> {
             continue;
         }
         let (ink, sign) = sign(item.kind);
+        if matches!(item.kind, Kind::Heading | Kind::Quote | Kind::Line | Kind::Drawn) {
+            let mut put = |line: String| all.push(Row::new(ink, line));
+            if item.kind == Kind::Drawn { put(item.name.chars().take(columns).collect()) } else { flow::wrap(&item.name, columns, put) }
+            at += 1;
+            continue;
+        }
         let mut first = true;
         let name = if item.name.trim().is_empty() { "(no name)" } else { item.name.trim() };
         flow::wrap(name, columns.saturating_sub(4), |line| {
@@ -116,6 +133,16 @@ async fn rows(body: &Body, columns: usize) -> Vec<Row> {
         at += 1;
     }
     all
+}
+
+/// What came, or all of it that is kept.
+struct Got {
+    data: Vec<u8>,
+    bytes: usize,
+    outside: bool,
+    at: Address,
+    /// What its server calls it, in Gemini.
+    kind: String,
 }
 
 struct App {
@@ -169,58 +196,88 @@ impl App {
     }
 
     /// All that comes from there, into a file if there is a pen. `None`: somebody didn't want to wait.
-    async fn load(&mut self, a: &Address, from: Option<bool>, mut pen: Option<&mut Pen>) -> Res<Option<(Vec<u8>, usize, bool)>> {
+    async fn load(&mut self, a: &Address, from: Option<bool>, mut pen: Option<&mut Pen>) -> Res<Option<Got>> {
         self.board.note(&format!("calling {}   Esc stops", a.place()));
         self.board.show();
-        let Some(line) = self.board.until(call(&self.ctx, a, from)).await else { return Ok(None) };
-        let (mut cable, outside) = line?;
-        let (mut data, mut n) = (Vec::new(), 0);
-        while !cable.over {
-            let came = match cable.turn().await {
-                Ok(came) => came,
-                // Some hang up like this.
-                Err(_) if pen.is_none() && n > 0 => break,
-                Err(why) => return Err(why),
+        let mut got = Got { data: Vec::new(), bytes: 0, outside: false, at: a.clone(), kind: String::new() };
+        let (mut cable, mut next);
+        if a.gemini {
+            let Some(came) = gemini::travel(&self.ctx, a.clone(), from, Some(&mut self.board)).await? else { return Ok(None) };
+            if came.is_new {
+                self.note = "Never seen before: its certificate is kept, and has to be the same from now on".into();
+            }
+            (cable, next) = (came.cable, Some(came.first));
+            (got.outside, got.at, got.kind) = (came.outside, came.at, came.kind);
+            if pen.is_none() && !got.kind.starts_with("text/") {
+                return Ok(Some(got));
+            }
+        } else {
+            let Some(line) = self.board.until(call(&self.ctx, a, from)).await else { return Ok(None) };
+            ((cable, got.outside), next) = (line?, None);
+        }
+        loop {
+            let came = match next.take() {
+                Some(first) => first,
+                None if cable.over => break,
+                None => match cable.turn().await {
+                    Ok(came) => came,
+                    // Some hang up like this.
+                    Err(_) if pen.is_none() && got.bytes > 0 => break,
+                    Err(why) => return Err(why),
+                },
             };
-            n += came.len();
+            got.bytes += came.len();
             match &mut pen {
                 Some(pen) => pen.add(&came).await?,
-                None => data.extend(came),
+                None => got.data.extend(came),
             }
             if self.board.is_stopped() {
                 return Ok(None);
             }
-            if pen.is_none() && n > LARGEST {
-                data.truncate(LARGEST);
+            if pen.is_none() && got.bytes > LARGEST {
+                got.data.truncate(LARGEST);
                 self.note = format!("That goes on for ever: only the first {} are here. S saves all of it", text::size(LARGEST as u64));
                 break;
             }
             if self.board.is_due() {
-                self.board.note(&format!("{}   Esc stops", text::size(n as u64)));
+                self.board.note(&format!("{}   Esc stops", text::size(got.bytes as u64)));
                 self.board.show();
             }
         }
-        Ok(Some((data, n, outside)))
+        Ok(Some(got))
     }
 
     /// To a menu or a text.
     async fn go(&mut self, a: Address, title: &str, from: Option<bool>) -> Res<()> {
-        let Some((data, bytes, outside)) = self.load(&a, from, None).await? else { return Ok(()) };
+        let Some(got) = self.load(&a, from, None).await? else { return Ok(()) };
+        // Only its server knew what it is.
+        if a.gemini && !got.kind.starts_with("text/") {
+            // It may be somewhere else by now, and somebody out there has led to it.
+            let from = Some(got.outside);
+            return if got.kind.starts_with("image/") { self.look(&got.at, from).await } else { self.save(&got.at, from).await };
+        }
+        let (a, data) = (got.at, got.data);
         if data.is_empty() {
             return Err("there is nothing".into());
         }
         let body = match a.kind() {
             Kind::Menu | Kind::Search => Body::Menu(menu(&data)),
-            Kind::Page => Body::Text(mime::strip(&luneo_beam_classic::text::decode(&data))),
+            Kind::Gemini if got.kind == "text/gemini" => Body::Menu(page(&data, &a)),
+            Kind::Page | Kind::Gemini if a.kind() == Kind::Page || got.kind == "text/html" => Body::Text(mime::strip(&luneo_beam_classic::text::decode(&data))),
             _ => Body::Text(plain(&data)),
         };
+        let heading = match &body {
+            Body::Menu(items) => items.iter().find(|i| i.kind == Kind::Heading && !i.name.is_empty()).map(|i| i.name.clone()),
+            _ => None,
+        };
         let title = match (&a.search, title.is_empty()) {
+            _ if heading.is_some() => heading.unwrap_or_default(),
             (Some(word), _) => format!("{title}: {word}"),
             (None, true) => a.place(),
             (None, false) => title.into(),
         };
         let view = View::new(rows(&body, self.board.columns).await);
-        self.put(Page { address: Some(a), title: clean(&title), body, bytes, outside: Some(outside), view });
+        self.put(Page { address: Some(a), title: clean(&title), body, bytes: got.bytes, outside: Some(got.outside), view });
         Ok(())
     }
 
@@ -241,7 +298,7 @@ impl App {
     async fn open(&mut self, item: Item, from: Option<bool>) -> Res<()> {
         let Some(mut a) = item.to else { return Err("this leads nowhere".into()) };
         if let Some(place) = a.elsewhere() {
-            self.board.choose("Not in gopher", &format!("This is somewhere else: {place}"), &["OK"]).await;
+            self.board.choose("Another protocol", &format!("This is somewhere else: {place}"), &["OK"]).await;
             return Ok(());
         }
         match item.kind {
@@ -250,11 +307,11 @@ impl App {
                 a.search = Some(word);
                 self.go(a, &item.name, from).await
             }
-            Kind::Menu | Kind::Text | Kind::Search | Kind::Page => self.go(a, &item.name, from).await,
+            Kind::Menu | Kind::Text | Kind::Search | Kind::Page | Kind::Gemini => self.go(a, &item.name, from).await,
             Kind::Picture => self.look(&a, from).await,
             Kind::Telnet => self.telnet(&a, from).await,
             Kind::File | Kind::Sound => self.save(&a, from).await,
-            Kind::Words | Kind::Fault => Ok(()),
+            Kind::Words | Kind::Fault | Kind::Heading | Kind::Quote | Kind::Line | Kind::Drawn => Ok(()),
         }
     }
 
@@ -440,7 +497,9 @@ impl App {
             }
             'g' => {
                 if let Some(typed) = self.board.ask("Address:", "", false).await {
-                    self.open(item(Address::parse(&typed)?), None).await?;
+                    // Whoever is in Gemini means a place there.
+                    let is_gemini = self.page().address.as_ref().is_some_and(|a| a.gemini);
+                    self.open(item(typed_address(&typed, is_gemini)?), None).await?;
                 }
             }
             'h' => {
@@ -542,6 +601,10 @@ impl App {
     }
 }
 
+fn typed_address(typed: &str, is_gemini: bool) -> Result<Address, &'static str> {
+    if is_gemini && !typed.contains("://") { Address::parse(&format!("gemini://{}", typed.trim())) } else { Address::parse(typed) }
+}
+
 /// For an address that somebody has typed.
 fn item(a: Address) -> Item {
     let name = if a.kind() == Kind::Search { "search".into() } else { String::new() };
@@ -573,13 +636,21 @@ async fn words(ctx: &Ctx, a: Address, to: Option<String>) -> Res<Input> {
             };
             file = Some((Pen::on(ctx, &to, over, piece(&to)).await, to));
         }
-        let (mut cable, _) = call(ctx, &a, None).await?;
+        let (mut cable, mut next) = if a.gemini {
+            let Some(came) = gemini::travel(ctx, a.clone(), None, None).await? else { return Ok(()) };
+            (came.cable, Some(came.first))
+        } else {
+            (call(ctx, &a, None).await?.0, None)
+        };
         let is_menu = file.is_none() && matches!(a.kind(), Kind::Menu | Kind::Search);
         let mut data = Vec::new();
         let done = loop {
-            let came = match cable.turn().await {
-                Ok(came) => came,
-                Err(why) => break Err(why),
+            let came = match next.take() {
+                Some(first) => first,
+                None => match cable.turn().await {
+                    Ok(came) => came,
+                    Err(why) => break Err(why),
+                },
             };
             match &mut file {
                 Some((pen, _)) => {
@@ -618,20 +689,21 @@ async fn words(ctx: &Ctx, a: Address, to: Option<String>) -> Res<Input> {
     }))
 }
 
-pub async fn gopher(ctx: &Ctx, flags: Flags, words_: Vec<Word>) -> Res<Input> {
-    let first = words_.first().map(|w| Address::parse(&w.text).map_err(|why| format!("{}: {why}", w.text))).transpose()?;
+/// `command`: gopher, or gemini, which only differ in what an address without a protocol means.
+pub async fn gopher(ctx: &Ctx, command: &str, flags: Flags, words_: Vec<Word>) -> Res<Input> {
+    let first = words_.first().map(|w| typed_address(&w.text, command == "gemini").map_err(|why| format!("{}: {why}", w.text))).transpose()?;
     if words_.len() > 1 {
-        return Err(format!("too many words. {}", crate::table::how_to("gopher")));
+        return Err(format!("too many words. {}", crate::table::how_to(command)));
     }
     let to = flags.iter().rfind(|f| f.0 == 'o').map(|f| ctx.whole(&f.1));
     if to.is_some() || !flags.is_empty() || !ctx.screen || ctx.sure {
-        let a = first.ok_or_else(|| format!("which address? {}", crate::table::how_to("gopher")))?;
+        let a = first.ok_or_else(|| format!("which address? {}", crate::table::how_to(command)))?;
         let is_file = to.is_some();
         let work = words(ctx, a, to).await?;
         return if is_file { crate::pack::at_once(work).await } else { Ok(work) };
     }
     let places = notes::load(ctx, FILE).await?.unwrap_or_else(|| PLACES.into());
-    let board = Board::open(ctx, "gopher")?;
+    let board = Board::open(ctx, command)?;
     let mut app = App { ctx: ctx.clone(), pages: vec![start(&places, board.columns).await], board, ahead: Vec::new(), note: String::new(), wanted: String::new(), places };
     if let Some(a) = first
         && let Err(why) = app.open(item(a), None).await
