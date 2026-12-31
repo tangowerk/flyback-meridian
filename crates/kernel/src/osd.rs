@@ -974,6 +974,7 @@ impl Osd {
     fn open_story(&mut self, path: &str) {
         self.play.freeze();
         self.beam.receive(false);
+        self.menu.hush();
         self.type_in = Some(luneo_beam_shell::line_to_run(path));
     }
 

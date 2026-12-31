@@ -7637,6 +7637,109 @@ def test_ssh():
             check_card(SSH_CARD)
 
 
+STORY_CARD = ROOT / "target/test-story-card.img"
+ZORK = ROOT / "target/stories/games/Zork I.z3"
+
+
+def story(again, me, qmp_path, wait, port):
+    """Zork from the list of games, beside a game that is frozen: typed at the device and in a terminal elsewhere, saved, and after the power was cut it goes on."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press, (answered, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
+    me.call(ssh_ports[port])
+    time.sleep(1)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    if not again:
+        press(*typed("run probe"), ENTER)
+        assert wait("it has begun", timeout=60), "no game"
+        assert wait("games and", timeout=20), "list not read"
+        press("=44")
+        assert wait("mode 480p60", timeout=20), "the game keeps the screen"
+        # The bar opens with the menu of the frozen game, and "Games..." is in the one before.
+        press("@1", "m", "@0.5", "l", "@0.3", "G", "o", "@1", "Z", "@0.5", "o")
+        ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
+        there = ssh_test.Terminal(me)
+        # Begun on 25 lines, and it takes the size of the terminal, or the line at the top would be out of sight.
+        there.until(r"\A West of House +Score: 0  Moves: 0\n(.*\n)+There is a small mailbox here\.\n\n>", 60)
+        time.sleep(1)
+        screenshot(qmp_path, "qemu-story")
+        press(*typed("open mailbox"), ENTER)
+        there.until(r"^>open mailbox\nOpening the small mailbox reveals a leaflet\.\n\n>", 30)
+        there.type("read leaflet\r")
+        there.until("WELCOME TO ZORK!", 30)
+        there.type("save\r")
+        there.until(r"Save under which name\? \[1\]", 30)
+        there.type("mailbox\r")
+        there.until(r"\] mailbox\nOk\.\n\n>", 60)
+        there.type("drop leaflet\r")
+        there.until("^Dropped", 30)
+        # It keeps where it is by itself, some seconds later.
+        time.sleep(8)
+        quiet(answered)
+        return
+    there = ssh_test.Terminal(me)
+    there.until("^/", 60)
+    there.type("run zork\r")
+    screen = there.until(r"^>drop leaflet\nDropped\.\n\n>\n+Goes on where you stopped", 60)
+    assert "WELCOME TO ZORK!" in screen, screen
+    there.type("inventory\r")
+    there.until("^You are empty-handed", 30)
+    there.type("restore\r")
+    there.until(r"Go back to which one\? \[mailbox\]", 30)
+    there.type("\r")
+    there.until(r"^Ok\.\n\n>", 60)
+    there.type("inventory\r")
+    there.until("^  A leaflet", 30)
+    # Escape leaves, and the shell is as before.
+    there.type("\x1b")
+    there.until("^/$", 30)
+    there.type("clear; find /saves/STORY -type f\r")
+    one = r"^/saves/STORY/Zork I 119-880429-\w{4}/(last\.auto|mailbox\.qzl) \d+\n"
+    there.until(one + one, 30)
+
+
+def tested(me, _, wait, port):
+    """What the processor of the Z-machine does, in the kernel as on a PC."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    me.call(ssh_ports[port])
+    time.sleep(1)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    there = ssh_test.Terminal(me)
+    there.until("^/", 60)
+    there.type("run czech\r")
+    # More than a page: it waits for a key now and then.
+    for _ in range(12):
+        if "[MORE]" not in there.until(r"\[MORE\]|Last test: quit!", 60):
+            break
+        there.type(" ")
+        time.sleep(0.5)
+    there.until("Passed: 406, Failed: 0, Print tests: 19", 60)
+
+
+def test_story():
+    fill_states(STORY_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        me, tmp = ssh_test.Pc(folder, "me", 0), pathlib.Path(folder, "card")
+        (tmp / "games/story").mkdir(parents=True)
+        (tmp / "ssh").mkdir()
+        shutil.copy(f"{me.key}.pub", tmp / "ssh/authorized_keys")
+        shutil.copy(ROOT / "crates/story/tests/czech.z5", tmp / "games/story/Czech.z5")
+        if ZORK.exists():
+            shutil.copy(ZORK, tmp / "games/story")
+        subprocess.run(["mcopy", "-s", "-i", f"{STORY_CARD}@@1048576", tmp / "games", tmp / "ssh", "::"], check=True)
+        does = [("story tested", functools.partial(tested, me))]
+        if ZORK.exists():
+            does += [("story", functools.partial(story, False, me)), ("story again", functools.partial(story, True, me))]
+        else:
+            print("story: without Zork, which scripts/stories.sh fetches", flush=True)
+        for name, what in does:
+            log = run(name, "keys", "ready", what, ("-drive", f"if=sd,format=raw,file={STORY_CARD}"))
+            assert "PANIC" not in log and "EXCEPTION" not in log, name
+            check_card(STORY_CARD)
+
+
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
 KEYBOARD_CARD = ROOT / "target/qemu-keyboard.img"
 LATE_CARD = ROOT / "target/test-late-card.img"
@@ -8331,7 +8434,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "story", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -8412,7 +8515,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

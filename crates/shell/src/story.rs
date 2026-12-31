@@ -78,7 +78,8 @@ fn size(ctx: &Ctx) -> (usize, usize) {
     let port = ctx.port.borrow();
     match port.terminal {
         Some((columns, rows)) => (columns.clamp(20, 80), rows.saturating_sub(1).clamp(5, 25)),
-        None => (if port.screen >= 60 { 80 } else { 40 }, 25),
+        // As many as the shell has: what is nearer to the edge than those isn't seen on a TV set.
+        None => (port.screen.clamp(32, 80), 25),
     }
 }
 

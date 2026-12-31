@@ -40,7 +40,7 @@ fn time_runs_while_somebody_types() {
     let code = [
         0xE2, 0x17, high, low, 0, 20, 0xE2, 0x17, high, low, 1, 2, 0xE2, 0x17, high, low, 2, b'a', 0xE2, 0x17, high, low, 3, b'b', // storeb
         0xE5, 0x7F, b'a', 0xE5, 0x7F, b'b', // print_char: what is there already stands on the screen
-        0xE4, 0x14, high, low, 0, 5, (ROUTINE / 4 >> 8) as u8, (ROUTINE / 4) as u8, 0x10, // read -> g0
+        0xE4, 0x14, high, low, 0, 5, ((ROUTINE / 4) >> 8) as u8, (ROUTINE / 4) as u8, 0x10, // read -> g0
         0xE6, 0xBF, 0x10, 0xBA, // print_num g0, quit
     ];
     // It counts, says so with a star, and the third time it has had enough.

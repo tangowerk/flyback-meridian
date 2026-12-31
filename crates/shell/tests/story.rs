@@ -110,7 +110,7 @@ fn a_narrow_screen_and_its_colours() {
     let mut d = desk(38);
     says(&mut d, "run moves");
     let s = screen(&d);
-    assert_eq!((s.columns, s.rows), (40, 25));
+    assert_eq!((s.columns, s.rows), (38, 25));
     assert!(s.status[0][0].text.chars().count() <= 38);
     let white = s.colours.clone();
     key(&mut d, F9);

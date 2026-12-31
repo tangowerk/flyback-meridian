@@ -8,3 +8,7 @@ repository.workspace = true
 
 [dependencies]
 luneo-beam-home = { path = "../beam" }
+
+[dev-dependencies]
+luneo-beam-proto = { path = "../proto" }
+luneo-beam-term = { path = "../term" }

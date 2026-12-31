@@ -970,6 +970,8 @@ name = "luneo-beam-story"
 version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
+ "luneo-beam-proto",
+ "luneo-beam-term",
 ]
 
 [[package]]
