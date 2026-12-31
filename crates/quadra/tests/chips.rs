@@ -179,7 +179,7 @@ fn what_is_kept_comes_back() {
     let mut d = Desk::new();
     // The way of a system: place 8A of the long kind, two bytes and then the value, bit by bit on the lines of the first VIA.
     d.put(VIA1 + 0x400, 0x07);
-    let mut send = |d: &mut Desk, bytes: &[u8]| {
+    let send = |d: &mut Desk, bytes: &[u8]| {
         for bit in bytes.iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1)) {
             d.put(VIA1, bit);
             d.put(VIA1, bit | 2);

@@ -16,7 +16,8 @@ fn main() {
     let ms: u64 = args.get(1).map_or(1000, |s| s.parse().unwrap());
     let mut q = Quadra::new(&rom, 32 << 20, 40).unwrap();
     println!("begins at {:08x} after {}", q.cpu.pc(), q.cpu.count);
-    // CD=FILE, CD2=FILE, DISK=FILE: drives 3, 4 and 0. The second CD isn't in its drive before "insert". A disk is only changed in memory.
+    // CD=FILE, CD2=FILE, DISK=FILE: drives 3, 4 and 0. The second CD isn't in its drive before "insert". A disk is only changed in memory, or with
+    // KEEP=FILE written there in the end, all of it. ASKED=1 shows what is asked of the drives.
     let mut files: [Option<std::fs::File>; 7] = Default::default();
     let mut changed = std::collections::HashMap::<(u8, u64), Vec<u8>>::new();
     for (name, number) in [("DISK", 0), ("CD", 3), ("CD2", 4)] {
@@ -26,8 +27,15 @@ fn main() {
             files[number] = Some(file);
         }
     }
+    let is_shown = std::env::var("ASKED").is_ok();
     let mut serve = |q: &mut Quadra| {
         while let Some((drive, asked)) = q.asked() {
+            if is_shown {
+                match asked {
+                    Asked::Read { from, len } => println!("  drive {drive}: {} from {from}", len / 512),
+                    Asked::Write { from, data } => println!("  drive {drive}: {} to {from}", data.len() / 512),
+                }
+            }
             let file = files[drive as usize].as_ref().unwrap();
             let data = match asked {
                 Asked::Read { from, len } => {
@@ -168,5 +176,12 @@ fn main() {
     }
     if let Some(f) = args.get(2) {
         shot(&q, f);
+    }
+    if let (Ok(f), Ok(disk)) = (std::env::var("KEEP"), std::env::var("DISK")) {
+        std::fs::copy(disk, &f).unwrap();
+        let file = std::fs::File::options().write(true).open(f).unwrap();
+        for ((_, sector), data) in changed.iter().filter(|c| c.0.0 == 0) {
+            file.write_all_at(data, sector * 512).unwrap();
+        }
     }
 }
