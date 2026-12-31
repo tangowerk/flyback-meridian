@@ -1700,7 +1700,7 @@ async fn copy_one(ctx: &Ctx, f: &Found, to: &str, several: bool, done: &mut Done
     done.time = f.entry.time;
     {
         let progress = &mut ctx.port.borrow_mut().progress;
-        (progress.name, progress.at, progress.size) = (f.entry.name.clone(), 0, f.entry.size);
+        (progress.name, progress.at, progress.size, progress.files) = (f.entry.name.clone(), 0, f.entry.size, done.files);
     }
     let begun = done.fresh.as_ref().is_some_and(|n| n.begun.as_deref() == Some(to));
     let may = match begun {

@@ -453,6 +453,21 @@ fn until(d: &mut Desk, files: usize) {
     panic!("nothing is copied: {}", text(d));
 }
 
+/// Also files without contents are counted while it goes on.
+#[test]
+fn empty_files_are_counted() {
+    let mut d = desk(many(60, 0), 80);
+    begin(&mut d, "mc /home /usb/STICK");
+    d.world.slow = 40;
+    press_only(&mut d, f(5));
+    press_only(&mut d, ENTER);
+    until(&mut d, 30);
+    turns(&mut d, 200);
+    let text = text(&d);
+    let n: usize = text.split("/60").next().and_then(|t| t.rsplit(' ').next()).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{text}"));
+    assert!((25..60).contains(&n), "{text}");
+}
+
 #[test]
 fn stops_and_goes_on() {
     let mut d = desk(many(30, 900_000), 80);
