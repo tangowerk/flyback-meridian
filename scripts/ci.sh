@@ -37,6 +37,8 @@ test)
     ;;
 qemu)
     scripts/stories.sh
+    # All of the lock file: the tests build apps as other people do, without the network, and nothing else here needs what those take.
+    cargo fetch --locked --quiet
     scripts/qemu-test.py
     scripts/emu-qemu-test.py
     scripts/usb-qemu-test.py
