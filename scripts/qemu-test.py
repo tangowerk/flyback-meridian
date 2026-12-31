@@ -7324,7 +7324,7 @@ class Waits:
 
 def turns(wait, ask, waits):
     """The longest turn of the main loop since the last call, in ms, and the whole answer. What the computer may have added to it doesn't count: the
-    longest wait for a processor in that time."""
+    longest wait for a processor or for its disk in that time."""
     all_said = lambda: re.findall(r'WORLD turns\| = Ok\("(\d+) us(.*?)"\)', wait.log())
     before = len(all_said())
     ask("turns|", 'Ok("')
@@ -7335,7 +7335,7 @@ def turns(wait, ask, waits):
         time.sleep(0.02)
     said = all_said()[before]
     away, disk = waits.longest()
-    return int(said[0]) / 1000 - away, f"{said[0]} us{said[1]}" + (f", QEMU had no processor for {away:.0f} ms" if away else "") + (f", waited {disk:.0f} ms for a disk" if disk else "")
+    return int(said[0]) / 1000 - max(away, disk), f"{said[0]} us{said[1]}" + (f", QEMU had no processor for {away:.0f} ms" if away else "") + (f", waited {disk:.0f} ms for a disk" if disk else "")
 
 
 def hostile(qmp_path, wait, port):
