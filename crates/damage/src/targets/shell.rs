@@ -5,10 +5,12 @@ use crate::Target;
 use crate::common::Fake;
 use luneo_beam_home::Kind;
 use luneo_beam_shell::{Layout, Shell};
+use std::{cell::RefCell, rc::Rc};
 
 pub const ALL: &[Target] = &[
     Target { name: "script", seeds: scripts, run: script, longest: 2 * KB, memory: 64 * MB, cases: 400 },
     Target { name: "tools", seeds: tools, run: tool, longest: 4 * KB, memory: 64 * MB, cases: 400 },
+    Target { name: "errand", seeds: errands, run: errand, longest: 2 * KB, memory: 64 * MB, cases: 400 },
 ];
 
 fn scripts() -> Vec<Vec<u8>> {
@@ -92,6 +94,35 @@ fn tools() -> Vec<Vec<u8>> {
     all.push(b"\x25begin 644 x\n#86)C\n`\nend\n".to_vec());
     all.push(b"\x2a\xff\xfea\0\x3d\xd8\x00\xde".to_vec());
     all
+}
+
+/// Commands that aren't in the kernel: what their program says to the shell. One of the things it says is another one.
+const ERRANDS: [&str; 4] = ["printf '1p\\na\\nx\\n.\\nw b\\n' | ed a.txt", "ed a.txt", "diff file a.txt | patch file b", "finger x@10.0.0.1"];
+const MOST_SAID: u8 = 12;
+
+fn errands() -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    for (i, line) in ERRANDS.into_iter().enumerate() {
+        let said = Rc::new(RefCell::new(Vec::new()));
+        let (mut world, put) = (world(b"a 1\nb 23\n"), said.clone());
+        world.meddles = Some(Box::new(move |bytes| put.borrow_mut().push(bytes.clone())));
+        run(&mut world, line);
+        all.extend(said.take().iter().zip(0..MOST_SAID).map(|(bytes, n)| [&[i as u8, n][..], bytes].concat()));
+    }
+    all
+}
+
+fn errand(data: &[u8]) {
+    let mut input = Input(data);
+    let (line, at) = (ERRANDS[input.byte() as usize % ERRANDS.len()], input.byte() % MOST_SAID);
+    let (mut world, new, mut n) = (world(b"a 1\nb 23\n"), input.0.to_vec(), 0);
+    world.meddles = Some(Box::new(move |bytes| {
+        if n == at {
+            bytes.clone_from(&new);
+        }
+        n = n.saturating_add(1);
+    }));
+    run(&mut world, line);
 }
 
 fn tool(data: &[u8]) {

@@ -5,8 +5,8 @@
 use crate::{
     board::{AT_ONCE, BLUE, BRIGHT, Board, CYAN, DIM, GREEN, Hand, NORMAL, PINK, Row, View, YELLOW, flowed, is_escape},
     cable::{Cable, is_away},
-    call,
-    commands::{Done, May, launch, may_replace, none, piece},
+    commands::{Done, May, may_replace, none, piece},
+    errand::{Favour, favour},
     gemini,
     net::find,
     notes,
@@ -327,14 +327,10 @@ impl App {
         let ending = kinds.iter().find(|k| head.starts_with(k.0)).ok_or("that is no picture that can be shown. S saves it")?.1;
         let to = format!("{PLACE}.{ending}");
         self.ctx.replace(PLACE, &to).await?;
-        let found = self.ctx.find(&to).await?;
         self.board.leave();
-        let shown = launch(&self.ctx, found).await;
-        self.ctx.port.borrow_mut().leaving = false;
-        // From here on this only goes on once the picture isn't in front any more.
-        crate::work::pause().await;
+        let shown = favour(&self.ctx, Favour::Launch(to)).await;
         self.board.take();
-        shown.map(|_| ())
+        shown
     }
 
     async fn telnet(&mut self, a: &Address, from: Option<bool>) -> Res<()> {
@@ -350,8 +346,7 @@ impl App {
         self.board.leave();
         // Some say the port of gopher for it.
         let port = if a.port == luneo_beam_classic::gopher::PORT { 23 } else { a.port };
-        let words = [to.ip().to_string(), port.to_string()].map(|text| Word { text, quoted: true }).into();
-        let done = call::telnet(&self.ctx, Vec::new(), words, Some(&a.host)).await;
+        let done = favour(&self.ctx, Favour::Telnet { address: to.ip().to_string(), port, name: a.host.clone() }).await;
         self.board.take();
         done
     }

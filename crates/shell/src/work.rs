@@ -213,6 +213,11 @@ pub struct Port {
     pub phone: Option<crate::phone::Phone>,
     /// Who works here sits elsewhere, and hears nothing.
     pub far: bool,
+    /// A command in a program of its own wants the shell to do this for it (`errand`), and how it went.
+    pub favour: Option<crate::errand::Favour>,
+    pub favoured: Option<Res<()>>,
+    /// What the clipboard gets if such a command is stopped now.
+    pub rescue: Option<String>,
 }
 
 impl Port {
@@ -257,6 +262,19 @@ pub const ZERO: &str = "/dev/zero";
 
 /// Lets the main loop have a turn.
 pub async fn pause() {
+    let mut waited = false;
+    poll_fn(|cx| {
+        if core::mem::replace(&mut waited, true) {
+            return Ready(());
+        }
+        // Whoever only runs when there is something to do (`errand`) goes on at once.
+        cx.waker().wake_by_ref();
+        Pending
+    }).await
+}
+
+/// The same for whoever has nothing to do until somebody does something.
+pub async fn idle() {
     let mut waited = false;
     poll_fn(|_| if core::mem::replace(&mut waited, true) { Ready(()) } else { Pending }).await
 }

@@ -10,7 +10,7 @@ use crate::{
     streams::Input,
     table::{Flags, how_to},
     text,
-    work::{Ctx, Res, pause},
+    work::{Ctx, Res, idle},
 };
 use alloc::{collections::{BTreeMap, VecDeque}, format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_classic::{irc::{Incoming, Message, PORT, SECURE, command, ctcp, folded, is_channel, is_nick, is_target, names, pieces, plain, same, spans}, text::clean};
@@ -663,7 +663,7 @@ impl App {
                     Err(why) => self.lost(&why).await,
                 }
             } else {
-                pause().await;
+                idle().await;
             }
             for _ in 0..AT_ONCE {
                 let Some(m) = self.from.message() else { break };

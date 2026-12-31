@@ -1,0 +1,32 @@
+# A workspace of its own: it only builds for aarch64-unknown-none (scripts/apps.sh), with its own profile.
+[package]
+name = "luneo-beam-commands"
+description = "Commands of luneo-beam's shell that aren't in the kernel: a program like those that people bring, but Beam's own"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/tangowerk/luneo-beam"
+publish = false
+
+[dependencies]
+luneo-beam-heap = { path = "../heap" }
+luneo-beam-process = { path = "../process" }
+luneo-beam-shell = { path = "../shell" }
+
+[[bin]]
+name = "commands"
+path = "src/main.rs"
+test = false
+bench = false
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package.luneo-beam-shell]
+opt-level = "z"

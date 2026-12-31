@@ -814,6 +814,7 @@ dependencies = [
  "luneo-beam-emu",
  "luneo-beam-heap",
  "luneo-beam-home",
+ "luneo-beam-process",
  "luneo-beam-proto",
  "luneo-beam-systems",
  "luneo-beam-tune",
@@ -1073,6 +1074,7 @@ name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
  "beam-app",
+ "luneo-beam-app",
  "luneo-beam-classic",
  "luneo-beam-files",
  "luneo-beam-games",

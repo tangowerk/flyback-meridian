@@ -457,6 +457,12 @@ def make_card(card=CARD, mb=64):
     subprocess.run(["mcopy", "-i", f"{card}@@1048576", ROOT / "boot/config.txt", ROOT / "target/kernel8.img", "::"], check=True)
 
 
+def add_commands(card):
+    """The shell's commands that aren't in the kernel."""
+    subprocess.run(["mmd", "-D", "s", "-i", f"{card}@@1048576", "::apps"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["mcopy", "-D", "o", "-i", f"{card}@@1048576", ROOT / "target/apps/commands.app", "::apps/"], check=True)
+
+
 def card_file(name):
     return subprocess.run(["mtype", "-i", CARD_FILES, f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
 
@@ -610,7 +616,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("https", "mac", "neogeo", "pc", "radio", "vectrex", "weather", "ringlet")}
+        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "vectrex", "weather", "ringlet")}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -3188,6 +3194,7 @@ def classics(qmp_path, wait, port):
 
 def test_classics():
     make_card(CLASSICS_CARD)
+    add_commands(CLASSICS_CARD)
     log = run("classics", "keys", "ready", classics, ("-drive", f"if=sd,format=raw,file={CLASSICS_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
     check_card(CLASSICS_CARD)
@@ -6570,7 +6577,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | https.app, mac.app, vectrex.app are missing: ')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | commands.app, https.app, mac.app, vectrex.app are missing: ')
     ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
@@ -6719,7 +6726,7 @@ def other_beams(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | strange.app has another app in it | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | https.app, mac.app, neogeo.app, pc.app, vectrex.app are missing: update Beam again, or copy them into /apps")')
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | commands.app, https.app, mac.app, neogeo.app, pc.app, vectrex.app are missing: update Beam again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
@@ -6746,8 +6753,8 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: https.app, mac.app, neogeo.app, pc.app, radio.app, vectrex.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("https.app, mac.app, neogeo.app, pc.app, radio.app, vectrex.app, weather.app are missing: ')
+    assert wait("apps: commands.app, https.app, mac.app, neogeo.app, pc.app, radio.app, vectrex.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("commands.app, https.app, mac.app, neogeo.app, pc.app, radio.app, vectrex.app, weather.app are missing: ')
     for path, name in (("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Beam again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')
@@ -7060,7 +7067,7 @@ def others(server, qmp_path, wait, port):
     web.asked.clear()
     ask(f"detour|10.0.2.2:{server.server_port}", "Ok")
     until_said("remarks|/apps", 'Ok("')
-    ask("remarks|/apps", 'Ok("' + " | ".join(OTHERS_SAID) + ' | https.app, ')
+    ask("remarks|/apps", 'Ok("' + " | ".join(OTHERS_SAID) + ' | commands.app, https.app, ')
     ask("start|/apps/hello", 'Ok("done")')
     assert wait("/apps/hello.app: by others (\"Somebody\")"), "not by others"
     until_said("read|/hello/most", 'Ok("')
@@ -8463,6 +8470,7 @@ def test_tools():
         subprocess.run([tool, "cc", ROOT / "examples/life/life.c", "-lcurses", "-o", folder / "lifegnu"], env={**os.environ, "BEAM_CC": "aarch64-linux-gnu-gcc"}, check=True)
     (folder / "short").write_bytes((folder / "trial").read_bytes()[:5000])
     make_card(TOOLS_CARD)
+    add_commands(TOOLS_CARD)
     files = f"{TOOLS_CARD}@@1048576"
     subprocess.run(["mmd", "-i", files, "::games", "::home", "::home/bin", "::system", "::system/ssh"], check=True)
     subprocess.run(["mcopy", "-i", files, *(folder / name for name in ("trial", "life", "hello", "short", "lifegnu")[: 4 + GNU]), "::home/bin"], check=True)
@@ -8492,8 +8500,8 @@ def story(again, me, qmp_path, wait, port):
         assert wait("games and", timeout=20), "list not read"
         press("=44")
         assert wait("mode 480p60", timeout=20), "the game keeps the screen"
-        # The bar opens with the menu of the frozen game, and "Games..." is in the one before.
-        press("@1", "m", "@0.5", "l", "@0.3", "G", "o", "@1", "Z", "@0.5", "o")
+        # The bar opens with the menu of the frozen game, and "Games..." is the first in the one before.
+        press("@1", "m", "@0.5", "l", "@0.3", "o", "@1", "Z", "@0.5", "o")
         ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
         there = ssh_test.Terminal(me)
         # Begun on 25 lines, and it takes the size of the terminal, or the line at the top would be out of sight.
@@ -8557,6 +8565,7 @@ def tested(me, _, wait, port):
 
 def test_story():
     fill_states(STORY_CARD)
+    add_commands(STORY_CARD)
     with tempfile.TemporaryDirectory() as folder:
         me, tmp = ssh_test.Pc(folder, "me", 0), pathlib.Path(folder, "card")
         (tmp / "games/story").mkdir(parents=True)
@@ -9472,6 +9481,8 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh", "others"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
+elif {"classics", "story", "tools"} & set(sys.argv[1:]):
+    subprocess.run([ROOT / "scripts/apps.sh", "commands"], check=True, stdout=subprocess.DEVNULL)
 if not sys.argv[1:] or "https" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 for name, features in KERNELS.items():

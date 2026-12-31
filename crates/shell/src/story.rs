@@ -10,7 +10,7 @@ use crate::{
     path,
     safe::Writer,
     text,
-    work::{Ctx, Found, Out, Res, pause, says},
+    work::{Ctx, Found, Out, Res, idle, pause, says},
 };
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use luneo_beam_home::{Entry, Ink, Kind};
@@ -254,7 +254,7 @@ impl Table {
             if self.player.is_fresh() && self.player.is_waiting() && self.now() > self.used + IDLE {
                 self.keep(false).await;
             }
-            pause().await;
+            if self.player.is_waiting() { idle().await } else { pause().await }
         }
     }
 

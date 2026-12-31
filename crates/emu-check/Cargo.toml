@@ -20,6 +20,7 @@ luneo-beam-tune = { path = "../tune", features = ["make"] }
 [dev-dependencies]
 luneo-beam-app = { path = "../app" }
 luneo-beam-heap = { path = "../heap" }
+luneo-beam-process = { path = "../process" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-zip = { path = "../zip" }
 lz4_flex = { version = "0.14.2", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }

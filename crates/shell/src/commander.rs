@@ -1037,7 +1037,7 @@ impl Commander {
         let is_game = matches!(found.entry.kind, Kind::Game | Kind::State);
         if crate::story::is_one(&found) && is_game {
             let ctx = self.ctx.clone();
-            self.lend(async move { crate::story::play(&ctx, &found).await }).await;
+            self.lend(async move { crate::errand::here::story(&ctx, &found).await }).await;
         } else if is_game || luneo_beam_systems::has_ending(name, "app") {
             let (ctx, path) = (self.ctx.clone(), found.path.clone());
             // While it is in front nothing here runs, and then it goes on from this line.

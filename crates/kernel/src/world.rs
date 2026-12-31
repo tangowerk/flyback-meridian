@@ -1266,6 +1266,14 @@ impl World for Turn<'_> {
         [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room), ("Tools", tools.0, tools.1)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
     }
 
+    fn helper(&mut self, name: &str) -> Answer<Option<String>> {
+        self.shelf.app(name).map_ok(|file| file.map(|f| f.path))
+    }
+
+    fn is_ours(&mut self, name: &str, sum: &[u8; 32]) -> Answer<bool> {
+        self.shelf.is_ours(name, sum).map(Ok)
+    }
+
     fn start_tool(&mut self, file: &Arc<Vec<u8>>, begin: &Begin) -> Answer<u32> {
         self.beam.tools.start(file, begin)
     }

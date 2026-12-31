@@ -6,7 +6,7 @@ use crate::{
     call::{Call, Did},
     net::SECOND,
     path,
-    work::{Ctx, Out, Res, pause},
+    work::{Ctx, Out, Res, idle, pause},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::{future::Future, pin::pin, task::Poll};
@@ -220,7 +220,7 @@ impl Board {
             if let Some(hand) = self.hand() {
                 return hand;
             }
-            pause().await;
+            idle().await;
         }
     }
 

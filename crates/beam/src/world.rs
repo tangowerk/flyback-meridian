@@ -375,6 +375,10 @@ pub trait World {
     /// comes back when it is frozen or ends.
     fn start(&mut self, path: &str) -> Answer<()>;
     fn guest(&self) -> Option<Guest>;
+    /// Only its folder.
+    fn guest_at(&mut self) -> Option<String> {
+        self.guest().map(|g| g.folder)
+    }
     /// Why the guest that isn't there any more crashed, once; `None` if somebody ended it.
     fn crash(&mut self) -> Option<String>;
     /// One guest makes way for another, or ends: who is there in the end isn't known yet.
@@ -423,6 +427,18 @@ pub trait World {
     fn resize_tool(&mut self, _id: u32, _size: (u16, u16)) {}
     /// Nobody will ask for it any more, whether it is over or not.
     fn end_tool(&mut self, _id: u32) {}
+
+    /// The file of a helper of Beam, and whether it is one that Beam knows (`sum`: SHA-256 of all of it).
+    fn helper(&mut self, _name: &str) -> Answer<Option<String>> {
+        Poll::Ready(Ok(None))
+    }
+    fn is_ours(&mut self, _name: &str, _sum: &[u8; 32]) -> Answer<bool> {
+        Poll::Ready(Ok(false))
+    }
+    /// For a command in such a file: more of what comes through the pipe. `None`: that was all.
+    fn fed(&mut self) -> Answer<Option<Vec<u8>>> {
+        Poll::Ready(Ok(None))
+    }
 
     /// The start screen instead of the shell, until somebody presses a key.
     fn intro(&mut self);
