@@ -3182,6 +3182,10 @@ def classics(qmp_path, wait, port):
             assert time.monotonic() < end, f"{what}: {irc.said}"
             time.sleep(0.1)
 
+    press(*typed("ringlet"), ENTER)
+    assert wait("it has begun", timeout=60), "no game"
+    time.sleep(2)
+    press(F11, "@1")
     # With the whole screen: a line typed there, one from the server that is answered, and the way out.
     press(*typed(f"irc -n beamtest 10.0.2.2:{ports['irc']} tv"), ENTER)
     until("the channel", lambda: "JOIN #tv" in irc.said and any(s.startswith("PONG") for s in irc.said))
@@ -3189,9 +3193,17 @@ def classics(qmp_path, wait, port):
     until("a word", lambda: "PRIVMSG #tv :hello" in irc.said)
     time.sleep(1)
     screenshot(qmp_path, "qemu-irc")
+    # A game is in front meanwhile: the server hears that somebody is there, or it would hang up.
+    press(*typed("later"), ENTER, "@0.5", F11)
+    front = lambda: answered("opened|", 'Ok("1 /open/Ringlet front picture', 1)
+    until("the game", front)
+    until("an answer from behind the game", lambda: "PONG :behind" in irc.said)
+    assert front(), "the game isn't in front any more"
+    press(F11, "@1")
     press(*typed("/quit"), ENTER)
     until("the end", lambda: "QUIT" in irc.said)
     time.sleep(1.5)
+    press(*typed("end"), ENTER, "@1")
     press(*typed(f"gopher 10.0.2.2:{ports['gopher']}"), ENTER)
     time.sleep(3)
     screenshot(qmp_path, "qemu-gopher")
@@ -8391,6 +8403,12 @@ def tools(me, wait, port):
     said("yes | trial upper | head -n 3", "Y\nY\nY\n")
     said("seq 20000 | trial upper | trial upper | tail -n 1", "20000\n")
     said("for i in 1 2 3 4 5 6 7 8 9 10; do echo a$i | trial upper; done | wc -l", "10\n")
+    # The shell's own that aren't in the kernel (crates/shell/src/errand): nobody is asked for anything, from here neither, and what is wrong is said.
+    said("echo pear > p.txt; for i in 1 2 3 4 5 6 7 8 9 10; do printf 'a\\n'$i'\\n.\\nw\\n' | ed -s p.txt; done; tail -n 1 p.txt; wc -l < p.txt; rm p.txt", "10\n11\n")
+    said("seq 9 > o; seq 9 | sed s/5/x/ > n; diff -u o n | patch o; cmp o n && echo same; rm o n", "patching file o\nsame\n")
+    said("mv /apps/commands.app /apps/c; ed -s s.txt < /dev/null; echo $?", "2\n", r"ed: commands\.app is missing: update Beam again, or copy the one of this Beam into /apps\n")
+    said("cp /home/bin/hello /apps/commands.app; ed -s s.txt < /dev/null", "", r"ed: commands\.app can't be used \(.*\): update Beam again, or copy .*\n", 2)
+    said("rm /apps/commands.app; mv /apps/c /apps/commands.app; echo here | ed -s 2>&1", "?\n", "", 1)
     # In Rust, and with glibc or musl, whichever the compiler has.
     said("ls /home/bin | hello - | head -n 1", "   1  hello\n")
     # Files: large ones, too, and changed in the middle.
@@ -9072,6 +9090,7 @@ AUTOEXEC_CARD = ROOT / "target/test-autoexec-card.img"
 def test_autoexec():
     """/home/autoexec.sh runs without anybody, and is left out: once after a start that ended in it, on a trial, with Shift, and by the switch."""
     fill_states(AUTOEXEC_CARD)
+    add_commands(AUTOEXEC_CARD)
     card = f"{AUTOEXEC_CARD}@@1048576"
     has = lambda path: subprocess.run(["mtype", "-i", card, f"::{path}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
     begins, over = "autoexec: begins", "autoexec: noted that it is over: Ok"
@@ -9139,7 +9158,10 @@ def test_autoexec():
         f.write(has("config.txt"))
         f.flush()
         subprocess.run(["mcopy", "-i", card, f.name, "::tryboot.txt"], check=True)
-    start("to its end", "x=5\nnosuch\necho $x > /home/out.txt\n", through)
+    # With commands that aren't in the kernel, for which nobody can be asked.
+    lines = "for i in 1 2 3; do printf 'a\\n'$i'\\n.\\nw /home/ed.txt\\n' | ed -s /home/ed.txt; done\n"
+    start("to its end", f"x=5\nnosuch\necho 0 > /home/ed.txt\n{lines}echo $x > /home/out.txt\n", through)
+    assert has("home/ed.txt") == b"0\n1\n2\n3\n", has("home/ed.txt")
     assert has("home/out.txt") == has("home/typed.txt") == b"5\n" and not has("system/begun.txt"), "its values are gone"
     # The power goes while a game runs that it has just started.
     start("a game", game, plays)
@@ -9501,7 +9523,7 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh", "others"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
-elif {"classics", "story", "tools"} & set(sys.argv[1:]):
+elif {"autoexec", "classics", "story", "tools"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", "commands"], check=True, stdout=subprocess.DEVNULL)
 if not sys.argv[1:] or "https" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)

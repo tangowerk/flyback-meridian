@@ -20,12 +20,12 @@ fn desk() -> Desk {
 fn only_beams_own() {
     let mut d = desk();
     d.world.commands = None;
-    assert_eq!(d.run("ed a.txt"), "ed: commands.app is missing. It comes with every update of Beam, and belongs into /apps");
+    assert_eq!(d.run("ed a.txt"), "ed: commands.app is missing: update Beam again, or copy the one of this Beam into /apps");
     d.world.commands = Some(commands_app());
     d.world.ours = false;
-    assert_eq!(d.run("ed a.txt"), "ed: commands.app isn't the one of this Beam. It comes with every update of Beam, and belongs into /apps");
+    assert_eq!(d.run("ed a.txt"), "ed: commands.app isn't the one of this Beam: update Beam again, or copy the one of this Beam into /apps");
     d.world.commands = Some(b"BEAMAPP but damaged".into());
-    assert!(d.run("ed a.txt").starts_with("ed: commands.app can't be used: "), "{}", d.last());
+    assert!(d.run("ed a.txt").starts_with("ed: commands.app can't be used ("), "{}", d.last());
     assert_eq!(d.world.begun.len(), 0);
     // Once it was looked at it is kept, but not for one that has changed since.
     d.world.commands = Some(commands_app());

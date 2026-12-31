@@ -12,7 +12,8 @@ case "${1:-}" in
     test) deps+=(mtools dosfstools exfatprogs python openssh openssl samba) ;;
     # clang: ring, for https.app.
     qemu) deps+=(clang qemu-system-aarch64 qemu-user qemu-hw-usb-redirect python openssh dtc mtools dosfstools exfatprogs ffmpeg samba zig aarch64-linux-gnu-gcc aarch64-linux-gnu-glibc) ;;
-    image) deps+=(clang mtools dosfstools python zip) ;;
+    # qemu-user: the C compiler for the card builds its own small library.
+    image) deps+=(clang mtools dosfstools python zip qemu-user) ;;
     *) sed -n '2,5p' "$0"; exit 2 ;;
 esac
 pacman -Syu --noconfirm --needed "${deps[@]}" >/dev/null
@@ -53,6 +54,8 @@ image)
     # Built for the image just now. In one file: GitHub takes none whose name ends with .app.
     apps=$(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps)
     (cd target/apps && zip -q -9 "$out/apps.zip" $(printf '%s.app ' $apps))
+    # Rogue and the C compiler of the image, for cards that are there already, and the source of the compiler, which its licence wants beside it.
+    cp target/programs.zip target/tcc/tinycc-source.tar.gz "$out/"
     (cd target && zip -q -9 "$out/luneo-beam.img.zip" luneo-beam.img)
     rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl >/dev/null
     scripts/pc-tools.sh "$out"

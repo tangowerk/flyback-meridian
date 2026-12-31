@@ -35,7 +35,7 @@ if [ ! -f "$musl/lib/libc.a" ]; then
         cd "$work/musl"
         # Zig brings a library of its own, which this is instead of.
         ./configure --target=aarch64-linux-musl --prefix="$musl" --syslibdir="$musl/lib" --disable-shared --disable-wrapper \
-            CC="$BEAM_CC cc -target aarch64-linux-musl -fno-sanitize=undefined" AR="$BEAM_CC ar" RANLIB="$BEAM_CC ranlib" LIBCC=" " > configure.log
+            CC="$BEAM_CC cc -target aarch64-linux-musl -fno-sanitize=undefined -g0 -s" AR="$BEAM_CC ar" RANLIB="$BEAM_CC ranlib" LIBCC=" " > configure.log
         make -s -j"$(nproc)" install > make.log 2>&1 || { tail -n 30 make.log >&2; exit 1; }
         cp COPYRIGHT "$musl/"
     )
@@ -58,6 +58,12 @@ cp crates/tool/kit/curses.h "$own/include/"
 cp "$musl"/lib/{crt1.o,crti.o,crtn.o,libc.a} "$own/lib/"
 cp "$work/src/COPYING" "$own/licences/tcc.txt"
 cp "$musl/COPYRIGHT" "$own/licences/musl.txt"
+cat > "$own/licences/source.txt" <<END
+tcc is TinyCC, commit $commit, with small changes for Beam. It is free software under the GNU Lesser General Public
+License, version 2.1 or later: tcc.txt. Its source with these changes is beside each release of luneo-beam as tinycc-source.tar.gz:
+https://github.com/tangowerk/luneo-beam/releases
+The C library in lib and most of include is musl $musl_version, unchanged: musl.txt.
+END
 
 made=$work/made
 cc -DC2STR "$work/src/conftest.c" -o "$made/c2str"
@@ -70,12 +76,15 @@ echo '#define TCC_VERSION "0.9.28rc"' > "$made/config.h"
 # Its own small library, and the curses, made by itself.
 tcc=(qemu-aarch64 "$card/home/bin/tcc" "-B$own")
 objects=()
-for file in "$work"/src/lib/{lib-arm64.c,stdatomic.c,atomic.S,builtin.c,alloca.S,dsohandle.c,armflush.c}; do
+for file in "$work"/src/lib/{lib-arm64.c,stdatomic.c,builtin.c,alloca.S,dsohandle.c,armflush.c}; do
     object=$made/$(basename "${file%.*}").o
-    "${tcc[@]}" -c "$file" "-I$work/src" -o "$object"
+    # Its name is in there: without the folder of this PC.
+    (cd "$work/src/lib" && "${tcc[@]}" -c "$(basename "$file")" -I.. -o "$object")
     objects+=("$object")
 done
-"${tcc[@]}" -ar rcs "$own/lib/libtcc1.a" "${objects[@]}"
+# Instead of the one from GCC.
+"$app" cc -c -O2 -g0 -ffreestanding -fno-stack-protector -mno-outline-atomics -Wno-unused-parameter scripts/tcc/atomic.c -o "$made/atomic.o"
+"${tcc[@]}" -ar rcs "$own/lib/libtcc1.a" "${objects[@]}" "$made/atomic.o"
 "${tcc[@]}" -c crates/tool/kit/curses.c -Icrates/tool/kit -o "$made/curses.o"
 "${tcc[@]}" -ar rcs "$own/lib/libcurses.a" "$made/curses.o"
 # libm and the like are in musl's libc.
@@ -83,18 +92,20 @@ for name in m pthread rt; do printf '!<arch>\n' > "$own/lib/lib$name.a"; done
 
 "${tcc[@]}" examples/hello-c/hello.c -o "$made/hello"
 "${tcc[@]}" examples/life/life.c -lcurses -o "$made/life"
+"${tcc[@]}" scripts/tcc/atomic-test.c -lpthread -o "$made/atomic"
 [ "$(qemu-aarch64 "$made/hello" Kim)" = "Hello, Kim!" ]
+[ "$(qemu-aarch64 "$made/atomic")" = "1 0 7 -240000 128 43392 80000 7" ]
 "$app" check "$made/life"
 
 # The source: TinyCC as it was, what is changed in it, and what builds it. The same each time.
 rm -rf "$work/source"
 mkdir -p "$work/source/tinycc-for-beam"
 git -C "$work/src" archive --format=tar --prefix=tinycc-for-beam/tinycc/ "$commit" | tar -xf - -C "$work/source"
-cp scripts/tcc/beam.patch scripts/tcc/build.sh "$work/source/tinycc-for-beam/"
+cp scripts/tcc/beam.patch scripts/tcc/build.sh scripts/tcc/atomic.c "$work/source/tinycc-for-beam/"
 cat > "$work/source/tinycc-for-beam/README.txt" <<END
 The source of the C compiler tcc on the card image of luneo-beam: TinyCC, $from,
 commit $commit, under the LGPL-2.1-or-later (tinycc/COPYING).
-beam.patch is what is changed in it, build.sh how it was built: scripts/tcc/build.sh in https://github.com/tangowerk/luneo-beam,
+beam.patch is what is changed in it, atomic.c is there instead of tinycc/lib/atomic.S, build.sh how it was built: scripts/tcc/build.sh in https://github.com/tangowerk/luneo-beam,
 where it finds what else it needs. The C library beside it on the card is musl $musl_version (MIT), https://musl.libc.org, unchanged.
 END
 tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C "$work/source" tinycc-for-beam | gzip -n -9 > "$work/tinycc-source.tar.gz"

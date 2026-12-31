@@ -73,7 +73,7 @@ pub(crate) async fn story(ctx: &Ctx, found: &Found) -> Res<()> {
 
 /// The program, if it is there and Beam's own. What people hear if not says what to do.
 async fn file(ctx: &Ctx, command: &str) -> Res<Arc<Vec<u8>>> {
-    let missing = |why: &str| format!("{command}: {FILE}.app {why}. It comes with every update of Beam, and belongs into /apps");
+    let missing = |why: &str| format!("{command}: {FILE}.app {why}: update Beam again, or copy the one of this Beam into /apps");
     let path = ctx.world(|w| w.helper(FILE)).await.map_err(|why| missing(&why.to_string()))?.ok_or_else(|| missing("is missing"))?;
     let entry = ctx.find(&path).await?.entry;
     if let Some(file) = program::kept(ctx, &path, &entry, true) {
@@ -81,7 +81,7 @@ async fn file(ctx: &Ctx, command: &str) -> Res<Arc<Vec<u8>>> {
     }
     let whole = program::whole(ctx, &path, &entry).await?;
     let sum = program::sum(&whole).await;
-    let app = App::read(&whole).map_err(|why| missing(&format!("can't be used: {why}")))?;
+    let app = App::read(&whole).map_err(|why| missing(&format!("can't be used ({why})")))?;
     if !ctx.world(move |w| w.is_ours(FILE, &sum)).await.unwrap_or(false) {
         return Err(missing("isn't the one of this Beam"));
     }
@@ -329,7 +329,7 @@ impl Errand {
             Ask::Job(version) => {
                 let job = self.job.take().ok_or_else(|| self.nonsense())?;
                 if version != VERSION {
-                    return Err(format!("{}: {FILE}.app is of another Beam: update again", self.name));
+                    return Err(format!("{}: {FILE}.app is of another Beam: update Beam again, or copy the one of this Beam into /apps", self.name));
                 }
                 Reply::Job(job)
             }

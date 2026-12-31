@@ -81,11 +81,11 @@ impl Leave {
         let may = is_own && !reach::is_short(path) || match (self.kind, deed) {
             (Kind::Near, _) => true,
             (Kind::Asks, _) => false,
+            // On the way to its own.
+            (Kind::Own | Kind::Saves, Deed::Look | Deed::Folder) if self.own.iter().any(|o| path::inside(o, path).is_some()) => true,
             // Somebody has started it with this file.
             (Kind::Own, Deed::Look | Deed::Read) => self.command == STORY && self.named.first().is_some_and(|n| path::same(n, path)),
-            // On the way to its own.
-            (Kind::Own | Kind::Saves, Deed::Folder) => self.own.iter().any(|o| path::inside(o, path).is_some()),
-            (Kind::Own, _) => false,
+            (Kind::Own, _) | (Kind::Saves, Deed::Folder) => false,
             (Kind::Saves | Kind::Carries, Deed::Look) => !is_beams(path),
             (Kind::Saves, Deed::Read) => is_scratch(),
             (Kind::Saves, Deed::Remove) => is_made() || is_scratch(),
