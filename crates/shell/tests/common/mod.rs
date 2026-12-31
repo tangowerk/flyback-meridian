@@ -35,6 +35,9 @@ pub struct Fake {
     pub values: BTreeMap<&'static str, Setting>,
     /// It has a picture for a CRT only.
     pub is_crt: bool,
+    /// Place and size of each mode, and the shape of a PC's picture there. Without any there is only HDMI.
+    pub geometry: BTreeMap<&'static str, ([i16; 4], [i16; 8])>,
+    pub shows_pc: bool,
     pub last: Option<(String, String)>,
     /// Bytes that still fit.
     pub room: usize,
@@ -383,6 +386,8 @@ impl Fake {
         let values = [("volume", 0, 100, 65), ("brightness", 0, 20, 10), ("scanlines", 0, 1, 1)];
         Self {
             is_crt: false,
+            geometry: ["288p50", "576i50"].map(|m| (m, ([0; 4], [0; 8]))).into(),
+            shows_pc: false,
             nodes: BTreeMap::new(),
             guest: None,
             parked: vec![],
@@ -1145,6 +1150,30 @@ impl World for Fake {
 
     fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
         (vec![("288p50", 5008), ("576i50", 5000)], Some(0))
+    }
+
+    fn geometry(&self, mode: Option<&str>, pc: bool) -> Option<Geometry> {
+        let mode = ["288p50", "576i50"].into_iter().find(|m| mode.is_none_or(|name| *m == name))?;
+        let (place, shape) = self.geometry.get(mode)?;
+        let is_on = mode == "288p50";
+        Some(Geometry { mode, is_on, values: if !pc { place.to_vec() } else if is_on { shape.to_vec() } else { Vec::new() } })
+    }
+
+    fn set_geometry(&mut self, mode: Option<&str>, pc: bool, values: &[i16]) -> Result<Vec<i16>, Fault> {
+        let (place, shape) = self.geometry.get_mut(mode.unwrap_or("288p50")).ok_or(Fault::NotFound)?;
+        if pc {
+            shape.copy_from_slice(values);
+            return Ok(values.to_vec());
+        }
+        if values[0] > 40 {
+            return Err(Fault::Other("x goes no further than +40".into()));
+        }
+        *place = [values[0], values[1], values[2] / 2 * 2, values[3] / 2 * 2];
+        Ok(place.to_vec())
+    }
+
+    fn shows_pc(&self) -> bool {
+        self.shows_pc
     }
 
     fn outputs(&self) -> (bool, bool) {

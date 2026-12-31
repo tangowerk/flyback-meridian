@@ -819,7 +819,7 @@ impl Osd {
         let (states, disk) = self.play.states();
         let column = self.over.column().filter(|_| !self.menu.is_open()).cloned();
         let opens = self.menu.is_open() || column.is_some() || !self.beam.wishes.is_empty();
-        self.beam.mode = Some(display.mode());
+        (self.beam.mode, self.beam.shows_pc) = (Some(display.mode()), sender && !picture.playing);
         let states = if opens { states.clone() } else { Default::default() };
         let options = if opens { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
         let system = self.play.system_shown();
@@ -858,6 +858,7 @@ impl Osd {
                 Asked::Show(sheet) => self.menu.open_sheet(sheet, now, &facts),
                 Asked::Page(sheet) => self.menu.show_page(sheet, now, &facts),
                 Asked::Try(mode) => self.menu.try_mode(mode, now, &facts),
+                Asked::Place => Some(Action::Place),
                 other => {
                     self.asked(other, sender, picture);
                     None
@@ -1121,7 +1122,7 @@ impl Osd {
     /// What no page of the menu does.
     fn asked(&mut self, wish: Asked, sender: bool, picture: &Picture) {
         match wish {
-            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::SwapPorts => {}
+            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::Place | Asked::SwapPorts => {}
             Asked::Pull => self.pull = true,
             Asked::Overlay => self.menu.overlay ^= true,
             Asked::GoOn => _ = self.play.go_on(),

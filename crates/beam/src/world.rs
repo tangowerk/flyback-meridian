@@ -1,6 +1,6 @@
 //! Files, guests and settings, as the shell sees them.
 
-use crate::{Door, Event, Menus, Net, Voice, Wish, Zone};
+use crate::{Door, Event, Geometry, Menus, Net, Voice, Wish, Zone};
 use alloc::format;
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use core::task::Poll;
@@ -478,6 +478,20 @@ pub trait World {
     /// The modes that the picture may have, each with its rate in hundredths of a Hz, and which one it has now.
     fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
         (Vec::new(), None)
+    }
+
+    /// Where the picture is in this mode, `None`: in the one it has now; or what is done to a PC's one there. `None`: no such mode, or it isn't for a CRT.
+    fn geometry(&self, _mode: Option<&str>, _pc: bool) -> Option<Geometry> {
+        None
+    }
+    /// Changes that and says what has come of it: sizes are those that the hardware can make. Another size of the picture that is there is on trial: somebody
+    /// has to say at the screen that it stays.
+    fn set_geometry(&mut self, _mode: Option<&str>, _pc: bool, _values: &[i16]) -> Result<Vec<i16>, Fault> {
+        Err(Fault::NotFound)
+    }
+    /// The picture of a PC is on the screen.
+    fn shows_pc(&self) -> bool {
+        false
     }
 
     /// Something has happened that can be heard. `trial`: somebody only wants to know what it is like.

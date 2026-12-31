@@ -15,7 +15,7 @@ Only a mouse pushed on at the upper edge calls the bar over a game: there the pi
 | *Beam* | about, help, sound with test tones, what the controllers send, Bluetooth, USB disks, the network with its shares, the system (mode at the start, output, processor, keyboard, time zone, the kernel before), diagnostics, a lag test, whether `autoexec.sh` runs, restart, switch off |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line, and *Letters* to type with a controller |
-| *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images, the [overlay](#the-overlay), whether a new mode is told, the [screen saver](#screen-savers) |
+| *View* | 40 or 80 columns, pulling the picture down, mode, [geometry](#place-and-size), with a PC's picture on the screen also *PC picture*, effects, test images, the [overlay](#the-overlay), whether a new mode is told, the [screen saver](#screen-savers) |
 | *Apps* | games, files in [two panes](shell.md#in-two-panes), apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what is open: to go on with it or to end it |
 | the program in front | go on, to the shell, states, back and fast forward, disks, its settings, its controller, joystick port, reset, end |
 
@@ -26,19 +26,17 @@ Only a mouse pushed on at the upper edge calls the bar over a game: there the pi
 | a keyboard | a letter goes to the next entry that begins with it | the same |
 | a mouse | click twice, or hold the button and let it go on what you want | the same |
 
-Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometry*, 3 *Shape*, 4 *Test images*, 5 *Sound*, 6 *Lag test*, 7 *Diagnostics*, 8 *System*, 9 *Effects*. In the menu of a game they are 1 *Go on*, 2 *Save state*, 3 *Load state*,
+Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometry*, 3 *PC picture* (without one it only says what that is), 4 *Test images*, 5 *Sound*, 6 *Lag test*, 7 *Diagnostics*, 8 *System*, 9 *Effects*. In the menu of a game they are 1 *Go on*, 2 *Save state*, 3 *Load state*,
 4 the joystick's port, 5 *Reset*, 6 *End*, 7 *Fast forward*, 8 *Back 10 seconds*, 9 *Disks*.
 
 What ends in dots opens a page over the picture; Back leads to the menu again. `menu` in the shell names all pages, `menu sound` opens one, and whatever they do has a command, too. *Games* is a list: up and down, left and right or page up and down (LB and RB) for a
-whole page, a letter on a keyboard jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
-stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. A small symbol at each value, a frame with arrows,
-shows what it does to the picture; those of the bends turn round with a value below zero. In lists the digits jump. Volume and mute work any time. Settings are kept on the card.
+whole page, a letter on a keyboard jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. In lists the digits jump. Volume and mute work any time. Settings are kept on the card.
 
 *Letters* in the menu *Edit* is a small keyboard for a controller: the arrows and A type into the line of the shell, LB deletes, RB is a space, *Enter* runs the line. In the files it types a name into the box that asks for one.
 
 ## One output
 
-The picture goes to a CRT or to a display over HDMI, never to both, and that is decided at each start. Menus, commands and senders only have the modes and settings of that one: geometry and shape are for a CRT,
+The picture goes to a CRT or to a display over HDMI, never to both, and that is decided at each start. Menus, commands and senders only have the modes and settings of that one: geometry is for a CRT,
 effects and where the sound goes are for HDMI.
 
 - **By itself**: an adapter for a CRT is found by its resistors, which join the six pins of each colour. The Pi only looks, for a millisecond and before it makes any signal: no pin is driven. With an adapter
@@ -67,6 +65,23 @@ the size and the rate. The time begins a second after the picture is there, as a
 
 A signal that could harm a TV set is refused, and each one is measured before it gets to the pins.
 
+## Place and size
+
+*View*, *Geometry* shows at once where the picture of this mode is and how large, with an image that shows how many percent the TV set hides:
+
+| | the arrows | in the shell |
+|---|---|---|
+| **Place** | move the picture, until the image has equal steps all round | `geometry x 2 y -1`: 2 to the right, 1 up |
+| **Size** | make it wider and narrower, higher and lower, until the circle is round | `geometry width -1.2 height 0.4`: percent of the standard's size |
+
+- OK or A goes from one pair to the other; the marked one is that of the arrows. 0 sets it back to nothing, 5 shows the running picture instead of the image.
+- Another size is another signal, so it is on trial for 15 seconds, on the page and from the shell: without OK the old one comes back. It has steps of about half a percent, and the nearest one is taken. If a picture gets no lower, make it narrower first.
+- All of it is made in the signal, so it holds for everything on the screen: shell, games, apps and a PC's picture. Each mode has its own, and `geometry` in a script reads and sets them: `geometry` shows all four, `geometry x` one of them,
+  `geometry 288p50 y 1` is for another mode (its size only while the picture has it, as somebody has to say yes).
+
+**The picture of a PC** can have more, as the PC computes it: so many pixels that stay black at the left, the right, the top and the bottom, and bends that make its sides straight: pincushion, trapezoid, slant and bow. Nothing else on the screen has that. So *PC picture*
+is only in the menu *View* while such a picture is there; `shape left 8 pincushion -3` sets the same at any time, for each mode. A small symbol at each value shows what it does; those of the bends turn round with a value below zero.
+
 ## The overlay
 
 Super+F1 shows a box over whatever is on the screen: a game, an app, the shell, the start screen or a picture from a PC. It stays until Super+F1 comes again; a game goes on and keeps all its keys. *Overlay* in the menu *View*, `overlay` in
@@ -76,7 +91,7 @@ the shell and the key with the microphone on a remote do the same. After a resta
 576i50           SCART
 720x576i PAL  50.00 Hz
 Lines       15.625 kHz
-Position         +2 -1
+Place            +2 -1
 Speed     50.0 of 50.0
 fps                 25
 Load       34% top 41%
@@ -89,7 +104,7 @@ Chip     52 C 1500 MHz
 |---|---|
 | the first two lines | the mode and where it goes, its size, and how often the picture (interlaced: each half of it) really comes, measured in the last second |
 | *Lines* | how many the TV set draws in a second |
-| *Position*, *Size*, *Black*, *Pincushion* ... | what *Geometry* and *Shape* have for this mode; whatever is 0 is left out. Over HDMI there is the *Effect* instead |
+| *Place*, *Size*, and with a PC's picture *Black*, *Pincushion* ... | what [*Geometry* and *PC picture*](#place-and-size) have for this mode; a size of 0 and whatever else is 0 is left out. Over HDMI there is the *Effect* instead |
 | *Speed* | pictures that the machine makes in a second, and how many it should. Less than that, and the game is too slow |
 | *fps* | how many different pictures a second are on the screen. A machine always makes 50 or 60, but a game that only moves every second time has 25 or 30, and one that waits for a key 0 |
 | *Load* | how much of its time the machine needs for its pictures, and how much of the time for one the longest of the last ten seconds took |

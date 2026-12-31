@@ -666,7 +666,8 @@ impl Shell {
                 }
                 let (crt, hdmi) = world.outputs();
                 l.sheets(which, |s| match s {
-                    Sheet::Position | Sheet::Shape => crt,
+                    Sheet::Position => crt,
+                    Sheet::Shape => crt && world.shows_pc(),
                     Sheet::Effects => hdmi,
                     _ => true,
                 });

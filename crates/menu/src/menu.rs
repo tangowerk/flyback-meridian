@@ -5,7 +5,7 @@ use crate::games::{List, cut};
 use crate::buttons::{self as pads, SCOPE};
 use crate::change::{Change, words};
 use crate::column::{Form, Known, ROWS, Rail, plain, view as column};
-use crate::{icons, letters};
+use crate::{geometry, icons, letters};
 use crate::view::{ACCENT, DARK, DIM, EDGE, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE};
 use crate::{Button, Image, Knob, Meter, Pace, Settings, States, Tone, laced, overlay, states, watch};
 use crate::knobs::Said;
@@ -14,7 +14,7 @@ use core::fmt;
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
-use luneo_beam_home::{Bar, Passes, Question, Section, Sheet, Use, Zone};
+use luneo_beam_home::{Bar, FOR_PC, Passes, Question, Section, Sheet, Use, Zone};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 use luneo_beam_saver::Saver;
 use luneo_beam_signal::adapter::Found;
@@ -276,6 +276,11 @@ impl Facts<'_> {
     fn has(&self, output: Output) -> bool {
         self.output.is_none_or(|o| o.output == output)
     }
+
+    /// The picture of a PC is on the screen, or it would be without the menu.
+    fn shows_pc(&self) -> bool {
+        self.sender && self.game.is_none_or(|g| g.frozen)
+    }
 }
 
 /// Somebody sees the screen and has the keys from afar.
@@ -320,9 +325,9 @@ enum Page {
     Key { all: bool, button: usize },
     Mode,
     Trial { mode: Mode, until: u64 },
-    /// With the image for it, or over the running picture.
+    /// Place and size, both to be seen; `size`: the arrows change that. With the image for it, or over the running picture.
     Position { edges: bool, size: bool, trial: Option<Trial> },
-    /// The same choice.
+    /// Of a PC's picture. The same choice.
     Shape { image: bool },
     Images,
     Sound,
@@ -367,6 +372,8 @@ struct Trial {
     before: Place,
     mode: Mode,
     until: u64,
+    /// By a line of the shell: the page is there only to ask.
+    typed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -399,7 +406,7 @@ const MAY: [(&str, Option<bool>); 3] = [("Not now", None), ("Yes, always", Some(
 const MAY_THIS: [&str; 3] = [MAY[0].0, "Yes", "No"];
 const MACHINE: &str = "Machine";
 const RESET: [&str; 3] = ["No", "Yes", "Yes, disk as new"];
-const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
+const SHAPES: [&str; 8] = ["Black left", "Black right", "Black top", "Black bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
     [(Tone::Left, "Left"), (Tone::Right, "Right"), (Tone::Both, "Both"), (Tone::Sweep, "Sweep 40-15000 Hz")];
 
@@ -881,9 +888,12 @@ impl Menu {
     /// Back to the size before the trial, if there is one.
     fn leave_size(&mut self, now: u64) -> Option<Action> {
         let Page::Position { trial, .. } = &mut self.page else { return None };
-        let Trial { before, mode, .. } = trial.take()?;
+        let Trial { before, mode, typed, .. } = trial.take()?;
         self.settings.set_place(mode, before);
         self.changed = Some(now);
+        if typed {
+            self.back();
+        }
         Some(Action::Place)
     }
 
@@ -1276,6 +1286,10 @@ impl Menu {
                     }
                     (Button::Ok, _) => {
                         // First it keeps a size, then it changes what the arrows do.
+                        if trial.is_some_and(|t| t.typed) {
+                            self.back();
+                            return None;
+                        }
                         self.page = Page::Position { edges, size: if trial.is_some() { size } else { !size }, trial: None };
                         return None;
                     }
@@ -1297,7 +1311,7 @@ impl Menu {
                 }
                 if size {
                     let before = trial.map_or(at, |t| t.before);
-                    let trial = (to != before).then_some(Trial { before, mode: facts.mode, until: now + TRIAL_US });
+                    let trial = (to != before).then_some(Trial { before, mode: facts.mode, until: now + TRIAL_US, typed: false });
                     self.page = Page::Position { edges, size, trial };
                 }
                 self.changed = Some(now);
@@ -1554,6 +1568,39 @@ impl Menu {
         Some(Action::Try(mode))
     }
 
+    /// Place and size that somebody typed for this mode, and what comes of them. If it `is_on`, another size is on trial, and the page asks. The kernel
+    /// has to do `Action::Place` then.
+    pub fn set_place(&mut self, mode: Mode, is_on: bool, to: [i16; 4], now: u64) -> Result<[i16; 4], String> {
+        let Mode::Scart(signal) = mode else { return Err("only a CRT has that".into()) };
+        let before = self.settings.place(mode);
+        let place = geometry::fit(&signal, before, to)?;
+        let stretches = (place.wide, place.high) != (before.wide, before.high);
+        if stretches && !is_on && (place.wide, place.high) != (0, 0) {
+            return Err("a size can only be tried while the picture has this mode: mode puts it on".into());
+        }
+        if matches!(self.page, Page::Position { .. }) || stretches && is_on && self.is_open() {
+            return Err("a page of the menu is open on the screen".into());
+        }
+        if place != before && self.settings.set_place(mode, place) {
+            self.changed = Some(now);
+            if stretches && is_on {
+                (self.last_key, self.from_bar, self.returns) = (now, false, false);
+                self.open(Page::Position { edges: true, size: true, trial: Some(Trial { before, mode, until: now + TRIAL_US, typed: true }) }, 0);
+            }
+        }
+        Ok(geometry::numbers(self.settings.place(mode)))
+    }
+
+    /// The same for what a PC does to its picture.
+    pub fn set_shape(&mut self, mode: Mode, to: [i16; 8], now: u64) -> Result<[i16; 8], String> {
+        let shape = geometry::fit_shape((mode.width(), mode.height()), to)?;
+        if !self.settings.set_shape(mode, shape) {
+            return Err("not in this mode".into());
+        }
+        (self.changed, self.shaped) = (Some(now), now);
+        Ok(geometry::shape_numbers(shape))
+    }
+
     /// The page that somebody chose in the bar.
     pub fn open_sheet(&mut self, sheet: Sheet, now: u64, facts: &Facts) -> Option<Action> {
         let action = self.stop(now);
@@ -1572,7 +1619,12 @@ impl Menu {
             Sheet::Letters => self.open(Page::Letters { capital: false }, letters::FIRST),
             Sheet::Mode => self.mode_page(facts.mode, facts),
             Sheet::Position => self.open(Page::Position { edges: true, size: false, trial: None }, 0),
-            Sheet::Shape => self.open(Page::Shape { image: true }, 0),
+            Sheet::Shape if facts.shows_pc() => self.open(Page::Shape { image: true }, 0),
+            // A digit opens it anywhere: then that says what it is.
+            Sheet::Shape => {
+                (self.page, self.from_bar) = (Page::Closed, false);
+                self.tell(format_args!("{FOR_PC}"), now);
+            }
             Sheet::Images => {
                 self.page = Page::Images;
                 self.note = Some((Note::Image, now + NOTE_US));
@@ -2001,52 +2053,7 @@ impl Menu {
                 v.text(x + 8, y + 23, WHITE, format_args!("Keep this mode?"));
                 v.hints(x + 8, y + 42, "A keep  B back");
             }
-            Page::Position { edges, size, trial } => {
-                if edges {
-                    v.image = Some((Image::Edges, 0));
-                }
-                // Narrow enough for the numbers at the sides, in 256 pixels too.
-                const WIDTH: i32 = 180;
-                const HEIGHT: i32 = 116;
-                let (w, h) = v.size();
-                let (x, y) = ((w - WIDTH) / 2, h / 2 - HEIGHT / 2);
-                let is_there = facts.mode.is_scart();
-                boxed(&mut v, (x, y, WIDTH, HEIGHT), if size { "Size" } else { Sheet::Position.title() }, format_args!("{}", if is_there { self.settings.name(facts.mode).unwrap_or("game") } else { "" }));
-                // Beside the box the picture goes to where the click is.
-                for (x, y, width, height, button) in [(0, 0, w, y, Button::Up), (0, y + HEIGHT, w, h, Button::Down), (0, y, x, HEIGHT, Button::Left), (x + WIDTH, y, w, HEIGHT, Button::Right), (x, y, WIDTH, HEIGHT, Button::Ok)] {
-                    v.spot(x, y, width, height, Spot::Key(button));
-                }
-                let (left, right, hint) = (x + 8, x + WIDTH - 8, y + HEIGHT - 17);
-                if !is_there {
-                    v.text(left, y + 26, WHITE, format_args!("Only over SCART"));
-                    v.hints(left, hint, "B back");
-                } else {
-                    let at = self.settings.place(facts.mode);
-                    let rows = if size { ["Width", "Height"] } else { ["Across", "Down"] };
-                    for (i, (name, icon)) in rows.into_iter().zip(icons::of_place(size)).enumerate() {
-                        let y = y + 21 + i as i32 * 20;
-                        v.icon(left, y, ACCENT, icon);
-                        v.text(left + 24, y + 4, WHITE, format_args!("{name}"));
-                        if size {
-                            let by = if i == 0 { at.wide } else { at.high };
-                            v.text_right(right, y + 4, WHITE, format_args!("{}{}.{}%", if by < 0 { '-' } else { '+' }, by.unsigned_abs() / 10, by.unsigned_abs() % 10));
-                        } else {
-                            v.text_right(right, y + 4, WHITE, format_args!("{:+}", if i == 0 { at.x } else { at.y }));
-                        }
-                    }
-                    v.text(left, y + 64, LIGHT, format_args!("{}", if size { "Make the circle round" } else { "Equal steps all round" }));
-                    v.hints(left, y + 79, "0 none  5 image");
-                    match (trial, size) {
-                        (Some(t), _) => {
-                            let till = t.until.saturating_sub(time).div_ceil(1_000_000).min(TRIAL_US / 1_000_000);
-                            v.hints(left, hint, "A keep  B old");
-                            v.text_right(right, hint + 2, ACCENT, format_args!("{till} s"));
-                        }
-                        (None, true) => _ = v.hints(left, hint, "A move  B back"),
-                        (None, false) => _ = v.hints(left, hint, "A size  B back"),
-                    }
-                }
-            }
+            Page::Position { edges, size, trial } => self.place_view(&mut v, (edges, size), trial.map(|t| t.until.saturating_sub(time)), facts),
             Page::Shape { image } => self.shape_view(&mut v, image, facts),
             Page::Images => v.image = Some((Image::ALL[self.image].0, frame)),
             Page::Sound => {
@@ -2268,9 +2275,65 @@ impl Menu {
         self.overlay && self.meter.number != 0 && self.page == Page::Closed && facts.bar.is_none()
     }
 
+    /// `left`: so long until a size on trial goes, in microseconds.
+    fn place_view(&self, v: &mut View, (edges, size): (bool, bool), left: Option<u64>, facts: &Facts) {
+        // Narrow enough for the numbers at the sides of the image, in 256 pixels too, and so low that in 240 lines one sees the circle above and below.
+        const WIDTH: i32 = 180;
+        const HEIGHT: i32 = 133;
+        const ROW: i32 = 17;
+        if edges {
+            v.image = Some((Image::Edges, 0));
+        }
+        let (w, h) = v.size();
+        let (x, y) = ((w - WIDTH) / 2, h / 2 - HEIGHT / 2);
+        let is_there = facts.mode.is_scart();
+        boxed(v, (x, y, WIDTH, HEIGHT), Sheet::Position.title(), format_args!("{}", if is_there { self.settings.name(facts.mode).unwrap_or("game") } else { "" }));
+        // Beside the box the picture goes to where the click is.
+        for (x, y, width, height, button) in [(0, 0, w, y, Button::Up), (0, y + HEIGHT, w, h, Button::Down), (0, y, x, HEIGHT, Button::Left), (x + WIDTH, y, w, HEIGHT, Button::Right), (x, y, WIDTH, HEIGHT, Button::Ok)] {
+            v.spot(x, y, width, height, Spot::Key(button));
+        }
+        let (start, end, hint) = (x + 8, x + WIDTH - 8, y + HEIGHT - 15);
+        if !is_there {
+            v.text(start, y + 26, WHITE, format_args!("Only over SCART"));
+            v.hints(start, hint, "B back");
+            return;
+        }
+        let at = self.settings.place(facts.mode);
+        let toward = |by: i8, less: &str, more: &str| match by {
+            0 => "0".into(),
+            _ => format!("{} {}", by.unsigned_abs(), if by < 0 { less } else { more }),
+        };
+        let pairs = [
+            ("Place", [toward(at.x, "left", "right"), toward(at.y, "up", "down")]),
+            ("Size", [format!("{} wide", geometry::percent(at.wide.into())), format!("{} high", geometry::percent(at.high.into()))]),
+        ];
+        for (i, (name, values)) in pairs.into_iter().enumerate() {
+            let (y, marked) = (y + 19 + i as i32 * (2 * ROW + 1), (i == 1) == size);
+            if marked {
+                v.fill(x + 4, y, WIDTH - 8, 2 * ROW, MARKED);
+                v.fill(x + 4, y, 2, 2 * ROW, ACCENT);
+            }
+            v.text(start + 2, y + 5, if marked { WHITE } else { DIM }, format_args!("{name}"));
+            for (j, (value, icon)) in values.iter().zip(icons::of_place(i == 1)).enumerate() {
+                let y = y + j as i32 * ROW;
+                v.icon(start + 48, y + 1, if marked { ACCENT } else { DIM }, icon);
+                v.text(start + 70, y + 5, if marked { WHITE } else { LIGHT }, format_args!("{value}"));
+            }
+        }
+        v.text(start, y + 93, LIGHT, format_args!("{}", if size { "Make the circle round" } else { "Equal steps all round" }));
+        v.hints(start, y + 104, "0 none  5 image");
+        match left {
+            Some(left) => {
+                v.hints(start, hint, "A keep  B old");
+                v.text_right(end, hint + 2, ACCENT, format_args!("{} s", left.div_ceil(1_000_000).min(TRIAL_US / 1_000_000)));
+            }
+            None => _ = v.hints(start, hint, if size { "A place  B back" } else { "A size  B back" }),
+        }
+    }
+
     fn shape_view(&self, v: &mut View, image: bool, facts: &Facts) {
-        // As narrow as the numbers allow: the sides are what matters.
-        const WIDTH: i32 = 176;
+        // As narrow as the words allow: the sides are what matters.
+        const WIDTH: i32 = 184;
         const ROW: i32 = 12;
         let shape = self.settings.shape(facts.mode);
         let s = shape.unwrap_or_default();
@@ -2696,7 +2759,7 @@ mod tests {
     #[test]
     fn the_sign_covers_nothing_and_is_always_there() {
         for (mode, size) in [("240p60-256", (256, 240)), ("576i50", (720, 576)), ("720p50", (1280, 720))] {
-            let f = facts(mode);
+            let f = Facts { sender: true, ..facts(mode) };
             let lit = |picture: &[u32]| picture.iter().filter(|p| **p == 0xFFE0_2020).count();
             for name in ["pc", "somebody@a-very-long-name.example"] {
                 let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Saver, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff];
@@ -3041,6 +3104,81 @@ mod tests {
     }
 
     #[test]
+    fn what_is_typed_is_as_the_page_makes_it() {
+        let f = facts("576i50");
+        let with = |f: &dyn Fn(&mut Menu)| {
+            let mut m = menu();
+            m.settings.set_place(Mode::from_name("576i50").unwrap(), at(1, 0));
+            f(&mut m);
+            m
+        };
+        // A place is there at once, and nothing asks.
+        let mut m = with(&|_| ());
+        assert_eq!(m.set_place(f.mode, true, [2, -3, 0, 0], S), Result::Ok([2, -3, 0, 0]));
+        assert_eq!((m.settings.place(f.mode), m.is_open(), m.unsaved(9 * S).is_some()), (at(2, -3), false, true));
+        // A size asks: OK keeps it, everything else and the time bring back the one before; the page was there only for that.
+        for (button, stays) in [(Some(Ok), true), (Some(Back), false), (Some(Main), false), (None, false)] {
+            let mut m = with(&|_| ());
+            let is = m.set_place(f.mode, true, [1, 0, -12, 0], S).unwrap();
+            assert!(is[2] < -8 && m.is_open() && m.settings.place(f.mode).wide as i16 == is[2] && m.unsaved(9 * S).is_none());
+            assert_eq!(m.set_place(f.mode, true, [1, 0, 0, 0], S), Err("a page of the menu is open on the screen".into()));
+            match button {
+                Some(button) => _ = press(&mut m, 2 * S, &f, &[button]),
+                None => assert_eq!((m.tick(15 * S, &f), m.tick(16 * S, &f)), (None, Some(Action::Place))),
+            }
+            assert_eq!((m.settings.place(f.mode).wide != 0, m.is_open(), m.take_return()), (stays, false, false), "{button:?}");
+        }
+        // Whoever goes on with the arrows is on the page as always.
+        let mut m = with(&|_| ());
+        m.set_place(f.mode, true, [1, 0, -12, 0], S).unwrap();
+        press(&mut m, 2 * S, &f, &[Left, Ok]);
+        assert!(m.is_open() && m.settings.place(f.mode).wide < -12);
+        // Another mode: its place can be set, and its own size be back, but nobody can say yes to a size there.
+        let other = Mode::from_name("288p50").unwrap();
+        let mut m = with(&|m| _ = m.settings.set_place(other, Place { wide: -10, ..at(0, 0) }));
+        assert_eq!(m.set_place(other, false, [4, 1, -10, 0], S), Result::Ok([4, 1, -10, 0]));
+        assert!(m.set_place(other, false, [4, 1, -20, 0], S).unwrap_err().contains("only be tried"));
+        assert_eq!((m.set_place(other, false, [4, 1, 0, 0], S), m.is_open()), (Result::Ok([4, 1, 0, 0]), false));
+        assert_eq!(m.set_place(other, false, [4, 100, 0, 0], S).unwrap_err().split(" no ").next(), Some("y goes"));
+        assert!(m.set_place(Mode::Hdmi480p60, true, [0; 4], S).is_err());
+        assert_eq!(m.set_shape(other, [4, 0, 0, 0, 0, 0, 0, -5], S), Result::Ok([4, 0, 0, 0, 0, 0, 0, -5]));
+        assert_eq!(m.settings.shape(other), Some(Shape { left: 4, bow: -5, ..Shape::default() }));
+        assert!(m.set_shape(Mode::from_name("384x240@59.63").unwrap(), [0; 8], S).is_err());
+    }
+
+    /// All four are there at once, whichever the arrows change.
+    #[test]
+    fn the_page_shows_place_and_size() {
+        for name in ["576i50", "240p60-256"] {
+            let (mut m, f) = (menu(), facts(name));
+            m.settings.set_place(f.mode, Place { x: -2, y: 1, wide: 0, high: 0 });
+            open(&mut m, S, &f, Sheet::Position, &[]);
+            let size = (f.mode.width(), f.mode.height());
+            let one = m.view(size, S, 0, &f);
+            assert!(one.has_all_in_it());
+            for words in ["2 left", "1 down", "+0.0% wide", "+0.0% high", "Place", "Size", "Equal steps", "size"] {
+                assert!(one.words().contains(words), "{words}: {}", one.words());
+            }
+            press(&mut m, S, &f, &[Ok]);
+            let two = m.view(size, S, 0, &f).words();
+            assert!(two.contains("2 left") && two.contains("the circle round") && two.contains("place"), "{two}");
+        }
+    }
+
+    /// Without a PC's picture there is nothing to straighten: a digit says what it is for.
+    #[test]
+    fn shape_is_only_for_the_picture_of_a_pc() {
+        let f = facts("480i60");
+        let mut m = menu();
+        open(&mut m, S, &f, Sheet::Shape, &[]);
+        assert!(!m.is_open() && !m.take_return());
+        assert!(m.view((720, 480), S, 0, &f).words().contains("picture of a PC"));
+        let f = Facts { sender: true, ..f };
+        open(&mut m, S, &f, Sheet::Shape, &[]);
+        assert!(m.is_open() && m.view((720, 480), S, 0, &f).words().contains("Black left"));
+    }
+
+    #[test]
     fn a_mode_on_trial_goes_back_by_itself() {
         let (mut m, f) = (menu(), facts("480i60"));
         let mode = Mode::from_name("240p60").unwrap();
@@ -3270,7 +3408,7 @@ mod tests {
 
     #[test]
     fn back_leads_to_where_one_came_from() {
-        let f = facts("480i60");
+        let f = Facts { sender: true, ..facts("480i60") };
         for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Saver, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff] {
             for (button, returns) in [(Back, true), (Main, false)] {
                 let mut m = menu();
@@ -3553,7 +3691,7 @@ mod tests {
     #[test]
     fn lists_close_by_themselves_and_pages_to_look_at_stay() {
         for (sheet, stays) in [(Sheet::Games, false), (Sheet::Mode, false), (Sheet::Shape, true), (Sheet::Images, true), (Sheet::Details, true), (Sheet::System, false), (Sheet::Effects, true)] {
-            let (mut m, f) = (menu(), facts("480i60"));
+            let (mut m, f) = (menu(), Facts { sender: true, ..facts("480i60") });
             open(&mut m, S, &f, sheet, &[]);
             m.tick(100 * S, &f);
             assert_eq!(m.is_open(), stays, "{sheet:?}");
@@ -3584,7 +3722,7 @@ mod tests {
 
     #[test]
     fn the_sender_hears_of_the_shape_when_its_picture_shows_it() {
-        let (mut m, f) = (menu(), facts("480i60"));
+        let (mut m, f) = (menu(), Facts { sender: true, ..facts("480i60") });
         assert_eq!(m.remote(S, f.mode).shape, None);
         m.adopt(f.mode, Shape { left: 58, ..Shape::default() }, S);
         m.adopt(f.mode, Shape { left: 9, ..Shape::default() }, S);

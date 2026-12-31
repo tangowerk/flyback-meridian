@@ -8,6 +8,7 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use luneo_beam_home::bar::{Menus, Section, Sheet, Wish};
+use luneo_beam_home::{FOR_PC, Geometry, PLACE, SHAPE};
 
 /// The menus, only if a program is in front of the shell or has the screen.
 async fn of_program(ctx: &Ctx, command: &str) -> Res<Menus> {
@@ -16,9 +17,15 @@ async fn of_program(ctx: &Ctx, command: &str) -> Res<Menus> {
 
 /// One of these commands. In a box: a script in a script in a script has all of them on the stack.
 pub async fn run(ctx: &Ctx, command: &str, args: Args) -> Res<Input> {
-    args.at_most(!matches!(command, "rewind" | "pads") as usize)?;
+    args.at_most(match command {
+        "rewind" | "pads" => 0,
+        // A mode, and each value with its name.
+        "geometry" | "shape" => 1 + 2 * SHAPE.len(),
+        _ => 1,
+    })?;
     let word = args.name();
     match command {
+        "geometry" | "shape" => geometry(ctx, command == "shape", args.texts()).await,
         "menu" => menu(ctx, word).await,
         "mode" => mode(ctx, word).await,
         "overlay" => {
@@ -80,6 +87,7 @@ async fn menu(ctx: &Ctx, page: Option<String>) -> Res<Input> {
     match sheet {
         Sheet::Effects if !hdmi => Err("menu: effects are only for a display over HDMI, and this picture is for a CRT".into()),
         Sheet::Position | Sheet::Shape if !crt => Err(format!("menu: {page} is only for a CRT, and this picture goes over HDMI")),
+        Sheet::Shape if !ctx.now(|w| w.shows_pc()).await => Err(format!("menu: {page}: {FOR_PC}")),
         _ => wish(ctx, Wish::Page(sheet)).await,
     }
 }
@@ -100,6 +108,68 @@ async fn mode(ctx: &Ctx, name: Option<String>) -> Res<Input> {
     has_screen(ctx, "mode").await?;
     wish(ctx, Wish::Try(all[at].0)).await?;
     Ok(say(format!("{} is on trial: the screen asks whether it stays", all[at].0)))
+}
+
+/// `geometry`, for every picture, and `shape`, for that of a PC: what holds in a mode, one value of it, or new ones.
+async fn geometry(ctx: &Ctx, is_shape: bool, mut words: Vec<&str>) -> Res<Input> {
+    let (command, names): (_, &'static [&str]) = if is_shape { ("shape", &SHAPE) } else { ("geometry", &PLACE) };
+    let place = |word: &str| names.iter().position(|n| n.eq_ignore_ascii_case(word));
+    let mode = if words.first().is_some_and(|w| place(w).is_none()) {
+        let typed = words.remove(0);
+        let all = ctx.now(|w| w.modes()).await.0;
+        let known = all.iter().find(|m| path::same(m.0, typed)).map(|m| m.0);
+        Some(known.ok_or_else(|| format!("{command}: {typed} is no mode here, and none of {}. mode shows the modes", names.join(" ")))?)
+    } else {
+        None
+    };
+    let Some(Geometry { mode: name, is_on, values: old }) = ctx.now(move |w| w.geometry(mode, is_shape)).await else {
+        return Err(format!("{command}: it is only for a CRT, and this picture goes over HDMI"));
+    };
+    if old.is_empty() {
+        return Err(format!("{command}: {name} has none, its pixels stay as they are"));
+    }
+    // Sizes are tenths of a percent.
+    let is_size = |i: usize| !is_shape && i > 1;
+    let said = |i: usize, v: i16| match v {
+        _ if is_size(i) => format!("{}{}.{}%", if v < 0 { '-' } else { '+' }, v.unsigned_abs() / 10, v.unsigned_abs() % 10),
+        _ if is_shape && i < 4 => format!("{v}"),
+        0 => "0".into(),
+        _ => format!("{v:+}"),
+    };
+    match words[..] {
+        [] => return Ok(say_all([name.into()].into_iter().chain(names.iter().zip(&old).enumerate().map(|(i, (n, v))| format!("{n:<12}{}", said(i, *v)))).collect::<Vec<String>>())),
+        [one] => return Ok(say(place(one).map_or(String::new(), |i| said(i, old[i]).trim_end_matches('%').into()))),
+        _ => (),
+    }
+    let mut new = old.clone();
+    for pair in words.chunks(2) {
+        let i = place(pair[0]).ok_or_else(|| format!("{command}: {}: there are {}", pair[0], names.join(" ")))?;
+        let value = pair.get(1).ok_or_else(|| format!("{command}: {} what?", names[i]))?;
+        new[i] = number(value, is_size(i)).ok_or_else(|| format!("{command}: {} {value}: takes a number like {}", names[i], if is_size(i) { "-1.2" } else { "4" }))?;
+    }
+    let stretches = |new: &[i16]| !is_shape && is_on && new[2..] != old[2..];
+    if stretches(&new) {
+        has_screen(ctx, command).await?;
+    }
+    let wanted = new.clone();
+    let is = ctx.now(move |w| w.set_geometry(mode, is_shape, &wanted)).await.map_err(|f| format!("{command}: {f}"))?;
+    let size = || format!("{} {}, {} {}", names[2], said(2, is[2]), names[3], said(3, is[3]));
+    Ok(match (stretches(&is), stretches(&new)) {
+        (true, _) => say(format!("{} is on trial: the screen asks whether it stays", size())),
+        // The hardware has steps.
+        (false, true) => say(format!("{} is as near as it gets, and on already", size())),
+        _ => none(),
+    })
+}
+
+/// `4`, `+4`, `-4`; in `tenths` also `-1.2` and `1.2%`.
+fn number(typed: &str, tenths: bool) -> Option<i16> {
+    let text = if tenths { typed.strip_suffix('%').unwrap_or(typed) } else { typed };
+    let (minus, text) = text.strip_prefix('-').map_or((false, text.strip_prefix('+').unwrap_or(text)), |t| (true, t));
+    let (whole, part) = text.split_once('.').filter(|_| tenths).unwrap_or((text, "0"));
+    let digits = |t: &str, most: usize| Some(t).filter(|t| (1..=most).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit()))?.parse::<i16>().ok();
+    let n = if tenths { digits(whole, 3)? * 10 + digits(part, 1)? } else { digits(whole, 3)? };
+    Some(if minus { -n } else { n })
 }
 
 /// `port`: where the first player's joystick is.
