@@ -1,6 +1,8 @@
 //! The made-up servers of `scripts/fake_classics.py`, on real sockets of this computer.
 
 use super::{common::{Desk, Fake}, sockets::Sockets};
+use luneo_beam_home::Part;
+use luneo_beam_tty::{MouseAct, MouseButton};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader},
@@ -59,4 +61,45 @@ pub fn run(d: &mut Desk, line: &str) -> String {
     until(d, line, |d| !d.shell.is_busy());
     d.settle();
     d.last()
+}
+
+/// The whole screen that a command has, row by row; nothing if none has it.
+pub fn screen(d: &Desk) -> Vec<String> {
+    let t = d.shell.transcript();
+    let cells = t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Cells(c) = p { Some(c) } else { None }).next_back();
+    cells.filter(|c| c.open).map_or(Vec::new(), |c| (0..c.rows).map(|r| c.text(r)).collect())
+}
+
+/// Until these words are on it.
+pub fn shows(d: &mut Desk, words: &str) {
+    for _ in 0..100_000 {
+        d.turn();
+        if screen(d).iter().any(|l| l.contains(words)) {
+            return;
+        }
+    }
+    panic!("{words}: never\n{}\n{}", screen(d).join("\n"), d.last());
+}
+
+/// On the row with these words.
+pub fn click(d: &mut Desk, words: &str) {
+    shows(d, words);
+    let row = screen(d).iter().position(|l| l.contains(words)).unwrap();
+    let place = d.shell.transcript().focus.unwrap();
+    assert!(d.shell.mouse_there(place, (row, 5), MouseAct::Down(MouseButton::Left)));
+    d.turn();
+}
+
+/// With `PICTURES=folder` the screen as the TV set has it, as `NAME-COLUMNS.ppm`.
+pub fn picture(d: &Desk, name: &str) {
+    let Some(folder) = std::env::var_os("PICTURES") else { return };
+    let mode = luneo_beam_proto::Mode::from_name("576i50").unwrap();
+    let mut screen = luneo_beam_term::Screen::new(mode, d.columns < 60, Default::default());
+    screen.show(d.shell.transcript(), 0);
+    let (width, height, wide, tall) = (mode.width(), mode.height(), 1280, 960);
+    let mut pixels = vec![0u32; width * height];
+    pixels.chunks_mut(width).enumerate().for_each(|(y, line)| screen.draw(y, line));
+    let mut out = format!("P6\n{wide} {tall}\n255\n").into_bytes();
+    out.extend((0..wide * tall).flat_map(|i| pixels[i / wide * height / tall * width + i % wide * width / wide].to_be_bytes()[1..].to_vec()));
+    std::fs::write(std::path::Path::new(&folder).join(format!("{name}-{}.ppm", d.columns)), out).unwrap();
 }

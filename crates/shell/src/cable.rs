@@ -5,7 +5,7 @@ use crate::{
     work::{Ctx, Res},
 };
 use alloc::{format, string::{String, ToString}, vec::Vec};
-use luneo_beam_home::{News, SocketAddrV4, Stage, Way};
+use luneo_beam_home::{News, SocketAddrV4, Stage, Way, is_outside};
 
 /// So long until somebody is there, and without a word from there.
 const OPEN_US: u64 = 30 * SECOND;
@@ -87,4 +87,10 @@ impl Cable {
     pub fn says(&self, why: &str) -> String {
         format!("{}: {why}", self.place)
     }
+}
+
+/// Whether it is somewhere out there, and not at home.
+pub async fn is_away(ctx: &Ctx, to: SocketAddrV4) -> bool {
+    let link = ctx.now(|w| w.net().link()).await;
+    is_outside(*to.ip(), link.as_ref())
 }

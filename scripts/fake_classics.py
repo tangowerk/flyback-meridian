@@ -170,7 +170,65 @@ class Ftp:
                 say("502 Never heard of it" if verb in ("FEAT", "SIZE", "EPSV", "MLSD") else "550 No")
 
 
-SERVERS = {"ftp": Ftp}
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000001249444154789c63f8cfc0f0ff3f030383080010f702fe5e0d1a3a0000000049454e44ae426082")
+
+
+class Gopher:
+    """Menus with all kinds of lines, also bad ones, and one that leads to a computer at home."""
+
+    def __init__(self):
+        self.said = []
+
+    def __call__(self, line):
+        file = line.makefile("rb")
+        asked = file.readline().rstrip(b"\r\n").decode()
+        self.said.append(asked)
+        host, port = line.getsockname()[0], line.getsockname()[1]
+        way, _, word = asked.partition("\t")
+
+        def menu(*rows):
+            out = ""
+            for row in rows:
+                kind, name, selector, *there = row
+                there = there or (["error.host", 1] if kind in "i3" else [self.host, port])
+                out += f"{kind}{name}\t{selector}\t{there[0]}\t{there[1]}\r\n"
+            line.sendall(out.encode() + b".\r\n")
+
+        if way == "":
+            menu(
+                ("i", " _____         A small place", ""), ("i", "|     |        with a picture made of letters", ""), ("i", "|_____|  /\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\/\\", ""), ("i", "", ""),
+                ("i", "Welcome to a server that only exists for tests. It has a few things of", ""), ("i", "every kind, and one or two that nobody should follow.", ""), ("i", "", ""),
+                ("0", "About this place, in a text that has some more words in its name than fit into forty columns", "/about.txt"), ("1", "Weather and tides", "/deep"), ("7", "Look for something", "/find"), ("i", "", ""),
+                ("I", "A picture of a lighthouse", "/light.png"), ("s", "Sound of the sea", "/sea.wav"), ("9", "Everything in one file", "/all.zip"), ("h", "The same on the web", "URL:http://www.example.org/"),
+                ("8", "Log in", "guest"), ("1", "The printer at home", "/x", "192.168.7.1", port), ("0", "Goes on for ever", "/ever"), ("0", "Says nothing", "/silent"), ("0", "\x1b[31mRed", "/red"), ("3", "This one is broken", ""), ("h", "A page", "/page.html"))
+        elif way == "/deep":
+            menu(*(("0", f"Day {i}", f"/day/{i}") for i in range(1, 101)))
+        elif way == "/find":
+            menu(("i", f"You looked for {word}", ""), ("0", f"All about {word}", "/about.txt"))
+        elif way == "/about.txt":
+            line.sendall(b"ABOUT\r\n\r\nThis text was written for a terminal with eighty columns, as they all\r\nwere, and it flows anew on a TV set that has only forty of them.\r\n\r\n"
+                         b"..one point\r\n" + b"".join(b"line %d\r\n" % i for i in range(60)) + b"the end, \x1b[2J\x1b[31mnot red\r\n.\r\n")
+        elif way == "/light.png":
+            line.sendall(PNG)
+        elif way == "/all.zip":
+            line.sendall(BIG)
+        elif way == "/page.html":
+            line.sendall("<html><title>Page</title><p>One &amp; <b>two</b></html>".encode())
+        elif way == "/ever":
+            for _ in range(4000):
+                line.sendall(b"and on and on and on\r\n" * 100)
+        elif way == "/silent":
+            time.sleep(100)
+        elif way.startswith("/day/"):
+            line.sendall(f"Day {way[5:]}\r\n".encode())
+        else:
+            menu(("3", "There is no such thing", ""))
+
+    host = "192.168.7.9"
+
+
+SERVERS = {"ftp": Ftp, "gopher": Gopher}
 
 
 def start(ports=None):

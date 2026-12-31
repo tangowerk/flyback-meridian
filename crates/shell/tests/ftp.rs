@@ -1,4 +1,5 @@
 //! `ftp`, and `curl` with such addresses, against a made-up server.
+#![allow(dead_code)]
 mod common;
 #[path = "common/classics.rs"]
 mod classics;

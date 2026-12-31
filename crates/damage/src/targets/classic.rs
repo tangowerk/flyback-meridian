@@ -2,9 +2,13 @@
 
 use super::{Input, KB, MB, pieces};
 use crate::Target;
-use luneo_beam_classic::{Lines, ftp, text};
+use luneo_beam_classic::{Lines, flow, ftp, gopher, mime, text};
 
-pub const ALL: &[Target] = &[Target { name: "ftp", seeds: transfers, run: transfer, longest: 40 * KB, memory: 2 * MB, cases: 6000 }];
+pub const ALL: &[Target] = &[
+    Target { name: "ftp", seeds: transfers, run: transfer, longest: 40 * KB, memory: 2 * MB, cases: 6000 },
+    Target { name: "gopher", seeds: burrows, run: burrow, longest: 20 * KB, memory: 4 * MB, cases: 6000 },
+    Target { name: "mime", seeds: letters, run: letter, longest: 20 * KB, memory: 4 * MB, cases: 8000 },
+];
 
 /// Nothing that a screen could obey.
 fn is_calm(line: &str) {
@@ -54,4 +58,52 @@ fn transfer(data: &[u8]) {
     }
     let mut ends = ftp::Ends::default();
     assert!(ends.here(list).len() <= list.len());
+}
+
+/// A menu or a text, an address, and how wide the screen is.
+fn burrows() -> Vec<Vec<u8>> {
+    let menu = b"iWelcome\t\terror.host\t1\r\n1A \x1b[31mmenu\t/a\tHost.example\t70\r\n0Text\t/t\thost.example\t7070\t+\r\n3No\t\t\t\r\nno tabs\r\nhWeb\tURL:http://x/\th\t70\r\n.\r\n";
+    let text = b"A paragraph that somebody has written for a terminal with\r\neighty columns, and that goes on.\r\n\r\n> quoted\r\n..x\r\n  /\\_/\\ ----------- /\\\r\n.\r\n";
+    vec![pieces(&[menu, b"gopher://a.example:7070/7/find%09two%20words", b"("]), pieces(&[text, b"a.example/0/a%20b.txt", b"P"])]
+}
+
+fn burrow(data: &[u8]) {
+    let mut input = Input(data);
+    let [page, address, width] = [0; 3].map(|_| input.piece());
+    let width = usize::from(width.first().copied().unwrap_or(40));
+    let is_sent = |a: &gopher::Address| assert!(a.request().is_none_or(|r| r.iter().filter(|b| matches!(b, b'\r' | b'\n' | 0)).count() == 2));
+    for item in gopher::menu(page) {
+        is_calm(&item.name);
+        if let Some(to) = &item.to {
+            is_sent(to);
+            is_calm(&to.name());
+            is_calm(&to.elsewhere().unwrap_or_default());
+            assert!(to.request().is_some() && gopher::Address::parse(&to.to_string()).is_ok_and(|a| a.selector == to.selector || to.selector.is_empty()), "{to}");
+        }
+    }
+    let text = gopher::plain(page);
+    for line in flow::flow(text.lines(), width) {
+        is_calm(&line);
+        assert!(line.chars().count() <= width.max(4));
+    }
+    if let Ok(a) = gopher::Address::parse(&String::from_utf8_lossy(address)) {
+        is_sent(&a);
+        assert_eq!(gopher::Address::parse(&a.to_string()), Ok(a));
+    }
+}
+
+fn letters() -> Vec<Vec<u8>> {
+    let plain = "Subject: =?utf-8?Q?Gr=C3=BC=C3=9Fe?= =?koi8-r?B?8NLJ18XU?=\r\nContent-Type: text/plain; charset=iso-8859-15; format=flowed; delsp=yes\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nthis goes =\r\non \r\n> =A4\r\n-- \r\nme\r\n";
+    let parts = "Content-Type: multipart/mixed; boundary=\"a b\"\n\n--a b\nContent-Type: multipart/alternative; boundary=c\n\n--c\nContent-Type: text/html\n\n<h1>A</h1><p>page &amp; &#65;<script>x</script><!-- y --><li>z\n--c--\n--a b\nContent-Type: image/png; name*=utf-8''%C3%BC.png\nContent-Transfer-Encoding: base64\n\neHg=\n--a b--\n";
+    vec![plain.into(), parts.into()]
+}
+
+fn letter(data: &[u8]) {
+    let message = mime::Message::read(data);
+    is_calm(&message.header("subject"));
+    let (_, others) = message.text();
+    others.iter().for_each(|o| is_calm(o));
+    mime::strip(&String::from_utf8_lossy(data)).lines().for_each(is_calm);
+    let word = message.header("subject");
+    assert!(mime::to_words(&word).split("\r\n ").all(|w| w.is_ascii()));
 }

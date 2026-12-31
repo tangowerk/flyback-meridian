@@ -641,6 +641,7 @@ impl Shell {
                 }
                 l.rule();
                 l.line("Call a BBS", "dial".into());
+                l.line("Gopher", "gopher".into());
                 let receives = world.receiving().is_some();
                 let entry = l.line("Receive a PC", "receive".into());
                 (entry.note, entry.is_on) = ("F10".into(), receives);

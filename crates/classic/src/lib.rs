@@ -5,8 +5,11 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+pub mod flow;
 pub mod ftp;
+pub mod gopher;
 mod lines;
+pub mod mime;
 pub mod text;
 
 pub use lines::Lines;

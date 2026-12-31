@@ -585,6 +585,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             return crate::scp::scp(ctx, args.flags, words, local).await;
         }
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
+        "gopher" => return crate::gopher::gopher(ctx, args.flags, args.words).await,
         "ftp" => return crate::ftp::ftp(ctx, args.flags, args.words, input).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
@@ -2000,7 +2001,7 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
 }
 
 /// A game or a state, in front of everything.
-async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
+pub(crate) async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
     let p = found.path.clone();
     ctx.port.borrow_mut().leaving = true;
     let started = ctx.world(move |w| w.start(&p)).await;

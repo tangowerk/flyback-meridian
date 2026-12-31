@@ -20,4 +20,6 @@ sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
 luneo-beam-pc = { path = "../pc" }
+luneo-beam-proto = { path = "../proto" }
+luneo-beam-term = { path = "../term" }
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }

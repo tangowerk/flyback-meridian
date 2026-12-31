@@ -436,6 +436,10 @@ const NETWORK: &[Command] = &[
         .options("-o file  into this one, - is the pipe\n-C  goes on with one that broke off\n-u  brings files there\n-q  says nothing")
         .examples("ftp ftp.example.org\nftp ftp://ftp.example.org/pub/a.zip")
         .more(&["ftp name asks who you are, Enter is anonymous. Then ls, cd, get, put, mget, mput, bye as ever; help shows all of them, an address with / at the end opens a folder.", "A file that breaks off stays as name.part: reget name goes on with it.", "FTP has no encryption: whoever is on the way can read the password and the files. scp has.", "In scripts the commands come through the pipe, the first that fails ends it."]),
+    row("gopher", "gopher [-p] [-o file] [name | gopher://name/path]", "menus and texts from before the web").how(NO_FILES)
+        .options("-p  only the words, for the pipe\n-o file  into this one")
+        .examples("gopher\ngopher -p gopher://gopher.floodgap.com/0/gopher/proxy | head")
+        .more(&["Enter opens, left goes back, F1 or Back on a remote shows what else there is: other addresses, search, saving, large and small letters. gopher alone begins with the places that you keep; they are in /home/gopher.txt, a line for each."]),
     row("nc", "nc [-u] [-w s] name port | -l port | -z name 1-99", "talk to a port, or listen at one").how(FILTER | NO_FILES)
         .options("-l  listens, until somebody calls\n-u  packets (UDP)\n-z  only whether somebody listens there\n-v  tells also who doesn't\n-p port  the own one\n-w seconds  ends after so long without a word")
         .examples("nc -z nas 1-99\necho hello | nc nas 9000"),

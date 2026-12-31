@@ -36,7 +36,7 @@ const FILES: &[&str] = &["Receive", "Send", "Go on"];
 const YES: &[&str] = &["Yes", "No"];
 const HOWS: [(&str, Protocol); 4] = [("ZMODEM", Protocol::Zmodem), ("YMODEM", Protocol::Ymodem), ("XMODEM", Protocol::Xmodem1k), ("Punter", Protocol::Punter)];
 
-enum Did {
+pub enum Did {
     Key(Key, Held),
     Mouse(Mouse),
 }
@@ -55,16 +55,27 @@ pub struct Call {
     within: bool,
     /// `~` at the beginning of a line: it depends on the next key.
     tilde: bool,
+    /// No other computer but a command here has the screen: all keys are for it.
+    own: bool,
 }
 
 impl Call {
+    pub fn own() -> Self {
+        Self { own: true, wants_mouse: true, ..Self::default() }
+    }
+
     pub fn menu(&mut self) {
         self.menu = true;
     }
 
+    /// What was done first; `None` within: a remote's button for going back.
+    pub fn take(&mut self) -> Option<Option<Did>> {
+        self.did.pop_front().map(Some).or_else(|| core::mem::take(&mut self.menu).then_some(None))
+    }
+
     pub fn key(&mut self, key: keys::Key, held: Held) {
         let (key, held) = match key {
-            keys::Key::F(9) => return self.menu(),
+            keys::Key::F(9) if !self.own => return self.menu(),
             keys::Key::Char(c) => (Key::Char(c), Held::default()),
             keys::Key::Ctrl(c) => (Key::Char(c), Held { ctrl: true, ..held }),
             keys::Key::Alt(c) => (Key::Char(c), Held { alt: true, ..Held::default() }),
@@ -85,6 +96,9 @@ impl Call {
             keys::Key::F(n) => (Key::F(n), held),
         };
         const TILDE: Key = Key::Char('~');
+        if self.own {
+            return self.push(key, held);
+        }
         if core::mem::take(&mut self.tilde) {
             if key == Key::Char('.') {
                 self.hangs_up = true;
