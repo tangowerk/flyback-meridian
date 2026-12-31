@@ -57,7 +57,7 @@ C64 with one picture ahead and the Amiga with two. In none of these was a pictur
 
 That was with the cryptography of Beam 0.1.0. With ring, on 2026-12-31 on a Raspberry Pi 4 with 8 GB and nothing beside it: 50 greetings one after the other, each with a page and the end of the line, take
 14 to 15 ms each, with a server that is known 13 to 14. The helper itself works for 1.8 ms of that, or 0.9, against 4.7 and 1.2 before. A page of 10 MB takes 0.36 s instead of 0.50. The longest
-question to the helper that we have seen is 9 ms: a server with TLS 1.2 that insists on P-384 for the key exchange, and has such a certificate as well.
+question to the helper that we have seen is 13 ms: public servers whose certificates are signed with P-384.
 
 ## For apps
 
