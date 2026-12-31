@@ -318,16 +318,20 @@ mod tests {
     #[test]
     fn tools_have_answers_of_their_own() {
         let mut p = Passes::default();
-        p.say_of_tool("Wc2", [1; 32], Some(true));
+        p.say_of_tool("Wc2", [1; 32], Use::Files, Some(true));
         // Whoever is called like a line of the file says nothing with it.
-        p.say_of_tool("weather yes", [2; 32], Some(true));
+        p.say_of_tool("weather yes", [2; 32], Use::Internet, Some(true));
         let mut q = Passes::default();
         q.read(&p.text());
         assert_eq!(q.given, p.given);
-        assert_eq!((q.of_tool("wc2", &[1; 32]), q.of_tool("wc2", &[2; 32]), q.of_tool("weather yes", &[2; 32])), (Some(true), None, Some(true)));
-        assert!(q.given.iter().all(|p| p.what == Use::Files));
-        q.say_of_tool("wc2", [3; 32], None);
+        assert_eq!((q.of_tool("wc2", &[1; 32], Use::Files), q.of_tool("wc2", &[2; 32], Use::Files)), (Some(true), None));
+        assert_eq!((q.of_tool("weather yes", &[2; 32], Use::Internet), q.of_tool("weather yes", &[2; 32], Use::Files)), (Some(true), None), "one thing isn't the other");
+        q.say_of_tool("wc2", [3; 32], Use::Files, None);
         assert_eq!(q.tools().count(), 1);
+        // Taken back, though nobody has its file any more.
+        assert!(!q.say_of_old_tool("weather yes", Some(Use::Files), None) && !q.say_of_old_tool("nothing", None, None));
+        assert!(q.say_of_old_tool("weather yes", None, None));
+        assert_eq!((q.tools().count(), q.of_tool("weather yes", &[2; 32], Use::Internet)), (0, None));
     }
 
     #[test]
