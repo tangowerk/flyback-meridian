@@ -1,3 +1,20 @@
+=VERSION 0.3.0
+="MARVIN"
+*A new name: what was Beam
+ is Flyback Meridian
+*Programs from the network:
+ get tetris
+*Bad Apple!!, computed
+ while you watch
+*Place and size of the
+ picture on one page
+*Screen savers: stars,
+ plasma, a clock
+*ip and hostname: the
+ address, and a new name
+*art: a painting made of
+ letters, each time another
+*Cooler while it waits
 =VERSION 0.2.0
 ="MARVIN"
 *A Macintosh with 68040, in

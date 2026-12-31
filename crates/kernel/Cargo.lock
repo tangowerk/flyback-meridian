@@ -521,18 +521,18 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "luneo-beam-a500"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-modem",
 ]
 
 [[package]]
 name = "luneo-beam-app"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-bluetooth"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes",
  "getrandom",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-catalog"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-classic",
  "luneo-beam-web",
@@ -549,15 +549,15 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-classic"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-control"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-emu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "badline-core",
  "beam-app",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-files"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-home",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-games"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-systems",
@@ -605,22 +605,22 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-gpu"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-grow"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-heap"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "linked_list_allocator",
 ]
 
 [[package]]
 name = "luneo-beam-home"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "beam-app",
  "luneo-beam-process",
@@ -629,22 +629,22 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-intro"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-tune",
 ]
 
 [[package]]
 name = "luneo-beam-jit"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-keep"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-kernel"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "beam-app",
  "embedded-sdmmc",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-m68040"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-jit",
  "luneo-beam-keep",
@@ -693,11 +693,11 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-memory"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-menu"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-games",
  "luneo-beam-gpu",
@@ -712,14 +712,14 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-modem"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-synth",
 ]
 
 [[package]]
 name = "luneo-beam-neogeo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-a500",
  "luneo-beam-ym2610",
@@ -728,14 +728,14 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-nes"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "luneo-beam-net"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom",
  "luneo-beam-home",
@@ -746,14 +746,14 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-opl3"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-pc486",
 ]
 
 [[package]]
 name = "luneo-beam-pc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libm",
  "luneo-beam-modem",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-pc486"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libm",
  "luneo-beam-jit",
@@ -773,29 +773,29 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-pictures"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-zip",
 ]
 
 [[package]]
 name = "luneo-beam-post"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-process"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-memory",
 ]
 
 [[package]]
 name = "luneo-beam-quadra"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-keep",
  "luneo-beam-m68040",
@@ -803,14 +803,14 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-record"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chacha20poly1305",
 ]
 
 [[package]]
 name = "luneo-beam-remote"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-control",
  "luneo-beam-home",
@@ -822,22 +822,22 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-ringlet"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-saver"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-saves"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "lz4_flex",
 ]
 
 [[package]]
 name = "luneo-beam-scene"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libm",
  "miniz_oxide",
@@ -845,15 +845,15 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-secure"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-sftp"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-shell"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "beam-app",
  "luneo-beam-app",
@@ -875,14 +875,14 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-signal"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-proto",
 ]
 
 [[package]]
 name = "luneo-beam-smb"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes",
  "ctr",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-storage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-files",
@@ -904,25 +904,25 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-story"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-home",
 ]
 
 [[package]]
 name = "luneo-beam-synth"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-systems"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-app",
 ]
 
 [[package]]
 name = "luneo-beam-term"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-home",
  "luneo-beam-proto",
@@ -930,45 +930,45 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-tty"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-tune"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-update"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ed25519-dalek",
 ]
 
 [[package]]
 name = "luneo-beam-usb"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-vectrex"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "luneo-beam-web"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-ym2610"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-z80"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-zip"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "lz4_flex"
