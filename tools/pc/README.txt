@@ -1,17 +1,24 @@
-Programs for a PC with Linux beside a luneo-beam. They need nothing installed
-to start; copy them to a folder of your PATH, ~/.local/bin for example.
+flyback, a program for a PC with Linux beside a luneo-beam. It needs nothing
+installed to start; copy it to a folder of your PATH, ~/.local/bin for example.
 
-  beam-update   brings new versions: beam-update send FILE ... ADDRESS,
-                and tells what the device has to say: beam-update log ADDRESS
-  beam-app      for apps of your own: beam-app new FOLDER, and then docs/apps.md
-                in the source; needs Rust
-  beam-mcp      lets an AI see and control it; needs ssh and sftp (OpenSSH)
-  beam-record   makes videos of what it shows and plays; needs ssh and ffmpeg
+  flyback update   brings new versions: flyback update send FILE ... ADDRESS,
+                   and tells what the device has to say:
+                   flyback update log ADDRESS
+  flyback app      for apps of your own: flyback app new FOLDER, and then
+                   docs/apps.md in the source; needs Rust
+  flyback mcp      lets an AI see and control it; needs ssh and sftp (OpenSSH)
+  flyback record   makes videos of what it shows and plays; needs ssh and ffmpeg
 
-ADDRESS is what the device shows after its start. For beam-mcp and beam-record
-the PC has to be let in first: "ssh pair" at the device, then "ssh ADDRESS".
+ADDRESS is what the device shows after its start. For the last two the PC has
+to be let in first: "ssh pair" at the device, then "ssh ADDRESS".
+flyback help tells more.
 
-How to use them, and the source: https://github.com/tangowerk/luneo-beam
+Until version 0.2.0 these were four programs:
+beam-update, beam-app, beam-mcp, beam-record.
+Whoever has scripts or settings with these names copies the links beside
+flyback, too (cp -P): they go on as before, until version 1.0.
+
+How to use it, and the source: https://github.com/tangowerk/luneo-beam
 
 Free software under the GPL-3.0 (gpl-3.0.txt), without any warranty. What is by
 others is in licenses.txt and licenses-rust-library.html.

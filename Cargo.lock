@@ -1190,11 +1190,13 @@ version = "0.2.0"
 dependencies = [
  "beam-app",
  "luneo-beam-app",
+ "luneo-beam-mcp",
  "luneo-beam-pictures",
  "luneo-beam-process",
  "luneo-beam-proto",
  "luneo-beam-systems",
  "luneo-beam-update",
+ "luneo-beam-video",
  "serde_json",
 ]
 

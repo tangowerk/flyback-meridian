@@ -30,7 +30,7 @@ enum Action {
     Wake,
     /// As a person types.
     Type(String),
-    /// A tool of beam-mcp.
+    /// A tool of `flyback mcp`.
     Tool(&'static str, Value),
     /// Over SSH, seen by nobody.
     Run(String),

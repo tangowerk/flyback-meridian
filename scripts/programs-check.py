@@ -55,7 +55,7 @@ def check(path):
         with tempfile.NamedTemporaryFile() as program:
             program.write(files[name])
             program.flush()
-            said = subprocess.run(["cargo", "run", "--quiet", "--release", "--package", "luneo-beam-tool", "--bin", "beam-app", "--", "check", program.name], cwd=ROOT, capture_output=True, text=True)
+            said = subprocess.run(["cargo", "run", "--quiet", "--release", "--package", "luneo-beam-tool", "--", "app", "check", program.name], cwd=ROOT, capture_output=True, text=True)
         if said.returncode:
             return f"{name}: {said.stderr.strip()}"
     print(f"{path}: Rogue, TinyCC and {len(games)} files of the Vectrex, {len(files)} files")

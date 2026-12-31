@@ -1,4 +1,4 @@
-//! Apps and kernels to receivers of all ages: what `beam-update` sends, in which order, and what it says.
+//! Apps and kernels to receivers of all ages: what `flyback update` sends, in which order, and what it says.
 
 use luneo_beam_app::{Parts, write};
 use luneo_beam_update::{APPS_REQUEST, MAX_PACKAGE, app, build};
@@ -34,7 +34,7 @@ impl Desk {
     }
 
     fn run(&self, line: &str) -> (bool, String) {
-        let done = Command::new(env!("CARGO_BIN_EXE_beam-update")).args(line.split(' ')).current_dir(&self.0).output().unwrap();
+        let done = Command::new(env!("CARGO_BIN_EXE_flyback")).arg("update").args(line.split(' ')).current_dir(&self.0).output().unwrap();
         (done.status.success(), String::from_utf8_lossy(&[done.stdout, done.stderr].concat()).into())
     }
 }

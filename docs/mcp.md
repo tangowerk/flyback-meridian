@@ -1,23 +1,25 @@
-# Control by an AI: beam-mcp
+# Control by an AI: flyback mcp
 
-`beam-mcp` is an [MCP](https://modelcontextprotocol.io) server. It runs on a PC and gives an AI there (Claude Code or any other MCP client) what a person has in front of the TV set:
+`flyback mcp` is an [MCP](https://modelcontextprotocol.io) server. It runs on a PC and gives an AI there (Claude Code or any other MCP client) what a person has in front of the TV set:
 the picture, keyboard, mouse and joystick, and the shell and the files on the card besides. Everybody in the room sees what it does.
 
 ## Set up
 
 1. Pair the PC, as for SSH: `ssh pair` at the device, `ssh ADDRESS` on the PC, yes at the device. Every PC that is paired may control the device, and nobody else.
-2. Get it: `beam-mcp` is in `beam-tools-x86_64-linux.tar.gz` of each [release](https://github.com/tangowerk/luneo-beam/releases) (`aarch64` for ARM), for any Linux. Or build it: `cargo build --release -p luneo-beam-mcp`, then it is `target/release/beam-mcp`. It needs `ssh` and `sftp` of OpenSSH.
+2. Get it: `flyback` is in `beam-tools-x86_64-linux.tar.gz` of each [release](https://github.com/tangowerk/luneo-beam/releases) (`aarch64` for ARM), for any Linux. Or build it: `cargo build --release -p luneo-beam-tool`, then it is `target/release/flyback`. It needs `ssh` and `sftp` of OpenSSH.
 3. Tell the client. Claude Code:
 
    ```sh
-   claude mcp add beam -- /path/to/beam-mcp ADDRESS
+   claude mcp add beam -- /path/to/flyback mcp ADDRESS
    ```
 
    Others mostly want something like this:
 
    ```json
-   { "mcpServers": { "beam": { "command": "/path/to/beam-mcp", "args": ["ADDRESS"] } } }
+   { "mcpServers": { "beam": { "command": "/path/to/flyback", "args": ["mcp", "ADDRESS"] } } }
    ```
+
+A setting with `beam-mcp`, as this was called until version 0.2.0, goes on if that is a link to `flyback` or a copy of it with this name. The archive has the link.
 
 ADDRESS is whatever `ssh` takes: a number, a name, `user@name`, or a host from `~/.ssh/config`. `-i KEY`, `-F FILE` and `-o OPTION` go before it and are those of `ssh`. The program asks nothing
 and keeps no secrets: if a question has to be answered, `ssh ADDRESS` in a terminal does that.

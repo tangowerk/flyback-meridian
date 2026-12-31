@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The way of somebody who writes an app for Beam (docs/apps.md), from `beam-app new` to a file, and of somebody who writes a program for the shell (docs/tools.md):
+"""The way of somebody who writes an app for Beam (docs/apps.md), from `flyback app new` to a file, and of somebody who writes a program for the shell (docs/tools.md):
 scripts/app_test.py [--keep] [--offline] [--programs]: only those
 
 The app is built for the PC and for the Pi, and what both show has to be the same, dot by dot. Then some that do what an app shouldn't, and what is said to
@@ -20,7 +20,7 @@ import termios
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TOOL = ROOT / "target/release/beam-app"
+TOOL = (ROOT / "target/release/flyback", "app")
 # Made on the first day of contract 3, and never again as long as that is the number: whatever people have made must run in every later Beam.
 FIRST = ROOT / "crates/beam-app/tests/files/first.app"
 WORK = ROOT / "target/app-test"
@@ -51,7 +51,7 @@ def edit(name, *changes):
 
 
 def new(name, *changes):
-    run(TOOL, "new", name, "--local", ROOT / "crates/beam-app")
+    run(*TOOL, "new", name, "--local", ROOT / "crates/beam-app")
     # All of them build into one folder.
     return edit(name, *changes)
 
@@ -69,12 +69,12 @@ def main():
         return print("app_test: the programs are good")
 
     for name in ("Hello", "9lives", "player", "p1ayer", "home", "con", "waytoolong"):
-        run(TOOL, "new", name, good=False)
+        run(*TOOL, "new", name, good=False)
     assert not list(WORK.iterdir())
     print("ok  names that can't be")
 
     hello = new("ball")
-    run(TOOL, "new", "ball", good=False)
+    run(*TOOL, "new", "ball", good=False)
     numbers = "1,60,200"
     subprocess.run(["cargo", "run", "--quiet", "--release", "--", "--shots", WORK / "pc", numbers, "--wav", WORK / "pc.wav"], cwd=hello, check=True)
     # Space, and a button of a controller that nobody has: both turn the word round.
@@ -82,10 +82,10 @@ def main():
         subprocess.run(["cargo", "run", "--quiet", "--release", "--", "--shots", WORK / folder, "60", "--press", f"10={held}"], cwd=hello, check=True)
     turned = [(WORK / f"{folder}/60.ppm").read_bytes() for folder in ("pc", "space", "fire")]
     assert turned[0] != turned[1] == turned[2], "--press"
-    text = run(TOOL, "build", "ball")
+    text = run(*TOOL, "build", "ball")
     said("Hello 0.1.0 (ball)", text)
     said("tried as on a Pi: it starts, and made 50 pictures", text)
-    run(TOOL, "check", "ball/ball.app", "--shots", "arm", numbers)
+    run(*TOOL, "check", "ball/ball.app", "--shots", "arm", numbers)
     for n in numbers.split(","):
         assert (WORK / f"pc/{n}.ppm").read_bytes() == (WORK / f"arm/{n}.ppm").read_bytes(), n
     assert (WORK / "pc.wav").stat().st_size == 44 + 200 * 960 * 4
@@ -96,9 +96,9 @@ def main():
         assert words in file, words
     print(f"ok  no path of this PC in it, and all licences: {len(file) >> 10} KB")
     (WORK / "cut.app").write_bytes(file[:-1])
-    said("damaged", run(TOOL, "check", "cut.app", good=False))
+    said("damaged", run(*TOOL, "check", "cut.app", good=False))
 
-    said("tried as on a Pi: it starts, and made 50 pictures", run(TOOL, "check", FIRST))
+    said("tried as on a Pi: it starts, and made 50 pictures", run(*TOOL, "check", FIRST))
     print("ok  the first app of this contract still runs")
 
     main_rs = "src/main.rs"
@@ -118,14 +118,14 @@ def main():
         if name not in ("words", "slips", "newer"):
             # No picture from this PC: some of them don't live so long.
             shutil.copy(ROOT / "scripts/app_test.png", folder / "picture.png")
-        text = subprocess.run([TOOL, "build", name], cwd=WORK, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+        text = subprocess.run([*TOOL, "build", name], cwd=WORK, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
         said(words, text)
 
     # A program of 12 MB with 64 MB in use, as a browser has.
     big = new("big", ("app.txt", "memory: 32\n", ""), (main_rs, "        // The first option", "        let all: Vec<Vec<u8>> = (0..64 << 10).map(|i| alloc::vec![i as u8; 1000]).collect();\n        core::mem::forget(all);\n        assert!(core::hint::black_box(DATA)[5 << 20] == 0);\n        // The first option"),
               (main_rs, "beam_app::app!(Hello);", "static DATA: &[u8] = include_bytes!(\"../data.bin\");\nbeam_app::app!(Hello, stack = 16);"))
     (big / "data.bin").write_bytes(bytes(12 << 20))
-    said("made 50 pictures", run(TOOL, "build", "big"))
+    said("made 50 pictures", run(*TOOL, "build", "big"))
     programs()
     if "--keep" not in sys.argv:
         shutil.rmtree(WORK)
@@ -137,20 +137,20 @@ def programs():
     qemu = "qemu-aarch64"
     for kind in ("--c", "--rust"):
         name = "greet" + kind[2:]
-        run(TOOL, "new", kind, name)
-        said("a program for Beam's shell", run(TOOL, "build", name))
+        run(*TOOL, "new", kind, name)
+        said("a program for Beam's shell", run(*TOOL, "build", name))
         for words, data, answer in ((["Kim", "Jo"], "", "Hello, Kim!\nHello, Jo!\n"), (["-"], "a\nb\n", "   1  a\n   2  b\n")):
             r = subprocess.run([qemu, WORK / name / name, *words], input=data, capture_output=True, text=True)
             assert (r.stdout, r.returncode) == (answer, 0), r
-        run(TOOL, "new", kind, name, good=False)
+        run(*TOOL, "new", kind, name, good=False)
     whole = (WORK / "greetc/greetc").read_bytes()
     for name, data, words in (("half.bin", whole[:3000], "the file is damaged"), ("pc.bin", whole[:18] + b"\x3e\0" + whole[20:], "a program for another processor"), ("text.bin", b"#!/bin/sh\n", "not an app")):
         (WORK / name).write_bytes(data)
-        said(words, run(TOOL, "check", name, good=False))
-    run(TOOL, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", "trial")
+        said(words, run(*TOOL, "check", name, good=False))
+    run(*TOOL, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", "trial")
     assert subprocess.run([qemu, WORK / "trial", "exit", "7"]).returncode == 7
     # The screen as a terminal has it: pyte isn't there everywhere, so only what came last at each place is looked at.
-    run(TOOL, "cc", ROOT / "crates/tool/tests/screen.c", "-lcurses", "-o", "screen")
+    run(*TOOL, "cc", ROOT / "crates/tool/tests/screen.c", "-lcurses", "-o", "screen")
     pid, fd = pty.fork()
     if pid == 0:
         os.environ["TERM"] = "xterm-256color"

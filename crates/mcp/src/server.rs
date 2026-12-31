@@ -1,13 +1,13 @@
 //! An MCP server for one luneo-beam: an AI on this PC sees its screen, presses keys and works with its files and its shell. JSON-RPC over
 //! stdio, one message a line; to the device it goes over the system's `ssh`, so only a PC that is paired gets in.
 
-use luneo_beam_mcp::{link::Beam, tools};
+use crate::{link::Beam, tools};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
 
-const USAGE: &str = "usage: beam-mcp [-F FILE] [-i KEY] [-o OPTION]... ADDRESS
+pub const USAGE: &str = "usage: {me} [-F FILE] [-i KEY] [-o OPTION]... ADDRESS
 
 An MCP server for the luneo-beam at ADDRESS, over stdin and stdout. The PC has to be paired:
 `ssh pair` at the device, then `ssh ADDRESS` here. The options are those of ssh.";
@@ -16,17 +16,22 @@ const IDLE: Duration = Duration::from_secs(60);
 /// The newest one that this was written for. A client that wants another one gets that, as nothing here differs between them.
 const PROTOCOL: &str = "2025-06-18";
 
-fn main() {
-    let mut args = std::env::args().skip(1);
+/// `me`: how it was called. Returns what the program ends with.
+pub fn main(me: &str, args: Vec<String>) -> i32 {
+    let stop = || {
+        eprintln!("{}", USAGE.replace("{me}", me));
+        2
+    };
+    let mut args = args.into_iter();
     let (mut options, mut address) = (Vec::new(), None);
     while let Some(arg) = args.next() {
         match (&arg[..], args.len()) {
             ("-F" | "-i" | "-o", 1..) => options.extend([arg, args.next().unwrap_or_default()]),
-            _ if arg.starts_with('-') || address.is_some() => stop(),
+            _ if arg.starts_with('-') || address.is_some() => return stop(),
             _ => address = Some(arg),
         }
     }
-    let Some(address) = address else { stop() };
+    let Some(address) = address else { return stop() };
     let mut beam = Beam::new(address, options);
     let (tell, lines) = channel();
     std::thread::spawn(move || {
@@ -43,19 +48,14 @@ fn main() {
                 if let Some(answer) = answer(&mut beam, &line) {
                     let mut out = std::io::stdout().lock();
                     if writeln!(out, "{answer}").and_then(|()| out.flush()).is_err() {
-                        return;
+                        return 0;
                     }
                 }
             }
             Err(RecvTimeoutError::Timeout) => beam.hang_up(),
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => return 0,
         }
     }
-}
-
-fn stop() -> ! {
-    eprintln!("{USAGE}");
-    std::process::exit(2);
 }
 
 /// Notifications get none.

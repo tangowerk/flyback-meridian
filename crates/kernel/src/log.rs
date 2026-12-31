@@ -1,4 +1,4 @@
-//! Keeps the log in RAM, for `beam-update log`: in SCART mode there is no UART. The log of the start before stays too, so
+//! Keeps the log in RAM, for `flyback update log`: in SCART mode there is no UART. The log of the start before stays too, so
 //! that a crash can be read after the restart.
 
 use crate::mmu;

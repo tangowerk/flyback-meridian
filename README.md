@@ -73,8 +73,8 @@ scp game.nes ADDRESS:/games/nes/
 | [Storage](docs/storage.md) | USB disks and sticks with FAT and exFAT, shares of a NAS or PC as folders, a start without an SD card |
 | [Network](docs/network.md) | SSH and SFTP from a PC and to others, BBS systems with the letters of a C64, an Amiga or a PC, [programs](docs/get.md) from the Internet Archive and other places |
 | [Controllers](docs/controller.md) | two players, each button as you like it, autofire; some without a cable |
-| [An AI at the keys](docs/mcp.md) | `beam-mcp`, an MCP server for your PC: Claude Code or another client sees the picture, presses keys and uses the shell. Any key at the TV set goes first |
-| [Videos](docs/record.md) | `beam-record` records on a PC what is on the screen, pixel by pixel and without a camera |
+| [An AI at the keys](docs/mcp.md) | `flyback mcp`, an MCP server for your PC: Claude Code or another client sees the picture, presses keys and uses the shell. Any key at the TV set goes first |
+| [Videos](docs/record.md) | `flyback record` records on a PC what is on the screen, pixel by pixel and without a camera |
 | [Pictures from a PC](docs/from-a-pc.md) | the TV set shows what a PC sends over the network. The device can do it, a sender for the PC is still to come |
 | [Updates](docs/updates.md) | over the network, signed. A new kernel starts on trial; if it doesn't work, the old one comes back |
 
@@ -91,7 +91,7 @@ Every game and app runs in a room of its own, guarded by the processor. One that
 - By Bluetooth an Xbox controller and Apple's keyboard, which is paired with a code, were tried. Others should work, too, also those with Low Energy, and mice; no real one was tried yet.
 - Of the controllers by cable or with a receiver few were tried with a real one: [the list](docs/controller.md#which-ones-work).
 - Neo Geo cartridges with encrypted chips don't run. The Vectrex has no 3D glasses. The PC has no joystick: a controller presses keys there.
-- The programs for the PC (`beam-update`, `beam-mcp`, `beam-record`) are for Linux only.
+- The program for the PC, `flyback`, is for Linux only.
 - Anybody in your network can read the device's log, and send a picture while it receives. [Use it at home](docs/network.md#safety).
 
 ## Build
