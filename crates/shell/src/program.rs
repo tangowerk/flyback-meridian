@@ -1087,7 +1087,11 @@ impl Screen {
         } else {
             self.terminal.feed(bytes);
         }
-        self.keys.extend(self.terminal.answers());
+        // Whoever asks and asks and never reads what comes hears no more.
+        let answers = self.terminal.answers();
+        if self.keys.len() < MOST_SAID {
+            self.keys.extend(answers);
+        }
         if !mode.raw && self.last.len() < MOST_SAID {
             self.last.extend(bytes);
         }
@@ -1206,6 +1210,16 @@ mod tests {
         for (from, to, moves) in [("a\x1b[1;31mred\x1b[0m\n", "ared\n", false), ("\x1b]0;title\x07x", "x", false), ("\x1b[2Jx", "x", true), ("\x1b[?1049h", "", true), ("\x1b(Bb", "b", false), ("50%\x1b[K\r", "50%\r", false)] {
             assert_eq!(strip(from), (to.into(), moves), "{from:?}");
         }
+    }
+
+    /// Whoever asks the terminal where it is and never hears it.
+    #[test]
+    fn answers_of_the_terminal_have_an_end() {
+        let mut screen = Screen::new(&Ctx::default(), "t");
+        for _ in 0..100 {
+            screen.feed(&b"\x1b[6n".repeat(1000), Mode::default());
+        }
+        assert!(screen.keys.starts_with(b"\x1b[1;1R") && screen.keys.len() < 20_000, "{}", screen.keys.len());
     }
 
     #[test]
