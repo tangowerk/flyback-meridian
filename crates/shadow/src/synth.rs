@@ -33,8 +33,13 @@ pub struct Patch {
     pub sweep: f32,
     pub fall: f32,
     pub dull: f32,
-    /// A second wave beside the first one, as many half tones away; 0: there is none.
+    /// A second wave beside the first one, as many half tones away; 0: there is none. `both`: a third one as far on the other side.
     pub beside: f32,
+    pub both: bool,
+    /// Overdriven: how far; 0 not at all. With `beside` at 7 it is what a guitar does with a fifth.
+    pub drive: f32,
+    /// In Hz: what is below is taken away, so that others have room there. 0: nothing.
+    pub thin: f32,
     /// In half tones, and after so long.
     pub vibrato: f32,
     pub wait: f32,
@@ -50,7 +55,7 @@ pub struct Patch {
 
 impl Patch {
     pub const PLAIN: Patch = Patch {
-        wave: Wave::Triangle, level: 0.2, side: 0.0, attack: 0.002, decay: 0.2, sustain: 0.6, release: 0.08, cutoff: 12_000.0, sweep: 0.0, fall: 0.2, dull: 0.8, beside: 0.0, vibrato: 0.0, wait: 0.25, bend: 0.0,
+        wave: Wave::Triangle, level: 0.2, side: 0.0, attack: 0.002, decay: 0.2, sustain: 0.6, release: 0.08, cutoff: 12_000.0, sweep: 0.0, fall: 0.2, dull: 0.8, beside: 0.0, both: false, drive: 0.0, thin: 0.0, vibrato: 0.0, wait: 0.25, bend: 0.0,
         slide: 0.05, echo: 0.0, room: 0.0, duck: 0.0,
     };
 }
@@ -72,19 +77,21 @@ struct Voice {
     age: u32,
     until: u32,
     loud: f32,
-    phase: [f32; 2],
+    phase: [f32; 3],
     slow: f32,
     low: f32,
     band: f32,
     /// Is computed anew every 32 samples.
-    step: [f32; 2],
+    step: [f32; 3],
     width: f32,
+    /// Below `thin`: how much of that is followed in a sample, and where it is.
+    deep: [f32; 2],
     /// Of the filter.
     tone: [f32; 3],
 }
 
 const QUIET: Voice = Voice {
-    patch: Patch::PLAIN, keys: [0.0; CHORD], count: 1, age: 0, until: 0, loud: 0.0, phase: [0.0; 2], slow: 0.0, low: 0.0, band: 0.0, step: [0.0; 2], width: 0.5, tone: [0.0; 3],
+    patch: Patch::PLAIN, keys: [0.0; CHORD], count: 1, age: 0, until: 0, loud: 0.0, phase: [0.0; 3], slow: 0.0, low: 0.0, band: 0.0, step: [0.0; 3], width: 0.5, deep: [0.0; 2], tone: [0.0; 3],
 };
 
 /// How often a chord goes on to its next note: once in a picture of 50 a second, as players in home computers did it.
@@ -122,7 +129,9 @@ impl Voice {
         let shake = if p.vibrato > 0.0 { ((age - p.wait) * 4.0).clamp(0.0, 1.0) * p.vibrato * sine(age * 5.6) } else { 0.0 };
         let key = self.keys[n] + shake + if p.bend != 0.0 { p.bend * exp(-age / p.slide) } else { 0.0 };
         let hz = hertz(key);
-        self.step = [(hz / rate).min(0.45), if p.beside != 0.0 { (hertz(key + p.beside) / rate).min(0.45) } else { 0.0 }];
+        let beside = |by: f32| if by != 0.0 { (hertz(key + by) / rate).min(0.45) } else { 0.0 };
+        self.step = [(hz / rate).min(0.45), beside(p.beside), if p.both { beside(-p.beside) } else { 0.0 }];
+        self.deep[0] = (TAU * p.thin / rate).min(0.5);
         if let Wave::Pulse(wide, far, often) = p.wave {
             self.slow += often * SLOW as f32 / rate;
             self.width = (wide + far * sine(self.slow)).clamp(0.06, 0.94);
@@ -152,7 +161,8 @@ impl Voice {
         }
         self.age += 1;
         let mut sum = 0.0;
-        for i in 0..if p.beside != 0.0 { 2 } else { 1 } {
+        let waves = if p.beside == 0.0 { 1 } else if p.both { 3 } else { 2 };
+        for i in 0..waves {
             let step = self.step[i];
             let at = self.phase[i];
             sum += match p.wave {
@@ -169,15 +179,24 @@ impl Voice {
             // A bell's second sine has to come back to its beginning, too.
             self.phase[i] = if next >= 1.0 { next - 1.0 } else { next };
         }
-        if p.beside != 0.0 {
-            sum *= 0.6;
-        }
+        sum *= [1.0, 0.6, 0.48][waves - 1];
         let ([a, b, c], over) = (self.tone, sum - self.low);
         let band = a * self.band + b * over;
         let low = self.low + b * self.band + c * over;
         (self.band, self.low) = (2.0 * band - self.band, 2.0 * low - self.low);
-        low * self.loud * p.level
+        let mut out = if p.drive > 0.0 { bend(low * p.drive) } else { low };
+        if p.thin > 0.0 {
+            self.deep[1] += (out - self.deep[1]) * self.deep[0];
+            out -= self.deep[1];
+        }
+        out * self.loud * p.level
     }
+}
+
+/// Loud places are rounded off, not cut: nearly a hyperbolic tangent.
+fn bend(x: f32) -> f32 {
+    let x = x.clamp(-3.0, 3.0);
+    (x * (27.0 + x * x) / (27.0 + 9.0 * x * x)).clamp(-1.0, 1.0)
 }
 
 fn random(state: &mut u32) -> f32 {
@@ -193,25 +212,58 @@ pub enum Drum {
     Kick,
     Snare,
     Hat,
-    /// The same, not closed.
+    /// The same, not closed: the closed one ends it.
     Open,
     Clap,
     Crash,
-    /// Noise that rises, and one that falls.
+    /// Noise that rises for two bars.
     Rise,
+    /// Three of them, from high to deep.
+    High,
     Tom,
+    Floor,
+    /// Something heavy falls, far away.
+    Boom,
 }
 
-const DRUMS: usize = 8;
+const DRUMS: usize = 11;
+
+/// What the drums of a band are like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Kit {
+    /// The kick: Hz it ends at, seconds it lasts, how much of a click there is, how hard it is driven.
+    pub kick: [f32; 4],
+    /// The snare: Hz of its skin, seconds of its skin and of its wires, how hard it is driven.
+    pub snare: [f32; 4],
+    /// The hats: Hz they begin at, seconds of the closed and of the open one.
+    pub hat: [f32; 3],
+    /// How loud each of them is: kick, snare, hat, open, clap, crash, rise, toms, boom.
+    pub loud: [f32; 9],
+    /// How far everything else steps back for the kick, and in how many seconds it comes again.
+    pub duck: [f32; 2],
+}
+
+impl Kit {
+    pub const HARD: Kit = Kit { kick: [51.0, 0.11, 0.9, 2.2], snare: [190.0, 0.055, 0.085, 2.0], hat: [7600.0, 0.017, 0.085], loud: [0.60, 0.54, 0.16, 0.18, 0.40, 0.24, 0.30, 0.50, 0.42], duck: [1.0, 0.11] };
+}
+
+/// What fades: how much of it is left, and what is left of that a sample later.
+type Fade = [f32; 2];
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Beat {
-    /// Seconds since it began; much for one that is over.
-    age: f32,
+    /// Samples since it began, and after how many it is over.
+    age: u32,
+    over: u32,
     loud: f32,
-    phase: f32,
+    /// How many times as high as usual.
+    tune: f32,
+    phase: [f32; 2],
+    fade: [Fade; 4],
     low: f32,
     band: f32,
+    /// Of the filter: how fast it follows.
+    pace: f32,
 }
 
 #[derive(Clone)]
@@ -240,6 +292,9 @@ pub struct Synth {
     voices: Vec<Voice>,
     drums: [Beat; DRUMS],
     noise: u32,
+    kit: Kit,
+    /// The six bells that make the hats and the crash.
+    metal: [f32; 6],
     /// How far everything steps back for the drum: 1 right with it.
     duck: f32,
     echo: [Delay; 2],
@@ -259,7 +314,7 @@ impl Synth {
         let comb = |more: f32| [0.0297, 0.0371, 0.0411, 0.0437].map(|t| len(t + more));
         let pass = |more: f32| [0.0050, 0.0017].map(|t| len(t + more));
         Self {
-            rate, voices: vec![QUIET; voices], drums: [Beat { age: 99.0, ..Beat::default() }; DRUMS], noise: 0x1234_5678, duck: 0.0, echo: [len(echo), len(echo)], dull: [0.0; 2],
+            rate, voices: vec![QUIET; voices], drums: [Beat::default(); DRUMS], noise: 0x1234_5678, kit: Kit::HARD, metal: [0.0; 6], duck: 0.0, echo: [len(echo), len(echo)], dull: [0.0; 2],
             combs: [comb(0.0), comb(0.0007)], damp: [[0.0; 4]; 2], passes: [pass(0.0), pass(0.0003)], level: 1.0,
         }
     }
@@ -273,63 +328,121 @@ impl Synth {
         *v = Voice { patch: Patch { level: patch.level * loud, ..*patch }, keys: own, count: keys.len().clamp(1, CHORD), age: 0, until: (seconds * self.rate) as u32, ..*v };
     }
 
+    pub fn with(mut self, kit: Kit) -> Self {
+        self.kit = kit;
+        self
+    }
+
     pub fn beat(&mut self, drum: Drum, loud: f32) {
-        self.drums[drum as usize] = Beat { loud, ..Beat::default() };
-        if drum == Drum::Kick {
-            self.duck = 1.0;
+        self.beat_at(drum, loud, 1.0);
+    }
+
+    /// `tune`: how many times as high as usual.
+    pub fn beat_at(&mut self, drum: Drum, loud: f32, tune: f32) {
+        let (rate, kit) = (self.rate, self.kit);
+        let fade = |seconds: f32| [1.0, exp(-1.0 / (seconds * rate))];
+        // How long it is, what fades how quickly, and where its filter is.
+        let (over, fades, hz) = match drum {
+            // Its fall in two steps, its body, its click.
+            Drum::Kick => (kit.kick[1] * 6.0, [0.0045, 0.028, kit.kick[1], 0.0016], 0.0),
+            // Its fall, its skin, its wires, the stick.
+            Drum::Snare => (kit.snare[2] * 6.0, [0.012, kit.snare[1], kit.snare[2], 0.003], 3000.0),
+            Drum::Hat => (kit.hat[1] * 7.0, [kit.hat[1], 0.003, 1.0, 1.0], kit.hat[0]),
+            Drum::Open => (kit.hat[2] * 6.0, [kit.hat[2], 0.004, 1.0, 1.0], kit.hat[0]),
+            Drum::Clap => (0.45, [0.0045, 0.075, 1.0, 1.0], 1500.0),
+            Drum::Crash => (3.2, [0.62, 0.05, 1.0, 1.0], 4200.0),
+            Drum::Rise => (3.47, [1.0; 4], 0.0),
+            Drum::High | Drum::Tom | Drum::Floor => (0.9, [0.030, 0.15, 0.006, 1.0], 0.0),
+            Drum::Boom => (2.6, [0.16, 0.55, 0.05, 1.0], 700.0),
+        };
+        let x = TAU / 2.0 * hz / rate;
+        self.drums[drum as usize] = Beat { over: (over * rate) as u32, loud, tune, fade: fades.map(fade), pace: 2.0 * (x - x * x * x / 6.0), ..Beat::default() };
+        match drum {
+            Drum::Kick => self.duck = self.duck.max(loud.min(1.0)),
+            Drum::Snare => self.duck = self.duck.max(0.45 * loud.min(1.0)),
+            Drum::Hat => self.drums[Drum::Open as usize].fade[0][1] = fade(0.008)[1],
+            _ => {}
         }
     }
 
     /// Everything falls silent at once.
     pub fn hush(&mut self) {
         let (rate, voices, echo) = (self.rate as u32, self.voices.len(), self.echo[0].line.len() as f32 / self.rate);
-        *self = Self { level: self.level, ..Self::new(rate, voices, echo) };
+        *self = Self { level: self.level, ..Self::new(rate, voices, echo).with(self.kit) };
     }
 
-    fn drum(&mut self, which: usize) -> f32 {
+    /// Six squares that don't fit together: what cymbals are made of in machines.
+    fn bells(&mut self) -> f32 {
+        const HZ: [f32; 6] = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0];
+        let mut sum = 0.0;
+        for (at, hz) in self.metal.iter_mut().zip(HZ) {
+            *at += hz * 1.9 / self.rate;
+            *at -= (*at >= 1.0) as i32 as f32;
+            sum += if *at < 0.5 { 1.0 } else { -1.0 };
+        }
+        sum / 6.0
+    }
+
+    fn drum(&mut self, which: usize, metal: f32) -> f32 {
         let step = 1.0 / self.rate;
         let noise = random(&mut self.noise);
+        let kit = &self.kit;
         let b = &mut self.drums[which];
-        let age = b.age;
-        b.age += step;
-        // What a filter lets through of the noise: low, band, high.
-        let mut filter = |hz: f32, dull: f32| {
-            // A sine, near enough, as it is asked for with every sample.
-            let x = TAU / 2.0 * hz * step;
-            let f = 2.0 * (x - x * x * x / 6.0);
-            b.low += f * b.band;
-            let high = noise - b.low - dull * b.band;
-            b.band += f * high;
+        let age = b.age as f32 * step;
+        b.age += 1;
+        let [e, f, g, h] = b.fade.map(|f| f[0]);
+        b.fade.iter_mut().for_each(|f| f[0] *= f[1]);
+        // What a filter lets through: low, band, high.
+        let mut filter = |sound: f32, pace: f32, dull: f32| {
+            b.low += pace * b.band;
+            let high = sound - b.low - dull * b.band;
+            b.band += pace * high;
             [b.low, b.band, high]
         };
+        let mut turn = |i: usize, hz: f32| {
+            b.phase[i] += hz * step;
+            b.phase[i] -= floor(b.phase[i]);
+            sine(b.phase[i])
+        };
+        let (pace, tune) = (b.pace, b.tune);
         let sound = match which {
             0 => {
-                b.phase += (46.0 + 190.0 * exp(-age * 38.0)) * step;
-                sine(b.phase) * exp(-age * 9.0) * 1.05 + noise * exp(-age * 400.0) * 0.25
+                // It strikes from above, and then there is only its body.
+                let hz = kit.kick[0] * tune * (1.0 + 7.0 * e + 2.4 * f);
+                bend((turn(0, hz) * g + (noise * 0.6 + turn(1, 3100.0)) * h * kit.kick[2]) * kit.kick[3]) * kit.loud[0]
             }
             1 => {
-                let [_, band, high] = filter(1900.0, 0.9);
-                b.phase += (180.0 + 120.0 * exp(-age * 50.0)) * step;
-                (band * 0.6 + high * 0.25) * exp(-age * 17.0) + sine(b.phase) * exp(-age * 24.0) * 0.55
+                let skin = turn(0, kit.snare[0] * tune * (1.0 + 0.9 * e)) * 0.9 + turn(1, kit.snare[0] * 1.78 * tune * (1.0 + 0.5 * e)) * 0.45;
+                let [_, band, high] = filter(noise, pace, 0.7);
+                bend((skin * f + (band * 1.15 + high * 0.35) * g + noise * h * 0.9) * kit.snare[3]) * kit.loud[1]
             }
-            2 => filter(7000.0, 0.8)[2] * exp(-age * 70.0) * 0.4,
-            3 => filter(6500.0, 0.8)[2] * exp(-age * 13.0) * 0.32,
+            2 | 3 => filter(metal * 0.9 + noise * 0.55, pace, 0.9)[2] * (e + 0.5 * f) * if which == 2 { kit.loud[2] } else { kit.loud[3] } * 1.4,
             4 => {
-                let burst = if age < 0.03 { exp(-(age % 0.011) * 260.0) } else { exp(-(age - 0.03) * 24.0) };
-                filter(1400.0, 0.5)[1] * burst * 0.8
+                // Several hands, not quite together.
+                let hands = if age < 0.030 { let t = age / 0.010; exp(-(t - floor(t)) * 3.0) } else { f * 1.35 };
+                let [_, band, high] = filter(noise, pace, 0.6);
+                bend((band * 0.9 + high * 0.15) * hands * 2.4) * kit.loud[4]
             }
             5 => {
-                let [_, band, high] = filter(5200.0, 0.9);
-                (high * 0.4 + band * 0.3) * exp(-age * 2.4) * 0.6
+                let [_, band, high] = filter(metal * 0.5 + noise * 0.8, pace, 1.0);
+                (high * 0.8 + band * 0.3) * (e * 0.6 + f * 0.6) * kit.loud[5]
             }
             6 => {
                 // Two bars long, and then it is over.
                 let up = (age / 3.47).min(1.0);
-                filter(300.0 * pow(2.0, up * 4.6), 0.35)[1] * up * up * if age > 3.47 { 0.0 } else { 0.35 }
+                if b.age % SLOW == 1 {
+                    let x = TAU / 2.0 * 300.0 * pow(2.0, up * 4.6) * step;
+                    b.pace = 2.0 * (x - x * x * x / 6.0);
+                }
+                filter(noise, pace, 0.35)[1] * up * up * kit.loud[6]
+            }
+            7..=9 => {
+                let hz = [196.0, 138.0, 92.0][which - 7] * tune * (1.0 + 0.85 * e);
+                bend((turn(0, hz) * f * 1.1 + turn(1, hz * 1.59) * f * f * 0.3 + noise * g * 0.6) * 1.9) * kit.loud[7]
             }
             _ => {
-                b.phase += (90.0 + 90.0 * exp(-age * 18.0)) * step;
-                sine(b.phase) * exp(-age * 9.0) * 0.8
+                let [low, _, _] = filter(noise, pace, 0.9);
+                bend((turn(0, 34.0 * (1.0 + 2.4 * e)) * f + low * g * 1.5) * 2.0) * kit.loud[8]
             }
         };
         sound * b.loud
@@ -337,25 +450,27 @@ impl Synth {
 
     /// The next sample, left and right.
     pub fn sample(&mut self) -> [f32; 2] {
-        const OVER: [f32; DRUMS] = [0.8, 0.5, 0.15, 0.6, 0.4, 2.8, 3.5, 0.8];
-        const SIDE: [f32; DRUMS] = [0.0, 0.0, 0.25, 0.25, -0.15, -0.2, 0.0, -0.3];
-        const ROOM: [f32; DRUMS] = [0.0, 0.18, 0.03, 0.05, 0.3, 0.2, 0.2, 0.15];
+        const SIDE: [f32; DRUMS] = [0.0, 0.0, 0.25, 0.25, -0.15, -0.2, 0.0, 0.35, 0.0, -0.35, 0.0];
+        const ROOM: [f32; DRUMS] = [0.0, 0.16, 0.02, 0.03, 0.25, 0.15, 0.2, 0.14, 0.14, 0.10, 0.3];
         let (mut out, mut echo, mut room) = ([0.0; 2], [0.0; 2], 0.0);
-        self.duck *= 1.0 - 7.5 / self.rate;
+        self.duck *= 1.0 - 1.0 / (self.kit.duck[1] * self.rate);
+        let ducked = self.duck * self.kit.duck[0];
         for i in 0..self.voices.len() {
             if self.voices[i].is_silent() {
                 continue;
             }
             let sound = self.voices[i].next(self.rate, &mut self.noise);
             let p = &self.voices[i].patch;
-            let sound = sound * (1.0 - p.duck * self.duck);
+            let sound = sound * (1.0 - p.duck * ducked);
             let both = [sound * (1.0 - p.side.max(0.0)), sound * (1.0 + p.side.min(0.0))];
             (0..2).for_each(|s| (out[s], echo[s]) = (out[s] + both[s], echo[s] + both[s] * p.echo));
             room += sound * p.room;
         }
+        let is_on = |b: &Beat| b.age < b.over;
+        let metal = if [Drum::Hat, Drum::Open, Drum::Crash].iter().any(|d| is_on(&self.drums[*d as usize])) { self.bells() } else { 0.0 };
         for i in 0..DRUMS {
-            if self.drums[i].age < OVER[i] {
-                let sound = self.drum(i);
+            if is_on(&self.drums[i]) {
+                let sound = self.drum(i, metal);
                 (out[0], out[1]) = (out[0] + sound * (1.0 - SIDE[i].max(0.0)), out[1] + sound * (1.0 + SIDE[i].min(0.0)));
                 room += sound * ROOM[i];
             }
@@ -365,7 +480,7 @@ impl Synth {
         for s in 0..2 {
             self.dull[s] += (heard[1 - s] - self.dull[s]) * 0.35;
             self.echo[s].write(echo[s] + self.dull[s] * 0.42);
-            out[s] += heard[s] * (1.0 - 0.25 * self.duck);
+            out[s] += heard[s] * (1.0 - 0.5 * ducked);
             room += heard[s] * 0.12;
         }
         for s in 0..2 {
@@ -384,11 +499,7 @@ impl Synth {
             }
             out[s] += sum * 0.22;
         }
-        // Loud places are rounded off, not cut.
-        out.map(|x| {
-            let x = (x * self.level * 1.15).clamp(-3.0, 3.0);
-            (x * (27.0 + x * x) / (27.0 + 9.0 * x * x)).clamp(-1.0, 1.0)
-        })
+        out.map(|x| bend(x * self.level * 1.15))
     }
 }
 
@@ -432,12 +543,12 @@ mod tests {
     #[test]
     fn everything_at_once_stays_within_its_bounds() {
         let mut s = Synth::new(RATE as u32, 12, 0.32);
-        let loud = Patch { wave: Wave::Pulse(0.5, 0.4, 3.0), level: 0.9, dull: 0.05, cutoff: 900.0, sweep: 4.0, echo: 1.0, room: 1.0, beside: 0.1, vibrato: 1.0, bend: 12.0, ..Patch::PLAIN };
+        let loud = Patch { wave: Wave::Pulse(0.5, 0.4, 3.0), level: 0.9, dull: 0.05, both: true, drive: 4.0, thin: 200.0, cutoff: 900.0, sweep: 4.0, echo: 1.0, room: 1.0, beside: 0.1, vibrato: 1.0, bend: 12.0, ..Patch::PLAIN };
         for n in 0..40 {
             for v in 0..12 {
                 s.play(v, &loud, &[40.0 + v as f32 * 5.0, 60.0, 64.0, 67.0], 1.0, 0.1);
             }
-            for drum in [Drum::Kick, Drum::Snare, Drum::Hat, Drum::Open, Drum::Clap, Drum::Crash, Drum::Rise, Drum::Tom] {
+            for drum in [Drum::Kick, Drum::Snare, Drum::Hat, Drum::Open, Drum::Clap, Drum::Crash, Drum::Rise, Drum::High, Drum::Tom, Drum::Floor, Drum::Boom] {
                 s.beat(drum, 1.0);
             }
             let most = run(&mut s, 0.1).iter().fold(0.0f32, |m, v| if v.is_nan() { f32::INFINITY } else { m.max(v.abs()) });
@@ -445,5 +556,56 @@ mod tests {
         }
         s.hush();
         assert!(run(&mut s, 0.1).iter().all(|v| *v == 0.0));
+    }
+
+    /// How loud it is from one time to another.
+    fn loud(sound: &[f32], from: f32, to: f32) -> f32 {
+        let sound = &sound[(from * RATE as f32) as usize..(to * RATE as f32) as usize];
+        (sound.iter().map(|v| v * v).sum::<f32>() / sound.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn drums_strike_at_once_and_have_a_body() {
+        let hit = |drum: Drum| {
+            let mut s = Synth::new(RATE as u32, 1, 0.3);
+            s.beat(drum, 1.0);
+            run(&mut s, 0.8)
+        };
+        let kick = hit(Drum::Kick);
+        // Full after three thousandths of a second, its body between 45 and 60 Hz, and gone before the next one.
+        assert!(kick[..150].iter().fold(0.0f32, |m, v| m.max(v.abs())) > 0.4);
+        assert!(part(&kick[4800..14_400], 52.0) > 4.0 * part(&kick[4800..14_400], 120.0));
+        assert!(loud(&kick, 0.42, 0.45) < 0.1 * loud(&kick, 0.0, 0.05));
+        // The snare is there right away and has wires; three toms go down.
+        let snare = hit(Drum::Snare);
+        assert!(loud(&snare, 0.0, 0.004) > 0.12 && loud(&snare, 0.3, 0.4) < 0.02);
+        let [a, b, c] = [Drum::High, Drum::Tom, Drum::Floor].map(hit);
+        assert!(part(&a[4800..], 196.0) > part(&a[4800..], 92.0) && part(&b[4800..], 138.0) > part(&b[4800..], 196.0) && part(&c[4800..], 92.0) > part(&c[4800..], 196.0));
+    }
+
+    #[test]
+    fn a_closed_hat_ends_the_open_one() {
+        let sound = |closes: bool| {
+            let mut s = Synth::new(RATE as u32, 1, 0.3);
+            s.beat(Drum::Open, 1.0);
+            run(&mut s, 0.03);
+            if closes {
+                s.beat(Drum::Hat, 0.0);
+            }
+            loud(&run(&mut s, 0.1), 0.05, 0.09)
+        };
+        assert!(sound(true) < 0.1 * sound(false));
+    }
+
+    #[test]
+    fn thin_voices_leave_the_depth_to_others() {
+        let sound = |thin: f32| {
+            let mut s = Synth::new(RATE as u32, 1, 0.3);
+            s.play(0, &Patch { wave: Wave::Saw, sustain: 1.0, thin, ..Patch::PLAIN }, &[33.0], 1.0, 1.0);
+            let sound = run(&mut s, 0.6);
+            [55.0, 1100.0].map(|hz| part(&sound[9600..], hz))
+        };
+        let ([deep, high], [cut, kept]) = (sound(0.0), sound(400.0));
+        assert!(cut < 0.25 * deep && kept > 0.85 * high);
     }
 }

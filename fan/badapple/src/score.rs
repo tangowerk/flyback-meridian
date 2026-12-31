@@ -14,11 +14,11 @@ pub const STEPS: usize = 16;
 /// Seconds of a bar.
 pub const BAR: f32 = 240.0 / TEMPO;
 
-const VERSE: [&str; 8] = [
+pub(crate) const VERSE: [&str; 8] = [
     "eb4 f4 gb4 ab4 bb4:4 eb5 db5", "bb4:4 eb4:4 bb4 ab4 gb4 f4", "eb4 f4 gb4 ab4 bb4:4 ab4 gb4", "f4 eb4 f4 gb4 f4 eb4 d4 f4",
     "eb4 f4 gb4 ab4 bb4:4 eb5 db5", "bb4:4 eb4:4 bb4 ab4 gb4 f4", "eb4 f4 gb4 ab4 bb4:4 ab4 gb4", "f4:4 gb4:4 ab4:4 bb4:4",
 ];
-const CHORUS: [&str; 16] = [
+pub(crate) const CHORUS: [&str; 16] = [
     "db5 eb5 bb4 ab4 bb4:4 ab4 bb4", "db5 eb5 bb4 ab4 bb4:4 ab4 bb4", "ab4 gb4 f4 db4 eb4:4 db4 eb4", "f4 gb4 ab4 bb4 eb4:4 ab4 bb4",
     "db5 eb5 bb4 ab4 bb4:4 ab4 bb4", "db5 eb5 bb4 ab4 bb4:4 ab4 bb4", "ab4 gb4 f4 db4 eb4:4 db4 eb4", "f4 gb4 ab4 bb4 eb4:4 ab4 bb4",
     "db5 eb5 bb4 ab4 bb4:4 ab4 bb4", "db5 eb5 bb4 ab4 bb4:4 ab4 bb4", "ab4 gb4 f4 db4 eb4:4 db4 eb4", "f4 gb4 ab4 bb4 eb4:4 ab4 bb4",
@@ -28,17 +28,17 @@ const CHORUS: [&str; 16] = [
 const HOOK: [&str; 4] = ["eb5:3 bb4:3 gb4:4 ab4:3 bb4:3", "db5:3 ab4:3 f4:4 gb4:3 ab4:3", "eb5:3 bb4:3 gb4:4 bb4:3 eb5:3", "f5:3 eb5:3 db5:4 bb4:3 ab4:3"];
 
 /// Chords, lowest note first, and the bass below them.
-type Chord = [f32; 4];
-const EBM: Chord = [51.0, 54.0, 58.0, 39.0];
-const CB: Chord = [51.0, 54.0, 59.0, 35.0];
-const DB: Chord = [49.0, 53.0, 56.0, 37.0];
-const GB: Chord = [49.0, 54.0, 58.0, 42.0];
-const ABM: Chord = [51.0, 56.0, 59.0, 44.0];
-const BB: Chord = [50.0, 53.0, 58.0, 34.0];
+pub(crate) type Chord = [f32; 4];
+pub(crate) const EBM: Chord = [51.0, 54.0, 58.0, 39.0];
+pub(crate) const CB: Chord = [51.0, 54.0, 59.0, 35.0];
+pub(crate) const DB: Chord = [49.0, 53.0, 56.0, 37.0];
+pub(crate) const GB: Chord = [49.0, 54.0, 58.0, 42.0];
+pub(crate) const ABM: Chord = [51.0, 56.0, 59.0, 44.0];
+pub(crate) const BB: Chord = [50.0, 53.0, 58.0, 34.0];
 
-const ON_VERSE: [Chord; 8] = [EBM, GB, CB, BB, EBM, GB, CB, DB];
-const ON_CHORUS: [Chord; 4] = [CB, DB, EBM, GB];
-const ON_CHORUS_END: [Chord; 4] = [CB, DB, EBM, EBM];
+pub(crate) const ON_VERSE: [Chord; 8] = [EBM, GB, CB, BB, EBM, GB, CB, DB];
+pub(crate) const ON_CHORUS: [Chord; 4] = [CB, DB, EBM, GB];
+pub(crate) const ON_CHORUS_END: [Chord; 4] = [CB, DB, EBM, EBM];
 const ON_HOOK: [Chord; 4] = [EBM, DB, CB, DB];
 const ON_BRIDGE: [Chord; 8] = [CB, DB, EBM, GB, ABM, EBM, CB, BB];
 
@@ -111,7 +111,7 @@ enum What {
 }
 
 /// How many sixteenths a word lasts, and its key. `eb4:4`; without a number two of them.
-fn word(word: &str) -> (Option<f32>, usize) {
+pub(crate) fn word(word: &str) -> (Option<f32>, usize) {
     let (name, long) = word.split_once(':').map_or((word, 2), |(n, l)| (n, l.parse().expect("a length")));
     let name = name.as_bytes();
     if name[0] == b'.' {
