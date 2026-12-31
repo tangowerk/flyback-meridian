@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, zipped};
+use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
 use alloc::{borrow::Cow, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
@@ -10,7 +10,7 @@ use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
 use luneo_beam_net::Lines;
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
@@ -50,6 +50,7 @@ pub struct Beam {
     pub apps_read: u32,
     /// Connections of the shell to others.
     pub lines: Lines,
+    pub tools: Tools,
     /// What is wanted of the radio, and what it has found.
     pub radio: Rc<RefCell<Desk>>,
 }
@@ -57,7 +58,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, lines: Lines::new(time::micros, taken), radio: Rc::default() }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default() }
     }
 }
 
@@ -1084,6 +1085,9 @@ impl World for Turn<'_> {
     }
 
     fn kill(&mut self, id: u32) -> Answer<()> {
+        if self.beam.tools.kill(id) {
+            return Poll::Ready(Ok(()));
+        }
         self.play.kill(id).map(|there| there.then_some(()).ok_or(Fault::NoGuest))
     }
 
@@ -1246,7 +1250,28 @@ impl World for Turn<'_> {
     fn memory(&self) -> Vec<(&'static str, u64, u64)> {
         let (used, free) = (heap::kernel_used(), heap::kernel_free());
         let (open, room) = (self.play.opened().filter(|o| o.whole).count(), heap::for_games());
-        [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
+        let tools = tools::memory();
+        [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room), ("Tools", tools.0, tools.1)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
+    }
+
+    fn start_tool(&mut self, file: &mut Vec<u8>, begin: &Begin) -> Answer<u32> {
+        self.beam.tools.start(file, begin)
+    }
+
+    fn look_at_tool(&mut self, id: u32) -> Option<luneo_beam_home::Look> {
+        self.beam.tools.look(id)
+    }
+
+    fn tell_tool(&mut self, id: u32, reply: Reply) {
+        self.beam.tools.reply(id, reply);
+    }
+
+    fn resize_tool(&mut self, id: u32, size: (u16, u16)) {
+        self.beam.tools.resize(id, size);
+    }
+
+    fn end_tool(&mut self, id: u32) {
+        self.beam.tools.end(id);
     }
 
     fn tasks(&self) -> Vec<Task> {
@@ -1260,7 +1285,7 @@ impl World for Turn<'_> {
             let memory = (part == Part::Kernel).then(|| heap::kernel_used() as u64);
             Task { id: None, name: name.to_string(), state: if is_on { "on" } else { "off" }, memory, spent: Some(us), share }
         };
-        self.play.opened().map(game).chain(spent::PARTS.map(part)).collect()
+        self.play.opened().map(game).chain(self.beam.tools.tasks()).chain(spent::PARTS.map(part)).collect()
     }
 
     fn now(&self) -> u64 {

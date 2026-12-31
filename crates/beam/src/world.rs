@@ -4,6 +4,7 @@ use crate::{Door, Menus, Net, Wish, Zone};
 use alloc::format;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::task::Poll;
+use luneo_beam_process::{Begin, End, News, Reply, Want};
 
 /// 0xRRGGBB, line by line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +82,15 @@ pub struct Task {
     pub spent: Option<u64>,
     /// Thousandths of one processor, in the last second.
     pub share: u32,
+}
+
+/// What there is from a tool. It is over once there is an `end`, and what it said before comes along.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub news: Vec<News>,
+    /// It waits for the answer to this.
+    pub want: Option<Want>,
+    pub end: Option<End>,
 }
 
 /// Something that can be set for the game in front, one of a few words.
@@ -399,6 +409,20 @@ pub trait World {
     fn end(&mut self) -> Result<(), Fault>;
     /// The game that was played last, and its path: for the line of a fresh shell.
     fn last_game(&self) -> Option<(String, String)>;
+
+    /// Lets this program run as a tool (`luneo_beam_process`). The file is taken once there is an answer: the tool's number.
+    fn start_tool(&mut self, _file: &mut Vec<u8>, _begin: &Begin) -> Answer<u32> {
+        Poll::Ready(Err(Fault::Other("programs don't run here".into())))
+    }
+    /// What it has said and what it wants, each once. `None`: it computes. Whoever doesn't ask makes it wait.
+    fn look_at_tool(&mut self, _id: u32) -> Option<Look> {
+        None
+    }
+    fn tell_tool(&mut self, _id: u32, _reply: Reply) {}
+    /// The terminal has another size, columns and rows.
+    fn resize_tool(&mut self, _id: u32, _size: (u16, u16)) {}
+    /// Nobody will ask for it any more, whether it is over or not.
+    fn end_tool(&mut self, _id: u32) {}
 
     /// The start screen instead of the shell, until somebody presses a key.
     fn intro(&mut self);

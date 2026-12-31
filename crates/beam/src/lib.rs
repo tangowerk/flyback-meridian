@@ -15,6 +15,7 @@ mod pass;
 pub mod places;
 mod transcript;
 mod world;
+pub use luneo_beam_process as process;
 mod zone;
 
 pub use air::*;

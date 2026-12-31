@@ -18,7 +18,7 @@ use smoltcp::time::Duration;
 
 /// RAM that nothing else uses: behind the first GiB, and what a Pi with only that has left. post.rs tests what nobody has taken.
 const LARGE: Range<usize> = 0x4000_0000..0x6000_0000;
-const SMALL: Range<usize> = crate::heap::CLERK.end..0x2000_0000;
+const SMALL: Range<usize> = crate::heap::TOOLS;
 /// Between the log and the parking loop. Outlives a restart, as the log does.
 const NOTE: usize = 0x0F04_0000;
 
@@ -38,6 +38,11 @@ static TAKEN: AtomicBool = AtomicBool::new(false);
 
 fn region() -> Range<usize> {
     if post::size() >= LARGE.end { LARGE } else { SMALL }
+}
+
+/// Whether recordings go where tools have their memory: then there is either one or the other.
+pub fn shares_with_tools() -> bool {
+    region() == SMALL
 }
 
 /// The RAM that a recording has right now.
@@ -380,6 +385,9 @@ impl Tape {
         let no = |why: &str| Some(Answer::No(why.to_string()));
         if self.running.is_some() {
             return no("a recording runs already");
+        }
+        if ask == Ask::Now && shares_with_tools() && crate::tools::are_there() {
+            return no("a program has the memory for it: end it first");
         }
         if ask == Ask::Now && post::is_testing() {
             // Perhaps where the pictures go.
