@@ -178,6 +178,12 @@ impl Figure {
         self.is_new = true;
     }
 
+    /// Everything about her hangs as it should at this time. That takes as long as a picture has, so whoever needs many of them asks for one after the other.
+    pub fn ready(mut self, at: f32, air: &Air, act: &dyn Fn(f32) -> (Place, Pose)) -> Self {
+        self.go(at - 0.001, at, air, act);
+        self
+    }
+
     /// Lets time go on from `from` to `to`, in seconds. `act`: where she stands and what she does at a time.
     pub fn go(&mut self, from: f32, to: f32, air: &Air, act: &dyn Fn(f32) -> (Place, Pose)) {
         if self.is_new {

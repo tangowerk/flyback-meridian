@@ -23,15 +23,25 @@ const PAIRS: [[Who; 2]; 8] = [
 pub struct Double {
     all: Vec<Figure>,
     pair: usize,
+    next: Vec<Figure>,
 }
 
 impl Double {
     pub fn new() -> Self {
-        Self { all: Vec::new(), pair: usize::MAX }
+        Self { all: Vec::new(), pair: usize::MAX, next: Vec::new() }
     }
 }
 
-/// Which half of the scene it is: the two, the kaleidoscope, the many.
+const AIR: Air = Air { wind: V3::ZERO, thick: 2.4, pull: 5.0 };
+
+/// Dancer `i` of this pair as she begins.
+fn dancer(pair: usize, i: usize) -> Figure {
+    let mut she = Figure::new(PAIRS[pair][i]);
+    (she.hold, she.open) = (V3::ZERO, 1.0);
+    she.ready(pair as f32 * 2.0 * BAR, &AIR, &|t| act(t, i))
+}
+
+/// Which part of the scene it is: the two, the kaleidoscope, the many.
 const TURNS: f32 = 8.0;
 const MANY: f32 = 12.0;
 
@@ -67,15 +77,18 @@ impl Scene for Double {
         let pair = ((to.bars / 2.0) as usize).min(PAIRS.len() - 1);
         if pair != self.pair {
             self.pair = pair;
-            self.all = PAIRS[pair].into_iter().map(Figure::new).collect();
-            for f in &mut self.all {
-                (f.hold, f.open) = (V3::ZERO, 1.0);
-            }
+            self.all = core::mem::take(&mut self.next);
+            (self.all.len()..2).for_each(|i| self.all.push(dancer(pair, i)));
+        }
+        // The next two are ready before it is their turn.
+        let i = self.next.len();
+        if pair + 1 < PAIRS.len() && i < 2 && to.bars % 2.0 > 1.3 + 0.2 * i as f32 {
+            self.next.push(dancer(pair + 1, i));
         }
         // One is enough where there are only copies of her.
         let count = if to.bars < TURNS { 2 } else { 1 };
         for (i, f) in self.all.iter_mut().enumerate().take(count) {
-            f.go(from.seconds, to.seconds, &Air { wind: V3::ZERO, thick: 2.4, pull: 5.0 }, &|t| act(t, i));
+            f.go(from.seconds, to.seconds, &AIR, &|t| act(t, i));
         }
     }
 
@@ -103,6 +116,10 @@ impl Scene for Double {
                     let r = 2.6 * arrive((b * 2.0 % 1.0 + k as f32) / 3.0);
                     frame.add(sheet, disc(p2(0.0, 0.0), r));
                     sheet.ink(Ink::Flip);
+                }
+                // The largest has left the picture, a new one begins: what was dark stays dark.
+                if (b * 2.0) as usize % 2 == 1 {
+                    sheet.flood(Ink::Flip);
                 }
             }
         } else if b < MANY {

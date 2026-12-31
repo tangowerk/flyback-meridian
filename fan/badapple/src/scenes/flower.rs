@@ -77,6 +77,10 @@ fn wheel(sheet: &mut Sheet, frame: &Frame, b: f32, large: f32) {
         }
         sheet.ink(Ink::Flip);
     }
+    // The outermost one has left, and a new one begins in the middle: what was dark stays dark.
+    if (b * 2.0) as usize % 2 == 1 {
+        sheet.flood(Ink::Flip);
+    }
     frame.add(sheet, disc(p2(0.0, 0.0), 0.05));
     sheet.ink(Ink::Flip);
 }

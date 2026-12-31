@@ -25,16 +25,21 @@ const HILL: f32 = 10.0;
 const SPEED: f32 = 3.1;
 
 pub struct Run {
+    /// Those who run, and once more all of them as they stand on the hill.
     all: Vec<Figure>,
-    is_on_hill: bool,
+    hill: Vec<Figure>,
 }
 
 impl Run {
     pub fn new() -> Self {
-        let mut all: Vec<Figure> = Who::ALL.into_iter().map(Figure::new).collect();
-        all.iter_mut().for_each(|f| (f.hold, f.open) = (V3::ZERO, 0.9));
-        Self { all, is_on_hill: false }
+        Self { all: Who::ALL.into_iter().map(figure).collect(), hill: Vec::new() }
     }
+}
+
+fn figure(who: Who) -> Figure {
+    let mut she = Figure::new(who);
+    (she.hold, she.open) = (V3::ZERO, 0.9);
+    she
 }
 
 fn runner(b: f32) -> usize {
@@ -87,15 +92,20 @@ impl Scene for Run {
                 self.all[i].jump();
             }
             self.all[i].go(from.seconds, to.seconds, &Air { wind: v3(-SPEED * 0.9, 0.0, 0.0), thick: 3.2, pull: 5.0 }, &act);
-            return;
-        }
-        if !self.is_on_hill {
-            self.is_on_hill = true;
-            self.all.iter_mut().for_each(Figure::jump);
         }
         let wind = v3(1.0 + 0.7 * drift(to.seconds * 0.4), 0.1, 0.1);
-        for (i, f) in self.all.iter_mut().enumerate() {
-            f.go(from.seconds, to.seconds, &Air { wind, ..Air::default() }, &|t| act_on_hill(t, i));
+        let air = Air { wind, ..Air::default() };
+        // One after the other gets ready while the last ones run.
+        let i = self.hill.len();
+        if i < Who::ALL.len() && b > 7.4 + 0.3 * i as f32 {
+            let count = if b < HILL { 1 } else { Who::ALL.len() - i };
+            (i..i + count).for_each(|i| self.hill.push(figure(Who::ALL[i]).ready(HILL * BAR, &air, &|t| act_on_hill(t, i))));
+        }
+        if b < HILL {
+            return;
+        }
+        for (i, f) in self.hill.iter_mut().enumerate() {
+            f.go(from.seconds, to.seconds, &air, &|t| act_on_hill(t, i));
         }
     }
 
@@ -144,7 +154,7 @@ impl Scene for Run {
         moon(sheet, &frame, p2(foot.x * 0.5, mix(-0.55, 0.06, arrive(part(0.0, 0.45, c)))), 1.80 + 0.015 * beat, Ink::WHITE);
         let scale = 8.6 / far;
         let hill = |x: f32| foot.y - 0.005 - 0.035 * (x - foot.x) * (x - foot.x) / 0.36 / scale;
-        for f in &self.all {
+        for f in &self.hill {
             f.draw(sheet, &camera, 0.0, 1.0);
         }
         ground(sheet, &frame, Ink::BLACK, hill);
@@ -152,7 +162,7 @@ impl Scene for Run {
         // The apple goes from hand to hand, and then up.
         if b >= PASS - 0.5 {
             let n = (b - PASS) * 4.0;
-            let hands = |i: usize| self.all[i].joints.hands[0].at.mix(self.all[i].joints.hands[1].at, 0.5) + v3(0.0, 0.12, 0.1);
+            let hands = |i: usize| self.hill[i].joints.hands[0].at.mix(self.hill[i].joints.hands[1].at, 0.5) + v3(0.0, 0.12, 0.1);
             let at = if n < 0.0 {
                 hands(0) + v3(-1.6 * -n / 2.0, 1.0 * -n / 2.0, 0.0)
             } else if n < 6.0 {

@@ -115,7 +115,13 @@ impl Sheet {
             let mut from = 0;
             for end in &ends {
                 work.clear();
-                work.extend(points[from..*end].iter().map(|p| to(n, *p)));
+                for p in &points[from..*end] {
+                    // Of a small copy nobody sees every corner.
+                    let p = to(n, *p);
+                    if work.last().is_none_or(|last: &P2| (p.x - last.x).abs() + (p.y - last.y).abs() > 0.4) {
+                        work.push(p);
+                    }
+                }
                 self.polygon(work.iter().copied());
                 from = *end;
             }

@@ -2,7 +2,6 @@
 
 use alloc::vec::Vec;
 
-use crate::curve::disc;
 use crate::math::{P2, p2};
 use crate::sheet::Sheet;
 use crate::solid::Frame;
@@ -73,14 +72,17 @@ pub fn width(text: &str) -> f32 {
     (text.chars().map(|c| wide(c) + GAP).sum::<f32>() - GAP).max(0.0) / 6.0
 }
 
+/// A line with round ends, as one polygon.
 fn capsule(frame: &Frame, sheet: &mut Sheet, a: P2, b: P2, r: f32) {
-    let way = (b - a).unit() * r;
+    // Of a quarter of a circle: along the line, and to its side.
+    const ROUND: [(f32, f32); 5] = [(0.0, 1.0), (0.3827, 0.9239), (0.7071, 0.7071), (0.9239, 0.3827), (1.0, 0.0)];
+    let way = if a == b { p2(r, 0.0) } else { (b - a).unit() * r };
     let side = p2(-way.y, way.x);
-    if way != P2::default() {
-        frame.add(sheet, [a + side, a - side, b - side, b + side]);
-    }
-    frame.add(sheet, disc(b, r).step_by(6));
-    frame.add(sheet, disc(a, r).step_by(6));
+    // Small ones do with fewer corners.
+    let step = if r * frame.zoom * frame.rows() as f32 / 3.0 < 4.0 { 2 } else { 1 };
+    let quarter = |at: P2, way: P2, side: P2| ROUND.iter().step_by(step).map(move |(x, y)| at + way * *x + side * *y);
+    let back = way * -1.0;
+    frame.add(sheet, quarter(b, way, side).chain(quarter(b, side * -1.0, way)).chain(quarter(a, back, side * -1.0)).chain(quarter(a, side, back)));
 }
 
 /// One letter, its lower left corner at `at`, `high` high; lines are `thick` in parts of that. It belongs to the shape that is being made.
@@ -123,6 +125,24 @@ pub fn text(sheet: &mut Sheet, frame: &Frame, text: &str, middle: P2, high: f32,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_are_as_thick_as_they_should_be() {
+        let frame = Frame::new(720, 576);
+        // A letter of one line, 192 pixels high and 38.4 thick, and one with corners: an L is two lines.
+        for (c, high, wide) in [('I', 192.0, 0.0), ('L', 192.0, 120.0)] {
+            let mut sheet = Sheet::default();
+            letter(&mut sheet, &frame, c, p2(-0.3, -0.4), 1.0, 0.2);
+            sheet.ink(crate::sheet::Ink::WHITE);
+            let mut rows = std::vec![0; 720 * 576];
+            sheet.print(&mut rows, 720, 0, &mut crate::sheet::Work::default());
+            let got = rows.iter().map(|v| *v as f32 / 255.0).sum::<f32>();
+            // Pixels are a bit wider than high: 180 across are 192 down.
+            let (r, across) = (19.2f32, 180.0 / 192.0);
+            let long = (high + wide * 192.0 / 180.0) * 2.0 * r * across + core::f32::consts::PI * r * r * across;
+            assert!((got / long - 1.0).abs() < 0.06, "{c}: {got} of {long}");
+        }
+    }
 
     #[test]
     fn all_letters_are_there() {
