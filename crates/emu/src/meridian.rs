@@ -398,7 +398,7 @@ impl Work {
     }
 }
 
-/// Anything that a person presses. Not Ctrl, Shift, Alt and their like by themselves: they begin Alt+Tab, which only leaves the film for a while.
+/// Anything that a person presses. Not Ctrl, Shift, Alt and their like by themselves: they may begin something else.
 fn is_held(input: &Input) -> bool {
     let mouse = &input.mouse;
     let mut keys = input.keys;

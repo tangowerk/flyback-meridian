@@ -691,7 +691,7 @@ impl Shell {
                 l.line(Sign::News, "News", "news".into());
                 let receives = world.receiving().is_some();
                 let entry = l.line(Sign::Receive, "Receive a PC", "receive".into());
-                (entry.note, entry.is_on) = ("F10".into(), receives);
+                (entry.note, entry.is_on) = ("Super+F10".into(), receives);
                 l.sheet(Sheet::Passes);
                 l.rule();
                 l.sheet(Sheet::Open);
@@ -717,7 +717,7 @@ impl Shell {
         let (over, menus) = (self.is_over(), world.menus());
         l.push(Sign::GoOn, "Go on".into(), "Enter", Does::GoOn);
         if over {
-            l.wish(Sign::ToShell, "To the shell", Wish::ToShell).note = "F11".into();
+            l.wish(Sign::ToShell, "To the shell", Wish::ToShell).note = "Super+Esc".into();
         }
         l.rule();
         if menus.states {
@@ -725,9 +725,9 @@ impl Shell {
             l.sheet(Sheet::LoadState);
         }
         if let Some(on) = menus.hurry {
-            l.wish(Sign::Rewind, "Back 10 seconds", Wish::Rewind).note = "Alt+PgUp".into();
+            l.wish(Sign::Rewind, "Back 10 seconds", Wish::Rewind).note = "Super+PgUp".into();
             let entry = l.wish(Sign::Hurry, "Fast forward", Wish::Hurry);
-            (entry.note, entry.is_on) = ("Alt+End".into(), on);
+            (entry.note, entry.is_on) = ("Super+End".into(), on);
         }
         l.rule();
         if menus.disks {

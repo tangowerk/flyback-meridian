@@ -39,7 +39,7 @@ pub fn transcript(name: &str) -> Transcript {
         "program" => {
             t = transcript("guest");
             t.bar.open = Some(hanging(5, 0, &[
-                ("Go on", "Enter"), ("Save state...", ""), ("Load state...", ""), ("Joystick in port 2", ""), ("Reset...", ""), ("End game", ""), ("", ""), ("Fast forward", "Alt+End"), ("Back 10 seconds", "Alt+PgUp"), ("", ""), ("Disks...", ""), ("Machine, settings...", ""), ("List states", ""),
+                ("Go on", "Enter"), ("Save state...", ""), ("Load state...", ""), ("Joystick in port 2", ""), ("Reset...", ""), ("End game", ""), ("", ""), ("Fast forward", "Super+End"), ("Back 10 seconds", "Super+PgUp"), ("", ""), ("Disks...", ""), ("Machine, settings...", ""), ("List states", ""),
             ]));
         }
         "view" => {

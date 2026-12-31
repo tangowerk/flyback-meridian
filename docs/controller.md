@@ -93,7 +93,7 @@ A receiver looks like a controller by cable to Beam, so for most of them it says
 
 ## Choosing
 
-1. While the game runs, open its menu (Guide, or Start and Select together; F12 on a keyboard) and choose *Controller...*
+1. While the game runs, open its menu (Guide, or Start and Select together; Super+space on a keyboard) and choose *Controller...*
 2. Press the button that you mean. A, B and the directions move and choose in the menu: go to them with the arrows and press A.
 3. Choose what it shall do: a direction (*Up* on B to jump, for example), fire, a key of the machine, a button of the mouse, or *Nothing*. *Key ...* takes any key: press it on the keyboard.
 

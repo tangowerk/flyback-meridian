@@ -77,11 +77,6 @@ impl Typed {
         is_set(&self.held, usage)
     }
 
-    /// Either Alt.
-    pub fn is_alt(&self) -> bool {
-        self.is_held(0xE2) || self.is_held(0xE6)
-    }
-
     /// Ctrl and the left Windows key, which is the left Amiga key.
     pub fn is_amiga(&self) -> bool {
         (self.is_held(0xE0) || self.is_held(0xE4)) && self.is_held(0xE3)

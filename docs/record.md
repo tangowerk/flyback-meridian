@@ -37,7 +37,7 @@ One thing in each line, one after the other; `#` begins a comment. [demo.beamscr
 | `wake` | ends the start screen |
 | `type words` | types as a person does; `\n` is Enter |
 | `enter words` | the same, and Enter |
-| `press f11`, `press left space 0.5` | keys one after the other, as in `beam-mcp`; seconds (with a point) to hold each of them |
+| `press super+escape`, `press left space 0.5` | keys one after the other, as in `beam-mcp`; seconds (with a point) to hold each of them |
 | `down shift`, `up shift` | holds keys, lets go of them |
 | `pad left fire 0.5` | joystick, all of them together, for so many seconds |
 | `mouse 40 -10 click right` | moves it, then does something: `move`, `click`, `double_click`, `down`, `up` |

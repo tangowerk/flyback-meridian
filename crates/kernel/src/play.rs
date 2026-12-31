@@ -1923,6 +1923,11 @@ impl Play {
         self.runs().then_some((self.title.as_str(), self.frozen, self.frame))
     }
 
+    /// See `System::has_super`.
+    pub fn has_super(&self) -> bool {
+        self.system().is_some_and(System::has_super)
+    }
+
     pub fn system(&self) -> Option<System> {
         self.runs().then_some(self.system)
     }

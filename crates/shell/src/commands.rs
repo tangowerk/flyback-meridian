@@ -879,7 +879,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let mut said = String::new();
             while let Some(words) = ctx.now(|w| w.receiving()).await {
                 if words != said {
-                    ctx.status(format!("{words} F10 or Escape ends it."));
+                    ctx.status(format!("{words} Super+F10 or Escape ends it."));
                     said = words;
                 }
                 pause().await;

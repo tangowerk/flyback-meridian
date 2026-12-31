@@ -25,7 +25,7 @@ use luneo_beam_menu::{Action, Around, BAUD_STANDARD, Clock, Button, Cover, Devic
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_synth::Level;
-use luneo_beam_usb::{Events, Key, Link, Look, Pad, Players, Seats, Swap, Typed, Way, Who};
+use luneo_beam_usb::{Events, Hotkeys, Key, Link, Look, Pad, Players, Seats, Swap, Typed, Way, Who, Whose};
 
 /// Until a restart by the shell, for its words to get to whoever is connected.
 const SAID_US: u64 = 700_000;
@@ -80,6 +80,9 @@ pub struct Keys {
     /// Held to go forward or back in a game: bits as in play/rewind.rs. And those that went down since somebody asked.
     rush: Cell<u8>,
     rushed: Cell<u8>,
+    /// Beam's own, which all begin with the key with the window, and whether what is in front has such a key itself.
+    hotkeys: Cell<Hotkeys>,
+    passes: Cell<bool>,
     /// Shift was held or pressed, ever since the start.
     shift: Cell<bool>,
     /// Ctrl+Alt+Del was pressed, once however long it is held.
@@ -96,10 +99,22 @@ pub struct Keys {
     asked: Cell<Option<alloc::string::String>>,
 }
 
+/// Page Up and Down with the key with the window go through the time of a game, and End stays fast. Remotes have keys for it.
+fn rushes(key: Key, hot: bool) -> Option<u8> {
+    match key {
+        Key::Consumer(0xB3) => Some(play::FORWARD),
+        Key::Consumer(0xB4) => Some(play::BACK),
+        Key::Keyboard(0x4E) if hot => Some(play::FORWARD),
+        Key::Keyboard(0x4B) if hot => Some(play::BACK),
+        Key::Keyboard(0x4D) if hot => Some(play::KEEP),
+        _ => None,
+    }
+}
+
 impl Keys {
     pub const fn new() -> Self {
         Self {
-            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), device: Cell::new(None), types: Cell::new(false), radio: Cell::new(None), game: Cell::new(false), us: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), shift: Cell::new(false), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
+            events: RefCell::new(Events::NONE), players: Cell::new(Players::NONE), typed: Cell::new(Typed::NONE), hotkeys: Cell::new(Hotkeys::NONE), passes: Cell::new(false), device: Cell::new(None), types: Cell::new(false), radio: Cell::new(None), game: Cell::new(false), us: Cell::new(false), shell: Cell::new(false), called: Cell::new(false), clicks: RefCell::new(Events::NONE), wheel: Cell::new(0), hand: Hand::NONE, seats: RefCell::new(Seats::NONE), fresh: Cell::new(0), catches: Cell::new(false), caught: Cell::new(None), rush: Cell::new(0), rushed: Cell::new(0), shift: Cell::new(false), reset: Cell::new(false), beside: Cell::new(false), aside: Cell::new(0),
             #[cfg(feature = "test-keys")]
             points: Cell::new(false),
             #[cfg(feature = "test-keys")]
@@ -137,17 +152,26 @@ impl Keys {
             Key::Consumer(0x41) | Key::Button(0) => Some(FIRE),
             _ => None,
         };
-        if key == Key::Keyboard(0x2B) && down && change(&self.typed, |typed| typed.is_alt()) {
-            // Alt+Tab, wherever one is. Nobody else hears of this Tab.
-            return self.press(Button::Next, true);
+        // With the key with the window, wherever one is.
+        let whose = match key {
+            Key::Keyboard(usage) => change(&self.hotkeys, |keys| keys.whose(usage, down, self.passes.get() && self.game.get())),
+            _ => Whose::Theirs,
+        };
+        if let (Whose::Beams, Key::Keyboard(usage)) = (whose, key)
+            && let Some(button) = Button::with_super(usage)
+        {
+            return self.press(button, down);
         }
-        if let Some(bit) = self.rushes(key) {
-            // With Alt before the arrows' neighbours, only for what is in front, and until it is let go. Nobody else hears of these keys.
+        if let Some(bit) = rushes(key, whose == Whose::Beams) {
+            // Only for what is in front, and until it is let go.
             let held = self.rush.get();
             if if down { self.game.get() } else { held & bit != 0 } {
                 self.rushed.set(self.rushed.get() | if down { bit } else { 0 });
                 return self.rush.set(if down { held | bit } else { held & !bit });
             }
+        }
+        if whose != Whose::Theirs {
+            return;
         }
         if let Some(usage) = typed {
             change(&self.typed, |typed| typed.push(usage, down));
@@ -172,19 +196,6 @@ impl Keys {
             return;
         };
         self.press(button, down);
-    }
-
-    /// Alt+Page Up and Down go through the time of a game, and Alt+End stays fast. Remotes have keys for it.
-    fn rushes(&self, key: Key) -> Option<u8> {
-        let bit = match key {
-            Key::Consumer(0xB3) => return Some(play::FORWARD),
-            Key::Consumer(0xB4) => return Some(play::BACK),
-            Key::Keyboard(0x4E) => play::FORWARD,
-            Key::Keyboard(0x4B) => play::BACK,
-            Key::Keyboard(0x4D) => play::KEEP,
-            _ => return None,
-        };
-        (self.rush.get() & bit != 0 || change(&self.typed, |typed| typed.is_alt())).then_some(bit)
     }
 
     /// Whether Shift went down since the start.
@@ -1249,6 +1260,7 @@ impl Osd {
             None => {}
         }
         keys.game.set(picture.playing && !paused);
+        keys.passes.set(self.play.has_super());
     }
 
     /// A new mode has nothing over its picture yet.

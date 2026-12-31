@@ -41,7 +41,7 @@ Any USB mouse will do. What lights up under the pointer does something.
 Several lines that are pasted stay several, and none of them runs before Enter. In `edit` they go to the cursor, in `vi` only while letters are typed (`i` first). Ctrl+Shift+C copies again what is
 marked. `ls | clip` copies what a command says, `clip` alone says what was copied, and `clip > file` keeps it.
 
-`vi`, `ssh` and `telnet` have the whole screen. There the bar comes with the menu key (F12), or when the pointer is pushed on at the upper edge.
+`vi`, `ssh` and `telnet` have the whole screen. There the bar comes with Super+space, or when the pointer is pushed on at the upper edge.
 
 **Pull it down.** The whole picture can be pulled down at its bar, as on an Amiga: hold the left button on the bar between the titles, or on the clock, and pull. Without a mouse: *Pull down* in the menu
 (*View*, over a game in its own), then up and down, OK leaves it there, Back takes it back. What is behind it comes out: behind a game the next open one or the shell, behind the shell the last game. What is in front goes on where it
@@ -137,10 +137,10 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 |---|---|
 | `run name` | a game, a song, a picture or an app (`ls /apps`). A [text adventure](stories.md) has the shell's own screen. `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
 | `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back. `ls /apps` says if a file doesn't fit this Beam |
-| F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
-| Alt+Tab | the next game or app that is open; the shell is one of them |
-| Alt+Page Up, or select and left trigger, held | back in the game, and on from where they are let go. Not on a PC, nor on an Amiga with a hard disk |
-| Alt+Page Down, or select and right trigger, held | faster than time. Alt+End, or select and left shoulder, keeps it so, and ends it |
+| Super+Escape, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
+| Super+Tab, or select and right shoulder | the next game or app that is open; the shell is one of them |
+| Super+Page Up, or select and left trigger, held | back in the game, and on from where they are let go. Not on a PC, nor on an Amiga with a hard disk |
+| Super+Page Down, or select and right trigger, held | faster than time. Super+End, or select and left shoulder, keeps it so, and ends it |
 | `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
 | `ps`, `top`, `kill gal` | what is at work, the same every two seconds, end a game or an app at once, without a state |
@@ -273,4 +273,4 @@ Four things leave it out:
 - `poweroff` (also `shutdown -h now`, `halt`), or *Switch off* in the first menu: games keep their states as with a restart, card, disks and shares are stored, connections and Bluetooth end. Then the screen
   says that the plug can be pulled, for six seconds, and goes dark: the Pi halts. If something can't be stored, because a disk was pulled out, it says so and asks before anything ends. Not in a script. A Pi has no
   switch: to have it back, pull the plug and put it in again. Its red light stays on as long as it has power.
-- Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost. With an imitated machine in front (C64, Amiga, PC ...) it only resets that: F12 first, then it is the device again, however hung the machine is.
+- Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost. With an imitated machine in front (C64, Amiga, PC ...) it only resets that: Super+space first, then it is the device again, however hung the machine is.

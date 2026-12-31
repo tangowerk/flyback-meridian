@@ -339,9 +339,9 @@ def shows_shell(qmp_path, name):
 def switch_modes(qmp_path, wait, port):
     """Every mode, the first one again at the end: the picture has the new size and arrives whole."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
-    # F10: pictures from the network, please. It ends the start screen, too.
+    # Super+F10: pictures from the network, please. It ends the start screen, too.
     time.sleep(1)
-    keys.press("127.0.0.1", "=43", port=port)
+    keys.press("127.0.0.1", "=43+e3", port=port)
     time.sleep(1)
     for mode, width, height in (("576p50", 720, 576), ("720p50", 1280, 720), ("720p60", 1280, 720), ("240p60", 720, 240),
                                 ("576i50", 720, 576), ("240p60-256", 256, 240), ("480p60", 720, 480)):
@@ -769,8 +769,8 @@ def menu(qmp_path, wait, port):
     press("m", "m2", "o", "l", "@0.3", "d", "@0.3", "o", "bb")
     assert wait("settings 2 saved", timeout=8), "size not saved"
     # A sender gets its own mode, but not while the menu holds another; then its picture comes back whole.
-    press("=43")
-    assert wait("receive: Waiting for a picture"), "F10 doesn't switch it on"
+    press("=43+e3")
+    assert wait("receive: Waiting for a picture"), "Super+F10 doesn't switch it on"
     sent = ROOT / "target/sent-menu.ppm"
     sent.write_bytes(b"P6\n720 480\n255\n" + bytes(720 * 480 * 3))
     sender = subprocess.Popen([ROOT / "target/release/examples/send", f"127.0.0.1:{port}", "--fps", "8", "--mbit", "100", "--seconds", "6",
@@ -822,8 +822,8 @@ def remote(_, wait, port):
                         last = (struct.unpack("<4B4b", p[68:]) if p[64] & 1 else None, p[65], p[66])
             return last
 
-        press("=43")
-        assert wait("receive: Waiting for a picture"), "F10 doesn't switch it on"
+        press("=43+e3")
+        assert wait("receive: Waiting for a picture"), "Super+F10 doesn't switch it on"
         assert report(shape=None) == (None, 0, 0)
         assert report() == ((58, 0, 16, 20, 0, 0, 0, -3), 0, 0), "shape not taken over"
         assert report(shape=(9, 9, 9, 9, 0, 0, 0, 0))[0][0] == 58, "taken over twice"
@@ -1343,11 +1343,11 @@ def through_time(what, qmp_path, wait, port):
     if what == "forward":
         line = r"forward: (\d+) pictures in (\d+) ms, (\d+) of them shown"
         # With the arrow held it goes as far in less time; how fast is a matter of the computer.
-        press("[e2+4e", "@2", "]4e+e2")
+        press("[e3+4e", "@2", "]4e+e3")
         pictures, _, shown = counted(line, 1)
         assert pictures > shown > 0, (pictures, shown)
         # It only goes on without the keys if it is switched on, by keys or in the menu.
-        for i, switch in enumerate((["=4d+e2"], ["m", "@0.3", "F", "o"])):
+        for i, switch in enumerate((["=4d+e3"], ["m", "@0.3", "F", "o"])):
             press(*switch, "@1")
             assert len(re.findall(line, wait.log())) == i + 1, "it ended by itself"
             at = moved(*right)
@@ -1355,19 +1355,19 @@ def through_time(what, qmp_path, wait, port):
             pictures, _, shown = counted(line, i + 2)
             assert pictures > shown > 0, (pictures, shown)
             assert still() == at, "it went on moving"
-        # The keys are nobody's while there is no Alt.
+        # The keys are nobody's while there is no Super.
         press("[4e", "]4e", "@1")
         assert len(re.findall(line, wait.log())) == 3
         # Nor does it stay on for the next game.
-        press("=4d+e2", "@1", "m6")
+        press("=4d+e3", "@1", "m6")
         counted(line, 4)
         asker(wait, port)[1]("start|/games/c64/Probe.prg", 'Ok("done")')
         assert wait("game in 384x272", 2) and wait("it has begun ", 2), "no second game"
         time.sleep(2)
         # So this switches it on. Were it on, it would end it.
-        press("=4d+e2", "@1")
+        press("=4d+e3", "@1")
         assert len(re.findall(line, wait.log())) == 4, "the next game went fast, too"
-        press("=4d+e2")
+        press("=4d+e3")
         counted(line, 5)
         return
     line = r"back: (\d+) pictures in \d+ ms, (\d+) more in (\d+) marks"
@@ -1375,22 +1375,22 @@ def through_time(what, qmp_path, wait, port):
     first = moved(*right)
     second = moved(*right)
     # Held until it is where it was, and then on from there.
-    press("[e2+4b")
+    press("[e3+4b")
     until("back", lambda at: at == first)
-    press("]4b+e2")
+    press("]4b+e3")
     gone, left, _ = counted(line, 1)
     assert gone > 20 and left > 20, (gone, left)
     assert moved(*["=50"] * 5) not in (first, second)
     # As far as it goes, where it stays.
-    press("[e2+4b")
+    press("[e3+4b")
     until("the beginning", lambda at: at == start)
     end = time.monotonic() + 60
     while time.monotonic() < end:
         time.sleep(3)
-        press("]4b+e2")
+        press("]4b+e3")
         if counted(line, len(re.findall(line, wait.log())))[1] == 0:
             break
-        press("[e2+4b")
+        press("[e3+4b")
     else:
         raise AssertionError("no end")
     assert still() == start
@@ -1403,9 +1403,9 @@ def through_time(what, qmp_path, wait, port):
     press("m3", "@0.3", "o")
     until("loaded", lambda at: at == third)
     time.sleep(1)
-    press("[e2+4b")
+    press("[e3+4b")
     until("before it was loaded", lambda at: at == fourth)
-    press("]4b+e2")
+    press("]4b+e3")
     # Undo is still about what was loaded.
     press("m3", "@0.3", "9")
     until("undone", lambda at: at == fourth)
@@ -1420,7 +1420,7 @@ def through_time(what, qmp_path, wait, port):
     press("m5", "2")
     assert wait("game in 384x272", 2), "no reset"
     until("reset", lambda at: at == start)
-    press("[e2+4b", "@2", "]4b+e2")
+    press("[e3+4b", "@2", "]4b+e3")
     assert still() == start
     quiet(asker(wait, port)[0])
 
@@ -1478,7 +1478,7 @@ def ahead(_qmp_path, wait, port):
     press("m3", "@0.3", "o")
     assert lag() == 0, "after a state"
     # Nothing is ahead while it goes fast or back, and it goes on after that.
-    press("[e2+4e", "@1", "]4e+e2", "[e2+4b", "@1", "]4b+e2")
+    press("[e3+4e", "@1", "]4e+e3", "[e3+4b", "@1", "]4b+e3")
     assert wait("forward: ") and wait("back: "), "it doesn't go fast, or not back"
     assert lag() == 0, "after going back"
     # For all games in the menu, where this one goes with them again: the row behind those of the game.
@@ -3268,7 +3268,7 @@ def nas(again, server, big, qmp_path, wait, port):
     assert wait("play /net/WORK/games/c64/Net Game.prg")
     ask("list|/net/WORK/Extra.zip", 'Ok("Probe.prg:Game:')
     ask("start|/net/WORK/Extra.zip", 'Ok("done")')
-    press("=44", "@1", *typed("stop"), ENTER, "@1")
+    press("=29+e3", "@1", *typed("stop"), ENTER, "@1")
     # The server goes in the middle of a copy.
     press(*typed("cp /big.bin /net/work/half.bin; cp /big.bin /net/work/half.bin; echo so weit > /home/after.txt"), ENTER)
     end = time.monotonic() + 30
@@ -3796,7 +3796,7 @@ def harddisk(folder, step, qmp_path, wait, port):
             assert time.monotonic() < end, "not loaded"
         until(60)
         # In the middle of its work: Ctrl+Alt+Del, which is Beam's own over the bar.
-        press("=45", "@0.5", "=4c+e0+e2")
+        press("=2c+e3", "@0.5", "=4c+e0+e2")
         assert wait("restart by Ctrl+Alt+Del"), "no restart"
         assert wait("luneo-beam 0.", 2, timeout=30), "it doesn't restart"
     elif step == 1:
@@ -4427,10 +4427,10 @@ def neogeo(turn, qmp_path, wait, port):
         press = functools.partial(keys.press, "127.0.0.1", port=port)
         # Forward and back, and a picture of later, as in a system that is built in.
         time.sleep(3)
-        press("[e2+4e", "@2", "]4e+e2")
+        press("[e3+4e", "@2", "]4e+e3")
         assert wait("forward: "), "it doesn't go forward"
         # Not longer: two seconds took nearly all that there was, on some computers all.
-        press("[e2+4b", "@1", "]4b+e2")
+        press("[e3+4b", "@1", "]4b+e3")
         assert wait("back: "), "it doesn't go back"
         gone, left = map(int, re.findall(r"back: (\d+) pictures in \d+ ms, (\d+) more in", wait.log())[-1])
         assert gone > 0 and left > 0, (gone, left)
@@ -4557,7 +4557,7 @@ def vectrex(turn, qmp_path, wait, port):
     if turn == 2:
         # Going back. A picture of later needs more time than there is here: it is only asked for.
         time.sleep(3)
-        press("[e2+4b", "@1", "]4b+e2")
+        press("[e3+4b", "@1", "]4b+e3")
         assert wait("back: "), "it doesn't go back"
 
         def option(name, place, value):
@@ -5347,7 +5347,7 @@ def pull(qmp_path, wait, port):
     # Back leaves it where it was, and the shell comes by its key whatever is pulled.
     press("m", "@0.3", "uuu", "o", "@0.5", "d", "d", "b", "@0.3")
     assert seen(lambda at, _: len(at) == 2, "it is gone") == steps
-    press("=44")
+    press("=29+e3")
     assert wait("mode 480i60 after", 3), "the shell's key does nothing"
     seen(lambda now, _: now == at, "the shell is pulled")
     # The mode changes while the shell is pulled half down: it stays there, with a new still behind it, also in the middle of another change.
@@ -5418,9 +5418,9 @@ def pull(qmp_path, wait, port):
     corner()
     grip()
     move(240, 1)
-    press("~0,0", "@0.3", *["=2b+e2"] * 5, "@1")
+    press("~0,0", "@0.3", *["=2b+e3"] * 5, "@1")
     ask("guest|", 'Ok("Some')
-    press("=44")
+    press("=29+e3")
     seen(lambda now, _: now == at, "the shell doesn't come back")
     # Two programs: behind the second one is the first, and behind that then the shell, as the second one was pulled away.
     ask("start|/apps/weather", 'Ok("done")')
@@ -5830,8 +5830,8 @@ def mcp(me, other, qmp_path, wait, port):
     assert "It changed" not in ai.call("wait", timeout_ms=300, **{"for": "change"})
     # Whoever lets go what they held aren't a person at the TV set: a button that was down, and keys so long that they come in two questions.
     ai.call("mouse", action="up", button="right")
-    ai.call("press", keys=["alt+pagedown"], hold_ms=20_000)
-    ai.call("press", keys=["alt+pagedown"], hold_ms=500)
+    ai.call("press", keys=["super+pagedown"], hold_ms=20_000)
+    ai.call("press", keys=["super+pagedown"], hold_ms=500)
     ai.call("mouse", action="down", button="right")
     assert value("mouse") == 2
     # Somebody takes the keys: the button isn't held any more, and nothing else gets in.
@@ -5841,12 +5841,12 @@ def mcp(me, other, qmp_path, wait, port):
     said = ai.call("pad", fails=True, buttons=["right"])
     assert "Somebody at the TV set" in said and value("x") == x, said
     time.sleep(5.2)
-    ai.call("press", keys=["F11"])
+    ai.call("press", keys=["super+escape"])
     assert wait("mode 480p60"), "not to the shell"
     ai.call("wait", **{"for": "still"}, still_ms=500)
     assert "the shell" in ai.call("status")
     # No menu that hangs from the bar is covered by the sign, which is beside it. (Over a game that stands still QEMU shows neither.)
-    ai.call("press", keys=["F12"])
+    ai.call("press", keys=["super+space"])
     # Those of Beam and that of the game which is open, from whichever it begins with.
     for title in range(6):
         ai.call("wait", **{"for": "still"}, still_ms=300)
@@ -5944,7 +5944,7 @@ until game one
 sleep 3
 pad right down 1.5
 sleep 1
-press f11
+press super+escape
 until shell
 sleep 9
 '''
@@ -6184,10 +6184,10 @@ def interlace(qmp_path, wait, port):
     right()
     ask("save|1|1", 'Ok("done")')
     right()
-    press("[e2+4b", "@2", "]4b+e2")
+    press("[e3+4b", "@2", "]4b+e3")
     assert wait("back: "), "it doesn't go back"
     right()
-    press("[e2+4e", "@2", "]4e+e2")
+    press("[e3+4e", "@2", "]4e+e3")
     assert wait("forward: "), "it doesn't go forward"
     right()
     press("m3", "@0.3", "1")
@@ -6203,7 +6203,7 @@ def interlace(qmp_path, wait, port):
         ask(f"option|run-ahead|{value}", 'Ok("done")')
         assert wait(f"run-ahead: {value - 1} pictures"), "nothing is ahead"
         right()
-    press("[e2+4b", "@2", "]4b+e2")
+    press("[e3+4b", "@2", "]4b+e3")
     assert wait("back: ", 2), "it doesn't go back from there"
     right()
     press("m", "@1.5", "m")
@@ -6602,9 +6602,9 @@ def app_files(_, wait, port):
     time.sleep(2)
     ask("write|/probe/video/x|0|120", 'Ok("done")')
     time.sleep(1)
-    press("[e2+4b")
+    press("[e3+4b")
     until_said("read|/probe/video/x", 'Ok("2 \\"40')
-    press("]4b+e2")
+    press("]4b+e3")
     # It goes on from its state.
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
@@ -7120,7 +7120,7 @@ def others(server, qmp_path, wait, port):
     press("=52", "@0.2", "=52", "@0.2", "=29")
     time.sleep(1)
     # In the shell.
-    press("=2b+e2")
+    press("=2b+e3")
     time.sleep(1)
     shell("clear", "allow")
     time.sleep(1)
@@ -7389,9 +7389,9 @@ def hostile(qmp_path, wait, port):
             assert wait("hurt41 doesn't answer", 1, 20), "nobody says who is waited for"
         # To the shell and back by the keys, and away while it works.
         begin = time.monotonic()
-        press("=2b+e2")
+        press("=2b+e3")
         ask("guest|", 'Ok("')
-        press("=2b+e2")
+        press("=2b+e3")
         ask("freeze|", "")  # it may have been stopped
         ask("read|/open/good/video/red", 'Ok("2 \\"32')
         frozen, all_frozen = turns(wait, ask, waits)
@@ -7436,7 +7436,7 @@ def whole(found, _, wait, port):
         before = wait.log().count(f"\nmode {name} after")
         ask(f"mode|{name}", 'Ok("asked")')
         assert wait(f"\nmode {name} after", before + 1), f"no {name}"
-        for what, begins, ends in ("at its pace", (), ()), ("fast", ("[e2+4e",), ("]4e+e2",)):
+        for what, begins, ends in ("at its pace", (), ()), ("fast", ("[e3+4e",), ("]4e+e3",)):
             press(*begins)
             time.sleep(0.5)
             ask("colours|on", 'Ok("')
@@ -7506,7 +7506,7 @@ def switching(qmp_path, wait, port):
     assert pictures > 25 * seconds, "the game stood still"
     # To the shell and back faster than the mode can follow.
     for _ in range(9):
-        press("=2b+e2")
+        press("=2b+e3")
     ask("guest|", 'Ok("Some')
     ask("end|", 'Ok("done")')
     ask("list|/", 'Ok("')
@@ -7590,8 +7590,8 @@ def several(_, wait, port):
     ask("start|/games/probe/G8.prb", 'Ok("done")')
     red("G8 2", 99)
     red("G8", 28)
-    # By the keys of a person: Alt+Tab goes round in the order they were opened, only through those in memory, and through the shell.
-    alt_tab = "=2b+e2"
+    # By the keys of a person: Super+Tab goes round in the order they were opened, only through those in memory, and through the shell.
+    super_tab = "=2b+e3"
 
     def comes(want, what):
         """After a key: it takes its time on a busy computer."""
@@ -7600,21 +7600,31 @@ def several(_, wait, port):
             assert time.monotonic() < end, f"{what}: not {want}"
 
     title = lambda name, frozen="false": f'Ok("Some(Guest {{ title: \\"{name}\\", folder: \\"/probe\\", frozen: {frozen}'
-    press(alt_tab)
+    press(super_tab)
     comes(title("G8", "true"), "to the shell")
     # While nobody plays the states of those that were left in a hurry get to the card.
     time.sleep(0.5)
     ask("list|/open/G1/states", 'Ok("last')
     order = ["G1", "G3", "G4", "G5", "G6", "G7", "G8", "G8"]
     for n, name in enumerate([*order, None, *order[:2]]):
-        press(alt_tab, "@0.1")
+        press(super_tab, "@0.1")
         comes(title(name) if name else title("G8", "true"), n)
     ask("read|/open/G1/video/red", 'Ok("2 \\"77')
-    # F11 and Alt+Tab get along.
-    press(F11, "@0.3")
-    comes(title("G3", "true"), "F11")
-    press(alt_tab)
-    comes(title("G1"), "after F11")
+    # Super+Escape and Super+Tab get along.
+    press(TO_SHELL, "@0.3")
+    comes(title("G3", "true"), "Super+Escape")
+    press(super_tab)
+    comes(title("G1"), "after Super+Escape")
+    # Without Super none of them is Beam's: F10, F11, F12, Alt+Tab, Alt+Page Up, Escape; nor is Super alone, or with a key that means nothing.
+    lines = len(wait.log())
+    press("=43", "=44", "=45", "=2b+e2", "=4b+e2", "=29", "=e3", "=04+e3", "@0.5")
+    ask("guest|", title("G1"))
+    assert not re.search(r"^(back|forward|receive): ", wait.log()[lines:], re.M), "a key without Super did something"
+    # And with it the menu comes, over a game that stands still, and goes.
+    press("=2c+e3", "@0.3")
+    comes(title("G1", "true"), "Super+space")
+    press("=2c+e3", "@0.3")
+    comes(title("G1"), "after the menu")
     ask("start|/open/G2/states/6", 'Ok("done")')
     red("G2", 22)
     ask("start|/open/G3/states/2", 'Ok("done")')
@@ -7643,7 +7653,7 @@ def test_open():
 
 
 SHELL_CARD = ROOT / "target/test-shell-card.img"
-ENTER, ESCAPE, F11, CTRL_S = "=28", "=29", "=44", "=16+e0"
+ENTER, ESCAPE, TO_SHELL, CTRL_S = "=28", "=29", "=29+e3", "=16+e0"
 
 
 def typed(text):
@@ -7704,7 +7714,7 @@ def with_the_mouse(press, click, look, frozen, plays):
     # Go on, the first entry.
     press("=51", ENTER)
     plays()
-    press(F11)
+    press(TO_SHELL)
     frozen()
     click(60, 82)
     plays()
@@ -7801,7 +7811,7 @@ def shell(again, qmp_path, wait, port):
     line("run probe; echo zurück > /home/danach.txt".replace("ü", "ue"))
     assert wait("game in 384x272"), "no game"
     until("the game", lambda at: at == (168, 145))
-    press(F11)
+    press(TO_SHELL)
     assert wait("mode 480p60"), "not frozen"
     time.sleep(1)
     look("frozen")
@@ -8511,7 +8521,7 @@ def story(again, me, qmp_path, wait, port):
         press(*typed("run probe"), ENTER)
         assert wait("it has begun", timeout=60), "no game"
         assert wait("games and", timeout=20), "list not read"
-        press("=44")
+        press("=29+e3")
         assert wait("mode 480p60", timeout=20), "the game keeps the screen"
         # The bar opens with the menu of the frozen game, and "Games..." is the first in the one before: with a G it would go on to Gopher.
         press("@1", "m", "@0.5", "l", "@0.3", "o", "@1", "Z", "@0.5", "o")
@@ -8651,7 +8661,7 @@ def files(me, qmp_path, wait, port):
     there.until(r"^. Probe\.prg", 30)
     press(*typed("probe"), ENTER)
     assert wait("it has begun", timeout=60), "no game"
-    press("@1", "=44", "@1")
+    press("@1", "=29+e3", "@1")
     ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
     there.until(r"^. Probe\.prg", 30)
     press(f10, "@0.5")
@@ -9328,8 +9338,8 @@ def test_output():
         ask("setting|sound-out", 'Ok("None of')
         ask("setting|volume", 'Ok("Some(')
         # A sender hears which mode there is, and nothing changes here. One that wants the right mode gets it.
-        press("=43")
-        assert wait("receive: Waiting for a picture"), "F10 doesn't switch it on"
+        press("=43+e3")
+        assert wait("receive: Waiting for a picture"), "Super+F10 doesn't switch it on"
         scart = bytes([4, 4, 1, 0]) + struct.pack("<8H", 720, 739, 801, 858, 240, 244, 247, 262)
         hdmi = bytes(20)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -9352,7 +9362,7 @@ def test_output():
             while answers(scart, 8) != scart:
                 assert time.monotonic() < end, "the right mode doesn't come"
                 time.sleep(0.05)
-        press("=43")
+        press("=43+e3")
         # The first one of the list is a mode for a CRT, and 1080 lines there are none.
         press("m1", "@0.4", "2", "@0.4", "o")
         assert wait("mode 288p50 after"), "no mode of its own"

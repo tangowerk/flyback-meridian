@@ -133,7 +133,7 @@ fn pictures_from_the_network() {
     // By a key: the shell says so and stays free.
     d.world.receives = true;
     d.settle();
-    assert_eq!(d.last(), "Waiting for a picture at 192.0.2.17. F10 ends it.");
+    assert_eq!(d.last(), "Waiting for a picture at 192.0.2.17. Super+F10 ends it.");
     assert_eq!(d.run("pwd"), "/");
     d.world.receives = false;
     d.settle();

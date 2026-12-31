@@ -4,9 +4,9 @@
 
 One menu, drawn in two ways:
 
-- **The bar** is at the top of the shell, for a keyboard and a mouse: F12, F1 or F2, or a click.
+- **The bar** is at the top of the shell, for a keyboard and a mouse: Super+space, F1 or F2, or a click.
 - **The column** is at the left edge, over whatever is on the screen, for a controller and for games: Guide, or Start and Select together, or the menu key of a remote. It opens in the shell and on the start screen, too, and over a game or an app
-  F12 opens it for everybody. The menus are the symbols at its edge. To the right one sees the game, which stands still, with the picture of its last state; where the picture is narrow there is only the column.
+  Super+space opens it for everybody. The menus are the symbols at its edge. To the right one sees the game, which stands still, with the picture of its last state; where the picture is narrow there is only the column.
 
 Only a mouse pushed on at the upper edge calls the bar over a game: there the picture can be pulled down.
 
