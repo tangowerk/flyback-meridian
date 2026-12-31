@@ -1461,7 +1461,7 @@ def ahead(_qmp_path, wait, port):
     # For all games in the menu, where this one goes with them again: the row behind those of the game.
     ask("option|run-ahead|0", 'Ok("done")')
     assert wait("run-ahead: 0 pictures"), "it is still on"
-    press("m", "@0.3", "SS", "o", "@0.3", "ddo", "@0.3", "m")
+    press("m", "@0.3", "SS", "o", "@0.3", "dddo", "@0.3", "m")
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (1) | modem off")')
     assert lag() == 1, "in all games"
     quiet(answered)
