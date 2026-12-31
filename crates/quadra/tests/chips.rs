@@ -239,12 +239,13 @@ fn pictures_of_all_depths() {
     // Colour n is n, 2n, 3n.
     (0..=255u32).flat_map(|n| [n, (2 * n) & 255, (3 * n) & 255]).for_each(|v| long(&mut d, 0x210, v));
     let colour = |n: u32| n << 16 | ((2 * n) & 255) << 8 | ((3 * n) & 255);
+    let five = |r: u32, g: u32, b: u32| (r * 255 / 31) << 16 | (g * 255 / 31) << 8 | (b * 255 / 31);
     for (depth, points) in [
         (0, [0, 0, 0, 1].map(colour)),
         (0x08, [0, 1, 2, 3].map(colour)),
         (0x10, [1, 0xB, 7, 0xF].map(colour)),
         (0x18, [0x1B, 0x7F, 0x22, 0x33].map(colour)),
-        (0x14, [6 * 255 / 31 << 16 | 27 * 255 / 31 << 8 | 31 * 255 / 31, 8 * 255 / 31 << 16 | 17 * 255 / 31 << 8 | 19 * 255 / 31, 0, 0]),
+        (0x14, [five(6, 27, 31), five(8, 17, 19), 0, 0]),
         (0x1C, [0x7F2233, 0, 0, 0]),
     ] {
         long(&mut d, 0x220, depth);
