@@ -384,15 +384,15 @@ const STATES: &[&str] = &["save 2 keeps the game that was used last in place 2, 
 const GAMES: &[Command] = &[
     row("run", "run name", "start a game, an app, a song, a picture or a state").examples("run gal  # the only one that begins so\nrun /music/theme.xm").more(&["Text adventures, as Zork: see help story."]),
     row("freeze", "freeze", "stop the running game or app for a while").how(NO_FILES),
-    row("go", "go [name]", "go on with what is frozen, or with another open one").examples("go\ngo gal"),
+    row("go", "go [name]", "go on with what is frozen, or with another open one").examples("go\ngo zork1").more(&["Programs that fill the screen (a text adventure, edit, less, mc, irc ...) are switched like games: Super+Tab goes round all that is open, Super+Escape goes to the prompt and back. Four of them may stand still."]),
     row("stop", "stop [name]", "end a game or an app, keep its state").examples("stop\nstop gal"),
-    row("kill", "kill name|number ...", "end a game or an app at once, without a state").how(NO_FILES)
+    row("kill", "kill [-9] name|number ...", "end a game, an app or a program at once, without a state").how(NO_FILES)
         .options("!-9")
         .examples("kill 3\nkill gal")
-        .more(&["Also one that hangs. A state that it had before stays. stop is the gentle way: it keeps what was reached.", "Parts of Beam itself can't be ended."]),
+        .more(&["Also one that hangs. A state that it had before stays. stop is the gentle way: it keeps what was reached.", "If a text isn't saved it asks first, but not with -9.", "Parts of Beam itself can't be ended."]),
     row("save", "save [1-8] [name]", "keep a state of the game in a place, or show them").words("1 2 3 4 5 6 7 8").examples("save 2\nsave 2 gal").more(STATES),
     row("load", "load [1-8|last|before] [name]", "go back to a state of the game").words("1 2 3 4 5 6 7 8 last before").examples("load 2\nload last gal").more(STATES),
-    row("open", "open", "all games and apps that are open").how(NO_FILES),
+    row("open", "open", "all games, apps and programs that are open").how(NO_FILES),
     row("reset", "reset [new]", "the running game or app from the beginning").words("new").how(NO_FILES).examples("reset\nreset new")
         .more(&["Its disks stay as the game left them. reset new takes them as they are in their files: what the game wrote on them is gone."]),
     row("fast", "fast [on|off]", "forward faster than time, or as usual again").words("on off").how(NO_FILES).examples("fast\nfast off"),
@@ -503,7 +503,7 @@ const DEVICE: &[Command] = &[
     row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)
         .options("-b  in bytes\n-k  in kilobytes\n-m  in megabytes\n!-h")
         .examples("free\nfree -m"),
-    row("ps", "ps", "what is at work: games, apps, and the parts of Beam").how(NO_FILES)
+    row("ps", "ps", "what is at work: games, apps, programs that stand still, and the parts of Beam").how(NO_FILES)
         .options("!-a -A -e -f -l -u -w -x")
         .examples("ps\nps | grep frozen")
         .more(&["Games and apps have a number, for kill, go and stop. CPU% is the share of one of the four processors in the last second, TIME all of it since the start."]),

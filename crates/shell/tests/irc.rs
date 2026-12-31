@@ -8,7 +8,7 @@ mod sockets;
 
 use classics::{Servers, click, desk, picture, screen, shows, until};
 use common::Desk;
-use luneo_beam_shell::Button;
+use luneo_beam_shell::{Button, Seat};
 
 const ENTER: u8 = 0x28;
 const TAB: u8 = 0x2B;
@@ -133,6 +133,33 @@ fn behind_a_game() {
     d.world.freeze();
     shows(&mut d, "* ada waves");
     ends(&mut d);
+}
+
+/// The same at the prompt: it isn't in front, but the line is kept, and what was said meanwhile is there when somebody comes back.
+#[test]
+fn behind_the_prompt() {
+    let (servers, mut d) = (Servers::start(), desk(80));
+    begin(&mut d, &servers);
+    let Seat::Program(number) = d.shell.seat() else { panic!("can't be left") };
+    d.shell.text("hello\n");
+    d.shell.go_to(Seat::Prompt);
+    until(&mut d, "the prompt", |d| !d.shell.is_writing());
+    // It asks beside whatever works at the prompt.
+    d.shell.text("seq 3000 | sort -n | tail -n 1\n");
+    for _ in 0..500 {
+        d.turn();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(d.last().contains("3000"), "{}", d.last());
+    assert!(d.shell.standing()[0].1.goes_on);
+    d.shell.go_to(Seat::Program(number));
+    until(&mut d, "irc again", |d| d.shell.is_writing());
+    shows(&mut d, "* ada waves");
+    // Ended while nobody looks.
+    d.shell.go_to(Seat::Prompt);
+    until(&mut d, "the prompt", |d| !d.shell.is_writing());
+    d.shell.text(&format!("kill {number}\n"));
+    until(&mut d, "its end", |d| d.shell.standing().is_empty());
 }
 
 /// `PICTURES=folder cargo test -p luneo-beam-shell --test irc pictures` writes how it looks.

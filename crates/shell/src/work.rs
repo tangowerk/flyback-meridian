@@ -217,6 +217,10 @@ pub struct Port {
     /// A command in a program of its own wants the shell to do this for it (`errand`), and how it went.
     pub favour: Option<crate::errand::Favour>,
     pub favoured: Option<Res<()>>,
+    /// What the program in front is called, if its line doesn't say it.
+    pub title: Option<String>,
+    /// Programs that stand still, and what commands want of them.
+    pub rack: Rc<RefCell<crate::aside::Rack>>,
     /// What the clipboard gets if such a command is stopped now.
     pub rescue: Option<(usize, String)>,
 }
@@ -228,6 +232,11 @@ impl Port {
         if !ask(world) {
             port.borrow_mut().ask = Some(ask);
         }
+    }
+
+    /// Nothing waits for an answer.
+    pub fn is_quiet(&self) -> bool {
+        self.ask.is_none()
     }
 
     /// Something that goes on beside a command has a port of its own: what it asks goes on from here when nobody else asks.

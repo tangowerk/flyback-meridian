@@ -26,6 +26,8 @@ const PIECE_US: u64 = 1000;
 pub struct Beam {
     states: States,
     pub receiving: bool,
+    /// A text that is open in the shell and isn't on the card yet.
+    pub unsaved: Option<String>,
     /// Somebody wants to see the start screen.
     pub intro: bool,
     /// How that goes, or would go.
@@ -67,7 +69,7 @@ impl Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, mode: None, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
+        Self { states: States::default(), receiving: false, unsaved: None, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, mode: None, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 

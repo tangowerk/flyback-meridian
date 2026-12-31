@@ -48,6 +48,7 @@ pub fn of(means: &Means, choice: usize, guest: Option<&Guest>, folder: &str) -> 
         Means::Guest(Card { open: Some(name), .. }) => open(name),
         Means::Guest(Card { path: Some(path), .. }) => vec![("Start", Act::Choose), ("Its folder", line("ls", path::parent(path))), take],
         Means::Guest(_) => vec![],
+        Means::Program(n) => vec![("Go on", Act::Choose), ("End", Act::Line(format!("kill {n}")))],
         Means::Targets(all) => match all.get(choice) {
             None => vec![],
             Some(Target::Line(_)) => vec![("Run", Act::Choose), ("Into the line", Act::Take)],
@@ -77,7 +78,7 @@ pub fn is_front(means: &Means) -> bool {
 pub fn name(means: &Means, choice: usize, title: Option<&str>, folder: &str) -> Option<String> {
     let typed = |path: &str| quote(&path::typed(folder, path), false);
     match means {
-        Means::Nothing | Means::Answer => None,
+        Means::Nothing | Means::Answer | Means::Program(_) => None,
         Means::Setting(name) => Some(name.clone()),
         // `go` and `stop` want this one.
         Means::Guest(Card { open: Some(name), .. }) => Some(quote(name, false)),

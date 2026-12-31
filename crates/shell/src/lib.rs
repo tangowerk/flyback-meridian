@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod actions;
 mod answers;
+mod aside;
 mod awk;
 mod bar;
 mod bc;
@@ -110,6 +111,7 @@ use tube::{Pace, Pressed};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
+pub use aside::{MOST as MOST_ASIDE, Seat, Standing, next as next_seat};
 pub use keys::{Button, Key, Keyboard, Layout};
 pub use luneo_beam_tty::{MouseAct, MouseButton};
 pub use text::size;
@@ -128,6 +130,8 @@ struct Job {
     far: bool,
     /// The file that runs with the start.
     startup: bool,
+    /// What it is called as long as it is open, see `aside`.
+    number: Option<u32>,
 }
 
 /// A line that waits for the one before it.
@@ -252,6 +256,7 @@ pub struct Shell {
     /// Since when a pad holds OK on a thing: a short press chooses it, a long one opens the menu for it.
     held: Option<u64>,
     bar: bar::State,
+    asides: aside::Asides,
 }
 
 impl Shell {
@@ -293,6 +298,7 @@ impl Shell {
             far: false,
             held: None,
             bar: bar::State::default(),
+            asides: aside::Asides::default(),
         };
         shell.sync();
         shell
@@ -530,9 +536,20 @@ impl Shell {
         }
     }
 
-    /// Runs a line that was chosen elsewhere at the device; what was being typed stays. False: something open has the keys.
+    /// Runs a line that was chosen elsewhere at the device; what was being typed stays, and a program that has the screen stands still. False: something open has the keys.
     pub fn run(&mut self, line: &str) -> bool {
-        if self.transcript().starting || self.is_writing() || self.is_reading() || self.waiting.len() >= MOST_WAITING {
+        if self.transcript().starting || self.waiting.len() >= MOST_WAITING {
+            return false;
+        }
+        // A line to another computer might be cut meanwhile: only the person can want that, with the keys for it.
+        let is_call = self.port.borrow().call.as_ref().is_some_and(|c| !c.own && !c.is_plain);
+        if self.can_stand() && !self.is_full() && !is_call {
+            // What is open stands still for it.
+            self.go_to(Seat::Prompt);
+            self.waiting.push_back(Waiting { line: line.trim().into(), origin: None, lead: true, elsewhere: false, far: false, startup: false });
+            return true;
+        }
+        if self.is_writing() || self.is_reading() {
             return false;
         }
         self.touched();
@@ -782,6 +799,8 @@ impl Shell {
         }
         self.watch_receiver(world);
         Port::turn(&self.port, world);
+        self.change_seats();
+        self.lend_to_asides();
         let context = &mut Context::from_waker(Waker::noop());
         // Only what is in front runs.
         let still = {
@@ -816,13 +835,12 @@ impl Shell {
         {
             self.tidy = None;
         }
-        if self.job.is_none() && self.tidy.is_none() && let Some(next) = self.waiting.pop_front() {
+        self.tend_asides(world, context);
+        let is_next = self.job.is_none() && self.tidy.is_none() && !self.is_going() && self.port.borrow().rack.borrow().bring.is_none();
+        if is_next && let Some(next) = self.waiting.pop_front() {
             self.start(next);
         }
-        let hung = self.port.borrow().hung.take();
-        hung.into_iter().for_each(|line| world.net().close(line));
-        let ended = core::mem::take(&mut self.port.borrow_mut().ended);
-        ended.into_iter().for_each(|tool| world.end_tool(tool));
+        aside::drop_lines(&self.port, world);
         self.keep(context);
         self.look(context);
         self.answers.refresh(world);
@@ -1002,43 +1020,9 @@ impl Shell {
     }
 
     fn clean_up(&mut self) {
-        let mut port = self.port.borrow_mut();
-        port.out.clear();
-        port.reads.clear();
-        port.faults.clear();
-        port.failure = None;
-        (port.complained, port.crashed, port.since) = (false, false, 0);
-        port.answer = None;
-        port.deserted = false;
-        port.optional = false;
-        (port.code, port.line) = (None, None);
-        (port.reading, port.leaving, port.open) = (false, false, false);
-        port.stage = None;
-        port.bells.clear();
-        (port.page, port.pager, port.call, port.secret, port.enough, port.over) = (None, None, None, false, None, None);
-        port.phone = port.phone.take().filter(phone::Phone::rings_on);
-        port.scripts.clear();
-        port.farewell.clear();
-        if core::mem::take(&mut port.pairing) {
-            self.wants.push(Want::Shut);
-        }
-        if core::mem::take(&mut port.holding) {
-            self.wants.push(Want::LetGo);
-        }
-        if core::mem::take(&mut port.receiver) {
-            port.receiving = None;
-            self.wants.push(Want::Deaf);
-        }
-        let unfinished = core::mem::take(&mut port.unfinished);
-        if !unfinished.is_empty() {
-            let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
-            self.tidy = Some(Box::pin(async move {
-                // Nobody is there any more to hear that it failed.
-                for path in unfinished {
-                    let _ = ctx.remove(&path).await;
-                }
-            }));
-        }
+        let (unfinished, wants) = aside::clean(&mut self.port.borrow_mut());
+        self.wants.extend(wants);
+        self.remove_unfinished(unfinished);
     }
 
     /// Ends the command that is at work.
@@ -1061,7 +1045,7 @@ impl Shell {
             self.clean_up();
             match last {
                 // Stopped once more, that ends, too.
-                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false, far: job.far, startup: false }),
+                Some(flow) => self.job = Some(Job { id: job.id, flow, lead: false, elsewhere: false, far: job.far, startup: false, number: None }),
                 None => self.answers.finish(job.id, false, false),
             }
             self.answers.set_focus(None);
@@ -1128,7 +1112,7 @@ impl Shell {
             Waiting { elsewhere: true, line, .. } => Box::pin(script::elsewhere(ctx, state, line)),
             Waiting { line, .. } => Box::pin(script::line(ctx, state, line)),
         };
-        self.job = Some(Job { id, flow, lead: next.lead, elsewhere: next.elsewhere, far: next.far, startup: next.startup });
+        self.job = Some(Job { id, flow, lead: next.lead, elsewhere: next.elsewhere, far: next.far, startup: next.startup, number: None });
     }
 
     /// Before everything that somebody does.
@@ -1516,6 +1500,7 @@ impl Shell {
             }
             Some(Means::Guest(Card { open: Some(name), .. })) => Some(Target::Line(format!("go {}", parse::quote(name, false)))),
             Some(Means::Guest(Card { path: Some(path), .. })) => Some(Target::Path(path.clone(), Kind::Game)),
+            Some(&Means::Program(n)) => return self.go_to(Seat::Program(n)),
             _ => None,
         };
         match target {

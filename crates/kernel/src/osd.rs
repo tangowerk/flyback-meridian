@@ -21,6 +21,7 @@ use core::fmt::Write;
 use luneo_beam_games::{System, buttons::{BUTTONS, Does}};
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Passes, Use, Wants, Where, Wish as Asked, World, Zone};
+use luneo_beam_shell::Standing;
 use luneo_beam_menu::{Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
@@ -29,6 +30,8 @@ use luneo_beam_usb::{Events, Hotkeys, Key, Link, Look, Pad, Players, Seats, Swap
 
 /// Until a restart by the shell, for its words to get to whoever is connected.
 const SAID_US: u64 = 700_000;
+/// So long a restart that would lose a text can be asked for once more.
+const WARNED_US: u64 = 30_000_000;
 /// How long a restart by the keyboard waits for the game.
 const RESET_US: u64 = 1_500_000;
 /// Longest wait for a stick that is still storing.
@@ -425,6 +428,8 @@ pub struct Osd {
     reset: bool,
     /// By the shell: then.
     restart_at: Option<u64>,
+    /// When somebody was told that a restart loses a text.
+    warned: u64,
     /// What can be chosen for the processor.
     pub clock: Option<Clock>,
     /// The game has to be over by then, because of a restart.
@@ -453,6 +458,10 @@ pub struct Osd {
     pads_seen: bool,
     /// The picture is to be pulled down with keys.
     pull: bool,
+    /// Super+Tab or Super+Escape: where that leads depends on the shell, too.
+    lead: Option<Button>,
+    /// The shell's own programs that stand still, for the page of what is open: what `go` calls them, and what is known of them.
+    pub programs: Vec<(String, Standing)>,
     /// A command for the shell.
     type_in: Option<String>,
     /// Letters for its line.
@@ -473,7 +482,7 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, chip: None, looked: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, chip: None, looked: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, warned: 0, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, lead: None, programs: Vec::new(), type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -541,6 +550,28 @@ impl Osd {
         core::mem::take(&mut self.pull)
     }
 
+    pub fn take_lead(&mut self) -> Option<Button> {
+        self.lead.take()
+    }
+
+    /// The games one can go to at once. `None`: one is on its way already.
+    pub fn games(&self) -> Option<Vec<u32>> {
+        (!self.play.is_choosing()).then(|| self.play.at_hand())
+    }
+
+    /// The one that stands still right behind the shell.
+    pub fn frozen(&self) -> Option<u32> {
+        self.play.opened().next().map(|o| o.id).filter(|_| self.play.guest().is_some_and(|(_, frozen, _)| frozen))
+    }
+
+    /// To one of the games, or to the shell.
+    pub fn jump(&mut self, game: Option<u32>) {
+        match game {
+            Some(id) => self.play.jump(id),
+            None => self.play.freeze(),
+        }
+    }
+
     /// What is right behind the shell, or behind the game in front.
     pub fn behind(&self, game: bool) -> Option<Behind> {
         self.play.behind().map(Behind::Program).or(game.then_some(Behind::Shell))
@@ -580,8 +611,10 @@ impl Osd {
     /// For the pages of what is open, near and in the network.
     #[inline(never)]
     fn around(&mut self, shelf: &mut Shelf, audio: &mut Audio) -> Around {
+        let programs: Vec<Opened> = self.programs.iter().rev().map(|(name, o)| Opened { id: o.number, name: name.clone(), title: o.title.clone(), state: o.state() }).collect();
         let world = self.world(crate::card::User::Shell, shelf, audio);
-        let open = world.opened().into_iter().map(|o| Opened { id: o.id, name: o.folder.rsplit('/').next().unwrap_or("").into(), title: o.title, state: if o.front { "in front" } else if o.whole { "" } else { "on the card" } }).collect();
+        let open = world.opened().into_iter().map(|o| Opened { id: o.id, name: o.folder.rsplit('/').next().unwrap_or("").into(), title: o.title, state: if o.front { "in front" } else if o.whole { "" } else { "on the card" } });
+        let open = open.chain(programs).collect();
         let shares = world.mounts().into_iter().map(|m| Share { name: m.name, kept: m.kept }).collect();
         let home = match world.home() {
             Where::Disk(name) => name,
@@ -880,7 +913,7 @@ impl Osd {
             }
             if button == Button::Next {
                 if down && !self.menu.is_open() && (!sender || picture.playing) {
-                    self.play.next();
+                    self.lead = Some(button);
                 }
                 continue;
             }
@@ -892,10 +925,7 @@ impl Osd {
             }
             if button == Button::Shell {
                 if down && !self.menu.is_open() {
-                    match self.play.guest() {
-                        Some((_, true, _)) => _ = self.play.go_on(),
-                        _ => self.play.freeze(),
-                    }
+                    self.lead = Some(button);
                 }
                 continue;
             }
@@ -990,7 +1020,13 @@ impl Osd {
                 audio.desk.manner = self.manner();
                 audio.desk.try_terminal();
             }
-            Action::Restart => self.reset = true,
+            Action::Restart => match &self.beam.unsaved {
+                Some(file) if self.warned == 0 || time::micros() > self.warned + WARNED_US => {
+                    self.menu.tell(format_args!("{file} isn't saved. Restart again: it is lost"), time::micros());
+                    self.warned = time::micros();
+                }
+                _ => self.reset = true,
+            },
             Action::PowerOff { anyway } if matches!(self.beam.off, Off::Idle | Off::Refused(..)) => self.beam.off = Off::Wanted { anyway, by_shell: false },
             Action::PowerOff { .. } => {}
             Action::ReadGames => shelf.read(),

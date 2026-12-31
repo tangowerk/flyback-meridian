@@ -44,7 +44,7 @@ joystick port, fast forward, ten seconds back, disks, reset, end. For systems wi
 
 | | |
 |---|---|
-| Super+Tab | the next open game or app, and the shell |
+| Super+Tab | the next open game or app, then the open [programs of the shell](shell.md#several-programs), and the prompt |
 | Super+Escape | to the shell and back |
 | Super+space | the menu |
 | Super+F1 | [what there is to know about the picture](screen.md#the-overlay), in a box over it, and how well the game keeps pace; once more takes it away |

@@ -4,6 +4,7 @@
 use crate::{
     Shell,
     actions::{self, Act},
+    aside::Seat,
     keys::Key,
     parse::quote,
     path, text,
@@ -40,6 +41,8 @@ enum Does {
     Wish(Wish),
     /// Leaves the text, or asks what to do with the call.
     Leave,
+    /// To a program that stands still, or to the prompt.
+    Go(Seat),
 }
 
 /// Where the mark is when a menu opens.
@@ -563,6 +566,7 @@ impl Shell {
                 self.bar.wishes.push(wish);
             }
             Does::Leave => self.leave_writing(),
+            Does::Go(to) => self.go_to(to),
         }
         self.sync();
     }
@@ -699,6 +703,12 @@ impl Shell {
                 l.sheet(Sheet::Open);
                 for o in world.opened().into_iter().filter(|o| !o.front) {
                     l.line(Sign::GoOn, &o.title, format!("go {}", quote(path::name(&o.folder), false)));
+                }
+                for (_, one) in self.standing().into_iter().rev() {
+                    l.push(Sign::GoOn, one.title, "", Does::Go(Seat::Program(one.number)));
+                }
+                if !self.is_over() && self.can_stand() {
+                    l.push(Sign::ToShell, "To the prompt".into(), "Super+Esc", Does::Go(Seat::Prompt));
                 }
             }
             Menu::Program => {
