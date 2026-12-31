@@ -1443,7 +1443,7 @@ def ahead(_qmp_path, wait, port):
 
     ask("start|/games/c64/Lag.prg", 'Ok("done")')
     assert wait("game in 384x272") and wait("it has begun "), "no game"
-    ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (off)")')
+    ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (off) | modem off")')
     assert lag() == 2 and "run-ahead:" not in wait.log(), "it isn't off by default"
     for value, pictures in ((2, 1), (3, 0)):
         ask(f"option|run-ahead|{value}", 'Ok("done")')
@@ -1462,7 +1462,7 @@ def ahead(_qmp_path, wait, port):
     ask("option|run-ahead|0", 'Ok("done")')
     assert wait("run-ahead: 0 pictures"), "it is still on"
     press("m", "@0.3", "SS", "o", "@0.3", "ddo", "@0.3", "m")
-    ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (1)")')
+    ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (1) | modem off")')
     assert lag() == 1, "in all games"
     quiet(answered)
     ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1')
@@ -5984,7 +5984,7 @@ def interlace(qmp_path, wait, port):
     ask("option|interlace|2", 'Ok("done")')
     assert wait("Laced makes whole pictures now", 2, timeout=30), "the option does nothing"
     until("one after the other", (720, 285))
-    ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory 512k | floppy normal | drives 1 | drive-sound as set (loud) | run-ahead as set (off) | interlace off")')
+    ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory 512k | floppy normal | drives 1 | drive-sound as set (loud) | run-ahead as set (off) | interlace off | modem off")')
     ask("option|interlace|0", 'Ok("done")')
     assert wait("Laced makes two fields of a picture now", 3, timeout=30), "not back"
     until("both fields a third time", (720, 570), both)
@@ -5994,7 +5994,7 @@ def interlace(qmp_path, wait, port):
         screenshot(qmp_path, "qemu-interlace-all")
         press("m")
         assert wait(said, 3 + n, timeout=30), f"{word} for all games does nothing"
-        ask("options|", f'Ok("chips ocs | chip-memory 512k | slow-memory 512k | floppy normal | drives 1 | drive-sound as set (loud) | run-ahead as set (off) | interlace as set ({word})")')
+        ask("options|", f'Ok("chips ocs | chip-memory 512k | slow-memory 512k | floppy normal | drives 1 | drive-sound as set (loud) | run-ahead as set (off) | interlace as set ({word}) | modem off")')
         until(word, *((720, 570), both) if n else ((720, 285),))
     # A mode that somebody has chosen stays: one with fields shows them, any other one only the upper ones while it stands.
     ask("mode|576i50", 'Ok("asked")')
