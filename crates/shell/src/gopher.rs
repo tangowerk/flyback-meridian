@@ -252,6 +252,8 @@ impl App {
         let Some(got) = self.load(&a, from, None).await? else { return Ok(()) };
         // Only its server knew what it is.
         if a.gemini && !got.kind.starts_with("text/") {
+            // It may be somewhere else by now, and somebody out there has led to it.
+            let from = Some(got.outside);
             return if got.kind.starts_with("image/") { self.look(&got.at, from).await } else { self.save(&got.at, from).await };
         }
         let (a, data) = (got.at, got.data);
@@ -265,7 +267,7 @@ impl App {
             _ => Body::Text(plain(&data)),
         };
         let heading = match &body {
-            Body::Menu(items) => items.iter().find(|i| i.kind == Kind::Heading).map(|i| i.name.clone()),
+            Body::Menu(items) => items.iter().find(|i| i.kind == Kind::Heading && !i.name.is_empty()).map(|i| i.name.clone()),
             _ => None,
         };
         let title = match (&a.search, title.is_empty()) {

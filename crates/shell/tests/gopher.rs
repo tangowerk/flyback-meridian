@@ -211,11 +211,11 @@ fn a_capsule() {
     d.press(LEFT);
     click(&mut d, "Asks for a secret");
     shows(&mut d, "Which number?");
-    d.shell.text("77");
+    d.shell.text("sesame");
     d.turn();
-    assert!(!screen(&d).concat().contains("77"));
+    assert!(!screen(&d).concat().contains("sesame"));
     d.press(ENTER);
-    shows(&mut d, "You said 77");
+    shows(&mut d, "You said sesame");
     d.press(LEFT);
     for (row, says) in [
         ("Leads in circles", "it leads in circles"), ("The web", "https://www.example.org/"), ("Leads into the web", "it leads to "), ("Nothing", "51 Not here"), ("Wants to know who you are", "Beam has none"),
@@ -232,8 +232,14 @@ fn a_capsule() {
     // An address without a protocol is one of Gemini here.
     d.shell.text(&format!("g192.168.7.9:{port}/about.gmi\n"));
     shows(&mut d, "Back to the beginning");
-    d.shell.text("q");
-    until(&mut d, "over", |d| !d.shell.is_busy());
+    d.press(LEFT);
+    shows(&mut d, "A picture");
+    // What is new is no picture for this world, whatever it is called: so one is there.
+    d.world.put("/tmp", luneo_beam_home::Kind::Folder, b"");
+    d.world.put("/tmp/gopher.png", luneo_beam_home::Kind::Game, b"old");
+    click(&mut d, "A picture");
+    until(&mut d, "picture", |d| d.world.started.last().is_some_and(|p| p == "/tmp/gopher.png"));
+    assert!(d.world.nodes["/tmp/gopher.png"].data.starts_with(b"\x89PNG"));
 }
 
 /// A server out there may not lead to one at home, and one that shows another certificate gets nothing before somebody agrees.

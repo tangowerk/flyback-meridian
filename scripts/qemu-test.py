@@ -6692,7 +6692,7 @@ def https(server, qmp_path, wait, port):
     says(f"gemini -o none {at} || echo no")
     ask("read|/home/none", "Err(")
     assert len(capsule.said) == 2, capsule.said
-    says("rm .gemini; echo")
+    says("rm -f .gemini; echo")
     assert "About this place" in says(f"gemini -p {at}") and len(capsule.said) == 3, capsule.said
     time.sleep(4)
     quiet(answered)
