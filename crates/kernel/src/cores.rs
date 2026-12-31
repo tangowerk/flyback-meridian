@@ -18,7 +18,7 @@
 //!
 //! The firmware lets each wait for an address at its `slot`, and before another kernel starts they go back to such a loop.
 
-use crate::{gic, heap, mmu, println, spent, time, tools};
+use crate::{gic, heap, mmu, println, rest, spent, time, tools};
 use alloc::{boxed::Box, string::{String, ToString}, vec::Vec};
 use core::any::Any;
 use core::arch::{asm, global_asm};
@@ -1115,6 +1115,7 @@ extern "C" fn second_main() -> ! {
                 call();
                 // `stop` may have asked meanwhile.
                 let _ = mine.compare_exchange(work, IDLE, Ordering::Release, Ordering::Relaxed);
+                rest::wake();
             }
         }
     }

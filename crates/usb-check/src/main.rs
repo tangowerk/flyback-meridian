@@ -17,6 +17,10 @@ use luneo_beam_storage::format::{Kind, Plan};
 mod global;
 mod osd;
 mod pcie;
+// It never sleeps here, there is nothing to start that.
+#[path = "../../kernel/src/rest.rs"]
+#[allow(dead_code)]
+mod rest;
 #[path = "../../kernel/src/time.rs"]
 #[allow(dead_code)]
 mod time;

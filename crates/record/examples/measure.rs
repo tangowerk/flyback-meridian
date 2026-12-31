@@ -30,7 +30,7 @@ fn main() {
                     continue;
                 }
                 let frame = (second * hz + n) as u32;
-                let scene = Scene::new((width, height), frame, frame, sound);
+                let mut scene = Scene::new((width, height), frame, frame, sound);
                 for (y, line) in page.chunks_mut(width).enumerate() {
                     scene.draw(y, std::iter::once(&mut *line));
                     if mode.is_scart() {

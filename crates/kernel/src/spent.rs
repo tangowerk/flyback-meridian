@@ -26,7 +26,7 @@ pub const PARTS: [(Part, &str); 8] = [
     (Part::Ssh, "ssh"), (Part::Usb, "usb"), (Part::Bluetooth, "bluetooth"), (Part::Kernel, "kernel"),
 ];
 
-/// Core 0 never sleeps, it asks everybody again and again whether there is something to do. What is over sooner was only the question.
+/// Core 0 asks everybody again and again whether there is something to do. What is over sooner was only the question.
 const ASKED_US: u64 = 12;
 
 /// Ticks since the start, and thousandths of the last second.
@@ -95,6 +95,11 @@ impl Meter {
         if took >= self.least {
             self.spent[part as usize] += took;
         }
+    }
+
+    /// Since the last call this core slept.
+    pub fn skip(&mut self) {
+        self.last = ticks();
     }
 
     /// Once in every turn.

@@ -3,7 +3,7 @@
 //! Numbers and names follow the xHCI specification 1.0. All it shares with the controller lies in uncached memory, and
 //! no interrupt is used: `poll` looks for answers.
 
-use crate::{mmu, println, time};
+use crate::{mmu, println, rest, time};
 use alloc::{collections::VecDeque, vec::Vec};
 use core::arch::asm;
 use core::ptr::{read_volatile, write_bytes, write_volatile};
@@ -519,6 +519,9 @@ impl<L: Listener> Xhci<L> {
                 self.short = Some(time::micros());
             }
             self.start_moving(slot, index, data, len);
+        }
+        if self.bulks.iter().any(|b| !b.moving.is_empty()) {
+            rest::not_for(rest::STEP_US);
         }
     }
 

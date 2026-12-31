@@ -44,6 +44,7 @@ mod play;
 mod post;
 mod pull;
 mod record;
+mod rest;
 mod restart;
 mod rng;
 mod roms;
