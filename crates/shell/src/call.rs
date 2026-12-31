@@ -521,8 +521,10 @@ impl Line {
     async fn came(&mut self, bytes: &[u8]) -> Res<()> {
         let mut rest = bytes;
         while !rest.is_empty() {
-            let heard = self.ear.hear(rest);
-            let (mine, more) = rest.split_at(heard.map_or(rest.len(), |h| h.0));
+            // A few letters can move the whole screen: much of that at once would keep everybody else waiting.
+            let some = &rest[..rest.len().min(PIECE)];
+            let heard = self.ear.hear(some);
+            let (mine, more) = rest.split_at(heard.map_or(some.len(), |h| h.0));
             self.terminal.feed(mine);
             self.changed = true;
             let answers = self.terminal.answers();
@@ -541,6 +543,9 @@ impl Line {
                 };
                 self.terminal.feed(&left);
                 break;
+            }
+            if !rest.is_empty() {
+                pause().await;
             }
         }
         Ok(())
