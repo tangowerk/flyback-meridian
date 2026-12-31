@@ -8078,6 +8078,10 @@ def tools(me, wait, port):
     t.type("life\r")
     t.until(r"[0-9]+ steps, [0-9]+ cells")
     t.type("q")
+    # What is typed before it has ended is still its own.
+    end = time.monotonic() + 8
+    while "steps" in t.read():
+        assert time.monotonic() < end, t.screen()
     t.type("echo $?\r")
     t.until(r"^0$")
 
