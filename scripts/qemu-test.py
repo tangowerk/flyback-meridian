@@ -6894,6 +6894,8 @@ def https_without(why, server, qmp_path, wait, port):
 def test_https():
     fill_states(HTTPS_CARD)
     bring_app(HTTPS_CARD, "weather")
+    # For gemini.
+    add_commands(HTTPS_CARD)
     card, extra = f"{HTTPS_CARD}@@1048576", ("-drive", f"if=sd,format=raw,file={HTTPS_CARD}")
     helper = (ROOT / "target/apps-test/https.app").read_bytes()
     with tempfile.TemporaryDirectory() as tmp:
