@@ -185,6 +185,14 @@ impl Passes {
         self.keep(&word(name), what, Some(sum), may);
     }
 
+    /// The same for one whose file is gone, or has another program now: only about what was said before. False: nothing was.
+    pub fn say_of_old_tool(&mut self, name: &str, what: Option<Use>, may: Option<bool>) -> bool {
+        let name = word(name);
+        let old: Vec<(Use, Sum)> = self.tools().filter(|p| p.app.eq_ignore_ascii_case(&name) && what.is_none_or(|w| w == p.what)).filter_map(|p| Some((p.what, p.sum?))).collect();
+        old.iter().for_each(|(what, sum)| self.keep(&name, *what, Some(*sum), may));
+        !old.is_empty()
+    }
+
     /// Those that aren't apps, with what was said last.
     pub fn tools(&self) -> impl Iterator<Item = &Pass> {
         self.given.iter().filter(|p| p.sum.is_some() && !self.apps.iter().any(|a| a.app.eq_ignore_ascii_case(&p.app)))

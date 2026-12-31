@@ -1291,6 +1291,9 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
         let is_tool = move |w: &mut dyn luneo_beam_home::World| !w.door().passes.apps.iter().any(|a| path::same(&a.app, &n));
         let done = if ctx.now(is_tool).await && program::allow(ctx, app, what, may).await? { Ok(()) } else { ctx.now(move |w| {
             let passes = &mut w.door().passes;
+            if passes.say_of_old_tool(&name, what, may) {
+                return Ok(());
+            }
             // Without a word all that it wants.
             let all: Vec<Use> = passes.rows().filter(|(a, u, _)| path::same(&a.app, &name) && what.is_none_or(|w| w == *u)).map(|r| r.1).collect();
             if all.is_empty() { Err(Unsaid::Nobody) } else { all.into_iter().try_for_each(|u| passes.say(&name, u, may)) }

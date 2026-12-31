@@ -160,6 +160,8 @@ fn everything_else_is_asked() {
     settle(&mut d);
     assert!(d.run("allow t no").contains("t         files     no"));
     assert_eq!(d.run("t"), "read: 13\nnew");
+    // Also when its file is gone.
+    assert_eq!(d.run("rm -f bin/t; allow t ask"), "1 removed\nNo app wants the internet or your files.");
     assert!(d.run("allow nothing yes").contains("there is no app or program nothing"));
 }
 

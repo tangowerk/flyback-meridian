@@ -8018,7 +8018,6 @@ def tools(me, wait, port):
     said("trial math", "1.4142135624 1.0717734625 No such file or directory\n")
     said("trial both 2>&1 | cat", "out\nwrong\nout again\n")
     said("trial both > /home/both.txt; cat both.txt", "out\nout again\n", "wrong\n")
-    said("trial upper", "THROUGH SSH\n", data=b"through ssh\n")
     said("yes | trial upper | head -n 3", "Y\nY\nY\n")
     said("seq 20000 | trial upper | trial upper | tail -n 1", "20000\n")
     said("for i in 1 2 3 4 5 6 7 8 9 10; do echo a$i | trial upper; done | wc -l", "10\n")

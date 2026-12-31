@@ -35,6 +35,9 @@ impl Host for Memory {
         assert!(self.places.values().all(|p| p.0 != unit), "given back, but still to be seen");
         assert!(self.units[unit as usize].take().is_some(), "given back twice");
     }
+    fn room(&self) -> usize {
+        self.units.iter().filter(|u| u.is_none()).count()
+    }
     fn bytes(&mut self, unit: u16) -> &mut [u8] {
         self.units[unit as usize].as_mut().unwrap()
     }
@@ -376,7 +379,19 @@ fn memory_comes_when_it_is_touched() {
     // No code of its own, no files, more than there is.
     let mut b = Bench::new();
     assert_eq!((b.ask(222, &[0, 4096, 7, 0x22, 0, 0]), b.ask(222, &[0, 4096, 1, 2, 3, 0]), map(&mut b, 1 << 40), map(&mut b, 0)), (-13, -19, -12, -22));
-    let a = map(&mut b, 256 << 20) as u64;
+    // It hears at once that there isn't enough: also with what it has only been promised, and what it only wants to write to later.
+    assert_eq!(map(&mut b, 256 << 20), -12);
+    let none = b.ask(222, &[0, 256 << 20, 0, 0x22, u64::MAX, 0]);
+    assert!(none > 0);
+    assert_eq!((b.ask(226, &[none as u64, 256 << 20, 3]), b.ask(226, &[none as u64, 1 << 20, 3])), (-12, 0));
+    let a = map(&mut b, 15 << 20) as u64;
+    assert_eq!(map(&mut b, 15 << 20), -12);
+    let top = b.ask(214, &[0]);
+    assert_eq!(b.ask(214, &[top as u64 + (15 << 20)]), top);
+    // Others may be quicker: then it ends.
+    while b.m.room() > 10 {
+        b.m.take();
+    }
     let mut at = a;
     while b.p.trap(&mut b.m, Trap::Memory { at, write: true, run: false }) == Next::Go {
         at += UNIT as u64;

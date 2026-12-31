@@ -214,6 +214,9 @@ impl Space {
         if let Some(to) = inside(to, 0).filter(|to| (self.heap.start..=HEAP_END * UNIT).contains(to)) {
             let (before, now) = (self.heap.end.div_ceil(UNIT), to.div_ceil(UNIT));
             if now > before {
+                if !self.has_room(host, now - before) {
+                    return (BASE + self.heap.end) as u64;
+                }
                 self.reserve(before..now, Rights::DATA);
             } else {
                 self.drop_places(host, now..before);
@@ -221,6 +224,13 @@ impl Space {
             self.heap.end = to;
         }
         (BASE + self.heap.end) as u64
+    }
+
+    /// Whether so many places more could all be used, beside those that it may use already but hasn't yet. Without this question a program would hear of it
+    /// only when it is too late for it.
+    fn has_room(&self, host: &dyn Host, places: usize) -> bool {
+        let promised = |all: &[Page]| all.iter().filter(|p| p.mine && p.unit.is_none() && p.rights.write).count();
+        places + promised(&self.pages[..MAPS.end]) <= host.room()
     }
 
     /// Whole places of the memory that a tool may order as it likes.
@@ -250,6 +260,9 @@ impl Space {
                 }
             }
         };
+        if rights.write && !self.has_room(host, places.len()) {
+            return Err(errno::NOMEM);
+        }
         let at = (BASE + places.start * UNIT) as u64;
         self.reserve(places, rights);
         Ok(at)
@@ -268,6 +281,10 @@ impl Space {
         }
         let places = self.places(at, len)?;
         if self.pages[places.clone()].iter().any(|p| !p.mine) {
+            return Err(errno::NOMEM);
+        }
+        let new = self.pages[places.clone()].iter().filter(|p| p.unit.is_none() && !p.rights.write).count();
+        if rights.write && !self.has_room(host, new) {
             return Err(errno::NOMEM);
         }
         for place in places {
@@ -295,6 +312,9 @@ impl Space {
         }
         let rights = self.pages[before.start].rights;
         let behind = before.end..before.start + n;
+        if !self.has_room(host, n - before.len()) {
+            return Err(errno::NOMEM);
+        }
         if behind.end <= MAPS.end && self.pages[behind.clone()].iter().all(|p| !p.mine) {
             self.reserve(behind, rights);
             return Ok(at);

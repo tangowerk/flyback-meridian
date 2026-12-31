@@ -35,6 +35,8 @@ pub trait Host {
     /// One full of zeros. `None`: there is no more.
     fn take(&mut self) -> Option<u16>;
     fn give(&mut self, unit: u16);
+    /// How many there still are.
+    fn room(&self) -> usize;
     /// All `UNIT` bytes of it.
     fn bytes(&mut self, unit: u16) -> &mut [u8];
     /// The tool sees it there from now on. False: no memory for the map.
