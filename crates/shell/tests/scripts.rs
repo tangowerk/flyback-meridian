@@ -143,7 +143,6 @@ fn functions() {
         ("fn hello(name, n) { echo \"$name $n\"; }; hello you 3; echo \"[$name]\"", "you 3\n[]"),
         ("f() { local x=2; y=3; }; x=1; f; echo $x$y", "13"),
         ("f() { return 3; echo no; }; f; echo $?", "3"),
-        ("fac() { if [ $1 -le 1 ]; then echo 1; else echo $(($1 * $(fac $(($1 - 1))))); fi; }; fac 5", "120"),
         ("f() { echo a; echo b; }; f | tail 1; f > x; cat x | wc -l", "b\n2"),
         ("f() { for i in 1 2; do return; done; }; f; echo ok", "ok"),
         ("ls() { echo mine; }; ls", "mine"),
@@ -155,6 +154,7 @@ fn functions() {
     assert_eq!(d.run("f; echo $x"), "here\n1");
     deep(|| {
         assert!(desk().run("g() { g; }; g").contains("too many things inside each other"));
+        assert_eq!(desk().run("fac() { if [ $1 -le 1 ]; then echo 1; else echo $(($1 * $(fac $(($1 - 1))))); fi; }; fac 5"), "120");
         assert_eq!(desk().run("n=0; g() { n=$((n+1)); [ $n = 40 ] || g; }; g; echo $n"), "40");
     });
 }

@@ -1529,6 +1529,7 @@ impl Play {
     fn parked_crashed(&mut self, at: usize, why: &str) {
         let parked = &mut self.parked[at];
         println!("game: {} crashed behind the others: {why}", parked.title);
+        crate::audio::tell(luneo_beam_synth::Event::Crash);
         (parked.altered, parked.keeping) = (false, None);
         parked.memory.give_up();
         if let Some(bench) = parked.bench.take() {

@@ -32,7 +32,7 @@ pub use line::{End, Line, Service, Transfer, share};
 pub use look::{Look, Volume, What};
 pub use names::{Identity, Names};
 pub use part::Part;
-pub use stock::{DOUBT_US, Hands, Info, MILLIAMPERES, Media, Mount, Passport, Plugged, Stock, Taken};
+pub use stock::{DOUBT_US, Hands, Info, MILLIAMPERES, Media, Mount, News, Passport, Plugged, Stock, Taken};
 pub use port::{Answer, BLOCK, Broken, Buffer, Data, Job, MOST, MOST_FAST, Outcome, PAGE, Page, STATUS, Stage, Why, Way, pages};
 
 use alloc::string::String;

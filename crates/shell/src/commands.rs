@@ -23,9 +23,9 @@ use crate::{
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, string::String, vec, vec::Vec};
-use core::{future::Future, iter::Peekable, pin::Pin};
+use core::{future::{Future, poll_fn}, iter::Peekable, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_games::OneOf;
-use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Where, Wish, Zone};
+use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Where, Wish, Zone};
 use luneo_beam_systems::{System, is_zip};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
@@ -149,6 +149,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             // A path alone does what choosing the thing would do.
             let found = ctx.look(&ctx.whole(&first.text)).await.ok().flatten().filter(|_| words.is_empty() && input.is_none());
+            // In no list: whoever finds it, finds it. A file of that name goes first.
+            if found.is_none() && let Some(caller) = crate::orrery::caller(&first.text) && words.is_empty() && input.is_none() && last && is_seen(ctx) {
+                return crate::orrery::open(ctx, caller).await.map(|()| none());
+            }
             let command = match found.as_ref().map(|f| f.entry.kind) {
                 None => {
                     ctx.port.borrow_mut().failure = Some(127);
@@ -833,6 +837,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(when::date(pattern.as_deref().unwrap_or(usual), now, zone)?))
         }
         "zone" => zone(ctx, &args).await,
+        "sound" => sound(ctx, &args).await,
         "clear" => {
             ctx.out(Out::Clear);
             Ok(none())
@@ -852,6 +857,33 @@ pub fn is_seen(ctx: &Ctx) -> bool {
 /// Nobody can turn pages in a file or a pipe: all of it goes there.
 async fn page_by_page(ctx: &Ctx, name: String, input: Input, how: less::How) -> Res<Input> {
     if is_seen(ctx) { less::less(ctx, name, input, how).await.map(|()| none()) } else { Ok(input) }
+}
+
+/// Lets somebody hear what events sound like.
+async fn sound(ctx: &Ctx, args: &Args) -> Res<Input> {
+    args.at_most(1)?;
+    let events = match args.texts().first() {
+        None => {
+            ctx.out(Out::Buttons(Event::ALL.iter().map(|e| (e.name().into(), format!("sound {}", e.name()))).collect()));
+            return Ok(none());
+        }
+        Some(&"all") => Vec::from(Event::ALL),
+        Some(name) => Vec::from([Event::from_name(name).ok_or_else(|| format!("sound: {name}: there is no such one. sound shows them all"))?]),
+    };
+    let several = events.len() > 1;
+    for event in events {
+        if several {
+            ctx.out(Out::Lines(vec![text::line(Ink::Normal, event.name())]));
+        }
+        ctx.now(move |w| w.sound(event, true)).await;
+        if several {
+            // The longest one takes that.
+            const NEXT: u64 = 1_900_000;
+            let end = ctx.port.borrow().now + NEXT;
+            poll_fn(|_| if ctx.port.borrow().now >= end { Ready(()) } else { Pending }).await;
+        }
+    }
+    Ok(none())
 }
 
 /// Shows the zone, or sets it.
