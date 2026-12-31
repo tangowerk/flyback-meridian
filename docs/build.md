@@ -61,6 +61,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/jit`, `crates/crew` | what translators of processors have in common, and how several of the Pi's processors share the work of one machine |
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
 | `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
+| `crates/vectrex` | the Vectrex: its 6809, 6522 and AY-3-8912, the beam with its integrators, and how its light becomes a picture; `tools/vectrex/compare.py` runs random programs in it and in MAME |
 | `crates/story` | the Z-machine for text adventures, with its screen and its states; `scripts/stories.sh tests` fetches two more test programs than those it has |
 | `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |

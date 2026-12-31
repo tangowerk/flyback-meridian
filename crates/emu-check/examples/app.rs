@@ -60,7 +60,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Of its first pictures, smaller: each pixel is the mean of what was there.
 fn picture(system: System) -> Result<(Vec<u8>, (u16, u16)), luneo_beam_emu::Error> {
-    if !system.about().alone {
+    // What a machine shows is its ROM's, which isn't here.
+    if !system.about().alone || !system.roms().is_empty() {
         return Ok((Vec::new(), (0, 0)));
     }
     if system.about().draws {

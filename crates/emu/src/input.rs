@@ -6,6 +6,9 @@ pub struct Input {
     pub pads: [Pad; 2],
     pub keys: Keys,
     pub mouse: Mouse,
+    /// How far each player's stick is pushed, to the right and up. Only for a system that asks for it (`System::has_sticks`), and [0, 0] with a pad that
+    /// has none: then the four directions of `pads` count. They are set as well when a stick goes far.
+    pub sticks: [[i8; 2]; 2],
 }
 
 /// A mouse, also a controller's right stick and the pointer of a remote. A system without one doesn't look at it.

@@ -34,7 +34,7 @@ fn tolds() -> Vec<Option<Told>> {
 fn asks() -> Vec<Ask<'static>> {
     let mut keys = Keys::default();
     [0, 4, 0x2C, 0xE1, 255].iter().for_each(|k| keys.set(*k, true));
-    let input = Input { pads: [Pad::UP | Pad::FIRE, Pad::SELECT], keys, mouse: Mouse { x: -7, y: i16::MIN, left: true, right: false, middle: true } };
+    let input = Input { pads: [Pad::UP | Pad::FIRE, Pad::SELECT], keys, mouse: Mouse { x: -7, y: i16::MIN, left: true, right: false, middle: true }, sticks: [[-128, 127], [3, 0]] };
     let rom = &System::C64.roms()[1];
     let full = Start {
         system: System::C64, name: "Größe.d64", disks: vec![&[1; 500], &[], &[2; 3]], first: 2, options: vec![1, 0], roms: vec![(rom, &[5; 0x2000])], state: Some(&[6; 9]), changes: Some(&[]),

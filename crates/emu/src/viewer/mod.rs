@@ -17,7 +17,7 @@
 
 mod folder;
 mod inside;
-mod look;
+pub(crate) mod look;
 mod text;
 
 use alloc::{boxed::Box, format, string::String, sync::Arc, vec::Vec};

@@ -1160,7 +1160,7 @@ impl World for Turn<'_> {
 
     fn menus(&self) -> Menus {
         let app = |s: &System| App { folder: s.folder(), title: s.about().title, for_files: s.is_for_files() };
-        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app && self.shelf.has_app(**s)).map(app).collect(), ..Menus::default() };
+        let mut menus = Menus { apps: System::ALL.iter().filter(|s| (s.about().app || s.about().alone) && self.shelf.has_app(**s)).map(app).collect(), ..Menus::default() };
         if let Some(system) = self.play.system() {
             let is_app = system.about().app;
             menus.app = is_app.then(|| app(&system));

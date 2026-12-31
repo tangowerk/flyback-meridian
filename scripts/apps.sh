@@ -25,6 +25,7 @@ list='ringlet 1.0 small
 player 1.0
 viewer 1.0
 neogeo 1.0
+vectrex 1.0 small
 pc 1.1 small
 radio 1.0 small
 weather 1.0 small

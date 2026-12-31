@@ -40,6 +40,22 @@ fn nes_of_its_own() -> Vec<u8> {
 pub const NES_PROBE: &[u8] = include_bytes!("../nes/probe.nes");
 pub const NES_LAG: &[u8] = include_bytes!("../nes/lag.nes");
 const NES_HEAVY: &[u8] = include_bytes!("../nes/heavy.nes");
+/// A ROM of our own for the machine, and cartridges: crates/vectrex/tests/programs.
+const VECTREX_ROM: &[u8] = include_bytes!("../../vectrex/programs/rom.bin");
+/// Shows stick and buttons, counts pictures.
+const VECTREX_PROBE: &[u8] = include_bytes!("../../vectrex/programs/probe.bin");
+const VECTREX_HEAVY: &[u8] = include_bytes!("../../vectrex/programs/heavy.bin");
+
+/// One of 64 KB, the same program in both halves, but only the upper one has the wave that it plays.
+fn two_banks() -> Vec<u8> {
+    let mut half = include_bytes!("../../vectrex/programs/banked.bin").to_vec();
+    half.resize(0x8000, 0xFF);
+    let mut all = [&half[..], &half].concat();
+    all[0x4000..0x4040].fill(0);
+    all[0xC000..0xC020].fill(0x60);
+    all[0xC020..0xC040].fill(0xA0);
+    all
+}
 /// Where HEAVY begins.
 const HEAVY_START: u16 = 2061;
 
@@ -86,7 +102,7 @@ fn letters() -> Vec<u8> {
 /// Our free ROMs under the names of the real ones.
 pub fn roms() -> Roms {
     let mut roms = Roms::default();
-    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS)] {
+    for (name, data) in [("basic.rom", &[0; 0x2000][..]), ("kernal.rom", KERNAL), ("chargen.rom", &letters()), ("dos1541.rom", DOS), ("vectrex.rom", VECTREX_ROM)] {
         assert!(roms.add(name, data), "{name}");
     }
     roms.put(&System::Amiga.roms()[0], &amiga::rom());
@@ -125,6 +141,8 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         System::NeoGeo => Vec::new(),
         // Nothing without its data and the graphics chip: crates/emu/src/meridian.rs.
         System::Meridian => Vec::new(),
+        // One that starts without a file, too.
+        System::Vectrex => vec![("probe.vec", VECTREX_PROBE.to_vec()), ("", Vec::new()), ("banks.bin", two_banks()), ("heavy.gam", VECTREX_HEAVY.to_vec())],
         System::Story => Vec::new(),
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
     }

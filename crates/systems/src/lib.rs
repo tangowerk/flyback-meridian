@@ -19,7 +19,7 @@ pub struct About {
     pub folder: &'static str,
     /// An app of Beam's own and no imitated machine: not in the list of games.
     pub app: bool,
-    /// It also starts without a file, by its name: `/apps/FOLDER`.
+    /// It also starts without a file, by its name: `/apps/FOLDER`. Also a machine with something in its ROM.
     pub alone: bool,
     /// Its machine makes code of its own: it gets memory for that, and is only slower without.
     pub makes_code: bool,
@@ -570,6 +570,50 @@ systems! {
         functions: &[],
         layout: &[],
     };
+    // The machine that draws with a beam, crates/vectrex. A game of its own is in its ROM: without a file that one starts.
+    Vectrex: About {
+        name: "VECTREX",
+        title: "Vectrex",
+        folder: "vectrex",
+        app: false,
+        alone: true,
+        makes_code: false,
+        draws: false,
+        home: "",
+        shared: &[],
+        options: &[
+            // The beam is laid over the lines of a TV set: the more there are, the finer it is. Where they flicker, half as many don't.
+            Choice { name: "mode", values: &["576i50", "480i60", "288p50", "240p60"], standard: 0 },
+            // For a TV set that stands on its side: where the top of the picture is then.
+            Choice { name: "top", values: &["up", "left", "right"], standard: 0 },
+            Choice { name: "beam", values: &["fine", "normal", "wide"], standard: 1 },
+            Choice { name: "glow", values: &["off", "normal", "strong"], standard: 1 },
+            Choice { name: "afterglow", values: &["off", "normal", "long"], standard: 1 },
+            // The colour of a foil in front of the glass.
+            Choice { name: "foil", values: &["none", "blue", "green", "yellow", "orange", "red", "violet"], standard: 0 },
+            // Moved by a mouse, in place of the second player's buttons.
+            Choice { name: "light-pen", values: &["off", "on"], standard: 0 },
+            RUN_AHEAD,
+        ],
+        endings: &[Ending { name: "VEC", disk: false, whole: true }, Ending { name: "BIN", disk: false, whole: true }, Ending { name: "GAM", disk: false, whole: true }],
+        roms: &[Rom {
+            name: "Vectrex ROM",
+            files: &["exec_rom.bin", "vectrex.rom", "vectrex.bin", "exec_rom_intl_284001-1.bin", "exec.rom", "exec.bin", "bios.rom", "bios.bin"],
+            size: 0x2000,
+            sum: 0xdd30_a449_a759_f4e5,
+            changed: true,
+            only: &[],
+        }],
+        // Mostly the strokes of the last moment.
+        state_kb: 128,
+        zip_kb: 64,
+        // It has some of the modes that are in the list anyway.
+        pictures: &[],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("button-1", "Button 1", 6), pad("button-2", "Button 2", 7), pad("button-3", "Button 3", 4), pad("button-4", "Button 4", 5),
+        ],
+        layout: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, draws: false, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
@@ -654,7 +698,7 @@ impl System {
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian)
+        !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian | System::Vectrex)
     }
 
     /// One that isn't built in and too large to come with every card and update: whoever wants it gets it as a package of its own.
@@ -662,7 +706,12 @@ impl System {
         matches!(self, System::Meridian)
     }
 
-    /// The app of this name that starts without a file.
+    /// Whether it hears how far a stick is pushed (`Input::sticks` in crates/emu), not only where to.
+    pub const fn has_sticks(self) -> bool {
+        matches!(self, System::Vectrex)
+    }
+
+    /// The app of this name that starts without a file, or the machine that does.
     pub fn alone(folder: &str) -> Option<System> {
         System::ALL.iter().copied().find(|s| s.about().alone && s.folder().eq_ignore_ascii_case(folder))
     }
@@ -687,7 +736,7 @@ impl System {
 
     /// The first system for a file, by its ending. Endings may belong to more than one, and some to anything: with a path ask `of_path`.
     pub fn of_file(name: &str) -> Option<System> {
-        System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name) && !has_ending(name, "dat"))
+        System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name) && !["dat", "bin"].iter().any(|e| has_ending(name, e)))
     }
 
     /// The system for the file at this path: that of its folder below `games`, on the card (also as `/card`), a stick or a share, if it can load it. A file in a
@@ -739,7 +788,8 @@ mod tests {
             assert!(!["apps", "games", "music", "open", "pictures", "roms", "saves", "programs", "home"].contains(&s.folder()));
             assert!(System::ALL[..i].iter().all(|o| o.folder() != s.folder()));
             assert!((s.about().alone || !s.endings().is_empty()) && s.endings().iter().all(|e| e.name.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())));
-            assert!(!s.about().alone || s.about().app);
+            // A machine that starts without a file has what it starts in a ROM.
+            assert!(!s.about().alone || s.about().app || !s.roms().is_empty());
             // Whoever can open files has a folder for them, also an app that starts without one.
             assert_eq!(s.about().app && !s.endings().is_empty(), !s.about().home.is_empty(), "{}", s.name());
             assert!(s.options().len() <= OPTIONS);
@@ -755,7 +805,7 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
-            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "probe"), "{}", s.name());
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
             assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));
@@ -777,7 +827,7 @@ mod tests {
             assert_eq!(System::of_path(path), Some(System::C64), "{path}");
         }
         assert_eq!(System::of_path("/games/c64/readme.txt"), None);
-        for (path, system) in [("/games/story/Zork I.z3", Some(System::Story)), ("/a.Z8", Some(System::Story)), ("/games/story/old/PLANET.DAT", Some(System::Story)), ("/games/c64/a.dat", None), ("/a.dat", None)] {
+        for (path, system) in [("/games/story/Zork I.z3", Some(System::Story)), ("/a.Z8", Some(System::Story)), ("/games/story/old/PLANET.DAT", Some(System::Story)), ("/games/c64/a.dat", None), ("/a.dat", None), ("/games/vectrex/a.bin", Some(System::Vectrex)), ("/usb/A/games/vectrex/b.zip/a.BIN", Some(System::Vectrex)), ("/a.bin", None), ("/roms/c64/a.bin", None), ("/a.vec", Some(System::Vectrex))] {
             assert_eq!(System::of_path(path), system, "{path}");
         }
     }

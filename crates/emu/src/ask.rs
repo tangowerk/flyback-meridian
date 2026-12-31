@@ -369,18 +369,29 @@ impl<'a> Look<'a> {
     }
 }
 
+/// Among the buttons of the first pad, where no button is: how far the sticks are pushed comes behind the keys.
+const STICKS: u16 = 1 << 15;
+
 impl Answer for Input {
     fn put(&self, out: &mut Vec<u8>) {
-        let Self { pads: [Pad(a), Pad(b)], keys, mouse: Mouse { x, y, left, right, middle } } = *self;
+        let Self { pads: [Pad(a), Pad(b)], keys, mouse: Mouse { x, y, left, right, middle }, sticks } = *self;
+        // An app from before there were sticks knows nothing of them: it never gets one.
+        let has_sticks = sticks != [[0; 2]; 2];
+        let a = a & !STICKS | if has_sticks { STICKS } else { 0 };
         [a as u32 | (b as u32) << 16, x as u16 as u32 | (y as u16 as u32) << 16].put(out);
         [left, right, middle].put(out);
         keys.words().put(out);
+        if has_sticks {
+            u32::from_le_bytes(sticks.as_flattened().iter().map(|v| *v as u8).collect::<Vec<_>>().try_into().unwrap_or_default()).put(out);
+        }
     }
 
     fn get(from: &mut Bytes) -> Option<Self> {
         let ([pads, way], [left, right, middle]) = (<[u32; 2]>::get(from)?, <[bool; 3]>::get(from)?);
         let mouse = Mouse { x: way as u16 as i16, y: (way >> 16) as u16 as i16, left, right, middle };
-        Some(Self { pads: [Pad(pads as u16), Pad((pads >> 16) as u16)], keys: Keys::of_words(Answer::get(from)?), mouse })
+        let keys = Keys::of_words(Answer::get(from)?);
+        let sticks = if pads as u16 & STICKS != 0 { u32::get(from)?.to_le_bytes().map(|v| v as i8) } else { [0; 4] };
+        Some(Self { pads: [Pad(pads as u16 & !STICKS), Pad((pads >> 16) as u16)], keys, mouse, sticks: [[sticks[0], sticks[1]], [sticks[2], sticks[3]]] })
     }
 }
 

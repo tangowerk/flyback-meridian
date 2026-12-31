@@ -54,7 +54,7 @@ The app never gets a connection of its own: Beam makes it, only to addresses out
 
 ## Apps as files
 
-The PC, the Neo Geo, the radio and the weather are files of their own in `apps` on the card: `pc.app`, `neogeo.app`, `radio.app`, `weather.app`. The image has them, updates bring them, and without its file such an app
+The PC, the Neo Geo, the Vectrex, the radio and the weather are files of their own in `apps` on the card: `pc.app`, `neogeo.app`, `vectrex.app`, `radio.app`, `weather.app`. The image has them, updates bring them, and without its file such an app
 says which one is missing. `https.app` beside them is no app, but what Beam itself uses for [https](https.md). Ringlet, the music player and the picture viewer can come as files, too: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. One that is made for another version of Beam is left alone, and
 `ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. A Pi with 1 GB only runs those that need little memory: all of these but the Neo Geo, the player and the viewer, of which the built-in ones run. `ls /apps` says so.

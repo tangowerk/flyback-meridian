@@ -3753,6 +3753,8 @@ struct Hands {
     /// Since the last picture, in 1/256 of a step, and what is still to come.
     mouse: (i32, i32),
     clicks: Clicks,
+    /// The left sticks as far as they are pushed, to the right and up, for a system that hears that.
+    pushed: [[i8; 2]; 2],
     /// The right sticks, tilted now.
     tilt: [luneo_beam_usb::Stick; 2],
     swapped: bool,
@@ -3791,7 +3793,7 @@ impl Hands {
             keys.forget_game();
             (self.keys, self.tapped, self.down, self.pressed, self.held) = Default::default();
             self.ahead.clear();
-            (self.mouse, self.clicks, self.tilt) = Default::default();
+            (self.mouse, self.clicks, self.tilt, self.pushed) = Default::default();
             (0..2).for_each(|i| _ = keys.pad(i));
             keys.clicks();
             return;
@@ -3807,11 +3809,16 @@ impl Hands {
         self.clicks.push(keys.clicks());
         for i in 0..2 {
             let Some(look) = keys.pad(i) else {
-                (self.down[i], self.pressed[i], self.sticks[i], self.tilt[i]) = Default::default();
+                (self.down[i], self.pressed[i], self.sticks[i], self.tilt[i], self.pushed[i]) = Default::default();
                 continue;
             };
             self.tilt[i] = look.pad.right.without_dead_zone();
             self.sticks[i] = look.pad.left.directions(self.sticks[i]);
+            let left = look.pad.left.without_dead_zone();
+            // From -127 to 127, both ways. Whoever uses the cross means that, however worn the stick is.
+            let cross = { use luneo_beam_usb::Buttons as B; B::UP | B::DOWN | B::LEFT | B::RIGHT };
+            let is_cross = look.pad.buttons & cross != luneo_beam_usb::Buttons::NONE;
+            self.pushed[i] = if is_cross { [0; 2] } else { [left.x, left.y.saturating_neg()].map(|v| (v / 258) as i8) };
             // A press counts for the next picture, however short it was. Whoever lets go is seen at once.
             let down = by_place(look.pad.buttons | self.sticks[i]);
             self.pressed[i] |= down & !self.down[i];
@@ -3867,7 +3874,7 @@ impl Hands {
     fn seen(&self, system: System, seen: &[Seen; 2], keys: emu::Keys, clicked: u8, [x, y]: [i16; 2]) -> Input {
         let buttons = clicked | seen[0].mouse | seen[1].mouse;
         let mouse = emu::Mouse { x, y, left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
-        let mut input = Input { pads: seen.map(|s| emu::Pad(s.pad)), keys, mouse };
+        let mut input = Input { pads: seen.map(|s| emu::Pad(s.pad)), keys, mouse, sticks: if system.has_sticks() { self.pushed } else { [[0; 2]; 2] } };
         if self.alt {
             ALT.iter().for_each(|&k| input.keys.set(k, false));
         }
@@ -3884,6 +3891,7 @@ impl Hands {
         (0..=u8::MAX).filter(|&u| seen.iter().any(|s| s.keys[u as usize / 32] >> (u % 32) & 1 != 0)).for_each(|u| input.keys.set(u, true));
         if self.swapped {
             input.pads.swap(0, 1);
+            input.sticks.swap(0, 1);
         }
         input
     }
