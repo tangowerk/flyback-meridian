@@ -132,7 +132,14 @@ pub type Meddler = Box<dyn FnMut(&mut Vec<u8>)>;
 /// Says what it was told to say, whatever it hears.
 struct Taken {
     says: std::vec::IntoIter<Vec<u8>>,
-    since: Option<std::time::Instant>,
+    since: Option<std::time::Duration>,
+}
+
+/// What this thread has had of a processor: how long something takes isn't to depend on what else the computer does.
+pub fn spent() -> std::time::Duration {
+    static BEGIN: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    let ns = std::fs::read_to_string("/proc/thread-self/schedstat").ok().and_then(|s| s.split(' ').next()?.parse().ok());
+    ns.map_or_else(|| BEGIN.elapsed(), std::time::Duration::from_nanos)
 }
 
 struct Own {
@@ -229,14 +236,14 @@ impl Tool {
     fn turn(&mut self, may_crash: bool, heard: &mut Vec<(Vec<u8>, std::time::Duration)>) -> Option<Look> {
         if let Some(taken) = &mut self.taken {
             if let Some(process::Reply::Beam(bytes)) = self.reply.take() {
-                heard.push((bytes, taken.since.take().unwrap().elapsed()));
+                heard.push((bytes, spent().saturating_sub(taken.since.take().unwrap())));
                 self.asked = false;
             }
             if self.asked {
                 return Some(Look::default());
             }
             let Some(bytes) = taken.says.next() else { return Some(Look { end: Some(process::End { code: 1, why: Some("crashed".into()) }), ..Look::default() }) };
-            (self.asked, taken.since) = (true, Some(std::time::Instant::now()));
+            (self.asked, taken.since) = (true, Some(spent()));
             return Some(Look { want: Some(process::Want::Beam(bytes)), ..Look::default() });
         }
         if let Some(own) = &mut self.own {

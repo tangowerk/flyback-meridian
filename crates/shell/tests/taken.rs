@@ -291,10 +291,10 @@ fn one_message_is_quick() {
         for (name, say) in &full {
             assert!(say.len() <= 1 << 20, "{name}: {}", say.len());
             let mut d = desk();
-            let begun = std::time::Instant::now();
+            let begun = spent();
             // The second one of it finds what the first has left.
             taken(&mut d, line, vec![asks(vec![write("/tmp/0", "x")]).remove(0), say.clone(), say.clone(), state(Vec::new(), Vec::new())]);
-            let took = begun.elapsed();
+            let took = spent() - begun;
             assert!(took < Duration::from_millis(1500), "{line}, {name}: {took:?}");
         }
     }
