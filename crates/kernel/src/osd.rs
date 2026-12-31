@@ -21,7 +21,7 @@ use core::fmt::Write;
 use luneo_beam_games::{System, buttons::{BUTTONS, Does}};
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Passes, Use, Wants, Where, Wish as Asked, World, Zone};
-use luneo_beam_menu::{Action, Around, BAUD_STANDARD, Clock, Button, Cover, Device, Facts, Menu, Opened, Running, Settings, Share, Sign, SoundOut, Text, Usb, View, letters_a_second};
+use luneo_beam_menu::{Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_synth::Level;
@@ -366,7 +366,6 @@ pub fn change<T: Copy, R>(cell: &Cell<T>, f: impl FnOnce(&mut T) -> R) -> R {
 /// What only the main loop knows, as text.
 #[derive(Default)]
 pub struct Report {
-    pub status: Text<32>,
     pub details: Text<512>,
 }
 
@@ -405,6 +404,10 @@ pub struct Osd {
     refresh: u64,
     /// There is nothing but this sign of somebody's control: it needs no new page.
     signed: Option<Sign>,
+    /// The firmware's last answer.
+    pub chip: Option<Chip>,
+    /// There is nothing but the overlay with this look at the counters, and perhaps a sign.
+    looked: Option<(u32, Option<Sign>)>,
     /// Of each page over the picture: where it names somebody.
     private: [Private; 2],
     /// The mode before the one on trial.
@@ -470,7 +473,7 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, chip: None, looked: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -627,7 +630,35 @@ impl Osd {
 
     /// Whether the texts are on the screen; writing them costs time.
     pub fn wants_report(&self) -> bool {
-        self.shown.is_some()
+        self.shown.is_some() && self.menu.is_open()
+    }
+
+    /// Whether somebody wants to know about the picture, be it that a page is over that at the moment.
+    pub fn has_overlay(&self) -> bool {
+        self.menu.overlay
+    }
+
+    /// Looks at the counters for it, now and then.
+    fn count(&mut self, sender: bool, display: &Display, picture: &Picture, audio: &Audio, now: u64) {
+        self.play.count(self.menu.overlay);
+        if !self.menu.overlay {
+            if self.menu.meter.number != 0 {
+                self.menu.meter = Meter::default();
+            }
+            return;
+        }
+        let (who, mut count) = match self.play.counted(self.is_used()) {
+            Some((who, count)) => (who, Count { gaps: audio.all_gaps, ..count }),
+            None if sender => (luneo_beam_menu::Who::Sender, picture.count),
+            None => (luneo_beam_menu::Who::Beam, Count::default()),
+        };
+        if self.menu.meter.is_due(who, display.signals(), now) {
+            count.vsyncs = Tally { count: display.count(), last: now - display.since_vsync() };
+            self.menu.meter.look(who, display.signals(), now, count);
+            (self.menu.meter.line_ns, self.menu.meter.chip) = (display.line_ns(), self.chip);
+            self.play.counts_anew();
+            self.refresh = 0;
+        }
     }
 
     /// What the sender says of itself.
@@ -736,6 +767,7 @@ impl Osd {
         // Only a test changes it.
         self.output = display.output();
         self.play(keys, sender, display, picture, audio, shelf);
+        self.count(sender, display, picture, audio, now);
         self.play.keyboard = if self.typing().1 { beam_app::Layout::Us } else { beam_app::Layout::German };
         self.play.network(&mut self.beam.lines, &mut self.beam.door);
         if core::mem::replace(&mut self.beam.apps_read, shelf.apps.times) != shelf.apps.times {
@@ -768,7 +800,6 @@ impl Osd {
             mode: display.mode(),
             output: self.output,
             sender,
-            status: text(report.status.bytes()),
             details: text(report.details.bytes()),
             scenes: scenes.names(),
             locked: self.locked,
@@ -1048,6 +1079,7 @@ impl Osd {
         match wish {
             Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::SwapPorts => {}
             Asked::Pull => self.pull = true,
+            Asked::Overlay => self.menu.overlay ^= true,
             Asked::GoOn => _ = self.play.go_on(),
             Asked::ToShell if picture.playing => self.play.freeze(),
             Asked::ToShell => {
@@ -1311,7 +1343,11 @@ impl Osd {
             if self.shown.is_some() && sign.is_some() && sign == self.signed {
                 return;
             }
-            self.signed = sign;
+            let looked = (self.menu.overlay && self.menu.is_still() && !bar && facts.bar.is_none()).then(|| (self.menu.meter.number, self.menu.sign.clone()));
+            if self.shown.is_some() && looked.is_some() && looked == self.looked {
+                return;
+            }
+            (self.signed, self.looked) = (sign, looked);
             // On the screen from the next vsync on, and in its middle half a frame later.
             let view = self.menu.view(size, now + facts.mode.period_ns() * 3 / 2000, display.count(), facts);
             if view.is_empty() && !bar {
@@ -1450,7 +1486,7 @@ pub fn test_key(keys: &Keys, data: &[u8]) -> bool {
         b'b' => Button::Back,
         b'm' => Button::Main,
         b'h' => Button::Home,
-        b's' => Button::Status,
+        b's' => Button::Overlay,
         b'+' => Button::VolumeUp,
         b'-' => Button::VolumeDown,
         b'x' => Button::Mute,

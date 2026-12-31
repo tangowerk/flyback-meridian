@@ -3,8 +3,8 @@
 
 /// Both of them, left and right.
 const SUPER: [u8; 2] = [0xE3, 0xE7];
-/// Tab, Escape, space, F10, page up, page down, end.
-const OURS: [u8; 7] = [0x2B, 0x29, 0x2C, 0x43, 0x4B, 0x4E, 0x4D];
+/// Tab, Escape, space, F1, F10, page up, page down, end.
+const OURS: [u8; 8] = [0x2B, 0x29, 0x2C, 0x3A, 0x43, 0x4B, 0x4E, 0x4D];
 
 /// Whose a key is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +75,8 @@ mod tests {
         let mut keys = Hotkeys::NONE;
         // With M it is the Amiga's own, with Escape it is Beam's, with either of the two.
         assert_eq!(all(&mut keys, true, &[(0xE7, true), (0x10, true), (0x10, false), (0x29, true), (0x29, false), (0xE7, false)]), [Theirs, Theirs, Theirs, Beams, Beams, Theirs]);
+        // F1 alone is its own, too.
+        assert_eq!(all(&mut keys, true, &[(0x3A, true), (0x3A, false), (0xE3, true), (0x3A, true), (0x3A, false)]), [Theirs, Theirs, Theirs, Beams, Beams]);
     }
 
     #[test]

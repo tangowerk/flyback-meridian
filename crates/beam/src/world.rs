@@ -468,6 +468,10 @@ pub trait World {
     fn play(&mut self, _voice: Box<dyn Voice>) -> bool {
         false
     }
+    /// Whether the box with what there is to know about the picture is over it: see `Wish::Overlay`.
+    fn overlay(&self) -> bool {
+        false
+    }
     /// Whether there is a picture for a CRT, and whether there is one over HDMI. A device has one of them, until its next start.
     fn outputs(&self) -> (bool, bool) {
         (true, true)

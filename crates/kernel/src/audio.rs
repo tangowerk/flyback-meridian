@@ -131,6 +131,8 @@ const FULL: i32 = 1 << 16;
 pub struct Audio {
     buffer: &'static mut AudioBuffer<16384>,
     gaps: u32,
+    /// Since the start.
+    pub all_gaps: u32,
     /// How often the main loop was away for so long that the output had nothing to play.
     away: u32,
     ring: &'static mut [Pulses; RING],
@@ -178,6 +180,7 @@ impl Audio {
         Self {
             buffer,
             gaps: 0,
+            all_gaps: 0,
             away: 0,
             ring: &mut shared.ring,
             modulator: Modulator::default(),
@@ -218,6 +221,7 @@ impl Audio {
         if !samples.is_empty() && self.reserve() < 0 {
             self.buffer.stop();
             self.gaps += 1;
+            self.all_gaps = self.all_gaps.wrapping_add(1);
         }
         let (Some(&first), off) = (samples.first(), self.buffer.position().map_or(0, |p| self.game.wrapping_sub(p) as i32 - lead as i32)) else { return };
         let shorter = Reserve::is_too_much(off, samples.len()).then(|| joint(samples));

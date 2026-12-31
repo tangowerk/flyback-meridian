@@ -493,6 +493,8 @@ const DEVICE: &[Command] = &[
        .examples("menu\nmenu sound"),
     row("mode", "mode [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).examples("mode\nmode 288p50")
         .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back."]),
+    row("overlay", "overlay [on|off]", "a box over the picture: its mode, its place, and how well a game keeps pace").words("on off").how(NO_FILES).examples("overlay\noverlay off")
+        .more(&["It stays over games, too, until it is taken away: with Super+F1, or overlay once more. After a restart it is off.", "Speed: pictures that the machine makes in a second, and how many it should. fps: how many of them were different. Load: how much of the time it needs."]),
     row("sound", "sound [name | all]", "what Beam sounds like when something happens").how(NO_FILES).words(SOUNDS)
         .examples("sound crash\nsound all")
         .more(&["sound alone shows the names, OK plays one. set system-sound says how loud they are: off, quiet or normal.", "While a game or music plays only a crash, a lost disk or share, an empty battery and switching off are heard."]),

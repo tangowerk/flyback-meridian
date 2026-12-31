@@ -1,7 +1,7 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_menu::{Around, Button, Device, Opened, Share, Clock, Facts, Folder, Item, Menu, Running, Saved, Settings, States, Usb};
+use luneo_beam_menu::{Around, Button, Chip, Count, Device, Meter, Tally, Who, Opened, Share, Clock, Facts, Folder, Item, Menu, Running, Saved, Settings, States, Usb};
 use luneo_beam_proto::{Mode, SceneNames};
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output, Why};
@@ -38,6 +38,26 @@ fn seats(page: &str) -> Seats {
         s.unplug(0, 1_900_000 - 3_200_000 / 4);
     }
     s
+}
+
+/// Ten seconds of a game that draws a new picture 35 times a second, of one with trouble, or of a PC.
+fn meter(page: &str, mode: Mode) -> Meter {
+    let limit = (page == "overlay-full").then_some("too little voltage");
+    let mut meter = Meter::default();
+    meter.line_ns = mode.timing().h[3] as u64 * 1_000_000 / mode.timing().clock_khz as u64;
+    meter.chip = Some(Chip { celsius: 52, mhz: if limit.is_some() { 600 } else { 1500 }, limit });
+    let who = match page {
+        "overlay-sender" => Who::Sender,
+        "overlay-shell" => Who::Beam,
+        _ => Who::Program { id: 1, wanted: (1_000_000_000_000 / mode.period_ns()) as u32 },
+    };
+    for i in 1..=20u64 {
+        let vsyncs = i * 25;
+        let at = 1_000_000 + vsyncs * mode.period_ns() / 1000;
+        let every = Tally { count: vsyncs as u32, last: at };
+        meter.look(who, 1, at, Count { vsyncs: every, made: every, fresh: Tally { count: (vsyncs * 7 / 10) as u32, last: at }, took: vsyncs * 6800, longest: 8200, late: if limit.is_some() && i > 9 { 3 } else { 0 }, gaps: 0 });
+    }
+    meter
 }
 
 /// As the shell makes it: over a game, or without one.
@@ -103,7 +123,7 @@ fn main() {
     let opened = |id, title: &str, state| Opened { id, title: title.into(), name: title.into(), state };
     let device = |name: &str, here, battery: Option<&str>| Device { name: name.into(), here, battery: battery.map(String::from) };
     let around = Around { open: vec![opened(1, "Lanterns", "in front"), opened(2, "Amber Harbour", "frozen"), opened(3, "The Extraordinarily Long Journey", "frozen")], devices: vec![device("Wireless Controller", true, Some("80 %")), device("Small Keyboard", false, None)], name: "beam".into(), address: "192.0.2.7".into(), lets_in: true, shares: vec![share("music", true), share("films", false)], home: "HOLIDAY".into() };
-    let facts = Facts { passes: &passes, games: &games, files: &files, usb: &usb, pads: &[None, None], clock: Some(Clock { over: true, fast: false, trial: false }), mode, output: Some(output), sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None, around: &around, bar: None };
+    let facts = Facts { passes: &passes, games: &games, files: &files, usb: &usb, pads: &[None, None], clock: Some(Clock { over: true, fast: false, trial: false }), mode, output: Some(output), sender: true, details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None, around: &around, bar: None };
     // Pictures of nothing, and times.
     let now = 1_798_471_502;
     let states: States = std::array::from_fn(|i| {
@@ -119,7 +139,7 @@ fn main() {
         ("mode", Some(Sheet::Mode), &[]), ("trial", Some(Sheet::Mode), &[Digit(2)]), ("position", Some(Sheet::Position), &[Right, Right, Up]),
         ("shape", Some(Sheet::Shape), &[Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", None, &[Digit(1)]), ("card", Some(Sheet::Images), &[]), ("bars", Some(Sheet::Images), &[Ok]), ("grid", Some(Sheet::Images), &[Digit(3)]), ("greys", Some(Sheet::Images), &[Digit(4)]),
         ("lines", Some(Sheet::Images), &[Digit(5)]), ("motion", Some(Sheet::Images), &[Left, Left]), ("size", Some(Sheet::Position), &[Ok, Left, Down]), ("edges", Some(Sheet::Images), &[Left]), ("sound", Some(Sheet::Sound), &[Digit(4)]), ("lag", Some(Sheet::Lag), &[Ok]),
-        ("details", None, &[Home]), ("effects", Some(Sheet::Effects), &[Right, Down]), ("system", Some(Sheet::System), &[]), ("clock", Some(Sheet::System), &[Digit(5), Down]), ("clock-trial", Some(Sheet::System), &[Digit(5)]), ("faster", Some(Sheet::System), &[Digit(5), Down, Ok]), ("output", Some(Sheet::System), &[Digit(4), Down]), ("other", Some(Sheet::System), &[Digit(4), Down, Ok, Down]), ("sure", Some(Sheet::System), &[Digit(3)]), ("off", Some(Sheet::PowerOff), &[Down]), ("off-lose", None, &[]), ("mouse", Some(Sheet::Sound), &[]), ("told", None, &[]), ("volume", None, &[VolumeDown, VolumeDown]), ("status", None, &[Status]),
+        ("details", None, &[Home]), ("effects", Some(Sheet::Effects), &[Right, Down]), ("system", Some(Sheet::System), &[]), ("clock", Some(Sheet::System), &[Digit(5), Down]), ("clock-trial", Some(Sheet::System), &[Digit(5)]), ("faster", Some(Sheet::System), &[Digit(5), Down, Ok]), ("output", Some(Sheet::System), &[Digit(4), Down]), ("other", Some(Sheet::System), &[Digit(4), Down, Ok, Down]), ("sure", Some(Sheet::System), &[Digit(3)]), ("off", Some(Sheet::PowerOff), &[Down]), ("off-lose", None, &[]), ("mouse", Some(Sheet::Sound), &[]), ("told", None, &[]), ("volume", None, &[VolumeDown, VolumeDown]), ("overlay", None, &[Overlay]), ("overlay-full", None, &[Overlay, VolumeDown]), ("overlay-sender", None, &[Overlay]), ("overlay-shell", None, &[Overlay]),
         ("games", None, &[Ok, Down, Down]), ("games-long", None, &[Ok, Letter(b'T')]), ("games-end", None, &[Ok, Up]), ("games-play", None, &[Ok, Letter(b'M'), Ok]), ("passes", Some(Sheet::Passes), &[]), ("network", Some(Sheet::Network), &[Down]), ("share", Some(Sheet::Network), &[Digit(4)]), ("open", Some(Sheet::Open), &[Down]), ("open-one", Some(Sheet::Open), &[Digit(2), Down]), ("bluetooth", Some(Sheet::Bluetooth), &[Down]), ("forget", Some(Sheet::Bluetooth), &[Digit(3)]), ("letters", Some(Sheet::Letters), &[]), ("letters-large", Some(Sheet::Letters), &[Up, Up, Up, Ok]), ("column-beam", None, &[]), ("game-column", None, &[]), ("game-column-view", None, &[]), ("game-may", None, &[]), ("game-may-other", None, &[]), ("game-may-new", None, &[Down]), ("files", Some(Sheet::Files("player")), &[Down, Down]), ("files-none", Some(Sheet::Files("viewer")), &[]), ("usb", Some(Sheet::Usb), &[Down]), ("usb-one", Some(Sheet::Usb), &[Down, Ok, Down]), ("pads-none", Some(Sheet::Pads), &[]), ("pads-one", Some(Sheet::Pads), &[]), ("pads", Some(Sheet::Pads), &[]), ("pads-gone", Some(Sheet::Pads), &[]), ("game-save", Some(Sheet::SaveState), &[]), ("game-load", Some(Sheet::LoadState), &[]), ("game-settings", Some(Sheet::Options), &[]), ("game-disks", Some(Sheet::Disks), &[]), ("game-buttons", Some(Sheet::Buttons), &[]), ("game-buttons-all", Some(Sheet::Buttons), &[Down, Down, Down, Down, Right]), ("game-button", Some(Sheet::Buttons), &[Ok]), ("game-button-key", Some(Sheet::Buttons), &[Right, Down, Ok, Left, Down, Down, Ok]), ("game-reset", Some(Sheet::Reset), &[Down]), ("games-none", None, &[Ok]), ("games-new", None, &[Ok]), ("games-failed", None, &[Ok]),
     ];
     let mut layout = Layout::default();
@@ -139,9 +159,15 @@ fn main() {
         let files = if *name == "files-none" { &empty } else { &files };
         let clock = Some(Clock { over: *name != "clock-trial", fast: *name == "clock-trial", trial: *name == "clock-trial" });
         let seats = seats(name);
-        let bar = bar(name);
+        let (bar, meter) = (bar(name), meter(name, mode));
         let facts = Facts { pads: seats.all(), clock, bar: name.contains("column").then_some(&bar), passes: match *name { "game-may" => &asks, "game-may-other" => &strange, "game-may-new" => &new, _ => &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, for_all: if *name == "game-settings" { [Some(1), None] } else { [None; 2] }, layout: Some(layout), states: &states, now }), ..facts };
-        let mut menu = Menu::new(Settings::default());
+        let mut settings = Settings::default();
+        if *name == "overlay-full" {
+            settings.set_place(mode, luneo_beam_proto::Place { x: 4, y: -2, wide: 15, high: -3 });
+            settings.set_shape(mode, luneo_beam_proto::Shape { left: 4, right: 6, pincushion: 3, trapezoid: -2, slant: 1, bow: -1, ..Default::default() });
+        }
+        let mut menu = Menu::new(settings);
+        menu.meter = meter;
         menu.tick(1_000_000, &facts);
         if let Some(sheet) = sheet {
             menu.open_sheet(*sheet, 1_000_000, &facts);

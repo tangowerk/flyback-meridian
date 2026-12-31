@@ -3609,6 +3609,93 @@ def test_told():
         check_card(TOLD_CARD)
 
 
+def overlays(qmp_path, wait, port):
+    """Super+F1 shows what there is to know about the picture, over a game that goes on and keeps its keys, and over the shell."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    toggle = "=3a+e3"
+
+    def there(is_there, ground):
+        """Whether the box is on the screen, by its lower left corner; `ground`: what is there without it."""
+        end = time.monotonic() + 30
+        while True:
+            screenshot(qmp_path, "qemu-overlay")
+            _, size, _, data = (ROOT / "target/qemu-overlay.ppm").read_bytes().split(b"\n", 3)
+            width, height = map(int, size.split())
+            scale = 2 if width > 512 else 1
+            x, y = width - scale * (width // scale // 13 + 188 - 2), scale * (height // scale // 9 + 30)
+            if (dot(data, y * width + x)[2] < 0x50 and dot(data, (y - scale * 40) * width + x)[2] >= ground) == is_there:
+                return
+            assert time.monotonic() < end, f"on the screen: {not is_there}"
+            time.sleep(0.2)
+
+    def number(line, pattern):
+        before = len(wait.log())
+        ask(line, "Ok(")
+        return int(re.search(pattern, wait.log()[before:])[1])
+
+    def goes_on():
+        before = number("guest|", r"frozen: false.* frame: (\d+)")
+        end = time.monotonic() + 30
+        while number("guest|", r"frozen: false.* frame: (\d+)") < before + 5:
+            assert time.monotonic() < end, "the game stands still"
+            time.sleep(0.2)
+
+    ask("start|/games/probe/One.prb", 'Ok("done")')
+    goes_on()
+    there(False, 0x90)
+    ask("overlay|", 'Ok("off, vsyncs -, made -, fresh -, load None, trouble (0, 0), look 0')
+    press(toggle)
+    there(True, 0x90)
+    goes_on()
+    # It counts: how fast depends on the computer, but the picture that stands still is always the same one.
+    until = time.monotonic() + 60
+    while not answered("overlay|", "Ok(\"on, vsyncs 6", timeout=2):
+        assert time.monotonic() < until, "no rate of the vsyncs"
+    assert number("overlay|", r"made (\d+)") > 0
+    until = time.monotonic() + 60
+    while number("overlay|", r"fresh (\d+)"):
+        assert time.monotonic() < until, "a picture that stands still changes"
+        time.sleep(0.5)
+    # The keys are still the game's.
+    x = number("read|/probe/video/x", r'\\"(\d+)')
+    press("_4f", "@0.5", "_-4f")
+    until = time.monotonic() + 30
+    while number("read|/probe/video/x", r'\\"(\d+)') == x:
+        assert time.monotonic() < until, "the game doesn't get its keys"
+    there(True, 0x90)
+    # A page has the screen for itself, and a game that is left takes nothing with it.
+    press("m", "@1", "m", "@0.5")
+    there(True, 0x90)
+    press(TO_SHELL, "@1")
+    ask("guest|", 'Ok("Some(Guest { title: \\"One\\", folder: \\"/probe\\", frozen: true')
+    ask("overlay|", 'Ok("on, vsyncs')
+    press(*typed("overlay off"), ENTER, "@0.5")
+    ask("overlay|", 'Ok("off')
+    press(*typed("overlay"), ENTER, "@0.5")
+    ask("overlay|", 'Ok("on')
+    press(TO_SHELL)
+    there(True, 0x90)
+    press(toggle)
+    there(False, 0x90)
+    goes_on()
+    ask("overlay|", 'Ok("off')
+    ask("freeze|", 'Ok("done")')
+    quiet(answered)
+
+
+def test_overlay():
+    fill_states(TOLD_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (one := pathlib.Path(tmp, "games/probe/One.prb")).parent.mkdir(parents=True)
+        one.write_bytes(b"PRB1\x40\x80\xc0\0")
+        subprocess.run(["mcopy", "-s", "-i", f"{TOLD_CARD}@@1048576", one.parent, "::games/"], check=True)
+    log = run("overlay", "systems", "ready", overlays, ("-drive", f"if=sd,format=raw,file={TOLD_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    check_card(TOLD_CARD)
+
+
 def beside_pictures(again, _, wait, port):
     """A state that isn't a file yet, while a person saves, changes the disk, resets, loads or ends the game, and while the power goes."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -9490,7 +9577,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")

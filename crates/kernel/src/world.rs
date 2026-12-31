@@ -1107,6 +1107,10 @@ impl World for Turn<'_> {
         self.play.take_crash()
     }
 
+    fn overlay(&self) -> bool {
+        self.menu.overlay
+    }
+
     fn guest_picture(&self) -> Option<Arc<Picture>> {
         self.play.shown()
     }
@@ -1587,6 +1591,11 @@ impl Test {
             "turns" => {
                 let [all, net, game, shell, usb, radio] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
                 Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, radio {radio}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
+            }
+            // What the overlay tells, in thousandths of a picture a second.
+            "overlay" => {
+                let (m, tell) = (&w.menu.meter, |n: Option<u32>| n.map_or("-".to_string(), |n| n.to_string()));
+                Poll::Ready(Ok(format!("{}, vsyncs {}, made {}, fresh {}, load {:?}, trouble {:?}, look {}", if w.menu.overlay { "on" } else { "off" }, tell(m.vsyncs()), tell(m.made()), tell(m.fresh()), m.load(), m.trouble(), m.number)))
             }
             "memory" => Poll::Ready(Ok(format!("{} KB", heap::kernel_used() >> 10))),
             "output" => {

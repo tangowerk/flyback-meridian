@@ -4,7 +4,7 @@ use crate::audio::Audio;
 use crate::display::Display;
 use crate::fb::PAGES;
 use crate::{global::Global, time};
-use luneo_beam_menu::Settings;
+use luneo_beam_menu::{Count, Settings};
 use luneo_beam_proto::{Assembler, BlockInfo, Encoding, Error, MAX_BLOCK, Mode, Packet, PixelFormat, dither, lz4};
 
 /// Blocks in flight at the same time.
@@ -29,6 +29,8 @@ pub struct Picture {
     /// What the pages hold.
     pages: [Page; PAGES],
     stats: Stats,
+    /// Since the start, for the overlay.
+    pub count: Count,
 }
 
 /// The newest frame, being received or done.
@@ -76,7 +78,7 @@ impl Picture {
     pub unsafe fn new() -> Self {
         // SAFETY: the caller calls once.
         let (assembler, decoded) = unsafe { (ASSEMBLER.get(), DECODED.get()) };
-        Self { assembler, decoded, current: None, asked: None, held: None, menu_open: false, playing: false, pages: [EMPTY; PAGES], stats: Stats::default() }
+        Self { assembler, decoded, current: None, asked: None, held: None, menu_open: false, playing: false, pages: [EMPTY; PAGES], stats: Stats::default(), count: Count::default() }
     }
 
     /// Counts since the last call.

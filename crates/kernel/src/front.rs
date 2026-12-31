@@ -228,7 +228,7 @@ impl Front {
             _ if sender => Scene::Sender,
             _ => Scene::Start,
         };
-        let mut eye = Eye { display, keys, scene, menu: osd.is_open() || column || (has_bar || is_pulled) && !free, us: keyboard, private: osd.private().1.clone() };
+        let mut eye = Eye { display, keys, scene, menu: osd.is_open() || column || (has_bar || is_pulled) && !free, over: osd.has_overlay(), us: keyboard, private: osd.private().1.clone() };
         self.remote.control(&mut osd.world(User::Remote, shelf, audio), &mut eye, &time::micros);
         let waits = eye.paused().is_some();
         let beside = self.remote.controls().and_then(|_| {

@@ -45,6 +45,8 @@ restarts by it in the shell, with an app in front, or over a game after `super+s
 
 `press` with `super+pagedown` and a `hold_ms` lets a game run as fast as it can, for example while it loads; `super+pageup` goes back in it, and `super+end` switches the speed on and off.
 
+`super+f1` puts [a box](screen.md#the-overlay) over the picture with the mode, the speed of a game, its different pictures a second, load, late pictures and gaps in the sound; it is in every `screenshot` until `super+f1` comes again.
+
 Those that press or change something can return the next picture at once (`look`).
 
 **The mouse has no positions.** A real Amiga only learns how many steps its mouse went, and its system makes pixels of them, one, two or half a one for each step, and more when it goes fast. So the AI

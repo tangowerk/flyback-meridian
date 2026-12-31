@@ -9,6 +9,7 @@ mod lace;
 mod lag;
 mod later;
 mod rewind;
+mod tally;
 
 use crate::v3d::{Gpu, Progress as Drawn};
 use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, record, roms, sweep::{self, Sweep}, time, zipped::Packed};
@@ -1031,6 +1032,8 @@ pub struct Play {
     pub keyboard: beam_app::Layout,
     /// So often it has heard since its last picture that nothing has come.
     idle: u32,
+    /// What the overlay tells, as long as somebody looks.
+    counts: Option<Box<tally::Counts>>,
 }
 
 /// A wish on its way through the card.
@@ -1238,7 +1241,7 @@ impl Play {
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0,
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0, counts: None,
         }
     }
 
@@ -3423,6 +3426,9 @@ impl Play {
             #[cfg(feature = "bench")]
             crate::bench::guest(bench.room, bench.took, bench.fetched);
         }
+        if let Some(c) = &mut self.counts {
+            c.made(count, bench.took);
+        }
         if self.stats.pictures == 500 || self.stats.pictures == 3000 {
             let Stats { pictures, took, fetched, longest, late, missed } = core::mem::take(&mut self.stats);
             println!("game: {pictures} pictures, {} us each, {} of them to fetch it, longest {longest} us, {late} late, {missed} not at their vsync, begun {} us after it, {} samples in reserve, {} gaps, card {} us at most in a turn", took / pictures as u64, fetched / pictures as u64, self.pace.wait(), audio.reserve(), audio.gaps(), shelf.longest_turn());
@@ -3468,6 +3474,9 @@ impl Play {
         display.present(page);
         let came = self.pace.drawn(clock(display));
         self.stats.missed += (came != Came::InTime) as u32;
+        if let Some(c) = self.counts.as_mut().filter(|_| !self.rush.is_on()) {
+            c.late(came != Came::InTime);
+        }
         if let Came::TooLate(took, wait) = came {
             println!("late: a picture was ready {took} us after its beginning, {wait} us after the vsync: the next ones begin at once");
         }
@@ -3484,13 +3493,14 @@ impl Play {
         match self.drawing {
             Drawing::Lines(.., m) if m != mode => self.drawing = Drawing::None,
             Drawing::Chip(page, m) => match gpu.poll() {
-                Drawn::Busy => return,
+                Drawn::Busy => return self.compare(),
                 _ if m != mode => self.drawing = Drawing::None,
                 Drawn::Done => {
                     self.drawing = Drawing::None;
                     #[cfg(feature = "bench")]
                     crate::bench::look(&mut display.fb, page);
                     self.seen(page, display, picture);
+                    self.compare();
                     #[cfg(feature = "test-keys")]
                     self.lag.shown(self.drawn.0.pixels(), display.count(), display.period_ns() / 1000 - display.since_vsync().min(display.period_ns() / 1000));
                 }
@@ -3507,6 +3517,7 @@ impl Play {
             let Some(page) = display.free_page() else { return };
             self.fresh = false;
             self.drawn = (self.picture.clone(), self.size);
+            self.compares_anew();
             #[cfg(feature = "test-keys")]
             self.lag.draws(self.frame);
             let target = (display.fb.page_address(page), display.fb.pitch);
@@ -3542,6 +3553,7 @@ impl Play {
             #[cfg(feature = "test-keys")]
             self.lag.shown(self.drawn.0.pixels(), display.count(), display.period_ns() / 1000 - display.since_vsync().min(display.period_ns() / 1000));
         }
+        self.compare();
     }
 }
 

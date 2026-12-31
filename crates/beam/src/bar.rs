@@ -126,6 +126,8 @@ pub enum Wish {
     ToShell,
     /// The picture in front is pulled down with the arrows.
     Pull,
+    /// The box with what there is to know about the picture comes, or goes.
+    Overlay,
     /// The program in front goes on faster than time, or as usual again.
     Hurry,
     /// It goes back by some seconds.
