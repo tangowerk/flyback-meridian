@@ -2019,7 +2019,8 @@ impl Play {
         self.keep_shown();
         clear_away(self.room, self.bench.take());
         self.parks = false;
-        println!("game: {} crashed: {why}; {} KB of memory wiped, {} KB are the kernel's", self.title, used >> 10, heap::kernel_used() >> 10);
+        let what = if self.killed == Some(self.id) { "was stopped to end it" } else { "crashed" };
+        println!("game: {} {what}: {why}; {} KB of memory wiped, {} KB are the kernel's", self.title, used >> 10, heap::kernel_used() >> 10);
         audio.silence();
         (self.memory.keep, self.memory.restore, self.memory.loading, self.insert, self.asking) = (None, None, None, None, None);
         self.memory.last = true;
