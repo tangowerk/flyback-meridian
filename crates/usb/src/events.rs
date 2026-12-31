@@ -115,6 +115,66 @@ impl Clicks {
     }
 }
 
+/// Keys for a machine that looks at them once in a picture and only sees which are held. So each key changes at most once in a picture: one that is
+/// pressed twice while a long picture is made would else look as if it had been held all the time.
+#[derive(Default)]
+pub struct Presses {
+    waiting: Vec<(u8, bool)>,
+    /// A bit for each usage: in truth, and as the machine has heard.
+    held: [u32; 8],
+    told: [u32; 8],
+}
+
+fn is_down(keys: &[u32; 8], usage: u8) -> bool {
+    keys[usage as usize / 32] >> (usage % 32) & 1 != 0
+}
+
+impl Presses {
+    /// Changes that may wait; with more only what is held in the end counts.
+    const MOST: usize = 64;
+
+    pub fn push(&mut self, usage: u8, down: bool) {
+        if self.has(usage) == down {
+            return;
+        }
+        self.held[usage as usize / 32] ^= 1 << (usage % 32);
+        self.waiting.push((usage, down));
+        if self.waiting.len() > Self::MOST {
+            self.waiting.clear();
+            let (held, told) = (self.held, self.told);
+            self.waiting.extend((0..=u8::MAX).filter(|&u| is_down(&held, u) != is_down(&told, u)).map(|u| (u, is_down(&held, u))));
+        }
+    }
+
+    /// In truth, whatever of it still waits.
+    pub fn has(&self, usage: u8) -> bool {
+        is_down(&self.held, usage)
+    }
+
+    /// As the machine has heard.
+    pub fn told(&self) -> [u32; 8] {
+        self.told
+    }
+
+    /// For the next picture. `reads`: whoever sees them makes letters of them and can't know which came first, so behind one that goes down there is
+    /// neither another one nor a change of Shift and its like.
+    pub fn picture(&mut self, reads: bool) -> [u32; 8] {
+        let (mut taken, mut changed, mut letter) = (0, [0; 8], false);
+        for &(usage, down) in &self.waiting {
+            let modifier = usage >= 0xE0;
+            if is_down(&changed, usage) || reads && letter && (down || modifier) {
+                break;
+            }
+            changed[usage as usize / 32] |= 1 << (usage % 32);
+            letter |= down && !modifier;
+            taken += 1;
+        }
+        self.waiting.drain(..taken);
+        self.told.iter_mut().zip(changed).for_each(|(t, c)| *t ^= c);
+        self.told
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +244,49 @@ mod tests {
         }
         let all = pictures(&mut c);
         assert_eq!((all.iter().map(|p| p.0).sum::<i32>(), all.iter().map(|p| p.1).sum::<i32>(), all.last().unwrap().2), (101, 101, 1));
+    }
+
+    /// What went down in each picture, as long as something waits.
+    fn downs(p: &mut Presses, reads: bool) -> Vec<Vec<u8>> {
+        let mut all = Vec::new();
+        while !p.waiting.is_empty() {
+            let before = p.told();
+            let now = p.picture(reads);
+            all.push((0..=u8::MAX).filter(|&u| is_down(&now, u) && !is_down(&before, u)).collect());
+        }
+        all
+    }
+
+    #[test]
+    fn a_key_pressed_again_is_seen_again() {
+        let mut p = Presses::default();
+        (0..3).for_each(|_| [true, false].into_iter().for_each(|down| p.push(0x1A, down)));
+        assert_eq!(downs(&mut p, true), [vec![0x1A], vec![], vec![0x1A], vec![], vec![0x1A], vec![]]);
+        // Held in one picture, let go and pressed again before the next.
+        p.push(0x1A, true);
+        p.picture(false);
+        p.push(0x1A, false);
+        p.push(0x1A, true);
+        assert_eq!(downs(&mut p, false), [vec![], vec![0x1A]]);
+        assert!(p.has(0x1A));
+    }
+
+    #[test]
+    fn who_reads_gets_them_in_their_order() {
+        let typed = [(0x1D, true), (0x1B, true), (0x1D, false), (0xE1, true), (0x04, true), (0x1B, false)];
+        for (reads, seen) in [(true, vec![vec![0x1D], vec![0x1B], vec![0x04, 0xE1]]), (false, vec![vec![0x1B, 0x1D], vec![0x04, 0xE1]])] {
+            let mut p = Presses::default();
+            typed.iter().for_each(|&(u, down)| p.push(u, down));
+            assert_eq!(downs(&mut p, reads), seen);
+        }
+    }
+
+    #[test]
+    fn nothing_stays_held() {
+        let mut p = Presses::default();
+        (0..1000).for_each(|n| p.push((n % 40) as u8 + 4, n / 40 % 2 == 0));
+        (4..44).for_each(|u| p.push(u, false));
+        downs(&mut p, true);
+        assert_eq!(p.told(), [0; 8]);
     }
 }

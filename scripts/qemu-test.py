@@ -7003,6 +7003,8 @@ def app_of_others(name, *changes, text=()):
             words = words.replace(old, new, 1)
         (folder / file).write_text(words)
     shutil.copy(ROOT / "scripts/app_test.png", folder / "picture.png")
+    # The versions that are here: one that was published since can't be fetched, and shall not decide about our tests.
+    shutil.copy(ROOT / "Cargo.lock", folder)
     subprocess.run([tool, "build", name], cwd=OTHERS, env=env, check=True, stdout=subprocess.DEVNULL)
     return folder / f"{name}.app"
 
@@ -8107,7 +8109,8 @@ def modems(server, qmp_path, wait, port):
             there.settimeout(60)
             there.sendall(b"Welcome.\r\nYour name? ")
             said = b""
-            pc, end = name.startswith("pc"), time.monotonic() + 120
+            # By the machine's clock, which is half as fast as ours or slower on a busy computer.
+            pc, end = name.startswith("pc"), time.monotonic() + 240
             if pc:
                 # It is heard once its modem has come to terms with the other one: by the PC's clock, which goes slower on a busy computer.
                 time.sleep(20)
@@ -8117,8 +8120,9 @@ def modems(server, qmp_path, wait, port):
                 try:
                     some = there.recv(1000)
                 except TimeoutError:
-                    assert pc and time.monotonic() < end, f"it only says {said}"
-                    press(*typed("kim"), ENTER)
+                    assert time.monotonic() < end, f"it only says {said}"
+                    if pc:
+                        press(*typed("kim"), ENTER)
                     continue
                 assert some, said
                 said += some
@@ -8508,8 +8512,8 @@ def story(again, me, qmp_path, wait, port):
         assert wait("games and", timeout=20), "list not read"
         press("=44")
         assert wait("mode 480p60", timeout=20), "the game keeps the screen"
-        # The bar opens with the menu of the frozen game, and "Games..." is in the one before.
-        press("@1", "m", "@0.5", "l", "@0.3", "G", "o", "@1", "Z", "@0.5", "o")
+        # The bar opens with the menu of the frozen game, and "Games..." is the first in the one before: with a G it would go on to Gopher.
+        press("@1", "m", "@0.5", "l", "@0.3", "o", "@1", "Z", "@0.5", "o")
         ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
         there = ssh_test.Terminal(me)
         # Begun on 25 lines, and it takes the size of the terminal, or the line at the top would be out of sight.
