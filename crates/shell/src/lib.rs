@@ -51,6 +51,7 @@ mod sheet;
 mod slow;
 mod orrery;
 mod ssh;
+mod story;
 mod streams;
 mod sums;
 mod syntax;
@@ -147,6 +148,11 @@ enum Past {
 
 const MOST_WAITING: usize = 8;
 const ASK_KEYBOARD: &str = "keyboard ask";
+/// The line that starts the file at this path.
+pub fn line_to_run(path: &str) -> String {
+    alloc::format!("run {}", parse::quote(path, false))
+}
+
 /// How a line went that somebody ended, as elsewhere with Ctrl+C.
 const STOPPED: i32 = 130;
 /// A long press, in microseconds.
@@ -573,7 +579,7 @@ impl Shell {
         self.touched();
         let held = self.held_keys();
         if let Some(call) = &mut self.port.borrow_mut().call {
-            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse {
+            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse && !call.is_story {
                 call.menu();
             }
             call.mouse(Some(at), act, held);

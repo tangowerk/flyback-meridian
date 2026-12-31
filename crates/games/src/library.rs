@@ -37,7 +37,7 @@ impl Kind {
     pub fn new(system: System, extension: &[u8]) -> Option<Self> {
         let own = system.endings().iter().any(|e| e.name == ZIP.name);
         if extension.eq_ignore_ascii_case(ZIP.name.as_bytes()) && !own {
-            return (!system.about().app).then_some(Self { system, ending: IS_ZIP });
+            return system.is_in_zips().then_some(Self { system, ending: IS_ZIP });
         }
         let ending = system.endings().iter().position(|e| extension.eq_ignore_ascii_case(e.name.as_bytes()))?;
         Some(Self { system, ending: ending as u8 })
@@ -686,7 +686,7 @@ mod tests {
         let rock = l.get(1).unwrap();
         assert_eq!((rock.kind.name(), l.disks(rock.id).map(|d| d.stored.cluster).collect::<Vec<_>>()), ("ZIP", vec![4, 2]));
         // Songs and pictures aren't looked for in them.
-        assert!(System::ALL.iter().all(|s| Kind::new(*s, b"zip").is_some() != s.about().app));
+        assert!(System::ALL.iter().all(|s| Kind::new(*s, b"zip").is_some() == s.is_in_zips()));
     }
 
     #[test]

@@ -810,6 +810,7 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-modem",
  "luneo-beam-sftp",
+ "luneo-beam-story",
  "luneo-beam-systems",
  "luneo-beam-tty",
  "luneo-beam-web",
@@ -843,6 +844,13 @@ version = "0.1.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-files",
+ "luneo-beam-home",
+]
+
+[[package]]
+name = "luneo-beam-story"
+version = "0.1.0"
+dependencies = [
  "luneo-beam-home",
 ]
 

@@ -97,7 +97,7 @@ pub(crate) fn file(zip: &str, at: usize, name: &str) -> Option<File> {
     if last(name).starts_with("._") {
         return None;
     }
-    let system = System::of_path(&format!("{zip}/{name}")).filter(|s| !s.about().app)?;
+    let system = System::of_path(&format!("{zip}/{name}")).filter(|s| s.is_in_zips())?;
     let ending = system.endings().iter().find(|e| luneo_beam_systems::has_ending(name, e.name))?;
     Some(File { at, name: name.to_string(), system, ending, one: OneOf::new(system, last(name)) })
 }

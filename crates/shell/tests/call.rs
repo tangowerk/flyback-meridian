@@ -239,6 +239,22 @@ fn hanging_up() {
     }
 }
 
+/// Each of its three letters moves or empties all of the screen. The main loop has its turns in between, and the keys are heard.
+#[test]
+fn one_who_never_stops() {
+    let (mut d, net) = desk();
+    d.shell.text("telnet 198.51.100.7\n");
+    turns(&mut d, 100);
+    net.say(&b"\x1Bc\n".repeat(20 << 10));
+    net.say(b"the end");
+    turns(&mut d, 8);
+    assert_ne!(screen(&d).text(1), "the end");
+    turns(&mut d, 60);
+    assert_eq!(screen(&d).text(1), "the end");
+    d.shell.text("\n~.");
+    is_over(&mut d, &net);
+}
+
 #[test]
 fn a_c64() {
     let (mut d, net) = desk();

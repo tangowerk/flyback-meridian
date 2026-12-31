@@ -66,6 +66,7 @@ scp game.nes ADDRESS:/games/nes/
 | More about | In short |
 |---|---|
 | [Games](docs/games.md) | C64, Amiga 500, NES, Neo Geo and a PC with a 486, from files or out of a .zip. On a CRT each has the signal of its machine, 50.12 Hz for the C64. States, going back, and pictures ahead for a quicker answer |
+| [Text adventures](docs/stories.md) | Zork I to III are on the card, and it takes any other story for the Z-machine. In amber or green, if you like |
 | [Shell](docs/shell.md) | commands, pipes and scripts as [POSIX](docs/posix.md) has them, an editor and `vi`. What it answers stays alive: open a folder, start a game, move a slider |
 | [Menu bar and screen](docs/screen.md) | for a mouse, a keyboard, a controller or a remote. Place and shape of the picture, test images, effects over HDMI |
 | [Apps](docs/programs.md) | music (XM, MOD, SID), web radio, pictures, clock and weather, Ringlet, and the film from above |

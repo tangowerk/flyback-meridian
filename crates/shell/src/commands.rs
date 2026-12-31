@@ -2023,6 +2023,10 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
             }
         }
     };
+    if crate::story::is_one(&found) {
+        crate::story::play(ctx, &found).await?;
+        return Ok(none());
+    }
     // The file of an app: the system knows whether it is one that it can start.
     let is_app = found.entry.kind == Kind::File && found.path.to_ascii_lowercase().ends_with(".app");
     if !is_game(found.entry.kind) && !is_app {

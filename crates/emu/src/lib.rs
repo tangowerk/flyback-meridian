@@ -398,7 +398,7 @@ pub fn built_in(system: System) -> Option<Core> {
         System::Viewer => Core::VIEWER,
         #[cfg(feature = "probe")]
         System::Probe => Core::PROBE,
-        System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian => return None,
+        System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian | System::Story => return None,
     })
 }
 

@@ -1,6 +1,6 @@
 # Games
 
-Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC. Games, system ROMs and DOS are not included.
+Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC. Games, system ROMs and DOS are not included. For text adventures, Zork among them, see [stories.md](stories.md).
 
 ## Where they go
 
