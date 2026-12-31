@@ -25,6 +25,8 @@ struct Control {
     input: ChildStdin,
     messages: Receiver<Vec<u8>>,
     errors: Arc<Mutex<String>>,
+    /// Ends when `ssh` has said its last word.
+    listener: thread::JoinHandle<()>,
 }
 
 impl Drop for Control {
@@ -94,7 +96,7 @@ impl Beam {
         let (input, mut output, mut complaints) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let errors = Arc::new(Mutex::new(String::new()));
         let to = errors.clone();
-        thread::spawn(move || {
+        let listener = thread::spawn(move || {
             let mut data = [0; 1024];
             while let Ok(n @ 1..) = complaints.read(&mut data) {
                 to.lock().unwrap().push_str(&String::from_utf8_lossy(&data[..n]));
@@ -112,7 +114,7 @@ impl Beam {
                 }
             }
         });
-        Ok(Control { child, input, messages, errors })
+        Ok(Control { child, input, messages, errors, listener })
     }
 
     /// Asks Beam something; `within`: so long it may take beside the way there.
@@ -129,8 +131,11 @@ impl Beam {
             self.control = Some(control);
             return Ok(answer);
         }
-        // Its last words may still be on their way.
-        thread::sleep(Duration::from_millis(100));
+        // Its last words may still be on their way, on a busy computer for longer.
+        let end = Instant::now() + Duration::from_millis(if matches!(answer, Err(RecvTimeoutError::Timeout)) { 100 } else { 3000 });
+        while !control.listener.is_finished() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(10));
+        }
         let errors = control.errors.lock().unwrap().clone();
         Err(match (sent, answer) {
             _ if !errors.trim().is_empty() => explain(&self.address, &errors),
