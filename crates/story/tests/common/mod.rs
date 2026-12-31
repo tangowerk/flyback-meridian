@@ -98,6 +98,20 @@ pub fn story(version: u8, code: &[u8], routine: &[u8]) -> Vec<u8> {
     file
 }
 
+/// Asks for a line, saves, says which move it is, and loads: for ever.
+pub fn moves() -> Vec<u8> {
+    let [high, low] = FREE.to_be_bytes();
+    let read = [0xE4, 0x0F, high, low, high, low + 0x80];
+    let mut code = vec![0xE2, 0x17, high, low, 0, 40]; // storeb: the length of a line
+    code.extend([0x95, 0x13, 0xE5, 0x7F, b'>']); // inc g3, print_char
+    code.extend(read);
+    code.extend([0xB5, 0xC2, 0xE6, 0xBF, 0x13, 0xBB, 0xB6, 0xC2]); // save, print_num g3, new_line, restore
+    let back = -(code.len() as i16 - 6 + 1);
+    code.push(0x8C);
+    code.extend(back.to_be_bytes());
+    story(3, &code, &[])
+}
+
 /// Zork, if somebody has fetched it: `scripts/stories.sh`.
 pub fn zork(n: usize) -> Option<Vec<u8>> {
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/stories/games");

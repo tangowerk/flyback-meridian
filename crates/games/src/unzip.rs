@@ -164,7 +164,7 @@ impl Member {
 
     /// `zip`: its path.
     fn file(e: &Entry, zip: &str) -> Self {
-        let is_game = System::of_path(&format!("{zip}/{}", e.name)).is_some_and(|s| !s.about().app);
+        let is_game = System::of_path(&format!("{zip}/{}", e.name)).is_some_and(System::is_in_zips);
         Self { name: zipped::last(&e.name).to_string(), is_folder: false, is_game, size: e.size }
     }
 }

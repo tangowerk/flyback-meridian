@@ -727,8 +727,8 @@ impl Shell {
             l.push("Close".into(), "q", Does::Leave);
             return;
         }
-        if port.call.is_some() {
-            l.push("End or transfer...".into(), "", Does::Leave);
+        if let Some(call) = &port.call {
+            l.push(if call.is_story { "Leave the story" } else { "End or transfer..." }.into(), if call.is_story { "Esc" } else { "" }, Does::Leave);
             return;
         }
         let place = self.bar.of.and_then(|(id, p)| Some(Place { block: self.answers.index(id)?, ..p })).or(self.transcript().focus);
@@ -784,6 +784,7 @@ impl Shell {
                 l.key("Find", "/", Key::Char('/'));
                 l.key("Find next", "n", Key::Char('n'));
             }
+            None if port.call.as_ref().is_some_and(|c| c.is_story) => l.caption("The keys are the story's"),
             None if port.call.is_some() => l.caption("The keys are the other computer's"),
             None => {
                 l.clipboard("Ctrl+Shift+", self);

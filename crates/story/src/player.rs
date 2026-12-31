@@ -92,7 +92,7 @@ pub struct Player {
     asked: Option<u32>,
     now: u64,
     names: Vec<String>,
-    /// Something has happened since `keep` was asked for last.
+    /// Something was typed since `keep` was asked for last.
     fresh: bool,
     changed: bool,
 }
@@ -141,6 +141,16 @@ impl Player {
     /// Whether a person has to do something before anything goes on.
     pub fn is_waiting(&self) -> bool {
         self.more || matches!(self.mode, Mode::Line { .. } | Mode::Key | Mode::Name(_) | Mode::Over)
+    }
+
+    /// A name is asked for: Escape means only that.
+    pub fn is_naming(&self) -> bool {
+        matches!(self.mode, Mode::Name(_))
+    }
+
+    /// Some lines back, or on again.
+    pub fn wheel(&mut self, up: bool) {
+        self.machine.screen.look_back(if up { 3 } else { -3 });
     }
 
     /// Goes on from a state that `keep` gave. `false`: it isn't one, and the story begins.
@@ -235,7 +245,6 @@ impl Player {
                 if self.is_new() {
                     self.mode = Mode::Key;
                     self.at_key = self.machine.here().map(|s| (s, self.machine.screen.keep()));
-                    self.fresh = true;
                 }
                 self.changed = true;
                 None
@@ -274,7 +283,6 @@ impl Player {
         while self.moves.len() > 1 && (self.moves.len() > MOST_MOVES || bytes(&self.moves) > MOST_BYTES) {
             self.moves.pop_front();
         }
-        self.fresh = true;
     }
 
     // States.
@@ -403,7 +411,7 @@ impl Player {
         };
         if code != 0 {
             self.machine.screen.read();
-            (self.mode, self.due, self.at_key) = (Mode::Runs, None, None);
+            (self.mode, self.due, self.at_key, self.fresh) = (Mode::Runs, None, None, true);
             self.machine.key(code);
         }
     }
@@ -440,7 +448,7 @@ impl Player {
 
     fn enter(&mut self, code: u8) {
         let typed: String = core::mem::take(&mut self.typed).into_iter().collect();
-        (self.cursor, self.mode, self.due) = (0, Mode::Runs, None);
+        (self.cursor, self.mode, self.due, self.fresh) = (0, Mode::Runs, None, true);
         self.machine.screen.read();
         self.say(&typed);
         if code == 13 {
@@ -485,6 +493,11 @@ impl Player {
             let what = if before.typed.trim().is_empty() { "One move".to_string() } else { format!("\"{}\"", before.typed.trim()) };
             self.say(&format!("[{what} is taken back.]\n\n{}", before.prompt));
         }
+    }
+
+    /// It is wanted again, although nothing has changed.
+    pub fn redraw(&mut self) {
+        self.changed = true;
     }
 
     /// The screen, if it has changed since the last time.

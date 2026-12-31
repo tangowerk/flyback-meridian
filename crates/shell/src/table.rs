@@ -185,7 +185,7 @@ const SAME: &[(&str, &str)] = &[
     ("lsusb lsblk", "usb"),
     ("nano emacs pico", "edit"),
     ("vim", "vi"),
-    ("play start launch", "run"),
+    ("play start launch frotz", "run"),
     ("fg", "go"),
     ("tracert", "traceroute"),
     ("host", "nslookup"),
@@ -377,7 +377,7 @@ const FILES: &[Command] = &[
 const STATES: &[&str] = &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Beam keeps by itself. save or load alone shows all."];
 
 const GAMES: &[Command] = &[
-    row("run", "run name", "start a game, an app, a song, a picture or a state").examples("run gal  # the only one that begins so\nrun /music/theme.xm"),
+    row("run", "run name", "start a game, an app, a song, a picture or a state").examples("run gal  # the only one that begins so\nrun /music/theme.xm").more(&["Text adventures, as Zork: see help story."]),
     row("freeze", "freeze", "stop the running game or app for a while").how(NO_FILES),
     row("go", "go [name]", "go on with what is frozen, or with another open one").examples("go\ngo gal"),
     row("stop", "stop [name]", "end a game or an app, keep its state").examples("stop\nstop gal"),
@@ -663,6 +663,7 @@ const SCRIPTS: &[Command] = &[
 pub const PAGES: &[(&str, &[&str])] = &[
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "pc.app there is the PC: without its file it doesn't run. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
+    ("story adventure zork", &["run zork: a text adventure from /games/story. Files that end in .z1 to .z8, or .dat of the old disks; .z6 has pictures and can't be played.", "Say in English what you do: open mailbox, go north, take all, inventory (i), look (l).", "Escape leaves, and next time it goes on there. restart begins anew, undo takes a move back.", "save and restore ask for a name. The states are in /saves/STORY, and other interpreters read them.", "PgUp looks back, the arrows bring back what was typed, F9 has the colours of old screens: amber, green, blue."]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),

@@ -1,22 +1,8 @@
 //! What a person sees and does.
 
 mod common;
-use common::{FREE, Table, story, zork};
+use common::{FREE, Table, moves, story, zork};
 use luneo_beam_story::{Key, Player, Want};
-
-/// Asks for a line, saves, says which move it is, and loads: for ever.
-fn moves() -> Vec<u8> {
-    let [high, low] = FREE.to_be_bytes();
-    let read = [0xE4, 0x0F, high, low, high, low + 0x80];
-    let mut code = vec![0xE2, 0x17, high, low, 0, 40]; // storeb: the length of a line
-    code.extend([0x95, 0x13, 0xE5, 0x7F, b'>']); // inc g3, print_char
-    code.extend(read);
-    code.extend([0xB5, 0xC2, 0xE6, 0xBF, 0x13, 0xBB, 0xB6, 0xC2]); // save, print_num g3, new_line, restore
-    let back = -(code.len() as i16 - 6 + 1);
-    code.push(0x8C);
-    code.extend(back.to_be_bytes());
-    story(3, &code, &[])
-}
 
 #[test]
 fn saves_under_a_name_and_loads() {
