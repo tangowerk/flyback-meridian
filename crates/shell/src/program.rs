@@ -498,12 +498,20 @@ impl Tool {
         // Out of here, so that both can wait at the same time.
         let mut lines = take(&mut self.lines);
         let ctx = self.ctx.clone();
+        // A turn that has begun is never dropped: what it brings would be lost.
+        let (in_turn, is_over) = (Cell::new(false), Cell::new(false));
         let reply = {
             let mut there = pin!(async {
                 loop {
                     for line in lines.iter_mut().filter(|l| ids.contains(&l.id)) {
                         if line.came.is_empty() && !line.ends {
+                            in_turn.set(true);
                             line.turn(Vec::new()).await;
+                            in_turn.set(false);
+                            if is_over.get() {
+                                // Kept in the line for the next question.
+                                return Reply::Done;
+                            }
                         }
                         if !line.came.is_empty() || line.ends {
                             let data = take(&mut line.came);
@@ -526,9 +534,26 @@ impl Tool {
                 }
                 None
             });
-            poll_fn(|cx| match here.as_mut().poll(cx) {
-                Ready(reply) => Ready(reply),
-                Pending => there.as_mut().poll(cx).map(Some),
+            let mut first = None;
+            poll_fn(|cx| {
+                if first.is_none()
+                    && let Ready(reply) = here.as_mut().poll(cx)
+                {
+                    first = Some(reply);
+                    is_over.set(true);
+                }
+                if is_over.get() && !in_turn.get() {
+                    return Ready(first.take().flatten());
+                }
+                if ctx.port.borrow().in_menu {
+                    // Whatever comes meanwhile doesn't take the question away.
+                    return Pending;
+                }
+                match there.as_mut().poll(cx) {
+                    Ready(_) if is_over.get() => Ready(first.take().flatten()),
+                    Ready(reply) => Ready(Some(reply)),
+                    Pending => Pending,
+                }
             })
             .await
         };
@@ -1078,7 +1103,10 @@ impl Screen {
         let asked = ctx.port.borrow_mut().call.as_mut().is_some_and(Call::takes_menu);
         if asked {
             self.draw(ctx, false);
-            if ctx.ask(format!("{}:", self.title), MENU).await == 0 {
+            ctx.port.borrow_mut().in_menu = true;
+            let said = ctx.ask(format!("{}:", self.title), MENU).await;
+            ctx.port.borrow_mut().in_menu = false;
+            if said == 0 {
                 return false;
             }
             self.changed = true;

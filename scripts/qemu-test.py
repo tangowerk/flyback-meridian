@@ -8026,7 +8026,7 @@ def tools(me, wait, port):
     # Files: large ones, too, and changed in the middle.
     said("trial write a.txt 100000; trial change a.txt; head -n 1 a.txt; tail -n 1 a.txt; trial sum a.txt", tools_file())
     said("trial list /home/bin", "hello\nlife\nshort\ntrial\n")
-    said("trial remove a.txt; ls a.txt", errors="ls: a.txt: not found.*", code=2)
+    said("trial remove a.txt; ls a.txt", errors="ls: ~/a.txt: not found\n", code=2)
     # What nobody has given it.
     said("cd /; echo secret > /home/s.txt; trial sum home/s.txt; cd /home; echo $?", tools_sum("secret\n") + "\n0\n")
     said("sh -c 'cp /home/s.txt /games/s.txt; trial list /games'", "s.txt\n")

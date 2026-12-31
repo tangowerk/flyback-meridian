@@ -100,6 +100,8 @@ pub struct Port {
     pub receiver: bool,
     /// `ssh pair` is at work: with it ends that anybody may ask.
     pub pairing: bool,
+    /// The menu of a program is open (F9).
+    pub in_menu: bool,
     /// A question is open that nobody has to answer: a line from elsewhere ends it.
     pub optional: bool,
     /// Shares for which somebody was asked since the start whether they are to be kept.

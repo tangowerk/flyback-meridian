@@ -234,6 +234,9 @@ fn server() -> u16 {
             let mut socket = socket.unwrap();
             let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
             while let Some(Ok(line)) = lines.next() {
+                if line == "slow" {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
                 let _ = socket.write_all(format!("{}\n", line.to_uppercase()).as_bytes());
                 if line == "bye" {
                     break;
@@ -292,6 +295,31 @@ fn it_hears_keys_and_a_line() {
     let s = screen(&d).unwrap();
     assert_eq!(s[2..6], ["<q>", "<>", "(1 TWO)", "end"], "{s:?}");
     d.shell.press_key(Key::Ctrl('c'), false, true, false);
+    settle(&mut d);
+    assert!(d.world.tools.is_empty());
+    // What comes on the line while the pipe has something, too, isn't lost, whichever is first.
+    let mut d = online(&format!("call 8.8.8.8 {port}\n{}send bye\\n\n{}", "send hello\\n\nkeys\nkeys\n".repeat(100), "came\n".repeat(100)));
+    d.run("allow t yes");
+    d.shell.text("for i in $(seq 150); do sleep 0.00$((i % 7)); echo $i; done | t; echo over\n");
+    for _ in 0..500 {
+        settle(&mut d);
+        if d.last().ends_with("over") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!((d.last().matches("HELLO").count(), d.last().matches("BYE").count()), (100, 1), "{}", d.last());
+    // Nor does it take away the question of F9.
+    let mut d = online(&format!("raw\ncall 8.8.8.8 {port}\nsend slow\\n\nkeys\nkey"));
+    d.run("allow t yes");
+    d.shell.text("t\n");
+    settle(&mut d);
+    d.shell.press_key(Key::F(9), false, false, false);
+    settle(&mut d);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    settle(&mut d);
+    assert!(d.last().contains("End it"), "{}", d.last());
+    d.shell.text("\n");
     settle(&mut d);
     assert!(d.world.tools.is_empty());
 }
