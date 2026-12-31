@@ -206,7 +206,7 @@ impl View {
             Kind::Fill { width, height } => (i.x, i.y, width, height),
             Kind::Ring { across, down } => (i.x - across, i.y - down, 2 * across + 1, 2 * down + 1),
             Kind::Letters { len, by, .. } => (i.x, i.y, len as i32 * LETTER * by.0, LETTER * by.1),
-            Kind::Icon(icon) => (i.x, i.y, icon.len() as i32, icon.len() as i32),
+            Kind::Icon(icon) => (i.x, i.y, icon.iter().map(|bits| 16 - bits.leading_zeros() as i32).max().unwrap_or(0), icon.len() as i32),
         };
         let picture = self.picture.as_ref().map(|(x, y, _)| (*x, *y, THUMB.0 as i32, THUMB.1 as i32));
         !self.items[..self.count].iter().filter(|i| !ground || !GROUNDS.contains(&i.colour)).map(of).chain(picture).any(|r| meet(r, place))

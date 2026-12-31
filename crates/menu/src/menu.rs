@@ -5,7 +5,7 @@ use crate::games::{List, cut};
 use crate::buttons::{self as pads, SCOPE};
 use crate::change::{Change, words};
 use crate::column::{Form, Known, ROWS, Rail, plain, view as column};
-use crate::letters;
+use crate::{icons, letters};
 use crate::view::{ACCENT, DARK, DIM, EDGE, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE};
 use crate::{Button, Image, Knob, Meter, Pace, Settings, States, Tone, laced, overlay, states, watch};
 use crate::knobs::Said;
@@ -1983,8 +1983,8 @@ impl Menu {
                     v.image = Some((Image::Edges, 0));
                 }
                 // Narrow enough for the numbers at the sides, in 256 pixels too.
-                const WIDTH: i32 = 184;
-                const HEIGHT: i32 = 90;
+                const WIDTH: i32 = 180;
+                const HEIGHT: i32 = 116;
                 let (w, h) = v.size();
                 let (x, y) = ((w - WIDTH) / 2, h / 2 - HEIGHT / 2);
                 let is_there = facts.mode.is_scart();
@@ -1999,20 +1999,20 @@ impl Menu {
                     v.hints(left, hint, "B back");
                 } else {
                     let at = self.settings.place(facts.mode);
-                    let words = if size {
-                        let percent = |by: i8| (if by < 0 { '-' } else { '+' }, by.unsigned_abs() / 10, by.unsigned_abs() % 10);
-                        let (sign, whole, tenths) = percent(at.wide);
-                        v.text(left, y + 24, WHITE, format_args!("W {sign}{whole}.{tenths}%"));
-                        let (sign, whole, tenths) = percent(at.high);
-                        v.text_right(right, y + 24, WHITE, format_args!("H {sign}{whole}.{tenths}%"));
-                        "Make the circle round"
-                    } else {
-                        v.text(left, y + 24, WHITE, format_args!("Across {:+}", at.x));
-                        v.text_right(right, y + 24, WHITE, format_args!("Down {:+}", at.y));
-                        "Equal steps all round"
-                    };
-                    v.text(left, y + 40, LIGHT, format_args!("{words}"));
-                    v.hints(left, y + 54, "0 none  5 image");
+                    let rows = if size { ["Width", "Height"] } else { ["Across", "Down"] };
+                    for (i, (name, icon)) in rows.into_iter().zip(icons::of_place(size)).enumerate() {
+                        let y = y + 21 + i as i32 * 20;
+                        v.icon(left, y, ACCENT, icon);
+                        v.text(left + 24, y + 4, WHITE, format_args!("{name}"));
+                        if size {
+                            let by = if i == 0 { at.wide } else { at.high };
+                            v.text_right(right, y + 4, WHITE, format_args!("{}{}.{}%", if by < 0 { '-' } else { '+' }, by.unsigned_abs() / 10, by.unsigned_abs() % 10));
+                        } else {
+                            v.text_right(right, y + 4, WHITE, format_args!("{:+}", if i == 0 { at.x } else { at.y }));
+                        }
+                    }
+                    v.text(left, y + 64, LIGHT, format_args!("{}", if size { "Make the circle round" } else { "Equal steps all round" }));
+                    v.hints(left, y + 79, "0 none  5 image");
                     match (trial, size) {
                         (Some(t), _) => {
                             let till = t.until.saturating_sub(time).div_ceil(1_000_000).min(TRIAL_US / 1_000_000);
@@ -2236,8 +2236,8 @@ impl Menu {
 
     fn shape_view(&self, v: &mut View, image: bool, facts: &Facts) {
         // As narrow as the numbers allow: the sides are what matters.
-        const WIDTH: i32 = 156;
-        const ROW: i32 = 11;
+        const WIDTH: i32 = 176;
+        const ROW: i32 = 12;
         let shape = self.settings.shape(facts.mode);
         let s = shape.unwrap_or_default();
         if image {
@@ -2263,7 +2263,8 @@ impl Menu {
             if marked {
                 v.fill(x + 4, y, 2, ROW, ACCENT);
             }
-            v.text(x + 8, y + 2, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
+            v.icon(x + 8, y + 1, if marked { ACCENT } else { LIGHT }, icons::of_shape(i, value));
+            v.text(x + 30, y + 2, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
             match i {
                 0..4 => v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{value}")),
                 _ => v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{value:+}")),

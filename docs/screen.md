@@ -31,7 +31,8 @@ Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometr
 
 What ends in dots opens a page over the picture; Back leads to the menu again. `menu` in the shell names all pages, `menu sound` opens one, and whatever they do has a command, too. *Games* is a list: up and down, left and right or page up and down (LB and RB) for a
 whole page, a letter on a keyboard jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
-stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. In lists the digits jump. Volume and mute work any time. Settings are kept on the card.
+stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. A small symbol at each value, a frame with arrows,
+shows what it does to the picture; those of the bends turn round with a value below zero. In lists the digits jump. Volume and mute work any time. Settings are kept on the card.
 
 *Letters* in the menu *Edit* is a small keyboard for a controller: the arrows and A type into the line of the shell, LB deletes, RB is a space, *Enter* runs the line. In the files it types a name into the box that asks for one.
 
