@@ -44,6 +44,13 @@ fn settle(d: &mut Desk) {
     d.settle();
 }
 
+/// As long as a question is deaf.
+fn wait(d: &mut Desk) {
+    settle(d);
+    d.now += 1_000_000;
+    settle(d);
+}
+
 fn screen(d: &Desk) -> Option<Vec<String>> {
     d.shell.transcript().blocks.last()?.parts.iter().rev().find_map(|p| match p {
         Part::Cells(c) => Some(c.cells.chunks(c.columns).map(|row| row.iter().map(|c| c.letter).collect::<String>().trim_end().to_string()).collect()),
@@ -155,8 +162,18 @@ fn everything_else_is_asked() {
     d.shell.text("t\n");
     settle(&mut d);
     assert!(d.last().contains("t wants to read ~/notes.txt"), "{}", d.last());
-    assert!(d.last().contains("<Always>"), "{}", d.last());
+    assert!(d.last().contains("<Not now> <Always> <Never>"), "{}", d.last());
+    // Too early for anybody to have read it, and then Enter alone allows nothing.
+    d.shell.text("a");
+    settle(&mut d);
+    assert!(!d.last().contains("one"), "{}", d.last());
+    wait(&mut d);
     d.shell.text("\n");
+    settle(&mut d);
+    assert!(d.last().contains("read: 13\nread: 13"), "{}", d.last());
+    d.shell.text("t\n");
+    wait(&mut d);
+    d.shell.text("a");
     settle(&mut d);
     assert!(d.last().contains("one\ntwo words"), "{}", d.last());
     // It is kept, for this program.
@@ -175,6 +192,16 @@ fn everything_else_is_asked() {
     assert!(d.run("allow nothing yes").contains("there is no app or program nothing"));
 }
 
+/// The program chooses the name: however long it is, the question is there as a whole.
+#[test]
+fn a_question_stays_in_sight() {
+    let mut d = desk(&[("t", &format!("save /music/{}end x", "x/".repeat(1000)))]);
+    d.shell.text("t\n");
+    settle(&mut d);
+    assert!(d.last().starts_with("t wants to write to /music/x/x/x") && d.last().len() < 250, "{}", d.last());
+    assert!(d.last().contains("x/x/end, which you haven't given it. May it use all your files, now and later?"), "{}", d.last());
+}
+
 #[test]
 fn some_places_are_shut() {
     for path in ["/system/x", "/home/bin/evil", "/home/bin./evil", "/Home/AUTOEXEC.SH ", "/home/autoexec.sh", "/saves/x", "/home/apps/notes/x"] {
@@ -188,6 +215,23 @@ fn some_places_are_shut() {
     d.world.put("/ssh", Kind::Folder, b"");
     d.world.put("/ssh/host", Kind::File, b"secret");
     assert_eq!(d.run("t /ssh/host"), "read: 13");
+    // Nor those on another disk that a system may start from, though that is named.
+    let mut d = desk(&[("t", "read /usb/A/system/ssh/host\nread /usb/A/x")]);
+    d.world.plug("A");
+    for folder in ["system", "system/ssh"] {
+        d.world.put(&format!("/usb/A/{folder}"), Kind::Folder, b"");
+    }
+    d.world.put("/usb/A/system/ssh/host", Kind::File, b"secret");
+    d.world.put("/usb/A/x", Kind::File, b"open");
+    assert_eq!(d.run("t /usb/A"), "read: 13\nopen");
+    // A FAT card has a second name for it.
+    let mut d = desk(&[("t", "save $1 x\nout end")]);
+    for (short, name) in [("/home/autoex~1.sh", "Autoexec.sh"), ("/home/letter~1.txt", "Letter to Kim.txt")] {
+        d.world.put(short, Kind::File, b"mine");
+        d.world.nodes.get_mut(short).unwrap().name = name.into();
+    }
+    assert!(d.run("allow t yes; t /home/AUTOEX~1.SH").contains("no program may write there\nsave: 13\nend"), "{}", d.last());
+    assert_eq!((d.run("t /home/letter~1.txt"), d.world.data("/home/autoex~1.sh"), d.world.data("/home/letter~1.txt")), ("end".into(), "mine".into(), "x".into()));
 }
 
 #[test]
@@ -279,7 +323,8 @@ fn it_calls() {
     d.shell.text("t\n");
     settle(&mut d);
     assert!(d.last().contains(&format!("t wants to call 8.8.8.8:{port}. May it use the internet, now and later?")), "{}", d.last());
-    d.shell.text("\n");
+    wait(&mut d);
+    d.shell.text("a");
     settle(&mut d);
     assert!(d.last().contains("(1 HELLO)\n(1 BYE)"), "{}", d.last());
     assert!(!d.run("allow").contains("files"));
@@ -332,4 +377,20 @@ fn it_hears_keys_and_a_line() {
     d.shell.text("\n");
     settle(&mut d);
     assert!(d.world.tools.is_empty());
+}
+
+/// What a program has said in a slice of its time isn't shown in one turn: the sound of a game beside it has to go on.
+#[test]
+fn nobody_waits_for_its_screen() {
+    // Each of them moves the whole screen.
+    let mut d = desk(&[("t", &format!("raw\nout {}end", "\\n".repeat(60_000)))]);
+    d.shell.text("t\n");
+    let shown = |d: &Desk| screen(d).is_some_and(|s| s.iter().any(|row| row.contains("end")));
+    let mut turns = 0;
+    while !shown(&d) {
+        d.turn();
+        turns += 1;
+        assert!(turns < 1000, "never shown");
+    }
+    assert!(turns > 50, "{turns}");
 }

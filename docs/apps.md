@@ -59,7 +59,8 @@ answer. `allow` in the shell shows what each app may, and `allow hello files no`
 
 - With `uses: files` allowed it also sees what lies beside the given file, as far as it opens such files, and all of the card and of USB disks. Never the folders of other apps, states of
   games (`/saves`), Beam's own files (`/system`) or storage in the network; and it changes nothing in the root, in `/apps` and what the shell
-  runs (`/home/bin`, `/home/autoexec.sh`).
+  runs (`/home/bin`, `/home/autoexec.sh`). That goes for what lies beside the given file, too, but not for that file itself. Nor does it change something by the short name of a FAT card
+  (`LETTER~1.TXT`).
 - The answer is for this one program. A new version of the file asks again, and the question says that it is new.
 - `Wish::Save` writes a whole file, and a power cut leaves the old one or the new one. `Wish::Append` is for files that are larger than one wish (256 KB).
 - The last 16 MB of the card stay free for Beam: before that a wish fails with "the card is full".

@@ -9,6 +9,10 @@ const MOST: usize = 256;
 /// Bytes of a file that is kept here, and of all of them. Larger ones can only be read, or written from the beginning to the end.
 pub const MOST_KEPT: usize = 4 << 20;
 const MOST_ALL: usize = 12 << 20;
+/// Of them pieces of files that are only read.
+const MOST_READ: usize = 2 << 20;
+/// Names in open folders, beside those in the one that is listed last.
+const MOST_LISTED: usize = 20_000;
 /// Read and written at once.
 pub const PIECE: usize = 64 << 10;
 
@@ -224,13 +228,37 @@ impl Files {
         }
     }
 
-    /// Whether so many bytes more may be kept.
-    pub fn has_room(&self, more: usize) -> bool {
-        let kept = |i: &Image| match &i.data {
+    /// Whether so many bytes more may be kept. `spare`: what there is for all.
+    pub fn has_room(&self, more: usize, spare: usize) -> bool {
+        self.kept(|_| true).saturating_add(more) <= MOST_ALL && more <= spare
+    }
+
+    fn kept(&self, of: impl Fn(&Data) -> bool) -> usize {
+        let kept = |d: &Data| match d {
             Data::Far { piece, .. } => piece.len(),
             Data::Whole { data, .. } => data.len(),
             Data::Flows { rest, .. } => rest.len(),
         };
-        self.images.iter().flatten().map(kept).sum::<usize>() + more <= MOST_ALL
+        self.images.iter().flatten().map(|i| &i.data).filter(|d| of(d)).map(kept).sum()
+    }
+
+    /// A piece of this one is to come: those of others go, if there are many. They can be read again.
+    pub fn make_way(&mut self, image: usize) {
+        if self.kept(|d| matches!(d, Data::Far { .. })) < MOST_READ {
+            return;
+        }
+        for (i, other) in self.images.iter_mut().enumerate() {
+            if let Some(Image { data: Data::Far { piece, .. }, .. }) = other
+                && i != image
+            {
+                *piece = Vec::new();
+            }
+        }
+    }
+
+    /// Whether one more folder may be listed.
+    pub fn may_list(&self) -> bool {
+        let listed = |o: &Open| if let Kind::Folder { entries: Some(all), .. } = &o.kind { all.len() } else { 0 };
+        self.opens.iter().flatten().map(listed).sum::<usize>() <= MOST_LISTED
     }
 }

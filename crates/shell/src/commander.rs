@@ -46,7 +46,7 @@ const FRAME: u64 = 1_000_000 / 30;
 /// Two clicks within this are a double one.
 const DOUBLE: u64 = 400_000;
 /// A question that nobody waits for doesn't take keys that were meant for something else.
-const SUDDEN: u64 = 700_000;
+pub const SUDDEN: u64 = 700_000;
 /// So often it is looked whether a disk has come or gone.
 const WATCH: u64 = 2_000_000;
 /// Folders whose sizes are remembered.

@@ -44,6 +44,8 @@ pub trait Host {
     fn unmap(&mut self, place: usize);
     /// Of a clock that only grows.
     fn micros(&self) -> u64;
+    /// Bytes that may still be kept here for tools: what the kernel can do without.
+    fn spare(&self) -> usize;
 }
 
 /// What the processor has of a tool that doesn't run right now. The kernel's assembler knows where each of them is.
@@ -163,6 +165,15 @@ pub enum News {
     Mode(Mode),
 }
 
+impl News {
+    fn len(&self) -> usize {
+        match self {
+            News::Out(b) | News::Errors(b) => b.len(),
+            News::Mode(_) => 0,
+        }
+    }
+}
+
 /// How it came to its end.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct End {
@@ -198,6 +209,8 @@ pub const PLACE: u64 = (space::BASE + space::PROGRAM * space::UNIT) as u64;
 
 /// Bytes that it may say before somebody has taken them.
 const MOST_SAID: usize = 64 << 10;
+/// So many of them each thing counts that is said for itself, however short it is.
+const SAID_EACH: usize = 32;
 
 pub struct Process {
     pub registers: Registers,
@@ -319,11 +332,9 @@ impl Process {
 
     /// What it has said since; whoever doesn't take it makes it wait.
     pub fn news(&mut self) -> Option<News> {
-        let news = self.news.pop_front();
-        if let Some(News::Out(b) | News::Errors(b)) = &news {
-            self.said -= b.len();
-        }
-        news
+        let news = self.news.pop_front()?;
+        self.said -= SAID_EACH + news.len();
+        Some(news)
     }
 
     /// Once for each thing that it wants. It has to be answered with `reply`.
@@ -368,10 +379,10 @@ impl Process {
                 self.said += b.len();
                 before.extend(b);
             }
+            // Nobody has heard of the one before.
+            (Some(News::Mode(before)), News::Mode(mode)) => *before = mode,
             (_, news) => {
-                if let News::Out(b) | News::Errors(b) = &news {
-                    self.said += b.len();
-                }
+                self.said += SAID_EACH + news.len();
                 self.news.push_back(news);
             }
         }

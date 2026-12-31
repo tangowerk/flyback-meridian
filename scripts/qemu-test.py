@@ -7193,6 +7193,13 @@ def others_files(qmp_path, wait, port):
     ask("read|/keeper/says|40", 'Ok("')
     root = wait.log().rpartition("WORLD read|/keeper/says|40 = ")[2].splitlines()[0]
     assert "roms/=0 texts/=0" in root, root
+    # What lies beside its file is as closed as elsewhere, but for the file itself. A short name may stand for something else.
+    do("save /texts/NOTEST~1.TXT x", "can't be changed")
+    ask("start|/notes.txt", 'Ok("done")')
+    until("read|/keeper/says", 'Ok("')
+    do("read notes.txt", "mine")
+    do("save other.txt x", "can't be changed")
+    do("save notes.txt yours", "Written")
     # It bounces on and on, and notes how often: QEMU would be stopped in the middle of that.
     ask("end|", 'Ok("done")')
     time.sleep(4)
@@ -7255,6 +7262,8 @@ def test_others():
         for name, text in {"a.txt": "the first text", "b.txt": "the second text", "c.key": "key"}.items():
             (texts / name).write_text(text)
         subprocess.run(["mcopy", "-s", "-i", card, texts, "::"], check=True)
+        (notes := pathlib.Path(tmp, "notes.txt")).write_text("mine")
+        subprocess.run(["mcopy", "-i", card, notes, "::"], check=True)
         # Another number of the build is another program.
         (apps / "weather.app").write_bytes(changed_app("weather", build=7))
         later = changed_app("ringlet", build=8000000000)

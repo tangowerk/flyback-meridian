@@ -9,6 +9,7 @@
 
 use crate::{
     call::{self, Call, Did},
+    commander::SUDDEN,
     net::{self, Wire},
     path,
     safe::Writer,
@@ -21,6 +22,7 @@ use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::{String, 
 use core::{cell::Cell, future::{Future, poll_fn}, mem::take, pin::pin, task::Poll::{Pending, Ready}};
 use beam_app::reach;
 use luneo_beam_home::{Entry as Node, Fault, Kind as NodeKind, Look, News as Talked, SocketAddrV4, Stage, Use, Way, is_outside, places, process::{self, Begin, End, Entry, Kind, Mode, News, Reply, Want, errno}};
+use luneo_beam_systems::System;
 use luneo_beam_tty::{Held, Key, Kind as Speech, Terminal};
 use sha2::{Digest, Sha256};
 
@@ -32,6 +34,9 @@ const KEPT: usize = 4;
 const MOST_KEPT: usize = 4 << 20;
 /// Of what it said, for a screen that only begins now.
 const MOST_SAID: usize = 4096;
+/// Bytes for its screen, and lines with what went wrong, in one turn.
+const DRAWN: usize = 1 << 10;
+const COMPLAINTS: usize = 1000;
 /// Pictures of the screen, at most so often.
 const FRAME: u64 = 16_666;
 /// Whoever only asks whether there is something in the pipe leaves time for it to come.
@@ -43,7 +48,10 @@ const CALL_US: u64 = 20 * net::SECOND;
 const MOST_CAME: usize = 1 << 20;
 
 const MENU: &[&str] = &["End it", "Go on"];
-const MAY: &[&str] = &["Always", "Not now", "Never"];
+/// The first one is the one that Enter alone says, as in the question for apps: whoever is typing when it comes hasn't allowed anything.
+const MAY: &[&str] = &["Not now", "Always", "Never"];
+/// Letters of a name in a question, which the program has chosen: the question has to stay in sight.
+const MOST_SHOWN: usize = 60;
 
 /// A program that was read, and what file that was.
 pub struct Known {
@@ -324,8 +332,8 @@ impl Tool {
         if !self.person[1] {
             return tap.give(Batch::Bytes(bytes)).await;
         }
-        if let Some(screen) = &mut self.screen {
-            return screen.feed(&bytes, self.mode);
+        if self.screen.is_some() {
+            return self.shows(&bytes).await;
         }
         self.said.extend(&bytes);
         let old = self.said.len().saturating_sub(MOST_SAID);
@@ -345,9 +353,21 @@ impl Tool {
         }
     }
 
+    /// On its screen: a few letters may move all of it, so that others have their turn in between.
+    async fn shows(&mut self, bytes: &[u8]) {
+        for (i, piece) in bytes.chunks(DRAWN).enumerate() {
+            if i > 0 {
+                crate::work::pause().await;
+            }
+            if let Some(screen) = &mut self.screen {
+                screen.feed(piece, self.mode);
+            }
+        }
+    }
+
     async fn complains(&mut self, bytes: Vec<u8>) {
-        if self.person[2] && let Some(screen) = &mut self.screen {
-            return screen.feed(&bytes, self.mode);
+        if self.person[2] && self.screen.is_some() {
+            return self.shows(&bytes).await;
         }
         self.errors.extend(bytes);
         let Some(end) = self.errors.iter().rposition(|b| *b == b'\n') else {
@@ -368,7 +388,12 @@ impl Tool {
     async fn tell_errors(&self, bytes: &[u8]) {
         let mut escape = Escape::Text;
         let text: Vec<u8> = bytes.iter().copied().filter(|b| escape.is_text(*b) && *b != b'\r').collect();
-        self.env.complain_all(text::decode(&text).split('\n').map(String::from).collect()).await;
+        for (i, lines) in text::decode(&text).split('\n').collect::<Vec<_>>().chunks(COMPLAINTS).enumerate() {
+            if i > 0 {
+                crate::work::pause().await;
+            }
+            self.env.complain_all(lines.iter().map(|line| String::from(*line)).collect()).await;
+        }
     }
 
     fn set_mode(&mut self, mode: Mode) {
@@ -585,7 +610,7 @@ impl Tool {
         if self.lines.len() >= MOST_LINES {
             return Some(Reply::No(errno::MFILE));
         }
-        let place = format!("{host}:{port}");
+        let place = brief(&format!("{host}:{port}"));
         // Mail is not a thing for programs from somewhere.
         if matches!(port, 25 | 465 | 587) {
             self.tell(format!("{place}: no program may send mail")).await;
@@ -851,12 +876,25 @@ impl Tool {
         }
     }
 
+    /// The same path with the names that people see: a FAT card has short ones beside them, `AUTOEX~1.SH`.
+    async fn real(&self, path: &str) -> Result<String, i32> {
+        let mut real = String::new();
+        for name in path.split('/').filter(|name| !name.is_empty()) {
+            let whole = format!("{real}/{name}");
+            let there = if name.contains('~') { self.entry(&whole).await? } else { None };
+            real = there.map_or(whole, |there| format!("{real}/{}", there.name));
+        }
+        Ok(real)
+    }
+
     /// Whether it may do that; asks a person if nobody has said it yet.
     async fn judge(&mut self, path: &str, write: bool) -> Result<(), i32> {
         let within = |folder: &str| path::inside(path, folder).is_some();
-        if places::is_secret(path) || write && is_shut(path) {
+        let real = self.real(path).await?;
+        let either = |is: fn(&str) -> bool| is(path) || is(&real);
+        if either(|path| seen_from(path).any(|path| places::is_secret(&path))) || write && either(is_shut) {
             if write {
-                self.tell(format!("{}: no program may write there", path::shown(path))).await;
+                self.tell(format!("{}: no program may write there", brief(&path::shown(path)))).await;
             }
             return Err(errno::ACCES);
         }
@@ -867,12 +905,12 @@ impl Tool {
         if within(places::TMP) && write && self.entry(path).await?.is_none() {
             return Ok(());
         }
-        if is_apart(path) {
+        if either(is_apart) {
             return Err(errno::ACCES);
         }
         if self.may.is_none() {
             let does = if write { "write to" } else { "read" };
-            let shown = path::shown(path);
+            let shown = brief(&path::shown(path));
             let short = format!("may not {does} {shown}: name the file on its command line, or: allow {} yes", self.name);
             let long = format!("{} wants to {does} {shown}, which you haven't given it. May it use all your files, now and later?", self.name);
             self.may = self.ask(Use::Files, short, long).await;
@@ -902,8 +940,8 @@ impl Tool {
         if let Some(screen) = &mut self.screen {
             screen.draw(&self.ctx, false);
         }
-        let may = match self.ctx.ask(long, MAY).await {
-            0 => true,
+        let may = match self.ctx.ask_later(long, MAY, SUDDEN).await {
+            1 => true,
             2 => false,
             // It isn't asked again until it ends.
             _ => return Some(false),
@@ -911,6 +949,13 @@ impl Tool {
         self.ctx.now(move |w| w.door().passes.say_of_tool(&name, sum, what, Some(may))).await;
         Some(may)
     }
+}
+
+/// A long name without its middle, and nothing in it that isn't a letter.
+fn brief(name: &str) -> String {
+    let all: Vec<char> = name.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
+    let part = |letters: &[char]| letters.iter().collect::<String>();
+    if all.len() <= MOST_SHOWN { part(&all) } else { format!("{} ... {}", part(&all[..MOST_SHOWN / 2]), part(&all[all.len() - MOST_SHOWN / 2..])) }
 }
 
 /// In pieces: a large one would take the time of the sound.
@@ -938,26 +983,40 @@ pub async fn allow(ctx: &Ctx, name: &str, what: Option<Use>, may: Option<bool>) 
     Ok(false)
 }
 
-/// The path, and the same from the root of its disk on: each may be somebody's system.
-fn seen_from(path: &str) -> [String; 2] {
+/// The path, and the same from the root of its disk on: each may be somebody's system. `/card` is there while the home is another disk.
+fn seen_from(path: &str) -> impl Iterator<Item = String> {
     let path = places::plain(path);
-    let within = |all| path::inside(&path, all).and_then(|rest| rest.split_once('/')).map(|(_, rest)| format!("/{rest}"));
-    let rest = within("/usb").or_else(|| within("/net")).unwrap_or_default();
-    [path, rest]
+    let mut names = path.splitn(4, '/').skip(1);
+    let rest = match names.next().map(str::to_ascii_lowercase).as_deref() {
+        Some("usb" | "net") => names.nth(1),
+        Some("card") => path.get("/card/".len()..),
+        _ => None,
+    };
+    let rest = rest.map(|rest| format!("/{rest}"));
+    [Some(path), rest].into_iter().flatten()
 }
 
 /// Where nobody's program writes, whatever a person says: what is Beam's, what runs by itself, and the data of games and apps.
 fn is_shut(path: &str) -> bool {
-    seen_from(path).iter().any(|path| {
+    seen_from(path).any(|path| {
         let root = path.trim_matches('/');
-        let is_kept = if root.contains('/') { !reach::is_open(path, true) } else { places::is_vital(root) || places::USERS.iter().any(|u| path::same(u, path)) };
-        places::is_ours(path) || is_kept || path::inside(path, "/dev").is_some()
+        // A folder in the root is as good as what is in it.
+        let is_first = || places::is_vital(root) || places::is_inner(root) || places::is_firmware(root) || places::USERS.iter().any(|u| path::same(u, &path)) || !reach::is_open(&format!("{path}/x"), true);
+        let is_kept = if root.contains('/') { !reach::is_open(&path, true) } else { is_first() };
+        places::is_ours(&path) || is_kept || is_state(root) || path::inside(&path, "/dev").is_some()
     })
+}
+
+/// `/c64/states/1`, `/open/NAME/states/1`: these are in `/saves`.
+fn is_state(path: &str) -> bool {
+    let mut names = path.split('/');
+    let is_game = names.next().is_some_and(|first| if first.eq_ignore_ascii_case("open") { names.next().is_some() } else { System::of_folder(first).is_some() });
+    is_game && names.next().is_some_and(|name| name.eq_ignore_ascii_case("states"))
 }
 
 /// What it only gets if it is named, also if it may use all files: what games and apps keep, and other computers.
 fn is_apart(path: &str) -> bool {
-    path::inside(path, "/net").is_some() || seen_from(path).iter().any(|path| places::is_ours(path) || !reach::is_open(path, false))
+    path::inside(path, "/net").is_some() || seen_from(path).any(|path| places::is_ours(&path) || !reach::is_open(&path, false))
 }
 
 fn entry(node: &Node) -> Entry {
@@ -1059,7 +1118,11 @@ impl Screen {
         } else {
             self.terminal.feed(bytes);
         }
-        self.keys.extend(self.terminal.answers());
+        // Whoever asks and asks and never reads what comes hears no more.
+        let answers = self.terminal.answers();
+        if self.keys.len() < MOST_SAID {
+            self.keys.extend(answers);
+        }
         if !mode.raw && self.last.len() < MOST_SAID {
             self.last.extend(bytes);
         }
@@ -1181,7 +1244,34 @@ mod tests {
     }
 
     #[test]
+    fn names_in_a_question() {
+        let long = "0123456789".repeat(10);
+        for (name, shown) in [("~/a b.txt", "~/a b.txt"), ("a\nMay it?\x1b[2J", "a?May it??[2J"), (&long, "012345678901234567890123456789 ... 012345678901234567890123456789")] {
+            assert_eq!(brief(name), shown);
+        }
+    }
+
+    /// Whoever asks the terminal where it is and never hears it.
+    #[test]
+    fn answers_of_the_terminal_have_an_end() {
+        let mut screen = Screen::new(&Ctx::default(), "t");
+        for _ in 0..100 {
+            screen.feed(&b"\x1b[6n".repeat(1000), Mode::default());
+        }
+        assert!(screen.keys.starts_with(b"\x1b[1;1R") && screen.keys.len() < 20_000, "{}", screen.keys.len());
+    }
+
+    #[test]
     fn nobody_writes_there() {
+        for path in [
+            "/card/apps/x.app", "/card/home/bin/x", "/Card/home/autoexec.sh", "/card/saves/a", "/overlays", "/Programs", "/ssh", "/usb/A/programs", "/KERNEL.NEW", "/beam-home.txt", "/recovery.bin", "/autoboot.txt",
+            "/pieeprom.upd", "/PIEEPROM.SIG", "/vl805.bin", "/armstub8.bin", "/usb/A/recovery.bin", "/c64/states/1", "/C64/States/1", "/open/Some game/states/2",
+        ] {
+            assert!(is_shut(path), "{path}");
+        }
+        for path in ["/card/music/x", "/recovery.txt", "/c64/x", "/home/states/x"] {
+            assert!(!is_shut(path), "{path}");
+        }
         for path in ["/system/x", "/config.txt", "/KERNEL8.IMG", "/home", "/home/bin", "/home/bin/x", "/home/autoexec.sh", "/saves/a", "/apps/x.app", "/home/apps/weather/x", "/games", "/ssh/x", "/usb/A/home/bin/x", "/usb/A/config.txt", "/net/nas/system/x"] {
             assert!(is_shut(path), "{path}");
         }

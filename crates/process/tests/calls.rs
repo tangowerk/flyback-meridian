@@ -7,11 +7,12 @@ struct Memory {
     units: Vec<Option<Vec<u8>>>,
     places: BTreeMap<usize, (u16, Rights)>,
     now: u64,
+    spare: usize,
 }
 
 impl Memory {
     fn new(units: usize) -> Self {
-        Self { units: vec![None; units], places: BTreeMap::new(), now: 5_000_000 }
+        Self { units: vec![None; units], places: BTreeMap::new(), now: 5_000_000, spare: 64 << 20 }
     }
 
     fn at(&mut self, at: u64) -> &mut u8 {
@@ -51,6 +52,9 @@ impl Host for Memory {
     }
     fn micros(&self) -> u64 {
         self.now
+    }
+    fn spare(&self) -> usize {
+        self.spare
     }
 }
 
@@ -228,6 +232,29 @@ fn it_says_and_hears() {
     assert_eq!((b.p.resume(&mut b.m), b.p.registers.x[0]), (Next::Go, 10));
 }
 
+/// Whoever hears it takes all of it in one turn, so it can't be many small things.
+#[test]
+fn it_says_little_at_once() {
+    let mut b = Bench::person([true; 3]);
+    let (dot, mode) = (b.put(SPARE, b"."), SPARE + 0x100);
+    assert_eq!(b.ask(29, &[0, 0x5401, mode]), 0);
+    let before = b.m.see(mode, 36);
+    let mut raw = before.clone();
+    // ICANON
+    raw[12] ^= 2;
+    for says in [false, true] {
+        for i in 0..200_000 {
+            b.put(mode, if i % 2 == 0 { &raw } else { &before });
+            assert_eq!(b.ask(29, &[0, 0x5402, mode]), 0);
+            if says && b.begin(64, &[1 + i % 2, dot, 1]) == Next::Stop {
+                break;
+            }
+        }
+        let n = std::iter::from_fn(|| b.p.news()).count();
+        assert!(n < 3000, "{n}");
+    }
+}
+
 #[test]
 fn files_are_read_in_large_pieces() {
     let mut b = Bench::new();
@@ -319,6 +346,41 @@ fn large_files_go_in_pieces() {
     assert_eq!(b.open("log", 2, [file(50 << 20)]), -27);
 }
 
+/// What is kept for it is the kernel's memory, which must never run out.
+#[test]
+fn what_is_kept_for_it_has_an_end() {
+    let folder = || Reply::Entry(Entry { name: "d".into(), kind: Kind::Folder, size: 0, time: 0 });
+    let names = |n: usize| Reply::Entries((0..n).map(|i| Entry { name: format!("{i}"), kind: Kind::File, size: 0, time: 0 }).collect());
+    let list = |b: &mut Bench, n: i64, names: Vec<Reply>| {
+        b.put(SPARE + 0x2000, &[0]);
+        b.with(61, &[n as u64, SPARE + 0x2000, 1000], names).0
+    };
+    // One folder may be large, and several small ones may be open, but not many large ones.
+    let mut b = Bench::new();
+    let all: Vec<i64> = (0..6).map(|_| b.open("d", 0x4000, [folder()])).collect();
+    assert!(list(&mut b, all[0], vec![names(10)]) > 0 && list(&mut b, all[1], vec![names(30_000)]) > 0);
+    assert_eq!(list(&mut b, all[2], vec![]), -12);
+    assert!(list(&mut b, all[1], vec![]) > 0);
+    assert_eq!(b.ask(57, &[all[1] as u64]), 0);
+    assert!(list(&mut b, all[2], vec![names(10)]) > 0);
+    b.m.spare = 0;
+    assert_eq!(list(&mut b, all[3], vec![]), -12);
+    // Of the files that it reads only so many have their last piece here: the others are asked for again.
+    let mut b = Bench::new();
+    let n: Vec<i64> = (0..100).map(|i| b.open(&format!("f{i}"), 0, [file(1 << 20)])).collect();
+    let piece = || [Reply::Bytes(vec![1; 64 << 10])];
+    for n in &n {
+        assert_eq!(b.with(63, &[*n as u64, SPARE, 10], piece()).0, 10);
+    }
+    assert_eq!((b.ask(63, &[n[99] as u64, SPARE, 10]), b.with(63, &[n[0] as u64, SPARE, 10], piece()).0), (10, 10));
+    // No new file grows while the kernel has too little itself.
+    let mut b = Bench::new();
+    let n = b.open("new", 1 | CREATE | EMPTY, [Reply::Done]);
+    assert_eq!(b.write(n, b"some"), 4);
+    b.m.spare = 1000;
+    assert_eq!((b.ask(46, &[n as u64, 2000]), b.ask(46, &[n as u64, 500])), (-28, 0));
+}
+
 #[test]
 fn its_end_stores_what_is_open() {
     let mut b = Bench::new();
@@ -397,6 +459,32 @@ fn memory_comes_when_it_is_touched() {
         at += UNIT as u64;
     }
     assert_eq!(b.p.end().unwrap(), &End { code: 137, why: Some("there is no more memory".into()) });
+}
+
+/// What was code once, or is now, never becomes memory to write to, however its places are taken again.
+#[test]
+fn nothing_can_be_written_and_run() {
+    let run = Rights { read: true, write: false, run: true };
+    let mut m = Memory::new(400);
+    // Only the part with code, so that the heap begins right behind it.
+    let mut f = program(3);
+    f[56] = 1;
+    let p = Process::start(&mut m, &f, Begin::default()).unwrap();
+    let mut b = Bench { m, p };
+    let (code, unit) = ((BASE + 64 * UNIT) as u64, UNIT as u64);
+    assert_eq!(b.m.places[&64].1, run);
+    let start = b.ask(214, &[0]) as u64;
+    assert_eq!(start, code + unit);
+    let larger = b.ask(216, &[code, unit, 3 * unit, 0]);
+    let end = b.ask(214, &[start + 2 * unit]) as u64;
+    for at in [start, start + unit] {
+        for (write, run) in [(true, false), (false, true)] {
+            if b.p.end().is_none() {
+                b.p.trap(&mut b.m, Trap::Memory { at, write, run });
+            }
+        }
+    }
+    assert!(b.m.places.values().all(|p| !(p.1.write && p.1.run)), "{larger} {end:#x}");
 }
 
 #[test]

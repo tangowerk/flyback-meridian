@@ -504,8 +504,9 @@ impl Ansi {
             b'T' if self.numbers.len() < 2 => s.roll(s.region.clone(), n, false),
             b'X' => s.erase(s.row, column..column.saturating_add(n)),
             b'b' => {
+                // More than a line of it nobody needs, and a few bytes would be the work of thousands.
                 if let Some(c) = self.last {
-                    (0..n.min(columns * rows)).for_each(|_| self.put(c, s));
+                    (0..n.min(columns)).for_each(|_| self.put(c, s));
                 }
             }
             b'c' if self.first() == 0 => self.who(said),

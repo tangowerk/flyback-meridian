@@ -142,6 +142,8 @@ pub struct Port {
     ask: Option<Ask>,
     pub out: Vec<Out>,
     pub answer: Option<usize>,
+    /// Until then nobody can have read the question.
+    pub deaf: u64,
     /// Files that the line reads, so that it doesn't write into them.
     pub reads: Vec<String>,
     /// Files that the line writes at this moment.
@@ -494,7 +496,16 @@ impl Ctx {
 
     /// Waits for a person. Going back or another line ends the command instead.
     pub async fn ask(&self, text: String, buttons: &[&str]) -> usize {
-        self.port.borrow_mut().answer = None;
+        self.ask_later(text, buttons, 0).await
+    }
+
+    /// The same, but deaf for the first `us`: somebody else has chosen the moment, and the person may be typing.
+    pub async fn ask_later(&self, text: String, buttons: &[&str], us: u64) -> usize {
+        {
+            let mut port = self.port.borrow_mut();
+            port.answer = None;
+            port.deaf = port.now.saturating_add(us);
+        }
         self.out(Out::Question { text, buttons: buttons.iter().map(|b| String::from(*b)).collect() });
         poll_fn(|_| self.port.borrow_mut().answer.take().map_or(Pending, Ready)).await
     }

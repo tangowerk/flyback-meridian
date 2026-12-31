@@ -337,9 +337,9 @@ pub fn table_at(address: usize) -> u64 {
     address as u64 | TABLE
 }
 
-/// One of 16 entries that belong together, for a piece of 64 KB.
+/// One of 16 entries that belong together, for a piece of 64 KB. What can be written to is never run, whatever is asked for.
 pub fn tool_page(address: usize, write: bool, run: bool) -> u64 {
-    page(address) | TOGETHER | FOR_ALL | NOT_BY_KERNEL | if write { 0 } else { READ_ONLY } | if run { 0 } else { NOT_BY_GUESTS }
+    page(address) | TOGETHER | FOR_ALL | NOT_BY_KERNEL | if write { 0 } else { READ_ONLY } | if run && !write { 0 } else { NOT_BY_GUESTS }
 }
 
 /// Everything about this tool's map that the cores remember is gone.

@@ -61,6 +61,14 @@ pub fn is_open(path: &str, changes: bool) -> bool {
     !is(first, &CLOSED) && !at_home(&[APPS]) && (!changes || second.is_some() && !is(first, &KEPT) && !at_home(&RUNS))
 }
 
+/// Whether there is a name like `AUTOEX~1.SH` in the path: a FAT card has it beside a longer one, which may be one that is closed.
+pub fn is_short(path: &str) -> bool {
+    path.split('/').any(|name| {
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        stem.len() <= 8 && stem.rsplit_once('~').is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 impl Wish {
     /// The file or folder that it is about.
     pub fn file(&self) -> Option<&str> {
@@ -98,6 +106,13 @@ mod tests {
         }
         for file in ["", "..", "a/b", "./..", "./../x", "./a/../../b", "./a//b", "./a/", "//x", "/x/..", "/system./x", "/system /x", "/a\\b", "./a:b", "./a\nb", "*", "/x/."] {
             assert_eq!(Reach::of(file), None, "{file}");
+        }
+    }
+
+    #[test]
+    fn short_names() {
+        for (path, short) in [("/home/AUTOEX~1.SH", true), ("/home/bin~12", true), ("/A~1/x", true), ("/home/a~b.txt", false), ("/home/notes~", false), ("/home/my notes ~1.txt", false), ("/home/x", false)] {
+            assert_eq!(is_short(path), short, "{path}");
         }
     }
 

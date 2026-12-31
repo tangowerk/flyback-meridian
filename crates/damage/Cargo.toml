@@ -26,6 +26,7 @@ luneo-beam-home = { path = "../beam" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-net = { path = "../net" }
 luneo-beam-pictures = { path = "../pictures" }
+luneo-beam-process = { path = "../process" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-record = { path = "../record" }
 luneo-beam-remote = { path = "../remote" }

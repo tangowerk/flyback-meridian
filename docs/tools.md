@@ -71,7 +71,7 @@ A program sees and changes without a question
 - its own folder, `/home/tools/NAME`: that is `$HOME` for it, and it is made when something is first written there,
 - files in `/tmp` that it has made itself, and the names (not the contents) in the folder one is in.
 
-For everything else the shell asks once, and Beam keeps the answer for this one program; a new version of the file asks again. `allow` shows what was said, `allow hello yes`, `no` or `ask` changes it. Where
+For everything else the shell asks once (Enter alone says "Not now"), and Beam keeps the answer for this one program; a new version of the file asks again. `allow` shows what was said, `allow hello yes`, `no` or `ask` changes it. Where
 nobody can be asked, in a line that comes over SSH or at the start, it doesn't get the file and says so. Not even then does it write into Beam's own files (`/system`), `/apps`, `/saves`,
 `/home/bin`, `/home/autoexec.sh` or what the Pi starts from; keys and passwords it never reads.
 

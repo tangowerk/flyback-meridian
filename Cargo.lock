@@ -747,6 +747,7 @@ dependencies = [
  "luneo-beam-menu",
  "luneo-beam-net",
  "luneo-beam-pictures",
+ "luneo-beam-process",
  "luneo-beam-proto",
  "luneo-beam-record",
  "luneo-beam-remote",
