@@ -11,7 +11,7 @@ rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>
 flags="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --remap-path-prefix=$HOME=/home/user"
 # Those that compute much have a profile of their own (crates/apps/profile, made by scripts/profile.sh). LUNEO_BEAM_APPS_PROFILE= builds without.
 profile=${LUNEO_BEAM_APPS_PROFILE-$PWD/crates/apps/profile/apps.profdata}
-busy="neogeo pc"
+busy="neogeo nes pc"
 . scripts/profile-use.sh
 profile_use "$profile"
 use="$use --cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
@@ -26,6 +26,7 @@ player 1.0
 viewer 1.0
 neogeo 1.0
 vectrex 1.0 small
+nes 1.0 small
 pc 1.1 small
 mac 0.1
 radio 1.0 small

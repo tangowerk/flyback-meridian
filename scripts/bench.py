@@ -28,6 +28,8 @@ import keys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IMAGE, STICK = ROOT / "target/bench.img", ROOT / "target/bench-stick.bin"
 TOOL = ROOT / "target/release/beam-update"
+# Those of them that are apps, see `System::has_left`.
+LEFT = ("nes",)
 GAMES = {"c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img", "pc32": "/games/pc/heavy32.img", "nes": "/games/nes/heavy.nes"}
 # Red as long as the fire button of the first controller is down, two pictures later for the C64 and the Amiga, one for the NES.
 LAGS = {"c64": "/games/c64/lag.prg", "amiga": "/games/amiga/lag.adf", "nes": "/games/nes/lag.nes"}
@@ -42,9 +44,10 @@ def make_stick():
         files.mkdir()
         subprocess.run(["cargo", "run", "--quiet", "--release", "-p", "luneo-beam-emu-check", "--example", "bench", files], cwd=ROOT, check=True)
         (files / "saves").mkdir()
+        subprocess.run([ROOT / "scripts/apps.sh", *LEFT], check=True, stdout=subprocess.DEVNULL)
         # The helper that believes scripts/fake_tls.py, and the PC, if somebody has built them (scripts/apps.sh).
         (files / "apps").mkdir()
-        for app in (ROOT / "target/apps-test/https.app", ROOT / "target/apps/pc.app"):
+        for app in (*(ROOT / f"target/apps/{name}.app" for name in LEFT), ROOT / "target/apps-test/https.app", ROOT / "target/apps/pc.app"):
             if app.exists():
                 shutil.copy(app, files / "apps")
         (files / "beam-home.txt").write_text(f"id: {1:032x}\ndisk: BENCH\n")

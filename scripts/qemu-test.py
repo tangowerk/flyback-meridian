@@ -450,7 +450,11 @@ CARD_FILES = f"{CARD}@@1048576"
 SD = ("-drive", f"if=sd,format=raw,file={CARD}")
 
 
-def make_card(card=CARD, mb=64):
+# Systems that kernels up to 0.2.0 had in themselves (`System::has_left`), so every card has them.
+LEFT = ("nes",)
+
+
+def make_card(card=CARD, mb=64, apps=LEFT):
     card.unlink(missing_ok=True)
     with card.open("wb") as f:
         f.truncate(mb << 20)
@@ -458,12 +462,13 @@ def make_card(card=CARD, mb=64):
     subprocess.run(["mkfs.fat", "-F", "32", "-s", "1", "--offset", "2048", card, str((mb * 2048 - 2048) // 2)], check=True,
                    stdout=subprocess.DEVNULL)
     subprocess.run(["mcopy", "-i", f"{card}@@1048576", ROOT / "boot/config.txt", ROOT / "target/kernel8.img", "::"], check=True)
+    if apps:
+        bring_app(card, *apps)
 
 
 def add_commands(card):
     """The shell's commands that aren't in the kernel."""
-    subprocess.run(["mmd", "-D", "s", "-i", f"{card}@@1048576", "::apps"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["mcopy", "-D", "o", "-i", f"{card}@@1048576", ROOT / "target/apps/commands.app", "::apps/"], check=True)
+    bring_app(card, "commands")
 
 
 def card_file(name):
@@ -607,7 +612,7 @@ def test_bring():
     card, key = f"{BRING_CARD}@@1048576", ROOT / "target/test.key"
     extra = ("-drive", f"if=sd,format=raw,file={BRING_CARD}")
     trial = (*extra, *device_tree(1, 1700000000))
-    make_card(BRING_CARD)
+    make_card(BRING_CARD, apps=())
     names = lambda: {pathlib.PurePath(line).name for line in subprocess.run(["mdir", "-b", "-i", card, "::apps"], check=True, stdout=subprocess.PIPE, text=True).stdout.split()}
     content = lambda name: subprocess.run(["mtype", "-i", card, f"::{name}"], check=True, stdout=subprocess.PIPE).stdout
     app = lambda name: (ROOT / f"target/apps/{name}.app").read_bytes()
@@ -619,7 +624,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "vectrex", "weather", "ringlet")}
+        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "vectrex", "weather", "ringlet", *LEFT)}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -699,6 +704,72 @@ def test_bring():
             ask("remarks|/apps", 'Ok("neogeo: the card had no room for the one of the last update. Make some, then update again')
 
         run("an app was left out", "keys", "ready", says, extra)
+
+
+LEFT_CARD = ROOT / "target/test-left-card.img"
+
+
+def test_left():
+    """The systems that kernels up to 0.2.0 had in themselves: one that comes without their apps doesn't become permanent, unless this card has had them."""
+    card = f"{LEFT_CARD}@@1048576"
+    extra = ("-drive", f"if=sd,format=raw,file={LEFT_CARD}")
+    trial, usual = ((*extra, *device_tree(n, 1700000000)) for n in (1, 0))
+    make_card(LEFT_CARD, apps=())
+    image = lambda command, *args: subprocess.run([command, "-i", card, *args], check=True, stdout=subprocess.PIPE).stdout
+    is_noted = lambda: "apart.txt" in image("mdir", "-b", "::system").decode()
+    config = image("mtype", "::config.txt")
+    with tempfile.TemporaryDirectory() as tmp:
+        (new := pathlib.Path(tmp, "tryboot.txt")).write_bytes(config.replace(b"kernel8.img", b"kernelb.img"))
+        image("mcopy", new, "::")
+        (large := pathlib.Path(tmp, "nes.app")).write_bytes((ROOT / f"target/apps/{LEFT[0]}.app").read_bytes()[:-1])
+        files = [f"{name}.app" for name in sorted(LEFT)]
+        are = ", ".join(files) + (" is missing: update Beam again, or copy it into /apps" if len(files) == 1 else " are missing: update Beam again, or copy them into /apps")
+
+        def fails(why, _, wait, port):
+            assert wait(f"trial: {why}"), "it doesn't say why"
+            assert wait("going back", timeout=30) and wait("luneo-beam 0", 2, timeout=20), "it stays"
+
+        def tells(why, _, wait, port):
+            answered, ask = asker(wait, port)
+            assert wait(why), "nobody is told"
+            ask("remarks|/apps", f'Ok("{why}')
+
+        assert b"kernelb.img" in image("mtype", "::tryboot.txt") and b"kernelb.img" not in config, config
+        run("a trial without the apps", "keys", "started from Trial", functools.partial(fails, are), trial)
+        bring_app(LEFT_CARD, *LEFT)
+        image("mcopy", "-D", "o", large, f"::apps/{LEFT[0]}.app")
+        run("a trial with one that is damaged", "keys", "started from Trial", functools.partial(fails, f"{LEFT[0]}.app is damaged: copy it again"), trial)
+        assert image("mtype", "::config.txt") == config, "it became permanent"
+        # By hand onto the card nothing is on trial.
+        run("damaged without a trial", "keys", "started from Card", functools.partial(tells, f"{LEFT[0]}.app is damaged: copy it again"), usual)
+        assert not is_noted(), "noted without them"
+        bring_app(LEFT_CARD, *LEFT)
+        run("a trial with the apps", "keys", "started from Trial", lambda _, wait, port: wait("is permanent") and time.sleep(2), trial)
+        assert b"kernelb.img" in image("mtype", "::config.txt") and is_noted()
+        # Whoever removes them now wanted that, and gets the next update.
+        image("mdel", *(f"::apps/{name}" for name in files))
+        new.write_bytes(config)
+        image("mcopy", "-D", "o", new, "::")
+        run("they were removed", "keys", "started from Trial", lambda _, wait, port: wait("is permanent"), trial)
+        assert b"kernelb.img" not in image("mtype", "::config.txt")
+        # A receiver that took no apps: they come while the kernel is on trial.
+        image("mdel", "::system/apart.txt")
+        new.write_bytes(config.replace(b"kernel8.img", b"kernelb.img"))
+        image("mcopy", "-D", "o", new, "::")
+        packed = [pathlib.Path(tmp, f"{name}.update") for name in LEFT]
+        for name, to in zip(LEFT, packed):
+            subprocess.run([ROOT / "target/release/beam-update", "pack", "--key", ROOT / "target/test.key", to, "--app", ROOT / f"target/apps/{name}.app"], check=True)
+
+        def late(_, wait, port):
+            assert wait(f"trial: {are}"), "it doesn't wait for them"
+            said = subprocess.run([ROOT / "target/release/beam-update", "send", *packed, f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
+            assert said.count("is on the card") == len(LEFT), said
+            assert wait("is permanent"), "it doesn't stay"
+            time.sleep(2)
+
+        run("they come during the trial", "keys", "started from Trial", late, trial)
+        assert b"kernelb.img" in image("mtype", "::config.txt") and is_noted()
+    check_card(LEFT_CARD, cut=True)
 
 
 MENU_CARD = ROOT / "target/test-menu-card.img"
@@ -4406,11 +4477,8 @@ def test_harddisk():
 
 def bring_app(card, *names):
     """Puts apps on the card as files, which go before those that are built in."""
-    with tempfile.TemporaryDirectory() as tmp:
-        (apps := pathlib.Path(tmp, "apps")).mkdir()
-        for name in names:
-            shutil.copy(ROOT / f"target/apps/{name}.app", apps)
-        subprocess.run(["mcopy", "-s", "-i", f"{card}@@1048576", apps, "::"], check=True)
+    subprocess.run(["mmd", "-D", "s", "-i", f"{card}@@1048576", "::apps"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["mcopy", "-D", "o", "-i", f"{card}@@1048576", *(ROOT / f"target/apps/{name}.app" for name in names), "::apps/"], check=True)
 
 
 def test_viewer():
@@ -9716,7 +9784,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -9733,7 +9801,7 @@ os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
-NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
+NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring", "left")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
@@ -9748,6 +9816,8 @@ if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "br
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 elif {"autoexec", "classics", "story", "aside", "tools"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", "commands"], check=True, stdout=subprocess.DEVNULL)
+if sys.argv[1:]:
+    subprocess.run([ROOT / "scripts/apps.sh", *LEFT], check=True, stdout=subprocess.DEVNULL)
 if "vectrex" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "vectrex"], check=True, stdout=subprocess.DEVNULL)
 if not sys.argv[1:] or "https" in sys.argv[1:]:

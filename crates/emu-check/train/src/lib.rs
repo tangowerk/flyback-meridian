@@ -217,7 +217,7 @@ fn play(system: System, name: &str, data: &[u8]) {
         if let Some(video) = report.video.filter(|_| i % 40 == 39) {
             let picture = host.canvas.borrow();
             // Not for the apps' profile, for they don't draw.
-            if !reads {
+            if system.is_built_in() {
                 draw(&picture[..video.width * video.height], (video.width, video.height), &mut page);
             }
             sum.add(picture[..video.width * video.height].iter().chain(&page).flat_map(|p| p.to_le_bytes()));

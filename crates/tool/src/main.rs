@@ -149,11 +149,17 @@ fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, w
         return if there.is_some() { Ok(()) } else { Err("the receiver is too old to take apps: copy them into /apps on its card".into()) };
     };
     println!("{}", exchange(address, package)?);
+    // The new kernel may take them, and on trial already: one that misses what the old one had in itself doesn't stay.
+    let mut brought = there.is_some();
     if wait {
-        wait_for(address, build)?;
+        wait_for(address, build, || {
+            if !brought && let Ok(Some(there)) = self::there(address) {
+                bring(&there);
+                brought = true;
+            }
+        })?;
     }
-    if there.is_none() {
-        // The new kernel may take them.
+    if !brought {
         match if wait { self::there(address)? } else { None } {
             Some(there) => {
                 bring(&there);
@@ -301,8 +307,8 @@ fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
 }
 
 /// Until the receiver runs this build for good, or an old one again.
-fn wait_for(address: &str, build: u64) -> Result<()> {
-    let end = Instant::now() + Duration::from_secs(120);
+fn wait_for(address: &str, build: u64, mut on_trial: impl FnMut()) -> Result<()> {
+    let mut end = Instant::now() + Duration::from_secs(120);
     let mut last = String::new();
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(500));
@@ -314,7 +320,12 @@ fn wait_for(address: &str, build: u64) -> Result<()> {
         }
         // Before the restart the answer is the same as when the old kernel is back, so only `card` counts.
         if state.starts_with("OK card ") && !last.is_empty() {
-            return Err(format!("the new kernel did not work, the old one is back ({state})").into());
+            return Err(format!("the new kernel did not stay, the old one is back ({state}). beam-update log {address} says why").into());
+        }
+        if state.starts_with("OK trial ") {
+            let begun = Instant::now();
+            on_trial();
+            end += begun.elapsed();
         }
         last = state;
     }
