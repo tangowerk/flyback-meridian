@@ -335,6 +335,8 @@ impl Jobs {
             self.tidy = Some(Side::new(main, async move |ctx: Ctx| {
                 ctx.port.borrow_mut().unfinished = left.clone();
                 for path in left {
+                    // What was copied before it is to stay.
+                    let _ = ctx.settle(&path).await;
                     // Nobody has it any more, or nobody can take it away.
                     let _ = ctx.remove(&path).await;
                 }

@@ -336,7 +336,7 @@ impl Shell {
             self.held = Some(self.port.borrow().now);
             return;
         }
-        if !matches!(button, Button::Ok | Button::Back) {
+        if !matches!(button, Button::Ok | Button::Back | Button::More) {
             self.keyboard.hold(Held::Button(button));
         }
         self.push(button);
@@ -1176,6 +1176,10 @@ impl Shell {
     }
 
     fn push(&mut self, button: Button) {
+        let has_files = self.port.borrow().call.as_ref().is_some_and(|c| c.is_files);
+        if matches!(button, Button::Mark | Button::More) && (!has_files || self.is_bar_open() || self.waits_for_page()) {
+            return;
+        }
         if self.is_bar_open() || self.waits_for_page() {
             return self.press(match button {
                 Button::Up => Key::Up { shift: false },
@@ -1186,6 +1190,7 @@ impl Shell {
                 Button::PageDown => Key::PageDown,
                 Button::Ok => Key::Enter,
                 Button::Back => Key::Escape,
+                Button::Mark | Button::More => return,
             });
         }
         if self.transcript().starting {
@@ -1220,13 +1225,19 @@ impl Shell {
             Button::Right => self.edit(Key::Right { word: false }),
             Button::PageUp => self.page(true),
             Button::PageDown => self.page(false),
+            Button::Mark | Button::More => (),
             Button::Ok | Button::Back => self.enter(true),
         }
         self.sync();
     }
 
     fn write_button(&mut self, button: Button) {
+        let has_files = !self.answers.is_question() && self.port.borrow().call.as_ref().is_some_and(|c| c.is_files);
         let key = match button {
+            // The shoulders: a pad has left and right for a page.
+            Button::PageUp | Button::PageDown if has_files => Key::Tab { back: false },
+            Button::Mark => Key::Insert,
+            Button::More => Key::F(9),
             Button::Up => Key::Up { shift: false },
             Button::Down => Key::Down { shift: false },
             Button::Left => Key::Left { word: false },

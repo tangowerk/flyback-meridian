@@ -1519,14 +1519,14 @@ async fn again(ctx: &Ctx, done: &mut Done, mut why: String) -> Res<bool> {
 async fn redo(ctx: &Ctx, done: &mut Done) -> Res<()> {
     let all = done.fresh.as_ref().map(|f| f.all.clone()).unwrap_or_default();
     let (files, bytes) = (done.files, done.bytes);
-    let mut made = String::new();
     for (from, to) in all {
-        let folder = if from.is_some() { path::parent(&to) } else { &to };
-        if folder != "/" {
-            crate::unzip::way(ctx, folder, &mut made).await?;
+        let there = ctx.look(&to).await?;
+        if from.is_none() && there.is_none() {
+            // Only what was made here: the disk itself has to be there.
+            ctx.make_folder(&to).await.map_err(|f| says(&to, &f))?;
         }
         if let Some(from) = from {
-            let over = ctx.look(&to).await?.is_some();
+            let over = there.is_some();
             let result = copy_file(ctx, &from, &to, over, done).await;
             (done.files, done.bytes) = (files, bytes);
             result?;

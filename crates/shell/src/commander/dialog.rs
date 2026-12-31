@@ -158,6 +158,7 @@ impl Dialog {
         match key {
             Key::Enter => return if self.choices() == 0 { Said::No } else { Said::Yes(self.at) },
             Key::Escape | Key::F(10) => return Said::No,
+            Key::F(9) if !self.list.is_empty() => return Said::No,
             Key::Up => self.step(-1),
             Key::Down | Key::Tab => self.step(1),
             Key::Left if self.list.is_empty() => self.step(-1),

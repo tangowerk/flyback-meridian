@@ -744,7 +744,7 @@ impl Menu {
             button => button,
         };
         match button {
-            Button::Middle => return None,
+            Button::Middle | Button::Mark | Button::More => return None,
             Button::VolumeUp | Button::VolumeDown => return self.volume(button == Button::VolumeUp, now),
             Button::Mute => {
                 self.muted = !self.muted;

@@ -135,6 +135,8 @@ pub struct Commander {
     /// A line for the shell, after which it comes back.
     line: Option<String>,
     ends: bool,
+    /// It ends as soon as what a stopped job left is taken away.
+    stops: bool,
 }
 
 /// `folders`: where the panes are to be, else as the last time.
@@ -211,6 +213,7 @@ impl Commander {
             drag: None,
             line: None,
             ends: false,
+            stops: false,
         }
     }
 
@@ -265,7 +268,7 @@ impl Commander {
                     Some(did) => self.did(did).await,
                 }
             }
-            if self.ends {
+            if self.ends || self.stops && !self.jobs.is_busy() {
                 return;
             }
             poll_fn(|context| {
@@ -422,7 +425,7 @@ impl Commander {
                     p.reload(&self.ctx, None);
                 }
             }
-        } else if self.now() >= self.watched + WATCH {
+        } else if self.disks.is_none() || self.now() >= self.watched + WATCH {
             self.watching = Some(Side::new(&self.ctx, async move |ctx: Ctx| others(&ctx).await));
         }
     }
@@ -849,8 +852,7 @@ impl Commander {
                     while !self.jobs.all.is_empty() {
                         self.jobs.stop(&self.ctx, 0);
                     }
-                    // What was begun goes away with the command.
-                    self.ends = true;
+                    self.stops = true;
                 }
             }
             Then::Mark(on) => self.mark(Some(on), Some(typed)).await,
@@ -1107,6 +1109,9 @@ impl Commander {
                 let row = self.panes[side].top + row;
                 let p = &mut self.panes[side];
                 if row >= p.view.len() {
+                    if button == MouseButton::Right {
+                        self.menu();
+                    }
                     return;
                 }
                 p.cursor = row;

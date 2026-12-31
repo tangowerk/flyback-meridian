@@ -651,8 +651,10 @@ impl Untaring<'_> {
                     return Ok(());
                 }
             };
-            let progress = &mut ctx.port.borrow_mut().progress;
-            (progress.name, progress.files, progress.size) = (path::name(name).into(), self.done.files, 0);
+            {
+                let progress = &mut ctx.port.borrow_mut().progress;
+                (progress.name, progress.files, progress.size) = (path::name(name).into(), self.done.files, 0);
+            }
             self.goes = Goes::To(Pen::on(ctx, &to, over, piece(&to)).await);
         }
         if take.tells {
