@@ -166,7 +166,7 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
         0 if size == 3 || high == 7 || code & 0x3F == 0x3C => other,
         0 => of(Alu([OR, AND, SUB, ADD, OR, EOR, CMP, CMP][high as usize]), size),
         // The second address comes from a register that the first one changes.
-        1..=3 if way != 1 && matches!(o.a.kind, POST | PRE) && is_memory(&o.b) && (o.b.reg == o.a.reg || o.b.index == o.a.reg) => other,
+        1..=3 if way != 1 && matches!(o.a.kind, POST | PRE) && is_memory(&o.b) && (o.b.reg == o.a.reg && o.b.kind != DISP || o.b.index == o.a.reg) => other,
         n @ 1..=3 => of(if way == 1 { MovA } else { Mov }, [0, 0, 2, 1][n as usize]),
         4 => match code {
             _ if code & 0xFF8 == 0x9C0 => of(Ext(0), 2),
@@ -1400,7 +1400,9 @@ impl<B: Bus> One<'_, B> {
             let at = self.address(a, AT);
             self.find(at, 1 << size, false);
             self.a.ldr_at(size, VALUE, MEM, PLACE);
-            let to = self.address(b, AT);
+            // MOVE.L (A7)+,(A7), by which a function gives its result: the register has changed already.
+            let by = if b.reg != a.reg { 0 } else if a.kind == POST { a.disp } else if a.kind == PRE { a.disp.wrapping_neg() } else { 0 };
+            let to = self.address(&Ea { disp: b.disp.wrapping_add(by), ..*b }, AT);
             self.find(to, 1 << size, true);
             // As it lies there.
             self.a.str_at(size, VALUE, MEM, PLACE);

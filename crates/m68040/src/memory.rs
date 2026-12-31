@@ -455,6 +455,12 @@ impl<B: Bus> Cpu<B> {
         }
     }
 
+    /// Whatever is known of the page at this address, also if it has 8 KB.
+    pub(crate) fn forget_page(&mut self, at: u32) {
+        let n = (at >> 12 & 0xFE) as usize;
+        (0..ENTRIES).step_by(WRITE).flat_map(|table| [table + n, table + n + 1]).for_each(|i| self.tlb[i] = Entry::none(i));
+    }
+
     /// Code was decoded in this page of `mem`: every write to it has to be seen from now on.
     pub(crate) fn forget_writes(&mut self, page: u32) {
         for table in [WRITE, USER + WRITE] {

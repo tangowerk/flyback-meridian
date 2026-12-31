@@ -141,7 +141,8 @@ pub(crate) fn ptest<B: Bus>(c: &mut Cpu<B>, o: &Op<B>) -> Done {
     c.privileged(o)?;
     let (at, write) = (c.reg(o.a.reg), o.code & 0x20 == 0);
     c.test_page(at, write, Space { user: c.dfc & 4 == 0, code: c.dfc & 3 == 2 });
-    c.remap();
+    // It is looked up anew, but whoever has changed the tables has to say so with PFLUSH. The Macintosh asks thousands of times in a second.
+    c.forget_page(at);
     Some(())
 }
 
