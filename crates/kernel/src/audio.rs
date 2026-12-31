@@ -74,12 +74,18 @@ static TAPPED: Global<[Sample; TAP]> = Global::new([[0; 2]; TAP]);
 
 /// Events that nobody has heard yet, a bit each.
 static TOLD: AtomicU32 = AtomicU32::new(0);
+/// When this kernel began, in seconds: the timer goes on from one kernel to the next.
+static BEGAN: AtomicU32 = AtomicU32::new(0);
 /// What is plugged in when Beam starts, or comes soon after that, is nothing new.
-const SETTLED_US: u64 = 12_000_000;
+const SETTLED_S: u32 = 12;
+
+fn seconds() -> u32 {
+    (time::micros() / 1_000_000) as u32
+}
 
 /// Something has happened that can be heard, soon: for all parts of the kernel. The same twice in one turn is one.
 pub fn tell(event: Event) {
-    let is_there_already = matches!(event, Event::DiskIn | Event::DiskOut | Event::ControllerIn | Event::ControllerOut) && time::micros() < SETTLED_US;
+    let is_there_already = matches!(event, Event::DiskIn | Event::DiskOut | Event::ControllerIn | Event::ControllerOut) && seconds().wrapping_sub(BEGAN.load(Relaxed)) < SETTLED_S;
     if !is_there_already {
         TOLD.fetch_or(1 << event as u8, Relaxed);
     }
@@ -182,7 +188,7 @@ impl Audio {
             gain: FULL,
             gain_to: FULL,
             player: Player::new(),
-            desk: Desk::new(),
+            desk: { BEGAN.store(seconds(), Relaxed); Desk::new() },
             hardware,
             played: 0,
             written: RING as u64,

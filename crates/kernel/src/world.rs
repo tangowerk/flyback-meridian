@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, zipped};
+use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, zipped};
 use alloc::{borrow::Cow, boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
@@ -11,7 +11,7 @@ use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
-use luneo_beam_menu::{Age, MODEM_SOUNDS, Menu, SOUND_OUTS, SoundOut};
+use luneo_beam_menu::{Age, BAUD_STANDARD, BAUDS, MODEM_SOUNDS, Menu, SOUND_OUTS, Settings, SoundOut};
 use luneo_beam_net::Lines;
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
 use luneo_beam_signal::output::{Chosen, Output};
@@ -23,7 +23,7 @@ const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
 /// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
-const SETTINGS: [&str; 10] = ["volume", "letters", "keyboard", "effect", "drive-sound", "system-sound", "modem-sound", "sound-out", "bluetooth", "autoexec"];
+const SETTINGS: [&str; 11] = ["volume", "letters", "keyboard", "effect", "drive-sound", "system-sound", "modem-sound", "baud", "sound-out", "bluetooth", "autoexec"];
 
 /// What stays from one turn to the next.
 pub struct Beam {
@@ -51,12 +51,21 @@ pub struct Beam {
     pub lines: Lines,
     /// What is wanted of the radio, and what it has found.
     pub radio: Rc<RefCell<Desk>>,
+    /// A kernel for tests, or QEMU: text is there at once until somebody sets a speed, as no test has time to wait for it.
+    pub tested: bool,
+}
+
+impl Beam {
+    /// The speed of the shell's screen that holds now, one of `BAUDS`.
+    pub fn baud(&self, settings: &Settings) -> usize {
+        if self.tested { 0 } else { settings.baud.unwrap_or(BAUD_STANDARD) }
+    }
 }
 
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken), radio: Rc::default() }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -1205,6 +1214,7 @@ impl World for Turn<'_> {
             "drive-sound" => Some(Setting { value: settings.drive_sound as i32, min: 0, max: luneo_beam_emu::DRIVE_SOUNDS.len() as i32 - 1, words: &luneo_beam_emu::DRIVE_SOUNDS }),
             "system-sound" => Some(Setting { value: settings.system_sound as i32, min: 0, max: LEVELS.len() as i32 - 1, words: &LEVELS }),
             "modem-sound" => Some(Setting { value: settings.modem_sound as i32, min: 0, max: MODEM_SOUNDS.len() as i32 - 1, words: &MODEM_SOUNDS }),
+            "baud" => Some(Setting { value: self.beam.baud(settings) as i32, min: 0, max: BAUDS.len() as i32 - 1, words: &BAUDS }),
             "bluetooth" => Some(Setting { value: settings.bluetooth as i32, min: 0, max: 1, words: &["off", "on"] }),
             "autoexec" => Some(Setting { value: settings.autoexec as i32, min: 0, max: 1, words: &["off", "on"] }),
             "sound-out" => Some(Setting { value: settings.sound_out as i32, min: 0, max: SOUND_OUTS.len() as i32 - 1, words: &SOUND_OUTS }),
@@ -1229,6 +1239,10 @@ impl World for Turn<'_> {
             "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
             "system-sound" => self.menu.change(now, |s| s.system_sound = Level::ALL[value as usize]),
             "modem-sound" => self.menu.change(now, |s| s.modem_sound = value as usize),
+            "baud" => {
+                self.beam.tested = false;
+                self.menu.change(now, |s| s.baud = Some(value as usize));
+            }
             "bluetooth" => self.menu.change(now, |s| s.bluetooth = value == 1),
             "autoexec" => self.menu.change(now, |s| s.autoexec = value == 1),
             "sound-out" => self.menu.change(now, |s| s.sound_out = SoundOut::ALL[value as usize]),

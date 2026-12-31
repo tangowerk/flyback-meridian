@@ -1,6 +1,7 @@
 //! Writes made-up transcripts as pictures, as they look on the display: render DIR [MODE ...]
 //! With `--exact NAME MODE FILE` only one, pixel by pixel as the receiver has it.
 
+use luneo_beam_home::Limit;
 use luneo_beam_proto::{Mode, dither};
 use luneo_beam_term::{Screen, sample};
 use std::{io::Write, path::Path, sync::Arc};
@@ -8,7 +9,9 @@ use std::{io::Write, path::Path, sync::Arc};
 fn page(name: &str, mode: Mode, large: bool, pointer: Option<(i32, i32)>) -> Vec<u32> {
     let mut screen = Screen::new(mode, large, Arc::default());
     screen.pointer = pointer;
-    screen.show(&sample::transcript(name), 0);
+    // Half of it is there, on a slow line.
+    screen.limit = (name == "slow").then_some(Limit { block: 1, part: 0, line: 1, letters: 9 });
+    screen.show(&sample::transcript(if name == "slow" { "files" } else { name }), 0);
     let mut pixels = vec![0; mode.width() * mode.height()];
     pixels.chunks_mut(mode.width()).enumerate().for_each(|(y, line)| screen.draw(y, line));
     pixels
@@ -39,7 +42,7 @@ fn main() {
         let tall = 960;
         let wide = if of.is_scart() { tall * 4 / 3 } else { tall * 16 / 9 };
         for large in [false, true] {
-            for name in sample::NAMES {
+            for name in sample::NAMES.into_iter().chain(["slow"]) {
                 let pixels = page(name, of, large, (name == "machine").then_some((w as i32 / 2, h as i32 / 3)));
                 let out: Vec<u32> = (0..tall * wide).map(|i| pixels[i / wide * h / tall * w + i % wide * w / wide]).collect();
                 save(&dir.join(format!("{mode}-{}-{name}.ppm", if large { 40 } else { 80 })), wide, &out);

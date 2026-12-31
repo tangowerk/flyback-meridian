@@ -7633,6 +7633,7 @@ def test_ssh():
 
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
 KEYBOARD_CARD = ROOT / "target/qemu-keyboard.img"
+SLOW_CARD = ROOT / "target/qemu-slow.img"
 LATE_CARD = ROOT / "target/test-late-card.img"
 
 
@@ -7717,6 +7718,42 @@ def test_keyboard():
     log = start(True, knows)
     assert "settings 3\n" in log.replace("\r", "") and new not in log and asked not in log
     KEYBOARD_CARD.unlink()
+
+
+def test_slow_text():
+    """A terminal of 300 baud, which a kernel for tests is only once somebody wants it: no other test waits for text."""
+    make_card(SLOW_CARD)
+
+    def lit(qmp_path):
+        screenshot(qmp_path, "qemu-slow")
+        data = (ROOT / "target/qemu-slow.ppm").read_bytes()
+        return sum(b > 100 for b in data[-3 * 720 * 400::3])
+
+    def slow(qmp_path, wait, port):
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        press, (_, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
+        ask("setting|baud", 'Ok("Some(Setting { value: 0, min: 0, max: 4')
+        press("=2c")
+        assert wait("post: over"), "the start was never told to its end"
+        press(*typed("baud 300"), ENTER)
+        assert wait("settings 1 saved"), "not saved"
+        ask("setting|baud", 'Ok("Some(Setting { value: 1')
+        press(*typed("clear"), ENTER, "@0.5", *typed("help ls"), ENTER, "@1")
+        first = lit(qmp_path)
+        time.sleep(3)
+        second = lit(qmp_path)
+        # Any key shows the rest: shift is none, and a letter is also typed.
+        press("=1b", "@1")
+        third = lit(qmp_path)
+        time.sleep(1)
+        assert first * 1.2 < second < third * 0.9, (first, second, third)
+        assert abs(lit(qmp_path) - third) < third * 0.1, "something still comes"
+        press("=2a", *typed("baud off"), ENTER)
+        assert wait("settings 2 saved"), "not saved"
+
+    log = run("slow text", "keys", "ready", slow, ("-drive", f"if=sd,format=raw,file={SLOW_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    SLOW_CARD.unlink()
 
 
 def test_late_card():
@@ -8325,7 +8362,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -8406,7 +8443,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_modems, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_modems, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

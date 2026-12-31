@@ -149,6 +149,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             // A path alone does what choosing the thing would do.
             let found = ctx.look(&ctx.whole(&first.text)).await.ok().flatten().filter(|_| words.is_empty() && input.is_none());
+            // In no list: whoever finds it, finds it. A file of that name goes first.
+            if found.is_none() && let Some(caller) = crate::orrery::caller(&first.text) && words.is_empty() && input.is_none() && last && is_seen(ctx) {
+                return crate::orrery::open(ctx, caller).await.map(|()| none());
+            }
             let command = match found.as_ref().map(|f| f.entry.kind) {
                 None => {
                     ctx.port.borrow_mut().failure = Some(127);

@@ -88,6 +88,8 @@ pub struct Settings {
     pub system_sound: Level,
     /// Which calls of the shell are heard, in `MODEM_SOUNDS`.
     pub modem_sound: usize,
+    /// How fast text comes in on the shell's screen, one of `BAUDS`. `None`: as `BAUD_STANDARD`, and nobody has been told yet how to change it.
+    pub baud: Option<usize>,
     /// The radio for controllers and keyboards without a cable.
     pub bluetooth: bool,
     /// `/home/autoexec.sh` runs with the start.
@@ -105,6 +107,15 @@ pub struct Settings {
     made_places: [Option<Place>; MADE],
 }
 
+/// Speeds of the shell's screen as somebody sets them: ten bits for a letter.
+pub const BAUDS: [&str; 5] = ["off", "300", "1200", "2400", "9600"];
+pub const BAUD_STANDARD: usize = 1;
+
+/// Letters in a second, 0: at once.
+pub fn letters_a_second(baud: usize) -> u32 {
+    BAUDS.get(baud).and_then(|b| b.parse().ok()).unwrap_or(0) / 10
+}
+
 impl Default for Settings {
     fn default() -> Self {
         let looks = Effect::ALL.map(Effect::standard);
@@ -113,7 +124,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, bluetooth: false, autoexec: true, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, bluetooth: false, autoexec: true, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -246,6 +257,9 @@ impl Settings {
         if self.modem_sound != 1 {
             let _ = writeln!(t, "modem-sound {}", MODEM_SOUNDS[self.modem_sound.min(2)]);
         }
+        if let Some(baud) = self.baud {
+            let _ = writeln!(t, "baud {}", BAUDS[baud]);
+        }
         if self.bluetooth {
             let _ = writeln!(t, "bluetooth on");
         }
@@ -303,6 +317,7 @@ impl Settings {
                 Some(("drive-sound", word)) => s.drive_sound = DRIVE_SOUNDS.iter().position(|w| *w == word).unwrap_or(DRIVE_SOUND_STANDARD),
                 Some(("system-sound", word)) => s.system_sound = LEVELS.iter().position(|w| *w == word).map_or(Level::Normal, |i| Level::ALL[i]),
                 Some(("modem-sound", word)) => s.modem_sound = MODEM_SOUNDS.iter().position(|w| *w == word).unwrap_or(1),
+                Some(("baud", word)) => s.baud = BAUDS.iter().position(|w| *w == word),
                 Some(("bluetooth", word)) => s.bluetooth = word == "on",
                 Some(("autoexec", word)) => s.autoexec = word != "off",
                 Some(("keyboard", word)) => s.is_new = word == "new",
@@ -437,7 +452,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, bluetooth: true, autoexec: false, is_new: true, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, baud: Some(4), bluetooth: true, autoexec: false, is_new: true, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }

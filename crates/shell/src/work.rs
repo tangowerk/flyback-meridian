@@ -126,6 +126,9 @@ pub struct Port {
     pub page: Option<crate::page::Page>,
     /// The text that is only looked at, on the whole screen.
     pub pager: Option<crate::less::Pager>,
+    /// Somebody sits at the night desk, and how often that one has lost there since the start.
+    pub stage: Option<crate::orrery::Stage>,
+    pub lessons: usize,
     /// The terminal of another computer that has the screen.
     pub call: Option<crate::call::Call>,
     /// A call that is heard while it is made.
