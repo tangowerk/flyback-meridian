@@ -29,6 +29,11 @@ fn is_table(line: &str) -> bool {
 
 /// Breaks between words. What goes on in the next line has the same in front.
 pub fn wrap(line: &str, width: usize, mut out: impl FnMut(String)) {
+    wrap_to(line, width, &mut out);
+}
+
+/// Only once in the kernel, whoever takes the lines.
+fn wrap_to(line: &str, width: usize, out: &mut dyn FnMut(String)) {
     let width = width.max(4);
     if len(line) <= width {
         return out(line.into());
@@ -69,6 +74,10 @@ pub fn wrap(line: &str, width: usize, mut out: impl FnMut(String)) {
 
 /// The lines of a text. Paragraphs flow anew if they don't fit.
 pub fn flow<'a>(lines: impl IntoIterator<Item = &'a str>, width: usize) -> Vec<String> {
+    flow_all(&mut lines.into_iter(), width)
+}
+
+fn flow_all(lines: &mut dyn Iterator<Item = &str>, width: usize) -> Vec<String> {
     let (mut all, mut open): (Vec<String>, Option<String>) = (Vec::new(), None);
     // How long the last line was that went into the open one.
     let mut last = 0;

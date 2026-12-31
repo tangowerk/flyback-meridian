@@ -34,6 +34,7 @@ import zipfile
 import zlib
 
 import fake_tls
+import fake_classics
 import fake_web
 import keys
 import smb_test
@@ -3098,6 +3099,68 @@ def test_net():
         for again in (False, True):
             log = run("net ssh again" if again else "net ssh", "keys", "ready", functools.partial(net_ssh, again, folder, server), ("-drive", f"if=sd,format=raw,file={NET_CARD}"))
             assert "PANIC" not in log and "EXCEPTION" not in log
+
+
+CLASSICS_CARD = ROOT / "target/test-classics-card.img"
+
+
+def classics(qmp_path, wait, port):
+    """The old services through the kernel's own network: files both ways, packets that get lost, and the programs that have the whole screen."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    ask("folder|/home", 'Ok("done")')
+    time.sleep(0.5)
+    press(*typed("cd /home"), ENTER)
+    time.sleep(0.5)
+    irc = fake_classics.Irc()
+    ports = fake_classics.start(irc=irc)
+    says = sayer(port)
+    said = says(f"finger kim@10.0.2.2:{ports['finger']}")
+    assert "Login: kim" in said and "\x1b" not in said, said
+    big = fake_classics.BIG
+    says(f"ftp ftp://10.0.2.2:{ports['ftp']}/pub/big.bin", 120)
+    assert says("sha256sum big.bin", 60).split()[0] == hashlib.sha256(big).hexdigest(), "ftp: another file"
+    says(f"tftp 10.0.2.2:{ports['tftp']} get lossy/even.bin", 120)
+    assert says("sha256sum even.bin").split()[0] == hashlib.sha256(big[:4096]).hexdigest(), "tftp: another file"
+    said = says(f"gopher -p gopher://10.0.2.2:{ports['gopher']}/")
+    assert "Weather and tides" in said, said
+    said = says(f"news -s 10.0.2.2:{ports['nntp']} -p comp.sys.tv 101")
+    assert "Grüße" in said, said
+
+    def until(what, good):
+        end = time.monotonic() + 40
+        while not good():
+            assert time.monotonic() < end, f"{what}: {irc.said}"
+            time.sleep(0.1)
+
+    # With the whole screen: a line typed there, one from the server that is answered, and the way out.
+    press(*typed(f"irc -n beamtest 10.0.2.2:{ports['irc']} tv"), ENTER)
+    until("the channel", lambda: "JOIN #tv" in irc.said and any(s.startswith("PONG") for s in irc.said))
+    press(*typed("hello"), ENTER)
+    until("a word", lambda: "PRIVMSG #tv :hello" in irc.said)
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-irc")
+    press(*typed("/quit"), ENTER)
+    until("the end", lambda: "QUIT" in irc.said)
+    time.sleep(1.5)
+    press(*typed(f"gopher 10.0.2.2:{ports['gopher']}"), ENTER)
+    time.sleep(3)
+    screenshot(qmp_path, "qemu-gopher")
+    press(*typed("q"))
+    time.sleep(0.5)
+    # The shell is there again.
+    assert says("echo back") == "back\n"
+    quiet(answered)
+
+
+def test_classics():
+    make_card(CLASSICS_CARD)
+    log = run("classics", "keys", "ready", classics, ("-drive", f"if=sd,format=raw,file={CLASSICS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(CLASSICS_CARD)
 
 
 NAS_CARD = ROOT / "target/test-nas-card.img"
@@ -8331,7 +8394,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -8412,7 +8475,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

@@ -74,7 +74,7 @@ impl Server {
     async fn reply(&mut self, ctx: &Ctx, patience: u64) -> Res<Reply> {
         let end = ctx.port.borrow().now + patience;
         loop {
-            if let Some(reply) = self.replies.next().map_err(|why| self.cable.says(why))? {
+            if let Some(reply) = self.replies.reply().map_err(|why| self.cable.says(why))? {
                 return Ok(reply);
             }
             if self.cable.over {
@@ -715,19 +715,29 @@ pub fn is_address(word: &str) -> bool {
 }
 
 /// Fetches what these addresses mean, a folder as a list. For `curl` and `wget`, too.
-pub async fn fetch(ctx: &Ctx, all: Vec<(Address, To)>, quiet: bool, goes_on: bool) -> Res<Input> {
+/// `code`: how the command ends then, for what curl calls 6 (no such name), 7 (nobody there), 67 (not let in) and 78 (no such file).
+pub async fn fetch(ctx: &Ctx, all: Vec<(Address, To)>, quiet: bool, goes_on: bool, code: fn(i32) -> i32) -> Res<Input> {
     let (own, is_file) = (ctx.clone(), all.iter().all(|a| matches!(a.1, To::File(_)) && !a.0.is_folder()));
     let work = Work::on(async move |tap: Tap| {
         let several = all.len() > 1;
         for (a, to) in all {
             let mut session = Session::new(&own, &tap, quiet);
-            session.come_in(&a).await?;
+            let fails_with = |n| own.port.borrow_mut().failure = Some(code(n));
+            fails_with(6);
+            net::find(&own, &a.host).await.map_err(|why| if why.starts_with(&a.host) { why } else { format!("{}: {why}", a.host) })?;
+            fails_with(7);
+            let (mut server, _) = Server::open(&own, &a.host, a.port).await?;
+            fails_with(67);
+            server.enter(&own, a.user.as_deref().unwrap_or(GUEST), a.password.clone()).await?;
+            session.server = Some(server);
+            fails_with(78);
             if a.is_folder() {
                 let (all, raw) = session.server()?.list(&own, a.path.trim_end_matches(|c| c == '/' && a.path.len() > 1)).await?;
                 tap.rows(if all.is_empty() { raw } else { all.iter().map(|e| shown(e.name.as_bytes()) + if e.is_folder { "/" } else { "" }).collect() }).await;
             } else {
                 session.get(&a.path, &to, several, goes_on).await?;
             }
+            own.port.borrow_mut().failure = None;
             session.obey("quit").await?;
         }
         Ok(())
@@ -781,7 +791,7 @@ pub async fn ftp(ctx: &Ctx, flags: Flags, mut words: Vec<Word>, input: Option<In
                 };
                 Ok((a, to))
             }).collect::<Res<_>>()?;
-            return fetch(ctx, all, quiet, has('C')).await;
+            return fetch(ctx, all, quiet, has('C'), |_| 1).await;
         }
     }
     if input.is_none() && (!ctx.screen || ctx.sure) {

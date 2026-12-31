@@ -228,12 +228,247 @@ class Gopher:
     host = "192.168.7.9"
 
 
-SERVERS = {"ftp": Ftp, "gopher": Gopher}
+class Nntp:
+    """Groups for kim (password secret) and everybody; `private.group` wants a name, `test.slow` hangs up after each article list."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        text = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: "
+        flowed = text + "quoted-printable\r\n\r\nWhat somebody writes with a program of today is one long line for each paragraph, and that has to fit =\r\non every screen.\r\n\r\nGr=C3=BC=C3=9Fe\r\n-- \r\nJo\r\n"
+        latin = "Content-Type: text/plain; charset=iso-8859-1\r\n\r\n".encode() + "Jo wrote:\r\n> What somebody writes\r\n\r\nSch\u00f6n \x1b[2J gesagt.\r\n.with a point\r\n".encode("latin-1")
+        mixed = ("Content-Type: multipart/mixed; boundary=xx\r\n\r\n--xx\r\n\r\nA picture.\r\n--xx\r\nContent-Type: image/png; name=tower.png\r\nContent-Transfer-Encoding: base64\r\n\r\neHg=\r\n--xx--\r\n").encode()
+        self.groups = {
+            "comp.sys.tv": [
+                ("Which tube is the best?", "Jo Smith <jo@a.example>", "<1@a>", "", flowed.encode()),
+                ("=?utf-8?Q?Gr=C3=BC=C3=9Fe?= to all", "=?iso-8859-1?Q?J=F6rg?= <j@a.example>", "<2@a>", "", b"\r\nHello.\r\n"),
+                ("Re: Which tube is the best?", "Ada <ada@a.example>", "<3@a>", "<1@a>", latin),
+                ("Re: Which tube is the best?", "Kim <kim@a.example>", "<4@a>", "<1@a> <3@a>", mixed),
+                ("Scan \x1b[31mlines", "Max <max@a.example>", "<5@a>", "", b"\r\n" + b"".join(b"line %d\r\n" % i for i in range(100))),
+            ],
+            "comp.sys.tv.repair": [("Smoke", "Jo <jo@a.example>", "<9@a>", "", b"\r\nIt is gone.\r\n")],
+            "comp.empty": [], "private.group": [("Secret", "Kim <kim@a.example>", "<10@a>", "", b"\r\nYou may read this.\r\n")],
+            "test.slow": [("Slow", "Jo <jo@a.example>", "<11@a>", "", b"\r\nstill here\r\n")], "test.ever": [("Ever", "Jo <jo@a.example>", "<12@a>", "", b"\r\n")],
+        }
+        self.sent = []
+
+    def head(self, name, i):
+        subject, who, id_, answers, body = self.groups[name][i]
+        return f"Subject: {subject}\r\nFrom: {who}\r\nMessage-ID: {id_}\r\n" + (f"References: {answers}\r\n" if answers else "") + f"Newsgroups: {name}\r\nDate: Thu, {i + 1} Oct 2026 12:0{i}:00 +0000\r\n"
+
+    def __call__(self, line):
+        file = line.makefile("rb")
+        say = lambda words: line.sendall(words.encode() + b"\r\n")
+        user, known, group, first = "", False, None, 101
+        say("200 made-up news, posting allowed")
+        while words := file.readline(2000).decode().split():
+            word = " ".join(words[:2]).upper() if words[0].upper() in ("AUTHINFO", "LIST", "MODE") else words[0].upper()
+            if word == "MODE READER":
+                say("200 posting allowed")
+            elif word == "AUTHINFO USER":
+                user = words[2]
+                say("381 and the password?")
+            elif word == "AUTHINFO PASS":
+                known = (user, words[2]) == ("kim", "secret")
+                say("281 welcome" if known else "481 no")
+            elif word == "LIST ACTIVE":
+                part = words[2].strip("*") if len(words) > 2 else ""
+                rows = [f"{n} {first + len(g) - 1} {first} y\r\n" for n, g in self.groups.items() if part in n]
+                say("215 groups\r\n" + "".join(rows) + "bad\x1b[31m 1 1 y\r\n.")
+            elif word == "GROUP":
+                if words[1] not in self.groups:
+                    say("411 no such group")
+                elif words[1].startswith("private") and not known:
+                    say("480 who are you?")
+                else:
+                    group = words[1]
+                    n = len(self.groups[group])
+                    say(f"211 {n} {first} {first + n - 1} {group}")
+            elif word == "OVER":
+                say("500 what?")
+            elif word == "XOVER" and group:
+                a, b = (int(n) - first for n in words[1].split("-"))
+                rows = []
+                for i in range(max(a, 0), min(b + 1, len(self.groups[group]))):
+                    subject, who, id_, answers, body = self.groups[group][i]
+                    rows.append(f"{first + i}\t{subject}\t{who}\tThu, {i + 1} Oct 2026 12:0{i}:00 +0000\t{id_}\t{answers}\t{len(body)}\t9\r\n")
+                say("224 here\r\n" + "".join(rows) + ".")
+                if group == "test.slow":
+                    return
+            elif word == "ARTICLE" and group:
+                i = int(words[1]) - first
+                if not 0 <= i < len(self.groups[group]):
+                    say("423 not any more")
+                    continue
+                say("220 here")
+                body = self.groups[group][i][4].replace(b"\r\n.", b"\r\n..")
+                # The body brings the rest of its head.
+                line.sendall(self.head(group, i).encode() + body)
+                while group == "test.ever":
+                    line.sendall(b"and on\r\n" * 1000)
+                line.sendall(b".\r\n")
+            elif word == "POST":
+                say("340 go on")
+                text = b""
+                while not text.endswith(b"\r\n.\r\n"):
+                    text += file.readline()
+                head = dict(l.split(": ", 1) for l in text.decode().replace("\r\n ", " ").split("\r\n\r\n")[0].split("\r\n"))
+                if "bad" in head["Subject"]:
+                    say("441 we don't want this")
+                    continue
+                with self.lock:
+                    rest = "".join(f"{n}: {v}\r\n" for n, v in head.items() if n.startswith(("Content", "MIME")))
+                    body = text[text.index(b"\r\n\r\n") + 4:-3].replace(b"\r\n..", b"\r\n.")
+                    self.groups[head["Newsgroups"]].append((head["Subject"], head["From"], f"<{len(text)}@b>", head.get("References", ""), rest.encode() + b"\r\n" + body))
+                say("240 thank you")
+            elif word == "QUIT":
+                say("205 bye")
+                return
+            else:
+                say("500 what?")
 
 
-def start(ports=None):
-    """Starts all of them; their ports."""
-    return {name: serve(make(), (ports or {}).get(name, 0)) for name, make in SERVERS.items()}
+class Irc:
+    """A channel #tv with ada, who answers `hello` and says some things that no terminal should get; `quit` there makes the server hang up."""
+
+    def __init__(self):
+        self.said = []
+
+    def __call__(self, line):
+        file = line.makefile("rb")
+        say = lambda words: line.sendall(words.encode() + b"\r\n")
+        nick, known = "", False
+        say(":irc.example NOTICE * :*** Looking up your hostname...")
+        while text := file.readline(2000).decode():
+            word, _, rest = text.strip().partition(" ")
+            self.said.append(text.strip())
+            where, _, words = rest.partition(" :")
+            if word == "NICK":
+                if rest == "taken":
+                    say(":irc.example 433 * taken :Nickname is already in use")
+                    continue
+                if known:
+                    say(f":{nick}!u@h NICK :{rest}")
+                nick = rest
+            elif word == "PONG":
+                say(f":ada!a@h PRIVMSG #tv :pong was {rest}")
+            elif word == "PING":
+                say(f":irc.example PONG irc.example {rest}")
+            elif word == "JOIN":
+                if rest == "#closed":
+                    say(f":irc.example 473 {nick} #closed :Cannot join channel (+i)")
+                    continue
+                say(f":{nick}!u@h JOIN {rest}\r\n:irc.example 332 {nick} {rest} :Tubes \x02and\x02 more \x1b[2J\r\n:irc.example 353 {nick} = {rest} :{nick} @ada +Bob[1]\r\n:irc.example 353 {nick} = {rest} :max\r\n:irc.example 366 {nick} {rest} :End")
+                say("PING :are you there")
+            elif word == "PART":
+                say(f":{nick}!u@h PART {rest}")
+            elif word == "PRIVMSG":
+                if words == "hello":
+                    say(f":ada!a@h PRIVMSG {where} :hello {nick}, this is \x0304red\x03 and \x1b[31mnot this\r\n:ada!a@h PRIVMSG {where} :\x01ACTION waves\x01\r\n:max!m@h PRIVMSG {nick} :only for you\r\n:max!m@h PRIVMSG {nick} :\x01VERSION\x01\r\n:max!m@h QUIT :Ping timeout")
+                elif words == "flood":
+                    line.sendall(b":x!x@h JOIN #tv\r\n\xff\xfe\x00garbage\r\n:\r\n" * 3000 + b"".join(b":n%d!x@h PRIVMSG %s :hi\r\n" % (i, nick.encode()) for i in range(100)) + b"x" * 100000 + b"\r\n:ada!a@h PRIVMSG #tv :after it\r\n")
+                elif words == "quit":
+                    return
+                elif words == "said?":
+                    say(f":ada!a@h PRIVMSG {where} :" + " | ".join(self.said[-6:-1]).replace("\x01", "^"))
+            elif word == "QUIT":
+                say("ERROR :bye")
+                return
+            if word == "USER" or word == "NICK" and not known and nick and any(s.startswith("USER") for s in self.said):
+                known = True
+                say(f":irc.example 001 {nick} :Welcome to a made-up network\r\n:irc.example 372 {nick} :- be kind")
+
+
+def finger(line):
+    asked = line.makefile("rb").readline(500).decode().strip()
+    if asked == "ever":
+        while True:
+            line.sendall(b"and on\r\n" * 500)
+    line.sendall(f"Login: {asked}\r\nName: Kim \x1b[2JExample\r\nPlan:\tnone\r\n".encode())
+
+
+class Whois:
+    """The first says that the second (this one again, by another name) knows more."""
+
+    def __call__(self, line):
+        asked = line.makefile("rb").readline(500).decode().strip()
+        line.sendall(f"% made up\r\nrefer: whois.home.example\r\ndomain: {asked}\r\n".encode())
+
+
+def tftp(port=0):
+    """`old/NAME` is served without options, `lossy/NAME` loses every third packet and says others twice; what is brought can be fetched."""
+    files = {"boot.bin": BIG[:200_000], "even.bin": BIG[:4096], "empty": b""}
+    listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    listener.bind(("0.0.0.0", port))
+
+    def one(packet, who):
+        line = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        line.bind(("0.0.0.0", 0))
+        line.settimeout(0.3)
+        words = packet[2:].split(b"\0")
+        name, puts = words[0].decode(), packet[1] == 2
+        kind, _, last = name.rpartition("/")
+        sent = 0
+
+        def say(data):
+            nonlocal sent
+            sent += 1
+            for _ in range(0 if kind == "lossy" and sent % 3 == 2 else 2 if kind == "lossy" else 1):
+                line.sendto(data, who)
+
+        def ask(data, good):
+            for _ in range(30):
+                say(data)
+                try:
+                    while not good(answer := line.recvfrom(2000)[0]):
+                        pass
+                    return answer
+                except TimeoutError:
+                    pass
+            raise OSError
+
+        each = 512 if kind == "old" else 1024
+        options = b"\0\6blksize\x001024\0tsize\0%d\0" % len(files.get(last, b""))
+        try:
+            if puts:
+                all_, block, answer = b"", 1, b"\0\4\0\0" if kind == "old" else options
+                while True:
+                    data = ask(answer, lambda p: p[:4] == b"\0\3" + block.to_bytes(2, "big"))[4:]
+                    all_ += data
+                    answer = b"\0\4" + block.to_bytes(2, "big")
+                    block = block + 1 & 0xFFFF
+                    if len(data) < each:
+                        break
+                files[last] = all_
+                say(answer)
+                say(answer)
+            elif last not in files:
+                line.sendto(b"\0\5\0\1not \x1b[31mhere\0", who)
+            else:
+                if kind != "old":
+                    ask(options, lambda p: p == b"\0\4\0\0")
+                data = files[last]
+                for i in range(len(data) // each + 1):
+                    number = (i + 1 & 0xFFFF).to_bytes(2, "big")
+                    ask(b"\0\3" + number + data[i * each:(i + 1) * each], lambda p: p == b"\0\4" + number)
+        except OSError:
+            pass
+
+    def all_():
+        while True:
+            packet, who = listener.recvfrom(2000)
+            threading.Thread(target=one, args=(packet, who), daemon=True).start()
+
+    threading.Thread(target=all_, daemon=True).start()
+    return listener.getsockname()[1]
+
+
+SERVERS = {"finger": lambda: finger, "whois": Whois, "irc": Irc, "ftp": Ftp, "gopher": Gopher, "nntp": Nntp}
+
+
+def start(ports=None, **own):
+    """Starts all of them; their ports. `own`: these instead of fresh ones, for whoever wants to know what they heard."""
+    ports = ports or {}
+    return {name: serve(own.get(name) or make(), ports.get(name, 0)) for name, make in SERVERS.items()} | {"tftp": tftp(ports.get("tftp", 0))}
 
 
 if __name__ == "__main__":

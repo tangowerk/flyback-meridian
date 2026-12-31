@@ -31,6 +31,59 @@ For scripts: `gopher -p ADDRESS` only says the words (a menu line by line, with 
 
 A menu may name any computer, so one out there can't lead to a device in your own network: that has to be typed.
 
+## News
+
+The groups of the Usenet: messages that everybody can read, sorted by subject, and answers below what they answer to. `news` asks for a server the first time, then *Find groups* looks for a word in their names.
+Free servers for reading and writing want you to register on their web page; some let everybody read.
+
+| | |
+|---|---|
+| Enter, Left | open, back |
+| Space | on; at the end of an article the next new one |
+| N, P | the next new one, the one before |
+| +, Delete | keep a group, give it up |
+| W, R | write, answer |
+| C, U | all of the group are read; this one is new again |
+| S, / | save, find |
+| L, O | look for new ones; another server (both in the list of groups) |
+| F1, or Back on a controller | all of these |
+
+A text is written in Beam's editor, Esc ends it, and then Beam asks before it goes out: what is sent can't be taken back. Until then it is kept as `/home/article.txt`. The name and address that you give stand in every article, for everybody.
+
+Server, name and user are lines in `/home/news.txt`:
+
+```
+server: news.example.org tls
+name: Kim <kim@example.org>
+user: kim
+```
+
+What was read is in `/home/.newsrc`, as other programs have it. A password is asked for once each time and never written down. For scripts: `news -g word`, `news -p group`, `news -p group number`.
+
+Of a group the last 1000 articles are shown, and of an article 512 KB.
+
+## IRC
+
+`irc` asks for a server and a nick the first time. `irc -t irc.example.org retro` goes to a channel at once: without `#`, which begins a comment in the shell.
+
+What you type is said in the window that is open. `/join channel`, `/part`, `/msg nick words`, `/me waves`, `/nick name`, `/topic`, `/names`, `/quit`; `/help` shows them. Tab completes a nick, Ctrl+N and Ctrl+P change the window,
+Page Up shows what was before. A window with `•` has news, one with `!` has your name in it or is from somebody who writes only to you.
+
+The line stays while a game is in front: go back to the shell, start `irc`, and go on with the game. If the line is gone, Enter calls again. Channels to go to each time: `join: #one #two` in `/home/irc.txt`.
+
+Beam tells the server your nick and nothing else, and answers no questions about which program this is.
+
+## TLS for news and IRC
+
+*With TLS* (`tls` in the text, `-t` for irc) nobody on the way reads along, and the server has to prove its name. The cryptography is the same as for [https](https.md): it was never audited, so use a password there that you use nowhere
+else. It needs the helper `https.app` on the card, and the right time.
+
+## Small ones
+
+- `finger kim@host`, `finger @host`: who somebody is there.
+- `whois example.org`: whom a name or an address belongs to. It begins at whois.iana.org and goes on to the one that knows more.
+- `tftp host get file`, `tftp host put file`: one file in packets, as routers and other devices are fed. It has no names and no lists.
+
 ## FTP
 
 `ftp ftp.example.org` asks who you are (only Enter: `anonymous`), then the words are the ones they have always been: `ls`, `cd`, `get`, `put`, `mget *.txt`, `mput`, `bye`; `help` shows all of them, and their beginning is enough.

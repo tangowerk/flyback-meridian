@@ -82,18 +82,20 @@ fn bad_places() {
         shows(&mut d, "F1 more");
     }
     click(&mut d, "This one is broken");
+    shows(&mut d, "this leads nowhere");
+    d.press(ESCAPE);
     // The server says 192.168.7.9 for itself: at home, so nothing more can be opened from here.
     click(&mut d, "Red");
     shows(&mut d, "192.168.7.9:");
     d.press(ESCAPE);
     d.shell.text(&format!("g192.168.7.9:{port}/0/ever\n"));
-    shows(&mut d, "only the first 0.5M");
+    shows(&mut d, "only the first 512k");
     d.shell.text(&format!("g192.168.7.9:{port}/0/silent\n"));
     shows(&mut d, "Esc stops");
     d.press(ESCAPE);
     shows(&mut d, "G address");
     d.shell.text(&format!("g192.168.7.9:{port}/8guest\n"));
-    shows(&mut d, "Log in there as");
+    shows(&mut d, "there as guest");
     d.press(ESCAPE);
     d.shell.text("ghttp://x/\n");
     shows(&mut d, "only addresses with gopher");

@@ -2,11 +2,14 @@
 
 use super::{Input, KB, MB, pieces};
 use crate::Target;
-use luneo_beam_classic::{Lines, flow, ftp, gopher, mime, text};
+use luneo_beam_classic::{Lines, flow, ftp, gopher, irc, mime, nntp, text, tftp, whois};
 
 pub const ALL: &[Target] = &[
     Target { name: "ftp", seeds: transfers, run: transfer, longest: 40 * KB, memory: 2 * MB, cases: 6000 },
     Target { name: "gopher", seeds: burrows, run: burrow, longest: 20 * KB, memory: 4 * MB, cases: 6000 },
+    Target { name: "news", seeds: papers, run: paper, longest: 20 * KB, memory: 4 * MB, cases: 8000 },
+    Target { name: "irc", seeds: talks, run: talk, longest: 20 * KB, memory: 4 * MB, cases: 6000 },
+    Target { name: "tftp", seeds: packets, run: packet, longest: 2 * KB, memory: 64 * KB, cases: 6000 },
     Target { name: "mime", seeds: letters, run: letter, longest: 20 * KB, memory: 4 * MB, cases: 8000 },
 ];
 
@@ -30,7 +33,7 @@ fn transfer(data: &[u8]) {
     'all: for piece in talk.chunks(7) {
         replies.feed(piece);
         loop {
-            match replies.next() {
+            match replies.reply() {
                 Ok(Some(reply)) => {
                     reply.lines.iter().for_each(|l| is_calm(l));
                     is_calm(reply.words());
@@ -106,4 +109,90 @@ fn letter(data: &[u8]) {
     mime::strip(&String::from_utf8_lossy(data)).lines().for_each(is_calm);
     let word = message.header("subject");
     assert!(mime::to_words(&word).split("\r\n ").all(|w| w.is_ascii()));
+}
+
+/// What a server for news says, the marks of what was read, and an article that somebody answers to.
+fn papers() -> Vec<Vec<u8>> {
+    let said = b"200 hello\r\n211 3 10 12 comp.sys.pi\r\n5\tRe: =?utf-8?Q?=C3=A4?=\tKim <k@a>\t31 Dec 2026 18:05:09 +0100\t<5@a>\t<1@a> <2@a>\t100\t3\r\n6\tRe: x\tk@a (Kim)\t1 Jan 70\t<6@a>\t<5@a>\t1\t1\r\ncomp.x 12 10 y\r\n..x\r\n.\r\n";
+    let article = b"From: Jo <jo@a.example>\r\nSubject: Re: x\r\nMessage-ID: <2@a>\r\nReferences: <1@a>\r\nFollowup-To: a.b\r\n\r\nhello\r\n> before\r\n-- \r\nJo\r\n";
+    vec![pieces(&[said, b"1-5,7,20-30,18446744073709551615", article])]
+}
+
+fn paper(data: &[u8]) {
+    let mut input = Input(data);
+    let [said, marks, article] = [0; 3].map(|_| input.piece());
+    let mut answers = nntp::Answers::default();
+    answers.feed(said);
+    while let Ok(Some(status)) = answers.status() {
+        is_calm(&status.words());
+        let _ = status.group();
+    }
+    let mut answers = nntp::Answers::default();
+    answers.feed(said);
+    let mut heads = Vec::new();
+    while let Some(row) = answers.row() {
+        let Some(row) = row else { continue };
+        if let Some(g) = nntp::active(&row) {
+            is_calm(&g.name);
+        }
+        if let Some(h) = nntp::head(&row) {
+            is_calm(&h.subject);
+            is_calm(&h.from);
+            heads.push(h);
+        }
+    }
+    let mut order: Vec<usize> = nntp::threads(&heads).into_iter().map(|t| t.0).collect();
+    order.sort_unstable();
+    assert!(order.into_iter().eq(0..heads.len()), "each once");
+    let mut read = nntp::Read::parse(&String::from_utf8_lossy(marks));
+    assert_eq!(nntp::Read::parse(&read.to_string()), read);
+    let n = marks.first().copied().unwrap_or(3).into();
+    read.add(n, n);
+    assert!(read.has(n));
+    read.remove(n);
+    assert!(!read.has(n) && read.unread(0, u64::MAX) > 0);
+    let draft = nntp::draft("a.b", "Kim <kim@a.example>", Some(&mime::Message::read(article)));
+    if let Ok(sent) = nntp::article(&(draft + "new\n"), "x") {
+        let sent = String::from_utf8(sent).unwrap();
+        // Only its last line is a point: else the rest would be commands.
+        assert!(sent.ends_with("\r\n.\r\n") && sent.matches("\r\n.\r\n").count() == 1 && sent.lines().all(|l| !l.contains('\r')));
+    }
+}
+
+fn talks() -> Vec<Vec<u8>> {
+    vec![b"@time=1 :Kim!k@a PRIVMSG #tv :hello \x02all\x02 \x0304,12red\x03\r\n:a 353 me = #tv :@a +b\r\nPING :x\r\n:k!k@a PRIVMSG me :\x01ACTION waves\x01\r\n".to_vec()]
+}
+
+fn talk(data: &[u8]) {
+    let mut incoming = irc::Incoming::default();
+    data.chunks(100).for_each(|c| incoming.feed(c));
+    while let Some(m) = incoming.message() {
+        is_calm(&m.from);
+        for word in &m.words {
+            irc::spans(word).iter().for_each(|s| is_calm(&s.text));
+            if let Some((name, _)) = irc::ctcp(word) {
+                is_calm(&name);
+            }
+            irc::names(word, &m.from);
+            for piece in irc::pieces("#tv", word) {
+                assert!(irc::command(&format!("PRIVMSG #tv :{piece}")).is_none_or(|c| c.len() <= 512));
+            }
+            assert!(!irc::is_target(word) || irc::same(word, &irc::folded(word)));
+        }
+    }
+}
+
+fn packets() -> Vec<Vec<u8>> {
+    vec![tftp::data(1, b"some bytes"), tftp::got(1), b"\0\x06blksize\x001024\0tsize\x0099\0".to_vec(), b"\0\x05\0\x01no \x1b[31mfile\0".to_vec(), b"refer: whois.a.example\n".to_vec()]
+}
+
+fn packet(data: &[u8]) {
+    match tftp::parse(data) {
+        Some(tftp::Packet::Fault(why)) => is_calm(&why),
+        Some(tftp::Packet::Agreed(each, _)) => assert!((8..=tftp::WANTED).contains(&each)),
+        _ => (),
+    }
+    if let Some(host) = whois::next(&String::from_utf8_lossy(data)) {
+        assert!(luneo_beam_classic::is_host(&host));
+    }
 }

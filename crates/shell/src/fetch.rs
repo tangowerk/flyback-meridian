@@ -16,7 +16,8 @@ use crate::{
     text,
     work::{Ctx, Res, pause},
 };
-use alloc::{format, string::{String, ToString}, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
+use core::{future::Future, pin::Pin};
 use luneo_beam_classic::ftp::Address;
 use luneo_beam_files::is_name;
 use luneo_beam_home::{Fault, News, SocketAddrV4, Stage, Way, is_outside};
@@ -402,7 +403,12 @@ pub async fn start(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<St
 }
 
 /// The same for a server that speaks FTP. Nothing of a web server's questions fits it.
-async fn by_ftp(ctx: &Ctx, typed: &Typed, words: Vec<String>, named: Option<&str>, by_itself: bool) -> Res<Input> {
+#[inline(never)]
+fn by_ftp<'a>(ctx: &'a Ctx, typed: &'a Typed, words: Vec<String>, named: Option<&'a str>, by_itself: bool) -> Pin<Box<dyn Future<Output = Res<Input>> + 'a>> {
+    Box::pin(ftp_words(ctx, typed, words, named, by_itself))
+}
+
+async fn ftp_words(ctx: &Ctx, typed: &Typed, words: Vec<String>, named: Option<&str>, by_itself: bool) -> Res<Input> {
     if let Some(f) = typed.flags.iter().find(|f| !"oOPqsSLf".contains(f.0)) {
         return Err(format!("-{} is for web servers, not for ftp://", f.0));
     }
@@ -416,7 +422,7 @@ async fn by_ftp(ctx: &Ctx, typed: &Typed, words: Vec<String>, named: Option<&str
         };
         Ok((a, to))
     }).collect::<Res<_>>()?;
-    ftp::fetch(ctx, all, typed.has(if typed.wget { 'q' } else { 's' }), false).await
+    ftp::fetch(ctx, all, typed.has(if typed.wget { 'q' } else { 's' }), false, if typed.wget { of_wget } else { |code| code }).await
 }
 
 /// wget has few codes, and others.

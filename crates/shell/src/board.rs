@@ -5,10 +5,12 @@
 use crate::{
     call::{Call, Did},
     net::SECOND,
+    path,
     work::{Ctx, Out, Res, pause},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::{future::Future, pin::pin, task::Poll};
+use luneo_beam_files::is_name;
 use luneo_beam_home::{Cell, Cells, Letters};
 use luneo_beam_tty::{Held, Key, MouseAct, MouseButton};
 
@@ -329,6 +331,21 @@ impl Board {
         self.choose("Sorry", why, &["OK"]).await;
     }
 
+    /// Where a file of this name may go; `None`: nowhere.
+    pub async fn place(&mut self, name: &str, other: &str) -> Res<Option<(String, bool)>> {
+        let name = if is_name(name) { name } else { other };
+        let Some(typed) = self.ask("Save as:", name, false).await else { return Ok(None) };
+        let mut to = self.ctx.whole(&typed);
+        if self.ctx.look(&to).await?.is_some_and(|f| f.is_folder()) {
+            to = path::join(&to, name);
+        }
+        let over = self.ctx.look(&to).await?.is_some();
+        if over && self.choose("Save", &format!("{} is there already. Replace it?", path::shown(&to)), &["Keep", "Replace"]).await != Some(1) {
+            return Ok(None);
+        }
+        Ok(Some((to, over)))
+    }
+
     /// A line that somebody types, at the bottom. `None`: nothing.
     pub async fn ask(&mut self, question: &str, before: &str, secret: bool) -> Option<String> {
         let row = self.rows - 1;
@@ -480,6 +497,11 @@ impl View {
         self.top = self.top.min(self.last_top());
     }
 
+    /// The last rows.
+    pub fn end(&mut self) {
+        self.top = self.last_top();
+    }
+
     pub fn choose(&mut self, pick: usize) {
         self.at = Some(pick);
         self.see();
@@ -494,7 +516,7 @@ impl View {
         if self.at.is_some_and(|a| !self.is_seen(a)) {
             let seen = self.rows.iter().skip(self.top).take(self.height).filter_map(|r| r.pick);
             // The one that is nearest to where it went out.
-            let next = if by > 0 { seen.clone().find(|p| self.is_seen(*p)) } else { seen.clone().filter(|p| self.is_seen(*p)).last() };
+            let next = if by > 0 { seen.clone().find(|p| self.is_seen(*p)) } else { seen.clone().rfind(|p| self.is_seen(*p)) };
             self.at = next.or(self.at);
         }
     }

@@ -440,6 +440,24 @@ const NETWORK: &[Command] = &[
         .options("-p  only the words, for the pipe\n-o file  into this one")
         .examples("gopher\ngopher -p gopher://gopher.floodgap.com/0/gopher/proxy | head")
         .more(&["Enter opens, left goes back, F1 or Back on a remote shows what else there is: other addresses, search, saving, large and small letters. gopher alone begins with the places that you keep; they are in /home/gopher.txt, a line for each."]),
+    row("news", "news [-t] [-s server] [-g word | -p group [number] | group]", "read and write in groups of the Usenet").how(NO_FILES)
+        .options("-p group  only the words: its articles, or the one with this number\n-g word  only the words: groups with this in the name\n-s server  another one for now\n-t  that one with TLS")
+        .examples("news\nnews -s news.example.org -p comp.sys.raspberry-pi | head")
+        .more(&["news alone asks for a server, then for groups. Enter opens, left goes back, n is the next new one, r answers, F1 shows what else there is.", "Server, name and user are in /home/news.txt, what you have read is in /home/.newsrc. A password is asked for each time and never written down."]),
+    row("tftp", "tftp name get|put file [as]", "one file from or to a small server").words("get put")
+        .examples("tftp nas get boot.img\ntftp nas put notes.txt")
+        .more(&["No names, no lists, no encryption: network devices are fed like this. Only put needs a file that is there, get asks before it replaces one here.", "Packets that got lost are sent again, for about 20 seconds."]),
+    row("finger", "finger [-l] [user]@name", "who somebody is there").how(NO_FILES)
+        .options("-l  all that there is")
+        .examples("finger @example.org\nfinger kim@example.org"),
+    row("whois", "whois [-h server] name", "whom a name or an address belongs to").how(NO_FILES)
+        .options("-h server  only this one is asked")
+        .examples("whois example.org\nwhois 192.0.2.1")
+        .more(&["It begins at whois.iana.org and goes on to the one that knows more; the first line says who was asked."]),
+    row("irc", "irc [-t] [-n nick] [server [channel ...]]", "talk with people in channels").how(NO_FILES)
+        .options("-n nick  this one for now\n-t  the server with TLS")
+        .examples("irc\nirc -t irc.example.org retro")
+        .more(&["What you type is said in the channel, what begins with / is a command: /join retro, /msg kim hello, /me waves, /part, /quit; /help shows all. Tab completes a nick, Ctrl+N goes to the next window, F1 shows what else there is.", "A channel needs no # here, where that begins a comment.", "The line stays while a game is in front. Server, nick and channels are in /home/irc.txt."]),
     row("nc", "nc [-u] [-w s] name port | -l port | -z name 1-99", "talk to a port, or listen at one").how(FILTER | NO_FILES)
         .options("-l  listens, until somebody calls\n-u  packets (UDP)\n-z  only whether somebody listens there\n-v  tells also who doesn't\n-p port  the own one\n-w seconds  ends after so long without a word")
         .examples("nc -z nas 1-99\necho hello | nc nas 9000"),

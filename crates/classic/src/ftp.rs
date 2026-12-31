@@ -99,7 +99,7 @@ impl Replies {
     }
 
     /// An error: whoever is there speaks something else.
-    pub fn next(&mut self) -> Result<Option<Reply>, &'static str> {
+    pub fn reply(&mut self) -> Result<Option<Reply>, &'static str> {
         while let Some(line) = self.lines.line() {
             let code = line.get(..3).and_then(number).filter(|c| (100..600).contains(c)).map(|c| c as u16);
             let mark = line.get(3).copied().unwrap_or(b' ');
@@ -343,7 +343,7 @@ mod tests {
         let (mut r, mut all) = (Replies::default(), Vec::new());
         for piece in text.chunks(size) {
             r.feed(piece);
-            while let Some(reply) = r.next()? {
+            while let Some(reply) = r.reply()? {
                 all.push(reply);
             }
         }

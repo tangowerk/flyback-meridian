@@ -9,7 +9,11 @@ pub mod flow;
 pub mod ftp;
 pub mod gopher;
 mod lines;
+pub mod irc;
 pub mod mime;
+pub mod nntp;
+pub mod tftp;
+pub mod whois;
 pub mod text;
 
 pub use lines::Lines;

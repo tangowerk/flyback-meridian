@@ -33,17 +33,20 @@ mod hdimage;
 mod help;
 mod history;
 mod info;
+mod irc;
 mod keys;
 mod less;
 mod marks;
 mod more;
 mod net;
+mod news;
 mod notes;
 mod pack;
 mod page;
 mod parse;
 mod path;
 mod purse;
+mod query;
 mod regex;
 mod sed;
 mod texts;
@@ -687,7 +690,7 @@ impl Shell {
         let still = {
             let mut port = self.port.borrow_mut();
             port.asleep = !self.apart && world.guest().is_some_and(|g| !g.frozen);
-            port.asleep && !port.leaving
+            port.asleep && !port.leaving && !port.awake
         };
         if let Some(job) = self.job.as_mut().filter(|_| !still) {
             let done = job.flow.as_mut().poll(context);

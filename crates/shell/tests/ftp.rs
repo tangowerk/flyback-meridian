@@ -11,7 +11,7 @@ use common::Desk;
 use luneo_beam_home::Kind;
 
 fn big() -> Vec<u8> {
-    (0..1_000_003u64).map(|i| (i * i >> 9) as u8).collect()
+    (0..1_000_003u64).map(|i| ((i * i) >> 9) as u8).collect()
 }
 
 /// A line at the prompt, until the next prompt; what was said.

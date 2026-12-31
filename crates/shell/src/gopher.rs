@@ -19,7 +19,6 @@ use crate::{
 };
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_classic::{flow, gopher::{Address, Item, Kind, menu, plain}, mime, text::{clean, line as shown}};
-use luneo_beam_files::is_name;
 use luneo_beam_home::{SocketAddrV4, Way};
 use luneo_beam_tty::Key;
 
@@ -308,23 +307,8 @@ impl App {
         done
     }
 
-    /// Where a file of this name may go; `None`: nowhere.
-    async fn place(&mut self, name: &str) -> Res<Option<(String, bool)>> {
-        let name = if is_name(name) { name } else { "gopher.txt" };
-        let Some(typed) = self.board.ask("Save as:", name, false).await else { return Ok(None) };
-        let mut to = self.ctx.whole(&typed);
-        if self.ctx.look(&to).await?.is_some_and(|f| f.is_folder()) {
-            to = path::join(&to, name);
-        }
-        let over = self.ctx.look(&to).await?.is_some();
-        if over && self.board.choose("Save", &format!("{} is there already. Replace it?", path::shown(&to)), &["Keep", "Replace"]).await != Some(1) {
-            return Ok(None);
-        }
-        Ok(Some((to, over)))
-    }
-
     async fn save(&mut self, a: &Address, from: Option<bool>) -> Res<()> {
-        let Some((to, over)) = self.place(&a.name()).await? else { return Ok(()) };
+        let Some((to, over)) = self.board.place(&a.name(), "gopher.txt").await? else { return Ok(()) };
         let mut pen = Pen::on(&self.ctx, &to, over, piece(&to)).await;
         if self.fill(a, from, &mut pen).await? {
             self.saved(&to).await?;
@@ -643,11 +627,11 @@ pub async fn gopher(ctx: &Ctx, flags: Flags, words_: Vec<Word>) -> Res<Input> {
     let places = notes::load(ctx, FILE).await?.unwrap_or_else(|| PLACES.into());
     let board = Board::open(ctx, "gopher")?;
     let mut app = App { ctx: ctx.clone(), pages: vec![start(&places, board.columns)], board, ahead: Vec::new(), note: String::new(), wanted: String::new(), places };
-    if let Some(a) = first {
-        if let Err(why) = app.open(item(a), None).await {
-            app.draw();
-            app.board.tell(&why).await;
-        }
+    if let Some(a) = first
+        && let Err(why) = app.open(item(a), None).await
+    {
+        app.draw();
+        app.board.tell(&why).await;
     }
     app.run().await;
     app.board.leave();
