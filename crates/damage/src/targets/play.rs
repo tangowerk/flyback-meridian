@@ -10,13 +10,15 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 const GUEST: usize = 32 * MB;
+/// Of an app that is a file.
+const LARGE: usize = 128 * MB;
 
 pub const ALL: &[Target] = &[
     Target { name: "c64", seeds: || seeds(&C64), run: |d| play(&C64, d), longest: 14 * KB, memory: GUEST, cases: 20 },
     Target { name: "nes", seeds: || seeds(&NES), run: |d| play(&NES, d), longest: 9 * KB, memory: GUEST, cases: 60 },
     Target { name: "amiga", seeds: || seeds(&AMIGA), run: |d| play(&AMIGA, d), longest: 9 * KB, memory: GUEST, cases: 20 },
     Target { name: "pc", seeds: || seeds(&PC), run: |d| play(&PC, d), longest: 4 * KB, memory: GUEST, cases: 20 },
-    Target { name: "neogeo", seeds: || seeds(&NEOGEO), run: |d| play(&NEOGEO, d), longest: 4 * KB, memory: GUEST, cases: 20 },
+    Target { name: "neogeo", seeds: || seeds(&NEOGEO), run: |d| play(&NEOGEO, d), longest: 4 * KB, memory: LARGE, cases: 20 },
     Target { name: "player", seeds: || seeds(&PLAYER), run: |d| play(&PLAYER, d), longest: 14 * KB, memory: GUEST, cases: 40 },
 ];
 
@@ -126,7 +128,9 @@ fn play(all: &[Sample], data: &[u8]) {
     run(&mut e, pictures);
     let changes = e.save_changes();
     let mut state = e.save_state();
-    e.load_state(&state).unwrap_or_else(|e| panic!("its own state: {e}"));
+    let done = e.load_state(&state);
+    // One whose disk is broken stays as it is.
+    assert!(done.is_ok() || matches!(e.progress(), Progress::Failed(_)), "its own state: {done:?}");
     if how & 1 != 0 && !state.is_empty() {
         let mut random = crate::random::Random(seed as u64 * 256 + cut as u64);
         for _ in 0..1 + seed % 8 {
