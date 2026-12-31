@@ -25,13 +25,19 @@ fn run(m: &mut Vectrex, pictures: usize, hold: Hold) -> Vec<[i16; 2]> {
 fn picture(m: &Vectrex) -> Vec<Stroke> {
     let (now, begins) = (m.board.now(), m.board.begins());
     let age = |at: u32| now.wrapping_sub(at);
-    m.trail().iter().filter(|s| age(s.at) >= age(begins[0]) && age(s.at) < age(begins[1])).copied().collect()
+    m.trail().iter().filter(|s| age(s.at) >= age(begins[0]) && age(s.at) < age(begins[1])).collect()
+}
+
+fn saved(m: &mut Vectrex) -> Vec<u8> {
+    let mut out = Vec::new();
+    m.save(&mut out);
+    out
 }
 
 fn draw(m: &Vectrex, view: &View) -> Vec<u32> {
     let mut out = vec![1; view.width * view.height];
     let tones = Tones::new([1.0; 3]);
-    let plan = view.plan(m, &tones);
+    let plan = view.plan(m, &tones, None);
     let mut light = Vec::new();
     out.chunks_mut(view.width * ROWS).enumerate().for_each(|(i, rows)| plan.draw(i * ROWS, rows, &mut light));
     out
@@ -73,6 +79,75 @@ fn stick_and_buttons_arrive() {
         run(&mut m, 3, Hold { buttons: 1 << bit, ..Hold::default() });
         assert_eq!(m.board.ram()[0x81], !(1 << bit));
     }
+}
+
+/// Many cycles at once are the same as one after the other: that way it goes with a light pen, here one that is far from everything.
+#[test]
+fn in_leaps_or_step_by_step() {
+    for cart in [programs::probe(), programs::heavy(), programs::banked(), Vec::new()] {
+        let (mut leaps, mut steps) = (started(&cart), started(&cart));
+        for i in 0..60u32 {
+            let hold = Hold { buttons: (i / 3 * 37) as u8, sticks: [[(i * 9 % 250) as u8 as i8, 60], [0, -90]], pen: None };
+            let sounds = [run(&mut leaps, 1, hold), run(&mut steps, 1, Hold { pen: Some([1e9; 2]), ..hold })];
+            assert!(sounds[0] == sounds[1], "{i}");
+            assert_eq!(leaps.board.via.registers(), steps.board.via.registers(), "{i}");
+            assert!(leaps.trail().iter().eq(steps.trail().iter()) && leaps.board.ram() == steps.board.ram() && leaps.cpu.pc == steps.cpu.pc, "{i}");
+            assert_eq!(leaps.board.beam.place(), steps.board.beam.place(), "{i}");
+        }
+    }
+}
+
+/// The same with interrupts, for which the cycle counts that they are heard in: each writes down where the timer was.
+#[test]
+fn interrupts_in_leaps() {
+    const ROM: &str = "
+        org $E000
+begin:  lds #$CBEA
+        lda #$D0
+        tfr $8B
+        ldd #$9FFF
+        std ddrb
+        lda #$40        ; the first timer goes round, and calls
+        sta aux
+        lda #$C0
+        sta $D00E
+        lda #$35
+        sta t1low
+        lda #1
+        sta t1high
+        ldx #$C900
+        stx $C8F0
+        andcc #$EF
+loop:   mul
+        inc count
+        leay 1,y
+        bra loop
+call:   ldb t1low
+        ldx $C8F0
+        stb ,x+
+        cmpx #$C980
+        bne back
+        ldx #$C900
+back:   stx $C8F0
+        rti
+        org $FFF0
+        fdb begin, begin, begin, begin, call, begin, begin, begin
+    ";
+    let rom = programs::assemble(&format!("{}{ROM}", programs::NAMES), 0xE000, 0x2000, 0xD0);
+    let [mut leaps, mut steps] = [None, Some([1e9; 2])].map(|pen| {
+        let mut m = Vectrex::new(&rom, &[]).unwrap();
+        m.hold(Hold { pen, ..Hold::default() });
+        m
+    });
+    for i in 0..5 {
+        [&mut leaps, &mut steps].into_iter().for_each(|m| m.run(30_000, &mut Vec::new()));
+        assert!(leaps.board.ram() == steps.board.ram() && leaps.cpu.pc == steps.cpu.pc, "{i}");
+    }
+    let seen = &leaps.board.ram()[0x100..0x180];
+    // It is never answered at the same moment, as an instruction has to end first: the longest one lasts 11 cycles. At best the processor hears it one cycle
+    // after the flag, puts everything on the stack for 19 and reads in the 4th of the next instruction: from $135 on the timer has gone 23 further.
+    let (least, most) = (*seen.iter().min().unwrap(), *seen.iter().max().unwrap());
+    assert!(most == 0x35 - 23 && (9..=11).contains(&(most - least)), "{least} to {most}");
 }
 
 /// With nothing in the slot its own program runs.
@@ -145,18 +220,25 @@ fn states_go_on_the_same() {
     for cart in [programs::probe(), programs::heavy(), programs::banked(), Vec::new()] {
         let mut m = started(&cart);
         run(&mut m, 25, Hold { buttons: 3, ..Hold::default() });
-        let (state, mark) = (m.save(), m.mark());
-        let mut others = [m.restored(&state, false).unwrap(), m.restored(&mark, true).unwrap(), started(&cart).restored(&state, false).unwrap()];
+        let (state, mut mark) = (saved(&mut m), vec![7]);
+        m.mark(&mut mark);
+        let memory = m.memory().0.to_vec();
+        // One that goes on for a while and comes back.
+        let mut back = m.clone();
+        run(&mut back, 30, Hold::default());
+        assert!(back.back_to(&mark[1..]));
+        back.memory().0.copy_from_slice(&memory);
+        let mut others = [m.restored(&state).unwrap(), back, started(&cart).restored(&state).unwrap()];
         let hold = Hold { sticks: [[90, -90], [0; 2]], ..Hold::default() };
         let sound = run(&mut m, 7, hold);
         for other in &mut others {
             assert_eq!(run(other, 7, hold), sound);
-            assert_eq!(other.save(), m.save());
+            assert_eq!(saved(other), saved(&mut m));
             assert_eq!(draw(other, &VIEW), draw(&m, &VIEW));
         }
         // Cut off or longer, it is none.
-        assert!(m.restored(&state[..state.len() - 1], false).is_none());
-        assert!(m.restored(&[&state[..], &[0]].concat(), false).is_none());
+        assert!(m.restored(&state[..state.len() - 1]).is_none());
+        assert!(m.restored(&[&state[..], &[0]].concat()).is_none());
     }
 }
 
@@ -165,7 +247,7 @@ fn states_go_on_the_same() {
 fn damaged_states() {
     let mut m = started(&programs::probe());
     run(&mut m, 25, Hold::default());
-    let state = m.save();
+    let state = saved(&mut m);
     let mut seed = 1u32;
     let mut runs = 0;
     for _ in 0..600 {
@@ -176,13 +258,25 @@ fn damaged_states() {
             let at = (seed >> 8) as usize % if seed & 1 == 0 { 0x700 } else { bad.len() };
             bad[at] = (seed >> 3) as u8;
         }
-        if let Some(mut other) = m.restored(&bad, false) {
+        if let Some(mut other) = m.restored(&bad) {
             run(&mut other, 2, Hold::default());
             draw(&other, &VIEW);
             runs += 1;
         }
     }
     assert!(runs > 100, "{runs}");
+}
+
+/// The programs as files, for the tests of all systems (crates/emu-check). `WRITE=1` makes them anew.
+#[test]
+fn the_files_are_these_programs() {
+    for (name, data) in [("rom", programs::rom()), ("probe", programs::probe()), ("heavy", programs::heavy()), ("banked", programs::short_banked())] {
+        let path = format!("{}/programs/{name}.bin", env!("CARGO_MANIFEST_DIR"));
+        if std::env::var_os("WRITE").is_some() {
+            std::fs::write(&path, &data).unwrap();
+        }
+        assert!(std::fs::read(&path).is_ok_and(|file| file == data), "{name}");
+    }
 }
 
 #[test]

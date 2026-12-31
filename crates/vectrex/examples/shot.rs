@@ -22,7 +22,7 @@ fn main() {
         m.run(30_000, &mut sound);
         if wanted.contains(&frame) {
             let t = std::time::Instant::now();
-            let plan = view.plan(&m, &tones);
+            let plan = view.plan(&m, &tones, None);
             for (i, rows) in out.chunks_mut(720 * ROWS).enumerate() {
                 plan.draw(i * ROWS, rows, &mut light);
             }

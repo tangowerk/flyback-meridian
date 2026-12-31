@@ -362,19 +362,26 @@ fn cart(text: &str, size: usize) -> Vec<u8> {
 }
 
 pub fn probe() -> Vec<u8> {
-    cart(PROBE, 0x1000)
+    cart(PROBE, 0x100)
 }
 
 pub fn heavy() -> Vec<u8> {
-    cart(HEAVY, 0x1000)
+    cart(HEAVY, 0x80)
 }
 
 /// 64 KB: the program is in both halves, the wave only in the upper one.
 pub fn banked() -> Vec<u8> {
-    let mut out = cart(BANKED, 0x8000).repeat(2);
+    let mut out = short_banked();
+    out.resize(0x8000, 0xFF);
+    out = out.repeat(2);
     (0..0x40).for_each(|i| {
         out[0x4000 + i] = 0;
         out[0xC000 + i] = if i < 0x20 { 0x60 } else { 0xA0 };
     });
     out
+}
+
+/// Without the wave, and without what is empty behind the program.
+pub fn short_banked() -> Vec<u8> {
+    cart(BANKED, 0x180)
 }

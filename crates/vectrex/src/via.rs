@@ -119,6 +119,26 @@ impl Via {
         self.ca1 = high;
     }
 
+    /// For so many cycles nothing happens at the pins, and no flag changes.
+    #[inline]
+    pub fn quiet(&self) -> u32 {
+        let is_busy = self.t1_load || self.t2_load || self.halves > 0 || self.acr & 0x1C == 0x10 || self.acr & 0x20 != 0 || self.pcr >> 1 & 7 == 5 || self.pcr >> 5 == 5 || self.t1 == 0xFFFF;
+        if is_busy { 0 } else { self.t1.min(self.t2) as u32 }
+    }
+
+    /// So many of these pass.
+    #[inline]
+    pub fn skip(&mut self, cycles: u32) {
+        (self.t1, self.t2) = (self.t1.wrapping_sub(cycles as u16), self.t2.wrapping_sub(cycles as u16));
+        self.pb6 = self.port_b() & 0x40 != 0;
+    }
+
+    /// Whether anybody would hear of a flag.
+    #[inline]
+    pub fn may_call(&self) -> bool {
+        self.ier & 0x7F != 0
+    }
+
     /// One cycle passes.
     #[inline]
     pub fn tick(&mut self) {
@@ -352,6 +372,21 @@ mod tests {
         assert!(!via.irq());
         (0..70_000).for_each(|_| via.tick());
         assert!(!via.irq());
+    }
+
+    /// By the second timer: half a bit lasts for its number and 2 more cycles.
+    #[test]
+    fn bits_go_out_slowly() {
+        for n in [0u8, 3, 100] {
+            let mut via = Via::default();
+            via.write(11, 0x14);
+            via.write(8, n);
+            via.write(10, 0b0101_0101);
+            ticks_until(&mut via, |v| !v.cb2());
+            for i in 0..7 {
+                assert_eq!(ticks_until(&mut via, |v| v.cb2() == (i % 2 == 0)), 2 * (n as u32 + 2), "{n}");
+            }
+        }
     }
 
     /// 8 bits, the highest one first, each for 2 cycles, and the last one stays.

@@ -109,9 +109,7 @@ fn pass(text: &str, from: u16, size: usize, dp: u8, names: &mut HashMap<String, 
             names.insert(label.into(), at);
         }
         for b in code {
-            if let Some(place) = out.get_mut((at - from as i32) as usize) {
-                *place = b;
-            }
+            *out.get_mut((at - from as i32) as usize).unwrap_or_else(|| panic!("no room: {line}")) = b;
             at += 1;
         }
     }

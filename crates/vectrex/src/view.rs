@@ -14,8 +14,8 @@
 
 use alloc::{vec, vec::Vec};
 
-use crate::beam::{LIGHT, TALL};
-use crate::{CLOCK, REMEMBERED, Vectrex};
+use crate::beam::{LIGHT, Stroke, TALL};
+use crate::{CLOCK, REMEMBERED, SEES, Vectrex};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Turn {
@@ -145,7 +145,6 @@ pub struct Plan<'a> {
     view: View,
     tones: &'a Tones,
     lines: Vec<Line>,
-    /// Which of them are in which rows.
     glow: Vec<f32>,
     fields: [usize; 2],
 }
@@ -162,7 +161,8 @@ impl View {
         }
     }
 
-    pub fn plan<'a>(&self, machine: &Vectrex, tones: &'a Tones) -> Plan<'a> {
+    /// `pen`: where a light pen is, which is to be seen, too.
+    pub fn plan<'a>(&self, machine: &Vectrex, tones: &'a Tones, pen: Option<[f32; 2]>) -> Plan<'a> {
         // Turned, it is as wide as the TV set is, and as high as the glass was wide.
         let view = *self;
         let scale = view.lines / (2.0 * TALL);
@@ -176,8 +176,14 @@ impl View {
         // As bright in 288 lines as in 576: the light of a point falls on fewer of them.
         let exposure = EXPOSURE * 576.0 * scale * 576.0 / view.lines / LIGHT * 1.6;
         let mut lines = Vec::with_capacity(1024);
-        for s in machine.trail().iter() {
-            let part = shown.part(s.at);
+        // A cross around the place, open in its middle.
+        let marks = pen.into_iter().flat_map(|at| {
+            [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0]].map(|way: [f32; 2]| {
+                let end = |far: f32| [0, 1].map(|i| (at[i] + way[i] * far * SEES) as i16);
+                (Stroke { from: end(0.6), to: end(1.4), light: (LIGHT * 0.6) as u16, cycles: 12, at: 0 }, 1.0)
+            })
+        });
+        for (s, part) in machine.trail().iter().map(|s| (s, shown.part(s.at))).chain(marks) {
             if part < LEAST {
                 continue;
             }

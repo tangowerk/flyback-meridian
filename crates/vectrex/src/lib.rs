@@ -39,7 +39,7 @@ const SHORTEST: u32 = 12_000;
 /// The last beginnings of a picture that are known.
 pub const BEGINNINGS: usize = 16;
 /// How near the beam comes to a light pen.
-const SEES: f32 = 700.0;
+pub const SEES: f32 = 700.0;
 
 /// What the players hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -62,8 +62,9 @@ pub struct Board {
     pub beam: Beam,
     pub sound: Sound,
     trail: Trail,
-    /// Cycles since it was switched on.
+    /// Cycles since it was switched on, and those of them that the board hasn't done yet: it does many at once if nobody looks.
     now: u32,
+    left: u32,
     /// When the game began its last pictures, the newest one first.
     begins: [u32; BEGINNINGS],
     known: u8,
@@ -80,13 +81,14 @@ pub struct Board {
 
 impl Board {
     fn keep(&mut self, k: &mut Keeper, places: bool) {
-        let Self { bios: _, cart: _, ram, via, psg, beam, sound, trail, now, begins, known, starts, bus, waves, calls, hold: _, pots } = self;
+        let Self { bios: _, cart: _, ram, via, psg, beam, sound, trail, now, left, begins, known, starts, bus, waves, calls, hold: _, pots } = self;
         ram.keep(k);
         via.keep(k);
         psg.keep(k);
         beam.keep(k);
         sound.keep(k);
         now.keep(k);
+        left.keep(k);
         begins.keep(k);
         known.keep(k);
         starts.keep(k);
@@ -94,30 +96,70 @@ impl Board {
         waves.keep(k);
         calls.keep(k);
         pots.keep(k);
-        k.refuse_if(*known as usize > BEGINNINGS || !(0..1 << 16).contains(waves) || !beam.is_possible() || !psg.is_possible());
+        k.refuse_if(*left != 0 || *known as usize > BEGINNINGS || !(0..1 << 16).contains(waves) || !beam.is_possible() || !psg.is_possible());
         if places { trail.keep_places(k) } else { trail.keep(k) }
     }
 
-    #[inline]
+    /// The board does all cycles that have passed.
+    fn catch_up(&mut self) {
+        while self.left > 0 {
+            let quiet = if self.hold.pen.is_some() { 0 } else { self.via.quiet().min(self.left) };
+            if quiet == 0 {
+                self.tick();
+                self.left -= 1;
+                continue;
+            }
+            self.left -= quiet;
+            self.calls = self.via.irq();
+            self.via.skip(quiet);
+            let pins = self.pins();
+            self.beam.run(pins, quiet, self.now, &mut self.trail);
+            // The same as one after the other.
+            let voice = self.voice(pins);
+            let end = self.now.wrapping_add(quiet);
+            self.sound.pass(1);
+            self.now = self.now.wrapping_add(1);
+            if self.now & 7 == 0 {
+                self.waves = self.psg.step();
+            }
+            self.sound.set(self.waves + voice);
+            while self.now != end {
+                let next = (8 - (self.now & 7)).min(end.wrapping_sub(self.now));
+                self.now = self.now.wrapping_add(next);
+                self.sound.pass(next);
+                if self.now & 7 == 0 {
+                    self.waves = self.psg.step();
+                    self.sound.set(self.waves + voice);
+                }
+            }
+        }
+    }
+
+    fn pins(&self) -> Pins {
+        Pins { dac: self.lines() as i8, b: self.via.port_b(), home: !self.via.ca2(), on: self.via.cb2(), pots: self.pots }
+    }
+
+    /// The converter itself can be heard, too, as loud as a wave and a half.
+    fn voice(&self, pins: Pins) -> i32 {
+        if pins.b & 7 == 6 { pins.dac as i32 * 48 } else { 0 }
+    }
+
     fn tick(&mut self) {
         self.now = self.now.wrapping_add(1);
         self.calls = self.via.irq();
         self.via.tick();
-        let (a, b) = (self.lines(), self.via.port_b());
-        let on = self.via.cb2();
-        self.beam.tick(Pins { dac: a as i8, b, home: !self.via.ca2(), on, pots: self.pots }, self.now, &mut self.trail);
+        let pins = self.pins();
+        self.beam.run(pins, 1, self.now.wrapping_sub(1), &mut self.trail);
         if let Some(pen) = self.hold.pen {
             // It pulls the line of the fourth button while it sees light.
             let near = self.beam.place().iter().zip(pen).all(|(is, pen)| (is - pen).abs() < SEES);
-            self.via.set_ca1(!(near && on && self.beam.is_lit()));
+            self.via.set_ca1(!(near && pins.on && self.beam.is_lit()));
         }
         if self.now & 7 == 0 {
             self.waves = self.psg.step();
         }
-        // The converter itself can be heard, too, as loud as a wave and a half.
-        let voice = if b & 7 == 6 { a as i8 as i32 * 48 } else { 0 };
         self.sound.pass(1);
-        self.sound.set(self.waves + voice);
+        self.sound.set(self.waves + self.voice(pins));
         if self.via.starts != self.starts {
             self.starts = self.via.starts;
             if self.known == 0 || self.now.wrapping_sub(self.begins[0]) >= SHORTEST {
@@ -167,6 +209,13 @@ impl Board {
         }
     }
 
+    /// Only memory takes something.
+    pub fn poke(&mut self, at: u16, v: u8) {
+        if (0xC800..0xE000).contains(&at) && at & 0x800 != 0 {
+            self.ram[at as usize & (RAM - 1)] = v;
+        }
+    }
+
     pub fn ram(&self) -> &[u8; RAM] {
         &self.ram
     }
@@ -176,7 +225,7 @@ impl Board {
     }
 
     pub fn now(&self) -> u32 {
-        self.now
+        self.now.wrapping_add(self.left)
     }
 
     /// When the game began its last pictures, the newest one first.
@@ -187,7 +236,7 @@ impl Board {
 
 impl Bus for Board {
     fn read(&mut self, at: u16) -> u8 {
-        self.tick();
+        self.left += 1;
         let v = match at {
             0..0x8000 => self.peek_cart(at),
             0xE000.. => self.bios[at as usize & (BIOS - 1)],
@@ -197,6 +246,7 @@ impl Bus for Board {
                     v &= self.ram[at as usize & (RAM - 1)];
                 }
                 if at & 0x1000 != 0 {
+                    self.catch_up();
                     let a = if self.asks() { self.psg.read(!self.hold.buttons) } else { 0xFF };
                     let b = 0xDF | (self.beam.compares(self.lines() as i8) as u8) << 5;
                     v &= self.via.read(at as u8, a, b);
@@ -210,7 +260,7 @@ impl Bus for Board {
     }
 
     fn write(&mut self, at: u16, v: u8) {
-        self.tick();
+        self.left += 1;
         self.bus = v;
         if at & 0xE000 != 0xC000 {
             return;
@@ -219,6 +269,7 @@ impl Bus for Board {
             self.ram[at as usize & (RAM - 1)] = v;
         }
         if at & 0x1000 != 0 {
+            self.catch_up();
             self.via.write(at as u8, v);
             if at & 12 == 0 || at & 15 == 15 {
                 self.tell_psg();
@@ -227,10 +278,14 @@ impl Bus for Board {
     }
 
     fn idle(&mut self) {
-        self.tick();
+        self.left += 1;
     }
 
     fn irq(&mut self) -> bool {
+        if !self.via.may_call() {
+            return false;
+        }
+        self.catch_up();
         self.calls
     }
 
@@ -257,17 +312,19 @@ impl Vectrex {
             return Err("a cartridge has 64 KB at most".to_string());
         }
         let board = Board {
-            bios: bios.into(), cart: cart.into(), ram: [0; RAM], via: Via::default(), psg: Psg::default(), beam: Beam::new(), sound: Sound::new(), trail: Trail::default(), now: 0, begins: [0; BEGINNINGS], known: 0, starts: 0, bus: 0xFF, waves: 0, calls: false,
+            bios: bios.into(), cart: cart.into(), ram: [0; RAM], via: Via::default(), psg: Psg::default(), beam: Beam::new(), sound: Sound::new(), trail: Trail::default(), now: 0, left: 0, begins: [0; BEGINNINGS], known: 0, starts: 0, bus: 0xFF, waves: 0, calls: false,
             hold: Hold::default(), pots: [0.0; 4],
         };
         let mut new = Self { cpu: Cpu::default(), board, over: 0 };
         // What memory has when it is switched on is chance; the built-in game counts on nothing.
         new.cpu.reset(&mut new.board);
+        new.board.catch_up();
         Ok(new)
     }
 
     pub fn hold(&mut self, hold: Hold) {
         let board = &mut self.board;
+        board.catch_up();
         if hold.pen.is_none() {
             board.via.set_ca1(hold.buttons & 0x80 == 0);
         }
@@ -283,13 +340,14 @@ impl Vectrex {
 
     /// So many cycles pass, and an instruction that has begun is done. Its sound goes behind what is in `sound`.
     pub fn run(&mut self, cycles: u32, sound: &mut Vec<[i16; 2]>) {
-        let start = self.board.now;
+        let start = self.board.now();
         let cycles = cycles.saturating_sub(self.over);
-        while self.board.now.wrapping_sub(start) < cycles {
+        while self.board.now().wrapping_sub(start) < cycles {
             self.cpu.step(&mut self.board);
         }
-        self.over = self.board.now.wrapping_sub(start) - cycles;
+        self.over = self.board.now().wrapping_sub(start) - cycles;
         let board = &mut self.board;
+        board.catch_up();
         board.beam.lift(board.now, &mut board.trail);
         board.trail.forget(board.now, REMEMBERED);
         board.sound.take(sound);
@@ -307,6 +365,11 @@ impl Vectrex {
         &self.board.trail
     }
 
+    /// Memory that isn't in a mark, and which pages of [`beam::PAGE`] words of it were written.
+    pub fn memory(&mut self) -> (&mut [u16], &mut [u8]) {
+        self.board.trail.memory()
+    }
+
     fn keep(&mut self, k: &mut Keeper, places: bool) {
         self.cpu.keep(k);
         self.over.keep(k);
@@ -314,30 +377,39 @@ impl Vectrex {
         self.board.keep(k, places);
     }
 
-    /// Without the ROMs.
-    pub fn save(&mut self) -> Vec<u8> {
-        self.saved(false)
+    /// Behind what is in `out`, without the ROMs.
+    pub fn save(&mut self, out: &mut Vec<u8>) {
+        self.put(out, false);
     }
 
-    /// Larger and quicker, and what is the same a moment later is at the same place.
-    pub fn mark(&mut self) -> Vec<u8> {
-        self.saved(true)
+    /// Smaller and quicker, without its `memory`.
+    pub fn mark(&mut self, out: &mut Vec<u8>) {
+        self.put(out, true);
     }
 
-    fn saved(&mut self, places: bool) -> Vec<u8> {
-        let mut k = Keeper::Out(Vec::with_capacity(if places { beam::MOST * 16 + 4096 } else { 0 }));
+    fn put(&mut self, out: &mut Vec<u8>, places: bool) {
+        let mut k = Keeper::Out(core::mem::take(out));
         self.keep(&mut k, places);
-        let Keeper::Out(out) = k else { return Vec::new() };
-        out
+        if let Keeper::Out(done) = k {
+            *out = done;
+        }
     }
 
     /// The same machine as it was then. `None`: that is no state of one.
-    pub fn restored(&self, state: &[u8], places: bool) -> Option<Self> {
+    pub fn restored(&self, state: &[u8]) -> Option<Self> {
         let mut new = self.clone();
+        new.take(state, false).then_some(new)
+    }
+
+    /// Back to a mark; what `memory` was then comes after that. False: it is none, and this is no machine any more.
+    pub fn back_to(&mut self, mark: &[u8]) -> bool {
+        self.take(mark, true)
+    }
+
+    fn take(&mut self, state: &[u8], places: bool) -> bool {
         let mut k = Keeper::In { rest: state, bad: false };
-        new.keep(&mut k, places);
-        let Keeper::In { rest: [], bad: false } = k else { return None };
-        new.board.sound.follow();
-        Some(new)
+        self.keep(&mut k, places);
+        self.board.sound.follow();
+        matches!(k, Keeper::In { rest: [], bad: false })
     }
 }
