@@ -3407,7 +3407,7 @@ def test_systems():
 TOLD_CARD = ROOT / "target/test-told-card.img"
 
 
-def told(again, qmp_path, wait, port):
+def tells_mode(again, qmp_path, wait, port):
     """A new mode is told over the running game for three seconds, once for one that changes fast, and not at all if somebody has switched that off."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
@@ -3475,7 +3475,7 @@ def told(again, qmp_path, wait, port):
     assert wait.log().count("One wants ") == modes + 3, "it didn't change three times"
     assert now in ([wide], [wide] * 2), now
     # The last entry of the menu View.
-    press("m", "@0.4", "ll", "@0.3", "u", "@0.2", "o", "@0.4")
+    press("m", "@1", "l", "@0.5", "l", "@1", "u", "@0.5", "o", "@1")
     ask("setting|show-mode", 'Ok("Some(Setting { value: 0')
     before = len(lines())
     change(0)
@@ -3492,7 +3492,7 @@ def test_told():
         one.write_bytes(b"PRB1\x40\x80\xc0\0")
         subprocess.run(["mcopy", "-s", "-i", f"{TOLD_CARD}@@1048576", one.parent, "::games/"], check=True)
     for again in (False, True):
-        log = run("told again" if again else "told", "systems", "ready", functools.partial(told, again), ("-drive", f"if=sd,format=raw,file={TOLD_CARD}"))
+        log = run("told again" if again else "told", "systems", "ready", functools.partial(tells_mode, again), ("-drive", f"if=sd,format=raw,file={TOLD_CARD}"))
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(TOLD_CARD)
 
@@ -6883,7 +6883,7 @@ def test_switching():
     with tempfile.TemporaryDirectory() as tmp:
         (path := pathlib.Path(tmp, "good.prb")).write_bytes(b"PRB1\x20\x80\xc0\0")
         subprocess.run(["mcopy", "-i", f"{SWITCH_CARD}@@1048576", path, "::"], check=True)
-    log = run("switching", "systems", "told", "ready", switching, ("-drive", f"if=sd,format=raw,file={SWITCH_CARD}"))
+    log = run("switching", "systems", "ready", switching, ("-drive", f"if=sd,format=raw,file={SWITCH_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1
 
 
@@ -7729,7 +7729,8 @@ def test_late_card():
         ask("refuse|1000", 'Ok("Err(')
         assert wait("card: not started with two tries"), "not tried again"
         # Until something asks the card itself again, what was read before still answers.
-        assert wait("card: Card(Interrupted)"), "nobody noticed"
+        # In the middle of something it is that which has failed.
+        assert wait("card: Card("), "nobody noticed"
         ask("read|/a.txt|0|9", "Err(NoCard)")
         assert "the card can't be read, nor the key on it" in update(port, "run", ROOT / "target/other.key", "keys"), "not told why"
         assert wait("update refused: wrong signature: the card can't be read"), "not in the log"
@@ -8325,7 +8326,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
