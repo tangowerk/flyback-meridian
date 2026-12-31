@@ -2,6 +2,7 @@
 
 use crate::{
     parse::Word,
+    phone::{self, Sound},
     table::{self, how_to},
     keys,
     net::{self, PIECE, SECOND, Told, Wire},
@@ -13,6 +14,7 @@ use crate::{
 };
 use alloc::{collections::VecDeque, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use luneo_beam_home::{Ask, Cell, Cells, Ink, Letters, NO_ANSWER, News, REFUSED, Reply, SocketAddrV4, Stage, Way};
+use luneo_beam_modem::Met;
 use luneo_beam_tty::{
     Held, Key, Kind, Mouse, MouseAct, Terminal,
     telnet::Telnet,
@@ -22,6 +24,8 @@ use luneo_beam_tty::{
 /// Pictures of the screen, at most so often.
 const FRAME: u64 = SECOND / 60;
 const MOST_KEYS: usize = 1000;
+/// So much waits at a slow line before the other side has to.
+const MOST_LATE: usize = 2 << 10;
 /// A file is written in such pieces.
 const BLOCK: usize = 32 << 10;
 /// Bytes that wait for the other side. Whoever asks and never listens gets no more answers.
@@ -176,9 +180,20 @@ struct Target {
     exact: bool,
     /// What is typed is shown here, not by the other side.
     echo: bool,
+    /// Bits a second, if somebody wants it as slow as it was.
+    speed: Option<u32>,
 }
 
 impl Target {
+    /// What its modem sounds like: like those that called such computers.
+    fn sounds(&self) -> u32 {
+        self.speed.unwrap_or(match self.kind {
+            Kind::Petscii => 2400,
+            Kind::Amiga => 14_400,
+            Kind::Ansi | Kind::Xterm => phone::SPEED,
+        })
+    }
+
     /// The size of the screen. A program of a Unix fits itself into any: then all of it is seen in a PC's terminal, too, with the line
     /// that has the keys below it. What others send is made for 25 lines.
     fn fitting(&self, ctx: &Ctx) -> (u16, u16) {
@@ -197,16 +212,18 @@ struct Words {
     columns: Option<u16>,
     echo: bool,
     user: Option<String>,
+    speed: Option<u32>,
 }
 
 impl Words {
     fn of(command: &'static str, flags: table::Flags, words: Vec<Word>) -> Res<Self> {
         let words = words.into_iter().map(|w| w.text).collect();
-        let mut all = Self { command, words, port: None, kind: None, columns: None, echo: false, user: None };
+        let mut all = Self { command, words, port: None, kind: None, columns: None, echo: false, user: None, speed: None };
         for (option, value) in flags {
             match option {
                 'e' => all.echo = true,
                 'p' => all.port = Some(net::port(&value)?),
+                'b' => all.speed = Some(phone::speed(command, &value)?),
                 'l' => all.user = Some(value),
                 't' => {
                     all.kind = Some(match value.as_str() {
@@ -231,7 +248,7 @@ impl Words {
         }
         let kind = self.kind.unwrap_or(kind);
         let columns = self.columns.unwrap_or(if kind == Kind::Petscii { 40 } else { 80 });
-        Ok(Target { name, port: self.port.unwrap_or(port), kind, size: (columns, 25), exact: self.columns.is_some(), echo: self.echo })
+        Ok(Target { name, port: self.port.unwrap_or(port), kind, size: (columns, 25), exact: self.columns.is_some(), echo: self.echo, speed: self.speed })
     }
 }
 
@@ -288,8 +305,8 @@ async fn again(ctx: &Ctx, calls: usize, why: String) -> Res<()> {
     Ok(())
 }
 
-/// `dialled`: from the list. Whoever is busy then may be called again until somebody picks up.
-pub async fn telnet(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, dialled: bool) -> Res<()> {
+/// `dialled`: the name in the list. Whoever is busy then may be called again until somebody picks up.
+pub async fn telnet(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, dialled: Option<&str>) -> Res<()> {
     let mut words = Words::of("telnet", flags, words)?;
     let mut target = words.target(23, Kind::Ansi)?;
     if let Some(port) = words.words.pop_front() {
@@ -300,26 +317,37 @@ pub async fn telnet(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, dialled: b
     }
     needs_person(ctx, "telnet")?;
     let fault = |why: String| if why.starts_with(&target.name) { format!("telnet: {why}") } else { format!("telnet: {}: {why}", target.name) };
-    let to = SocketAddrV4::new(net::find(ctx, &target.name).await.map_err(fault)?, target.port);
+    let number = dialled.unwrap_or(&target.name);
+    let mut sound = Sound::dial(ctx, number, target.sounds(), true).await;
+    let to = match net::find(ctx, &target.name).await {
+        Ok(address) => SocketAddrV4::new(address, target.port),
+        Err(why) => {
+            sound.failed(&why).await;
+            return Err(fault(why));
+        }
+    };
     let mut calls = 0;
     let wire = loop {
         calls += 1;
         rings(ctx, to, calls);
         let why = match ring(ctx, to).await {
             Ok(wire) => break wire,
-            Err(why) => fault(why),
+            Err(why) => why,
         };
-        if !dialled {
-            return Err(why);
+        sound.failed(&why).await;
+        if dialled.is_none() {
+            return Err(fault(why));
         }
-        again(ctx, calls, why).await?;
+        again(ctx, calls, fault(why)).await?;
+        sound = Sound::dial(ctx, number, target.sounds(), true).await;
     };
+    sound.tell(Met::Up);
     let telnet = Telnet::new(Terminal::new(target.kind, 1, 1).name(), target.fitting(ctx));
-    Line::new(ctx, wire, target, Some(telnet)).run().await
+    Line::new(ctx, wire, target, Some(telnet), sound).run().await
 }
 
 /// `None`: the words are those of the old command, for whoever comes in. `dialled` as with `telnet`.
-pub async fn ssh(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, input: Option<Input>, last: bool, dialled: bool) -> Res<Option<Input>> {
+pub async fn ssh(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, input: Option<Input>, last: bool, dialled: Option<&str>) -> Res<Option<Input>> {
     let mut words = Words::of("ssh", flags, words)?;
     if matches!(words.words.front().map(String::as_str), None | Some("pair" | "on" | "off" | "remove" | "forget" | "hosts" | "key")) && words.words.len() < 4 {
         return Ok(None);
@@ -344,7 +372,15 @@ pub async fn ssh(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, input: Option
         }
     };
     let fault = |why: String| if why.starts_with(&target.name) { format!("ssh: {why}") } else { format!("ssh: {}: {why}", target.name) };
-    let to = SocketAddrV4::new(net::find(ctx, &target.name).await.map_err(fault)?, target.port);
+    let (number, is_heard) = (dialled.unwrap_or(&target.name), command.is_none());
+    let mut sound = if is_heard { Sound::dial(ctx, number, target.sounds(), false).await } else { Sound::none(ctx) };
+    let to = match net::find(ctx, &target.name).await {
+        Ok(address) => SocketAddrV4::new(address, target.port),
+        Err(why) => {
+            sound.failed(&why).await;
+            return Err(fault(why));
+        }
+    };
     let term = Terminal::new(target.kind, 1, 1).name().into();
     let way = Way::Ssh { to, host: target.name.clone(), user: user.clone(), command: command.clone(), term, size: target.fitting(ctx) };
     let who = format!("{user}@{}", target.name);
@@ -353,18 +389,23 @@ pub async fn ssh(ctx: &Ctx, flags: table::Flags, words: Vec<Word>, input: Option
         calls += 1;
         rings(ctx, to, calls);
         let wire = Wire::open(ctx, way.clone()).await.map_err(fault)?;
-        match meet(ctx, &wire, &who).await {
+        match meet(ctx, &wire, &who, &mut sound).await {
             Ok(early) => break (wire, early),
             // Whoever was there and didn't let us in won't do it the next time.
-            Err(why) if dialled && [NO_ANSWER, REFUSED].contains(&&*why) => {
+            Err(why) if dialled.is_some() && [NO_ANSWER, REFUSED].contains(&&*why) => {
                 drop(wire);
+                sound.failed(&why).await;
                 again(ctx, calls, fault(why)).await?;
+                sound = Sound::dial(ctx, number, target.sounds(), false).await;
             }
-            Err(why) => return Err(fault(why)),
+            Err(why) => {
+                sound.failed(&why).await;
+                return Err(fault(why));
+            }
         }
     };
     if command.is_none() {
-        let mut line = Line::new(ctx, wire, target, None);
+        let mut line = Line::new(ctx, wire, target, None, sound);
         line.came(&early).await?;
         line.run().await?;
         return Ok(Some(crate::streams::Fixed::of([])));
@@ -397,12 +438,12 @@ pub async fn files(ctx: &Ctx, host: &str, port: Option<u16>, user: Option<String
     let to = SocketAddrV4::new(net::find(ctx, host).await.map_err(fault)?, port.unwrap_or(22));
     rings(ctx, to, 1);
     let wire = Wire::open(ctx, Way::Files { to, host: host.into(), user: user.clone() }).await.map_err(fault)?;
-    let early = meet(ctx, &wire, &format!("{user}@{host}")).await.map_err(fault)?;
+    let early = meet(ctx, &wire, &format!("{user}@{host}"), &mut Sound::none(ctx)).await.map_err(fault)?;
     Ok((wire, early))
 }
 
 /// Until the other side has let us in: whether it is the right one, and passwords. What it said already.
-async fn meet(ctx: &Ctx, wire: &Wire, who: &str) -> Res<Vec<u8>> {
+async fn meet(ctx: &Ctx, wire: &Wire, who: &str, sound: &mut Sound) -> Res<Vec<u8>> {
     let mut early = Vec::new();
     let mut tried = false;
     loop {
@@ -418,11 +459,16 @@ async fn meet(ctx: &Ctx, wire: &Wire, who: &str) -> Res<Vec<u8>> {
             }
         }
         let ask = match stage {
-            Stage::Open(_) | Stage::Ended(_) => return Ok(early),
+            Stage::Open(_) | Stage::Ended(_) => {
+                sound.tell(Met::Up);
+                return Ok(early);
+            }
             Stage::Failed(why) => return Err(why.to_string()),
             Stage::Opening => continue,
             Stage::Asks(ask) => ask,
         };
+        // Its first question comes when the modems are through.
+        sound.connected().await;
         let reply = match ask {
             Ask::Host { fingerprint, changed } if ctx.sure => {
                 let why = if changed { "has another key than before" } else { "isn't known yet" };
@@ -471,13 +517,19 @@ struct Line {
     drawn: u64,
     /// Instead of the name and the keys.
     note: String,
+    /// Until it is over nothing is shown: the two modems still talk. But the other side already gets its answers, for whoever asks what kind of
+    /// terminal this is doesn't wait for long.
+    sound: Option<Sound>,
+    /// What has come and isn't through the slow line yet, and until when all before it was.
+    late: VecDeque<u8>,
+    paced: u64,
 }
 
 impl Line {
-    fn new(ctx: &Ctx, wire: Wire, target: Target, telnet: Option<Telnet>) -> Self {
+    fn new(ctx: &Ctx, wire: Wire, target: Target, telnet: Option<Telnet>, sound: Sound) -> Self {
         let size = target.fitting(ctx);
         let terminal = Terminal::new(target.kind, size.0.into(), size.1.into());
-        Self { ctx: ctx.clone(), wire, target, terminal, telnet, ear: Ear::default(), out: VecDeque::new(), changed: true, drawn: 0, note: String::new() }
+        Self { ctx: ctx.clone(), wire, target, terminal, telnet, ear: Ear::default(), out: VecDeque::new(), changed: true, drawn: 0, note: String::new(), sound: Some(sound), late: VecDeque::new(), paced: 0 }
     }
 
     fn now(&self) -> u64 {
@@ -489,7 +541,24 @@ impl Line {
         self.ctx.port.borrow_mut().call.as_mut().map(f)
     }
 
+    /// Whether the call is made, also for the ears.
+    fn is_through(&mut self) -> bool {
+        let Some(sound) = &mut self.sound else { return true };
+        let was_heard = sound.is_heard();
+        if !sound.is_over() {
+            return false;
+        }
+        if was_heard {
+            say(&self.ctx, format!("CONNECT {}", self.target.sounds()));
+        }
+        (self.sound, self.changed) = (None, true);
+        true
+    }
+
     fn draw(&mut self, open: bool) {
+        if self.sound.is_some() {
+            return;
+        }
         (self.changed, self.drawn) = (false, self.now());
         let s = self.terminal.screen();
         let kind = self.terminal.kind();
@@ -534,9 +603,10 @@ impl Line {
             }
         }
         let some = self.out.iter().take(PIECE).copied().collect();
-        let (sent, news, stage) = self.wire.turn(some).await;
+        let is_full = self.late.len() > MOST_LATE;
+        let (sent, news, stage) = self.wire.turn_with(some, if is_full { 0 } else { net::SOME }).await;
         self.out.drain(..sent);
-        let nothing = news.is_empty();
+        let nothing = news.is_empty() && !is_full;
         let mut came = Vec::new();
         for news in news {
             if let News::Bytes(bytes, _) = news {
@@ -550,6 +620,20 @@ impl Line {
             Stage::Failed(why) if nothing => Err(format!("{}: {why}", self.target.name)),
             stage => Ok((came, nothing && matches!(stage, Stage::Ended(_)))),
         }
+    }
+
+    /// What of it has come through a line that is as slow as somebody wants it.
+    fn slowly(&mut self, came: Vec<u8>) -> Vec<u8> {
+        let Some(speed) = self.target.speed else { return came };
+        let now = self.now();
+        if self.late.is_empty() {
+            self.paced = self.paced.max(now);
+        }
+        self.late.extend(came);
+        let byte = 10 * SECOND / u64::from(speed);
+        let through = (now.saturating_sub(self.paced) / byte).min(self.late.len() as u64);
+        self.paced += through * byte;
+        self.late.drain(..through as usize).collect()
     }
 
     /// Onto the screen; the other side may also begin to send a file in there.
@@ -568,6 +652,8 @@ impl Line {
             }
             rest = more;
             if let Some((_, zmodem)) = heard {
+                // A file comes as fast as it can.
+                let rest = &[rest, &Vec::from(core::mem::take(&mut self.late))].concat()[..];
                 let left = match zmodem {
                     Zmodem::Sends => self.receive(Protocol::Zmodem, None, rest).await?,
                     // Its first words are of no use: it says them again.
@@ -588,7 +674,11 @@ impl Line {
 
     async fn run(mut self) -> Res<()> {
         self.ctx.port.borrow_mut().call = Some(Call::default());
-        self.draw(true);
+        if self.is_through() {
+            self.draw(true);
+        } else {
+            self.ctx.status("Somebody is there. Any key ends the sounds of the modems.".into());
+        }
         let done = self.talk().await;
         self.draw(false);
         self.ctx.port.borrow_mut().call = None;
@@ -647,8 +737,9 @@ impl Line {
                 self.changed = true;
             }
             let (came, over) = self.turn().await?;
+            let came = self.slowly(came);
             self.came(&came).await?;
-            if over {
+            if self.is_through() && over && self.late.is_empty() {
                 return Ok("The other side has hung up.");
             }
             let wants = self.terminal.wants_mouse();

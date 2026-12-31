@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+luneo-beam-modem = { path = "../modem" }
 luneo-beam-pc486 = { path = "../pc486" }
 luneo-beam-opl3 = { path = "../opl3" }
 libm = "0.2"

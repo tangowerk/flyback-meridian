@@ -155,6 +155,10 @@ pub struct Port {
     pub follow: Vec<String>,
     /// Where the commander was when somebody left it.
     pub files: Option<crate::commander::Kept>,
+    /// A call that is heard while it is made.
+    pub phone: Option<crate::phone::Phone>,
+    /// Who works here sits elsewhere, and hears nothing.
+    pub far: bool,
 }
 
 impl Port {

@@ -101,6 +101,8 @@ pub struct Fake {
     pub loses: Option<&'static str>,
     /// What was heard, and whether that was only to try it.
     pub sounds: Vec<(Event, bool)>,
+    /// What plays.
+    pub voice: Option<Box<dyn Voice>>,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -188,6 +190,7 @@ impl Fake {
             garbles: false,
             loses: None,
             sounds: Vec::new(),
+            voice: None,
             written: None,
         }
     }
@@ -796,6 +799,11 @@ impl World for Fake {
         self.sounds.push((event, trial));
     }
 
+    fn play(&mut self, voice: Box<dyn Voice>) -> bool {
+        self.voice = Some(voice);
+        true
+    }
+
     fn settings(&self) -> &'static [&'static str] {
         &["volume", "keyboard", "brightness", "scanlines", "drive-sound", "show-mode"]
     }
@@ -840,6 +848,11 @@ impl Desk {
 
     pub fn turn(&mut self) {
         self.now += 1000;
+        if let Some(voice) = &mut self.world.voice
+            && !(0..48).all(|_| voice.next().is_some())
+        {
+            self.world.voice = None;
+        }
         self.shell.time(self.now);
         self.shell.turn(&mut self.world, self.columns);
     }

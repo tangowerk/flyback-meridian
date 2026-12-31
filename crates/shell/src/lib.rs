@@ -40,6 +40,7 @@ mod pack;
 mod page;
 mod parse;
 mod path;
+mod phone;
 mod purse;
 mod regex;
 mod sed;
@@ -933,7 +934,9 @@ impl Shell {
         if !job.far && !job.elsewhere && !job.startup {
             let port = self.port.borrow();
             let is_lengthy = port.since > 0 && port.now >= port.since + LENGTHY;
-            self.event = if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
+            // A busy tone says enough.
+            let is_told = port.phone.as_ref().is_some_and(phone::Phone::rings_on);
+            self.event = if is_told { None } else if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
         }
         if let Err(why) = result {
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
@@ -963,6 +966,7 @@ impl Shell {
         port.stage = None;
         port.bells.clear();
         (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
+        port.phone = port.phone.take().filter(phone::Phone::rings_on);
         port.scripts.clear();
         port.farewell.clear();
         if core::mem::take(&mut port.pairing) {
@@ -1063,6 +1067,7 @@ impl Shell {
             self.answers.slow.hurry(id);
         }
         let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, ..Ctx::default() };
+        self.port.borrow_mut().far = next.far;
         let state = self.state.clone();
         let flow: Flow<Res<()>> = match next {
             Waiting { startup: true, line, .. } => Box::pin(script::startup(ctx, state, line)),
@@ -1078,6 +1083,7 @@ impl Shell {
         self.answers.hurry();
         if let Some(job) = &mut self.job {
             job.far = self.far;
+            self.port.borrow_mut().far = self.far;
         }
     }
 
@@ -1179,7 +1185,7 @@ impl Shell {
         if self.is_bar_open() {
             return self.bar_key(key);
         }
-        if self.keep_for_page(key) {
+        if self.keep_for_page(key) || key != Key::Ctrl('c') && phone::skip(&mut self.port.borrow_mut()) {
             return;
         }
         // Any key ends the report of the start; only letters are meant for the line.
@@ -1324,6 +1330,9 @@ impl Shell {
     }
 
     fn write_button(&mut self, button: Button) {
+        if phone::skip(&mut self.port.borrow_mut()) {
+            return;
+        }
         let has_files = !self.answers.is_question() && self.port.borrow().call.as_ref().is_some_and(|c| c.is_files);
         let key = match button {
             // The shoulders: a pad has left and right for a page.

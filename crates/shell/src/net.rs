@@ -21,7 +21,7 @@ const DNS: u16 = 53;
 const FULL: usize = 32 << 10;
 pub const PIECE: usize = 4 << 10;
 /// News at a time.
-const SOME: usize = 32;
+pub const SOME: usize = 32;
 
 type Work<T> = Pin<Box<dyn Future<Output = Res<T>>>>;
 
@@ -52,11 +52,16 @@ impl Wire {
 
     /// Sends what it can of `out`; how much that was, what came, and how it stands.
     pub async fn turn(&self, out: Vec<u8>) -> (usize, Vec<News>, Stage) {
+        self.turn_with(out, SOME).await
+    }
+
+    /// The same, but it takes no more than so many of them.
+    pub async fn turn_with(&self, out: Vec<u8>, most: usize) -> (usize, Vec<News>, Stage) {
         let id = self.held.0;
         self.ctx.now(move |w| {
             let net = w.net();
             let sent = if out.is_empty() { 0 } else { net.send(id, &out) };
-            let news = core::iter::from_fn(|| net.news(id)).take(SOME).collect();
+            let news = core::iter::from_fn(|| net.news(id)).take(most).collect();
             (sent, news, net.stage(id))
         }).await
     }

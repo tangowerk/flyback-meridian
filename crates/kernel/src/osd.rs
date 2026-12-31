@@ -721,7 +721,7 @@ impl Osd {
         self.output = display.output();
         self.play(keys, sender, display, picture, audio, shelf);
         self.play.network(&mut self.beam.lines, &mut self.beam.door);
-        let passes = Passes { apps: self.beam.door.apps.clone(), given: self.beam.door.passes.clone(), asks: self.beam.door.app_asks.clone() };
+        let passes = Passes { apps: self.beam.door.callers(), given: self.beam.door.passes.clone(), asks: self.beam.door.app_asks.clone() };
         let around = if self.menu.is_open() || !self.beam.wishes.is_empty() { self.around(shelf, audio) } else { Around::default() };
         // A copy, as a key may change them; the pictures in it are shared.
         let (states, disk) = self.play.states();
@@ -946,7 +946,7 @@ impl Osd {
             }
             Action::Answer(may) => self.beam.door.app_told = Some(may),
             Action::Pass { app, may } => {
-                if let Some(app) = self.beam.door.apps.get(app).cloned() {
+                if let Some(app) = self.beam.door.callers().get(app).cloned() {
                     self.beam.door.set_pass(&app, may);
                 }
             }
