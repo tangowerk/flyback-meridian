@@ -76,7 +76,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `format 1 system T7` | the same with two partitions: a small one that Beam can start from, `/usb/BEAM-SYSTEM`, and the rest as `/usb/T7` |
 | `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |
 | `bootdisk /usb/STICK` | copies the system to a stick or disk with FAT32, so that Beam starts from it without the card; it can be the home, too |
-| `mount -u kim //nas/music` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` keeps it for the next start, `umount music` ends it |
+| `mount -u kim //nas/music` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` or "Keep it" keeps it for the next start, `umount music` ends it |
 | `grow` | gives the files the whole card; it says what it does and asks first |
 
 `|` gives what one command says to the next one, `>` writes it into a file, `>>` adds it at the end:
@@ -91,7 +91,7 @@ find / -name "*.txt" -mtime -7 | xargs grep -l disk      # texts of this week th
 diff old.txt new.txt                                     # what has changed
 ```
 
-And some that others have, too: `watch ls /usb` shows again and again what a command says, `free` the memory, `uptime` since when it is on, `cal` a calendar,
+And some that others have, too: `watch ls /usb` shows again and again what a command says, `free` the memory, `uptime` since when it is on, `top` what is busy, `cal` a calendar,
 `echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them.
 
 What the device starts from can't be changed or removed here. More about cards, USB disks and shares: [storage.md](storage.md).
@@ -110,6 +110,7 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 | Alt+Page Down, or select and right trigger, held | faster than time. Alt+End, or select and left shoulder, keeps it so, and ends it |
 | `save 1`, `load 1` | keeps the state of the game in one of eight places, goes back to it |
 | `open`, `go gal`, `stop gal` | what is open, on with one of them, end one. It goes on there next time |
+| `ps`, `top`, `kill gal` | what is at work, the same every two seconds, end a game or an app at once, without a state |
 | `disk 2` | the second disk, when a game asks for it |
 | `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound`, `run-ahead` and `interlace` at once; `as set`: as `set drive-sound`, or the menu for the other two, says for all games) |
 | `reset` | from the beginning |
@@ -226,4 +227,11 @@ Four things leave it out:
 - Every command says what is wrong in the same way: its name, what it is about, and how it is used. `ls -Q` is answered with `ls: there is no -Q. Use: ls ...`; nothing that was typed is left out silently.
 - A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
 - "too much": there is no disk that memory could go to, so everything has a limit. One value, or the words of one command: 256 KB. All values, functions and running scripts together: 4 MB. A script: 64 KB. `sort` and `tail`: 10000 lines, about 3 MB. Files behind a pattern: 10000, with `rm -r`, `cp -r` and `find` 70000 at once.
+- `ps` lists the games and apps that are open, with their numbers, and below them the parts of Beam. STATE is `running`, `frozen`, `stored` (its machine had to make room, its state is on the card) or `hangs`.
+  CPU% is the share of one of the four processors in the last second, TIME all of it since the start; of a game that is the processor that computes it, not those that help. `top` shows it again
+  and again, what is busy first, until a key is pressed. `kill 3` or `kill gal` ends a game or an app at once, also one that hangs: what it did since its last state is lost, the state stays. `stop` is
+  the gentle way. Parts of Beam can't be ended.
+- `poweroff` (also `shutdown -h now`, `halt`), or *Switch off* in the first menu: games keep their states as with a restart, card, disks and shares are stored, connections and Bluetooth end. Then the screen
+  says that the plug can be pulled, for six seconds, and goes dark: the Pi halts. If something can't be stored, because a disk was pulled out, it says so and asks before anything ends. Not in a script. A Pi has no
+  switch: to have it back, pull the plug and put it in again.
 - Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost. With an imitated machine in front (C64, Amiga, PC ...) it only resets that: F12 first, then it is the device again, however hung the machine is.

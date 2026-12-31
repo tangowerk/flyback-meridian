@@ -756,6 +756,11 @@ impl Shelf {
         Poll::Ready(self.lost.as_ref().filter(|l| l.0 == name).map_or(Ok(()), |l| Err(l.1.clone())))
     }
 
+    /// The last state that couldn't be written, and why. It is forgotten.
+    pub fn take_lost(&mut self) -> Option<(String, Fault)> {
+        self.lost.take()
+    }
+
     /// Writes whole blocks into a file beside the states, from block `first` on. What it returns is for `is_written`.
     pub fn write_part(&mut self, folder: &'static str, name: &str, blocks: usize, first: usize, data: Vec<u8>) -> u32 {
         self.tickets.0 = self.tickets.0.wrapping_add(1).max(1);

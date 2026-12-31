@@ -598,6 +598,7 @@ impl Shell {
                 }
                 l.rule();
                 l.sheet("Restart...", Sheet::Restart);
+                l.sheet("Switch off...", Sheet::PowerOff);
             }
             Menu::File => self.fill_file(&mut l),
             Menu::Edit => self.fill_edit(&mut l),

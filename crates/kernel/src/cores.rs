@@ -15,7 +15,7 @@
 //!
 //! The firmware lets each wait for an address at its `slot`, and before another kernel starts they go back to such a loop.
 
-use crate::{gic, heap, mmu, println, time};
+use crate::{gic, heap, mmu, println, spent, time};
 use alloc::{boxed::Box, string::{String, ToString}, vec::Vec};
 use core::any::Any;
 use core::arch::{asm, global_asm};
@@ -435,6 +435,7 @@ pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'stati
         })
     }
     let told = tell();
+    spent::enters(room);
     if VISITED.swap(room, Ordering::Relaxed) != room {
         clear_stacks();
     }
@@ -463,6 +464,7 @@ pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'stati
         }
     }
     heap::empty_tray();
+    spent::leaves(room);
     if TURN.compare_exchange(GUESTS, FETCHES, Ordering::AcqRel, Ordering::Acquire) == Err(STOPS) {
         loop {
             core::hint::spin_loop();
@@ -909,6 +911,7 @@ pub fn check() {
         let words = unsafe { &*LAST_WORDS[core].0.get() };
         panic!("core {core}, {why}: {}", core::str::from_utf8(words.bytes()).unwrap_or("?"));
     }
+    spent::stopped();
     GUEST.store(false, Ordering::Relaxed);
     REASON.store(crashed.unwrap_or(0), Ordering::Relaxed);
     FAILED.store(true, Ordering::Relaxed);

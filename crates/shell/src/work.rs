@@ -102,6 +102,8 @@ pub struct Port {
     pub pairing: bool,
     /// A question is open that nobody has to answer: a line from elsewhere ends it.
     pub optional: bool,
+    /// Shares for which somebody was asked since the start whether they are to be kept.
+    pub asked_to_keep: Vec<String>,
     /// `home` copies: with it ends that no game may start.
     pub holding: bool,
     /// What the line from elsewhere said, until it is fetched.

@@ -32,6 +32,10 @@ const AGAIN_US: u64 = 20_000_000;
 const TRIES: u32 = 15;
 /// Goodbye takes no longer.
 const LEAVE_US: u64 = 30_000_000;
+/// The same before the power goes, when somebody waits in front of it.
+const STORE_US: u64 = 10_000_000;
+/// Who asks for that.
+const OFF: u32 = u32::MAX - 1;
 /// Volumes on sticks have small numbers.
 const NUMBERS: u32 = 0x8000_0000;
 /// Of so many files with games it knows where they are.
@@ -236,6 +240,8 @@ pub struct Nets {
     first: usize,
     /// Those from the card are there.
     restored: bool,
+    /// Since when `store` waits.
+    stores: Option<u64>,
     kept: BTreeSet<String>,
 }
 
@@ -372,6 +378,30 @@ impl Nets {
         };
         (net.leaves, net.waits) = (None, Some(0));
         Poll::Ready(done)
+    }
+
+    /// Before the power goes: all that was written gets to the servers. Ask until there is an answer, or why it didn't.
+    pub fn store(&mut self) -> Poll<Result<(), String>> {
+        let now = time::micros();
+        let is_late = now > *self.stores.get_or_insert(now) + STORE_US;
+        let (mut waits, mut failed) = (false, None);
+        for net in self.all.iter_mut().filter(|n| n.waits.is_none() && n.leaves.is_none() && !n.share.is_quiet()) {
+            match net.share.settle(OFF, "/") {
+                Poll::Ready(Err(why)) => failed = Some(format!("/{NET}/{} hasn't stored everything: {why}", net.name)),
+                _ if is_late => failed = Some(format!("/{NET}/{} hasn't stored everything yet", net.name)),
+                _ => waits = true,
+            }
+        }
+        if waits && failed.is_none() {
+            return Poll::Pending;
+        }
+        self.stores = None;
+        Poll::Ready(failed.map_or(Ok(()), Err))
+    }
+
+    /// Says goodbye to all servers: true when they have heard it. The folders stay.
+    pub fn leave(&mut self) -> bool {
+        self.all.iter_mut().map(|n| n.share.leave().is_pending()).filter(|p| *p).count() == 0
     }
 
     /// How many packets may go in this turn: usually a socket sends one.

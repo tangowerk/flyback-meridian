@@ -694,6 +694,10 @@ pub struct Opened<'a> {
     pub game: u64,
     /// Not only on the card.
     pub whole: bool,
+    /// Where its machine is.
+    pub room: Option<usize>,
+    /// For a person.
+    pub state: &'static str,
 }
 
 /// The game that was played last.
@@ -977,6 +981,8 @@ pub struct Play {
     pub seen: lace::Seen,
     /// Why the last one crashed, for the shell.
     crash: Option<String>,
+    /// The last one that somebody has killed.
+    killed: Option<u32>,
     /// How long it may still write.
     ending: Option<u64>,
     /// Those of the app in front.
@@ -1078,6 +1084,13 @@ impl Memory {
         self.keep.is_none() && self.restore.is_none() && !self.is_wanted()
     }
 
+    /// Whoever wants a state of it hears that there is none.
+    fn give_up(&mut self) {
+        if let Command::Wanted(n) | Command::Making(n) = self.command.0 {
+            self.command.0 = Command::Made(n, false);
+        }
+    }
+
     /// The one that a command wants is made now.
     fn take_wanted(&mut self) -> Option<Keep> {
         let Command::Wanted(n) = self.command.0 else { return None };
@@ -1171,7 +1184,7 @@ impl Play {
             drive_sound: emu::DRIVE_SOUND_STANDARD,
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, chord: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None, drawn: (Shot::None, (0, 0)),
             pace: Pace::default(), rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), goes_on: false, #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
-            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, ending: None,
+            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
@@ -1223,8 +1236,9 @@ impl Play {
 
     /// All open games, the one in front first and then the one used last.
     pub fn opened(&self) -> impl Iterator<Item = Opened<'_>> {
-        let front = self.runs().then_some(Opened { id: self.id, title: &self.title, system: self.system, game: self.memory.game, whole: true });
-        front.into_iter().chain(self.parked.iter().rev().filter(|p| !p.closing).map(|p| Opened { id: p.id, title: &p.title, system: p.system, game: p.memory.game, whole: p.bench.is_some() }))
+        let state = if self.silent { "hangs" } else if self.frozen { "frozen" } else { "running" };
+        let front = self.runs().then_some(Opened { id: self.id, title: &self.title, system: self.system, game: self.memory.game, whole: true, room: Some(self.room), state });
+        front.into_iter().chain(self.parked.iter().rev().filter(|p| !p.closing).map(|p| Opened { id: p.id, title: &p.title, system: p.system, game: p.memory.game, whole: p.bench.is_some(), room: p.bench.as_ref().map(|b| b.room), state: if p.bench.is_some() { "frozen" } else { "stored" } }))
     }
 
     /// To the next of all that is open and in memory, at once: the games in the order in which they were opened, then the shell, and round again.
@@ -1293,6 +1307,42 @@ impl Play {
         let Some(at) = self.parked.iter().position(|p| p.id == id && !p.closing) else { return false };
         self.shut(at);
         true
+    }
+
+    /// Ends an open game at once and keeps nothing of it, also if core 1 never comes back from it. False: there is no such one.
+    pub fn kill(&mut self, id: u32) -> Poll<bool> {
+        self.fetch_answer();
+        // Core 1 answers something about this one, or about another, which has nothing to do with it.
+        let asked = self.questions.iter().find(|q| matches!(q.reply, Reply::Waits)).map(|q| q.id);
+        if self.runs() && id == self.id {
+            self.killed = Some(id);
+            let Some(bench) = &mut self.bench else {
+                if asked.is_none() {
+                    cores::hurry(0);
+                }
+                return Poll::Pending;
+            };
+            println!("game: {} was killed", self.title);
+            bench.kept = None;
+            (self.memory.keep, self.memory.restore, self.memory.loading, self.insert) = (None, None, None, None);
+            self.memory.give_up();
+            // What it wrote to its hard disk still gets there.
+            self.memory.last = true;
+            self.end();
+            return Poll::Ready(true);
+        }
+        let Some(p) = self.parked.iter_mut().find(|p| p.id == id && !p.closing) else { return Poll::Ready(self.killed == Some(id)) };
+        self.killed = Some(id);
+        (p.altered, p.keeping) = (false, None);
+        p.memory.give_up();
+        if asked == Some(id) {
+            cores::hurry(0);
+            return Poll::Pending;
+        }
+        println!("game: {} was killed behind the others", p.title);
+        p.closing = true;
+        self.sweep_closed();
+        Poll::Ready(true)
     }
 
     fn shut(&mut self, at: usize) {
@@ -1456,7 +1506,18 @@ impl Play {
                 self.parked_crashed(at, &why);
                 None
             }
-            None => Some(self.crashed(why, audio)),
+            // It was ended while core 1 was still with it.
+            None if asked.is_some_and(|id| id != self.id) => None,
+            None => {
+                let event = self.crashed(why, audio);
+                // Somebody wanted that.
+                let killed = self.killed == Some(self.id);
+                if killed {
+                    println!("game: {} was killed", self.title);
+                    self.crash = None;
+                }
+                Some(event).filter(|_| !killed)
+            }
         }
     }
 
@@ -1465,9 +1526,7 @@ impl Play {
         let parked = &mut self.parked[at];
         println!("game: {} crashed behind the others: {why}", parked.title);
         (parked.altered, parked.keeping) = (false, None);
-        if let Command::Wanted(n) | Command::Making(n) = parked.memory.command.0 {
-            parked.memory.command.0 = Command::Made(n, false);
-        }
+        parked.memory.give_up();
         if let Some(bench) = parked.bench.take() {
             clear_away(bench.room, Some(bench));
         }
@@ -2486,6 +2545,7 @@ impl Play {
                     self.has_past = state.is_some();
                     let options = self.memory.options.clone();
                     gpu.leaves(room);
+                    crate::spent::begins(room);
                     self.give(Box::new(Bench {
                         room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
                         side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, later: Later::default(), resumed: false, changed: false, wish: None, told: None, content: false, ran: None,
