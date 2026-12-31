@@ -242,6 +242,33 @@ fn states_go_on_the_same() {
     }
 }
 
+/// Whatever a cartridge does: the machine takes its own state back, and a picture is never much longer than it is to be.
+#[test]
+fn any_cartridge_has_states() {
+    let mut seed = 1u32;
+    let mut chance = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        seed >> 11
+    };
+    let mut carts = vec![vec![0x10; 0x8000], vec![0x11; 0xC000]];
+    carts.extend((0..400).map(|_| {
+        // Much of what is rare otherwise: prefixes, and the places of the chips.
+        let usual = chance() % 4;
+        (0..0x800).map(|_| if chance() % 4 < usual { [0x10, 0x11, 0xD0, 0xB7, 0x97, 0x86][chance() as usize % 6] } else { chance() as u8 }).collect()
+    }));
+    for (i, mut cart) in carts.into_iter().enumerate() {
+        cart[0] = b'g';
+        let mut m = started(&cart);
+        for _ in 0..8 {
+            let before = m.board.now();
+            run(&mut m, 1, Hold::default());
+            assert!(m.board.now().wrapping_sub(before) < 30_100, "cartridge {i}: {} cycles", m.board.now().wrapping_sub(before));
+            let state = saved(&mut m);
+            m = m.restored(&state).unwrap_or_else(|| panic!("cartridge {i}: its own state"));
+        }
+    }
+}
+
 /// Damaged states are refused or run on somehow.
 #[test]
 fn damaged_states() {

@@ -49,8 +49,13 @@ pub struct Cpu {
     pub s: u16,
     pub pc: u16,
     waits: u8,
+    /// The prefix of an instruction that has more of them than one step takes: it goes on with the next one. 0: none.
+    page: u8,
 }
-kept!(Cpu { a b dp cc x y u s pc waits });
+kept!(Cpu { a b dp cc x y u s pc waits page });
+
+/// Prefixes that one step takes. A whole cartridge may be full of them.
+const PREFIXES: usize = 16;
 
 const RESET: u16 = 0xFFFE;
 const SWI: u16 = 0xFFFA;
@@ -543,17 +548,24 @@ impl Cpu {
 
     /// One instruction, an interrupt, or a cycle of waiting.
     pub fn step(&mut self, bus: &mut impl Bus) {
-        if self.interrupts(bus) {
+        // Of several prefixes the first one counts, and nothing comes between them and their instruction.
+        let mut page = core::mem::take(&mut self.page);
+        if page == 0 && self.interrupts(bus) {
             return;
         }
         let mut op = self.fetch(bus);
-        // Of several prefixes the first one counts.
-        let mut page = 0;
-        while op == 0x10 || op == 0x11 {
+        for _ in 0..PREFIXES {
+            if op != 0x10 && op != 0x11 {
+                break;
+            }
             if page == 0 {
                 page = op;
             }
             op = self.fetch(bus);
+        }
+        if op == 0x10 || op == 0x11 {
+            self.page = page;
+            return;
         }
         match op >> 4 {
             0 | 6 | 7 => {

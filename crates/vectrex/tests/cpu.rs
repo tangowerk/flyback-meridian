@@ -319,6 +319,37 @@ fn waiting() {
     assert_eq!((cpu.a, cpu.waits()), (1, false));
 }
 
+/// However many there are: each costs a cycle, the first one counts, no interrupt comes before their instruction, and no step has no end.
+#[test]
+fn many_prefixes() {
+    for n in [1, 2, 15, 16, 17, 18, 32, 33, 34, 5000] {
+        // CMPY and CMPS with a number, whatever the later ones say.
+        for (first, later) in [(0x10, 0x11), (0x11, 0x10)] {
+            let mut code = vec![later; n];
+            code[0] = first;
+            code.extend([0x8C, 0x51, 0x00]);
+            let (mut cpu, mut bus) = with(&code);
+            cpu.cc = 0;
+            cpu.step(&mut bus);
+            assert!(bus.cycles <= 40, "{n}: a step of {} cycles", bus.cycles);
+            (bus.irq, bus.firq) = (true, true);
+            while cpu.pc < CODE + code.len() as u16 {
+                let before = bus.cycles;
+                cpu.step(&mut bus);
+                assert!(bus.cycles - before <= 40, "{n}: a step of {} cycles", bus.cycles - before);
+            }
+            assert_eq!((cpu.pc, bus.cycles), (CODE + code.len() as u16, n as u32 + 4), "{n} of {first:x}");
+            assert_eq!(cpu.cc & Z != 0, first == 0x10, "{n} of {first:x}: another register");
+            cpu.step(&mut bus);
+            assert_eq!(cpu.pc, 0x3900, "{n}: and then the interrupt");
+        }
+    }
+    // Nothing else anywhere.
+    let (mut cpu, mut bus) = with(&[]);
+    bus.memory.fill(0x10);
+    (0..10_000).for_each(|_| cpu.step(&mut bus));
+}
+
 #[test]
 fn registers_change_places() {
     for (post, wanted) in [(0x12, (0x5000, 0x5000)), (0x21, (0x5100, 0x5100))] {
