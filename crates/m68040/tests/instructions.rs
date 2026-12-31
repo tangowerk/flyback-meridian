@@ -184,7 +184,47 @@ fn compare_and_swap() {
 }
 
 #[test]
+fn address_registers_as_numbers() {
+    // CMP2.B (A0),D0 and A0: a byte of a data register, but all of an address register against limits with their signs. D0 is the last
+    // of the first kind, D7 the last but not least.
+    for (ext, value, codes) in [(0x0000u16, 0x1234_56F0u32, 0u16), (0x7000, 0x1234_56F0, 0), (0x8000, 0x4000, C), (0x9000, 0xFFFF_FFF0, 0), (0x9000, 0xF0, C)] {
+        let cpu = one(&[0x00D0, ext], codes, |c| {
+            words(c, 0x4000, &[0x807F]);
+            if ext >> 15 == 0 { c.set_d(ext as usize >> 12, value) } else if ext != 0x8000 { c.set_a(ext as usize >> 12 & 7, value) }
+            c.set_a(0, 0x4000);
+        });
+        assert_eq!(flags(&cpu) & C, codes, "{ext:x} {value:x}");
+    }
+    // MOVES.B (A0),D7 only changes a byte, and to A1 all of it, with the sign.
+    let mut cpu = machine(&[0x0E10, 0x7000, 0x0E10, 0x9000, 0x0E10, 0x8000]);
+    cpu.set_d(7, 0x1111_1111);
+    cpu.set_a(0, 0x4000);
+    words(&mut cpu, 0x4000, &[0x8000]);
+    cpu.step();
+    assert_eq!(cpu.d(7), 0x1111_1180);
+    cpu.step();
+    assert_eq!(cpu.a(1), 0xFFFF_FF80);
+    cpu.step();
+    assert_eq!(cpu.a(0), 0xFFFF_FF80);
+}
+
+#[test]
 fn a_program_that_changes_itself() {
+    // With the pages of a user as with those of the system, and writes beside the code in both, again and again.
+    for sr in [0u16, 0x2700] {
+        // again: ADDQ.W #1,D1; MOVE.W D1,(A0); MOVE.W D1,$80(A0); BRA again; and (A0) is the ADDQ's neighbour, MOVEQ #n,D2 of it.
+        let mut cpu = machine(&[0x7400, 0x5241, 0x3081, 0x3141, 0x0080, 0x60F4]);
+        cpu.set_sr(sr);
+        cpu.set_a(0, CODE);
+        cpu.set_d(1, 0x7400);
+        for i in 1..100 {
+            steps(&mut cpu, 5);
+            let until = cpu.count + 5;
+            cpu.run(until);
+            assert_eq!((cpu.pc(), cpu.d(1), cpu.d(2)), (CODE, 0x7400 + 2 * i, (2 * i - 1) as u8 as i8 as u32), "{sr:x} {i}");
+        }
+    }
+
     // MOVE.W #$7202,(A0) goes to the instruction after the next one, which was decoded together with it: it was MOVEQ #1,D1.
     let mut cpu = machine(&[0x41FA, 0x0008, 0x30BC, 0x7202, 0x7403, 0x7201, 0x60FE]);
     steps(&mut cpu, 1);

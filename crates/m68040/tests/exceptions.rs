@@ -256,8 +256,14 @@ fn traces() {
     cpu.set_sr(0x6700);
     steps(&mut cpu, 3);
     assert_eq!((exception(&cpu), machine::frame(&cpu, 6)), (Some(9), vec![0x6700, 0, HERE + 8, 0x2024, 0, HERE + 4]));
-    let (n, ..) = after(&[0x46FC, 0x6700], |c| c.set_sr(0x6700));
-    assert_eq!(n, 9);
+    for code in [&[0x46FCu16, 0x6700][..], &[0xF4F8], &[0xF518], &[0xF248, 15, 4], &[0xF327], &[0xF227, 0xE001], &[0x4E7A, 0x0801], &[0x4E71]] {
+        assert_eq!(after(code, |c| c.set_sr(0x6700)).0, 9, "{code:x?}");
+    }
+    // Moves between registers of the FPU don't.
+    let mut cpu = machine(&[0xF200, 0x0080]);
+    cpu.set_sr(0x6700);
+    cpu.step();
+    assert_eq!(exception(&cpu), None);
     // One that is refused isn't traced; one that traps is, afterwards: the handler's frame then has the trace's address below it.
     let (n, frame, _) = after(&[0x4AFC], |c| c.set_sr(0xA700));
     assert_eq!((n, frame[0]), (4, 0xA700));

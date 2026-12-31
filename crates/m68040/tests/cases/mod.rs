@@ -816,9 +816,9 @@ fn is_allowed(kind: Kind, words: &[u16]) -> bool {
     if code & 0xFFC0 == 0x4C00 && words[1] & 0x400 != 0 && words[1] >> 12 & 7 == words[1] & 7 {
         return false;
     }
-    // Sequences end with the first exception, and flags that mean nothing would go on. And after a TRAPcc that isn't taken QEMU doesn't know
-    // some flags any more: with NOP instead it agrees.
-    if kind == Kind::Many && (unknown_flags(code) != 0 || matches!(code & 0xF0FF, 0x50FA..=0x50FC)) {
+    // Sequences end with the first exception, and flags that mean nothing would go on. And after CAS2 and a TRAPcc that isn't taken QEMU
+    // doesn't know some flags any more: with NOP instead it agrees.
+    if kind == Kind::Many && (unknown_flags(code) != 0 || matches!(code & 0xF0FF, 0x50FA..=0x50FC) || matches!(code, 0x0CFC | 0x0EFC)) {
         return false;
     }
     if kind == Kind::Mmu {
@@ -1072,8 +1072,10 @@ pub fn compare(c: &Case, ours: &[u8], theirs: &[u8]) -> Vec<String> {
     let is_moves = last >> 8 == 0x0E;
     let is_field = last & 0xF8C0 == 0xE8C0;
     let fails = |name: &str| is_field && (matches!(name, "frame[2]" | "frame[3]" | "frame[5]") || name.starts_with("extra")) && long(ours, c.slot + OUT + REST + 4) >> 12 & 15 == 7;
+    // CAS over the end of a page: the manual has the address of its first byte in the frame, QEMU that of the second page.
+    let crosses = |name: &str, a: u32, b: u32| matches!(last & 0xFFC0, 0x0CC0 | 0x0EC0) && matches!(name, "frame[2]" | "frame[5]") && (a | 0xFFF).wrapping_add(1) == b && a & 0xFFF > 0xFFC;
     let differ = |((name, a), (other, b)): ((String, u32), (String, u32))| {
-        let same = a == b || name == "frame[3]" && a >> 24 & 1 == 0 && a | 1 << 24 == b || is_moves && name == "frame[3]" && a ^ b == 4 << 16 || fails(&name);
+        let same = a == b || name == "frame[3]" && a >> 24 & 1 == 0 && a | 1 << 24 == b || is_moves && name == "frame[3]" && a ^ b == 4 << 16 || fails(&name) || crosses(&name, a, b);
         (name != other || !same).then(|| format!("{name} is {a:08x}, there {b:08x}"))
     };
     outcome(c, ours).into_iter().zip(outcome(c, theirs)).filter_map(differ).collect()

@@ -222,3 +222,23 @@ fn registers_in_memory() {
     cpu.step();
     assert_eq!(cpu.d(1), 0x0400_0008);
 }
+
+#[test]
+fn integers_out_of_range() {
+    // FMOVE.W FP0,(A0), whatever FPCR says. The smallest number of all is one too many for the hardware, though it would fit.
+    for (f, bad) in [(32767.0, false), (32768.0, true), (-32767.0, false), (-32768.0, true), (f64::NAN, true)] {
+        let mut cpu = machine(&[0xF210, 0x7000]);
+        cpu.set_a(0, 0x4000);
+        cpu.fpu.r[0] = number(f);
+        cpu.step();
+        assert_eq!((exception(&cpu), cpu.fpu.fpsr & 0x2000), if bad { (Some(52), 0x2000) } else { (None, 0) }, "{f}");
+        assert!(!bad || frame(&cpu, 6) == [0x2700, 0, HERE + 4, 0x30D0, 0, 0x4000]);
+        // As the software would have it.
+        let mut cpu = machine(&[0xF210, 0x7000]);
+        cpu.fpu.whole = true;
+        cpu.set_a(0, 0x4000);
+        cpu.fpu.r[0] = number(f);
+        cpu.step();
+        assert_eq!((exception(&cpu), cpu.fpu.fpsr & 0x2000 != 0), (None, bad && f != -32768.0), "{f}");
+    }
+}
