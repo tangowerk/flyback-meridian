@@ -1033,9 +1033,10 @@ def off(how, qmp_path, wait, port):
     time.sleep(1)
     if how == "menu":
         # The last entry of the first menu, and not before a second look.
-        press("m", "@0.3", "l", "@0.3", "u", "@0.3", "o", "@0.5", "o", "@1")
+        press("m", "@0.3", "r", "@0.3", "u", "@0.3", "o", "@0.5", "o", "@1")
         assert "switching off" not in wait.log(), "it doesn't ask"
-        press("m", "@0.3", "l", "@0.3", "u", "@0.3", "o", "@0.5", "d", "o")
+        # That leads back to where it was in the menu.
+        press("o", "@0.5", "d", "o")
     else:
         ask("freeze|", 'Ok("done")')
         press("@1", *typed("poweroff"), ENTER)
