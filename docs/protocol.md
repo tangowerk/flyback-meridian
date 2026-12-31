@@ -1,7 +1,7 @@
 # The protocol, version 1
 
 What a program has to do to send a picture to luneo-beam. `crates/proto` is the reference: a Rust library without `std` and
-without allocation, used by the receiver and by [luneo](https://github.com/tangowerk/luneo), its first sender.
+without allocation, used by the receiver. Its first sender was a part of [luneo](https://github.com/tangowerk/luneo) until the end of 2026.
 `crates/proto/examples/send.rs` is a small sender to start from.
 
 UDP to port 24198, little endian, at most 1472 bytes a packet. There is no pairing and no encryption: use it in a network you trust.
@@ -28,7 +28,7 @@ The layouts are in `crates/proto/src/packet.rs`, the modes in `mode.rs`.
 
 ## How it goes
 
-1. The sender repeats **SetMode** (luneo: every 300 ms) until the reports name exactly this mode. The first sender has the display until it has been
+1. The sender repeats **SetMode** (every 300 ms will do) until the reports name exactly this mode. The first sender has the display until it has been
    silent for a second; then the next one may have it.
 2. The receiver answers with a **Vsync** report at every vertical sync. That is the clock to draw by: `Pacer` tells when to begin a picture
    so that it is there just in time.
