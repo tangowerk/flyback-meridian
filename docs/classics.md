@@ -76,7 +76,7 @@ Beam tells the server your nick and nothing else, and answers no questions about
 ## TLS for news and IRC
 
 *With TLS* (`tls` in the text, `-t` for irc) nobody on the way reads along, and the server has to prove its name. The cryptography is the same as for [https](https.md): it was never audited, so use a password there that you use nowhere
-else. It needs the helper `https.app` on the card, and the right time.
+else. It needs the helper `https.app` on the card, of 0.2.0 or later (an update brings it), and the right time.
 
 ## Small ones
 

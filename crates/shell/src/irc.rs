@@ -188,7 +188,7 @@ impl App {
 
     /// Something that nobody said.
     async fn tell(&mut self, at: usize, words: &str) {
-        self.put(at, vec![(DIM, "- ".into()), (NORMAL, clean(words))]).await;
+        self.put(at, vec![(DIM, "- ".into()), (NORMAL, clean(words.strip_prefix("- ").unwrap_or(words)))]).await;
     }
 
     async fn said(&mut self, at: usize, nick: &str, words: &str, does: bool) {

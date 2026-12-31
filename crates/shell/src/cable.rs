@@ -30,7 +30,7 @@ impl Cable {
     pub async fn open(ctx: &Ctx, host: &str, port: u16, secure: bool) -> Res<Self> {
         let address = find(ctx, host).await.map_err(|why| if why.starts_with(host) { why } else { format!("{host}: {why}") })?;
         let to = SocketAddrV4::new(address, port);
-        Self::on(ctx, host, to, if secure { Way::Tls { to, host: host.into() } } else { Way::Tcp(to) }).await
+        Self::on(ctx, host, to, if secure { Way::Private { to, host: host.into() } } else { Way::Tcp(to) }).await
     }
 
     pub async fn on(ctx: &Ctx, place: &str, to: SocketAddrV4, way: Way) -> Res<Self> {

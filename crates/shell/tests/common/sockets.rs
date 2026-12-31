@@ -80,9 +80,9 @@ impl Net for Sockets {
         }
         // As if there were TLS on it: here it is only about what the shell makes of it.
         let way = match way {
-            Way::Tls { to, .. } if to.ip().octets()[3] == 60 => return Ok(self.failed(Fault::Certificate("its certificate has expired".into()))),
-            Way::Tls { to, .. } if to.ip().octets()[3] == 35 => return Ok(self.failed(Fault::Secure("no https: https.app is missing".into()))),
-            Way::Tls { to, host } => {
+            Way::Tls { to, .. } | Way::Private { to, .. } if to.ip().octets()[3] == 60 => return Ok(self.failed(Fault::Certificate("its certificate has expired".into()))),
+            Way::Tls { to, .. } | Way::Private { to, .. } if to.ip().octets()[3] == 35 => return Ok(self.failed(Fault::Secure("no https: https.app is missing".into()))),
+            Way::Tls { to, host } | Way::Private { to, host } => {
                 self.secure.lock().unwrap().push(host);
                 Way::Tcp(to)
             }
