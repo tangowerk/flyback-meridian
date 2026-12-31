@@ -788,6 +788,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-modem"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-synth",
+]
+
+[[package]]
 name = "luneo-beam-neogeo"
 version = "0.1.0"
 dependencies = [
