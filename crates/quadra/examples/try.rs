@@ -15,6 +15,11 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let ms: u64 = args.get(1).map_or(1000, |s| s.parse().unwrap());
     let mut q = Quadra::new(&rom, 32 << 20, 40).unwrap();
+    // INTERPRET=1: without. On other computers: qemu-aarch64, as scripts/arm-test.sh does.
+    #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+    if std::env::var("INTERPRET").is_err() {
+        q.translate_into(Zone::of_linux(1 << 20));
+    }
     println!("begins at {:08x} after {}", q.cpu.pc(), q.cpu.count);
     // CD=FILE, CD2=FILE, DISK=FILE: drives 3, 4 and 0. The second CD isn't in its drive before "insert". A disk is only changed in memory, or with
     // KEEP=FILE written there in the end, all of it. ASKED=1 shows what is asked of the drives.
