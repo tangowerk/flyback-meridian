@@ -7308,14 +7308,15 @@ class Waits:
 
     def read(self):
         for line in self.process.stdout:
-            self.seen.append(tuple(map(float, line.split())))
+            at, ms, *what = line.split()
+            self.seen.append((float(at), float(ms), bool(what)))
         self.process.wait()
 
     def longest(self):
-        """Of those since the last call, in ms."""
+        """Of those since the last call, in ms, and the longest for a disk."""
         time.sleep(0.05)
         since, self.since = self.since, time.monotonic()
-        return max((ms for at, ms in list(self.seen) if at >= since), default=0)
+        return [max((ms for at, ms, is_disk in list(self.seen) if at >= since and is_disk == of_disk), default=0) for of_disk in (False, True)]
 
 
 def turns(wait, ask, waits):
@@ -7330,8 +7331,8 @@ def turns(wait, ask, waits):
         assert time.monotonic() < end, "half a line in the log"
         time.sleep(0.02)
     said = all_said()[before]
-    away = waits.longest()
-    return int(said[0]) / 1000 - away, f"{said[0]} us{said[1]}" + (f", QEMU had no processor for {away:.0f} ms" if away else "")
+    away, disk = waits.longest()
+    return int(said[0]) / 1000 - away, f"{said[0]} us{said[1]}" + (f", QEMU had no processor for {away:.0f} ms" if away else "") + (f", waited {disk:.0f} ms for a disk" if disk else "")
 
 
 def hostile(qmp_path, wait, port):
