@@ -1469,6 +1469,9 @@ impl Shell {
         let target = match self.answers.means(place) {
             Some(Means::Targets(all)) => all.get(place.choice).cloned(),
             Some(Means::Answer) => {
+                if self.port.borrow().now < self.port.borrow().deaf {
+                    return;
+                }
                 self.answers.answered(place);
                 self.port.borrow_mut().answer = Some(place.choice);
                 return;

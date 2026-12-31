@@ -44,6 +44,13 @@ fn settle(d: &mut Desk) {
     d.settle();
 }
 
+/// As long as a question is deaf.
+fn wait(d: &mut Desk) {
+    settle(d);
+    d.now += 1_000_000;
+    settle(d);
+}
+
 fn screen(d: &Desk) -> Option<Vec<String>> {
     d.shell.transcript().blocks.last()?.parts.iter().rev().find_map(|p| match p {
         Part::Cells(c) => Some(c.cells.chunks(c.columns).map(|row| row.iter().map(|c| c.letter).collect::<String>().trim_end().to_string()).collect()),
@@ -155,8 +162,18 @@ fn everything_else_is_asked() {
     d.shell.text("t\n");
     settle(&mut d);
     assert!(d.last().contains("t wants to read ~/notes.txt"), "{}", d.last());
-    assert!(d.last().contains("<Always>"), "{}", d.last());
+    assert!(d.last().contains("<Not now> <Always> <Never>"), "{}", d.last());
+    // Too early for anybody to have read it, and then Enter alone allows nothing.
+    d.shell.text("a");
+    settle(&mut d);
+    assert!(!d.last().contains("one"), "{}", d.last());
+    wait(&mut d);
     d.shell.text("\n");
+    settle(&mut d);
+    assert!(d.last().contains("read: 13\nread: 13"), "{}", d.last());
+    d.shell.text("t\n");
+    wait(&mut d);
+    d.shell.text("a");
     settle(&mut d);
     assert!(d.last().contains("one\ntwo words"), "{}", d.last());
     // It is kept, for this program.
@@ -173,6 +190,16 @@ fn everything_else_is_asked() {
     // Also when its file is gone.
     assert_eq!(d.run("rm -f bin/t; allow t ask"), "1 removed\nNo app wants the internet or your files.");
     assert!(d.run("allow nothing yes").contains("there is no app or program nothing"));
+}
+
+/// The program chooses the name: however long it is, the question is there as a whole.
+#[test]
+fn a_question_stays_in_sight() {
+    let mut d = desk(&[("t", &format!("save /music/{}end x", "x/".repeat(1000)))]);
+    d.shell.text("t\n");
+    settle(&mut d);
+    assert!(d.last().starts_with("t wants to write to /music/x/x/x") && d.last().len() < 250, "{}", d.last());
+    assert!(d.last().contains("x/x/end, which you haven't given it. May it use all your files, now and later?"), "{}", d.last());
 }
 
 #[test]
@@ -296,7 +323,8 @@ fn it_calls() {
     d.shell.text("t\n");
     settle(&mut d);
     assert!(d.last().contains(&format!("t wants to call 8.8.8.8:{port}. May it use the internet, now and later?")), "{}", d.last());
-    d.shell.text("\n");
+    wait(&mut d);
+    d.shell.text("a");
     settle(&mut d);
     assert!(d.last().contains("(1 HELLO)\n(1 BYE)"), "{}", d.last());
     assert!(!d.run("allow").contains("files"));

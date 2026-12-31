@@ -9,6 +9,7 @@
 
 use crate::{
     call::{self, Call, Did},
+    commander::SUDDEN,
     net::{self, Wire},
     path,
     safe::Writer,
@@ -44,7 +45,10 @@ const CALL_US: u64 = 20 * net::SECOND;
 const MOST_CAME: usize = 1 << 20;
 
 const MENU: &[&str] = &["End it", "Go on"];
-const MAY: &[&str] = &["Always", "Not now", "Never"];
+/// The first one is the one that Enter alone says, as in the question for apps: whoever is typing when it comes hasn't allowed anything.
+const MAY: &[&str] = &["Not now", "Always", "Never"];
+/// Letters of a name in a question, which the program has chosen: the question has to stay in sight.
+const MOST_SHOWN: usize = 60;
 
 /// A program that was read, and what file that was.
 pub struct Known {
@@ -586,7 +590,7 @@ impl Tool {
         if self.lines.len() >= MOST_LINES {
             return Some(Reply::No(errno::MFILE));
         }
-        let place = format!("{host}:{port}");
+        let place = brief(&format!("{host}:{port}"));
         // Mail is not a thing for programs from somewhere.
         if matches!(port, 25 | 465 | 587) {
             self.tell(format!("{place}: no program may send mail")).await;
@@ -870,7 +874,7 @@ impl Tool {
         let either = |is: fn(&str) -> bool| is(path) || is(&real);
         if either(|path| seen_from(path).any(|path| places::is_secret(&path))) || write && either(is_shut) {
             if write {
-                self.tell(format!("{}: no program may write there", path::shown(path))).await;
+                self.tell(format!("{}: no program may write there", brief(&path::shown(path)))).await;
             }
             return Err(errno::ACCES);
         }
@@ -886,7 +890,7 @@ impl Tool {
         }
         if self.may.is_none() {
             let does = if write { "write to" } else { "read" };
-            let shown = path::shown(path);
+            let shown = brief(&path::shown(path));
             let short = format!("may not {does} {shown}: name the file on its command line, or: allow {} yes", self.name);
             let long = format!("{} wants to {does} {shown}, which you haven't given it. May it use all your files, now and later?", self.name);
             self.may = self.ask(Use::Files, short, long).await;
@@ -916,8 +920,8 @@ impl Tool {
         if let Some(screen) = &mut self.screen {
             screen.draw(&self.ctx, false);
         }
-        let may = match self.ctx.ask(long, MAY).await {
-            0 => true,
+        let may = match self.ctx.ask_later(long, MAY, SUDDEN).await {
+            1 => true,
             2 => false,
             // It isn't asked again until it ends.
             _ => return Some(false),
@@ -925,6 +929,13 @@ impl Tool {
         self.ctx.now(move |w| w.door().passes.say_of_tool(&name, sum, what, Some(may))).await;
         Some(may)
     }
+}
+
+/// A long name without its middle, and nothing in it that isn't a letter.
+fn brief(name: &str) -> String {
+    let all: Vec<char> = name.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
+    let part = |letters: &[char]| letters.iter().collect::<String>();
+    if all.len() <= MOST_SHOWN { part(&all) } else { format!("{} ... {}", part(&all[..MOST_SHOWN / 2]), part(&all[all.len() - MOST_SHOWN / 2..])) }
 }
 
 /// In pieces: a large one would take the time of the sound.
@@ -1209,6 +1220,14 @@ mod tests {
         };
         for (from, to, moves) in [("a\x1b[1;31mred\x1b[0m\n", "ared\n", false), ("\x1b]0;title\x07x", "x", false), ("\x1b[2Jx", "x", true), ("\x1b[?1049h", "", true), ("\x1b(Bb", "b", false), ("50%\x1b[K\r", "50%\r", false)] {
             assert_eq!(strip(from), (to.into(), moves), "{from:?}");
+        }
+    }
+
+    #[test]
+    fn names_in_a_question() {
+        let long = "0123456789".repeat(10);
+        for (name, shown) in [("~/a b.txt", "~/a b.txt"), ("a\nMay it?\x1b[2J", "a?May it??[2J"), (&long, "012345678901234567890123456789 ... 012345678901234567890123456789")] {
+            assert_eq!(brief(name), shown);
         }
     }
 
