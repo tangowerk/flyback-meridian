@@ -15,6 +15,7 @@ gh release download "$tag" --repo $repo --dir "$dir"
 scripts/showcase-check.py "$dir/showcase.zip" "$tag"
 scripts/programs-check.py "$dir/programs.zip"
 [ -s "$dir/tinycc-source.tar.gz" ] || { echo "the source of TinyCC is missing, which its licence wants beside it" >&2; exit 1; }
+cmp "$dir/e-srg-source.tar.gz" vendor/vectrex/e-srg-source.tar.gz || { echo "the source of E-SRG is missing, which its licence wants beside it" >&2; exit 1; }
 apps=target/apps-$tag
 rm -rf "$apps"
 python3 -m zipfile -e "$dir/apps.zip" "$apps"
