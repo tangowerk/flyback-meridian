@@ -522,7 +522,7 @@ impl Net for Lines {
             Way::Listen(_) | Way::Udp(Some(_)) => return Err(fault("the port is taken")),
             Way::Udp(None) => (Kind::Udp, self.own_port(false), Stage::Open(None)),
             Way::Echo => (Kind::Echo { ident: self.random() }, 0, Stage::Open(None)),
-            Way::Ssh { to, .. } | Way::Files { to, .. } | Way::Tls { to, .. } => {
+            Way::Ssh { to, .. } | Way::Files { to, .. } | Way::Tls { to, .. } | Way::Private { to, .. } => {
                 self.check(*to.ip())?;
                 if to.port() == 0 || to.ip().is_broadcast() {
                     return Err(fault("nothing can be sent there"));
@@ -532,9 +532,10 @@ impl Net for Lines {
             }
         };
         let mut secure = None;
+        let web = matches!(way, Way::Tls { .. });
         let ssh = match way {
-            Way::Tls { host, .. } => {
-                secure = Some(Box::new(secure::Secure::new(host)));
+            Way::Tls { host, .. } | Way::Private { host, .. } => {
+                secure = Some(Box::new(secure::Secure::new(host, web)));
                 None
             }
             Way::Ssh { to, host, user, command, term, size } => Some((to, host, Caller::new(user, command, term, size))),

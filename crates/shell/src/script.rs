@@ -1547,8 +1547,8 @@ async fn command(env: &Env, first: &str, mut words: Vec<parse::Word>, input: Opt
 /// An error of a command begins with its name, and says by its code whether it was used wrongly.
 fn blamed(env: &Env, known: &table::Command, name: &str, why: String) -> String {
     env.port.borrow_mut().failure.get_or_insert(if why.contains("Use: ") { 2 } else { known.trouble() });
-    // Also by the one before it in the pipe.
-    let is_named = why.split_once(':').is_some_and(|(first, _)| first == name || table::find(first).is_some());
+    // Also by the one before it in the pipe. An address like gopher://x begins with no command.
+    let is_named = why.split_once(": ").is_some_and(|(first, _)| first == name || table::find(first).is_some());
     if is_named || why.is_empty() { why } else { format!("{name}: {why}") }
 }
 

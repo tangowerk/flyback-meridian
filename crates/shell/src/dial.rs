@@ -1,19 +1,16 @@
 //! `dial`: a list of BBS systems and computers to call. It is a text on the card, a line for each: `Name: telnet -t petscii bbs.example 6400`.
 
 use crate::{
-    call, history, parse, path,
-    safe::Writer,
+    call, notes, parse, path,
     streams::{Fixed, Input},
     table::how_to,
     text,
     work::{Ctx, Out, Res, Target},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Fault, Ink, Item, places};
+use luneo_beam_home::{Ink, Item, places};
 
 pub const FILE: &str = places::DIAL;
-/// Nobody's list is longer.
-const LARGEST: u64 = 64 << 10;
 const KINDS: &[&str] = &["PC", "C64", "Amiga", "SSH"];
 const NEW: &str = "# Who dial calls, a line for each. Name: telnet [-t petscii|amiga] address [port], or Name: ssh user@address\n";
 
@@ -29,20 +26,7 @@ fn entry(line: &str) -> Option<Entry> {
 }
 
 async fn load(ctx: &Ctx) -> Res<String> {
-    let fault = |f: Fault| format!("dial: {FILE}: {f}");
-    let size = history::size(ctx, FILE).await.map_err(fault)?.unwrap_or(0);
-    if size > LARGEST {
-        return Err(format!("dial: {FILE} is too long"));
-    }
-    let mut data = Vec::new();
-    while (data.len() as u64) < size {
-        let piece = ctx.read(FILE, data.len() as u64, 8 << 10).await?;
-        if piece.is_empty() {
-            break;
-        }
-        data.extend(piece);
-    }
-    Ok(text::decode(&data))
+    notes::load(ctx, FILE).await.map(Option::unwrap_or_default).map_err(|why| format!("dial: {why}"))
 }
 
 /// Who is in the list.
@@ -51,17 +35,7 @@ pub async fn names(ctx: &Ctx) -> Vec<String> {
 }
 
 async fn save(ctx: &Ctx, all: String) -> Res<()> {
-    // A new card has no home yet. If none can be made the writing tells.
-    let _ = ctx.make_folder(path::HOME).await;
-    let mut writer = Writer::on(ctx, FILE, true).await;
-    let mut done = writer.write(all.into_bytes()).await;
-    if done.is_ok() {
-        done = writer.finish().await;
-    }
-    if done.is_err() {
-        writer.give_up().await;
-    }
-    done.map_err(|f| format!("dial: {FILE}: {f}"))
+    notes::save(ctx, FILE, all).await.map_err(|why| format!("dial: {why}"))
 }
 
 /// The one of this name, or the only one that begins so.
