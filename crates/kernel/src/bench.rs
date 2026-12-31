@@ -390,6 +390,15 @@ mod on {
                 let answer = mailbox::property(mailbox::SET_CLOCK_RATE, [3, hz, 0]);
                 format!("{answer:?}, {}", heat())
             }
+            // Another clock of the chip: `rate|46:250`, 0: off.
+            "rate" => {
+                let mut numbers = what.split(':').map(|n| n.parse::<u32>().unwrap_or(0));
+                let (id, mhz) = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0));
+                let begin = time::micros();
+                let state = mailbox::property(0x0003_8001, [id, (mhz > 0) as u32]);
+                let answer = mailbox::property(mailbox::SET_CLOCK_RATE, [id, mhz * 1_000_000, 0]);
+                format!("{state:?} {answer:?} in {} us", time::micros() - begin)
+            }
             _ => "?".into(),
         };
         println!("BENCH {ask} = {answer}");

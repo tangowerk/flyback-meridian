@@ -7,7 +7,7 @@
 //! gets a card out of that again, and boards before revision 1.4 have no switch for its power. The next kernel wouldn't find it, and the
 //! bootloader would have to turn everything off, memory and log included.
 
-use crate::{PERIPHERALS, global::Global, mailbox, mmu, println, seat, time, usb};
+use crate::{PERIPHERALS, global::Global, mailbox, mmu, println, rest, seat, time, usb};
 use alloc::rc::Rc;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -338,6 +338,7 @@ pub fn is_missing() -> bool {
 /// Somebody has to wait. If the CPU copies, asking again is what makes it go on.
 fn waits() {
     WAITS.fetch_or(flight().is_some_and(|f| f.by_itself), Relaxed);
+    rest::not_now();
 }
 
 /// Whether somebody had to wait for the card since this was asked: then it is no use to ask again in the same turn.

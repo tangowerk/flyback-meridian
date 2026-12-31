@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
+use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, rest, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
 use alloc::{borrow::Cow, boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
@@ -1359,7 +1359,10 @@ impl Parts {
     /// Begins a turn, and tells about the one before if it was a long one.
     pub fn turn(&mut self) {
         self.done(Part::Kernel, "the rest");
-        self.meter.turn();
+        if !self.meter.turn() {
+            rest::rest();
+            self.meter.skip();
+        }
         #[cfg(feature = "test-keys")]
         {
             const LONG_US: u64 = 1500;
@@ -1611,6 +1614,13 @@ impl Test {
             "overlay" => {
                 let (m, tell) = (&w.menu.meter, |n: Option<u32>| n.map_or("-".to_string(), |n| n.to_string()));
                 Poll::Ready(Ok(format!("{}, vsyncs {}, made {}, fresh {}, load {:?}, trouble {:?}, look {}", if w.menu.overlay { "on" } else { "off" }, tell(m.vsyncs()), tell(m.made()), tell(m.fresh()), m.load(), m.trouble(), m.number)))
+            }
+            // `rest|0`: core 0 never sleeps, `rest|11`: as always (rest.rs). Without a number: microseconds asleep.
+            "rest" => {
+                if let Ok(bit) = path.parse() {
+                    rest::set(bit);
+                }
+                Poll::Ready(Ok(format!("{} of {} us, {} quiet turns", rest::asleep(), time::micros(), rest::quiet())))
             }
             "memory" => Poll::Ready(Ok(format!("{} KB", heap::kernel_used() >> 10))),
             "output" => {

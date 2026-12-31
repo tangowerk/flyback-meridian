@@ -2,7 +2,7 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, seat, spent::Part, status::{self, Status}, sticks::Sticks, time, uart, usb};
+use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, rest, restart::{self, Start}, seat, spent::Part, status::{self, Status}, sticks::Sticks, time, uart, usb};
 use alloc::{format, vec::Vec};
 use luneo_beam_home::Link;
 use luneo_beam_menu::Settings;
@@ -125,10 +125,12 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut bluetooth = crate::bluetooth::Bluetooth::new(osd.beam.radio.clone());
     let mut heat = heat::Watch::default();
     let mut last_turn = time::micros();
+    let mut asleep = (0, time::micros());
     // Servers for names.
     let mut names = Vec::new();
     let mut parts = crate::world::Parts::default();
     let mut https = crate::https::Https::default();
+    rest::start();
     loop {
         parts.turn();
         let turn = time::micros();
@@ -406,7 +408,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             seconds = up / 1_000_000;
             let frames = status.take_frames();
             if seconds <= 3 || seconds.is_multiple_of(60) {
-                println!("up {seconds} s, start screen {frames} frames/s, longest turn {longest} us, usb {usb_longest} us");
+                println!("up {seconds} s, start screen {frames} frames/s, longest turn {longest} us, usb {usb_longest} us, asleep {} %", (rest::asleep() - asleep.0) * 100 / (turn - asleep.1).max(1));
+                asleep = (rest::asleep(), turn);
                 usb_longest = 0;
                 status.tell_saver();
             }
