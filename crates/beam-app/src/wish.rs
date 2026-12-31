@@ -56,6 +56,9 @@ pub enum Wish {
     /// The same as `Call`, but with TLS, as for https: nobody on the way can read or change what is said, and `host` is who it says that it is. Until
     /// that is sure it is `Calling::Opening`.
     Secure { host: String, port: u16 },
+    /// What was typed behind the `ATD` of a machine's modem: a name or number of the list of `dial`, or an address. Like `Call` otherwise, but the person is
+    /// asked for each game, and what they have written into that list may also be at home.
+    Dial(String),
     /// [`NOISE`] random numbers from the chip's generator, for whoever wants to encrypt something itself.
     Noise,
     /// What is in a folder: `.`, `./letters` or `/music`. The answer is `Names`, where a folder has a `/` behind its name.
@@ -72,7 +75,7 @@ pub enum Wish {
 }
 
 impl Wish {
-    /// It is about the network, not about the card.
+    /// It is about the network, not about the card. `Dial` begins on the card, with the list.
     pub fn is_call(&self) -> bool {
         matches!(self, Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_))
     }

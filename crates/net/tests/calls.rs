@@ -1,5 +1,5 @@
 //! What an app gets of the network, against a made-up one.
-use luneo_beam_home::{Calling, Caller, Door, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way};
+use luneo_beam_home::{Calling, Caller, Door, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Use, Way};
 use luneo_beam_net::{Calls, MOST_CALLS, PIECE, is_outside};
 use std::collections::BTreeMap;
 
@@ -241,4 +241,29 @@ fn with_tls_the_rules_are_the_same() {
         assert_eq!(lines, to.map(|to| (to.to_string(), host)).into_iter().collect::<Vec<_>>());
         assert!(tos(&net).is_empty() && (to.is_some() || failed(calls.take(&mut net, id, 9, 0).1).contains("at home")), "{host}");
     }
+}
+
+#[test]
+fn only_a_list_leads_home() {
+    let mut door = door(None);
+    door.passes.read("c64/term yes");
+    assert_eq!(door.passes.rows().last(), Some(("c64/term", Use::Internet, Some(true))));
+    let mut state = |net: &mut Fake, host, port, listed| {
+        let mut calls = Calls::default();
+        calls.poll(net, &mut door, &app("c64/term"), 0);
+        let id = calls.dial(host, port, listed, 0)?;
+        (0..4).for_each(|_| calls.poll(net, &mut door, &app("c64/term"), 1));
+        Ok::<_, String>(calls.take(net, id, 9, 1).1)
+    };
+    let mut net = Fake { names: Some(vec![[192, 168, 7, 9]]), ..Fake::default() };
+    for host in ["192.168.7.9", "bbs.example"] {
+        assert!(failed(state(&mut net, host, 23, false).unwrap()).contains("at home"));
+        assert_eq!(state(&mut net, host, 23, true), Ok(Calling::Open));
+        assert_eq!(state(&mut net, host, 25, true), Ok(Calling::Open));
+        // Nobody's modem sends mail, unless somebody has written it down.
+        assert!(state(&mut net, host, 25, false).unwrap_err().contains("port 25"));
+    }
+    net.names = Some(vec![[93, 184, 216, 34]]);
+    assert_eq!(state(&mut net, "bbs.example", 23, false), Ok(Calling::Open));
+    assert!(tos(&net).contains(&"93.184.216.34:23".to_string()));
 }

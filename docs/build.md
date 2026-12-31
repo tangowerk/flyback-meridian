@@ -40,6 +40,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/storage` | USB sticks: SCSI, partitions, what is still to be written, and a made-up device to test all of it |
 | `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
 | `crates/heap` | the kernel's memory: small blocks are found at once, however many there are |
+| `crates/modem` | the one modem of all machines: Hayes commands, the numbers of the list of `dial`, and what a call sounds like (`--example wav` writes it) |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/sftp` | the asking side of it, for `scp` in the shell |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |

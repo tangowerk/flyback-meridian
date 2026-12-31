@@ -93,7 +93,8 @@ fn bytes_stay_as_they_are() {
 #[test]
 fn numbers() {
     use luneo_beam_app as file;
-    assert_eq!((app::OPTIONS, app::DRIVES), (emu::OPTIONS, emu::DRIVES));
+    assert_eq!((app::OPTIONS, app::DRIVES), (emu::WITHIN, emu::DRIVES));
+    assert_eq!(file::about::MOST_OPTIONS, emu::WITHIN);
     // Those of src/guest.rs, which isn't there on a PC, and of the link script.
     let source = include_str!("../src/guest.rs");
     assert!(source.contains("BASE: usize = 0x2_0000_0000;") && source.contains("ROOM: usize = 128 << 20;") && source.contains("PICTURE: usize = 2 << 20;"));

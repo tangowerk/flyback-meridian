@@ -952,7 +952,7 @@ impl Osd {
             Action::Answer(may) => self.beam.door.passes.told = Some(may),
             Action::Pass { row, may } => {
                 let passes = &mut self.beam.door.passes;
-                let said = passes.rows().nth(row).map(|r| (r.0.app.clone(), r.1));
+                let said = passes.rows().nth(row).map(|r| (String::from(r.0), r.1));
                 if let Some((app, what)) = said
                     && passes.say(&app, what, may).is_err()
                 {

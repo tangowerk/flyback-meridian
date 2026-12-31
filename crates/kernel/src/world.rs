@@ -3,13 +3,13 @@
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
 use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
-use alloc::{borrow::Cow, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
 use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
-use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings};
 use luneo_beam_net::Lines;
 use luneo_beam_proto::Mode;
@@ -1234,6 +1234,14 @@ impl World for Turn<'_> {
 
     fn sound(&mut self, event: Event, trial: bool) {
         if trial { self.audio.desk.try_out(event) } else { audio::tell(event) }
+    }
+
+    fn play(&mut self, voice: Box<dyn Voice>) -> bool {
+        if self.menu.muted || self.menu.settings.volume == 0 {
+            return false;
+        }
+        self.audio.desk.play(voice);
+        true
     }
 
     fn settings(&self) -> &'static [&'static str] {

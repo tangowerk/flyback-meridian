@@ -24,10 +24,10 @@ use luneo_beam_emu::ask::{self, Ask, Ran, Run};
 use luneo_beam_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout, Seen};
 use luneo_beam_emu::desk::{Desk, Host};
 use luneo_beam_emu::pace::{Clock, Drawn as Came, Pace, Passed};
-use luneo_beam_emu::{self as emu, DRIVES, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
+use luneo_beam_emu::{self as emu, Book, DRIVES, Dialled, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
 use luneo_beam_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Fit, Look};
-use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Net};
+use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Net, places};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
@@ -144,7 +144,7 @@ struct Now {
     /// The file it is at.
     file: Option<String>,
     /// Its options that can be set within, and a bit for each that somebody has set there.
-    options: [Option<usize>; emu::OPTIONS],
+    options: [Option<usize>; emu::WITHIN],
     set: u8,
 }
 
@@ -2260,7 +2260,8 @@ impl Play {
         let Some(wish) = bench.wish.take_if(|w| w.is_call()) else { return };
         let calls = &mut self.calls;
         let told = match wish {
-            _ if !self.system.may_call() => Told::Failed("it has no use for the network".to_string()),
+            _ if !self.system.may_call() && !self.system.has_modem() => Told::Failed("it has no use for the network".to_string()),
+            Wish::Call { .. } | Wish::Secure { .. } if !self.system.may_call() => Told::Failed("it has no use for the network".to_string()),
             Wish::Call { host, port } => calls.call(&host, port, false, now).map_or_else(Told::Failed, Told::Call),
             Wish::Secure { host, port } => calls.call(&host, port, true, now).map_or_else(Told::Failed, Told::Call),
             Wish::Say { call, data } => Told::Said(calls.send(net, call, &data, now)),
@@ -2293,6 +2294,23 @@ impl Play {
         })
     }
 
+    /// The modem of a machine has dialled: who that is stands in the list of `dial`, or it is an address.
+    fn dial(&mut self, number: &str, shelf: &mut Shelf) -> Poll<Told> {
+        if !self.system.has_modem() {
+            return Poll::Ready(Told::Failed("it has no modem".to_string()));
+        }
+        let mut list = vec![0; emu::PIECE];
+        let read = ready!(shelf.tree(User::Guest, |t| t.read(places::DIAL, 0, &mut list)));
+        // Without a list there are still addresses.
+        let list = String::from_utf8_lossy(&list[..read.unwrap_or(0)]);
+        let (to, listed) = match Book::read(&list).find(number) {
+            Dialled::Listed(to) => (to, true),
+            Dialled::Typed(to) => (to, false),
+            Dialled::Wrong => return Poll::Ready(Told::Failed(emu::WRONG_NUMBER.to_string())),
+        };
+        Poll::Ready(self.calls.dial(&to.host, to.port, listed, time::micros()).map_or_else(Told::Failed, Told::Call))
+    }
+
     /// The card for the game itself, a piece in every turn.
     fn serve(&mut self, shelf: &mut Shelf) {
         // The card is asked while core 1 computes, and the answer goes in between two pictures.
@@ -2313,6 +2331,16 @@ impl Play {
                 Some(Poll::Ready(if crate::rng::fill(&mut noise) { Told::Noise(noise) } else { Told::Failed("the chip gives no random numbers".to_string()) }))
             }
             Some(Wish::Notes) => Some(self.own_notes(shelf)),
+            Some(Wish::Dial(number)) => {
+                let number = core::mem::take(number);
+                let answer = self.dial(&number, shelf);
+                if answer.is_pending()
+                    && let Some(Asking { wish: Wish::Dial(n), .. }) = &mut self.asking
+                {
+                    *n = number;
+                }
+                Some(answer)
+            }
             Some(Wish::Note(text)) => {
                 let (path, text) = (notes_file(self.system, &self.memory.caller), core::mem::take(text));
                 self.notes.retain(|(p, _)| *p != path);
@@ -2586,7 +2614,7 @@ impl Play {
                     }
                     let Stage::Files(files) = core::mem::replace(&mut self.stage, Stage::Building) else { return None };
                     let Files { system, name, disks, first, roms, program, .. } = *files;
-                    let mut caller = Caller { app: system.folder().to_string(), title: system.about().title.to_string(), by: None };
+                    let mut caller = Caller { app: caller_name(system, &self.title), title: system.about().title.to_string(), by: None };
                     let (program, own_data) = if let Program::There(Some(there)) = program {
                         caller.by = there.by;
                         (Some(there.program), Some(there.own))
@@ -2594,7 +2622,7 @@ impl Play {
                         (None, None)
                     };
                     if caller.by.is_some() && !system.is_other() {
-                        let why = format!("{}.app came neither with this Beam nor with an update: it counts as by others", caller.app);
+                        let why = format!("{}.app came neither with this Beam nor with an update: it counts as by others", system.folder());
                         println!("{why}");
                         self.told = Some(why);
                     }
@@ -3571,6 +3599,26 @@ fn without(strange: &str, layer: &Layer) -> String {
     strange.lines().filter(|l| !layer.replaces(l)).flat_map(|l| [l, "\n"]).collect()
 }
 
+/// Whoever wants to use the network, as it is asked about and noted: an app, or a game for whose machine the modem dials. In one word.
+fn caller_name(system: System, title: &str) -> String {
+    if !system.has_modem() {
+        return system.folder().to_string();
+    }
+    let mut name = format!("{}/", system.folder());
+    for c in title.chars() {
+        if name.len() >= system.folder().len() + 24 {
+            break;
+        }
+        if c.is_alphanumeric() {
+            name.extend(c.to_lowercase());
+        } else if !name.ends_with(['-', '/']) {
+            name.push('-');
+        }
+    }
+    name.truncate(name.trim_end_matches('-').len());
+    name
+}
+
 /// What an app notes for itself: a text that people may look at.
 fn notes_file(system: System, who: &Caller) -> String {
     // Whoever is only called like one of Beam's gets to see nothing of what that one has noted.
@@ -3614,7 +3662,7 @@ impl Asking {
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
-            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Layout => bad(),
+            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
             // Only apps have a folder of their own.
             Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),

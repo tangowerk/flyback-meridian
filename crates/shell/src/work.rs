@@ -144,6 +144,10 @@ pub struct Port {
     pub ended: Vec<u32>,
     /// Whoever reads a line may be told with Ctrl+D that there won't be more; true: that was so.
     pub over: Option<bool>,
+    /// A call that is heard while it is made.
+    pub phone: Option<crate::phone::Phone>,
+    /// Who works here sits elsewhere, and hears nothing.
+    pub far: bool,
 }
 
 impl Port {

@@ -68,6 +68,7 @@ name = "badline-core"
 version = "0.0.13"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "lz4_flex",
 ]
 
@@ -521,6 +522,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "luneo-beam-a500"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-modem",
+]
 
 [[package]]
 name = "luneo-beam-app"
@@ -548,6 +552,7 @@ dependencies = [
  "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-modem",
  "luneo-beam-neogeo",
  "luneo-beam-nes",
  "luneo-beam-pc",
@@ -558,6 +563,7 @@ dependencies = [
  "luneo-beam-scene",
  "luneo-beam-systems",
  "luneo-beam-term",
+ "luneo-beam-tty",
  "luneo-beam-tune",
  "luneo-beam-web",
  "luneo-beam-ym2610",
@@ -677,6 +683,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-modem"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-synth",
+]
+
+[[package]]
 name = "luneo-beam-neogeo"
 version = "0.1.0"
 dependencies = [
@@ -715,6 +728,7 @@ name = "luneo-beam-pc"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "luneo-beam-opl3",
  "luneo-beam-pc486",
  "lz4_flex",
@@ -804,6 +818,7 @@ dependencies = [
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-home",
+ "luneo-beam-modem",
  "luneo-beam-sftp",
  "luneo-beam-story",
  "luneo-beam-systems",

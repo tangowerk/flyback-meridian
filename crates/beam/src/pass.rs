@@ -25,7 +25,7 @@ pub struct Author {
 /// An app that is at work.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Caller {
-    /// As its folder is called.
+    /// As its folder is called. A game whose machine has a modem: the system's folder, a slash and its name.
     pub app: String,
     pub title: String,
     /// `None`: it is one of Beam's.
@@ -221,16 +221,22 @@ impl Passes {
     }
 
     /// Each app with each thing that it wants, and whether it may. `None`: it asks. Of an app of others it is what was said last; if its file has another
-    /// program meanwhile it asks nevertheless.
-    pub fn rows(&self) -> impl Iterator<Item = (&Wants, Use, Option<bool>)> {
+    /// program meanwhile it asks nevertheless. Behind them the games whose modem has dialled and somebody has answered.
+    pub fn rows(&self) -> impl Iterator<Item = (&str, Use, Option<bool>)> {
+        let games = self.given.iter().filter(|p| is_game(p)).map(|p| (&*p.app, p.what, Some(p.may)));
         self.apps.iter().flat_map(|a| a.uses.iter().map(move |what| (a, *what))).map(|(a, what)| {
             let may = self.given.iter().find(|p| p.what == what && p.sum.is_some() == a.is_other && p.app.eq_ignore_ascii_case(&a.app)).map(|p| p.may);
-            (a, what, may)
-        })
+            (&*a.app, what, may)
+        }).chain(games)
     }
 
     /// Somebody says it without being asked. `None`: it is to ask again.
     pub fn say(&mut self, app: &str, what: Use, may: Option<bool>) -> Result<(), Unsaid> {
+        if self.given.iter().any(|p| is_game(p) && p.what == what && p.app.eq_ignore_ascii_case(app)) {
+            self.later.retain(|w| *w != what);
+            self.keep(app, what, None, may);
+            return Ok(());
+        }
         let wants = self.apps.iter().find(|a| a.app.eq_ignore_ascii_case(app) && a.uses.contains(&what)).ok_or(Unsaid::Nobody)?;
         let sum = if wants.is_other {
             let seen = || self.seen.iter().find(|(a, _)| a.eq_ignore_ascii_case(app)).map(|s| s.1);
@@ -283,6 +289,11 @@ impl Passes {
         };
         self.given.iter().map(line).collect()
     }
+}
+
+/// No app has a name like this: the folder of the system, a slash and the game.
+fn is_game(p: &Pass) -> bool {
+    p.sum.is_none() && p.app.contains('/')
 }
 
 /// The name of a file as one word, so that no name can say something else in the file with the answers.
@@ -393,10 +404,22 @@ mod tests {
         assert_eq!((p.say("notes", Use::Files, Some(true)), p.say("notes", Use::Files, None)), (Err(Unsaid::Unseen), Ok(())));
         p.enter(&by(3));
         assert_eq!(p.say("notes", Use::Files, Some(true)), Ok(()));
-        assert_eq!(p.rows().map(|(a, what, may)| (&a.app[..], what, may)).collect::<Vec<_>>(), [("weather", Use::Internet, Some(true)), ("notes", Use::Internet, None), ("notes", Use::Files, Some(true))]);
+        assert_eq!(p.rows().collect::<Vec<_>>(), [("weather", Use::Internet, Some(true)), ("notes", Use::Internet, None), ("notes", Use::Files, Some(true))]);
         assert_eq!((ask(&mut p, &by(3), Use::Files), ask(&mut p, &by(4), Use::Files)), (May::Yes, May::Waits));
         p.say("notes", Use::Files, None).unwrap();
         assert_eq!(p.text(), "weather yes\n");
+    }
+
+    #[test]
+    fn a_game_with_a_modem_is_asked_about_alone() {
+        let mut p = Passes { apps: vec![Wants { app: "weather".into(), uses: vec![Use::Internet], is_other: false }], ..Passes::default() };
+        let game = |name: &str| Caller { app: format!("c64/{name}"), title: "C64".into(), by: None };
+        assert_eq!((ask(&mut p, &game("term"), Use::Internet), p.rows().count(), p.say("c64/term", Use::Internet, Some(true))), (May::Waits, 1, Err(Unsaid::Nobody)));
+        p.told = Some(Some(true));
+        assert_eq!((ask(&mut p, &game("term"), Use::Internet), ask(&mut p, &game("other"), Use::Internet)), (May::Yes, May::Waits));
+        assert_eq!((p.rows().last(), p.text()), (Some(("c64/term", Use::Internet, Some(true))), "c64/term yes\n".into()));
+        assert_eq!((p.say("C64/Term", Use::Internet, Some(false)), ask(&mut p, &game("term"), Use::Internet)), (Ok(()), May::No));
+        assert_eq!((p.say("c64/term", Use::Internet, None), p.rows().count(), ask(&mut p, &game("term"), Use::Internet)), (Ok(()), 1, May::Waits));
     }
 
     #[test]

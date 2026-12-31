@@ -225,6 +225,7 @@ impl World {
             // A window hands keys over by their names, and those are an American keyboard's.
             Wish::Layout => Told::Layout(Layout::Us),
             Wish::Journal => return no("no journal"),
+            Wish::Dial(_) => return no("it has no modem"),
             Wish::Time => {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 Told::Time { now, zone: zone().unwrap_or(0) }

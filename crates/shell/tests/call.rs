@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Ask, Author, Caller, Cells, Fault, Host, Ipv4Addr, Kind, Letters, LineId, Link, Net, News, Part, Reply, SocketAddrV4, Stage, Use, Wants, Way};
+use luneo_beam_home::{Ask, Author, Caller, Cells, Fault, Host, Ipv4Addr, Kind, Letters, LineId, Link, Net, News, Part, Reply, Setting, SocketAddrV4, Stage, Use, Wants, Way};
 use luneo_beam_shell::{Button, Key, MouseAct, MouseButton};
 use luneo_beam_tty::transfer::{File, News as Told, Protocol, Transfer};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
@@ -546,6 +546,10 @@ fn apps_get_rights_by_a_word() {
     for (line, why) in [("gal yes", "no app or program gal that wants to do anything"), ("weather files yes", "no app or program weather that wants to do this"), ("weather perhaps", "allow [app"), ("weather wings yes", "allow [app"), ("weather", "allow [app")] {
         assert!(d.run(&format!("allow {line}")).contains(why), "{line}");
     }
+    // A game whose modem has dialled is there as soon as somebody has said something.
+    d.world.door.passes.read("c64/term yes\n");
+    assert!(d.run("allow C64/term no").ends_with("\nc64/term  internet  no"));
+    assert!(!d.run("allow c64/term ask").contains("c64"));
 }
 
 #[test]
@@ -694,4 +698,128 @@ fn stopped() {
         key(&mut d, &[CTRL], 6);
         is_over(&mut d, &net);
     }
+}
+
+fn modem_sound(d: &mut Desk, value: i32) {
+    d.world.values.insert("modem-sound", Setting { value, min: 0, max: 2, words: &["off", "on", "all"] });
+}
+
+/// Turns of a millisecond until the terminal is open or nothing is at work any more.
+fn waits(d: &mut Desk) -> usize {
+    for n in 0..60_000 {
+        d.turn();
+        let opened = d.shell.transcript().blocks.iter().rev().any(|b| b.parts.iter().any(|p| matches!(p, Part::Cells(c) if c.open)));
+        if opened || !d.shell.is_busy() {
+            return n;
+        }
+    }
+    panic!("it takes too long: {}", d.last());
+}
+
+#[test]
+fn a_call_is_heard() {
+    let (mut d, net) = desk();
+    modem_sound(&mut d, 1);
+    net.say(b"\xFF\xFD\x18Welcome");
+    d.shell.text("telnet 198.51.100.7\n");
+    turns(&mut d, 1000);
+    // Somebody is there at once and has an answer, but the modems still talk.
+    assert!(net.heard() == b"\xFF\xFB\x18" && d.world.voice.is_some() && d.shell.is_calling());
+    assert!((5000..14_000).contains(&waits(&mut d)));
+    assert_eq!(screen(&d).text(0), "Welcome");
+    turns(&mut d, 60);
+    assert!(d.world.voice.is_none());
+    // From now on the keys are for the other side.
+    key(&mut d, &[], 0x04);
+    assert_eq!(net.heard(), b"a");
+    key(&mut d, &[], ENTER);
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+
+    // A key ends it, and does nothing else. So does a button.
+    for button in [false, true] {
+        net.say(b"Welcome");
+        d.shell.text("telnet 198.51.100.7\n");
+        turns(&mut d, 1000);
+        net.heard();
+        if button { d.shell.button(Button::Ok, true) } else { d.press(0x2c) }
+        assert!(waits(&mut d) < 100);
+        turns(&mut d, 60);
+        assert_eq!((net.heard(), d.world.voice.is_some()), (vec![], false));
+        d.shell.text("~.");
+        is_over(&mut d, &net);
+    }
+
+    // Ctrl+C ends all of it, also before somebody is there.
+    net.stage(Stage::Opening);
+    d.shell.text("telnet 198.51.100.7\n");
+    turns(&mut d, 3000);
+    assert!(d.world.voice.is_some());
+    d.shell.press_key(Key::Ctrl('c'), false, true, false);
+    turns(&mut d, 60);
+    assert!(d.world.voice.is_none() && !d.shell.is_busy() && !net.0.borrow().open);
+
+    // Busy: the words come with the tone, which goes on, and any key ends it and counts.
+    net.stage(Stage::Failed(Fault::Other("refused".into())));
+    d.world.sounds.clear();
+    d.shell.text("telnet 198.51.100.7\n");
+    assert!(waits(&mut d) > 1000);
+    assert!(d.last().contains("refused") && d.world.voice.is_some() && d.world.sounds.is_empty());
+    turns(&mut d, 500);
+    assert!(d.world.voice.is_some());
+    d.shell.text("echo x\n");
+    turns(&mut d, 60);
+    assert!(d.last() == "x" && d.world.voice.is_none(), "{}", d.last());
+}
+
+#[test]
+fn who_isnt_to_hear_a_call() {
+    let (mut d, net) = desk();
+    modem_sound(&mut d, 1);
+    d.shell.text("ssh me@198.51.100.7\n");
+    assert!(waits(&mut d) < 300 && d.world.voice.is_none());
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+    // Somebody elsewhere has no use for it.
+    for c in "telnet 198.51.100.7".chars() {
+        d.shell.press_key(Key::Char(c), false, false, false);
+    }
+    d.shell.press_key(Key::Enter, false, false, false);
+    assert!(waits(&mut d) < 300 && d.world.voice.is_none());
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+    // With `all` it is heard with ssh, too, but not with a command there.
+    modem_sound(&mut d, 2);
+    net.stage(Stage::Asks(Ask::Password));
+    net.0.borrow_mut().then = [Stage::Open(Some(TO))].into();
+    d.shell.text("ssh me@198.51.100.7\n");
+    turns(&mut d, 1000);
+    assert!(d.world.voice.is_some() && !d.last().contains("Password"));
+    turns(&mut d, 14_000);
+    assert!(d.world.voice.is_none() && d.last().contains("Password"), "{}", d.last());
+    d.shell.text("x\n");
+    assert!(waits(&mut d) < 300);
+    d.shell.text("~.");
+    is_over(&mut d, &net);
+}
+
+#[test]
+fn as_slow_as_it_was() {
+    let (mut d, net) = desk();
+    assert!(d.run("telnet -b 200 198.51.100.7").contains("300 to 115200"));
+    (0..30).for_each(|_| net.say(&[b'x'; 40]));
+    d.shell.text("telnet -b 300 198.51.100.7\n");
+    waits(&mut d);
+    let count = |d: &Desk| screen(d).cells.iter().filter(|c| c.letter == 'x').count();
+    let before = count(&d);
+    turns(&mut d, 10_000);
+    let now = count(&d) - before;
+    assert!((298..=302).contains(&now), "{now}");
+    // It hangs up only when all is through.
+    net.stage(Stage::Ended(None));
+    turns(&mut d, 20_000);
+    assert!(d.shell.is_calling());
+    turns(&mut d, 12_000);
+    assert_eq!(count(&d), 1200);
+    is_over(&mut d, &net);
 }

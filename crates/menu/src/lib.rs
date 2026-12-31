@@ -31,7 +31,7 @@ pub use knobs::{KNOBS, Knob, NAMES as KNOB_NAMES, Place as KnobPlace};
 pub use files::{Folder, Item};
 pub use image::Image;
 pub use menu::{Action, Clock, Facts, Menu, Running, Share, Sign, Usb, Around, Device, Line, Opened};
-pub use settings::{BAUD_STANDARD, BAUDS, FILE_LEN, letters_a_second, PART, SOUND_OUTS, Settings, SoundOut, laced, made_for};
+pub use settings::{BAUD_STANDARD, BAUDS, FILE_LEN, MODEM_SOUNDS, letters_a_second, PART, SOUND_OUTS, Settings, SoundOut, laced, made_for};
 pub use states::{Age, Saved, States};
 pub use tone::{Player, Tone};
 pub use pace::{Along, Pace, Push};

@@ -35,7 +35,7 @@ use core::ops::Range;
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
 pub const CONTRACT: u32 = 2;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
-pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL | ABOUT | HELPER | NOISE | SECURE;
+pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL | ABOUT | HELPER | NOISE | SECURE | DIAL;
 /// Bit of `Parts::needs`: it reads data of its own from its file.
 pub const NEEDS_OWN: u32 = 1;
 /// The same: it draws with the graphics chip itself: `svc #2` (kernel, chip.rs). Only in a large room.
@@ -51,6 +51,8 @@ pub const HELPER: u32 = 1 << 4;
 pub const NOISE: u32 = 1 << 5;
 /// The same: it makes calls that are encrypted (`Wish::Secure`).
 pub const SECURE: u32 = 1 << 6;
+/// The same: a modem in it dials (`Wish::Dial`).
+pub const DIAL: u32 = 1 << 7;
 /// The files of helpers, which lie beside those of the apps and come with a kernel and with updates as they do.
 pub const HELPERS: [&str; 1] = ["https"];
 /// What a helper has, from `BASE` on as well: at the end a block for what it is asked, one that isn't there, and one for its stack.

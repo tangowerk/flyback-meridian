@@ -731,11 +731,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(none())
         }
         "menu" | "mode" | "port" | "fast" | "rewind" | "pads" => Box::pin(menus::run(ctx, command, args)).await,
-        "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
-        "telnet" => crate::call::telnet(ctx, args.flags, args.words, false).await.map(|()| none()),
+        // These are large, and every command within a command would have the room for them on its stack.
+        "dial" => Box::pin(crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last)).await,
+        "telnet" => Box::pin(crate::call::telnet(ctx, args.flags, args.words, None)).await.map(|()| none()),
         "allow" => allow(ctx, &args.texts()).await,
         "bluetooth" => Ok(say_all(crate::bluetooth::bluetooth(ctx, &args.texts()).await?)),
-        "ssh" => match crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, false).await? {
+        "ssh" => match Box::pin(crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, None)).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
         },
@@ -1326,7 +1327,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
                 return Ok(());
             }
             // Without a word all that it wants.
-            let all: Vec<Use> = passes.rows().filter(|(a, u, _)| path::same(&a.app, &name) && what.is_none_or(|w| w == *u)).map(|r| r.1).collect();
+            let all: Vec<Use> = passes.rows().filter(|(a, u, _)| path::same(a, &name) && what.is_none_or(|w| w == *u)).map(|r| r.1).collect();
             if all.is_empty() { Err(Unsaid::Nobody) } else { all.into_iter().try_for_each(|u| passes.say(&name, u, may)) }
         }).await };
         match done {
@@ -1337,19 +1338,20 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     }
     let all = ctx.now(|w| {
         let passes = &w.door().passes;
-        passes.rows().map(|(a, what, may)| (a.app.clone(), what, may)).chain(passes.tools().map(|p| (p.app.clone(), p.what, Some(p.may)))).collect::<Vec<_>>()
+        passes.rows().map(|(a, what, may)| (String::from(a), what, may)).chain(passes.tools().map(|p| (p.app.clone(), p.what, Some(p.may)))).collect::<Vec<_>>()
     });
     let all = all.await;
     if all.is_empty() {
         return Ok(say("No app wants the internet or your files."));
     }
+    let width = all.iter().map(|a| a.0.chars().count() + 2).max().unwrap_or(0).max(10);
     Ok(Fixed::of(all.into_iter().map(|(app, what, may)| {
         let may = match may {
             Some(true) => "yes",
             Some(false) => "no",
             None => "it asks the first time",
         };
-        Thing::Row([text::span(Ink::Normal, format!("{app:<10}{:<10}", what.word())), text::span(Ink::Dim, may)].into(), None)
+        Thing::Row([text::span(Ink::Normal, format!("{app:<width$}{:<10}", what.word())), text::span(Ink::Dim, may)].into(), None)
     })))
 }
 

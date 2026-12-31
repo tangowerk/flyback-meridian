@@ -299,7 +299,7 @@ impl Desk {
             return Ok(false);
         }
         // What it waits for comes before the next picture, which is another one with it.
-        if self.waits || self.machine.as_ref().is_none_or(|m| *m.progress() != Progress::Running) || !self.has_ring(host) {
+        if self.machine.as_ref().is_none_or(|m| self.waits && !m.is_on_the_phone() || *m.progress() != Progress::Running) || !self.has_ring(host) {
             return Ok(self.is_long);
         }
         let begin = host.micros();

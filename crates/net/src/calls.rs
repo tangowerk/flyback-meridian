@@ -17,6 +17,7 @@ const FORGOTTEN_US: u64 = 60_000_000;
 const NAME_US: u64 = 2_000_000;
 const NAME_TRIES: usize = 4;
 const DNS: u16 = 53;
+const TELNET: u16 = 23;
 
 #[derive(Default)]
 pub struct Calls {
@@ -36,6 +37,8 @@ struct Call {
     port: u16,
     /// With TLS.
     secure: bool,
+    /// A person has written this address down: it may be at home.
+    listed: bool,
     step: Step,
     /// When the app last did something with it.
     used: u64,
@@ -65,6 +68,18 @@ impl Calls {
         if !is_port(port) {
             return Err(format!("apps can't call port {port}"));
         }
+        self.add(host, port, secure, false, now)
+    }
+
+    /// The same for the modem of a machine: also telnet, and with `listed`, an address that a person has written down, any computer.
+    pub fn dial(&mut self, host: &str, port: u16, listed: bool, now: u64) -> Result<u32, String> {
+        if !listed && port != TELNET && !is_port(port) {
+            return Err(format!("only the list of dial can name port {port}"));
+        }
+        self.add(host, port, false, listed, now)
+    }
+
+    fn add(&mut self, host: &str, port: u16, secure: bool, listed: bool, now: u64) -> Result<u32, String> {
         if host.parse::<Ipv4Addr>().is_err() && dns::ask(0, host, dns::A).is_none() || host.is_empty() {
             return Err("no name can be like this".to_string());
         }
@@ -74,7 +89,7 @@ impl Calls {
         }
         self.times.push(now);
         self.last += 1;
-        self.calls.push(Call { id: self.last, host: host.to_string(), port, secure, step: Step::Asks(now), used: now, rest: Vec::new() });
+        self.calls.push(Call { id: self.last, host: host.to_string(), port, secure, listed, step: Step::Asks(now), used: now, rest: Vec::new() });
         Ok(self.last)
     }
 
@@ -245,7 +260,7 @@ impl Call {
 
     fn reach(&mut self, net: &mut dyn Net, all: &[Ipv4Addr]) {
         let link = net.link();
-        match all.iter().find(|a| is_outside(**a, link.as_ref())) {
+        match all.iter().find(|a| self.listed || is_outside(**a, link.as_ref())) {
             Some(address) => self.open(net, SocketAddrV4::new(*address, self.port)),
             None => self.fail("apps can't call devices at home"),
         }
