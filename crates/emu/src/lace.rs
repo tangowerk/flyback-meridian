@@ -7,13 +7,7 @@
 //!
 //! When the signal changes is decided here, too ([`Lace`]).
 
-/// Which lines of the whole picture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Field {
-    /// The first, the third and so on.
-    Upper,
-    Lower,
-}
+pub use beam_app::Field;
 
 /// Spreads the lines of a field, which are the first half of `picture`, over all of it. Those between them come from `before`, a whole picture whose
 /// lines there are the newest; without one each line is there twice.

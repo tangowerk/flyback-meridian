@@ -9,6 +9,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ab387a0c4143b4fd3804e193946e78c8ab16cf26c5fde2048e4ac3d618c3b64"
 
 [[package]]
+name = "beam-app"
+version = "2.0.0"
+
+[[package]]
 name = "bitbybit"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -128,8 +132,14 @@ dependencies = [
 name = "luneo-beam-home"
 version = "0.1.0"
 dependencies = [
+ "beam-app",
+ "luneo-beam-process",
  "luneo-beam-synth",
 ]
+
+[[package]]
+name = "luneo-beam-process"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-storage"

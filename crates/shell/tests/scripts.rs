@@ -153,6 +153,7 @@ fn functions() {
     d.run("f() { echo here; }; x=1");
     assert_eq!(d.run("f; echo $x"), "here\n1");
     deep(|| {
+        assert_eq!(desk().run("fac() { if [ $1 -le 1 ]; then echo 1; else echo $(($1 * $(fac $(($1 - 1))))); fi; }; fac 5"), "120");
         assert!(desk().run("g() { g; }; g").contains("too many things inside each other"));
         assert_eq!(desk().run("fac() { if [ $1 -le 1 ]; then echo 1; else echo $(($1 * $(fac $(($1 - 1))))); fi; }; fac 5"), "120");
         assert_eq!(desk().run("n=0; g() { n=$((n+1)); [ $n = 40 ] || g; }; g; echo $n"), "40");

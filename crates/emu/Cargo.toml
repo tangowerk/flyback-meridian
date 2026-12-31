@@ -12,6 +12,7 @@ probe = ["luneo-beam-systems/probe"]
 
 [dependencies]
 badline-core = { path = "../badline-core" }
+beam-app = { path = "../beam-app", default-features = false }
 luneo-beam-a500 = { path = "../a500" }
 luneo-beam-home = { path = "../beam" }
 luneo-beam-modem = { path = "../modem" }

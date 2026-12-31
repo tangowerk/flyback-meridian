@@ -421,7 +421,7 @@ const NETWORK: &[Command] = &[
         .examples("dial hub\ndial add \"My BBS\" telnet -t petscii bbs.example 6400")
         .more(&["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough. dial add alone asks.", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     row("receive", "receive", "show the picture of a PC in the network").how(NO_FILES),
-    row("allow", "allow [app yes|no|ask]", "which apps and games may use the network").words("weather radio").examples("allow\nallow weather no")
+    row("allow", "allow [app [internet|files] yes|no|ask]", "what apps, games and programs may do").words("weather radio").examples("allow\nallow weather no")
         .more(&["A game is asked about once, when its modem dials the first time. A device at home is only called if its address is in the list of dial."]),
     row("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers").how(NO_FILES)
         .options("-c n  so often, 0: until Ctrl+C\n-i seconds  between two\n-s bytes  how large\n-t n  over so many routers at most\n-W seconds  how long to wait")
@@ -745,6 +745,7 @@ const SCRIPTS: &[Command] = &[
 /// What isn't a command: names, and what `help` says about them.
 pub const PAGES: &[(&str, &[&str])] = &[
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
+    ("programs", &["A program of your own, in C or Rust, is a command as soon as it lies in /home/bin.", "It sees the files that you name behind it, and its own folder in /home/tools. For others it asks once: allow shows the answers.", "Ctrl+C ends it, and F9 one with the whole screen. How to make one: docs/tools.md in Beam's repository."]),
     ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "pc.app there is the PC: without its file it doesn't run. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
     ("story adventure zork", &["run zork: a text adventure from /games/story. Files that end in .z1 to .z8, or .dat of the old disks; .z6 has pictures and can't be played.", "Say in English what you do: open mailbox, go north, take all, inventory (i), look (l).", "Escape leaves, and next time it goes on there. restart begins anew, undo takes a move back.", "save and restore ask for a name. The states are in /saves/STORY, and other interpreters read them.", "PgUp looks back, the arrows bring back what was typed, F9 has the colours of old screens: amber, green, blue."]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),

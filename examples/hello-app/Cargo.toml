@@ -1,0 +1,17 @@
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+beam-app = { git = "https://github.com/tangowerk/luneo-beam", tag = "app-v2.0.0" }
+
+# For the Pi: small, and with all of beam-app looked at together.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[workspace]

@@ -7,6 +7,8 @@
 //! Until 2026-12 all of it lay in the root and in `/ssh`. `luneo_beam_files::Moving` brings it here at the first start and keeps the old places
 //! as a copy for older kernels, see there.
 
+use alloc::string::String;
+
 pub const SYSTEM: &str = "/system";
 /// For what has to do with SSH and nothing else.
 pub const SSH: &str = "/system/ssh";
@@ -38,6 +40,8 @@ pub const NEWS_DRAFT: &str = "/home/article.txt";
 pub const IRC: &str = "/home/irc.txt";
 /// What apps may do: `weather yes`.
 pub const PERMISSIONS: &str = "/system/permissions";
+/// The apps that signed updates have brought: `NEOGEO` and a sum. Whoever could write there would make an app Beam's own.
+pub const PROGRAMS: &str = "/system/programs";
 /// Paired devices, with their keys.
 pub const PAIRED: &str = "/system/bluetooth";
 /// Which disk is the home. Without it the card is.
@@ -119,6 +123,11 @@ fn names(path: &str) -> impl Iterator<Item = &str> {
     path.split('/').map(|p| p.trim_end_matches(['.', ' '])).filter(|p| !p.is_empty())
 }
 
+/// The same path without them.
+pub fn plain(path: &str) -> String {
+    names(path).fold(String::new(), |all, name| all + "/" + name)
+}
+
 fn is_in(path: &str, folder: &str) -> bool {
     let mut path = names(path);
     names(folder).all(|f| path.next().is_some_and(|p| p.eq_ignore_ascii_case(f)))
@@ -175,7 +184,7 @@ mod tests {
     fn who_may_do_what() {
         for (path, ours, secret) in [
             ("/", false, false), ("/config.txt", false, false), ("/home/system/host", false, false), ("/systems/host", false, false), ("/sshx", false, false),
-            ("/system", true, false), ("/SYSTEM/", true, false), ("//system. /ssh", true, false), (KNOWN, true, false), (HOME, true, false), (SETTINGS[1], true, false),
+            ("/system", true, false), ("/SYSTEM/", true, false), ("//system. /ssh", true, false), (KNOWN, true, false), (HOME, true, false), (SETTINGS[1], true, false), (PROGRAMS, true, false),
             (HOST, true, true), ("/System/SSH/Login.", true, true), ("/system/mounts.new", true, true), ("/system/bluetooth.NEW", true, true), ("/system/ssh/host.new", true, true),
             ("/ssh/host", true, true), ("/ssh/mounts", true, true), ("/ssh/apps", true, false), ("/ssh./bluetooth", true, true), ("/system/BLUETO~1", true, true), ("/ssh/blueto~2.new", true, true),
             // Whoever got the file from the chip's maker puts it there.

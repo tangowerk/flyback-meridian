@@ -2,14 +2,14 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, zipped};
+use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
 use alloc::{borrow::Cow, boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
 use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings};
 use luneo_beam_net::Lines;
 use luneo_beam_proto::Mode;
@@ -44,10 +44,13 @@ pub struct Beam {
     /// Which disk is just made the home, its mark, and how far that is.
     homing: Option<(String, Mark, u8)>,
     pub door: Door,
+    /// How often `Shelf` had looked for apps when those in `door` were noted.
+    pub apps_read: u32,
     /// Of the picture, since the last turn.
     pub mode: Option<Mode>,
     /// Connections of the shell to others.
     pub lines: Lines,
+    pub tools: Tools,
     /// What is wanted of the radio, and what it has found.
     pub radio: Rc<RefCell<Desk>>,
     /// A kernel for tests, or QEMU: text is there at once until somebody sets a speed, as no test has time to wait for it.
@@ -64,7 +67,7 @@ impl Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, mode: None, lines: Lines::new(time::micros, taken), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, mode: None, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -173,7 +176,7 @@ fn with_kind(mut entry: Entry) -> Entry {
 }
 
 fn apps(shelf: &Shelf) -> impl Iterator<Item = Entry> {
-    System::ALL.iter().filter(|s| s.about().alone && shelf.has_app(**s)).map(|s| app(*s))
+    System::every().filter(|s| s.about().alone && shelf.has_app(*s)).map(app)
 }
 
 fn app(system: System) -> Entry {
@@ -191,7 +194,7 @@ fn app_of_file(path: &str) -> Result<String, String> {
         return Err(format!("the file of an app has to be in /{APPS}"));
     };
     let folder = inside.rsplit_once('.').map_or(inside, |(folder, _)| folder);
-    match System::ALL.iter().find(|s| s.folder().eq_ignore_ascii_case(folder)) {
+    match System::of_folder(folder) {
         Some(s) if s.about().alone => Ok(format!("/{APPS}/{folder}")),
         Some(_) => Err("this one starts with a file of its own".to_string()),
         None if app::HELPERS.iter().any(|h| h.eq_ignore_ascii_case(folder)) => Err(format!("{name} is no app: Beam itself needs it")),
@@ -1092,6 +1095,9 @@ impl World for Turn<'_> {
     }
 
     fn kill(&mut self, id: u32) -> Answer<()> {
+        if self.beam.tools.kill(id) {
+            return Poll::Ready(Ok(()));
+        }
         self.play.kill(id).map(|there| there.then_some(()).ok_or(Fault::NoGuest))
     }
 
@@ -1160,7 +1166,7 @@ impl World for Turn<'_> {
 
     fn menus(&self) -> Menus {
         let app = |s: &System| App { folder: s.folder(), title: s.about().title, for_files: s.is_for_files() };
-        let mut menus = Menus { apps: System::ALL.iter().filter(|s| s.about().app && self.shelf.has_app(**s)).map(app).collect(), ..Menus::default() };
+        let mut menus = Menus { apps: System::every().filter(|s| s.about().app && self.shelf.has_app(*s)).map(|s| app(&s)).collect(), ..Menus::default() };
         if let Some(system) = self.play.system() {
             let is_app = system.about().app;
             menus.app = is_app.then(|| app(&system));
@@ -1258,7 +1264,28 @@ impl World for Turn<'_> {
     fn memory(&self) -> Vec<(&'static str, u64, u64)> {
         let (used, free) = (heap::kernel_used(), heap::kernel_free());
         let (open, room) = (self.play.opened().filter(|o| o.whole).count(), heap::for_games());
-        [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
+        let tools = tools::memory();
+        [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room), ("Tools", tools.0, tools.1)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
+    }
+
+    fn start_tool(&mut self, file: &Arc<Vec<u8>>, begin: &Begin) -> Answer<u32> {
+        self.beam.tools.start(file, begin)
+    }
+
+    fn look_at_tool(&mut self, id: u32) -> Option<luneo_beam_home::Look> {
+        self.beam.tools.look(id)
+    }
+
+    fn tell_tool(&mut self, id: u32, reply: Reply) {
+        self.beam.tools.reply(id, reply);
+    }
+
+    fn resize_tool(&mut self, id: u32, size: (u16, u16)) {
+        self.beam.tools.resize(id, size);
+    }
+
+    fn end_tool(&mut self, id: u32) {
+        self.beam.tools.end(id);
     }
 
     fn tasks(&self) -> Vec<Task> {
@@ -1272,7 +1299,7 @@ impl World for Turn<'_> {
             let memory = (part == Part::Kernel).then(|| heap::kernel_used() as u64);
             Task { id: None, name: name.to_string(), state: if is_on { "on" } else { "off" }, memory, spent: Some(us), share }
         };
-        self.play.opened().map(game).chain(spent::PARTS.map(part)).collect()
+        self.play.opened().map(game).chain(self.beam.tools.tasks()).chain(spent::PARTS.map(part)).collect()
     }
 
     fn now(&self) -> u64 {
@@ -1553,6 +1580,7 @@ impl Test {
                 let [all, net, game, shell, usb, radio] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
                 Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, radio {radio}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
             }
+            "memory" => Poll::Ready(Ok(format!("{} KB", heap::kernel_used() >> 10))),
             "output" => {
                 if path == "both" {
                     BOTH.store(true, core::sync::atomic::Ordering::Relaxed);
@@ -1642,7 +1670,12 @@ impl Test {
                     Err(why) => Poll::Ready(Err(why)),
                 }
             }
-            "passes" => Poll::Ready(Ok({ let door = w.door(); format!("{:?} {:?}", door.passes, door.app_asks) })),
+            // All that was said, then what is asked now.
+            "passes" => Poll::Ready(Ok({
+                let passes = &w.door().passes;
+                let asks = passes.asks.as_ref().map(|q| format!("{} {}{}", q.who.app, q.what.word(), if q.is_new { " anew" } else { "" }));
+                format!("{}? {}", passes.text().replace('\n', ", "), asks.unwrap_or_default())
+            })),
             // "picture": it has drawn one.
             "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if w.play.picture_of(o.id).is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
             "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),
