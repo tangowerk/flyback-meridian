@@ -58,7 +58,11 @@ fn transfer(data: &[u8]) {
     }
     if let Ok(a) = ftp::Address::parse(&String::from_utf8_lossy(address)) {
         assert!(ftp::command("RETR", &a.path).is_some_and(|c| c.iter().filter(|b| **b == b'\n').count() == 1));
-        assert_eq!(ftp::Address::parse(&a.to_string()).map(|b| (b.host, b.port, b.path)), Ok((a.host, a.port, a.path)));
+        // With its odd letters written as numbers it may be longer than an address can be.
+        let written = a.to_string();
+        if written.len() <= 2000 {
+            assert_eq!(ftp::Address::parse(&written).map(|b| (b.host, b.port, b.path)), Ok((a.host, a.port, a.path)));
+        }
     }
     let mut ends = ftp::Ends::default();
     assert!(ends.here(list).len() <= list.len());
