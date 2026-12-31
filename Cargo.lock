@@ -1138,6 +1138,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-snes"
+version = "0.2.0"
+
+[[package]]
 name = "luneo-beam-storage"
 version = "0.2.0"
 dependencies = [
