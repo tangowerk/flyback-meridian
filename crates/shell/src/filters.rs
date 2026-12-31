@@ -2,7 +2,7 @@
 
 use crate::{
     path,
-    safe::Writer,
+    safe::{Behind, Writer, is_far},
     streams::{Batch, Input, Lines, Step, Stream},
     text,
     walk::{MOST_FILES, Walk, Way},
@@ -305,7 +305,6 @@ impl Stream for Tr {
 
 /// Writes what goes through into files, too.
 pub struct Tee {
-    ctx: Ctx,
     input: Input,
     files: Vec<Target>,
     ended: bool,
@@ -313,8 +312,8 @@ pub struct Tee {
 
 enum Target {
     New(String, Writer),
-    /// Behind what is there, and how much that is.
-    Behind(String, u64),
+    /// Behind what is there.
+    Behind(String, Behind),
 }
 
 impl Tee {
@@ -336,21 +335,24 @@ impl Tee {
                 return Err(why);
             }
             files.push(match found {
-                Some(f) if append => Target::Behind(path, f.entry.size),
+                found if append && (found.is_some() || !is_far(&path)) => match Behind::on(ctx, &path, found.map(|f| f.entry.size)) {
+                    Ok(end) => Target::Behind(path, end),
+                    Err(why) => {
+                        give_up(&mut files).await;
+                        return Err(says(&path, &why));
+                    }
+                },
                 found => Target::New(path.clone(), Writer::on(ctx, &path, found.is_some()).await),
             });
         }
-        Ok(Box::new(Self { ctx: ctx.clone(), input, files, ended: false }))
+        Ok(Box::new(Self { input, files, ended: false }))
     }
 
     async fn write(&mut self, data: &[u8]) -> Res<()> {
         for f in &mut self.files {
             match f {
                 Target::New(path, w) => w.write(data.into()).await.map_err(|why| says(path, &why))?,
-                Target::Behind(path, at) => {
-                    self.ctx.write(path, *at, data.into()).await?;
-                    *at += data.len() as u64;
-                }
+                Target::Behind(path, end) => end.write(data.into()).await.map_err(|why| says(path, &why))?,
             }
         }
         Ok(())
@@ -363,10 +365,13 @@ impl Tee {
         let Some(batch) = self.input.next().await? else {
             self.ended = true;
             for f in &mut self.files {
-                if let Target::New(path, w) = f {
-                    w.finish().await.map_err(|why| says(path, &why))?;
+                match f {
+                    Target::New(path, w) => w.finish().await.map_err(|why| says(path, &why))?,
+                    Target::Behind(path, end) => end.finish().await.map_err(|why| says(path, &why))?,
                 }
             }
+            // Whoever is behind this may write them now.
+            self.files.clear();
             return Ok(None);
         };
         // Entries stay entries on their way.
@@ -383,8 +388,9 @@ impl Tee {
 
 async fn give_up(files: &mut [Target]) {
     for f in files {
-        if let Target::New(_, w) = f {
-            w.give_up().await;
+        match f {
+            Target::New(_, w) => w.give_up().await,
+            Target::Behind(_, end) => end.give_up().await,
         }
     }
 }

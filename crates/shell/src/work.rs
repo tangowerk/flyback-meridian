@@ -58,8 +58,45 @@ pub struct Heard {
 /// So many of them are kept until they are said.
 const MOST_FAULTS: usize = 100;
 
+/// How much of the stack a turn uses. What runs inside each other in pipes, functions and scripts is only known when it is there: each may be
+/// little, and all of it together too much.
+pub struct Stack {
+    /// Where the turn began.
+    top: usize,
+    pub most: usize,
+    /// Something had to wait because there is no more: whoever can end it does.
+    pub is_out: bool,
+}
+
+/// The kernel has 4 MB. What runs without asking (a command, an error on its way) needs the rest.
+const MOST_STACK: usize = 3 << 20;
+
+impl Default for Stack {
+    fn default() -> Self {
+        Self { top: usize::MAX, most: MOST_STACK, is_out: false }
+    }
+}
+
+impl Stack {
+    #[inline(never)]
+    fn here() -> usize {
+        let mark = 0u8;
+        core::hint::black_box(&raw const mark).addr()
+    }
+
+    pub fn begin(&mut self) {
+        (self.top, self.is_out) = (Self::here(), false);
+    }
+
+    /// Nothing more may begin.
+    pub fn is_short(&self) -> bool {
+        self.top != usize::MAX && self.top.saturating_sub(Self::here()) > self.most
+    }
+}
+
 #[derive(Default)]
 pub struct Port {
+    pub stack: Stack,
     /// Microseconds that only grow.
     pub now: u64,
     /// A game is in front.
@@ -92,6 +129,8 @@ pub struct Port {
     pub answer: Option<usize>,
     /// Files that the line reads, so that it doesn't write into them.
     pub reads: Vec<String>,
+    /// Files that the line writes at this moment.
+    pub writes: Vec<alloc::rc::Weak<crate::safe::End>>,
     /// Files that are only written in part: they go away if the command ends now.
     pub unfinished: Vec<String>,
     /// What was said last about pictures from the network, `None`: they are off.

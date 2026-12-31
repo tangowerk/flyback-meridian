@@ -784,6 +784,34 @@ fn what_a_power_cut_has_left() {
 }
 
 /// A card of 2 GB that has grown is copied to a larger one.
+/// Folders with two names in each other, of which a power cut leaves one: together they look like far more than there is room for in the memory.
+#[test]
+fn names_without_end() {
+    let before = used_by_a_person(image("names", 4 * GB, 100_000));
+    let mut card = before.clone();
+    let (block, at) = entry(&card, b"MANY       ");
+    let mut many = card.get(block);
+    many[at + 12] |= 0x40;
+    card.put(block, many);
+    let own: Block = many;
+    let first = u16::from_le_bytes([own[at + 26], own[at + 27]]) as u32 | (u16::from_le_bytes([own[at + 20], own[at + 21]]) as u32) << 16;
+    // Every entry in the folder's first block is the folder itself.
+    let b = card.get(START);
+    let data = START + two(&b, 14) + 2 * four(&b, 36);
+    let mut inside = card.get(data + first - 2);
+    for entry in inside.chunks_mut(32).skip(2) {
+        entry.copy_from_slice(&own[at..at + 32]);
+    }
+    card.put(data + first - 2, inside);
+    ask(&mut card, 4 * GB).unwrap();
+    let asked = card.clone();
+    card.reads = 0;
+    assert_eq!(start(&mut card, 4 * GB, Some(1), &mut |_| ()), Ok(Start::Stays(Reason::TooFull)));
+    // As much as four times the partition, and no more.
+    assert!(card.reads < 4 * OLD_END as usize + 100_000, "{}", card.reads);
+    is_as_it_was(&card, &asked);
+}
+
 #[test]
 fn grown_twice() {
     let mut card = image("twice", GB, 300_000);

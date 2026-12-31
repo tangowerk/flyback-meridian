@@ -845,6 +845,10 @@ impl Desk {
         // Nobody comes back for what was asked before.
         let world = Fake { alone: true, waits: Default::default(), ..world };
         let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0 };
+        // Without the compiler's best each call needs many times as much: the tests have threads for that.
+        if cfg!(debug_assertions) {
+            desk.shell.set_stack(100 << 20);
+        }
         desk.settle();
         desk
     }
