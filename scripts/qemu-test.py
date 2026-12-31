@@ -777,6 +777,16 @@ def menu(qmp_path, wait, port):
     assert wait("mode 480i60 after", 3), "the old width doesn't come back"
     press("m", "m2", "o", "l", "@0.3", "d", "@0.3", "o", "bb")
     assert wait("settings 2 saved", timeout=8), "size not saved"
+    # The same from the shell: a place at once, a size on trial, which goes back with Back.
+    signals = wait.log().count("mode 480i60 after")
+    press(*typed("geometry x 3 y -1"), ENTER)
+    assert wait("settings 3 saved", timeout=8), "a place that was typed isn't saved"
+    press(*typed("geometry width 0"), ENTER)
+    assert wait("mode 480i60 after", signals + 1), "no new signal for a width that was typed"
+    press("@0.3", "b")
+    assert wait("mode 480i60 after", signals + 2), "the old width doesn't come back"
+    press("@0.3", *typed("geometry x 2 y 1"), ENTER)
+    assert wait("settings 4 saved", timeout=8), "the shell doesn't go on after a trial"
     # A sender gets its own mode, but not while the menu holds another; then its picture comes back whole.
     press("=43+e3")
     assert wait("receive: Waiting for a picture"), "Super+F10 doesn't switch it on"
