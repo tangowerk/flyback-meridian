@@ -187,7 +187,7 @@ impl Board {
             }
             0x4000..0x6000 | 0xC000..0xE000 => self.serial.read((a >> 1) as u8 & 3, now),
             0x1_0000..0x1_0100 => self.scsi.read((a >> 4) as u8, now),
-            0x1_4000..0x1_6000 => self.sound.read(a & 0xFFF, now),
+            0x1_4000..0x1_6000 => self.sound.read(a & 0x1FFF, now),
             0x1_E000..0x2_0000 => self.floppy.read((a >> 9) as u8 & 15, now),
             _ => return None,
         })
@@ -208,7 +208,7 @@ impl Board {
             0x2000..0x4000 => self.via2.write((at >> 9) as u8, now, v),
             0x4000..0x6000 | 0xC000..0xE000 => self.serial.write((a >> 1) as u8 & 3, v, now),
             0x1_0000..0x1_0100 => self.scsi.write((a >> 4) as u8, v, now),
-            0x1_4000..0x1_6000 => self.sound.write(a & 0xFFF, v, now),
+            0x1_4000..0x1_6000 => self.sound.write(a & 0x1FFF, v, now),
             0x1_E000..0x2_0000 => self.floppy.write((a >> 9) as u8 & 15, v, now),
             _ => return None,
         }
