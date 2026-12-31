@@ -145,6 +145,12 @@ pub fn is_vital(name: &str) -> bool {
     matches!(ending, "elf" | "dat" | "dtb" | "cfg") || ending == "img" && stem.starts_with("kernel") || matches!(&name[..], "config.txt" | "tryboot.txt" | "cmdline.txt" | "bootcode.bin" | "update.pub")
 }
 
+/// Whether a Pi would take a file of this name in the root for something to start or to renew itself from, though nothing of ours is called like this.
+pub fn is_firmware(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(&name[..], "recovery.bin" | "autoboot.txt" | "bootcode4.bin") || ["pieeprom.", "vl805.", "armstub"].iter().any(|s| name.starts_with(s))
+}
+
 /// Whether something in the root isn't the user's: it is only listed for whoever asks for all.
 pub fn is_inner(name: &str) -> bool {
     let name = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();

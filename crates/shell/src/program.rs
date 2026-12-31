@@ -21,6 +21,7 @@ use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::{String, 
 use core::{cell::Cell, future::{Future, poll_fn}, mem::take, pin::pin, task::Poll::{Pending, Ready}};
 use beam_app::reach;
 use luneo_beam_home::{Entry as Node, Fault, Kind as NodeKind, Look, News as Talked, SocketAddrV4, Stage, Use, Way, is_outside, places, process::{self, Begin, End, Entry, Kind, Mode, News, Reply, Want, errno}};
+use luneo_beam_systems::System;
 use luneo_beam_tty::{Held, Key, Kind as Speech, Terminal};
 use sha2::{Digest, Sha256};
 
@@ -854,7 +855,7 @@ impl Tool {
     /// Whether it may do that; asks a person if nobody has said it yet.
     async fn judge(&mut self, path: &str, write: bool) -> Result<(), i32> {
         let within = |folder: &str| path::inside(path, folder).is_some();
-        if places::is_secret(path) || write && is_shut(path) {
+        if seen_from(path).any(|path| places::is_secret(&path)) || write && is_shut(path) {
             if write {
                 self.tell(format!("{}: no program may write there", path::shown(path))).await;
             }
@@ -938,26 +939,40 @@ pub async fn allow(ctx: &Ctx, name: &str, what: Option<Use>, may: Option<bool>) 
     Ok(false)
 }
 
-/// The path, and the same from the root of its disk on: each may be somebody's system.
-fn seen_from(path: &str) -> [String; 2] {
+/// The path, and the same from the root of its disk on: each may be somebody's system. `/card` is there while the home is another disk.
+fn seen_from(path: &str) -> impl Iterator<Item = String> {
     let path = places::plain(path);
-    let within = |all| path::inside(&path, all).and_then(|rest| rest.split_once('/')).map(|(_, rest)| format!("/{rest}"));
-    let rest = within("/usb").or_else(|| within("/net")).unwrap_or_default();
-    [path, rest]
+    let mut names = path.splitn(4, '/').skip(1);
+    let rest = match names.next().map(str::to_ascii_lowercase).as_deref() {
+        Some("usb" | "net") => names.nth(1),
+        Some("card") => path.get("/card/".len()..),
+        _ => None,
+    };
+    let rest = rest.map(|rest| format!("/{rest}"));
+    [Some(path), rest].into_iter().flatten()
 }
 
 /// Where nobody's program writes, whatever a person says: what is Beam's, what runs by itself, and the data of games and apps.
 fn is_shut(path: &str) -> bool {
-    seen_from(path).iter().any(|path| {
+    seen_from(path).any(|path| {
         let root = path.trim_matches('/');
-        let is_kept = if root.contains('/') { !reach::is_open(path, true) } else { places::is_vital(root) || places::USERS.iter().any(|u| path::same(u, path)) };
-        places::is_ours(path) || is_kept || path::inside(path, "/dev").is_some()
+        // A folder in the root is as good as what is in it.
+        let is_first = || places::is_vital(root) || places::is_inner(root) || places::is_firmware(root) || places::USERS.iter().any(|u| path::same(u, &path)) || !reach::is_open(&format!("{path}/x"), true);
+        let is_kept = if root.contains('/') { !reach::is_open(&path, true) } else { is_first() };
+        places::is_ours(&path) || is_kept || is_state(root) || path::inside(&path, "/dev").is_some()
     })
+}
+
+/// `/c64/states/1`, `/open/NAME/states/1`: these are in `/saves`.
+fn is_state(path: &str) -> bool {
+    let mut names = path.split('/');
+    let is_game = names.next().is_some_and(|first| if first.eq_ignore_ascii_case("open") { names.next().is_some() } else { System::of_folder(first).is_some() });
+    is_game && names.next().is_some_and(|name| name.eq_ignore_ascii_case("states"))
 }
 
 /// What it only gets if it is named, also if it may use all files: what games and apps keep, and other computers.
 fn is_apart(path: &str) -> bool {
-    path::inside(path, "/net").is_some() || seen_from(path).iter().any(|path| places::is_ours(path) || !reach::is_open(path, false))
+    path::inside(path, "/net").is_some() || seen_from(path).any(|path| places::is_ours(&path) || !reach::is_open(&path, false))
 }
 
 fn entry(node: &Node) -> Entry {
@@ -1182,6 +1197,15 @@ mod tests {
 
     #[test]
     fn nobody_writes_there() {
+        for path in [
+            "/card/apps/x.app", "/card/home/bin/x", "/Card/home/autoexec.sh", "/card/saves/a", "/overlays", "/Programs", "/ssh", "/usb/A/programs", "/KERNEL.NEW", "/beam-home.txt", "/recovery.bin", "/autoboot.txt",
+            "/pieeprom.upd", "/PIEEPROM.SIG", "/vl805.bin", "/armstub8.bin", "/usb/A/recovery.bin", "/c64/states/1", "/C64/States/1", "/open/Some game/states/2",
+        ] {
+            assert!(is_shut(path), "{path}");
+        }
+        for path in ["/card/music/x", "/recovery.txt", "/c64/x", "/home/states/x"] {
+            assert!(!is_shut(path), "{path}");
+        }
         for path in ["/system/x", "/config.txt", "/KERNEL8.IMG", "/home", "/home/bin", "/home/bin/x", "/home/autoexec.sh", "/saves/a", "/apps/x.app", "/home/apps/weather/x", "/games", "/ssh/x", "/usb/A/home/bin/x", "/usb/A/config.txt", "/net/nas/system/x"] {
             assert!(is_shut(path), "{path}");
         }

@@ -188,6 +188,15 @@ fn some_places_are_shut() {
     d.world.put("/ssh", Kind::Folder, b"");
     d.world.put("/ssh/host", Kind::File, b"secret");
     assert_eq!(d.run("t /ssh/host"), "read: 13");
+    // Nor those on another disk that a system may start from, though that is named.
+    let mut d = desk(&[("t", "read /usb/A/system/ssh/host\nread /usb/A/x")]);
+    d.world.plug("A");
+    for folder in ["system", "system/ssh"] {
+        d.world.put(&format!("/usb/A/{folder}"), Kind::Folder, b"");
+    }
+    d.world.put("/usb/A/system/ssh/host", Kind::File, b"secret");
+    d.world.put("/usb/A/x", Kind::File, b"open");
+    assert_eq!(d.run("t /usb/A"), "read: 13\nopen");
 }
 
 #[test]
