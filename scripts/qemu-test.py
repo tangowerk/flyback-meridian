@@ -7847,7 +7847,7 @@ def modems(server, qmp_path, wait, port):
         ask(f"option|modem|{value}", 'Ok("done")')
         ask("reset|", 'Ok("done")')
         end = time.monotonic() + 60
-        while f'Some(\\"{name}' not in wait.log().rsplit("WORLD passes|", 1)[-1]:
+        while f"? {name} internet" not in wait.log().rsplit("WORLD passes|", 1)[-1]:
             assert time.monotonic() < end, "nobody is asked"
             answered("passes|", "Ok", timeout=1)
             time.sleep(0.5)
@@ -8136,7 +8136,7 @@ def tools(me, wait, port):
     said("ls /home/bin | hello - | head -n 1", "   1  hello\n")
     # Files: large ones, too, and changed in the middle.
     said("trial write a.txt 100000; trial change a.txt; head -n 1 a.txt; tail -n 1 a.txt; trial sum a.txt", tools_file())
-    said("trial list /home/bin", "hello\nlife\nshort\ntrial\n")
+    said("trial list /home/bin", "hello\nlife\n" + ("lifegnu\n" if GNU else "") + "short\ntrial\n")
     said("trial remove a.txt; ls a.txt", errors="ls: ~/a.txt: not found\n", code=2)
     # What nobody has given it.
     said("cd /; echo secret > /home/s.txt; trial sum home/s.txt; cd /home; echo $?", tools_sum("secret\n") + "\n0\n")
