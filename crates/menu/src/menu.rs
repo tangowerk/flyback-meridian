@@ -1,21 +1,23 @@
 //! The pages of the menu: what each key does on them, and what that looks like. What leads to them is the bar of the shell (crates/beam/src/bar.rs).
 
 use crate::files::{Folder, ItemId};
-use crate::games::List;
+use crate::games::{List, cut};
 use crate::buttons::{self as pads, SCOPE};
 use crate::change::{Change, words};
-use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
-use crate::settings::{BAUD_STANDARD, BAUDS};
-use crate::{Button, Image, Pace, SOUND_OUTS, Settings, SoundOut, States, Tone, laced, states, watch};
+use crate::column::{Form, Known, ROWS, Rail, plain, view as column};
+use crate::letters;
+use crate::view::{ACCENT, DARK, DIM, EDGE, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE};
+use crate::{Button, Image, Knob, Pace, Settings, States, Tone, laced, states, watch};
 use alloc::{format, string::String, vec::Vec};
+use core::fmt;
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
-use luneo_beam_home::{Passes, Question, Sheet, Use};
+use luneo_beam_home::{Bar, Passes, Question, Section, Sheet, Use, Zone};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output};
-use luneo_beam_synth::{Event, LEVELS, Level};
+use luneo_beam_synth::{Event, Level};
 use luneo_beam_usb::{PLAYERS, Seat};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
@@ -43,7 +45,7 @@ const CONTROL_STEP: u8 = 5;
 /// Of the lag test, and how long the mark is on its way.
 const BEAT_US: u64 = 1_500_000;
 
-const ROW: i32 = 16;
+/// Of a question over a picture.
 const WIDTH: i32 = 188;
 
 /// What the kernel has to do.
@@ -73,8 +75,7 @@ pub enum Action {
     ReadGames,
     /// What a person says to the app that asks (`Passes::asks`); `None`: neither yes nor no.
     Answer(Option<bool>),
-    /// The same for one of `Passes::apps`; `None`: it asks again.
-    /// What is said in this row of `Passes::rows`.
+    /// The same for this row of `Passes::rows`; `None`: it asks again.
     Pass { row: usize, may: Option<bool> },
     /// `Facts::files` for this app, in the folder where it was last.
     Files(System),
@@ -106,6 +107,81 @@ pub enum Action {
     Bind { all: bool, button: usize, bind: Bind },
     /// All of them as if nobody had said anything there.
     ResetButtons { all: bool },
+    /// The shell runs this, as if somebody had typed it: what it asks can be answered with OK.
+    Line(Line),
+    /// Whether computers of the network may come in.
+    LetIn(bool),
+    /// For the line of the shell: a letter, `\n` is Enter and `\x08` deletes the one before.
+    Type(char),
+}
+
+/// A line for the shell.
+pub type Line = Text<160>;
+
+/// A name as one word of a line, whatever is in it.
+struct Quoted<'a>(&'a str);
+
+impl fmt::Display for Quoted<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        if !self.0.is_empty() && self.0.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b)) {
+            return f.write_str(self.0);
+        }
+        f.write_str("'")?;
+        for (i, part) in self.0.split('\'').enumerate() {
+            write!(f, "{}{part}", if i > 0 { "'\\''" } else { "" })?;
+        }
+        f.write_str("'")
+    }
+}
+
+/// `None`: it is too long, and half of it would be something else.
+fn line(words: fmt::Arguments) -> Option<Action> {
+    let mut text = Line::new();
+    let _ = fmt::write(&mut text, words);
+    (!text.is_full()).then_some(Action::Line(text))
+}
+
+/// One that is open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    pub id: u32,
+    pub title: String,
+    /// Its name behind `go` and `stop`.
+    pub name: String,
+    /// `in front`, `frozen`
+    pub state: &'static str,
+}
+
+/// One that is paired.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub name: String,
+    /// It is in use, and how full it is if it has said so.
+    pub here: bool,
+    pub battery: Option<String>,
+}
+
+/// Storage in the network, by its name in `/net`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Share {
+    pub name: String,
+    /// It comes back with the next start.
+    pub kept: bool,
+}
+
+/// What the pages tell of the system, as long as one of them is open.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Around {
+    /// The one in front first.
+    pub open: Vec<Opened>,
+    pub devices: Vec<Device>,
+    /// What this device is called in the network, and where it is; empty: nobody knows yet.
+    pub name: String,
+    pub address: String,
+    pub lets_in: bool,
+    pub shares: Vec<Share>,
+    /// The disk that has the games, by its name in `/usb`; empty: they are on the card.
+    pub home: String,
 }
 
 /// The game in front, that stands still while the menu is open.
@@ -188,6 +264,9 @@ pub struct Facts<'a> {
     /// `None`: this board has no choice.
     pub clock: Option<Clock>,
     pub game: Option<Running<'a>>,
+    pub around: &'a Around,
+    /// The menu itself, if it is to be seen as a column.
+    pub bar: Option<&'a Bar>,
 }
 
 impl Facts<'_> {
@@ -211,7 +290,17 @@ enum Page {
     Closed,
     Games,
     /// What they may do.
+    Passes,
+    /// What is open, and one of them.
+    Open,
+    One { id: u32 },
+    /// Who may come in, and storage in the network; and one of that.
     Network,
+    Share { share: usize },
+    Bluetooth,
+    Forget { device: usize },
+    /// Letters to choose from.
+    Letters { capital: bool },
     /// The one in front asks for something.
     May,
     /// Files for one of them.
@@ -289,8 +378,14 @@ enum Note {
 }
 
 /// As many rows as fit on the screen; a longer list moves.
-const LONGEST: usize = 10;
-const STICK: [&str; 3] = ["Eject", "Erase: new FAT32", "Erase: new exFAT"];
+const LONGEST: usize = ROWS;
+const STICK: [&str; 5] = ["Eject", "Erase: new FAT32", "Erase: new exFAT", "Keep games here", "Start Beam from it"];
+const TO_CARD: &str = "Games to the card";
+const ONE: [&str; 3] = ["Go on", "End, keep its state", "End at once"];
+const SHARE: [&str; 2] = ["Keep it for later", "End it"];
+/// Before what is paired, and before the shares.
+const RADIO: usize = 2;
+const NET: usize = 3;
 /// The outputs to choose from, and in which row each is.
 const OUTPUTS: [(&str, Option<Output>); 3] = [("Automatic", None), ("CRT", Some(Output::Crt)), ("HDMI", Some(Output::Hdmi))];
 const CLOCKS: [&str; 2] = ["1500 MHz", "1800 MHz"];
@@ -299,7 +394,7 @@ const MAY: [(&str, Option<bool>); 3] = [("Not now", None), ("Yes, always", Some(
 /// Of an app by others: the next version of it asks again.
 const MAY_THIS: [&str; 3] = [MAY[0].0, "Yes", "No"];
 const MACHINE: &str = "Machine";
-const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
+const RESET: [&str; 3] = ["No", "Yes", "Yes, disk as new"];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
 const TONES: [(Tone, &str); 4] =
     [(Tone::Left, "Left"), (Tone::Right, "Right"), (Tone::Both, "Both"), (Tone::Sweep, "Sweep 40-15000 Hz")];
@@ -389,9 +484,48 @@ fn modes(facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
     Mode::PRESETS.into_iter().filter(move |(_, m)| m.is_scart() == tv)
 }
 
-/// The start mode, the restart, the kernel before, and what this device has to choose.
+/// The start mode, the restart, the kernel before, and what this device has to choose; behind them what every device has.
 fn system_rows(facts: &Facts) -> usize {
+    own_rows(facts) + 3
+}
+
+fn own_rows(facts: &Facts) -> usize {
     3 + facts.output.is_some() as usize + facts.clock.is_some() as usize
+}
+
+/// Only one with files has a name for the shell.
+fn stick_rows(usb: &Usb) -> usize {
+    if usb.ejects { STICK.len() } else { 3 }
+}
+
+/// The next zone of those with a name.
+fn next_zone(now: Zone, more: bool) -> Zone {
+    let count = Zone::NAMED.len();
+    let at = Zone::NAMED.iter().position(|n| n.1 == now).map_or(0, |at| (at + if more { 1 } else { count - 1 }) % count);
+    Zone::NAMED[at].1
+}
+
+/// In which menu a page is.
+fn section(page: Page) -> Section {
+    let sheet = match page {
+        Page::Closed | Page::May | Page::Network | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Lag | Page::Pads | Page::Details | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } | Page::Sound => return Section::Beam,
+        Page::Games => Sheet::Games,
+        Page::Files(_) => Sheet::Files(""),
+        Page::Passes => Sheet::Passes,
+        Page::Open | Page::One { .. } => Sheet::Open,
+        Page::Letters { .. } => Sheet::Letters,
+        Page::Mode | Page::Trial { .. } => Sheet::Mode,
+        Page::Position { .. } => Sheet::Position,
+        Page::Shape { .. } => Sheet::Shape,
+        Page::Images => Sheet::Images,
+        Page::Effects => Sheet::Effects,
+        Page::States { .. } => Sheet::SaveState,
+        Page::Reset => Sheet::Reset,
+        Page::Disks { .. } => Sheet::Disks,
+        Page::Options => Sheet::Options,
+        Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } => Sheet::Buttons,
+    };
+    sheet.section()
 }
 
 /// What holds from the next start on.
@@ -541,6 +675,14 @@ impl Menu {
         self.last_key = now;
     }
 
+    /// Where the pointer is while the column is open: the shell or what is over a game moves it. `None`: nobody sees it.
+    /// True: it is somewhere else than before.
+    pub fn set_pointer(&mut self, at: Option<(i32, i32)>, now: u64) -> bool {
+        let before = self.pointed(now);
+        self.pointer = at.map(|at| (at, now));
+        before != at
+    }
+
     fn pointed(&self, now: u64) -> Option<(i32, i32)> {
         self.pointer.filter(|(_, at)| now < at + POINTER_US).map(|p| p.0)
     }
@@ -554,12 +696,14 @@ impl Menu {
         self.point((0, 0), size, now);
         let button = match self.view(size, now, 0, facts).under? {
             Spot::Key(button) => button,
+            // That is the shell's.
+            Spot::Bar(_) => return None,
             Spot::Row(row) => {
-                self.mark(row, size, facts)?;
+                self.mark(row, facts)?;
                 Button::Ok
             }
             Spot::Side(row, more) => {
-                self.mark(row, size, facts)?;
+                self.mark(row, facts)?;
                 if more { Button::Right } else { Button::Left }
             }
         };
@@ -574,7 +718,7 @@ impl Menu {
         }
         let button = match self.view(size, now, 0, facts).under {
             Some(Spot::Side(row, _)) => {
-                self.mark(row, size, facts)?;
+                self.mark(row, facts)?;
                 if steps > 0 { Button::Right } else { Button::Left }
             }
             _ if steps > 0 => Button::Up,
@@ -586,10 +730,10 @@ impl Menu {
         action
     }
 
-    fn mark(&mut self, row: usize, size: (usize, usize), facts: &Facts) -> Option<()> {
+    fn mark(&mut self, row: usize, facts: &Facts) -> Option<()> {
         match self.page {
-            Page::Games => self.games.choose(row, size, facts.games).map(|_| ()),
-            Page::Files(_) => self.files.choose(row, size, facts.files).map(|_| ()),
+            Page::Games => self.games.choose(row, facts.games).map(|_| ()),
+            Page::Files(_) => self.files.choose(row, facts.files).map(|_| ()),
             _ => {
                 self.row = row;
                 Some(())
@@ -643,7 +787,7 @@ impl Menu {
                 self.page = Page::Closed;
                 None
             }
-            Page::Games | Page::Network | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
+            Page::Games | Page::Passes | Page::Open | Page::One { .. } | Page::Network | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -690,6 +834,11 @@ impl Menu {
         Some(Action::Files(app))
     }
 
+    /// The modes to choose from, for whoever types.
+    pub fn list_modes(&self, tv: bool) -> Vec<(&'static str, Mode)> {
+        Mode::PRESETS.into_iter().filter(|(_, m)| m.is_scart() == tv).chain(self.settings.made().filter(|_| tv)).collect()
+    }
+
     /// Also those that games use by themselves, each with a geometry of its own.
     fn all_modes(&self, facts: &Facts) -> impl Iterator<Item = (&'static str, Mode)> + use<> {
         let tv = facts.has(Output::Crt);
@@ -700,10 +849,16 @@ impl Menu {
         self.open(Page::Mode, self.all_modes(facts).position(|(_, m)| m == mode).unwrap_or(0));
     }
 
-    fn leave_trial(&mut self, facts: &Facts) -> Option<Action> {
-        if let Page::Trial { mode, .. } = self.page {
-            self.mode_page(mode, facts);
+    /// To the list, or away for whoever typed the mode.
+    fn end_trial(&mut self, facts: &Facts) {
+        match self.page {
+            Page::Trial { mode, .. } if self.from_bar => self.mode_page(mode, facts),
+            _ => self.back(),
         }
+    }
+
+    fn leave_trial(&mut self, facts: &Facts) -> Option<Action> {
+        self.end_trial(facts);
         Some(Action::Revert)
     }
 
@@ -732,7 +887,7 @@ impl Menu {
         let button = match button {
             Button::Context => Button::Back,
             Button::Click => Button::Ok,
-            Button::Main | Button::Home if self.page == Page::May => Button::Back,
+            Button::Main | Button::Guide | Button::Home if self.page == Page::May => Button::Back,
             button => button,
         };
         match button {
@@ -750,7 +905,7 @@ impl Menu {
                 };
                 return None;
             }
-            Button::Main => {
+            Button::Main | Button::Guide => {
                 let action = self.stop(now);
                 self.page = Page::Closed;
                 return action;
@@ -792,7 +947,7 @@ impl Menu {
                     None
                 }
                 _ => {
-                    self.games.key(button, self.repeated, (facts.mode.width(), facts.mode.height()), facts.games);
+                    self.games.key(button, self.repeated, facts.games);
                     None
                 }
             },
@@ -805,7 +960,105 @@ impl Menu {
                 (self.page, self.answered) = (Page::Closed, true);
                 Some(Action::Answer(may))
             }
-            Page::Network => {
+            Page::Open => match self.choose(button, facts.around.open.len().max(1))? {
+                Pick::Row(row) => {
+                    let id = facts.around.open.get(row)?.id;
+                    self.open(Page::One { id }, 0);
+                    None
+                }
+                Pick::Back => {
+                    self.back();
+                    None
+                }
+                Pick::Side(_) => None,
+            },
+            Page::One { id } => {
+                let pick = self.choose(button, ONE.len())?;
+                let Some(at) = facts.around.open.iter().position(|o| o.id == id) else {
+                    self.open(Page::Open, 0);
+                    return None;
+                };
+                let name = Quoted(&facts.around.open[at].name);
+                match pick {
+                    Pick::Row(row) => self.shell(line(format_args!("{} {name}", ["go", "stop", "kill"][row])), now),
+                    Pick::Back => {
+                        self.open(Page::Open, at);
+                        None
+                    }
+                    Pick::Side(_) => None,
+                }
+            }
+            Page::Network => match (self.choose(button, NET + facts.around.shares.len())?, self.row) {
+                (Pick::Back, _) => {
+                    self.back();
+                    None
+                }
+                (_, 0) => Some(Action::LetIn(!facts.around.lets_in)),
+                (Pick::Side(_), _) => None,
+                (_, 1) => self.shell(line(format_args!("ssh pair")), now),
+                (_, 2) => {
+                    self.open(Page::Passes, 0);
+                    None
+                }
+                (_, row) => {
+                    self.open(Page::Share { share: row - NET }, 0);
+                    None
+                }
+            },
+            Page::Share { share } => {
+                let pick = self.choose(button, SHARE.len())?;
+                let one = facts.around.shares.get(share);
+                match (pick, one) {
+                    (Pick::Side(_), _) => None,
+                    (Pick::Row(0), Some(s)) if s.kept => {
+                        self.tell(format_args!("It comes back after each start"), now);
+                        None
+                    }
+                    (Pick::Row(row), Some(s)) => self.shell(line(format_args!("{} {}", ["mount -k", "umount"][row], Quoted(&s.name))), now),
+                    _ => {
+                        self.open(Page::Network, NET - 1 + one.map_or(0, |_| 1 + share));
+                        None
+                    }
+                }
+            }
+            Page::Bluetooth => match (self.choose(button, RADIO + facts.around.devices.len())?, self.row) {
+                (Pick::Back, _) => {
+                    self.back();
+                    None
+                }
+                (_, 0) => {
+                    self.turn("bluetooth", true, now);
+                    None
+                }
+                (Pick::Side(_), _) => None,
+                (_, 1) => self.shell(line(format_args!("bluetooth pair")), now),
+                (_, row) => {
+                    self.open(Page::Forget { device: row - RADIO }, 0);
+                    None
+                }
+            },
+            Page::Forget { device } => match self.choose(button, 2)? {
+                Pick::Row(1) if device < facts.around.devices.len() => self.shell(line(format_args!("bluetooth remove {}", device + 1)), now),
+                Pick::Side(_) => None,
+                _ => {
+                    self.open(Page::Bluetooth, RADIO + device);
+                    None
+                }
+            },
+            Page::Letters { capital } => match letters::press(&mut self.row, button, capital) {
+                letters::Does::Type(c) => Some(Action::Type(c)),
+                letters::Does::Shift => {
+                    self.page = Page::Letters { capital: !capital };
+                    None
+                }
+                letters::Does::Nothing => None,
+                // To the shell, and not to the menu: there is what was typed.
+                letters::Does::Leave => {
+                    (self.page, self.from_bar) = (Page::Closed, false);
+                    None
+                }
+            },
+            Page::Passes => {
                 let rows = facts.passes.rows().count();
                 let pick = self.choose(button, rows.max(1))?;
                 let now = facts.passes.rows().nth(self.row).map(|r| r.2);
@@ -821,18 +1074,17 @@ impl Menu {
                 }
             }
             Page::Files(_) => {
-                let size = (facts.mode.width(), facts.mode.height());
                 let i = match button {
                     Button::Ok => self.files.marked(facts.files)?,
                     Button::Digit(0) => return Some(Action::ReadFolder),
-                    Button::Digit(n) => self.files.choose(n as usize - 1, size, facts.files)?,
+                    Button::Digit(n) => self.files.choose(n as usize - 1, facts.files)?,
                     Button::Back if !facts.files.is_top() => return Some(Action::FolderUp),
                     Button::Back => {
                         self.back();
                         return None;
                     }
                     _ => {
-                        self.files.key(button, self.repeated, size, facts.files);
+                        self.files.key(button, self.repeated, facts.files);
                         return None;
                     }
                 };
@@ -982,9 +1234,9 @@ impl Menu {
                 }
                 Pick::Side(_) => None,
             },
-            Page::Trial { mode, .. } => match button {
+            Page::Trial { .. } => match button {
                 Button::Ok => {
-                    self.mode_page(mode, facts);
+                    self.end_trial(facts);
                     None
                 }
                 Button::Back => self.leave_trial(facts),
@@ -1074,26 +1326,16 @@ impl Menu {
                     }
                     (Pick::Side(up), 0) => self.volume(up, now),
                     // Last, as each tone keeps its digit.
-                    (Pick::Row(_) | Pick::Side(_), DRIVES_ROW) => {
-                        let step = if button == Button::Left { DRIVE_SOUNDS.len() - 1 } else { 1 };
-                        self.change(now, |s| s.drive_sound = (s.drive_sound + step) % DRIVE_SOUNDS.len());
-                        None
-                    }
-                    (Pick::Row(_) | Pick::Side(_), EVENTS_ROW) => {
-                        let step = if button == Button::Left { LEVELS.len() - 1 } else { 1 };
-                        self.change(now, |s| s.system_sound = Level::ALL[(s.system_sound as usize + step) % LEVELS.len()]);
+                    (Pick::Row(_) | Pick::Side(_), DRIVES_ROW | EVENTS_ROW | BAUD_ROW | OUT_ROW) => {
+                        let name = match self.row {
+                            DRIVES_ROW => "drive-sound",
+                            EVENTS_ROW => "system-sound",
+                            BAUD_ROW => "baud",
+                            _ => "sound-out",
+                        };
+                        self.turn(name, button != Button::Left, now);
                         // One of them, to know how loud that is.
-                        (self.settings.system_sound != Level::Off).then_some(Action::Event(Event::Done))
-                    }
-                    (Pick::Row(_) | Pick::Side(_), BAUD_ROW) => {
-                        let step = if button == Button::Left { BAUDS.len() - 1 } else { 1 };
-                        self.change(now, |s| s.baud = Some((s.baud.unwrap_or(BAUD_STANDARD) + step) % BAUDS.len()));
-                        None
-                    }
-                    (Pick::Row(_) | Pick::Side(_), OUT_ROW) => {
-                        let step = if button == Button::Left { SOUND_OUTS.len() - 1 } else { 1 };
-                        self.change(now, |s| s.sound_out = SoundOut::ALL[(s.sound_out as usize + step) % SOUND_OUTS.len()]);
-                        None
+                        (self.row == EVENTS_ROW && self.settings.system_sound != Level::Off).then_some(Action::Event(Event::Done))
                     }
                     (Pick::Row(row), _) if row > 0 => {
                         let tone = TONES[row - 1].0;
@@ -1137,8 +1379,12 @@ impl Menu {
             }
             Page::System => {
                 let pick = self.choose(button, system_rows(facts))?;
+                let own = own_rows(facts);
                 match (pick, self.row) {
                     (Pick::Back, _) => self.back(),
+                    (_, row) if row == own => self.turn("keyboard", button != Button::Left, now),
+                    (_, row) if row == own + 1 => self.change(now, |s| s.zone = next_zone(s.zone, button != Button::Left)),
+                    (Pick::Row(row), _) if row > own => return self.shell(line(format_args!("grow")), now),
                     (Pick::Row(3), _) if facts.output.is_some() => self.open(Page::Output, output_row(facts)),
                     (Pick::Row(3 | 4), _) => self.open(Page::Clock, facts.clock.is_some_and(|c| c.fast) as usize),
                     (Pick::Side(up), 0) => self.next_start(up, now, facts),
@@ -1160,8 +1406,9 @@ impl Menu {
                 None
             }
             Page::Stick { number } => {
-                let pick = self.choose(button, STICK.len())?;
-                let Some(at) = facts.usb.iter().position(|u| u.number == number) else {
+                let at = facts.usb.iter().position(|u| u.number == number);
+                let pick = self.choose(button, at.map_or(1, |at| stick_rows(&facts.usb[at])))?;
+                let Some(at) = at else {
                     self.open(Page::Usb, 0);
                     return None;
                 };
@@ -1170,6 +1417,8 @@ impl Menu {
                         self.tell(format_args!("Nothing on it is in use: it can be pulled out"), now);
                         None
                     }
+                    Pick::Row(3) if facts.usb[at].name == facts.around.home => self.shell(line(format_args!("home card")), now),
+                    Pick::Row(row @ (3 | 4)) => self.shell(line(format_args!("{} {}", ["home", "bootdisk"][row - 3], Quoted(&alloc::format!("/usb/{}", facts.usb[at].name)))), now),
                     Pick::Row(row) => {
                         self.page = Page::Closed;
                         Some(if row == 0 { Action::Eject(number) } else { Action::Format { number, exfat: row == 2 } })
@@ -1190,7 +1439,7 @@ impl Menu {
                 match pick {
                     Pick::Row(_) if clock.trial => self.tell(format_args!("On trial: it is decided in a minute"), now),
                     Pick::Row(row) if clock.fast != (row == 1) => self.open(Page::Faster { fast: row == 1 }, 0),
-                    Pick::Back => self.open(Page::System, system_rows(facts) - 1),
+                    Pick::Back => self.open(Page::System, own_rows(facts) - 1),
                     _ => {}
                 }
                 None
@@ -1248,11 +1497,22 @@ impl Menu {
         }
     }
 
-    /// What the controllers send, for somebody who didn't come from the bar.
-    pub fn show_pads(&mut self, now: u64) -> Option<Action> {
-        let action = self.stop(now);
-        (self.last_key, self.from_bar, self.returns, self.page) = (now, false, false, Page::Pads);
+    /// The page for somebody who typed its name: no bar comes after it.
+    pub fn show_page(&mut self, sheet: Sheet, now: u64, facts: &Facts) -> Option<Action> {
+        let action = self.open_sheet(sheet, now, facts);
+        self.from_bar = false;
         action
+    }
+
+    /// The mode of this name on trial, for somebody who typed it.
+    pub fn try_mode(&mut self, name: &str, now: u64, facts: &Facts) -> Option<Action> {
+        if self.is_open() {
+            self.tell(format_args!("Close this page first"), now);
+            return None;
+        }
+        let (_, mode) = self.all_modes(facts).find(|(n, m)| *n == name && *m != facts.mode)?;
+        (self.last_key, self.from_bar, self.returns, self.page) = (now, false, false, Page::Trial { mode, until: now + TRIAL_US });
+        Some(Action::Try(mode))
     }
 
     /// The page that somebody chose in the bar.
@@ -1266,7 +1526,11 @@ impl Menu {
                     return self.files_page(app);
                 }
             }
+            Sheet::Open => self.open(Page::Open, 0),
             Sheet::Network => self.open(Page::Network, 0),
+            Sheet::Passes => self.open(Page::Passes, 0),
+            Sheet::Bluetooth => self.open(Page::Bluetooth, 0),
+            Sheet::Letters => self.open(Page::Letters { capital: false }, letters::FIRST),
             Sheet::Mode => self.mode_page(facts.mode, facts),
             Sheet::Position => self.open(Page::Position { edges: true, size: false, trial: None }, 0),
             Sheet::Shape => self.open(Page::Shape { image: true }, 0),
@@ -1300,6 +1564,23 @@ impl Menu {
             Sheet::Reset => self.open(Page::Reset, 0),
         }
         action
+    }
+
+    /// The page is over, and the shell goes on with this.
+    fn shell(&mut self, line: Option<Action>, now: u64) -> Option<Action> {
+        if line.is_none() {
+            self.tell(format_args!("Its name is too long for that"), now);
+            return None;
+        }
+        self.page = Page::Closed;
+        line
+    }
+
+    /// The next value of a setting.
+    fn turn(&mut self, name: &str, more: bool, now: u64) {
+        if let Some(knob) = Knob::of(name) {
+            self.change(now, |s| knob.turn(s, more));
+        }
     }
 
     fn button_page(&mut self, all: bool, button: usize, facts: &Facts) {
@@ -1424,23 +1705,119 @@ impl Menu {
     /// What it looks like at `time`, when the picture will be on the screen, in frame `frame`.
     pub fn view(&self, size: (usize, usize), time: u64, frame: u32, facts: &Facts) -> View {
         let mut v = View::new(size);
-        if let (true, Some((x, y))) = (self.is_open(), self.pointed(time)) {
-            let (across, down) = scale(size);
-            v.pointer = Some((x / across as i32, y / down as i32));
+        if let (true, Some(at)) = (self.is_open(), self.pointed(time)) {
+            v.point(at);
         }
+        v.rail = Some(Rail { section: section(self.page), program: facts.game.is_some(), has_keys: false, is_live: false });
         // Where there is no list a click anywhere is OK.
         if matches!(self.page, Page::Images | Page::Lag | Page::Pads | Page::Details) {
             let (w, h) = v.size();
             v.spot(0, 0, w, h + 1, Spot::Key(Button::Ok));
         }
         match self.page {
-            Page::Closed => {}
+            Page::Closed => {
+                if let Some(bar) = facts.bar {
+                    let known = Known { system: facts.game.map_or("", |g| g.system.name()), states: facts.game.map(|g| (g.states, g.now)), zone: self.settings.zone };
+                    column(&mut v, bar, &known);
+                }
+            }
             Page::Games => self.games.view(&mut v, facts.games),
+            Page::Open => {
+                let open = &facts.around.open;
+                let mut p = Panel::new(&mut v, Sheet::Open.title(), open.len().clamp(1, LONGEST), if open.is_empty() { "B back" } else { "A choose  B back" });
+                if open.is_empty() {
+                    p.row(0, false, "Nothing is open");
+                }
+                p.first = (self.row + 1).saturating_sub(LONGEST);
+                for (i, o) in open.iter().enumerate().skip(p.first).take(LONGEST) {
+                    let title = plain(&o.title);
+                    let (name, dots) = cut(&title, p.form.letters().saturating_sub(o.state.len() + 1));
+                    let y = p.row(i - p.first, i == self.row, &alloc::format!("{name}{dots}"));
+                    p.faint(y, format_args!("{}", o.state));
+                }
+                p.track(open.len());
+            }
+            Page::One { id } => {
+                let one = facts.around.open.iter().find(|o| o.id == id);
+                let mut p = Panel::new(&mut v, &one.map_or("It has ended".into(), |o| plain(&o.title)), ONE.len(), "A choose  B back");
+                p.note(one.map_or("", |o| o.state), format_args!(""));
+                for (i, name) in ONE.iter().enumerate() {
+                    p.row(i, i == self.row, name);
+                }
+            }
             Page::Network => {
+                let around = facts.around;
+                let mut p = Panel::new(&mut v, Sheet::Network.title(), NET + 1, "A choose  B back");
+                p.note(&plain(&around.name), format_args!("{}", if around.address.is_empty() { "no network" } else { &around.address }));
+                p.first = (self.row + 1).saturating_sub(LONGEST);
+                for i in (p.first..NET + around.shares.len()).take(LONGEST) {
+                    let (at, is_marked) = (i - p.first, i == self.row);
+                    match i {
+                        0 => {
+                            let y = p.row(at, is_marked, "PCs may come in");
+                            p.choice(0, y, format_args!("{}", if around.lets_in { "yes" } else { "no" }));
+                        }
+                        1 => _ = p.row(at, is_marked, "Let a new PC in"),
+                        2 => _ = p.row(at, is_marked, Sheet::Passes.title()),
+                        _ => {
+                            let name = plain(&around.shares[i - NET].name);
+                            let (name, dots) = cut(&name, p.form.letters() - 6);
+                            let y = p.row(at, is_marked, &alloc::format!("{name}{dots}"));
+                            p.faint(y, format_args!("share"));
+                        }
+                    }
+                }
+                p.track(NET + around.shares.len());
+            }
+            Page::Share { share } => {
+                let one = facts.around.shares.get(share);
+                let mut p = Panel::new(&mut v, &one.map_or("It is gone".into(), |s| plain(&s.name)), SHARE.len(), "A choose  B back");
+                p.note(if one.is_some_and(|s| s.kept) { "kept" } else { "until Beam restarts" }, format_args!(""));
+                for (i, name) in SHARE.iter().enumerate() {
+                    p.row(i, i == self.row, name);
+                }
+            }
+            Page::Bluetooth => {
+                let devices = &facts.around.devices;
+                let mut p = Panel::new(&mut v, Sheet::Bluetooth.title(), RADIO + 1, "A choose  B back");
+                p.first = (self.row + 1).saturating_sub(LONGEST);
+                for i in (p.first..RADIO + devices.len()).take(LONGEST) {
+                    let (at, is_marked) = (i - p.first, i == self.row);
+                    match i {
+                        0 => {
+                            let y = p.row(at, is_marked, "Bluetooth");
+                            p.choice(0, y, format_args!("{}", Knob::of("bluetooth").map_or("", |k| k.said(&self.settings))));
+                        }
+                        1 => _ = p.row(at, is_marked, "Pair a new one"),
+                        _ => {
+                            let d = &devices[i - RADIO];
+                            let state = match &d.battery {
+                                _ if !d.here => "away".into(),
+                                Some(battery) => plain(battery),
+                                None => "here".into(),
+                            };
+                            let name = plain(&d.name);
+                            let (name, dots) = cut(&name, p.form.letters().saturating_sub(state.len() + 1));
+                            let y = p.row(at, is_marked, &alloc::format!("{name}{dots}"));
+                            p.faint(y, format_args!("{state}"));
+                        }
+                    }
+                }
+                p.track(RADIO + devices.len());
+            }
+            Page::Forget { device } => {
+                let mut p = Panel::new(&mut v, "Forget it?", 2, "A choose  B back");
+                let name = facts.around.devices.get(device).map_or("It is gone".into(), |d| plain(&d.name));
+                p.note(cut(&name, p.form.letters()).0, format_args!(""));
+                p.row(0, self.row == 0, "No");
+                p.row(1, self.row == 1, "Yes");
+            }
+            Page::Letters { capital } => letters::view(&mut v, self.row, capital),
+            Page::Passes => {
                 let rows = facts.passes.rows().count();
-                let mut p = Panel::wide(&mut v, "WHAT APPS MAY DO", rows.max(1), "OK change    Back", 24);
+                let mut p = Panel::new(&mut v, Sheet::Passes.title(), rows.max(1), "A change  B back");
                 for (i, (app, what, may)) in facts.passes.rows().enumerate() {
-                    let y = p.row(i, i == self.row, &format!("{}: {}", app.app, what.word()));
+                    let y = p.row(i, i == self.row, &format!("{} {}", app.app, what.word()));
                     p.choice(i, y, format_args!("{}", match may { None => "asks", Some(true) => "yes", Some(false) => "no" }));
                 }
                 if rows == 0 {
@@ -1448,21 +1825,21 @@ impl Menu {
                 }
             }
             Page::May => if let Some(Question { who, what, is_new }) = &facts.passes.asks {
-                const HINT: &str = "OK select  Back not now";
+                const HINT: &str = "A choose  B not now";
                 let mut p = match &who.by {
                     None => {
-                        let mut p = Panel::new(&mut v, if *what == Use::Internet { "USE THE NETWORK?" } else { "USE YOUR FILES?" }, 2 + MAY.len(), HINT);
+                        let mut p = Panel::new(&mut v, if *what == Use::Internet { "Network?" } else { "Your files?" }, 2 + MAY.len(), HINT);
                         p.words(0, title(&who.app));
-                        p.words(1, if *what == Use::Internet { "wants to go online." } else { "wants to see all of them." });
+                        p.words(1, if *what == Use::Internet { "wants to go online." } else { "wants to see them." });
                         p.y += 2 * p.row;
                         p
                     }
                     // Its own words are always in the same two places, in quotes, and as long as there is room.
                     Some(by) => {
-                        let mut p = Panel::wide(&mut v, if *is_new { "A NEW VERSION ASKS" } else { "AN APP BY OTHERS ASKS" }, 3 + MAY.len(), HINT, 24);
+                        let mut p = Panel::new(&mut v, if *is_new { "A new version asks" } else { "An app by others" }, 3 + MAY.len(), HINT);
                         p.quote(0, "", &who.title);
                         p.quote(1, "by ", &by.name);
-                        p.words(2, if *what == Use::Internet { "May it use the internet?" } else { "May it use your files?" });
+                        p.words(2, if *what == Use::Internet { "May it go online?" } else { "May it see files?" });
                         p.y += 3 * p.row;
                         p
                     }
@@ -1486,7 +1863,7 @@ impl Menu {
                 let below = above + options.len();
                 let last = below + for_all.iter().flatten().count();
                 let longest = machines.iter().map(|m| MACHINE.len() + 2 + m.name.len()).max().unwrap_or(0);
-                let mut p = Panel::wide(&mut v, "SETTINGS", last + 1, "OK change    Back", if options.iter().any(|o| as_set(o).is_some()) { longest.max(27) } else { longest } as i32);
+                let mut p = Panel::wide(&mut v, Sheet::Options.title(), last + 1, "A change  B back", if options.iter().any(|o| as_set(o).is_some()) { longest.max(27) } else { longest } as i32);
                 if above > 0 {
                     let y = p.row(0, self.row == 0, MACHINE);
                     p.choice(0, y, format_args!("{}", facts.game.and_then(|g| g.machine()).map_or("a mixture", |m| machines[m].name)));
@@ -1517,18 +1894,18 @@ impl Menu {
                 }
             }
             Page::Key { button, .. } => {
-                let mut p = Panel::new(&mut v, "PRESS A KEY", 2, "Back: none");
+                let mut p = Panel::new(&mut v, "Press a key", 2, "B none");
                 p.words(0, "on the keyboard, for");
-                p.v.text(p.x + 16, p.y + p.row + 3, ACCENT, format_args!("button {}", BUTTONS[button].1));
+                p.words(1, &alloc::format!("button {}", BUTTONS[button].1));
             }
             Page::Disks { drive } => {
                 let drives = facts.game.and_then(|g| g.drives).unwrap_or_default();
                 let (inside, count) = (drives.inside[drive], disk_rows(&drives));
                 let first = (self.row + 1).saturating_sub(LONGEST);
                 let mut title = Text::<8>::new();
-                let _ = core::fmt::write(&mut title, format_args!("DRIVE {}", drive + 1));
-                let title = if drives.count > 1 { core::str::from_utf8(title.bytes()).unwrap_or("") } else { "DISK" };
-                let mut p = Panel::new(&mut v, title, count.min(LONGEST), if drives.count > 1 { "OK insert  </> drive" } else { "OK insert    Back" });
+                let _ = core::fmt::write(&mut title, format_args!("Drive {}", drive + 1));
+                let title = if drives.count > 1 { core::str::from_utf8(title.bytes()).unwrap_or("") } else { Sheet::Disks.title() };
+                let mut p = Panel::new(&mut v, title, count.min(LONGEST), if drives.count > 1 { "A insert  </> drive" } else { "A insert  B back" });
                 p.first = first;
                 if drives.count > 1 {
                     p.title_spot(Spot::Key(Button::Right));
@@ -1549,15 +1926,15 @@ impl Menu {
                 }
             }
             Page::Reset => {
-                let mut p = Panel::new(&mut v, "RESET?", reset_rows(facts), "OK select    Back");
+                let mut p = Panel::new(&mut v, "Reset?", reset_rows(facts), "A choose  B back");
                 for (i, name) in RESET[..reset_rows(facts)].iter().enumerate() {
                     p.row(i, i == self.row, name);
                 }
             }
             Page::Mode => {
-                let hint = if facts.sender { "Closing: PC's mode back" } else { "OK try    Back" };
+                let hint = if facts.sender { "A try  B the PC's" } else { "A try  B back" };
                 let first = (self.row + 1).saturating_sub(LONGEST);
-                let mut p = Panel::new(&mut v, "MODE", self.all_modes(facts).count().min(LONGEST), hint);
+                let mut p = Panel::new(&mut v, Sheet::Mode.title(), self.all_modes(facts).count().min(LONGEST), hint);
                 p.first = first;
                 for (i, (name, mode)) in self.all_modes(facts).enumerate().skip(first).take(LONGEST) {
                     let y = p.row(i - first, i == self.row, name);
@@ -1567,69 +1944,68 @@ impl Menu {
                         p.dot(y);
                     }
                 }
+                p.track(self.all_modes(facts).count());
             }
             Page::Trial { mode, until } => {
                 v.image = Some((Image::Card, 0));
                 let left = until.saturating_sub(time).div_ceil(1_000_000).min(TRIAL_US / 1_000_000);
                 let (w, h) = v.size();
-                let (x, y) = ((w - WIDTH) / 2, h / 2 - 28);
-                v.fill(x, y, WIDTH, 56, PANEL | 0xFF00_0000);
-                v.spot(x, y, WIDTH, 56, Spot::Key(Button::Ok));
-                v.text(x + 12, y + 10, ACCENT, format_args!("{}", self.settings.name(mode).unwrap_or("mode")));
-                v.text_right(x + WIDTH - 12, y + 10, WHITE, format_args!("{left}"));
-                v.text(x + 12, y + 24, WHITE, format_args!("Keep this mode?"));
-                v.text(x + 12, y + 38, DIM, format_args!("OK keep    Back"));
+                let (x, y) = ((w - WIDTH) / 2, h / 2 - 30);
+                boxed(&mut v, (x, y, WIDTH, 60), self.settings.name(mode).unwrap_or("mode"), format_args!("{left} s"));
+                v.spot(x, y, WIDTH, 60, Spot::Key(Button::Ok));
+                v.text(x + 8, y + 23, WHITE, format_args!("Keep this mode?"));
+                v.hints(x + 8, y + 42, "A keep  B back");
             }
             Page::Position { edges, size, trial } => {
                 if edges {
                     v.image = Some((Image::Edges, 0));
                 }
                 // Narrow enough for the numbers at the sides, in 256 pixels too.
-                const WIDTH: i32 = 180;
+                const WIDTH: i32 = 184;
+                const HEIGHT: i32 = 90;
                 let (w, h) = v.size();
-                let (x, y) = ((w - WIDTH) / 2 - 6, h / 2 - 40);
-                v.fill(x + 6, y, WIDTH, 80, PANEL);
+                let (x, y) = ((w - WIDTH) / 2, h / 2 - HEIGHT / 2);
+                let is_there = facts.mode.is_scart();
+                boxed(&mut v, (x, y, WIDTH, HEIGHT), if size { "Size" } else { Sheet::Position.title() }, format_args!("{}", if is_there { self.settings.name(facts.mode).unwrap_or("game") } else { "" }));
                 // Beside the box the picture goes to where the click is.
-                for (x, y, width, height, button) in [(0, 0, w, y, Button::Up), (0, y + 80, w, h, Button::Down), (0, y, x + 6, 80, Button::Left), (x + 6 + WIDTH, y, w, 80, Button::Right), (x + 6, y, WIDTH, 80, Button::Ok)] {
+                for (x, y, width, height, button) in [(0, 0, w, y, Button::Up), (0, y + HEIGHT, w, h, Button::Down), (0, y, x, HEIGHT, Button::Left), (x + WIDTH, y, w, HEIGHT, Button::Right), (x, y, WIDTH, HEIGHT, Button::Ok)] {
                     v.spot(x, y, width, height, Spot::Key(button));
                 }
-                v.text(x + 12, y + 8, ACCENT, format_args!("{}", if size { "SIZE" } else { "POSITION" }));
-                let right = x + WIDTH;
-                let line = |v: &mut View, down: i32, colour: u32, text: &str| v.text(x + 12, y + down, colour, format_args!("{text}"));
-                if !facts.mode.is_scart() {
-                    line(&mut v, 24, WHITE, "Only over SCART");
-                    line(&mut v, 66, DIM, "Back");
+                let (left, right, hint) = (x + 8, x + WIDTH - 8, y + HEIGHT - 17);
+                if !is_there {
+                    v.text(left, y + 26, WHITE, format_args!("Only over SCART"));
+                    v.hints(left, hint, "B back");
                 } else {
                     let at = self.settings.place(facts.mode);
-                    v.text_right(right, y + 8, LIGHT, format_args!("{}", self.settings.name(facts.mode).unwrap_or("game")));
-                    if size {
+                    let words = if size {
                         let percent = |by: i8| (if by < 0 { '-' } else { '+' }, by.unsigned_abs() / 10, by.unsigned_abs() % 10);
                         let (sign, whole, tenths) = percent(at.wide);
-                        v.text(x + 12, y + 24, WHITE, format_args!("W {sign}{whole}.{tenths}%"));
+                        v.text(left, y + 24, WHITE, format_args!("W {sign}{whole}.{tenths}%"));
                         let (sign, whole, tenths) = percent(at.high);
                         v.text_right(right, y + 24, WHITE, format_args!("H {sign}{whole}.{tenths}%"));
-                        line(&mut v, 40, LIGHT, "Make the circle round");
-                        line(&mut v, 54, DIM, "Arrows size, 0 resets");
+                        "Make the circle round"
                     } else {
-                        v.text(x + 12, y + 24, WHITE, format_args!("Across {:+}", at.x));
+                        v.text(left, y + 24, WHITE, format_args!("Across {:+}", at.x));
                         v.text_right(right, y + 24, WHITE, format_args!("Down {:+}", at.y));
-                        line(&mut v, 40, LIGHT, "Equal steps all round");
-                        line(&mut v, 54, DIM, "Arrows move, 0 resets");
-                    }
+                        "Equal steps all round"
+                    };
+                    v.text(left, y + 40, LIGHT, format_args!("{words}"));
+                    v.hints(left, y + 54, "0 none  5 image");
                     match (trial, size) {
                         (Some(t), _) => {
-                            let left = t.until.saturating_sub(time).div_ceil(1_000_000).min(TRIAL_US / 1_000_000);
-                            v.text(x + 12, y + 66, ACCENT, format_args!("OK keep  Back old  {left}"));
+                            let till = t.until.saturating_sub(time).div_ceil(1_000_000).min(TRIAL_US / 1_000_000);
+                            v.hints(left, hint, "A keep  B old");
+                            v.text_right(right, hint + 2, ACCENT, format_args!("{till} s"));
                         }
-                        (None, true) => _ = line(&mut v, 66, DIM, "OK move  5 picture"),
-                        (None, false) => _ = line(&mut v, 66, DIM, "OK size  5 picture"),
+                        (None, true) => _ = v.hints(left, hint, "A move  B back"),
+                        (None, false) => _ = v.hints(left, hint, "A size  B back"),
                     }
                 }
             }
             Page::Shape { image } => self.shape_view(&mut v, image, facts),
             Page::Images => v.image = Some((Image::ALL[self.image].0, frame)),
             Page::Sound => {
-                let mut p = Panel::new(&mut v, "SOUND", OUT_ROW + facts.has(Output::Hdmi) as usize, "OK play    Back");
+                let mut p = Panel::new(&mut v, Sheet::Sound.title(), OUT_ROW + facts.has(Output::Hdmi) as usize, "A play  B back");
                 let y = p.row(0, self.row == 0, "Volume");
                 p.choice(0, y, format_args!("{} %", self.settings.volume));
                 for (i, (tone, name)) in TONES.iter().enumerate() {
@@ -1638,40 +2014,41 @@ impl Menu {
                         p.dot(y);
                     }
                 }
-                let y = p.row(DRIVES_ROW, self.row == DRIVES_ROW, "Disk drives");
-                p.choice(DRIVES_ROW, y, format_args!("{}", DRIVE_SOUNDS[self.settings.drive_sound]));
-                let y = p.row(EVENTS_ROW, self.row == EVENTS_ROW, "Beam itself");
-                p.choice(EVENTS_ROW, y, format_args!("{}", LEVELS[self.settings.system_sound as usize]));
-                let y = p.row(BAUD_ROW, self.row == BAUD_ROW, "Terminal");
-                match self.settings.baud.unwrap_or(BAUD_STANDARD) {
-                    0 => p.choice(BAUD_ROW, y, format_args!("off")),
-                    baud => p.choice(BAUD_ROW, y, format_args!("{} baud", BAUDS[baud])),
-                }
+                let set = |p: &mut Panel, row: usize, name: &str| {
+                    if let Some(knob) = Knob::of(name) {
+                        let y = p.row(row, self.row == row, knob.title);
+                        let said = knob.said(&self.settings);
+                        p.choice(row, y, format_args!("{said}{}", if name == "baud" && said != "off" { " baud" } else { "" }));
+                    }
+                };
+                set(&mut p, DRIVES_ROW, "drive-sound");
+                set(&mut p, EVENTS_ROW, "system-sound");
+                set(&mut p, BAUD_ROW, "baud");
                 // A CRT has it from the jack, always.
                 if facts.has(Output::Hdmi) {
-                    let y = p.row(OUT_ROW, self.row == OUT_ROW, "Goes to");
-                    p.choice(OUT_ROW, y, format_args!("{}", SOUND_OUTS[self.settings.sound_out as usize]));
+                    set(&mut p, OUT_ROW, "sound-out");
                 }
             }
             Page::Lag => self.lag.view(&mut v, time),
             Page::Pads => watch::view(&mut v, facts.pads, time),
             Page::Details => {
-                let (w, h) = v.size();
-                let (width, lines) = ((w - 24).min(272), facts.details.lines().count() as i32);
-                let (x, y) = ((w - width) / 2, (h - lines * 10 - 32) / 2);
-                v.fill(x, y, width, lines * 10 + 32, PANEL);
-                v.text(x + 8, y + 7, ACCENT, format_args!("DIAGNOSTICS"));
-                v.fill(x + 8, y + 18, width - 16, 1, LINE);
+                // Names of 9 letters, and values that are longer than a page is wide.
+                let form = Form::new(&v, Some(34 * LETTER + 24));
+                let rail = Rail { section: Section::Beam, program: facts.game.is_some(), has_keys: false, is_live: false };
+                form.draw(&mut v, rail, Sheet::Details.title(), DARK);
+                let (most, count) = (form.letters() - 9, facts.details.lines().count() as i32);
+                let step = ((form.hint - form.rows) / count.max(1)).clamp(9, 14);
                 for (i, line) in facts.details.lines().enumerate() {
                     let (name, value) = line.split_once('\t').unwrap_or((line, ""));
-                    let y = y + 25 + i as i32 * 10;
-                    v.text(x + 8, y, DIM, format_args!("{name}"));
-                    v.text(x + 8 + 9 * LETTER, y, WHITE, format_args!("{value}"));
+                    let y = form.rows - 2 + i as i32 * step;
+                    v.text(form.text(), y, DIM, format_args!("{name}"));
+                    v.text(form.text() + 9 * LETTER, y, WHITE, format_args!("{}", value.get(..most).unwrap_or(value)));
                 }
+                v.hints(form.text(), form.hint + 2, "B back");
             }
             Page::Effects => self.effects_view(&mut v, facts),
             Page::System => {
-                let mut p = Panel::new(&mut v, "SYSTEM", system_rows(facts), "Left/right change  Back");
+                let mut p = Panel::new(&mut v, Sheet::System.title(), system_rows(facts), "A choose  B back");
                 let y = p.row(0, self.row == 0, "Start");
                 // One of the other output counts for nothing.
                 let start = self.settings.start.filter(|start| modes(facts).any(|(name, _)| name == *start));
@@ -1687,28 +2064,40 @@ impl Menu {
                 if let Some(clock) = facts.clock {
                     let y = p.row(row, self.row == row, "Processor");
                     p.value(y, format_args!("{}", CLOCKS[clock.fast as usize]));
+                    row += 1;
                 }
+                if let Some(knob) = Knob::of("keyboard") {
+                    let y = p.row(row, self.row == row, knob.title);
+                    p.choice(row, y, format_args!("{}", knob.said(&self.settings)));
+                }
+                let y = p.row(row + 1, self.row == row + 1, "Time zone");
+                match Zone::NAMED.iter().find(|n| n.1 == self.settings.zone) {
+                    Some(zone) => p.choice(row + 1, y, format_args!("{}", zone.0)),
+                    None => p.choice(row + 1, y, format_args!("UTC{}", self.settings.zone)),
+                }
+                p.row(row + 2, self.row == row + 2, "Use the whole card");
             }
             Page::Usb => {
                 let rows = facts.usb.len().clamp(1, LONGEST);
-                let mut p = Panel::wide(&mut v, "USB DISKS", rows, if facts.usb.is_empty() { "Back" } else { "OK select    Back" }, 26);
+                let mut p = Panel::wide(&mut v, Sheet::Usb.title(), rows, if facts.usb.is_empty() { "B back" } else { "A choose  B back" }, 26);
                 if facts.usb.is_empty() {
                     p.row(0, false, "Nothing is plugged in");
                 }
                 for (i, usb) in facts.usb.iter().take(LONGEST).enumerate() {
                     let mut short = Text::<14>::new();
                     let _ = core::fmt::write(&mut short, format_args!("{}", usb.name));
-                    let y = p.row(i, i == self.row, short.bytes().utf8_chunks().next().map_or("", |c| c.valid()));
+                    let y = p.row(i, i == self.row, &plain(short.as_str()));
                     p.value(y, format_args!("{}", usb.about));
                 }
             }
             Page::Stick { number } => {
-                let name = facts.usb.iter().find(|u| u.number == number).map_or("It is gone", |u| &u.name);
-                let mut short = Text::<21>::new();
-                let _ = core::fmt::write(&mut short, format_args!("{name}"));
-                let mut p = Panel::new(&mut v, short.bytes().utf8_chunks().next().map_or("", |c| c.valid()), STICK.len(), "OK select    Back");
-                for (i, name) in STICK.iter().enumerate() {
-                    p.row(i, i == self.row, name);
+                let usb = facts.usb.iter().find(|u| u.number == number);
+                let rows = usb.map_or(1, stick_rows);
+                let is_home = usb.is_some_and(|u| u.ejects && u.name == facts.around.home);
+                let mut p = Panel::new(&mut v, &usb.map_or("It is gone".into(), |u| plain(&u.name)), rows, "A choose  B back");
+                p.note(usb.map_or("", |u| &u.about), format_args!("{}", if is_home { "games" } else { "" }));
+                for (i, name) in STICK[..rows].iter().enumerate() {
+                    p.row(i, i == self.row, if i == 3 && is_home { TO_CARD } else { name });
                 }
             }
             Page::Clock => {
@@ -1716,7 +2105,7 @@ impl Menu {
                 // How it is now, over as many lines as it takes.
                 let now = facts.details.lines().find_map(|l| l.strip_prefix("Chip\t")).unwrap_or("");
                 let told = || lines(now, 26);
-                let mut p = Panel::wide(&mut v, "PROCESSOR", CLOCKS.len() + told().count().min(LONGEST - 2), "OK select    Back", 26);
+                let mut p = Panel::wide(&mut v, "Processor", CLOCKS.len() + told().count().min(LONGEST - 2), "A choose  B back", 26);
                 for (i, name) in CLOCKS.iter().enumerate() {
                     let y = p.row(i, i == self.row, name);
                     let on = i == clock.fast as usize;
@@ -1734,12 +2123,12 @@ impl Menu {
                 }
             }
             Page::Faster { fast } => {
-                let mut p = Panel::new(&mut v, if fast { "1800 MHZ?" } else { "1500 MHZ?" }, 2, "OK select    Back");
+                let mut p = Panel::new(&mut v, if fast { "1800 MHz?" } else { "1500 MHz?" }, 2, "A choose  B back");
                 p.row(0, self.row == 0, "No");
                 p.row(1, self.row == 1, "Yes, restart now");
             }
             Page::Output => {
-                let mut p = Panel::wide(&mut v, "OUTPUT", OUTPUTS.len() + 1, "OK select    Back", 26);
+                let mut p = Panel::wide(&mut v, "Output", OUTPUTS.len() + 1, "A choose  B back", 26);
                 for (i, (name, _)) in OUTPUTS.iter().enumerate() {
                     let y = p.row(i, i == self.row, name);
                     if i == output_row(facts) {
@@ -1754,12 +2143,12 @@ impl Menu {
             }
             Page::Other { row } => {
                 let (title, words): (_, &[&str]) = match OUTPUTS[row].1 {
-                    None => ("AUTOMATIC?", &["CRT with an adapter,", "else HDMI"]),
+                    None => ("Automatic?", &["CRT with an adapter,", "else HDMI"]),
                     Some(Output::Crt) if facts.output.is_some_and(|o| o.found == Found::Nothing) => ("CRT?", &["No adapter was found!", "HDMI will be dark"]),
                     Some(Output::Crt) => ("CRT?", &["HDMI will be dark"]),
                     Some(Output::Hdmi) => ("HDMI?", &["The CRT will be dark"]),
                 };
-                let mut p = Panel::wide(&mut v, title, 2 + words.len(), "OK select    Back", 26);
+                let mut p = Panel::wide(&mut v, title, 2 + words.len(), "A choose  B back", 26);
                 p.row(0, self.row == 0, "No");
                 p.row(1, self.row == 1, "Yes, restart now");
                 for (i, words) in words.iter().enumerate() {
@@ -1768,7 +2157,7 @@ impl Menu {
             }
             Page::Sure { what: Sure::Lose, .. } => {
                 let words: Vec<_> = lines(&self.trouble, TROUBLE).take(TROUBLE_LINES).collect();
-                let mut p = Panel::wide(&mut v, "NOT ALL OF IT IS STORED", 2 + words.len(), "OK select    Back", TROUBLE as i32);
+                let mut p = Panel::wide(&mut v, "Not all is stored", 2 + words.len(), "A choose  B back", TROUBLE as i32);
                 p.row(0, self.row == 0, "Not now");
                 p.row(1, self.row == 1, "Switch off anyway");
                 for (i, words) in words.iter().enumerate() {
@@ -1777,11 +2166,11 @@ impl Menu {
             }
             Page::Sure { what, .. } => {
                 let title = match what {
-                    Sure::Restart => "RESTART?",
-                    Sure::Previous => "PREVIOUS KERNEL?",
-                    _ => "SWITCH OFF?",
+                    Sure::Restart => "Restart?",
+                    Sure::Previous => "Previous kernel?",
+                    _ => "Switch off?",
                 };
-                let mut p = Panel::new(&mut v, title, 2, "OK select    Back");
+                let mut p = Panel::new(&mut v, title, 2, "A choose  B back");
                 p.row(0, self.row == 0, "No");
                 p.row(1, self.row == 1, if what == Sure::Off { "Yes, switch off" } else { "Yes, restart now" });
             }
@@ -1814,15 +2203,13 @@ impl Menu {
             v.image = Some((Image::Shape(s), 0));
         }
         let (w, h) = v.size();
-        let height = SHAPES.len() as i32 * ROW + 54;
+        let height = SHAPES.len() as i32 * ROW + 56;
         let (x, y) = ((w - WIDTH) / 2, (h - height) / 2);
-        v.fill(x, y, WIDTH, height, PANEL);
-        v.text(x + 8, y + 7, ACCENT, format_args!("SHAPE"));
-        v.text_right(x + WIDTH - 8, y + 7, LIGHT, format_args!("{}", self.settings.name(facts.mode).unwrap_or("")));
+        boxed(v, (x, y, WIDTH, height), Sheet::Shape.title(), format_args!("{}", self.settings.name(facts.mode).unwrap_or("")));
         if !self.settings.clone().set_shape(facts.mode, s) {
             let why = if facts.mode.is_scart() { "Not in this mode" } else { "Only over SCART" };
             v.text(x + 8, y + 24, WHITE, format_args!("{why}"));
-            v.text(x + 8, y + height - 14, DIM, format_args!("Back"));
+            v.hints(x + 8, y + height - 17, "B back");
             return;
         }
         let values = [s.left.into(), s.right.into(), s.top.into(), s.bottom.into(), s.pincushion as i16, s.trapezoid.into(), s.slant.into(), s.bow.into()];
@@ -1832,14 +2219,17 @@ impl Menu {
             if marked || hot {
                 v.fill(x + 4, y, WIDTH - 8, ROW, if marked { MARKED } else { HOVER });
             }
+            if marked {
+                v.fill(x + 4, y, 2, ROW, ACCENT);
+            }
             v.text(x + 8, y + 2, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
             match i {
                 0..4 => v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{value}")),
                 _ => v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{value:+}")),
             }
         }
-        v.text(x + 8, y + height - 28, DIM, format_args!("Left/right change"));
-        v.text(x + 8, y + height - 15, DIM, format_args!("0 none  5 picture"));
+        v.text(x + 8, y + height - 30, DIM, format_args!("Left/right change"));
+        v.hints(x + 8, y + height - 17, "0 none  5 image");
     }
 
     fn effects_view(&self, v: &mut View, facts: &Facts) {
@@ -1848,15 +2238,14 @@ impl Menu {
         const ROW: i32 = 11;
         let look = self.settings.look();
         let controls = if facts.mode.is_scart() { &[] } else { look.effect.controls() };
-        let height = 54 + ROW * (1 + Control::ALL.len() as i32);
+        let height = 56 + ROW * (1 + Control::ALL.len() as i32);
         let (x, y) = (12, 12);
-        v.fill(x, y, WIDTH, height, PANEL);
-        v.text(x + 8, y + 7, ACCENT, format_args!("EFFECTS"));
+        boxed(v, (x, y, WIDTH, height), Sheet::Effects.title(), format_args!(""));
         if facts.mode.is_scart() {
             v.text(x + 8, y + 24, WHITE, format_args!("Only over HDMI:"));
             v.text(x + 8, y + 36, WHITE, format_args!("a TV set has it"));
             v.text(x + 8, y + 48, WHITE, format_args!("all by itself"));
-            v.text(x + 8, y + height - 14, DIM, format_args!("Back"));
+            v.hints(x + 8, y + height - 17, "B back");
             return;
         }
         v.look = Some(look);
@@ -1865,6 +2254,9 @@ impl Menu {
             let hot = v.spot(x + 4, y, WIDTH - 4, ROW, Spot::Row(i));
             if marked || hot {
                 v.fill(x + 4, y, WIDTH - 8, ROW, if marked { MARKED } else { HOVER });
+            }
+            if marked {
+                v.fill(x + 4, y, 2, ROW, ACCENT);
             }
             let colour = if marked { WHITE } else { LIGHT };
             match i.checked_sub(1).map(|i| controls[i]) {
@@ -1878,22 +2270,22 @@ impl Menu {
                 }
             }
         }
-        v.text(x + 8, y + height - 28, DIM, format_args!("Left/right change"));
-        v.text(x + 8, y + height - 15, DIM, format_args!("0 standard  Back"));
+        v.text(x + 8, y + height - 30, DIM, format_args!("Left/right change"));
+        v.hints(x + 8, y + height - 17, "0 usual  B back");
     }
 
     fn show_note(&self, note: Note, v: &mut View, facts: &Facts) {
-        let (w, h) = v.size();
-        let y = h - h / 10 - 16;
+        let (w, (column, y)) = (v.size().0, self.note_place(v, facts));
+        let left = |width: i32| column.map_or((w - width) / 2, |x| x.min(w - width).max(0));
         let mut text = Text::<48>::new();
         let _ = match note {
             Note::Volume => {
                 // A bar of 20 parts.
-                let (x, on) = ((w - 224) / 2, (self.settings.volume / VOLUME_STEP) as i32);
+                let (x, on) = (left(224), (self.settings.volume / VOLUME_STEP) as i32);
                 v.fill(x, y, 224, 16, PANEL);
                 v.text(x + 6, y + 4, if self.muted { DIM } else { ACCENT }, format_args!("VOL"));
                 for i in 0..20 {
-                    let colour = if self.muted || i >= on { 0xFF30_2C28 } else { ACCENT };
+                    let colour = if self.muted || i >= on { LINE } else { ACCENT };
                     v.fill(x + 36 + i * 7, y + 4, 5, 8, colour);
                 }
                 match self.muted {
@@ -1913,25 +2305,37 @@ impl Menu {
                 "" => core::fmt::write(&mut text, format_args!("Scene {n} isn't set")),
                 name => core::fmt::write(&mut text, format_args!("{n} {name}")),
             },
-            Note::Message => return self.show_message(self.message.bytes().utf8_chunks().next().map_or("", |c| c.valid()), v),
+            Note::Message => return self.show_message(self.message.as_str(), (column, y), v),
             Note::Limit => core::fmt::write(&mut text, format_args!("No further")),
             Note::Failed => core::fmt::write(&mut text, format_args!("That didn't work")),
         };
         let text = core::str::from_utf8(text.bytes()).unwrap_or("");
         let width = text.len() as i32 * LETTER + 16;
         // Over a page its lines would show through.
-        v.fill((w - width) / 2, y, width, 16, if self.is_open() { PANEL | 0xFF00_0000 } else { PANEL });
-        v.text((w - width) / 2 + 8, y + 4, WHITE, format_args!("{text}"));
+        v.fill(left(width), y, width, 16, if self.is_open() { MARKED } else { PANEL });
+        v.text(left(width) + 8, y + 4, WHITE, format_args!("{text}"));
     }
 
-    /// The last line is where a note always is.
-    fn show_message(&self, message: &str, v: &mut View) {
-        let (w, h) = v.size();
+    /// Where a note is: a little above the lower edge in the middle (`None`), and in a column right over the line that tells the buttons.
+    fn note_place(&self, v: &View, facts: &Facts) -> (Option<i32>, i32) {
+        let has_column = match self.page {
+            Page::Closed => facts.bar.is_some(),
+            Page::Trial { .. } | Page::Position { .. } | Page::Shape { .. } | Page::Images | Page::Effects | Page::Lag | Page::Pads | Page::Letters { .. } => false,
+            _ => true,
+        };
+        let h = v.size().1;
+        let form = Form::new(v, Some(0));
+        if has_column { (Some(form.x + 4), form.hint - 3) } else { (None, h - h / 10 - 16) }
+    }
+
+    /// Its last line is there.
+    fn show_message(&self, message: &str, (column, last): (Option<i32>, i32), v: &mut View) {
+        let w = v.size().0;
         let most = ((w - 40) / LETTER) as usize;
         let count = lines(message, most).count() as i32;
         let width = lines(message, most).map(|l| l.chars().count()).max().unwrap_or(0) as i32 * LETTER + 16;
-        let (x, y) = ((w - width) / 2, h - h / 10 - 16 - (count - 1) * 10);
-        v.fill(x, y, width, 6 + count * 10, if self.is_open() { PANEL | 0xFF00_0000 } else { PANEL });
+        let (x, y) = (column.map_or((w - width) / 2, |x| x.min(w - width).max(0)), last - (count - 1) * 10);
+        v.fill(x, y, width, 6 + count * 10, if self.is_open() { MARKED } else { PANEL });
         for (i, line) in lines(message, most).enumerate() {
             v.text(x + 8, y + 4 + i as i32 * 10, WHITE, format_args!("{line}"));
         }
@@ -1950,7 +2354,7 @@ fn show_mode(mode: Mode, v: &mut View) {
 }
 
 /// Broken at spaces, or anywhere if a word is longer than `most` letters.
-fn lines(text: &str, most: usize) -> impl Iterator<Item = &str> {
+pub(crate) fn lines(text: &str, most: usize) -> impl Iterator<Item = &str> {
     let mut rest = text;
     core::iter::from_fn(move || {
         rest = rest.trim_start();
@@ -1982,15 +2386,15 @@ impl Lag {
     fn view(&self, v: &mut View, time: u64) {
         let (w, h) = v.size();
         v.image = Some((Image::Black, 0));
-        v.text(w / 10, h / 8, ACCENT, format_args!("LAG TEST"));
-        v.text(w / 10, h / 8 + 14, LIGHT, format_args!("Press OK when the"));
-        v.text(w / 10, h / 8 + 24, LIGHT, format_args!("mark is in the gate"));
+        v.letters((w / 10, h / 8 - 4), (2, 2), ACCENT, format_args!("{}", Sheet::Lag.title()));
+        v.text(w / 10, h / 8 + 18, LIGHT, format_args!("Press A when the"));
+        v.text(w / 10, h / 8 + 28, LIGHT, format_args!("mark is in the gate"));
         let (since, middle) = (time.saturating_sub(self.start) % BEAT_US, h / 2);
         // From the left into the middle, there at the beat.
         let track = w * 7 / 10;
         let at = w / 10 + (track as u64 * since / BEAT_US) as i32;
         let gate = w / 10 + track;
-        v.fill(w / 10, middle - 1, track, 2, 0xFF40_4040);
+        v.fill(w / 10, middle - 1, track, 2, LINE);
         let flash = since < 70_000 && time > self.start + BEAT_US;
         v.fill(gate - 10, middle - 14, 20, 28, if flash { WHITE } else { MARKED | 0xFF00_0000 });
         if !flash {
@@ -2002,7 +2406,7 @@ impl Lag {
             v.text(w / 10, y + 12, WHITE, format_args!("Average {:+} ms of {}", self.sum / self.count, self.count));
         }
         v.text(w / 10, y + 30, DIM, format_args!("+ late, - early"));
-        v.text(w / 10, y + 42, DIM, format_args!("0 new   Back"));
+        v.hints(w / 10, y + 42, "A now  B back  0 new");
     }
 }
 
@@ -2031,12 +2435,11 @@ impl Sign {
     }
 }
 
-/// The frame of a list.
+/// A page with a list.
 pub(crate) struct Panel<'a> {
     pub v: &'a mut View,
-    x: i32,
+    form: Form,
     y: i32,
-    width: i32,
     /// Height of a row.
     row: i32,
     /// The first one in sight of a longer list.
@@ -2052,99 +2455,107 @@ impl<'a> Panel<'a> {
 
     /// Wide enough for so many letters in a row, name and value.
     pub fn wide(v: &'a mut View, title: &str, rows: usize, hint: &str, letters: i32) -> Self {
-        let (w, h) = v.size();
-        let width = WIDTH.max(hint.len() as i32 * LETTER + 16).max(letters * LETTER + 28);
-        let (x, y) = ((w / 15).max(12).min(w - width), h / 12);
+        let form = Form::new(v, Some(letters * LETTER + 24));
+        form.draw(v, v.rail.unwrap_or(Rail { section: Section::Beam, program: false, has_keys: false, is_live: false }), title, DARK);
         // One row more than fits is one that nobody finds: closer together then.
-        let row = if rows > LONGEST { LONGEST as i32 * ROW / rows as i32 } else { ROW };
-        let bottom = 24 + rows as i32 * row;
-        v.fill(x, y, width, bottom + 20, PANEL);
-        v.text(x + 12, y + 7, ACCENT, format_args!("{title}"));
-        v.fill(x + 12, y + 18, width - 24, 1, LINE);
-        v.text(x + 8, y + bottom + 7, DIM, format_args!("{hint}"));
-        Self { v, x, y: y + 24, width, row, first: 0, hot: false }
+        let row = if rows > LONGEST { LONGEST as i32 * form.row / rows as i32 } else { form.row };
+        v.hints(form.text(), form.hint, hint);
+        Self { v, form, y: form.rows, row, first: 0, hot: false }
+    }
+
+    /// Where the text of a row is.
+    fn middle(&self, i: usize) -> i32 {
+        self.y + i as i32 * self.row + (self.row - LETTER) / 2
     }
 
     /// Returns the height of the row's text.
     pub fn row(&mut self, i: usize, marked: bool, name: &str) -> i32 {
         let y = self.y + i as i32 * self.row;
-        self.hot = self.v.spot(self.x, y, self.width, self.row, Spot::Row(self.first + i));
-        if self.hot && !marked {
-            self.v.fill(self.x + 6, y, self.width - 12, self.row - 2, HOVER);
-        }
-        if marked {
-            self.v.fill(self.x + 6, y, self.width - 12, self.row - 2, MARKED);
-            self.v.fill(self.x + 6, y, 3, self.row - 2, ACCENT);
-        }
-        self.v.text(self.x + 16, y + 3, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
-        y + 3
+        let (x, width) = self.form.across();
+        self.hot = self.v.spot(x, y, width, self.row, Spot::Row(self.first + i));
+        self.form.mark(self.v, (x, y, width), self.row, marked, self.hot);
+        let y = self.middle(i);
+        self.v.text(self.form.text(), y, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
+        y
     }
 
-    /// At the right of the title.
-    pub fn note(&mut self, colour: u32, text: core::fmt::Arguments) {
-        self.v.text_right(self.x + self.width - 12, self.y - 17, colour, text);
+    /// Below the title: what it is about, and something at the right.
+    pub fn note(&mut self, left: &str, right: core::fmt::Arguments) {
+        self.form.below(self.v, left, right);
     }
 
     /// One of several beside each other in a line, `spot` as a click has it: where its text begins, and how much room it has.
     pub fn cell(&mut self, spot: usize, (column, columns): (usize, usize), line: usize, marked: bool) -> (i32, i32, i32) {
-        let width = (self.width - 12) / columns as i32;
-        let (x, y) = (self.x + 6 + column as i32 * width, self.y + line as i32 * self.row);
+        let (left, width) = self.form.across();
+        let width = width / columns as i32;
+        let (x, y) = (left + column as i32 * width, self.y + line as i32 * self.row);
         let is_hot = self.v.spot(x, y, width, self.row, Spot::Row(spot));
-        if marked || is_hot {
-            self.v.fill(x, y, width - 2, self.row - 2, if marked { MARKED } else { HOVER });
-        }
-        if marked {
-            self.v.fill(x, y, 3, self.row - 2, ACCENT);
-        }
-        (x + 7, y + 3, width - 13)
+        self.form.mark(self.v, (x, y, width - 2), self.row, marked, is_hot);
+        (x + 7, self.middle(line), width - 13)
     }
 
     /// Words in the place of a row.
     fn words(&mut self, i: usize, words: &str) {
-        self.v.text(self.x + 16, self.y + i as i32 * self.row + 3, WHITE, format_args!("{words}"));
+        debug_assert!(words.chars().count() <= self.form.letters(), "too long: {words}");
+        let y = self.middle(i);
+        self.v.text(self.form.text(), y, LIGHT, format_args!("{words}"));
     }
 
     /// Words of somebody else.
     fn quote(&mut self, i: usize, before: &str, words: &str) {
-        let most = ((self.width - 28) / LETTER) as usize - before.len() - 2;
+        let most = self.form.letters() - before.len() - 2;
         let is_long = words.chars().count() > most;
         let words: String = words.chars().take(if is_long { most - 3 } else { most }).collect();
         self.words(i, &format!("{before}\"{words}{}\"", if is_long { "..." } else { "" }));
     }
 
     pub fn value(&mut self, y: i32, value: core::fmt::Arguments) {
-        self.v.text_right(self.x + self.width - 12, y, ACCENT, value);
+        self.v.text_right(self.form.right(), y, ACCENT, value);
     }
 
     /// One that a click changes, of the row written last.
     pub fn choice(&mut self, row: usize, y: i32, value: core::fmt::Arguments) {
-        self.v.choice((self.x + self.width - 12, y), row, self.hot, value);
+        self.v.choice((self.form.right(), y), row, self.hot, value);
     }
 
     fn title_spot(&mut self, spot: Spot) {
-        self.v.spot(self.x, self.y - 24, self.width, 20, spot);
+        self.v.spot(self.form.x, 0, self.form.width, self.y - 4, spot);
     }
 
     /// A value that is none.
     pub fn faint(&mut self, y: i32, value: core::fmt::Arguments) {
-        self.v.text_right(self.x + self.width - 12, y, DIM, value);
+        self.v.text_right(self.form.right(), y, DIM, value);
     }
 
-    /// Where something next to the panel can begin.
-    pub fn beside(&self) -> (i32, i32) {
-        (self.x + self.width + 4, self.y - 24)
+    /// Where something next to the page can begin, if there is room.
+    pub fn beside(&self) -> Option<i32> {
+        self.form.aside
+    }
+
+    /// Which rows of a longer list are in sight.
+    fn track(&mut self, len: usize) {
+        self.form.track(self.v, self.first, LONGEST, len);
     }
 
     /// This one is on.
     fn dot(&mut self, y: i32) {
-        self.v.fill(self.x + 10, y + 2, 4, 4, ACCENT);
+        self.v.fill(self.form.text() - 7, y + 2, 4, 4, ACCENT);
     }
+}
+
+/// A small page over a picture that matters: its ground, its title, and at the right what it is about.
+pub(crate) fn boxed(v: &mut View, (x, y, width, height): (i32, i32, i32, i32), title: &str, right: core::fmt::Arguments) {
+    v.fill(x, y, width, height, PANEL);
+    v.fill(x, y, 2, height, ACCENT);
+    v.fill(x + width, y, 2, height, EDGE);
+    v.text(x + 8, y + 7, ACCENT, format_args!("{title}"));
+    v.text_right(x + width - 8, y + 7, DIM, right);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::letters_a_second;
+    use crate::{KNOBS, KnobPlace, SoundOut, letters_a_second};
     use luneo_beam_signal::output::Why;
     use crate::files::Item;
     use crate::games::tests::library;
@@ -2161,7 +2572,8 @@ mod tests {
         static FILES: Folder = Folder::new();
         static NO_PADS: [Option<Seat>; PLAYERS] = [const { None }; PLAYERS];
         static PASSES: Passes = Passes::new();
-        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], pads: &NO_PADS, clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
+        static AROUND: std::sync::LazyLock<Around> = std::sync::LazyLock::new(Around::default);
+        Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], pads: &NO_PADS, clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None, around: &AROUND, bar: None }
     }
 
     #[test]
@@ -2422,7 +2834,7 @@ mod tests {
         let f = Facts { pads: seats.all(), ..facts("480i60") };
         for (key, from_bar) in [(Back, true), (Ok, true), (Back, false)] {
             let mut m = menu();
-            if from_bar { open(&mut m, S, &f, Sheet::Pads, &[]) } else { m.show_pads(S) };
+            if from_bar { open(&mut m, S, &f, Sheet::Pads, &[]) } else { m.show_page(Sheet::Pads, S, &f) };
             m.tick(S + 3600 * S, &f);
             assert!(m.watches());
             press(&mut m, S, &f, &[key]);
@@ -2737,6 +3149,128 @@ mod tests {
         assert_eq!((press(&mut m, S, &f, &[Back]), m.page, m.take_return()), (None, Page::Closed, true));
     }
 
+    fn around() -> Around {
+        let opened = |id, name: &str| Opened { id, title: name.into(), name: name.into(), state: "frozen" };
+        let share = |name: &str, kept| Share { name: name.into(), kept };
+        let device = |name: &str| Device { name: name.into(), here: true, battery: None };
+        Around { open: vec![opened(7, "Gal"), opened(9, "Kim's Game; rm x")], devices: vec![device("Pad"), device("Kübel & Söhne")], shares: vec![share("music", true), share("a b", false)], home: "STICK".into(), lets_in: true, ..Around::default() }
+    }
+
+    fn runs(line: &str) -> Option<Action> {
+        super::line(format_args!("{line}"))
+    }
+
+    #[test]
+    fn what_only_the_shell_could_do_before() {
+        let around = around();
+        let usb = [Usb { number: 1, name: "STICK".into(), about: "8G FAT32".into(), ejects: true }, Usb { number: 2, name: "MY DISK".into(), about: "8G FAT32".into(), ejects: true }, Usb { number: 3, name: "Maker".into(), about: "8G".into(), ejects: false }];
+        let f = Facts { around: &around, usb: &usb, ..facts("576i50") };
+        let mut m = menu();
+        for (sheet, keys, line) in [
+            (Sheet::Open, &[Ok, Ok][..], "go Gal"), (Sheet::Open, &[Down, Ok, Down, Ok], "stop 'Kim'\\''s Game; rm x'"), (Sheet::Open, &[Ok, Up, Ok], "kill Gal"),
+            (Sheet::Network, &[Digit(2)], "ssh pair"), (Sheet::Network, &[Digit(5), Ok], "mount -k 'a b'"), (Sheet::Network, &[Digit(4), Down, Ok], "umount music"),
+            (Sheet::Bluetooth, &[Digit(2)], "bluetooth pair"), (Sheet::Bluetooth, &[Digit(4), Down, Ok], "bluetooth remove 2"),
+            (Sheet::Usb, &[Ok, Digit(4)], "home card"), (Sheet::Usb, &[Digit(2), Digit(4)], "home '/usb/MY DISK'"), (Sheet::Usb, &[Ok, Digit(5)], "bootdisk /usb/STICK"),
+        ] {
+            assert_eq!((open(&mut m, S, &f, sheet, keys), m.is_open()), (runs(line), false), "{line}");
+        }
+        // What has no files has no name for the shell either.
+        assert_eq!((open(&mut m, S, &f, Sheet::Usb, &[Digit(3), Digit(4)]), m.is_open()), (None, true));
+        assert_eq!(open(&mut m, S, &f, Sheet::Network, &[Ok]), Some(Action::LetIn(false)));
+        assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(3)]), m.page), (None, Page::Passes));
+        // It is kept already, and one never is on a long way to an accident.
+        assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(4), Ok]), m.is_open()), (None, true));
+        for (sheet, keys, back) in [(Sheet::Open, &[Ok, Back][..], Page::Open), (Sheet::Bluetooth, &[Digit(3), Ok], Page::Bluetooth), (Sheet::Network, &[Digit(4), Back], Page::Network)] {
+            assert_eq!((open(&mut m, S, &f, sheet, keys), m.page), (None, back));
+        }
+        // They have gone meanwhile.
+        for (sheet, keys) in [(Sheet::Open, &[Ok][..]), (Sheet::Bluetooth, &[Digit(4), Down]), (Sheet::Network, &[Digit(5)])] {
+            open(&mut m, S, &f, sheet, keys);
+            assert_eq!((press(&mut m, S, &facts("576i50"), &[Ok]), m.is_open()), (None, true), "{sheet:?}");
+        }
+        // Half of a name would be another one.
+        let long = Around { open: vec![Opened { id: 1, title: "x".into(), name: "x".repeat(300), state: "" }], ..Around::default() };
+        let f = Facts { around: &long, ..facts("576i50") };
+        assert_eq!((open(&mut m, S, &f, Sheet::Open, &[Ok, Ok]), m.is_open()), (None, true));
+        // Letters go to the shell while the page stays.
+        open(&mut m, S, &f, Sheet::Letters, &[]);
+        assert_eq!((press(&mut m, S, &f, &[Ok]), m.is_open()), (Some(Action::Type('g')), true));
+        press(&mut m, S, &f, &[Back]);
+        assert!(!m.is_open() && !m.take_return());
+    }
+
+    #[test]
+    fn the_system_page_has_the_settings_that_were_missing() {
+        let (mut m, f) = (menu(), facts("576i50"));
+        let own = own_rows(&f) as u8;
+        assert_eq!(open(&mut m, S, &f, Sheet::System, &[Digit(own + 1)]), None);
+        assert!(m.settings.us);
+        press(&mut m, S, &f, &[Left]);
+        assert!(!m.settings.us);
+        let before = m.settings.zone;
+        press(&mut m, S, &f, &[Down, Right]);
+        assert!(m.settings.zone != before);
+        press(&mut m, S, &f, &[Left]);
+        assert_eq!(m.settings.zone, before);
+        m.settings.zone = Zone::Fixed(330);
+        assert!(m.view((720, 576), S, 0, &f).words().contains("UTC+5:30"));
+        assert_eq!(press(&mut m, S, &f, &[Down, Ok]), runs("grow"));
+    }
+
+    /// Each setting has a row where the list of them says, and that changes it. Those with a line in a menu: tests/bar.rs of the shell.
+    #[test]
+    fn every_setting_is_on_its_page() {
+        for knob in &KNOBS {
+            let KnobPlace::Page(sheet) = knob.place else { continue };
+            let f = facts(if knob.hdmi { "720p50" } else { "576i50" });
+            let mut m = menu();
+            open(&mut m, S, &f, sheet, &[]);
+            assert!(m.view((f.mode.width(), f.mode.height()), S, 0, &f).words().contains(knob.title), "{}", knob.name);
+            let before = (knob.get)(&m.settings);
+            let changes = (0..12).any(|_| {
+                press(&mut m, S, &f, &[Left]);
+                let has = (knob.get)(&m.settings) != before;
+                press(&mut m, S, &f, &[Down]);
+                has
+            });
+            assert!(changes, "{}", knob.name);
+        }
+    }
+
+    /// Every page and the column itself in all modes, whatever is in them: nothing is left out, and no text goes beyond the screen.
+    #[test]
+    fn everything_fits_in_every_mode() {
+        let around = around();
+        let game = luneo_beam_home::bar::Hanging { title: 5, entries: (0..19).map(|i| luneo_beam_home::bar::Entry { name: format!("Entry {i} with a long name"), ..Default::default() }).collect(), mark: Some(0) };
+        for (name, _) in Mode::PRESETS {
+            let size = (Mode::from_name(name).unwrap().width(), Mode::from_name(name).unwrap().height());
+            for (sheet, word, ..) in Sheet::ALL {
+                let mut m = menu();
+                let f = Facts { around: &around, ..facts(name) };
+                open(&mut m, S, &f, sheet, &[]);
+                let v = m.view(size, S, 0, &f);
+                assert!(v.has_all_in_it() && v.is_within(), "{name} {word}");
+            }
+            for mark in 0..19 {
+                let bar = Bar { titles: ["Beam", "File", "Edit", "View", "Apps", "Kübel, a game with a long name"].map(String::from).into(), program: true, clock: "Thu 18:52".into(), open: Some(luneo_beam_home::bar::Hanging { mark: Some(mark), ..game.clone() }), called: true, column: true, on_edge: false };
+                let f = Facts { bar: Some(&bar), ..facts(name) };
+                let v = menu().view(size, S, 0, &f);
+                assert!(v.has_all_in_it() && v.is_within() && v.words().contains(&format!("Entry {mark} ")), "{name} {mark}");
+                // Each that is seen can be clicked, and so can the menus.
+                let mut seen = std::collections::BTreeSet::new();
+                for y in (0..size.1 as i32).step_by(4) {
+                    for x in [size.0 as i32 / 12, size.0 as i32 / 3] {
+                        if let Some(spot) = crate::hit(size, &bar, (x, y)) {
+                            seen.insert(format!("{spot:?}"));
+                        }
+                    }
+                }
+                assert!(seen.contains(&format!("Entry({mark})")) && (0..6).all(|i| seen.contains(&format!("Title({i})"))), "{name} {mark} {seen:?}");
+                assert_eq!(crate::hit(size, &bar, (size.0 as i32 - 1, 5)), None);
+            }
+        }
+    }
+
     #[test]
     fn an_app_asks() {
         use luneo_beam_home::{Author, Caller, May, Wants};
@@ -2767,10 +3301,24 @@ mod tests {
         f.passes = facts("240p60").passes;
         assert_eq!((m.tick(S, &f), m.page), (None, Page::Closed));
 
+        // Every question fits, whatever others call themselves.
+        for (what, by, is_new) in [(Use::Internet, false, false), (Use::Files, false, false), (Use::Internet, true, false), (Use::Files, true, true)] {
+            let long = "A name that goes on and on";
+            let who = Caller { app: "weather".into(), title: long.into(), by: by.then(|| Author { name: long.into(), sum: [2; 32] }) };
+            let mut asks = asks.clone();
+            asks.asks = Some(Question { who, what, is_new });
+            for (name, _) in Mode::PRESETS {
+                let (mut m, f) = (menu(), Facts { passes: &asks, ..facts(name) });
+                m.tick(S, &f);
+                let v = m.view((f.mode.width(), f.mode.height()), S, 0, &f);
+                assert!(m.page == Page::May && v.has_all_in_it() && v.is_within() && v.words().contains(if what == Use::Files { "files" } else { "online" }), "{name} {}", v.words());
+            }
+        }
+
         let mut told = asks.clone();
         told.asks = None;
         f.passes = &told;
-        assert_eq!((open(&mut m, S, &f, Sheet::Network, &[]), m.page), (None, Page::Network));
+        assert_eq!((open(&mut m, S, &f, Sheet::Passes, &[]), m.page), (None, Page::Passes));
         assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Pass { row: 0, may: Some(true) }));
         assert_eq!(press(&mut m, S, &f, &[Down, Ok]), Some(Action::Pass { row: 1, may: Some(false) }));
         assert_eq!(press(&mut m, S, &f, &[Right]), Some(Action::Pass { row: 1, may: Some(false) }));
@@ -3098,7 +3646,7 @@ mod tests {
     fn random_keys() {
         let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
         let sheets = [
-            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
+            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Passes, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
             Sheet::SaveState, Sheet::LoadState, Sheet::Disks, Sheet::Options, Sheet::Buttons, Sheet::Reset,
         ];
         let (mut m, mut seed, mut now) = (menu(), 1u32, S);

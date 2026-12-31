@@ -225,7 +225,7 @@ fn one_after_the_other() {
     d.shell.grab(Some(at(b, 1, 0, 0)), None, None);
     d.shell.pull(Some(at(b, 1, 0, 4)), None, 0);
     // A menu that is opened by a key meanwhile: what is below the pointer then changes nothing.
-    d.shell.menu_key();
+    d.shell.menu_key(false);
     d.settle();
     d.shell.pull(Some(at(b, 1, 2, 2)), None, 1);
     d.shell.let_go();

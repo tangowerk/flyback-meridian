@@ -64,7 +64,7 @@ impl Dice {
         let mut bar = sample::bar((self.roll(2) == 0).then_some("Giana Sisters"));
         bar.clock = self.text(6);
         bar.called = self.roll(2) == 0;
-        let entries: Vec<Entry> = (0..self.roll(40)).map(|_| Entry { name: self.text(30), note: self.text(9), kind: [Kind::Choice, Kind::Dim, Kind::Rule][self.roll(3)], is_on: self.roll(9) == 0 }).collect();
+        let entries: Vec<Entry> = (0..self.roll(40)).map(|_| Entry { name: self.text(30), note: self.text(9), kind: [Kind::Choice, Kind::Dim, Kind::Rule][self.roll(3)], is_on: self.roll(9) == 0, ..Entry::default() }).collect();
         bar.open = (self.roll(3) > 0).then(|| Hanging { title: self.roll(7), mark: (self.roll(3) > 0).then(|| self.roll(entries.len() + 1)), entries });
         bar
     }
@@ -405,10 +405,10 @@ fn absurd_input() {
             Part::Page(Page::default()),
         ], ..Block::default() },
     ];
-    let entries: Vec<Entry> = (0..300).map(|i| Entry { name: long.clone(), note: long.clone(), kind: if i % 7 == 0 { Kind::Rule } else { Kind::Choice }, is_on: true }).collect();
+    let entries: Vec<Entry> = (0..300).map(|i| Entry { name: long.clone(), note: long.clone(), kind: if i % 7 == 0 { Kind::Rule } else { Kind::Choice }, is_on: true, ..Entry::default() }).collect();
     let bars = [
-        Bar { titles: vec![long.clone(); 9], program: true, clock: long.clone(), open: Some(Hanging { title: 77, entries: entries.clone(), mark: Some(usize::MAX) }), called: true },
-        Bar { titles: vec![String::new()], program: true, clock: String::new(), open: Some(Hanging::default()), called: true },
+        Bar { titles: vec![long.clone(); 9], program: true, clock: long.clone(), open: Some(Hanging { title: 77, entries: entries.clone(), mark: Some(usize::MAX) }), called: true, ..Bar::default() },
+        Bar { titles: vec![String::new()], program: true, clock: String::new(), open: Some(Hanging::default()), called: true, ..Bar::default() },
         Bar { titles: vec!["a".into(); 99], open: Some(Hanging { title: 98, entries, mark: Some(299) }), ..Bar::default() },
     ];
     for name in MODES {
@@ -436,7 +436,7 @@ fn absurd_input() {
 /// Every title and every entry can be clicked, whatever fits; what is marked is in sight, and nothing is outside the margins.
 #[test]
 fn menus_hang_from_the_bar() {
-    let entry = |i: usize| Entry { name: format!("Number {i}"), note: if i == 3 { "Ctrl+X".into() } else { String::new() }, kind: if i % 6 == 5 { Kind::Rule } else { Kind::Choice }, is_on: i == 1 };
+    let entry = |i: usize| Entry { name: format!("Number {i}"), note: if i == 3 { "Ctrl+X".into() } else { String::new() }, kind: if i % 6 == 5 { Kind::Rule } else { Kind::Choice }, is_on: i == 1, ..Entry::default() };
     for name in MODES {
         let mode = Mode::from_name(name).unwrap();
         let (w, h) = (mode.width() as i32, mode.height() as i32);

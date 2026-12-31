@@ -41,7 +41,7 @@ It is for people who still have a CRT TV set, or like a small computer that does
 
 ## The first ten minutes
 
-After the start screen Beam tells what it found in the device, and then there is a line to type into. F2 opens the menu bar, and nobody has to type: arrows and OK get everywhere.
+After the start screen Beam tells what it found in the device, and then there is a line to type into. F2 opens the menu bar, Guide on a controller the same menu at the left edge, and nobody has to type: arrows and OK get everywhere.
 
 ```sh
 help                # all commands on one page; help cp tells how one is used

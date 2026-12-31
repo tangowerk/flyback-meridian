@@ -33,6 +33,7 @@ mod info;
 use beam_app::typing as keys;
 mod less;
 mod marks;
+mod menus;
 mod more;
 mod net;
 mod pack;

@@ -394,8 +394,8 @@ pub trait World {
     /// What can be set for the guest, for this game alone.
     fn options(&self) -> Vec<Choice>;
     fn set_option(&mut self, name: &str, value: usize) -> Result<(), Fault>;
-    /// The guest from the beginning, with its disks as it left them.
-    fn reset(&mut self) -> Result<(), Fault>;
+    /// The guest from the beginning, with its disks as it left them, or (`new_disk`) as they are in their files.
+    fn reset(&mut self, new_disk: bool) -> Result<(), Fault>;
     /// All that are open: the guest first, then the one used last.
     fn opened(&self) -> Vec<Open>;
     /// To the front, where it goes on; the guest that is there stays open.
@@ -446,6 +446,11 @@ pub trait World {
     fn setting(&self, name: &str) -> Option<Setting>;
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault>;
     fn settings(&self) -> &'static [&'static str];
+    /// The modes that the picture may have, each with its rate in hundredths of a Hz, and which one it has now.
+    fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
+        (Vec::new(), None)
+    }
+
     /// Something has happened that can be heard. `trial`: somebody only wants to know what it is like.
     fn sound(&mut self, _event: Event, _trial: bool) {}
     /// Whether there is a picture for a CRT, and whether there is one over HDMI. A device has one of them, until its next start.

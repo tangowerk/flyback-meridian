@@ -210,7 +210,7 @@ pub const NEARLY: &[(&str, &str)] = &[
     ("pause", "freeze"),
     ("jobs", "open"),
     ("config", "set"),
-    ("mode stty width", "columns"),
+    ("stty width", "columns"),
     ("calc dc", "bc"),
 ];
 
@@ -388,7 +388,11 @@ const GAMES: &[Command] = &[
     row("save", "save [1-8] [name]", "keep a state of the game in a place, or show them").words("1 2 3 4 5 6 7 8").examples("save 2\nsave 2 gal").more(STATES),
     row("load", "load [1-8|last|before] [name]", "go back to a state of the game").words("1 2 3 4 5 6 7 8 last before").examples("load 2\nload last gal").more(STATES),
     row("open", "open", "all games and apps that are open").how(NO_FILES),
-    row("reset", "reset", "the running game or app from the beginning").how(NO_FILES),
+    row("reset", "reset [new]", "the running game or app from the beginning").words("new").how(NO_FILES).examples("reset\nreset new")
+        .more(&["Its disks stay as the game left them. reset new takes them as they are in their files: what the game wrote on them is gone."]),
+    row("fast", "fast [on|off]", "forward faster than time, or as usual again").words("on off").how(NO_FILES).examples("fast\nfast off"),
+    row("rewind", "rewind", "back by 10 seconds").how(NO_FILES),
+    row("port", "port [1|2]", "the port of the first player's joystick").words("1 2").how(NO_FILES).examples("port\nport 1"),
     row("disk", "disk [number|none [drive]]", "change the disk of a game that has several").words("none").examples("disk 2\ndisk none 2  # nothing in the second drive"),
     row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option\noption floppy fast"),
 ];
@@ -448,11 +452,16 @@ const DEVICE: &[Command] = &[
         .examples("bluetooth pair\nbluetooth remove 1")
         .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Beam shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on. bluetooth shows what is paired, and how full its battery is if it says so.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
     row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
+    row("menu", "menu [page]", "a page of the menu, or which there are").how(NO_FILES)
+        .words("sound pads bluetooth usb network system diagnostics lag restart off letters mode geometry shape effects images games open apps save load disks settings controller reset")
+       .examples("menu\nmenu sound"),
+    row("mode", "mode [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).examples("mode\nmode 288p50")
+        .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back."]),
     row("sound", "sound [name | all]", "what Beam sounds like when something happens").how(NO_FILES).words(SOUNDS)
         .examples("sound crash\nsound all")
         .more(&["sound alone shows the names, OK plays one. set system-sound says how loud they are: off, quiet or normal.", "While a game or music plays only a crash, a lost disk or share, an empty battery and switching off are heard."]),
     row("columns", "columns [40|80]", "large letters or small ones: so many in a line").words("40 80").examples("columns\ncolumns 40")
-        .more(&["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
+        .more(&["columns alone says how many there are now. columns 40 is letters large, columns 80 is letters small.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
     row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)
         .options("-b  in bytes\n-k  in kilobytes\n-m  in megabytes\n!-h")
         .examples("free\nfree -m"),
@@ -702,6 +711,12 @@ mod tests {
             let known = find(&words.next().unwrap().text).expect(means);
             assert!(known.take(words.collect()).is_ok(), "{name}");
         }
+    }
+
+    /// Tab knows every page of the menu.
+    #[test]
+    fn pages_of_the_menu() {
+        assert!(find("menu").unwrap().words.split(' ').eq(luneo_beam_home::Sheet::ALL.iter().map(|s| s.1)));
     }
 
     /// Everything that `help` needs, and that it is short enough for a TV set.

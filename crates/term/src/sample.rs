@@ -195,7 +195,7 @@ pub fn bar(program: Option<&str>) -> Bar {
 fn hanging(title: usize, mark: usize, all: &[(&str, &str)]) -> Hanging {
     let entry = |(name, note): &(&str, &str)| {
         let kind = if name.is_empty() { Kind::Rule } else if name.starts_with('-') { Kind::Dim } else { Kind::Choice };
-        Entry { name: name.trim_start_matches(['-', '+']).into(), note: String::from(*note), kind, is_on: name.starts_with('+') }
+        Entry { name: name.trim_start_matches(['-', '+']).into(), note: String::from(*note), kind, is_on: name.starts_with('+'), ..Entry::default() }
     };
     Hanging { title, entries: all.iter().map(entry).collect(), mark: Some(mark) }
 }
