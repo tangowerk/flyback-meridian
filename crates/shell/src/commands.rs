@@ -590,6 +590,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             return crate::scp::scp(ctx, args.flags, words, local).await;
         }
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
+        "finger" => crate::query::finger(ctx, &args.flags, args.words),
+        "whois" => crate::query::whois(ctx, &args.flags, args.words),
+        "tftp" | "irc" | "news" | "gopher" | "ftp" => return classic(ctx, args, input).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
@@ -731,11 +734,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(none())
         }
         "menu" | "mode" | "port" | "fast" | "rewind" | "pads" => Box::pin(menus::run(ctx, command, args)).await,
-        "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
-        "telnet" => crate::call::telnet(ctx, args.flags, args.words, false).await.map(|()| none()),
+        // These are large, and every command within a command would have the room for them on its stack.
+        "dial" => Box::pin(crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last)).await,
+        "telnet" => Box::pin(crate::call::telnet(ctx, args.flags, args.words, None)).await.map(|()| none()),
         "allow" => allow(ctx, &args.texts()).await,
         "bluetooth" => Ok(say_all(crate::bluetooth::bluetooth(ctx, &args.texts()).await?)),
-        "ssh" => match crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, false).await? {
+        "ssh" => match Box::pin(crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, None)).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
         },
@@ -906,7 +910,7 @@ async fn zone(ctx: &Ctx, args: &Args) -> Res<Input> {
 
 /// The files of the words, with patterns in the last part of a path filled in. One that isn't there is told, and the others count; if there is none
 /// at all, that is an error.
-async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
+pub(crate) async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
     Ok(every(ctx, words).await?.into_iter().flat_map(|e| e.1).collect())
 }
 
@@ -1306,7 +1310,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             let (app, may) = (String::from(*app), if *said == "ask" { None } else { Some(*said == "yes") });
             let known = ctx.now(move |w| {
                 let door = w.door();
-                let known = door.apps.iter().any(|a| path::same(a, &app));
+                let known = door.callers().iter().any(|a| path::same(a, &app));
                 if known {
                     door.set_pass(&app, may);
                 }
@@ -1320,7 +1324,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     }
     let all = ctx.now(|w| {
         let door = &*w.door();
-        door.apps.iter().map(|a| (a.clone(), door.may_call(a))).collect::<Vec<_>>()
+        door.callers().into_iter().map(|a| (door.may_call(&a), a)).map(|(may, a)| (a, may)).collect::<Vec<_>>()
     });
     let all = all.await;
     if all.is_empty() {
@@ -2034,8 +2038,20 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
     launch(ctx, found).await
 }
 
+/// These are large. In a box, that is made in here: a script that calls itself would have all of them on the stack each time.
+#[inline(never)]
+fn classic(ctx: &Ctx, args: Args, input: Option<Input>) -> Pin<Box<dyn Future<Output = Res<Input>> + '_>> {
+    match args.command {
+        "tftp" => Box::pin(crate::query::tftp(ctx, args.words)),
+        "irc" => Box::pin(crate::irc::irc(ctx, args.flags, args.words)),
+        "news" => Box::pin(crate::news::news(ctx, args.flags, args.words)),
+        "gopher" => Box::pin(crate::gopher::gopher(ctx, args.flags, args.words)),
+        _ => Box::pin(crate::ftp::ftp(ctx, args.flags, args.words, input)),
+    }
+}
+
 /// A game or a state, in front of everything.
-async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
+pub(crate) async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
     let p = found.path.clone();
     ctx.port.borrow_mut().leaving = true;
     let started = ctx.world(move |w| w.start(&p)).await;

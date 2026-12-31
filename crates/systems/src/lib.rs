@@ -77,7 +77,18 @@ pub fn drive_sound(own: usize, all: usize) -> usize {
 pub const RUN_AHEAD: Choice = Choice { name: "run-ahead", values: &["as set", "off", "1", "2"], standard: 0 };
 
 /// Most options of a system.
-pub const OPTIONS: usize = 8;
+pub const OPTIONS: usize = 12;
+/// So many of them, the first ones, can also be changed within an app. A part of what kernel and apps say to each other.
+pub const WITHIN: usize = 8;
+
+/// The name of the option that says whether there is a modem, `off` first.
+const MODEM: &str = "modem";
+/// One at a serial port, by the speed of its line in bits a second. `fast`: as fast as the port. It is no part of a state's machine: one goes on with any.
+const MODEM_SPEEDS: Choice = Choice { name: MODEM, values: &["off", "300", "2400", "14400", "33600", "fast"], standard: 0 };
+/// The same as a number, 0 for `fast`. `None`: there is no modem.
+pub fn modem_speed(value: usize) -> Option<u32> {
+    if value == 0 { None } else { MODEM_SPEEDS.values.get(value).map(|v| v.parse().unwrap_or(0)) }
+}
 /// Most drives of a system.
 pub const DRIVES: usize = 4;
 
@@ -221,7 +232,12 @@ systems! {
         draws: false,
         home: "",
         shared: &[],
-        options: &[DRIVE_SOUND, RUN_AHEAD],
+        options: &[
+            DRIVE_SOUND,
+            RUN_AHEAD,
+            // At the user port, as those of the time were, or as a cartridge for faster ones (SwiftLink).
+            Choice { name: MODEM, values: &["off", "user-port", "swiftlink"], standard: 0 },
+        ],
         endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
@@ -276,6 +292,8 @@ systems! {
             DRIVE_SOUND,
             RUN_AHEAD,
             INTERLACE,
+            // At the serial port.
+            MODEM_SPEEDS,
         ],
         endings: &[Ending { name: "ADF", disk: true, whole: true }, Ending { name: "HDF", disk: false, whole: false }, Ending { name: "SCP", disk: true, whole: true }, Ending { name: "IPF", disk: true, whole: true }],
         roms: &[Rom {
@@ -323,6 +341,8 @@ systems! {
             Choice { name: "speed", values: &["286", "386", "486", "full"], standard: 3 },
             // Pictures a second. A TV set shows 60: with 70 the games have their right speed, and some pictures are left out.
             Choice { name: "refresh", values: &["60", "70"], standard: 0 },
+            // At COM1.
+            MODEM_SPEEDS,
         ],
         endings: &[Ending { name: "IMG", disk: false, whole: false }],
         roms: &[],
@@ -684,6 +704,16 @@ impl System {
             System::Probe => true,
             _ => false,
         }
+    }
+
+    /// Whether there may be a modem at its serial port, which dials for the game.
+    pub fn has_modem(self) -> bool {
+        self.options().iter().any(|o| o.name == MODEM)
+    }
+
+    /// Whether its joysticks are known by the number of their port, not by the player.
+    pub const fn has_ports(self) -> bool {
+        matches!(self, System::C64 | System::Amiga)
     }
 
     /// Its games are texts, which the shell runs itself: nothing goes in front of it, and no guest gets a room.

@@ -17,7 +17,7 @@ const KIND: u8 = 24;
 const SIZE: u8 = 31;
 const LONGEST: usize = 512;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 enum At {
     #[default]
     Text,
@@ -27,6 +27,7 @@ enum At {
     More(Vec<u8>, bool),
 }
 
+#[derive(Clone)]
 pub struct Telnet {
     at: At,
     name: String,
@@ -44,6 +45,7 @@ pub struct Telnet {
 }
 
 impl Telnet {
+    /// `name`: what kind of terminal it is; empty: nobody knows, nor its size.
     pub fn new(name: &str, size: (u16, u16)) -> Self {
         Self { at: At::Text, name: name.into(), size, speaks: false, plain: false, theirs: Vec::new(), ours: Vec::new(), after_return: false, back: Vec::new() }
     }
@@ -97,9 +99,11 @@ impl Telnet {
 
     fn option(&mut self, verb: u8, option: u8) {
         self.speaks = true;
+        // Nobody knows what is behind a modem.
+        let is_known = !self.name.is_empty();
         let (list, may, yes, no) = match verb {
             WILL | WONT => (&mut self.theirs, [BINARY, ECHO, NO_GO_AHEAD].contains(&option), DO, DONT),
-            _ => (&mut self.ours, [BINARY, NO_GO_AHEAD, KIND, SIZE].contains(&option), WILL, WONT),
+            _ => (&mut self.ours, [BINARY, NO_GO_AHEAD].contains(&option) || is_known && [KIND, SIZE].contains(&option), WILL, WONT),
         };
         let was = list.contains(&option);
         // Only what changes is answered, or the two would never end.

@@ -4,8 +4,104 @@ use crate::{
     path,
     work::{Ctx, Res, says},
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, rc::Rc, string::String, vec::Vec};
+use core::{
+    cell::Cell,
+    future::poll_fn,
+    task::Poll::{Pending, Ready},
+};
 use luneo_beam_home::Fault;
+
+/// A file that somebody writes, as long as it is held. Two who begin it anew would each write into what the other has, so the second one hears of it;
+/// those who write behind its end share that.
+pub struct End {
+    path: String,
+    /// For more than one.
+    shared: bool,
+    at: Cell<u64>,
+    busy: Cell<bool>,
+}
+
+impl End {
+    fn of(ctx: &Ctx, path: &str, at: u64, shared: bool) -> Result<Rc<Self>, Fault> {
+        let writes = &mut ctx.port.borrow_mut().writes;
+        writes.retain(|w| w.strong_count() > 0);
+        match writes.iter().filter_map(|w| w.upgrade()).find(|e| path::same(&e.path, path)) {
+            Some(end) if shared && end.shared => Ok(end),
+            Some(_) => Err(Fault::Other("is being written by the same line".into())),
+            None => {
+                let end = Rc::new(Self { path: path.into(), shared, at: Cell::new(at), busy: Cell::new(false) });
+                writes.push(Rc::downgrade(&end));
+                Ok(end)
+            }
+        }
+    }
+}
+
+/// One after the other: free again when it was written, also if nobody waits for that any more.
+struct Turn(Rc<End>);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.0.busy.set(false);
+    }
+}
+
+/// Writes behind the end of a file, wherever that is by then.
+pub struct Behind {
+    ctx: Ctx,
+    end: Rc<End>,
+    /// There was no such file: it goes away again if nothing comes of it.
+    new: bool,
+    begun: bool,
+}
+
+impl Behind {
+    /// `size`: how long it is, if nobody else writes there; `None`: there is none yet.
+    pub fn on(ctx: &Ctx, path: &str, size: Option<u64>) -> Result<Self, Fault> {
+        let end = End::of(ctx, path, size.unwrap_or(0), true)?;
+        if size.is_none() {
+            ctx.port.borrow_mut().unfinished.push(end.path.clone());
+        }
+        Ok(Self { ctx: ctx.clone(), end, new: size.is_none(), begun: false })
+    }
+
+    /// All of it is written.
+    pub async fn finish(&mut self) -> Result<(), Fault> {
+        if self.new && !self.begun {
+            self.write(Vec::new()).await?;
+        }
+        self.forget();
+        Ok(())
+    }
+
+    /// Takes away what there is of a new one, unless somebody else has written there, too.
+    pub async fn give_up(&mut self) {
+        if core::mem::take(&mut self.new) {
+            self.forget();
+            if self.begun && Rc::strong_count(&self.end) == 1 {
+                let _ = self.ctx.remove(&self.end.path).await;
+            }
+        }
+    }
+
+    fn forget(&mut self) {
+        let all = &mut self.ctx.port.borrow_mut().unfinished;
+        if let Some(i) = all.iter().position(|p| *p == self.end.path) {
+            all.remove(i);
+        }
+    }
+
+    pub async fn write(&mut self, data: Vec<u8>) -> Result<(), Fault> {
+        self.begun = true;
+        poll_fn(|_| if self.end.busy.replace(true) { Pending } else { Ready(()) }).await;
+        let turn = Turn(self.end.clone());
+        self.ctx.world(move |w| {
+            let end = &turn.0;
+            w.write(&end.path, end.at.get(), &data).map_ok(|()| end.at.set(end.at.get() + data.len() as u64))
+        }).await
+    }
+}
 
 pub struct Writer {
     ctx: Ctx,
@@ -15,24 +111,43 @@ pub struct Writer {
     path: String,
     at: u64,
     begun: bool,
+    /// `Err`: somebody else writes it. `None`: it is done.
+    end: Option<Result<Rc<End>, Fault>>,
 }
 
 impl Writer {
     /// `over`: there is a file already, and it makes way.
     pub async fn on(ctx: &Ctx, to: &str, over: bool) -> Self {
+        let end = End::of(ctx, to, 0, false);
         let p = String::from(to);
         // A guest's disk takes a file in one piece, or leaves it as it was.
         let guests = ctx.now(move |w| w.guest().is_some_and(|g| path::inside(&p, &g.folder).is_some())).await;
-        // What is lost on its way there stays, and mustn't look whole.
-        let far = path::inside(to, crate::share::NET).is_some();
-        let path = if (over || far) && !guests { beside(ctx, to) } else { to.into() };
-        if !(over && guests) {
+        let path = if (over || is_far(to)) && !guests { beside(ctx, to) } else { to.into() };
+        if !(over && guests) && end.is_ok() {
             ctx.port.borrow_mut().unfinished.push(path.clone());
         }
-        Self { ctx: ctx.clone(), to: to.into(), path, at: 0, begun: false }
+        Self { ctx: ctx.clone(), to: to.into(), path, at: 0, begun: false, end: Some(end) }
+    }
+
+    /// Beside its place as `name.part`, and behind the first `from` bytes that are there of it. If it isn't finished it stays, for the next time.
+    pub async fn part(ctx: &Ctx, to: &str, over: bool, from: u64) -> Self {
+        let mut writer = Self::on(ctx, to, over).await;
+        // Not on a guest's disk, which can't have half a file.
+        let p = String::from(to);
+        if !ctx.now(move |w| w.guest().is_some_and(|g| path::inside(&p, &g.folder).is_some())).await {
+            writer.forget();
+            (writer.path, writer.at, writer.begun) = (format!("{to}.part"), from, from > 0);
+            if from == 0 && ctx.look(&writer.path).await.is_ok_and(|f| f.is_some()) {
+                let _ = ctx.remove(&writer.path).await;
+            }
+        }
+        writer
     }
 
     pub async fn write(&mut self, data: Vec<u8>) -> Result<(), Fault> {
+        if let Some(Err(why)) = &self.end {
+            return Err(why.clone());
+        }
         let (p, at, len) = (self.path.clone(), self.at, data.len() as u64);
         self.begun = true;
         self.ctx.world(move |w| w.write(&p, at, &data)).await?;
@@ -68,12 +183,18 @@ impl Writer {
         }
     }
 
-    fn forget(&self) -> bool {
+    fn forget(&mut self) -> bool {
         let all = &mut self.ctx.port.borrow_mut().unfinished;
+        self.end = None;
         let n = all.len();
         all.retain(|p| *p != self.path);
         all.len() < n
     }
+}
+
+/// In the network: what is lost on its way there stays, and mustn't look whole.
+pub fn is_far(path: &str) -> bool {
+    path::inside(path, crate::share::NET).is_some()
 }
 
 /// The name for the new one. Nobody else gives such names: what has it was left when the power went, and is written over.
@@ -100,6 +221,21 @@ pub struct Pen {
 impl Pen {
     pub async fn on(ctx: &Ctx, to: &str, over: bool, piece: usize) -> Self {
         Self { writer: Writer::on(ctx, to, over).await, piece, data: Vec::new() }
+    }
+
+    pub async fn part(ctx: &Ctx, to: &str, over: bool, piece: usize, from: u64) -> Self {
+        Self { writer: Writer::part(ctx, to, over, from).await, piece, data: Vec::new() }
+    }
+
+    /// Of a part, what is here of it stays; so many bytes.
+    pub async fn keep(&mut self) -> u64 {
+        if !self.data.is_empty() {
+            let _ = self.store().await;
+        }
+        if self.writer.path.ends_with(".part") { self.writer.at } else {
+            self.writer.give_up().await;
+            0
+        }
     }
 
     fn says(&self, fault: &Fault) -> String {

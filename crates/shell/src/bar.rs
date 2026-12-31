@@ -681,6 +681,8 @@ impl Shell {
                 }
                 l.rule();
                 l.line(Sign::Call, "Call a BBS", "dial".into());
+                l.line(Sign::Gopher, "Gopher", "gopher".into());
+                l.line(Sign::News, "News", "news".into());
                 let receives = world.receiving().is_some();
                 let entry = l.line(Sign::Receive, "Receive a PC", "receive".into());
                 (entry.note, entry.is_on) = ("F10".into(), receives);
@@ -732,7 +734,8 @@ impl Shell {
             _ => false,
         });
         if let Some(port) = menus.port {
-            l.wish(Sign::Port, &format!("Joystick in port {port}"), Wish::SwapPorts);
+            let where_it_is = if menus.players { "You are player" } else { "Joystick in port" };
+            l.wish(Sign::Port, &format!("{where_it_is} {port}"), Wish::SwapPorts);
         }
         if let Some(app) = menus.app.filter(|a| a.for_files) {
             l.wish(Sign::Folder, "Other file...", Wish::Show(Sheet::Files(app.folder)));
@@ -771,7 +774,12 @@ impl Shell {
             return;
         }
         if let Some(call) = &port.call {
-            l.push(Sign::None, if call.is_story { "Leave the story" } else { "End or transfer..." }.into(), if call.is_story { "Esc" } else { "" }, Does::Leave);
+            let (name, note) = match () {
+                _ if call.is_story => ("Leave the story", "Esc"),
+                _ if call.own => ("What it can do...", "F1"),
+                _ => ("End or transfer...", ""),
+            };
+            l.push(Sign::None, name.into(), note, Does::Leave);
             return;
         }
         let place = self.bar.of.and_then(|(id, p)| Some(Place { block: self.answers.index(id)?, ..p })).or(self.transcript().focus);
@@ -829,6 +837,7 @@ impl Shell {
                 l.key("Find next", "n", Key::Char('n'));
             }
             None if port.call.as_ref().is_some_and(|c| c.is_story) => l.caption("The keys are the story's"),
+            None if port.call.as_ref().is_some_and(|c| c.own) => l.caption("It has the keys"),
             None if port.call.is_some() => l.caption("The keys are the other computer's"),
             None => {
                 l.clipboard("Ctrl+Shift+", self);

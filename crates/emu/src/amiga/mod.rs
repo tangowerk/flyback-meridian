@@ -19,15 +19,17 @@ use alloc::{boxed::Box, format, sync::Arc, string::String, vec, vec::Vec};
 use luneo_beam_a500::floppy::{Track, Written};
 use luneo_beam_a500::harddisk::{Asked, Controller};
 use luneo_beam_a500::denise::{HEIGHT, PARTS, WIDTH};
-use luneo_beam_a500::{Amiga as Core, Config, Disk as Medium, state::NOW};
+use luneo_beam_a500::{Amiga as Core, Config, Disk as Medium, state as a500_state};
 
 use crate::hard;
 use crate::input::Keys;
 use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
-use crate::{Crew, Error, Field, Game, Input, Inside, Job, Machine, Memory, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
+use crate::{Crew, Error, Field, Game, Input, Inside, Job, Machine, Memory, Modem, Pad, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
 
 const STATE: &[u8; 4] = b"LBA4";
+/// The same of a machine with a modem.
+const STATE_WITH_MODEM: &[u8; 4] = b"LBA5";
 /// Those before it that are still taken: without anything about written disks, then without settings and a second drive, then with tracks that
 /// were all of one length.
 const OLD: [&[u8; 4]; 3] = [b"LBA1", b"LBA2", b"LBA3"];
@@ -57,6 +59,8 @@ const CHIP_MEMORY: usize = 1;
 const SLOW_MEMORY: usize = 2;
 const SPEED: usize = 3;
 const DRIVES: usize = 4;
+/// Behind these. A state goes on with any.
+const MODEM: usize = 8;
 /// What there was before anything could be set.
 const FIRST: Settings = [0, 0, 1, 0, 0];
 
@@ -69,6 +73,13 @@ fn not_usable(first: &[u8]) -> Option<&'static str> {
 fn config(s: &Settings) -> Config {
     let (ecs, large) = (s[CHIPS] != 0, s[CHIP_MEMORY] != 0);
     Config { chip_kb: if large { 1024 } else { 512 }, slow_kb: 512 * s[SLOW_MEMORY] as usize, ecs_agnus: ecs || large, ecs_denise: ecs }
+}
+
+/// The modem that was chosen, whatever a state had.
+fn plug(core: &mut Core, modem: Option<u32>) {
+    if let Some(most) = modem {
+        core.board.cable.get_or_insert_default().modem.set_line(most, true);
+    }
 }
 
 /// A drive from outside.
@@ -90,6 +101,8 @@ pub struct Amiga {
     core: Core,
     id: u64,
     settings: Settings,
+    /// Bits a second of its line, 0: as fast as the port.
+    modem: Option<u32>,
     disks: Arc<[Disk]>,
     slots: [Slot; 2],
     /// What was written to the disks that aren't in a drive.
@@ -161,6 +174,8 @@ impl Amiga {
         let mut core = Core::new(config(&settings), roms.get(&System::Amiga.roms()[0]).unwrap_or_default());
         let mut id = sum(game.data());
         core.board.disk.fast = settings[SPEED] != 0;
+        let modem = crate::modem_speed(game.option(System::Amiga, MODEM));
+        plug(&mut core, modem);
         core.board.drives[1].connected = settings[DRIVES] != 0;
         let hard = has_ending(game.name, HARD).then(|| Box::new(hard::Image::new(game.name, not_usable)));
         if let Some(image) = &hard {
@@ -177,6 +192,7 @@ impl Amiga {
             core,
             id,
             settings,
+            modem,
             slots: [Slot::default(); 2],
             disks,
             away,
@@ -372,7 +388,7 @@ impl Amiga {
 
 /// See [`crate::Emulator::changes_in`].
 pub fn changes_in(state: &[u8]) -> Option<&[u8]> {
-    let mut r = Reader([STATE, OLD[2], OLD[1]].iter().find_map(|magic| state::peek(state, magic))?);
+    let mut r = Reader([STATE, STATE_WITH_MODEM, OLD[2], OLD[1]].iter().find_map(|magic| state::peek(state, magic))?);
     let size = r.number().ok()? as usize;
     // Of a machine without disks there are none.
     r.take(size).ok().filter(|changes| !changes.is_empty())
@@ -432,7 +448,7 @@ impl Machine for Amiga {
     }
 
     fn save_state(&mut self) -> Vec<u8> {
-        let mut out = state::begin(STATE, self.id);
+        let mut out = state::begin(if self.modem.is_some() { STATE_WITH_MODEM } else { STATE }, self.id);
         let changes = self.changes();
         out.extend((changes.len() as u32).to_le_bytes());
         out.extend(changes);
@@ -453,8 +469,9 @@ impl Machine for Amiga {
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
-        let version = OLD.iter().position(|m| state.starts_with(*m)).unwrap_or(OLD.len());
-        let mut r = Reader(state::open(state, OLD.get(version).unwrap_or(&STATE), self.id)?);
+        let all = [OLD[0], OLD[1], OLD[2], STATE, STATE_WITH_MODEM];
+        let version = all.iter().position(|m| state.starts_with(*m)).unwrap_or(OLD.len());
+        let mut r = Reader(state::open(state, all[version], self.id)?);
         let away = if version == 0 {
             vec![Written::new(); self.disks.len()]
         } else {
@@ -487,7 +504,8 @@ impl Machine for Amiga {
             (now, halfway) = (r.number()?, r.byte()? != 0);
         }
         // Only now, so that a bad one changes nothing.
-        self.core = self.core.restored(r.0, match version { 0 => 0, 1 | 2 => 1, _ => NOW }).ok_or(Error::State)?;
+        self.core = self.core.restored(r.0, match version { 0 => 0, 1 | 2 => 1, 3 => a500_state::NOW, _ => a500_state::WITH_CABLE }).ok_or(Error::State)?;
+        plug(&mut self.core, self.modem);
         if slower {
             self.core.board.disk.fast = settings[SPEED] != 0;
         }
@@ -623,6 +641,14 @@ impl Machine for Amiga {
 
     fn inside(&mut self) -> &mut dyn Inside {
         self
+    }
+
+    fn with_modem(&mut self, f: &mut dyn FnMut(&mut Modem, u64)) {
+        let now = self.core.board.now;
+        if let Some(cable) = &mut self.core.board.cable {
+            f(&mut cable.modem, now);
+            self.core.board.cable_changed();
+        }
     }
 
     fn copy(&self) -> Box<dyn Machine> {

@@ -4,7 +4,7 @@
 
 use std::io::{Seek, Write};
 
-use luneo_beam_app::{App, CHIP, HELPER, HELPERS, Head, Parts, SECURE, SMALL, elf, write};
+use luneo_beam_app::{App, CHIP, DIAL, HELPER, HELPERS, Head, Parts, SECURE, SMALL, elf, write};
 use luneo_beam_emu::{Emulator, Input, Roms, System};
 
 const LICENCE: &str = "GPL-3.0-only\nCopyright (C) 2026 tangowerk\nSource and licence: https://github.com/tangowerk/luneo-beam\n";
@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         (true, false) => CHIP,
         (false, true) => SMALL,
         (false, false) => 0,
-    } | if system.may_call() { SECURE } else { 0 };
+    } | if system.may_call() { SECURE } else { 0 } | if system.has_modem() { DIAL } else { 0 };
     let parts = elf::parts(&elf, Parts { name: &name, title: system.about().title, version, build: build.parse()?, picture: &picture, picture_size, licence: LICENCE, makes_code: system.about().makes_code, needs, own: own.as_ref().map_or(Ok(0), |f| f.metadata().map(|m| m.len()))?, ..Parts::default() })?;
     let out = write(&parts)?;
     let App { parts, plan } = App::read(&out)?;

@@ -39,7 +39,10 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 Options are the usual ones, not all: `help sort` tells which.
 
 - `scp` knows `-r`, `-P` and `-q`; it asks before it replaces a file here, and doesn't go from one other computer to another.
-- `curl` and `wget` know http and https, and the options that scripts use most (not `-k`: a wrong certificate is always a no); `curl` ends with the codes it has elsewhere.
+- `gopher` has the keys of a browser, not those of the old client; `-p` is for scripts.
+- `finger` only asks other computers: nobody is logged in here. `whois` knows only `-h`, `tftp` only one file in a line.
+- `ftp` is always passive and has no TLS, no macros and no `~/.netrc`; `-u` brings files, as in BSD.
+- `curl` and `wget` know http, https and ftp, and the options that scripts use most (not `-k`: a wrong certificate is always a no); `curl` ends with the codes it has elsewhere.
 - `gzip` `gunzip` `zcat` `zip` `unzip` are there, too. `tar` reads what GNU, POSIX and old systems write, but no files with holes. It asks before it replaces something (`-U` doesn't, `-k` keeps
   what is there), except in scripts, and `zip` always makes a new file.
 - `sed` has all commands but `w`, and `-n -e -f -E -i`, `-i.bak` too.
@@ -75,5 +78,5 @@ Options are the usual ones, not all: `help sort` tells which.
 
 ## Limits
 
-Everything has one, because there is no disk that memory could go to: 256 KB for a value, 4 MB for all, 100 functions or scripts inside each other. `awk` has 3.5 MB for its values, 20000 fields
+Everything has one, because there is no disk that memory could go to: 256 KB for a value, 4 MB for all, 100 functions or scripts inside each other, fewer if they call each other in long pipes. `awk` has 3.5 MB for its values, 20000 fields
 in a line and 200 functions inside each other. `sort`, `tac` and `diff` take 10000 lines. Lines of more than 1000 letters are split by all but `sed`, `awk`, `diff` and the like.

@@ -14,6 +14,7 @@ probe = ["luneo-beam-systems/probe"]
 badline-core = { path = "../badline-core" }
 luneo-beam-a500 = { path = "../a500" }
 luneo-beam-home = { path = "../beam" }
+luneo-beam-modem = { path = "../modem" }
 luneo-beam-neogeo = { path = "../neogeo" }
 luneo-beam-nes = { path = "../nes" }
 luneo-beam-pc = { path = "../pc" }
@@ -24,6 +25,7 @@ luneo-beam-ringlet = { path = "../ringlet" }
 luneo-beam-scene = { path = "../scene" }
 luneo-beam-systems = { path = "../systems" }
 luneo-beam-term = { path = "../term" }
+luneo-beam-tty = { path = "../tty" }
 luneo-beam-tune = { path = "../tune" }
 luneo-beam-vectrex = { path = "../vectrex" }
 luneo-beam-web = { path = "../web" }
