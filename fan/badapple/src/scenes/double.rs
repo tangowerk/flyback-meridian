@@ -149,19 +149,22 @@ impl Scene for Double {
         } else {
             // Rows of her, and we go back and back.
             let c = part(MANY, 16.0, b);
-            let zoom = mix(0.95, 0.40, smooth(part(0.0, 0.85, c)));
+            let zoom = mix(0.95, 0.60, smooth(part(0.0, 0.85, c)));
             let camera = Camera::new(frame, v3(0.0, 0.9, 8.0), v3(0.0, 0.92, 0.0), 6.6, 0.0);
             let is_odd = |x: i32, y: i32| (x + y).rem_euclid(2) == 1;
             let tile = p2(1.40, 1.62);
-            let seen = frame.seen(p2(0.0, 0.0), zoom * (1.0 + 0.03 * beat), 0.20 * sin(c * 4.0));
+            let roll = 0.20 * sin(c * 4.0);
+            let seen = frame.seen(p2(0.0, 0.0), zoom * (1.0 + 0.03 * beat), roll);
             let slide = |y: i32| ((b - MANY) * 0.35 * if y.rem_euclid(2) == 0 { 1.0 } else { -1.0 }) * smooth(part(13.0, 14.0, b));
             // A board of black and white fields, and in each of them she is what the field isn't.
             let is_other = (floor(b * 2.0) as i32) % 2 == 0;
-            let spots: Vec<(i32, i32)> = (-1..=1).flat_map(|y| (-3..=3).map(move |x| (x, y))).filter(|(x, y)| {
-                // Only what can be seen.
-                (*x as f32 * tile.x).abs() - tile.x < 2.2 / zoom && (*y as f32 * tile.y).abs() - tile.y * 0.6 < 1.7 / zoom
-            }).collect();
-            for (x, y) in (-4..=4).flat_map(|x| (-2..=2).map(move |y| (x, y))).filter(|(x, y)| is_odd(*x, *y) != is_other) {
+            // Of her only as many as can be seen: each of them costs time.
+            let is_seen = |(x, y): &(i32, i32)| {
+                let at = p2((*x as f32 + slide(*y)) * tile.x, *y as f32 * tile.y).turn(roll) * (zoom * 1.03);
+                at.x.abs() < 2.0 + 0.62 * zoom && at.y.abs() < 1.5 + 0.86 * zoom
+            };
+            let spots: Vec<(i32, i32)> = (-3..=3).flat_map(|y| (-5..=5).map(move |x| (x, y))).filter(is_seen).collect();
+            for (x, y) in (-5..=5).flat_map(|x| (-3..=3).map(move |y| (x, y))).filter(|(x, y)| is_odd(*x, *y) != is_other) {
                 let at = p2((x as f32 + slide(y)) * tile.x, y as f32 * tile.y);
                 let (w, h) = (tile.x / 2.0, tile.y / 2.0);
                 seen.add(sheet, [at + p2(-w, -h), at + p2(w, -h), at + p2(w, h), at + p2(-w, h)]);
