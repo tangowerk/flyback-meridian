@@ -86,6 +86,8 @@ impl App for Shadows {
 
     fn run(&mut self, input: &Input, beam: &mut Beam) {
         if input.keys.has(ESCAPE) {
+            // A game goes on where it was, the next time. A play begins.
+            self.go_to(0.0);
             return beam.leave();
         }
         let pad = |button| input.pads.iter().any(|p| p.has(button));
