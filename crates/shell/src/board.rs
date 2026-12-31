@@ -10,6 +10,7 @@ use crate::{
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::{future::Future, pin::pin, task::Poll};
+use luneo_beam_classic::{flow, text::clean};
 use luneo_beam_files::is_name;
 use luneo_beam_home::{Cell, Cells, Letters};
 use luneo_beam_tty::{Held, Key, MouseAct, MouseButton};
@@ -273,7 +274,7 @@ impl Board {
         let most = self.columns.saturating_sub(4);
         let mut lines = Vec::new();
         if !words.is_empty() {
-            luneo_beam_classic::flow::wrap(words, most.min(44), |l| lines.push(l));
+            flow::wrap(words, most.min(44), |l| lines.push(l));
             lines.push(String::new());
         }
         let len = |t: &str| t.chars().count();
@@ -460,6 +461,29 @@ pub struct View {
     /// Rows that are in sight, and where they begin on the board.
     height: usize,
     first: usize,
+}
+
+/// So many lines are laid out in one turn, by and large: a long text takes many, and nobody else waits for it.
+pub const AT_ONCE: usize = 64;
+
+/// The lines of a text as rows. `ink` is asked for each of them, in their order.
+pub async fn flowed(text: &str, columns: usize, mut ink: impl FnMut(&str) -> u8) -> Vec<Row> {
+    let (mut all, mut some, mut bytes) = (Vec::new(), Vec::new(), 0);
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        some.push(line);
+        bytes += line.len();
+        // Paragraphs stay whole, if they have an end.
+        let is_much = some.len() >= AT_ONCE && line.trim().is_empty() || some.len() >= 4 * AT_ONCE || bytes > 16 << 10;
+        if is_much || lines.peek().is_none() {
+            // Nothing that isn't a letter gets further than here, wherever the text is from.
+            let lines: Vec<String> = some.drain(..).map(clean).collect();
+            all.extend(flow::flow(lines.iter().map(String::as_str), columns).into_iter().map(|l| Row::new(ink(&l), l)));
+            bytes = 0;
+            pause().await;
+        }
+    }
+    all
 }
 
 impl View {

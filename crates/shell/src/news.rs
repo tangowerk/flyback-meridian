@@ -4,7 +4,7 @@
 //! time and kept nowhere.
 
 use crate::{
-    board::{BLUE, BRIGHT, Board, CYAN, DIM, GREEN, Hand, NORMAL, Row, View, YELLOW, is_escape},
+    board::{AT_ONCE, BLUE, BRIGHT, Board, CYAN, DIM, GREEN, Hand, NORMAL, Row, View, YELLOW, flowed, is_escape},
     cable::Cable,
     commands::none,
     net::SECOND,
@@ -15,7 +15,7 @@ use crate::{
     streams::{Input, Tap, Work},
     table::{Flags, how_to},
     text,
-    work::{Ctx, Res},
+    work::{Ctx, Res, pause},
 };
 use alloc::{boxed::Box, collections::BTreeMap, format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_classic::{flow, mime::Message, nntp::{self, Answers, Group, Head, PORT, Read, SECURE, Status, active, article, command, draft, head, is_group, threads, wants_mail}, text::clean};
@@ -398,11 +398,15 @@ impl App {
         format!("{:>2} {} {}", day.trim_start_matches('0'), MONTHS[(month - 1) % 12], year.get(2..).unwrap_or_default())
     }
 
-    fn thread_rows(&self) -> Vec<Row> {
+    async fn thread_rows(&self) -> Vec<Row> {
         let columns = self.board.columns;
         let read = self.read.of(&self.group.name);
         let wide = columns >= 60;
-        self.order.iter().enumerate().map(|(i, (h, deep))| {
+        let mut all = Vec::with_capacity(self.order.len());
+        for (i, (h, deep)) in self.order.iter().enumerate() {
+            if i % AT_ONCE == 0 {
+                pause().await;
+            }
             let h = &self.heads[*h];
             let is_new = !read.has(h.number);
             let mark = (YELLOW, if is_new { "•" } else { " " }.into());
@@ -420,11 +424,12 @@ impl App {
                 spans.push((if is_new { CYAN } else { DIM }, format!(" {} ", pad(&h.from, 18))));
                 spans.push((DIM, format!("{date:>9}")));
             }
-            Row { spans, pick: Some(i) }
-        }).collect()
+            all.push(Row { spans, pick: Some(i) });
+        }
+        all
     }
 
-    fn page_rows(&self) -> Vec<Row> {
+    async fn page_rows(&self) -> Vec<Row> {
         let columns = self.board.columns;
         let m = Message::read(&self.raw);
         let mut all = Vec::new();
@@ -435,19 +440,18 @@ impl App {
         put(DIM, &time.map_or_else(|| m.header("date"), |t| format!("{}, {}", self.day(Some(t)).trim(), text::clock(self.zone.local(t)))));
         put(NORMAL, "");
         let (body, others) = m.text();
-        let lines: Vec<String> = body.lines().map(clean).collect();
+        pause().await;
         let mut signed = false;
-        for line in flow::flow(lines.iter().map(String::as_str), columns) {
+        all.extend(flowed(&body, columns, |line| {
             signed |= line == "--";
-            let ink = match line.bytes().filter(|b| *b == b'>').count() {
+            match line.bytes().filter(|b| *b == b'>').count() {
                 _ if signed => DIM,
                 0 => NORMAL,
                 _ if !line.trim_start().starts_with('>') => NORMAL,
                 1 => GREEN,
                 _ => BLUE,
-            };
-            all.push(Row::new(ink, line));
-        }
+            }
+        }).await);
         if !others.is_empty() {
             all.push(Row::default());
             all.extend(others.iter().map(|o| Row::new(YELLOW, format!("[{}]", cut(o, columns - 2)))));
@@ -465,15 +469,15 @@ impl App {
     }
 
     /// All rows anew, for another width or other marks.
-    fn renew(&mut self) {
+    async fn renew(&mut self) {
         let rows = self.group_rows();
         self.groups.renew(rows);
         let rows = self.found_rows();
         self.finds.renew(rows);
-        let rows = self.thread_rows();
+        let rows = self.thread_rows().await;
         self.list.renew(rows);
         if !self.raw.is_empty() {
-            let rows = self.page_rows();
+            let rows = self.page_rows().await;
             self.page.renew(rows);
         }
     }
@@ -575,7 +579,7 @@ impl App {
         if !kept.is_empty() && let Some(Got::Groups(all)) = self.get(Want::Counts(kept), "looking for new ones").await? {
             self.counts = all.into_iter().map(|g| (g.name.clone(), g)).collect();
         }
-        self.renew();
+        self.renew().await;
         Ok(())
     }
 
@@ -600,6 +604,7 @@ impl App {
             }
             // Its server may write it in another way.
             self.group = Group { name: name.clone(), ..group };
+            pause().await;
             self.order = threads(&heads);
             self.heads = heads;
             // What isn't there any more is read.
@@ -609,7 +614,7 @@ impl App {
                 read.add(1, first - 1);
             }
             self.counts.insert(name, self.group.clone());
-            self.list = View::new(self.thread_rows());
+            self.list = View::new(self.thread_rows().await);
             self.place = Place::Threads;
             if let Some(new) = self.next_new(None) {
                 self.list.choose(new);
@@ -637,16 +642,16 @@ impl App {
         self.read.get(&name).2.add(number, number);
         if let Some(Got::Article(raw)) = got? {
             (self.raw, self.at) = (raw, at);
-            self.page = View::new(self.page_rows());
+            self.page = View::new(self.page_rows().await);
             self.place = Place::Article;
             self.list.choose(at);
         }
-        self.renew_list();
+        self.renew_list().await;
         Ok(())
     }
 
-    fn renew_list(&mut self) {
-        let rows = self.thread_rows();
+    async fn renew_list(&mut self) {
+        let rows = self.thread_rows().await;
         self.list.renew(rows);
     }
 
@@ -753,7 +758,7 @@ impl App {
         }
         self.note = if keeps { format!("{name} is one of yours now") } else { format!("{name} is no longer one of yours") };
         self.store().await?;
-        self.renew();
+        self.renew().await;
         Ok(())
     }
 
@@ -769,7 +774,7 @@ impl App {
                 self.from
             }
         };
-        self.renew();
+        self.renew().await;
         Ok(true)
     }
 
@@ -842,14 +847,14 @@ impl App {
                 let (name, last) = (self.group.name.clone(), self.group.last);
                 self.read.get(&name).2.add(1, last);
                 self.store().await?;
-                self.renew_list();
+                self.renew_list().await;
                 self.note = "all of them are read".into();
             }
             'u' if self.place == Place::Article => {
                 let number = self.heads[self.order[self.at].0].number;
                 let name = self.group.name.clone();
                 self.read.get(&name).2.remove(number);
-                self.renew_list();
+                self.renew_list().await;
                 self.note = "it is new again".into();
             }
             's' if self.place == Place::Article => self.save().await?,
@@ -869,7 +874,7 @@ impl App {
 
     async fn does(&mut self, hand: Hand) -> Res<bool> {
         match hand {
-            Hand::Size => self.renew(),
+            Hand::Size => self.renew().await,
             Hand::Back | Hand::Key(Key::F(1 | 9), _) => return self.more().await,
             // At its end a page goes on to the next one.
             Hand::Key(Key::Char(' ') | Key::Enter, _) if self.place == Place::Article && self.page.is_at_end() => self.next().await?,
@@ -904,7 +909,7 @@ impl App {
     async fn run(&mut self) {
         let mut first = if self.set.host.is_empty() { self.choose_server().await } else { Ok(true) };
         if matches!(first, Ok(true)) {
-            self.renew();
+            self.renew().await;
             self.draw();
             first = self.count().await.map(|()| true);
         }

@@ -62,7 +62,7 @@ fn wrap_to(line: &str, width: usize, out: &mut dyn FnMut(String)) {
             now += &word[..at];
             out(core::mem::replace(&mut now, front.into()));
             word = &word[at..];
-            (size, n) = (len(word), begin);
+            (size, n) = (size - (width - n), begin);
         }
         now += word;
         n += size;
@@ -123,6 +123,8 @@ mod tests {
         assert_eq!(flow(quoted.lines(), 30), ["> somebody said something that", "> was long enough to be broken", "> into two lines", ">> and", "no"]);
         assert_eq!(flow(["  /\\_/\\ ------------------------ /\\"], 10), ["  /\\_/\\ --"]);
         assert_eq!(flow(["gopher://host.example/1/a/very/long/way"], 20), ["gopher://host.exampl", "e/1/a/very/long/way"]);
+        // Counted once: with every cut anew this one word would hold everything up for seconds.
+        assert_eq!(flow(["x".repeat(4 << 20).as_str()], 40).len(), (4 << 20) / 40 + 1);
         for width in 0..30 {
             assert!(flow(["                             x yyyyyyyyyyyyyyyyyyyyyy  z", "äöü äöüäöüäöüäöü"], width).iter().all(|l| len(l) <= width.max(4)));
         }

@@ -3,7 +3,7 @@
 //! A menu may name any computer and any port. One out there can't lead to a device at home: that one would be asked in the name of whoever sits here.
 
 use crate::{
-    board::{BLUE, BRIGHT, Board, CYAN, DIM, GREEN, Hand, NORMAL, PINK, Row, View, YELLOW, is_escape},
+    board::{AT_ONCE, BLUE, BRIGHT, Board, CYAN, DIM, GREEN, Hand, NORMAL, PINK, Row, View, YELLOW, flowed, is_escape},
     cable::{Cable, is_away},
     call,
     commands::{Done, May, launch, may_replace, none, piece},
@@ -15,7 +15,7 @@ use crate::{
     streams::{Batch, Input, Tap, Work},
     table::Flags,
     text,
-    work::{Ctx, Res},
+    work::{Ctx, Res, pause},
 };
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_classic::{flow, gopher::{Address, Item, Kind, menu, plain}, mime, text::{clean, line as shown}};
@@ -82,10 +82,10 @@ struct Page {
     view: View,
 }
 
-fn rows(body: &Body, columns: usize) -> Vec<Row> {
+async fn rows(body: &Body, columns: usize) -> Vec<Row> {
     let mut all = Vec::new();
     let items = match body {
-        Body::Text(text) => return flow::flow(text.lines(), columns).into_iter().map(|l| Row::new(NORMAL, l)).collect(),
+        Body::Text(text) => return flowed(text, columns, |_| NORMAL).await,
         Body::Start(items) => {
             all.push(Row::default());
             all.extend(MARK.iter().map(|(ink, line)| Row::new(*ink, *line)));
@@ -94,10 +94,14 @@ fn rows(body: &Body, columns: usize) -> Vec<Row> {
         }
         Body::Menu(items) => items,
     };
-    let mut at = 0;
+    let (mut at, mut paused) = (0, 0);
     while let Some(item) = items.get(at) {
+        if at >= paused + AT_ONCE {
+            paused = at;
+            pause().await;
+        }
         if item.kind == Kind::Words {
-            let n = items[at..].iter().take_while(|i| i.kind == Kind::Words).count();
+            let n = items[at..].iter().take(4 * AT_ONCE).take_while(|i| i.kind == Kind::Words).count();
             all.extend(flow::flow(items[at..at + n].iter().map(|i| i.name.as_str()), columns).into_iter().map(|l| Row::new(NORMAL, l)));
             at += n;
             continue;
@@ -130,7 +134,7 @@ struct App {
 impl App {
     fn page(&mut self) -> &mut Page {
         if self.pages.is_empty() {
-            self.pages.push(start(&self.places, self.board.columns));
+            self.pages.push(Page { address: None, title: "Gopher".into(), body: Body::Text(String::new()), bytes: 0, outside: None, view: View::new(Vec::new()) });
         }
         let last = self.pages.len() - 1;
         &mut self.pages[last]
@@ -215,7 +219,7 @@ impl App {
             (None, true) => a.place(),
             (None, false) => title.into(),
         };
-        let view = View::new(rows(&body, self.board.columns));
+        let view = View::new(rows(&body, self.board.columns).await);
         self.put(Page { address: Some(a), title: clean(&title), body, bytes, outside: Some(outside), view });
         Ok(())
     }
@@ -375,7 +379,7 @@ impl App {
     async fn renew(&mut self, places: String) -> Res<()> {
         notes::save(&self.ctx, FILE, places.clone()).await?;
         self.places = places;
-        let new = start(&self.places, self.board.columns);
+        let new = start(&self.places, self.board.columns).await;
         self.pages.iter_mut().chain(&mut self.ahead).filter(|p| p.address.is_none()).for_each(|p| {
             let at = p.view.at;
             (p.body, p.view) = match &new.body {
@@ -440,7 +444,7 @@ impl App {
                 }
             }
             'h' => {
-                let page = start(&self.places, self.board.columns);
+                let page = start(&self.places, self.board.columns).await;
                 self.put(page);
             }
             'a' => self.keep().await?,
@@ -481,7 +485,9 @@ impl App {
         match hand {
             Hand::Size => {
                 let columns = self.board.columns;
-                self.pages.iter_mut().chain(&mut self.ahead).for_each(|p| p.view.renew(rows(&p.body, columns)));
+                for p in self.pages.iter_mut().chain(&mut self.ahead) {
+                    p.view.renew(rows(&p.body, columns).await);
+                }
             }
             Hand::Back | Hand::Key(Key::F(1 | 9), _) => return self.more().await,
             Hand::Key(Key::Enter | Key::Right, _) => self.enter().await?,
@@ -548,9 +554,9 @@ fn entry(line: &str) -> Option<Item> {
     Some(Item { kind: to.kind(), name: clean(name.trim()), to: Some(to) })
 }
 
-fn start(places: &str, columns: usize) -> Page {
+async fn start(places: &str, columns: usize) -> Page {
     let body = Body::Start(places.lines().filter_map(entry).collect());
-    let view = View::new(rows(&body, columns));
+    let view = View::new(rows(&body, columns).await);
     Page { address: None, title: "Gopher".into(), body, bytes: 0, outside: None, view }
 }
 
@@ -626,7 +632,7 @@ pub async fn gopher(ctx: &Ctx, flags: Flags, words_: Vec<Word>) -> Res<Input> {
     }
     let places = notes::load(ctx, FILE).await?.unwrap_or_else(|| PLACES.into());
     let board = Board::open(ctx, "gopher")?;
-    let mut app = App { ctx: ctx.clone(), pages: vec![start(&places, board.columns)], board, ahead: Vec::new(), note: String::new(), wanted: String::new(), places };
+    let mut app = App { ctx: ctx.clone(), pages: vec![start(&places, board.columns).await], board, ahead: Vec::new(), note: String::new(), wanted: String::new(), places };
     if let Some(a) = first
         && let Err(why) = app.open(item(a), None).await
     {
