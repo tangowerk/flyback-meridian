@@ -144,7 +144,7 @@ def programs():
             assert (r.stdout, r.returncode) == (answer, 0), r
         run(TOOL, "new", kind, name, good=False)
     whole = (WORK / "greetc/greetc").read_bytes()
-    for name, data, words in (("half", whole[:3000], "the file is damaged"), ("pc", pathlib.Path("/bin/true").resolve().read_bytes(), "a program for another processor"), ("text", b"#!/bin/sh\n", "not an app")):
+    for name, data, words in (("half.bin", whole[:3000], "the file is damaged"), ("pc.bin", whole[:18] + b"\x3e\0" + whole[20:], "a program for another processor"), ("text.bin", b"#!/bin/sh\n", "not an app")):
         (WORK / name).write_bytes(data)
         said(words, run(TOOL, "check", name, good=False))
     run(TOOL, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", "trial")
