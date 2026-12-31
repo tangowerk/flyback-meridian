@@ -6038,6 +6038,69 @@ def leaves(_, wait, port):
     assert wait("address 10.0.2.15/24", 2, 20), "the next kernel doesn't start"
 
 
+def killed(qmp_path, wait, port):
+    """Games are ended from outside: one that hangs, one behind the others, and one in front. None of them leaves a state."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def tasks():
+        """The words of `ps` about each game, by its number."""
+        ask("tasks|", "Ok(")
+        line = wait.log().rsplit("WORLD tasks|", 1)[1].split("\n", 1)[0].replace('\\"', '"')
+        games = {name: (int(n), state, int(memory or 0), int(spent or 0), int(share)) for n, name, state, memory, spent, share in re.findall(
+            r'id: Some\((\d+)\), name: "([^"]*)", state: "(\w+)", memory: (?:Some\((\d+)\)|None), spent: (?:Some\((\d+)\)|None), share: (\d+)', line)}
+        parts = {name: (state, int(spent), int(share)) for name, state, spent, share in re.findall(r'id: None, name: "(\w+)", state: "(\w+)", memory: [^,]*, spent: Some\((\d+)\), share: (\d+)', line)}
+        return games, parts
+
+    ask("start|/good.prb", 'Ok("done")')
+    ask("write|/probe/video/red|0|50", 'Ok("done")')
+    ask("end|", 'Ok("done")')
+    quiet(answered)
+    ask("start|/good.prb", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"50')
+    ask("write|/probe/video/red|0|99", 'Ok("done")')
+    time.sleep(2.5)
+    games, parts = tasks()
+    number, state, memory, spent, share = games["good"]
+    assert state == "running" and memory > 1000 and spent > 1000 and share > 0, games
+    assert set(parts) == {"shell", "drawing", "sound", "network", "ssh", "usb", "bluetooth", "kernel"} and parts["drawing"][1] > 0, parts
+    assert all(p[2] <= 1000 for p in parts.values()) and sum(p[2] for p in parts.values()) <= 1010, parts
+    # The one in front: what it did since its state is lost, and the state stays.
+    ask(f"kill||{number}", 'Ok("done")')
+    ask("guest|", 'Ok("None ')
+    ask("start|/good.prb", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"50')
+    # One that hangs: core 1 has to be stopped. Nobody hears of a crash.
+    ask("start|/crash2.prb", 'Ok("done")')
+    press("=40", "@0.1", "=40")
+    assert wait("crash2 doesn't answer", 1, 20), "it doesn't hang"
+    games, _ = tasks()
+    assert games["crash2"][1] == "hangs" and games["good"][1] == "frozen", games
+    ask(f"kill||{games['crash2'][0]}", 'Ok("done")')
+    ask("crash|", 'Ok("None")')
+    ask("guest|", 'Ok("None ')
+    # One behind the others, by its name.
+    ask("start|/crash3.prb", 'Ok("done")')
+    ask("freeze|", 'Ok("done")')
+    press("=2c", "@0.5", *typed("kill good"), ENTER)
+    assert wait("good was killed behind the others"), "it is still there"
+    games, _ = tasks()
+    assert set(games) == {"crash3"} and games["crash3"][1] == "frozen", games
+    ask("kill||4711", "Err(NoGuest)")
+    ask("go on|", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"64')
+    # What is shown in the shell while a game is frozen there.
+    ask("freeze|", 'Ok("done")')
+    press("@0.5", *typed("clear; ps"), ENTER, "@1.5")
+    screenshot(qmp_path, "qemu-ps")
+    press(*typed("top"), ENTER, "@3")
+    screenshot(qmp_path, "qemu-top")
+    press("@0.2", *typed("q"), "@0.5", *typed("kill 9999"), ENTER)
+    ask("end|", 'Ok("done")')
+    quiet(answered)
+
+
 def test_crashes():
     make_card(CRASH_CARD)
     with tempfile.TemporaryDirectory() as tmp:
@@ -6064,6 +6127,10 @@ def test_crashes():
     assert len(kept) > 2, "nothing was damaged"
     # What was fetched before the damage was found is given back.
     assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every answer that is refused: {kept} KB"
+    check_card(CRASH_CARD)
+    log = run("killed", "systems", "ready", killed, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1, "not only the games"
+    assert log.count(" was killed") == 3 and log.count("it doesn't answer any more") == 1, "not killed as it should be"
     check_card(CRASH_CARD)
     log = run("leaves", "systems", "ready", leaves, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
     # Only then it was still hanging.

@@ -125,6 +125,22 @@ pub struct Open {
     pub whole: bool,
 }
 
+/// Something that is at work: a game or an app, or a part of the system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Task {
+    /// As in `Open`, of what can be ended.
+    pub id: Option<u32>,
+    pub name: String,
+    /// A word: `running`, `frozen`, `stored`, `hangs`, `on`, `off`.
+    pub state: &'static str,
+    /// Bytes, if that is known.
+    pub memory: Option<u64>,
+    /// How long processors worked for it, in microseconds; `None` if its machine is only on the card.
+    pub spent: Option<u64>,
+    /// Thousandths of one processor, in the last second.
+    pub share: u32,
+}
+
 /// Something that can be set for the game in front, one of a few words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -291,6 +307,14 @@ pub trait World {
     /// What the memory is given to: a name for people, how much of it is used, and all of it, in bytes.
     fn memory(&self) -> Vec<(&'static str, u64, u64)> {
         Vec::new()
+    }
+    /// All that is at work, games and apps first.
+    fn tasks(&self) -> Vec<Task> {
+        Vec::new()
+    }
+    /// Ends an open game at once, whatever it does, and keeps no state. There is an answer when it is gone.
+    fn kill(&mut self, _id: u32) -> Answer<()> {
+        Poll::Ready(Err(Fault::NoGuest))
     }
     fn volumes(&self) -> Vec<Volume> {
         Vec::new()

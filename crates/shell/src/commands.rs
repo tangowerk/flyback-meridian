@@ -210,7 +210,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 [one, more @ ..] => format!("{} and {} more", one.text, more.len()),
             };
             let input = read_from(ctx, &args, input).await?;
-            page_by_page(ctx, name, input, less::How { numbers: args.has('N'), chop: args.has('S'), fold: args.has('i') }).await
+            page_by_page(ctx, name, input, less::How { numbers: args.has('N'), chop: args.has('S'), fold: args.has('i'), glance: false }).await
         }
         "man" => {
             if let Some(word) = args.value('k') {
@@ -237,6 +237,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(0)?;
             Ok(info::free(ctx, args.letters().chars().rfind(|c| "bkm".contains(*c))).await)
         }
+        "ps" => crate::tasks::ps(ctx, &args.texts()).await,
+        "top" => {
+            args.at_most(0)?;
+            crate::tasks::top(ctx, args.value('d'), args.value('n'), args.has('b')).await
+        }
+        "kill" => crate::tasks::kill(ctx, args.words.into_iter().map(|w| w.text).collect()).await,
         "uptime" => {
             args.at_most(0)?;
             info::uptime(ctx, args.has('p'), args.has('s')).await
@@ -839,7 +845,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
 }
 
 /// Somebody is in front of a screen that has what the command says.
-fn is_seen(ctx: &Ctx) -> bool {
+pub fn is_seen(ctx: &Ctx) -> bool {
     ctx.screen && !ctx.elsewhere
 }
 
@@ -2007,7 +2013,7 @@ async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
 }
 
 /// The open game that is meant: by its folder, its number, its whole name, or the start of it if that is enough.
-async fn opened(ctx: &Ctx, command: &str, typed: &str) -> Res<Open> {
+pub async fn opened(ctx: &Ctx, command: &str, typed: &str) -> Res<Open> {
     let mut open = ctx.now(|w| w.opened()).await;
     let whole = ctx.whole(typed);
     // The folder first: two may have the same title.

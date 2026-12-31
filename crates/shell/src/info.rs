@@ -216,6 +216,17 @@ pub async fn free(ctx: &Ctx, unit: Option<char>) -> Input {
     say_all(lines)
 }
 
+/// `18:03:11 up 2:07`
+pub async fn up(ctx: &Ctx) -> Res<String> {
+    let up = ctx.port.borrow().now / 1_000_000;
+    let (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
+    let (days, hours, minutes) = (up / 86_400, up / 3600 % 24, up / 60 % 60);
+    let clock = if now == 0 { String::new() } else { when::date("%T ", now, zone)? };
+    let days = if days > 0 { format!("{}, ", text::count(days as usize, "day")) } else { String::new() };
+    let time = if hours > 0 { format!("{hours}:{minutes:02}") } else { format!("{minutes} min") };
+    Ok(format!("{clock}up {days}{time}"))
+}
+
 /// `pretty` as `-p` has it, `since` as `-s`.
 pub async fn uptime(ctx: &Ctx, pretty: bool, since: bool) -> Res<Input> {
     let up = ctx.port.borrow().now / 1_000_000;
@@ -232,10 +243,7 @@ pub async fn uptime(ctx: &Ctx, pretty: bool, since: bool) -> Res<Input> {
         let words: Vec<String> = parts.iter().filter(|(n, what)| *n > 0 || up < 60 && *what == "minute").map(|(n, what)| text::count(*n as usize, what)).collect();
         return Ok(say(format!("up {}", words.join(", "))));
     }
-    let clock = if now == 0 { String::new() } else { when::date("%T ", now, zone)? };
-    let days = if days > 0 { format!("{}, ", text::count(days as usize, "day")) } else { String::new() };
-    let time = if hours > 0 { format!("{hours}:{minutes:02}") } else { format!("{minutes} min") };
-    Ok(say(format!("{clock}up {days}{time}")))
+    Ok(say(self::up(ctx).await?))
 }
 
 pub async fn uname(ctx: &Ctx, flags: &Flags) -> Input {

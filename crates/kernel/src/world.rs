@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, sticks::{self, USB}, time, zipped};
+use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, zipped};
 use alloc::{borrow::Cow, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
@@ -10,7 +10,7 @@ use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
 use luneo_beam_net::Lines;
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
@@ -1075,6 +1075,10 @@ impl World for Turn<'_> {
         self.play.close(id).then_some(()).ok_or(Fault::NoGuest)
     }
 
+    fn kill(&mut self, id: u32) -> Answer<()> {
+        self.play.kill(id).map(|there| there.then_some(()).ok_or(Fault::NoGuest))
+    }
+
     fn crash(&mut self) -> Option<String> {
         self.play.take_crash()
     }
@@ -1237,6 +1241,20 @@ impl World for Turn<'_> {
         [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
     }
 
+    fn tasks(&self) -> Vec<Task> {
+        let game = |o: crate::play::Opened| {
+            let (spent, share) = o.room.map_or((None, 0), |room| { let (us, share) = spent::of_room(room); (Some(us), share) });
+            Task { id: Some(o.id), name: o.title.to_string(), state: o.state, memory: o.room.map(|room| heap::guest_used(room) as u64), spent, share }
+        };
+        let part = |(part, name): (Part, &str)| {
+            let (us, share) = spent::of_part(part);
+            let is_on = part != Part::Bluetooth || self.menu.settings.bluetooth;
+            let memory = (part == Part::Kernel).then(|| heap::kernel_used() as u64);
+            Task { id: None, name: name.to_string(), state: if is_on { "on" } else { "off" }, memory, spent: Some(us), share }
+        };
+        self.play.opened().map(game).chain(spent::PARTS.map(part)).collect()
+    }
+
     fn now(&self) -> u64 {
         date::now()
     }
@@ -1257,6 +1275,7 @@ pub static PARTS: [core::sync::atomic::AtomicU64; 6] = [const { core::sync::atom
 /// What a turn of the main loop spends its time with: the part that took longest. A game's pictures leave little time for a long one.
 #[derive(Default)]
 pub struct Parts {
+    meter: Meter,
     #[cfg(feature = "test-keys")]
     now: (u64, u64),
     #[cfg(feature = "test-keys")]
@@ -1266,10 +1285,11 @@ pub struct Parts {
 impl Parts {
     /// Begins a turn, and tells about the one before if it was a long one.
     pub fn turn(&mut self) {
+        self.done(Part::Kernel, "the rest");
+        self.meter.turn();
         #[cfg(feature = "test-keys")]
         {
             const LONG_US: u64 = 1500;
-            self.done("the rest");
             let (all, (us, name)) = (self.now.1 - self.now.0, core::mem::take(&mut self.longest));
             // In QEMU they are all long.
             if self.now.0 > 0 && all > LONG_US && !cfg!(feature = "qemu-card") {
@@ -1280,7 +1300,8 @@ impl Parts {
     }
 
     /// Everything since the last call was this.
-    pub fn done(&mut self, _name: &'static str) {
+    pub fn done(&mut self, part: Part, _name: &'static str) {
+        self.meter.done(part);
         #[cfg(feature = "test-keys")]
         {
             let now = time::micros();
@@ -1539,6 +1560,9 @@ impl Test {
             // What a TV set has got since the last time, see `play::lace::Seen`.
             "hdmi" => Poll::Ready(Ok(w.audio.hdmi.tell())),
             "fields" => Poll::Ready(Ok(w.play.seen.take())),
+            "tasks" => Poll::Ready(Ok(format!("{:?}", w.tasks()))),
+            "kill" => w.kill(from as u32).map(small),
+            "crash" => Poll::Ready(Ok(format!("{:?}", w.crash()))),
             "freeze" => Poll::Ready(small(w.freeze())),
             // As after a minute of playing.
             "keep" => w.play.keep_now(path).map_or(Poll::Pending, |k| Poll::Ready(Ok(k.to_string()))),

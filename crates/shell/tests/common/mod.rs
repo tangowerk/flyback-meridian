@@ -42,6 +42,7 @@ pub struct Fake {
     /// Somebody has asked for it.
     pub grows: bool,
     pub restarts: u32,
+    pub killed: Vec<u32>,
     /// Switched off, and whether something was lost by it; why something can't be stored.
     pub offs: Vec<bool>,
     pub unstorable: Option<&'static str>,
@@ -145,6 +146,7 @@ impl Fake {
             growth: None,
             grows: false,
             restarts: 0,
+            killed: Vec::new(),
             offs: Vec::new(),
             unstorable: None,
             broken: None,
@@ -291,6 +293,24 @@ macro_rules! slowly {
 impl World for Fake {
     fn memory(&self) -> Vec<(&'static str, u64, u64)> {
         vec![("Mem", 4 << 20, 112 << 20), ("Games", 32 << 20, 256 << 20)]
+    }
+
+    fn tasks(&self) -> Vec<Task> {
+        let game = |id: u32, name: &str, state| Task { id: Some(id), name: name.into(), state, memory: (state != "stored").then_some(32 << 20), spent: Some(83_000_000 * id as u64), share: if state == "running" { 341 } else { 0 } };
+        let front = self.guest.as_ref().map(|g| game(self.ids, &g.title, if g.frozen { "frozen" } else { "running" }));
+        let parts = [("shell", "on", 5_250_000, 4), ("sound", "on", 3_725_000_000, 21), ("bluetooth", "off", 0, 0)];
+        let parts = parts.map(|(name, state, spent, share)| Task { id: None, name: name.into(), state, memory: None, spent: Some(spent), share });
+        front.into_iter().chain(self.parked.iter().rev().map(|(id, name)| game(*id, name, "stored"))).chain(parts).collect()
+    }
+
+    fn kill(&mut self, id: u32) -> Answer<()> {
+        slowly!(self, "kill {id}");
+        self.killed.push(id);
+        if self.guest.is_some() && self.ids == id {
+            (self.guest, self.on_screen) = (None, false);
+        }
+        self.parked.retain(|p| p.0 != id);
+        Poll::Ready(Ok(()))
     }
 
     fn queue(&mut self, path: &str) -> Option<u32> {

@@ -52,6 +52,7 @@ mod streams;
 mod sums;
 mod syntax;
 mod table;
+mod tasks;
 mod text;
 mod tools;
 mod unzip;

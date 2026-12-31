@@ -787,6 +787,77 @@ fn it_restarts() {
 }
 
 #[test]
+fn what_is_at_work() {
+    let mut d = desk();
+    let table = d.run("ps");
+    assert_eq!(table, "
+ ID STATE    CPU%     MEM     TIME NAME
+  - on        0.4       -     0:05 shell
+  - on        2.1       -  1:02:05 sound
+  - off       0.0       -     0:00 bluetooth".trim_start_matches('\n'));
+    for line in ["ps aux", "ps -ef", "ps -A", "ps ax"] {
+        assert_eq!(d.run(line), table, "{line}");
+    }
+    assert!(d.run("ps kim").contains("ps | grep kim") && d.run("ps -k").contains("there is no -k"));
+    assert_eq!(d.run("ps | grep sound | awk '{ print $1, $5 }'"), "- 1:02:05");
+
+    // Two games, one of them in front.
+    d.run("run gal");
+    d.world.freeze();
+    d.settle();
+    let first = d.world.opened()[0].clone();
+    let line = d.run("ps | grep Gal");
+    assert!(line.starts_with(&format!("{:>3} frozen    0.0     32M", first.id)) && line.ends_with(&first.title), "{line}");
+    assert_eq!(d.run("ps | grep -c frozen"), "1");
+
+    // Nothing is asked, and it is told what became of it.
+    assert_eq!(d.run("kill shell"), "kill: shell is a part of Beam and can't be ended");
+    assert_eq!(d.run("kill nobody"), "kill: nobody isn't open");
+    assert!(d.run("kill").contains("which one? ps shows them. Use: kill"));
+    assert!(d.world.killed.is_empty());
+    assert_eq!(d.run(&format!("kill -9 {}", first.id)), format!("{} is ended. What it did since its last state is lost.", first.title));
+    assert_eq!((d.world.killed.clone(), d.world.opened().len()), (vec![first.id], 0));
+    d.run("run gal");
+    d.world.freeze();
+    d.settle();
+    d.world.put("/home/end.sh", Kind::File, b"kill -15 gal nobody\necho $?");
+    let said = d.run("/home/end.sh");
+    assert!(said.contains("is ended.") && said.contains("nobody isn't open") && said.ends_with('1'), "{said}");
+    assert_eq!(d.world.killed.len(), 2);
+}
+
+#[test]
+fn what_is_busy_again_and_again() {
+    for (columns, header) in [(80, " ID STATE    CPU%     MEM     TIME NAME"), (40, " ID STATE    CPU%     MEM NAME")] {
+        let mut d = Desk::new(Fake::new(), "/", columns);
+        d.shell.run("top");
+        (0..20).for_each(|_| d.turn());
+        let seen = d.last();
+        assert!(seen.contains(header) && seen.contains("up 0 min") && seen.contains("Mem 4.0M of 112M"), "{seen}");
+        // What is busy stands above.
+        assert!(seen.find("sound") < seen.find("shell"), "{seen}");
+        assert!(seen.lines().all(|l| l.chars().count() <= columns + 1), "{seen}");
+        // The next one after two seconds.
+        d.now += 61_000_000;
+        (0..20).for_each(|_| d.turn());
+        assert!(d.last().contains("up 1 min"), "{}", d.last());
+        // The arrows only move it.
+        d.press(0x51);
+        assert!(d.last().contains(header));
+        d.shell.text("x");
+        d.settle();
+        assert!(!d.last().contains(header) && d.shell.transcript().typing.is_empty());
+    }
+    let mut d = desk();
+    assert!(d.run("top -b | head -n 4").lines().nth(3).unwrap().starts_with(" ID"));
+    assert!(d.run("top -d x").contains("top: -d x: which number?"));
+    // Over SSH as a single line nobody would end it.
+    assert!(d.shell.exec("top"));
+    d.settle();
+    assert_eq!(d.shell.hear().done, Some(0));
+}
+
+#[test]
 fn it_switches_off() {
     let mut d = desk();
     for (line, n) in [("poweroff", 1), ("halt", 2), ("shutdown now", 3), ("shutdown -h now", 4), ("shutdown -P", 5)] {
