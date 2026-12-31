@@ -509,7 +509,7 @@ const TEXTS: &[Command] = &[
     row("sed", "sed [-n] [-E] [-i] 's/old/new/g' [file ...]", "change lines on their way").how(FILTER | ANSWERS)
         .options("-n  shows only what p says\n-E -r  a pattern with + ? | ( )\n-i  changes the file itself; -i.bak keeps the old one as a.txt.bak\n!-I ending  \n-e text  one of several\n-f file  what to do is in there\n-s  taken")
         .examples("sed 's/colour/color/g' a.txt\nsed -n '2,5p' a.txt")
-        .more(&["s/old/new/ the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = n N D P h H g G x r b t { }"]),
+        .more(&["s/old/new/ the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = l n N D P h H g G x r w b t { }"]),
     row("ed", "ed [-s] [-p text] [file]", "changes a text by commands, line by line").how(ANSWERS)
         .options("-s  says no numbers of bytes\n-p text  in front of each line that it waits for")
         .examples("ed notes.txt\nprintf '2d\\nw\\nq\\n' | ed -s notes.txt")
@@ -585,9 +585,16 @@ const TEXTS: &[Command] = &[
     row("sha256sum", "sha256sum [-c] [file ...]", "the same, and nobody can forge it").how(FILTER)
         .options("-c  whether those in a list are still the same\n!-b -t")
         .examples("sha256sum beam.img\nsha256sum -c SHA256SUMS"),
+    row("cksum", "cksum [file ...]", "a short number to compare files, the same on every Unix").how(FILTER).examples("cksum a.d64 b.d64\ncat a.txt | cksum"),
+    row("sum", "sum [file ...]", "the oldest such number, and how many kilobytes").how(FILTER).options("!-r").examples("sum a.txt\ncat a.txt | sum"),
     row("base64", "base64 [-d] [-w 76] [file]", "bytes as letters, and back").how(FILTER)
         .options("-d  back into bytes\n-i  leaves out what doesn't belong there\n-w letters  so many in a line, 0: all in one")
         .examples("base64 a.png > a.txt\nbase64 -d a.txt > a.png"),
+    row("uuencode", "uuencode [file] name", "bytes as letters, as in old mails").how(FILTER)
+        .examples("uuencode a.prg a.prg > a.uu\ncat a.prg | uuencode a.prg"),
+    row("uudecode", "uudecode [-f] [-o name] [file.uu]", "and back into the file").how(FILTER)
+        .options("-o name  under this name, - only shows it\n-f  replaces a file that is there")
+        .examples("uudecode a.uu\nuudecode -o - a.uu | xxd"),
     row("join", "join [-t ,] [-1 n] [-2 n] [-a 1] [-v 1] file file", "lines of two sorted files with the same first word").how(FILTER)
         .options("-t sign  what is between fields\n-1 n  the field of the first file\n-2 n  the field of the second one\n-j n  the field of both\n-a n  lines of file 1 or 2 without a partner, too\n-v n  only those")
         .examples("join a.txt b.txt\njoin -t , -1 2 a.csv b.csv"),

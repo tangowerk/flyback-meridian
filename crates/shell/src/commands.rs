@@ -266,11 +266,43 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(2)?;
             info::cal(ctx, &args.texts(), args.has('s'), args.has('y')).await
         }
-        "md5sum" | "sha256sum" => {
+        "md5sum" | "sha256sum" | "cksum" | "sum" => {
             if args.words.is_empty() && input.is_none() {
                 return Err(format!("{command}: which file? {}", args.usage()));
             }
-            Ok(sums::sums(ctx, command == "md5sum", args.has('c'), args.words, input))
+            let kind = match command {
+                "md5sum" => sums::Kind::Md5,
+                "sha256sum" => sums::Kind::Sha256,
+                "cksum" => sums::Kind::Crc,
+                _ => sums::Kind::Old,
+            };
+            Ok(sums::sums(ctx, kind, args.has('c'), args.words, input))
+        }
+        "uuencode" => {
+            args.at_most(2)?;
+            // The last word is the name it gets.
+            let name = args.words.pop().ok_or_else(|| format!("uuencode: which name does it get? {}", args.usage()))?.text;
+            if args.words.is_empty() && input.is_none() {
+                args.words.push(Word { text: name.clone(), quoted: true });
+            }
+            let input = read_from(ctx, &args, input).await?;
+            Ok(sums::uuencode(input, path::name(&name)))
+        }
+        "uudecode" => {
+            args.at_most(1)?;
+            let (name, bytes) = sums::uudecode(read_from(ctx, &args, input).await?).await?;
+            // It comes from somebody else: only into this folder, and never over a file that is there.
+            let to = args.value('o').map_or_else(|| String::from(path::name(&name)), String::from);
+            if matches!(to.as_str(), "-" | "/dev/stdout") {
+                return Ok(bytes);
+            }
+            if matches!(to.as_str(), "" | "." | ".." | "~") {
+                return Err(format!("uudecode: {name} isn't a name for a file. -o name gives another one"));
+            }
+            if !args.has('o') && !args.has('f') && ctx.look(&ctx.whole(&to)).await?.is_some() {
+                return Err(format!("uudecode: {to} is there already. -f replaces it, -o name gives another one"));
+            }
+            streams::store(ctx, bytes, &to, false).await.map(|()| none())
         }
         "base64" => {
             let width = args.value('w').map_or(Some(76), |n| n.parse().ok()).ok_or("base64: -w how many letters?")?;
@@ -2285,7 +2317,7 @@ async fn sed(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     }
     let extended = has('E') || has('r');
     if !has('i') {
-        return Sed::on(ctx, read_from(ctx, &args, input).await?, &script, has('n'), extended);
+        return Sed::on(ctx, read_from(ctx, &args, input).await?, &script, has('n'), extended, false);
     }
     let files = files(ctx, &args.words).await?;
     if files.is_empty() {
@@ -2295,6 +2327,7 @@ async fn sed(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     if ending.is_some_and(|e| e.contains(['/', '*'])) {
         return Err(format!("sed: -i.bak has only an ending behind it. {}", args.usage()));
     }
+    let several = files.len() > 1;
     for f in files {
         if let Some(ending) = ending.filter(|_| !f.is_folder()) {
             copy_file(ctx, &f.path, &format!("{}{ending}", f.path), true, &mut Done::default()).await?;
@@ -2302,7 +2335,7 @@ async fn sed(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         // It is read to its end before the new one takes its place.
         let reads = core::mem::take(&mut ctx.port.borrow_mut().reads);
         let new = async {
-            let new = Sed::on(ctx, Files::of(ctx, vec![f.clone()])?, &script, has('n'), extended)?;
+            let new = Sed::on(ctx, Files::of(ctx, vec![f.clone()])?, &script, has('n'), extended, several)?;
             ctx.port.borrow_mut().reads.clear();
             streams::store(ctx, new, &f.path, false).await
         };

@@ -301,6 +301,9 @@ fn grep_and_sed() {
         "printf '1d\\ns/9/nine/\\n' > s.sed; sed -f s.sed numbers.txt; sed '2r sub/inner.txt' numbers.txt; sed '2q;s/1/x/' numbers.txt; sed '/2/{/33/!d}' numbers.txt; sed '/9/s//N/' numbers.txt",
         "echo 'path=/a/b' | sed 's/.*=//;s,/,_,g'; echo 'a]b' | sed 's/[]]/-/'; echo 'a/b' | sed 's/[/]/-/'; echo '  trim  ' | sed 's/^ *//;s/ *$//;s/$/|/'; echo x | sed '\\,x,s//y/'",
         "sed 5q numbers.txt | sed -n 'x;p;x' ; sed '1q3' numbers.txt; echo $?; sed '/33/Q' numbers.txt; sed '2{h;d};$G' numbers.txt; echo ab | sed 's/\\(a\\)\\|b/[\\1]/g'",
+        "sed -n -e '/red/w r' -e '/yellow/w y' fruit.txt; cat r y; sed 's/apple/pear/w p' fruit.txt | head -n 1; cat p; sed -n '/none/w e' fruit.txt; wc -c < e",
+        "sed -n '1{p\nw o\n}\n$w o' fruit.txt; cat o; sed -n 's/red/blue/gpw /dev/stdout' fruit.txt; sed 2w/dev/stdout numbers.txt",
+        "sed -n l mixed.txt; printf 'a\\001b\\033\\tc\\\\ %070d\\n' 5 | sed -n l; sed -i '1w one' fruit.txt; cat one; cat fruit.txt",
     ]);
 }
 
@@ -527,6 +530,8 @@ fn bytes_and_sums() {
         "od -A d -t x1 fruit.txt; printf 'é\\0\\a' | od -c",
         "strings fruit.txt; printf 'ab\\0abcd\\1\\2hello you\\377xyz\\n12345' | strings; printf 'ab\\0abcd\\1\\2hello' | strings -n 2 -t d; printf 'ab\\0abcd\\1\\2hello' | strings -t x",
         "yes | head -n 3; yes a b | head -n 2",
+        "cksum fruit.txt numbers.txt; cksum < table.csv; printf '' | cksum; seq 60000 | cksum; cksum none fruit.txt; echo $?",
+        "sum fruit.txt; seq 9000 | sum; printf '' | sum",
     ]);
 }
 

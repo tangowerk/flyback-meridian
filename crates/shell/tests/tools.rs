@@ -100,6 +100,23 @@ fn patches() {
 }
 
 #[test]
+fn letters_of_old_mails() {
+    all(&[
+        ("uuencode a.txt b.txt", "begin 644 b.txt\n=87!P;&4@,R!R960*8F%N86YA(#$R('EE;&QO=PH`\n`\nend"),
+        ("uuencode bin new > u; echo Hello | cat - u > mail; uudecode mail; cmp bin new && echo same", "same"),
+        ("uudecode u; echo $?; uudecode -f u; uudecode -o - u | xxd -p; uudecode -o other u; echo oth*", "uudecode: new is there already. -f replaces it, -o name gives another one\n1\n01020300ff\nother"),
+        ("seq 5000 > n; uuencode n m | uudecode; cmp n m && echo same", "same"),
+        ("printf 'begin 644 ../../evil\\n#86)C\\n`\\nend\\n' | uudecode; echo ev*; cat evil", "evil\nabc"),
+        ("printf 'begin 644 ..\\n' | uudecode", "uudecode: .. isn't a name for a file. -o name gives another one"),
+        ("printf 'begin 644 short\\n#86)C\\n' | uudecode; ls short", "uudecode: it ends too early\nls: ~/w/short: not found"),
+        ("printf 'begin 644 a b\\nMé\\n' | uudecode; uudecode a.txt", "uudecode: that isn't as it should be\nuudecode: there is no line begin 644 name"),
+        ("sed -i 'w x' a.txt u", "sed: w and -i go together only for one file"),
+        ("sed 'w a.txt' a.txt; cat a.txt", "sed: w a.txt: is being read by the same line\napple 3 red\nbanana 12 yellow"),
+        ("sed w a.txt", "sed: w: into which file?"),
+    ]);
+}
+
+#[test]
 fn calculator() {
     all(&[
         ("echo '2^100; -7/2; -7%3; scale=5; 10/3; 2^-3; 1.5*1.25; .5; -0.50; sqrt(2)' | bc", "1267650600228229401496703205376\n-3\n-1\n3.33333\n.12500\n1.875\n.5\n-.50\n1.41421"),
