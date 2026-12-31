@@ -8,11 +8,16 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+aes = "0.9"
+badline-core = { path = "../badline-core" }
 digest = "0.11"
 ed25519-dalek = { version = "3", default-features = false }
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 luneo-beam-app = { path = "../app" }
+luneo-beam-bluetooth = { path = "../bluetooth" }
 luneo-beam-control = { path = "../control" }
+luneo-beam-emu = { path = "../emu" }
+luneo-beam-emu-check = { path = "../emu-check" }
 luneo-beam-files = { path = "../files" }
 luneo-beam-games = { path = "../games" }
 luneo-beam-home = { path = "../beam" }
@@ -23,7 +28,6 @@ luneo-beam-proto = { path = "../proto" }
 luneo-beam-record = { path = "../record" }
 luneo-beam-remote = { path = "../remote" }
 luneo-beam-saves = { path = "../saves" }
-luneo-beam-scene = { path = "../scene" }
 luneo-beam-secure = { path = "../secure" }
 luneo-beam-sftp = { path = "../sftp" }
 luneo-beam-shell = { path = "../shell" }

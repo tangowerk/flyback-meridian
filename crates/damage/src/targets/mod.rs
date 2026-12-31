@@ -2,10 +2,12 @@
 
 use crate::Target;
 
+mod bluetooth;
 mod disks;
 mod files;
 mod media;
 mod net;
+mod play;
 mod shell;
 mod smb;
 mod ssh;
@@ -15,7 +17,7 @@ mod usb;
 const KB: usize = 1 << 10;
 const MB: usize = 1 << 20;
 
-pub static ALL: &[&[Target]] = &[usb::ALL, disks::ALL, files::ALL, smb::ALL, ssh::ALL, net::ALL, terms::ALL, media::ALL, shell::ALL];
+pub static ALL: &[&[Target]] = &[usb::ALL, disks::ALL, files::ALL, smb::ALL, ssh::ALL, net::ALL, terms::ALL, media::ALL, shell::ALL, bluetooth::ALL, play::ALL];
 
 pub fn all() -> impl Iterator<Item = &'static Target> {
     ALL.iter().flat_map(|a| a.iter())

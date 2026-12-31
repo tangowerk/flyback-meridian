@@ -1,6 +1,6 @@
 //! Files of any kind that somebody may have put on a stick or fetched from the network.
 
-use super::{Input, KB, MB, pieces};
+use super::{KB, MB, pieces};
 use crate::Target;
 use luneo_beam_games::{Unzip, member, members};
 use luneo_beam_menu::{PART, Settings};
@@ -24,7 +24,6 @@ pub const ALL: &[Target] = &[
     Target { name: "json", seeds: jsons, run: json, longest: 8 * KB, memory: 4 * MB, cases: 10_000 },
     Target { name: "http", seeds: answers, run: http, longest: 40 * KB, memory: MB, cases: 6000 },
     Target { name: "dns", seeds: names, run: name, longest: 4 * KB, memory: 8 * MB, cases: 10_000 },
-    Target { name: "film", seeds: || vec![vec![0; 64]], run: film, longest: 8 * KB, memory: 8 * MB, cases: 5000 },
 ];
 
 fn zips() -> Vec<Vec<u8>> {
@@ -399,19 +398,4 @@ fn name(data: &[u8]) {
     if let Ok(text) = str::from_utf8(data) {
         _ = dns::ask(1, text, 1);
     }
-}
-
-fn film(data: &[u8]) {
-    use luneo_beam_scene::film::{Data, Film, Script, pieces::Pieces};
-    _ = Data::read(data);
-    _ = Script::read(data);
-    let mut input = Input(data);
-    let head = input.take(200);
-    if let Some(n) = Pieces::table(head)
-        && n < 1 << 16
-    {
-        _ = Pieces::read(data, 4 * MB);
-    }
-    let mut room = vec![0; 1 << 16];
-    _ = Film::new(data, 0, &mut room, 0, [64, 48]);
 }

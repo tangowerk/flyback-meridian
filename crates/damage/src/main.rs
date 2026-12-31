@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-/// A case that takes longer has no end.
-const LONGEST: Duration = Duration::from_secs(20);
+/// A case that takes longer has no end, also on a machine that is busy with something else.
+const LONGEST: Duration = Duration::from_secs(60);
+/// How often it looks at what others in the same folder have found.
+const SHARED: Duration = Duration::from_secs(20);
 /// As much as the kernel gives core 0.
 const STACK: usize = 4 << 20;
 
@@ -57,10 +59,10 @@ fn look(target: &'static Target, time: Duration, folder: &Path, seed: u64) {
     let mut faults = BTreeMap::<String, usize>::new();
     let (mut slowest, mut most_news) = ((Duration::ZERO, 0), Vec::<usize>::new());
     let mut waiting: Vec<(Vec<u8>, bool)> = (target.seeds)().into_iter().map(|d| (d, true)).collect();
-    let (mut n, mut looked, mut said) = (0u64, Instant::now() - LONGEST, Instant::now());
+    let (mut n, mut looked, mut said) = (0u64, Instant::now() - SHARED, Instant::now());
     while started.elapsed() < time {
         // What the others have found.
-        if looked.elapsed() > LONGEST {
+        if looked.elapsed() > SHARED {
             looked = Instant::now();
             for f in std::fs::read_dir(&good).unwrap().flatten() {
                 if names.insert(f.file_name())

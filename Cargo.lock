@@ -670,11 +670,16 @@ version = "0.1.0"
 name = "luneo-beam-damage"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "badline-core",
  "digest",
  "ed25519-dalek",
  "embedded-sdmmc",
  "luneo-beam-app",
+ "luneo-beam-bluetooth",
  "luneo-beam-control",
+ "luneo-beam-emu",
+ "luneo-beam-emu-check",
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-home",
@@ -685,7 +690,6 @@ dependencies = [
  "luneo-beam-record",
  "luneo-beam-remote",
  "luneo-beam-saves",
- "luneo-beam-scene",
  "luneo-beam-secure",
  "luneo-beam-sftp",
  "luneo-beam-shell",

@@ -6,6 +6,8 @@
 
 #[path = "../../net/tests/common/mod.rs"]
 mod cable;
+#[path = "../../bluetooth/tests/chip/mod.rs"]
+mod chip;
 #[path = "../../shell/tests/common/mod.rs"]
 mod common;
 pub mod memory;
@@ -49,6 +51,11 @@ pub fn listen() {
         let text = info.payload_as_str().unwrap_or("?");
         WHERE.replace(format!("{place}: {text}"));
     }));
+}
+
+/// Whether the last panic was in this file or folder.
+fn was_in(place: &str) -> bool {
+    WHERE.with_borrow(|w| w.split(": ").next().is_some_and(|w| w.contains(place)))
 }
 
 /// Why it is wrong, if it is.
