@@ -1,6 +1,6 @@
 # Build
 
-Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
+Needs Rust with the target `aarch64-unknown-none` and the component `llvm-tools`; for the helper for https clang, or gcc for ARM (`aarch64-linux-gnu-gcc`), without any library: `scripts/c-compiler.sh` takes the first that is there; for the card image curl, mtools, dosfstools and sfdisk; for the tests QEMU 9
 or later and dtc. `scripts/build.sh` works with a profile of how the emulators run ([crates/kernel/profile](../crates/kernel/profile/README.md)): it says how much of
 it fits, and a kernel without it is only slower.
 
@@ -13,6 +13,7 @@ scripts/smb_test.py         # storage in the network, with a Samba of its own th
 scripts/usb-qemu-test.py    # the USB driver with sticks, disks, controllers and keyboards that QEMU makes up
 scripts/ssh_test.py         # the shell over SSH with the real ssh, scp and sftp, without a Pi
 scripts/damage-all.py 600 8  # looks 10 minutes on 8 processors for damaged input that does harm (crates/damage); cargo test tries some thousand cases
+scripts/arm-test.sh         # translated code and the cryptography of https on a made-up ARM processor (qemu-user)
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/stories.sh          # fetches Zork I to III for the image, and checks their sums
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film

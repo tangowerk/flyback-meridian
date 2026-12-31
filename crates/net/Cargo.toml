@@ -15,7 +15,6 @@ smoltcp = { version = "0.14", default-features = false, features = ["alloc", "me
 
 [dev-dependencies]
 luneo-beam-tls = { path = "../tls" }
-rustls = { version = "=0.23.49", default-features = false, features = ["std", "tls12"] }
-rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc", "tls12"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 smoltcp = { version = "0.14", default-features = false, features = ["auto-icmp-echo-reply"] }
 sunset = { path = "../../vendor/sunset", features = ["std"] }

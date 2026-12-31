@@ -15,18 +15,20 @@ mod lock;
 pub mod noise;
 mod provider;
 mod trust;
+#[cfg(test)]
+mod vectors;
 
 use alloc::{string::ToString, sync::Arc, vec, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use core::time::Duration;
 
 pub use rustls::pki_types::TrustAnchor;
+use ring::digest::{SHA256, digest};
 use rustls::client::{Resumption, UnbufferedClientConnection};
 use rustls::pki_types::{ServerName, UnixTime};
 use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, UnbufferedStatus};
 use rustls::{AlertDescription, CertificateError, ClientConfig, Error, RootCertStore};
-use sha2::{Digest, Sha256};
 use luneo_beam_secure::{Answer, Ask, MOST_CALLS, MOST_PART, PRINT, Stage, What, Why};
 
 /// Encrypted bytes that wait for the rest of their record or message. The longest message (a chain of certificates) has 64 KB.
@@ -238,7 +240,7 @@ impl Call {
         // Nothing was said before the greeting is over, so all of it is of this turn.
         if self.tells && stage != Stage::Opening {
             let shown = self.line.peer_certificates().and_then(|c| c.first()).ok_or(Error::NoCertificatesPresented)?;
-            plain.splice(..0, Sha256::digest(shown));
+            plain.splice(..0, digest(&SHA256, shown).as_ref().iter().copied());
             self.tells = false;
         }
         Ok(stage)

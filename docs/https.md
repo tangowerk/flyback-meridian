@@ -15,7 +15,7 @@ The file comes with the card image, with updates and with `scripts/apps.sh`. Wit
 
 ## What is checked
 
-- TLS 1.2 and 1.3, nothing older. AES-GCM, ChaCha20 (with 1.3), key exchange with X25519, P-256 or P-384.
+- TLS 1.2 and 1.3, nothing older. ChaCha20 or AES-GCM, key exchange with X25519, P-256 or P-384, in this order: what the Pi's processor does quickest comes first, and the server chooses.
 - The certificate: signed by one of the roots that Mozilla trusts, through a chain that is allowed to do this (dates, purpose, depth, limits for names), for the name that was called. No SHA-1, no RSA under
   2048 bits, no name that is only in the old field. There is no switch that turns this off.
 - Gemini is the one exception (`What::Trust`, only the shell's [`gemini`](classics.md#gemini) asks for it): its servers make their certificates themselves, so any is taken if the server has the key for it, and the shell compares its
@@ -24,12 +24,12 @@ The file comes with the card image, with updates and with `scripts/apps.sh`. Wit
 
 ## What it doesn't promise
 
-- **The cryptography is a pre-release.** [rustls](https://github.com/rustls/rustls) does TLS itself and judges certificates; it is widely used. What it calculates with is
-  [rustls-rustcrypto](https://github.com/RustCrypto/rustls-rustcrypto) 0.1.0-pre.0, which ties RustCrypto's crates to it. Its authors call it unfinished, nobody has audited it, and its
-  interface may change with every version. It was chosen as it is Rust from end to end, builds without a C compiler and an operating system, and as its parts do SSH in Beam already. We have read it, and what
-  we found is closed in `crates/tls/src/provider.rs`. That is no audit. For the weather, a radio station or a download it will do; think twice before you put a password through it that matters.
+- **Nobody has audited Beam's part.** [rustls](https://github.com/rustls/rustls) does TLS itself and judges certificates, [ring](https://github.com/briansmith/ring) calculates; both are released
+  and widely used. What carries the bytes between them and the network is ours, and so are two changes of how ring is built ([vendor/ring](../vendor/ring/README.md)), none of what it calculates.
+- **Nothing here is made for computers of the future** (post-quantum key exchange): ring has none. Whoever records a line today may read it when such a computer exists.
 - **Withdrawn certificates aren't noticed.** Beam asks nobody whether one was revoked. It is believed until it expires.
 - **The time isn't proven.** The router's answer isn't signed (SNTP). Whoever controls your network can turn the clock back, and then an expired certificate holds again.
+- **Random numbers come from the Pi's chip and nowhere else.** Each question to the helper brings 32 fresh bytes. If the chip gives none there is no https: `no https: the chip gives no random numbers`.
 - **The roots are as old as your Beam.** They are built into the helper. A root that is new or has lost its trust gets here with an update.
 - **Weather and the search for stations go on without https** if Beam itself can't do it: no time yet, or no helper. Whoever listens then reads the place, or the words of the search. A bad certificate is
   never a reason for that. Stations with `https://` never go on without.
@@ -57,7 +57,9 @@ C64 with one picture ahead and the Amiga with two. In none of these was a pictur
 | four of them, 17 MB/s together | 13.1 | 11.3 | 6.1 | 1.0 |
 | 100 greetings in a second, each with a new server, four at a time | 12.8 | 11.0 | not measured | 0.3 |
 
-One greeting after the other, with the page and the end of the line, takes 20 to 23 ms, with a server that is known 15 to 18 ms.
+That was with the cryptography of Beam 0.1.0. With ring, on 2026-12-31 on a Raspberry Pi 4 with 8 GB and nothing beside it: 50 greetings one after the other, each with a page and the end of the line, take
+14 to 15 ms each, with a server that is known 13 to 14. The helper itself works for 1.8 ms of that, or 0.9, against 4.7 and 1.2 before. A page of 10 MB takes 0.36 s instead of 0.50. The longest
+question to the helper that we have seen is 13 ms: public servers whose certificates are signed with P-384.
 
 ## For apps
 
@@ -67,12 +69,13 @@ sentence for people; it begins with `no https: ` if it is Beam that can't. `Wish
 
 ## Changing a version
 
-rustls, the provider and the roots are pinned to the last digit in `crates/tls/Cargo.toml`. To raise one:
+rustls, ring and the roots are pinned to the last digit in `crates/tls/Cargo.toml`. To raise one:
 
-1. Read its release notes, and the difference of the provider's source. Look whether the three things that `provider.rs` closes are still as it says there.
+1. Read its release notes. For ring: `vendor/ring/README.md`, the same version in `vendor/ring`, `crates/tls` and `crates/https`.
 2. `cargo update` in the root and in `crates/https`, both lock files belong into the commit.
-3. `cargo test -p luneo-beam-tls`: made-up chains with one fault each, damaged and cut-off records.
+3. `cargo test -p luneo-beam-tls`: made-up chains with one fault each, damaged and cut-off records, a server that is OpenSSL, and what ring calculates against what OpenSSL does. `scripts/arm-test.sh`
+   runs the same with the code that the Pi takes.
 4. `cargo run -p luneo-beam-tls --example look -- badssl.com expired.badssl.com wrong.host.badssl.com ...`: real servers, from the PC.
 5. `scripts/qemu-test.py https`: the helper in its cage, also one that crashes.
 
-Another provider is one line, `base` in `provider.rs`. Raise the roots before every release.
+What is offered, and in which order, is said in `provider.rs`. Raise the roots before every release.

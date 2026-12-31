@@ -58,16 +58,14 @@ extern "C" fn answer(asked: *const u8, len: usize) -> Answer {
     Answer { at: out.as_ptr(), len: out.len() }
 }
 
-/// Where RustCrypto's crates take their random numbers from.
-#[unsafe(no_mangle)]
-unsafe extern "Rust" fn __getrandom_v03_custom(dest: *mut u8, len: usize) -> Result<(), getrandom::Error> {
-    // SAFETY: the caller's promise; zeros first, as it may be uninitialized.
-    let out = unsafe {
-        dest.write_bytes(0, len);
-        core::slice::from_raw_parts_mut(dest, len)
-    };
+// ring's only source of random numbers here: those that the kernel has sent, or none.
+getrandom::register_custom_getrandom!(chip);
+fn chip(out: &mut [u8]) -> Result<(), getrandom::Error> {
     if noise::fill(out) { Ok(()) } else { Err(getrandom::Error::UNSUPPORTED) }
 }
+
+// ring looks at this once, when it is compiled, and never at the processor. The Pi 4 has none of these.
+const _: () = assert!(!cfg!(any(target_feature = "aes", target_feature = "sha2", target_feature = "sha3")));
 
 #[cfg(feature = "probe")]
 fn misbehave(asked: &[u8]) {

@@ -3,7 +3,7 @@
 
 use luneo_beam_home::{Door, Ipv4Addr, LineId, Link, Net, News, SocketAddrV4, Stage, Way};
 use luneo_beam_net::Lines;
-use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
+use smoltcp::iface::{Config, Interface, PollIngressSingleResult, PollResult, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::{raw, tcp};
 use smoltcp::time::Instant;
@@ -111,10 +111,12 @@ impl Both {
             NOW.set(now() + 1000);
             let at = Instant::from_micros(now() as i64);
             let Self { lines, here, there, door } = self;
-            here.interface.poll(at, &mut here.card, &mut here.sockets);
+            // What came in is only answered after the lines had their turn.
+            while !matches!(here.interface.poll_ingress_single(at, &mut here.card, &mut here.sockets), PollIngressSingleResult::None) {}
             lines.poll(&mut here.interface, &mut here.sockets, door);
             lines.poll(&mut here.interface, &mut here.sockets, door);
-            here.interface.poll(at, &mut here.card, &mut here.sockets);
+            here.interface.poll_maintenance(at);
+            while here.interface.poll_egress(at, &mut here.card, &mut here.sockets) != PollResult::None {}
             there.interface.poll(at, &mut there.card, &mut there.sockets);
         }
     }

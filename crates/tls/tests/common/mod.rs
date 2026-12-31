@@ -44,7 +44,8 @@ impl rustls::server::ResolvesServerCert for Always {
 pub const BOTH: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13, &rustls::version::TLS12];
 
 pub fn server(certificates: &str, key: &str, versions: &[&'static SupportedProtocolVersion]) -> Arc<ServerConfig> {
-    let provider = rustls_rustcrypto::provider();
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
     let key = provider.key_provider.load_private_key(PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(file(&format!("{key}.key"))))).unwrap();
     let key = Arc::new(CertifiedKey::new(chain(certificates), key));
     Arc::new(ServerConfig::builder_with_provider(Arc::new(provider)).with_protocol_versions(versions).unwrap().with_no_client_auth().with_cert_resolver(Arc::new(Always(key))))

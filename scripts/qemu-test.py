@@ -1807,7 +1807,10 @@ def asker(wait, port):
 
     def ask(line, want):
         # On a busy computer the card alone may take ten times as long as usual.
-        assert answered(line, want, 60), f"{line}: not {want}, but {wait.log().rpartition(f'WORLD {line} = ')[2][:300].splitlines()[:1]}"
+        begin = len(wait.log())
+        if not answered(line, want, 60):
+            others = [l.partition(" = ")[2].strip() for l in wait.log()[begin:].splitlines() if l.startswith(f"WORLD {line} = ")]
+            raise AssertionError(f"{line}: not {want}, but {others or 'no answer'}")
 
     return answered, ask
 
@@ -8075,14 +8078,22 @@ def modems(server, qmp_path, wait, port):
             there.settimeout(60)
             there.sendall(b"Welcome.\r\nYour name? ")
             said = b""
-            if name.startswith("pc"):
-                # It is heard once its modem has come to terms with the other one.
+            pc, end = name.startswith("pc"), time.monotonic() + 120
+            if pc:
+                # It is heard once its modem has come to terms with the other one: by the PC's clock, which goes slower on a busy computer.
                 time.sleep(20)
                 press(*typed("kim"), ENTER)
-            while not said.endswith(b"kim\r" if name.startswith("pc") else b"Your name? "):
-                some = there.recv(1000)
+                there.settimeout(15)
+            while not said.endswith(b"kim\r" if pc else b"Your name? "):
+                try:
+                    some = there.recv(1000)
+                except TimeoutError:
+                    assert pc and time.monotonic() < end, f"it only says {said}"
+                    press(*typed("kim"), ENTER)
+                    continue
                 assert some, said
                 said += some
+            there.settimeout(60)
             screenshot(qmp_path, f"qemu-modems-{name.split('/')[0]}")
             press("m6", "@1")
             # The game is over, and so is the call.

@@ -1,0 +1,105 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index f445e181..9bdcbe44 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -183,62 +183,6 @@ wasm32_unknown_unknown_js = ["getrandom/js"]
+ name = "ring"
+ path = "src/lib.rs"
+ 
+-[[test]]
+-name = "aead_tests"
+-path = "tests/aead_tests.rs"
+-
+-[[test]]
+-name = "agreement_tests"
+-path = "tests/agreement_tests.rs"
+-
+-[[test]]
+-name = "constant_time_tests"
+-path = "tests/constant_time_tests.rs"
+-
+-[[test]]
+-name = "digest_tests"
+-path = "tests/digest_tests.rs"
+-
+-[[test]]
+-name = "ecdsa_tests"
+-path = "tests/ecdsa_tests.rs"
+-
+-[[test]]
+-name = "ed25519_tests"
+-path = "tests/ed25519_tests.rs"
+-
+-[[test]]
+-name = "error_tests"
+-path = "tests/error_tests.rs"
+-
+-[[test]]
+-name = "hkdf_tests"
+-path = "tests/hkdf_tests.rs"
+-
+-[[test]]
+-name = "hmac_tests"
+-path = "tests/hmac_tests.rs"
+-
+-[[test]]
+-name = "pbkdf2_tests"
+-path = "tests/pbkdf2_tests.rs"
+-
+-[[test]]
+-name = "quic_tests"
+-path = "tests/quic_tests.rs"
+-
+-[[test]]
+-name = "rand_tests"
+-path = "tests/rand_tests.rs"
+-
+-[[test]]
+-name = "rsa_tests"
+-path = "tests/rsa_tests.rs"
+-
+-[[test]]
+-name = "signature_tests"
+-path = "tests/signature_tests.rs"
+-
+ [dependencies.cfg-if]
+ version = "1.0.0"
+ default-features = false
+@@ -292,3 +236,7 @@ codegen-units = 1
+ debug = 0
+ debug-assertions = false
+ rpath = false
++
++# luneo-beam: what newer compilers remark. As a crate from crates.io nobody would hear of it.
++[lints.rust]
++mismatched_lifetime_syntaxes = "allow"
+diff --git a/build.rs b/build.rs
+index 9843ad8a..38fee12a 100644
+--- a/build.rs
++++ b/build.rs
+@@ -242,6 +242,8 @@ impl AsmTarget {
+ /// Operating systems that have the same ABI as Linux on every architecture
+ /// mentioned in `ASM_TARGETS`.
+ const LINUX_ABI: &[&str] = &[
++    // luneo-beam: the assembler code asks nothing of an operating system.
++    "none",
+     "android",
+     "dragonfly",
+     "freebsd",
+@@ -602,6 +604,16 @@ fn configure_cc(c: &mut cc::Build, target: &Target, c_root_dir: &Path, include_d
+         }
+     }
+ 
++    // luneo-beam: no C library, only the headers that belong to the compiler, and nothing that a distribution switches on for its programs.
++    if target.os == "none" {
++        if compiler.is_like_clang() {
++            let _ = c.flag("-nostdlibinc");
++        }
++        let _ = c.flag("-ffreestanding");
++        let _ = c.flag("-fno-stack-protector");
++        let _ = c.define("RING_CORE_NOSTDLIBINC", "1");
++    }
++
+     if target.force_warnings_into_errors {
+         c.warnings_into_errors(true);
+     }
