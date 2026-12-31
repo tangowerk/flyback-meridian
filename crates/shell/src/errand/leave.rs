@@ -313,6 +313,7 @@ impl Leave {
             Way::Udp(None) | Way::Tcp(_) => true,
             Way::Trust { .. } => matches!(self.command, "gopher" | "gemini"),
             Way::Private { .. } => matches!(self.command, "news" | "irc" | "ftp"),
+            Way::Tls { .. } => self.command == "art",
             _ => false,
         }
     }
@@ -339,7 +340,7 @@ impl Leave {
 
     pub fn tell(&self, tell: &Tell) -> bool {
         match tell {
-            Tell::Cells(_) => self.has_screen(),
+            Tell::Cells(cells) => self.has_screen() || self.command == "art" && !cells.open,
             Tell::Rescue(..) => self.command == "ed",
             Tell::Bells(_) => self.command == STORY,
             Tell::Question(..) => matches!(self.kind, Kind::Saves | Kind::Carries),

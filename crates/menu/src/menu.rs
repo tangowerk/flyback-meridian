@@ -1854,10 +1854,10 @@ impl Menu {
                     Some(left) => p.note("on trial", format_args!("{left} s left")),
                     None => p.note(&plain(&facts.around.name), format_args!("{}", if place.has_cable { "" } else { "no cable" })),
                 }
-                for i in 0..place_rows(place) {
+                for (i, name) in PLACE.into_iter().enumerate().take(place_rows(place)) {
                     let value = match i {
                         0 => {
-                            let y = p.row(i, i == self.row, PLACE[i]);
+                            let y = p.row(i, i == self.row, name);
                             p.choice(i, y, format_args!("{}", if place.is_fixed { "by hand" } else { "DHCP" }));
                             continue;
                         }
@@ -1865,11 +1865,11 @@ impl Menu {
                         2 => &place.gateway,
                         3 => &place.names,
                         _ => {
-                            p.row(i, i == self.row, if place.left.is_some() { PLACE[i] } else { ASK_AGAIN });
+                            p.row(i, i == self.row, if place.left.is_some() { name } else { ASK_AGAIN });
                             continue;
                         }
                     };
-                    let y = p.row(i, i == self.row, PLACE[i]);
+                    let y = p.row(i, i == self.row, name);
                     if value.is_empty() { p.faint(y, format_args!("none")) } else { p.value(y, format_args!("{value}")) }
                 }
             }

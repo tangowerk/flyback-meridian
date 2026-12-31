@@ -460,7 +460,7 @@ impl Errand {
     }
 
     async fn may_call(&mut self, way: &Way) -> bool {
-        let (Way::Tcp(to) | Way::Private { to, .. } | Way::Trust { to, .. }) = way else { return true };
+        let (Way::Tcp(to) | Way::Tls { to, .. } | Way::Private { to, .. } | Way::Trust { to, .. }) = way else { return true };
         let link = self.link().await;
         let may = self.ways.may_call(*to, link.as_ref()) || self.leave.may_ask() && self.asks("At home", &format!("A server out there leads to {to}, into the network at home. Go there?"), &["No", "Go there"]).await == Some(1);
         if may {

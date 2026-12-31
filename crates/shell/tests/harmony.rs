@@ -64,7 +64,7 @@ fn at(command: &str) -> At {
         "du" | "df" | "tree" | "stat" | "file" | "free" | "hostname" | "cal" | "date" | "history" | "man" | "which" | "type" => TELLS,
         "intro" => Typed("a toy"),
         "sound" => Typed("plays each of them by its name; the page plays one when it is set"),
-        "key" | "scp" | "telnet" | "ping" | "traceroute" | "nslookup" | "dig" | "curl" | "wget" | "nc" | "weather" | "radio" | "ftp" | "tftp" | "finger" | "whois" => AWAY,
+        "key" | "scp" | "telnet" | "ping" | "traceroute" | "nslookup" | "dig" | "curl" | "wget" | "nc" | "weather" | "radio" | "ftp" | "tftp" | "finger" | "whois" | "art" => AWAY,
         "irc" => Typed("one talks there, and talking wants a keyboard"),
         "gemini" => Typed("Gopher goes there, too: it is on its first page"),
         "echo" | "grep" | "sed" | "awk" | "head" | "tail" | "from" | "sort" | "uniq" | "cut" | "paste" | "fold" | "tr" | "tac" | "rev" | "nl" | "wc" | "tee" | "comm" | "cmp" | "diff" | "hex" | "xxd" | "od" | "strings"

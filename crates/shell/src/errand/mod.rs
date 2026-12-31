@@ -1,4 +1,4 @@
-//! Commands of Beam that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `ed`, `patch`, `cpio` and text adventures. All of them are
+//! Commands of Beam that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `ed`, `patch`, `cpio` and text adventures. All of them are
 //! in one program, `/apps/commands.app` (crates/commands), that comes with the kernel as the helper for https does.
 //!
 //! Their code is the same as if they were built in: it has a `Ctx`, a `Port` and a `World`. `there` makes these for them inside of the program, and says with one call of

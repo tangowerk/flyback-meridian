@@ -176,7 +176,7 @@ A game that was started has a line in the shell that says what became of it: it 
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
 states are in `/c64/states`, and `run` starts one from there.
 
-A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `cpio`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, and the player of [text adventures](stories.md). Nothing about them is different, and nobody is asked for
+A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `cpio`, `art`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, and the player of [text adventures](stories.md). Nothing about them is different, and nobody is asked for
 anything. The file comes with the image and with updates, and belongs to its kernel: if it is missing, or is another one, they say so, and all else works.
 They run as [programs](tools.md) do, so they need what those need. On a Pi with 1 GB there is no memory for them while a [recording](record.md) runs: `ed: a recording has the memory for programs`. Beside eight
 other programs there is no room for one more: `ed: too many programs run already`. Stop the recording, or one of the others, and type it again.
@@ -197,6 +197,8 @@ More about pairing, BBS systems and safety: [network.md](network.md).
   http and [https](https.md), and there is no switch to accept a wrong certificate. Whoever types an address may call devices at home, too; a server out there can't lead to them.
 - **The old services**: `gopher` for menus and texts from before the web, `gemini` for its younger brother, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
+- **A picture each day**: `art` shows a painting made of letters, with who has painted it: see [classics.md](classics.md#art).
+- **The own address**: `ip` shows it, `ip set` gives a fixed one, on trial at first: see [network.md](network.md#the-address).
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
 - **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Beam keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`
   changes it. Apps never reach the devices at home, only the world outside. An app by others asks again when there is a new version of it.

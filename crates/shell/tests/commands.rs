@@ -704,7 +704,7 @@ fn lines_from_before() {
     // Switched on again, and quicker than the card.
     w = d.world;
     w.slow = 40;
-    let mut d = Desk { shell: luneo_beam_shell::Shell::new(luneo_beam_shell::Layout::German, "/home"), world: w, columns: 80, now: 0 };
+    let mut d = Desk { shell: luneo_beam_shell::Shell::new(luneo_beam_shell::Layout::German, "/home"), world: w, columns: 80, after: None, now: 0 };
     d.shell.text("echo three\n");
     d.settle();
     for line in ["echo three", "history", "echo two", "echo one", "echo one"] {
@@ -892,7 +892,7 @@ fn it_switches_off() {
 fn a_stranger_is_helped() {
     let mut d = Desk::new(Fake::new(), "/games", 40);
     let all = d.run("help");
-    assert!(all.lines().count() < 55 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat less edit vi mc\n         cp mv rm mkdir rmdir touch\n         mkdisk hdimage unzip"), "{all}");
+    assert!(all.lines().count() < 58 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat less edit vi mc\n         cp mv rm mkdir rmdir touch\n         mkdisk hdimage unzip"), "{all}");
     for (line, said) in [
         ("cd /; dir -d /games", "/games"),
         ("pause", "pause: no such command. Here it is freeze: stop the running game or app for a while"),

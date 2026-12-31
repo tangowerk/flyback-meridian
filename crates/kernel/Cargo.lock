@@ -848,6 +848,7 @@ dependencies = [
  "luneo-beam-games",
  "luneo-beam-home",
  "luneo-beam-modem",
+ "luneo-beam-pictures",
  "luneo-beam-sftp",
  "luneo-beam-story",
  "luneo-beam-systems",

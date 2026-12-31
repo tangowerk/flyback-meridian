@@ -562,7 +562,14 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             return outside(ctx, args, input).await;
         }
-        "patch" | "cpio" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
+        // A file goes there as if it came through the pipe: the program outside gets to no file.
+        "art" if args.words.first().is_some_and(|w| !w.text.contains("://")) => {
+            args.at_most(1)?;
+            let file = ctx.find(&ctx.whole(&args.words.remove(0).text)).await?;
+            let input = streams::Files::large(ctx, &file)?;
+            return outside(ctx, args, Some(input)).await;
+        }
+        "art" | "patch" | "cpio" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
         "cmp" => {
             args.at_most(2)?;
             let mut named = Vec::new();

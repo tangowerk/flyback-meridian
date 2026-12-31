@@ -117,3 +117,19 @@ printf 'user kim secret\ncd in\nput a.txt\n' | ftp nas
 ```
 
 The line for a file always goes from here to there (passive), and always to the computer that was called: the address that a server says for it is ignored, only its port counts. FTP with TLS isn't there; `scp` has encryption.
+
+## Art
+
+`art` shows a picture made of letters, in colour and as wide as the screen has room, another one each day. It is an oil painting of the [Cleveland Museum of Art](https://www.clevelandart.org/open-access), which gives away the pictures of its works that
+nobody has rights to any more (Creative Commons Zero) and lets programs ask for them. Below it stand its title, who has painted it, and where the museum tells more. Only what the museum calls CC0 is shown.
+
+| | |
+|---|---|
+| `art` | the one of the day |
+| `art -r` | any other one |
+| `art -o` | one that was drawn for Beam, without the network. It is there, too, if the museum can't be reached, and says why |
+| `art FILE` | makes letters of a picture (JPEG, PNG, GIF, BMP, IFF), or shows a drawing for terminals (`.ans`, `.asc`) in its colours, with title and artist if the file has them (SAUCE) |
+| `art https://example.org/cat.jpg` | the same with one from the web |
+| `art -p` | the letters without colours, as in a pipe: `art \| cat` |
+
+The museum hears which painting is wanted, and as with every server your address; nothing else about you or the device.
