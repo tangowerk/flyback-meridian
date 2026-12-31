@@ -95,7 +95,7 @@ fn anything(seed: u64) {
                 14 | 15 => {
                     let spot = [None, Some(BarSpot::Ground), Some(BarSpot::Title(dice(7))), Some(BarSpot::Entry(dice(12)))][dice(4)];
                     match dice(9) {
-                        0 => d.shell.menu_key(),
+                        0 => d.shell.menu_key(dice(2) == 0),
                         1 => d.shell.set_over(dice(3) == 0),
                         2 => d.shell.call_bar(),
                         3 => d.shell.leave_bar(),

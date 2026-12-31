@@ -717,9 +717,9 @@ impl World for Fake {
         Ok(())
     }
 
-    fn reset(&mut self) -> Result<(), Fault> {
+    fn reset(&mut self, new_disk: bool) -> Result<(), Fault> {
         self.guest.as_ref().ok_or(Fault::NoGuest)?;
-        self.resets += 1;
+        self.resets += if new_disk { 100 } else { 1 };
         Ok(())
     }
 
@@ -798,6 +798,10 @@ impl World for Fake {
 
     fn settings(&self) -> &'static [&'static str] {
         &["volume", "keyboard", "brightness", "scanlines", "drive-sound", "show-mode"]
+    }
+
+    fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
+        (vec![("288p50", 5008), ("576i50", 5000)], Some(0))
     }
 
     fn outputs(&self) -> (bool, bool) {

@@ -33,6 +33,7 @@ mod info;
 mod keys;
 mod less;
 mod marks;
+mod menus;
 mod more;
 mod net;
 mod pack;

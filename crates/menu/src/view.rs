@@ -3,25 +3,41 @@
 //! Laid out in large pixels, about 320x240 to 426x288 on every screen, so that no line of a letter is a single line of an
 //! interlaced picture, which would flicker.
 
-use crate::{Button, Image};
+use crate::{Button, Image, column::Rail, icons::Icon};
 use alloc::{sync::Arc, vec::Vec};
 use core::fmt;
 use core::ops::Range;
 use luneo_beam_gpu::Look;
+use luneo_beam_home::BarSpot;
 use luneo_beam_saves::{THUMB, Thumb};
 
 pub(crate) static FONT: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
 pub const LETTER: i32 = 8;
 
-pub const ACCENT: u32 = 0xFFE6_8E0D;
+// All colours of the menu. Those of its grounds let a little of the picture through.
+pub const ACCENT: u32 = 0xFFFF_A820;
 pub const WHITE: u32 = 0xFFFF_FFFF;
-pub const LIGHT: u32 = 0xFFC8_C3B9;
-pub const DIM: u32 = 0xFF8C_8273;
-pub const PANEL: u32 = 0xD60A_0E16;
-pub const MARKED: u32 = 0xF046_2D0A;
+pub const LIGHT: u32 = 0xFFC4_CCE6;
+pub const DIM: u32 = 0xFF74_84B4;
+/// The edge with the menus, a page, the picture beside the menu of a program, and beside a page.
+pub const NIGHT: u32 = 0xFC07_0B22;
+pub const PANEL: u32 = 0xF60D_1638;
+pub const SHADE: u32 = 0x7302_040C;
+pub const DARK: u32 = 0xE406_0A1E;
+pub const MARKED: u32 = 0xFF1B_2C66;
 /// A row that the pointer is on.
-pub const HOVER: u32 = 0xE628_1E12;
-pub const LINE: u32 = 0xFF6E_5028;
+pub const HOVER: u32 = 0xFF13_2050;
+pub const LINE: u32 = 0xFF1B_2C66;
+/// Between a page and the picture.
+pub const EDGE: u32 = 0xFF3A_56A8;
+/// Letters on something bright.
+pub const INK: u32 = 0xFF08_0808;
+/// The buttons that are told in the last line, as they are on many controllers.
+const GREEN: u32 = 0xFF48_C060;
+const RED: u32 = 0xFFE8_5848;
+
+/// What something else may lie over without hiding anything.
+const GROUNDS: [u32; 5] = [PANEL, NIGHT, SHADE, DARK, EDGE];
 
 /// Text of limited length: what doesn't fit is cut off.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,6 +53,22 @@ impl<const N: usize> Text<N> {
 
     pub fn bytes(&self) -> &[u8] {
         &self.data[..self.len]
+    }
+
+    /// Letters that were whole, up to one that was cut in two.
+    pub fn as_str(&self) -> &str {
+        self.bytes().utf8_chunks().next().map_or("", |c| c.valid())
+    }
+
+    /// Something may be missing.
+    pub fn is_full(&self) -> bool {
+        self.len == N
+    }
+}
+
+impl<const N: usize> fmt::Debug for Text<N> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{:?}", self.as_str())
     }
 }
 
@@ -60,8 +92,9 @@ enum Kind {
     Fill { width: i32, height: i32 },
     /// Around the item's place, so far to each side.
     Ring { across: i32, down: i32 },
-    /// Place in the view's text.
-    Letters { start: usize, len: usize },
+    /// Place in the view's text, and how many large pixels one of the font is, across and down.
+    Letters { start: usize, len: usize, by: (i32, i32) },
+    Icon(Icon),
 }
 
 #[derive(Clone, Copy)]
@@ -93,7 +126,7 @@ impl Cover {
     }
 }
 
-const ITEMS: usize = 224;
+const ITEMS: usize = 256;
 /// Of them for the sign.
 const SIGN: usize = 3;
 
@@ -105,6 +138,8 @@ pub(crate) enum Spot {
     /// Less or more of what this row has.
     Side(usize, bool),
     Key(Button),
+    /// Of the menu itself, not of a page.
+    Bar(BarSpot),
 }
 
 pub struct View {
@@ -122,6 +157,8 @@ pub struct View {
     /// The sign that somebody controls, and where it is in large pixels: it names them, so it is for the TV set and not for a video.
     sign: Vec<Item>,
     signed: Rect,
+    /// Where the page is that is drawn here.
+    pub(crate) rail: Option<Rail>,
     /// Tip of the mouse pointer, in large pixels.
     pub(crate) pointer: Option<(i32, i32)>,
     /// Of what is under it the last one.
@@ -131,7 +168,7 @@ pub struct View {
 impl View {
     pub fn new(size: (usize, usize)) -> Self {
         let nothing = Item { x: 0, y: 0, colour: 0, kind: Kind::Fill { width: 0, height: 0 } };
-        Self { size, scale: scale(size), image: None, look: None, picture: None, sign: Vec::new(), signed: (0, 0, 0, 0), pointer: None, under: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
+        Self { size, scale: scale(size), image: None, look: None, picture: None, sign: Vec::new(), signed: (0, 0, 0, 0), rail: None, pointer: None, under: None, items: [nothing; ITEMS], count: 0, text: Text::new() }
     }
 
     /// Whether it was made for a screen of this size.
@@ -144,6 +181,21 @@ impl View {
         ((self.size.0 / self.scale.0) as i32, (self.size.1 / self.scale.1) as i32)
     }
 
+    /// Not one of the narrow modes, which have room for the menu alone.
+    pub(crate) fn is_fine(&self) -> bool {
+        self.scale.0 > 1
+    }
+
+    /// Pixels across in a large one.
+    pub(crate) fn across(&self) -> i32 {
+        self.scale.0 as i32
+    }
+
+    /// The pointer is there, in pixels.
+    pub(crate) fn point(&mut self, (x, y): (i32, i32)) {
+        self.pointer = Some((x / self.scale.0 as i32, y / self.scale.1 as i32));
+    }
+
     pub fn is_empty(&self) -> bool {
         self.image.is_none() && self.look.is_none() && self.count == 0 && self.sign.is_empty()
     }
@@ -153,10 +205,11 @@ impl View {
         let of = |i: &Item| match i.kind {
             Kind::Fill { width, height } => (i.x, i.y, width, height),
             Kind::Ring { across, down } => (i.x - across, i.y - down, 2 * across + 1, 2 * down + 1),
-            Kind::Letters { len, .. } => (i.x, i.y, len as i32 * LETTER, LETTER),
+            Kind::Letters { len, by, .. } => (i.x, i.y, len as i32 * LETTER * by.0, LETTER * by.1),
+            Kind::Icon(icon) => (i.x, i.y, icon.len() as i32, icon.len() as i32),
         };
         let picture = self.picture.as_ref().map(|(x, y, _)| (*x, *y, THUMB.0 as i32, THUMB.1 as i32));
-        !self.items[..self.count].iter().filter(|i| !ground || i.colour != PANEL).map(of).chain(picture).any(|r| meet(r, place))
+        !self.items[..self.count].iter().filter(|i| !ground || !GROUNDS.contains(&i.colour)).map(of).chain(picture).any(|r| meet(r, place))
     }
 
     /// The same for something else that is there, in pixels.
@@ -194,6 +247,26 @@ impl View {
         self.count + 20 + SIGN < ITEMS && self.text.len < 1500
     }
 
+    /// All that is written there.
+    #[cfg(test)]
+    pub(crate) fn words(&self) -> std::string::String {
+        let line = |i: &Item| match i.kind {
+            Kind::Letters { start, len, .. } => Some(std::str::from_utf8(&self.text.data[start..start + len]).unwrap().to_string()),
+            _ => None,
+        };
+        self.items[..self.count].iter().filter_map(line).collect::<Vec<_>>().join("|")
+    }
+
+    /// No text goes beyond the screen.
+    #[cfg(test)]
+    pub(crate) fn is_within(&self) -> bool {
+        let (w, h) = self.size();
+        self.items[..self.count].iter().all(|i| match i.kind {
+            Kind::Letters { len, by, .. } => i.x >= 0 && i.y >= 0 && i.x + len as i32 * LETTER * by.0 <= w && i.y + LETTER * by.1 <= h,
+            _ => true,
+        })
+    }
+
     fn push(&mut self, item: Item) {
         if let Some(place) = self.items.get_mut(self.count) {
             *place = item;
@@ -219,11 +292,45 @@ impl View {
 
     /// Returns where the text ends.
     pub fn text(&mut self, x: i32, y: i32, colour: u32, text: fmt::Arguments) -> i32 {
+        self.letters((x, y), (1, 1), colour, text)
+    }
+
+    /// The same with each pixel of the font so many large ones across and down.
+    pub(crate) fn letters(&mut self, (x, y): (i32, i32), by: (i32, i32), colour: u32, text: fmt::Arguments) -> i32 {
         let start = self.text.len;
         let _ = fmt::write(&mut self.text, text);
         let len = self.text.len - start;
-        self.push(Item { x, y, colour, kind: Kind::Letters { start, len } });
-        x + len as i32 * LETTER
+        self.push(Item { x, y, colour, kind: Kind::Letters { start, len, by } });
+        x + len as i32 * LETTER * by.0
+    }
+
+    pub(crate) fn icon(&mut self, x: i32, y: i32, colour: u32, icon: Icon) {
+        self.push(Item { x, y, colour, kind: Kind::Icon(icon) });
+    }
+
+    /// What the buttons do: `A play  B back  0 again`. A and B are drawn as on a controller, other keys on a small ground. Returns where it ends.
+    pub(crate) fn hints(&mut self, mut x: i32, y: i32, hints: &str) -> i32 {
+        for hint in hints.split("  ") {
+            let (key, what) = hint.split_once(' ').unwrap_or(("", hint));
+            match key {
+                "A" | "B" => {
+                    let colour = if key == "A" { GREEN } else { RED };
+                    for (down, high, width) in [(0, 11, 5), (1, 9, 7), (2, 7, 9), (3, 5, 11)] {
+                        self.fill(x + (11 - width) / 2, y + down, width, high, colour);
+                    }
+                    self.text(x + 2, y + 2, INK, format_args!("{key}"));
+                    x += 14;
+                }
+                "" => {}
+                _ => {
+                    let width = key.len() as i32 * LETTER + 4;
+                    self.fill(x, y, width, 11, LIGHT);
+                    x = self.text(x + 2, y + 2, INK, format_args!("{key}")) + 5;
+                }
+            }
+            x = self.text(x, y + 2, LIGHT, format_args!("{what}")) + LETTER;
+        }
+        x - LETTER
     }
 
     /// A place for the mouse. Returns whether the pointer is there.
@@ -299,6 +406,11 @@ impl View {
         let scale = self.scale.0;
         for item in items {
             let row = row - item.y;
+            let mut dots = |x: i32, count: i32, colour: u32| {
+                let end = |x: i32| (x.max(0) as usize * scale).min(line.len());
+                let (from, to) = (end(x), end(x + count));
+                line[from..to].fill(colour);
+            };
             match item.kind {
                 Kind::Fill { width, height } if (0..height).contains(&row) => {
                     let end = |x: i32| (x.max(0) as usize * scale).min(line.len());
@@ -316,16 +428,18 @@ impl View {
                         }
                     }
                 }
-                Kind::Letters { start, len } if (0..LETTER).contains(&row) => {
+                Kind::Letters { start, len, by: (across, down) } if (0..LETTER * down).contains(&row) => {
                     for (i, &c) in self.text.data[start..start + len].iter().enumerate() {
                         let letter = (c.wrapping_sub(b' ') as usize).min(94);
-                        let bits = FONT[letter * 8 + row as usize];
+                        let bits = FONT[letter * 8 + (row / down) as usize];
                         for bit in (0..LETTER).filter(|bit| bits >> bit & 1 != 0) {
-                            let x = item.x + i as i32 * LETTER + bit;
-                            if x >= 0 && let Some(p) = line.get_mut(x as usize * scale..(x as usize + 1) * scale) {
-                                p.fill(item.colour);
-                            }
+                            dots(item.x + (i as i32 * LETTER + bit) * across, across, item.colour);
                         }
+                    }
+                }
+                Kind::Icon(icon) => {
+                    if let Some(bits) = usize::try_from(row).ok().and_then(|row| icon.get(row)) {
+                        (0..16).filter(|bit| bits >> bit & 1 != 0).for_each(|bit| dots(item.x + bit, 1, item.colour));
                     }
                 }
                 _ => {}
