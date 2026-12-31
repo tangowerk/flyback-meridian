@@ -421,7 +421,7 @@ const NETWORK: &[Command] = &[
         .examples("dial hub\ndial add \"My BBS\" telnet -t petscii bbs.example 6400")
         .more(&["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough. dial add alone asks.", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     row("receive", "receive", "show the picture of a PC in the network").how(NO_FILES),
-    row("allow", "allow [app yes|no|ask]", "which apps and games may use the network").words("weather radio").examples("allow\nallow weather no")
+    row("allow", "allow [app [internet|files] yes|no|ask]", "what apps, games and programs may do").words("weather radio").examples("allow\nallow weather no")
         .more(&["A game is asked about once, when its modem dials the first time. A device at home is only called if its address is in the list of dial."]),
     row("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers").how(NO_FILES)
         .options("-c n  so often, 0: until Ctrl+C\n-i seconds  between two\n-s bytes  how large\n-t n  over so many routers at most\n-W seconds  how long to wait")
@@ -526,6 +526,10 @@ const DEVICE: &[Command] = &[
         .options("-u  in UTC\n-I  only the day, as 2026-12-31\n-d time  another one: '2026-12-31 18:00', '3 days ago', @0\n-r file  when it was written")
         .examples("date +%H:%M\ndate -d '+2 weeks' '+%A, %-d %B'")
         .more(&["%Y %m %d year, month, day; %H %M %S hour, minute, second; %F %T both; %s seconds since 1970.", "%A %a %B %b names, %j day of the year, %V week, %I %p twelve hours. %-d without the zero."]),
+    row("pathchk", "pathchk [-p] name ...", "whether a file could have this name").how(NO_FILES)
+        .options("-p  on every Unix, too")
+        .examples("pathchk 'a:b'\npathchk -p \"$name\" || echo no"),
+    row("getconf", "getconf name", "a number that scripts ask for, like NAME_MAX, ARG_MAX, LINE_MAX").how(NO_FILES).examples("getconf NAME_MAX\ngetconf ARG_MAX"),
     row("zone", "zone [cet|uk|utc|+5:30]", "the time zone of the clock; cet and uk have summer time").words("cet uk utc").examples("zone cet\nzone +5:30"),
     row("intro", "intro", "the start screen, until a key is pressed").how(NO_FILES),
     row("about", "about", "what this is, whose work is in it, and the licenses").how(NO_FILES),
@@ -554,11 +558,15 @@ const TEXTS: &[Command] = &[
     row("sed", "sed [-n] [-E] [-i] 's/old/new/g' [file ...]", "change lines on their way").how(FILTER | ANSWERS)
         .options("-n  shows only what p says\n-E -r  a pattern with + ? | ( )\n-i  changes the file itself; -i.bak keeps the old one as a.txt.bak\n!-I ending  \n-e text  one of several\n-f file  what to do is in there\n-s  taken")
         .examples("sed 's/colour/color/g' a.txt\nsed -n '2,5p' a.txt")
-        .more(&["s/old/new/ the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = n N D P h H g G x r b t { }"]),
+        .more(&["s/old/new/ the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = l n N D P h H g G x r w b t { }"]),
+    row("ed", "ed [-s] [-p text] [file]", "changes a text by commands, line by line").how(ANSWERS)
+        .options("-s  says no numbers of bytes\n-p text  in front of each line that it waits for")
+        .examples("ed notes.txt\nprintf '2d\\nw\\nq\\n' | ed -s notes.txt")
+        .more(&["a i c: text behind the line, before it, instead of it, up to a line with only a dot. d m t j: away, move, copy, join.", "2 $ . /word/ ?word? 'x and 1,5 say which line, , all of them. p n l show, s/old/new/g changes, g/word/d does it to all with it.", "w stores, q leaves, u takes back, e opens another one, r reads one behind the line, = the number, H says what ? means."]),
     row("awk", "awk [-F:] [-v x=5] '{ print $1 }' [file ...]", "a small language for lines with fields").how(FILTER | FRONT | ANSWERS)
         .options("-F sign  what is between fields\n-v x=5  a value to begin with\n-f file  the program is in there")
         .examples("awk '{ print $1, $NF }' a.txt\nawk -F, '{ n += $2 } END { print n }' a.csv")
-        .more(&["$NF: the last field. /x/ { ... }: lines with x; $2 > 5 { ... }.", "NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... No system(), and > only behind it."]),
+        .more(&["$NF: the last field. /x/ { ... }: lines with x; $2 > 5 { ... }.", "NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... print > \"file\", print | \"sort\", \"date\" | getline x, system(\"ls\")."]),
     row("head", "head [-n lines | -c bytes] [-q | -v] [file ...]", "only the first lines").how(FILTER)
         .options("-n lines  so many, else 10; -3: all but the last 3\n-c bytes  so many bytes\n-q -v  without names of files, or always with")
         .examples("head -n 5 a.txt\nls -t | head 1"),
@@ -567,7 +575,7 @@ const TEXTS: &[Command] = &[
         .examples("tail -n 5 a.txt\ntail -f log.txt"),
     row("from", "from line|$address [file]", "from a line or address on").how(FILTER).examples("from 100 a.txt\nhex /c64/memory | from $0400"),
     row("sort", "sort [-r] [-n | -h | -V] [-f] [-u] [-t :] [-k 2,3] [-o file] [name|size|time] [file]", "in order").how(FILTER | ANSWERS)
-        .options("-r  the other way round\n-n  as numbers\n-h  as sizes: 900, 1.5k, 2M\n-V  as versions: a9 before a10\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b -s -z  taken")
+        .options("-r  the other way round\n-n  as numbers\n-h  as sizes: 900, 1.5k, 2M\n-V  as versions: a9 before a10\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field; -k 2,2n -k 1.4: two keys, a number and from the fourth letter on\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b  blanks in front count for nothing\n-s  the same ones stay as they came\n-z  taken")
         .examples("sort -n numbers.txt\nls -l | sort size"),
     row("uniq", "uniq [-c] [-d] [-u] [-i] [file]", "the same lines only once").how(FILTER)
         .options("-c  how often each was there\n-d  only those that were there several times\n-u  only those that were there once\n-i  large and small letters are the same")
@@ -603,9 +611,13 @@ const TEXTS: &[Command] = &[
     row("cmp", "cmp [-s] file file", "whether two files are the same").how(ANSWERS)
         .options("-s  says nothing, $? is 0 if they are")
         .examples("cmp a.d64 b.d64\ncmp -s a b && echo same"),
-    row("diff", "diff [-u] [-q] file file", "the lines that differ").how(FILTER | ANSWERS)
-        .options("-u  with lines around them, as for patch\n-q  only whether they do\n-s  taken")
-        .examples("diff old.txt new.txt\ndiff -u old.txt new.txt"),
+    row("diff", "diff [-u | -c | -e] [-r] [-N] [-q] [-b] [-i] file|folder file|folder", "the lines that differ").how(FILTER | ANSWERS)
+        .options("-u  with lines around them, as patch takes it\n-U n  with so many, else 3\n-c  the same as it was before, for patch, too\n-C n  with so many\n-e  what ed has to do\n-r  folders with all in them\n-N  a file that isn't there is an empty one\n-q  only whether they do\n-s  says so if they are the same\n-b  how many blanks there are is the same\n-w  blanks don't count at all\n-i  large and small letters are the same\n!-a")
+        .examples("diff old.txt new.txt\ndiff -ruN old new > new.diff"),
+    row("patch", "patch [-p 1] [-R] [-C] [-i a.diff] [file [a.diff]]", "do what diff found").how(FILTER | ANSWERS)
+        .options("-p n  leaves out so many folders in front of the names\n-R  takes it back\n-C  only says what would happen, as --dry-run\n-i file  the diff, instead of the pipe\n-d folder  in there\n-o file  the new text goes there\n-b  always keeps the old file as a.txt.orig\n-F n  so many lines around may differ, else 2\n-l  how many blanks there are is the same\n-E  a file with nothing left goes away\n-s  only what goes wrong\n!-f -t -N -u -c -n")
+        .examples("patch < new.diff\npatch -p1 -i ../new.diff")
+        .more(&["Takes what diff, diff -u, diff -c and git diff say. Where the text has moved it looks for the place.", "What finds no place goes into a.txt.rej, and the old file stays as a.txt.orig.", "Without -p only the name itself counts, without its folders."]),
     row("hex", "hex file", "show the bytes of a file").how(FILTER).examples("hex a.prg\nhex /c64/memory | head 5"),
     row("xxd", "xxd [-p] [-r] [-u] [-c n] [-g n] [-s n] [-l n] [file]", "bytes as text, and back").how(FILTER)
         .options("-r  makes the bytes of such a text again\n-p  only the digits\n-u  large letters\n-c n  so many in a line, else 16\n-g n  so many beside each other, else 2\n-s n  from this byte on\n-l n  so many bytes")
@@ -613,6 +625,19 @@ const TEXTS: &[Command] = &[
     row("od", "od [-A x] [-t x1] [-c] [-v] [-j n] [-N n] [file]", "bytes as numbers, for old scripts").how(FILTER)
         .options("-A base  addresses: d, o, x, or n for none\n-t type  x1 o2 d4 u8 and the like: the base and how many bytes; c letters\n-c  letters\n-b  as -t o1\n-d  as -t u2\n-x  as -t x2\n-v  the same lines, too, not only a *\n-j n  from this byte on\n-N n  so many bytes\n-w n  so many in a line")
         .examples("od -c a.txt\nod -An -tx1 -N4 a.prg"),
+    row("dd", "dd if=file of=file [bs=512] [count=n] [skip=n] [seek=n] [conv=notrunc]", "some of the bytes of a file, or into the middle of one").how(FILTER)
+        .examples("dd if=disk.img of=boot.bin bs=512 count=1\nprintf '\\1' | dd of=a.prg bs=1 seek=100 conv=notrunc")
+        .more(&["bs is how many bytes a piece has: skip leaves out so many pieces of if=, seek so many of of=. Behind the last one the file ends, but not with conv=notrunc."]),
+    row("iconv", "iconv [-c] [-f CP437] [-t UTF-8] [file ...]", "texts of other systems, letter by letter").how(FILTER)
+        .options("-f name  how it is written, else UTF-8\n-t name  how it shall be; //TRANSLIT behind it makes ? of what isn't there\n-c  leaves out what doesn't go\n-l  shows the names")
+        .examples("iconv -f CP437 readme.txt | less\niconv -f MACINTOSH -t UTF-8 old.txt > new.txt"),
+    row("expand", "expand [-i] [-t 8] [file ...]", "blanks for tabs").how(FILTER)
+        .options("-t letters  so far from one tab to the next\n-i  only those before the first letter")
+        .examples("expand -t 4 a.c\nxxd a.prg | expand"),
+    row("unexpand", "unexpand [-a] [-t 8] [file ...]", "tabs for blanks at the start of lines").how(FILTER)
+        .options("-a  everywhere\n-t letters  so far from one tab to the next, and everywhere")
+        .examples("unexpand a.txt\ncat a.txt | unexpand -a"),
+    row("ts", "ts [format]", "puts the time in front of each line").how(FILTER).examples("tail -f log.txt | ts\nping beam-2 | ts %H:%M:%S"),
     row("strings", "strings [-n 4] [-t x] [file ...]", "texts in whatever it is").how(FILTER)
         .options("-n letters  at least so many, else 4\n-t base  where it is: d, o or x\n!-a")
         .examples("strings a.prg\nstrings -n 8 a.d64 | less"),
@@ -622,9 +647,16 @@ const TEXTS: &[Command] = &[
     row("sha256sum", "sha256sum [-c] [file ...]", "the same, and nobody can forge it").how(FILTER)
         .options("-c  whether those in a list are still the same\n!-b -t")
         .examples("sha256sum beam.img\nsha256sum -c SHA256SUMS"),
+    row("cksum", "cksum [file ...]", "a short number to compare files, the same on every Unix").how(FILTER).examples("cksum a.d64 b.d64\ncat a.txt | cksum"),
+    row("sum", "sum [file ...]", "the oldest such number, and how many kilobytes").how(FILTER).options("!-r").examples("sum a.txt\ncat a.txt | sum"),
     row("base64", "base64 [-d] [-w 76] [file]", "bytes as letters, and back").how(FILTER)
         .options("-d  back into bytes\n-i  leaves out what doesn't belong there\n-w letters  so many in a line, 0: all in one")
         .examples("base64 a.png > a.txt\nbase64 -d a.txt > a.png"),
+    row("uuencode", "uuencode [file] name", "bytes as letters, as in old mails").how(FILTER)
+        .examples("uuencode a.prg a.prg > a.uu\ncat a.prg | uuencode a.prg"),
+    row("uudecode", "uudecode [-f] [-o name] [file.uu]", "and back into the file").how(FILTER)
+        .options("-o name  under this name, - only shows it\n-f  replaces a file that is there")
+        .examples("uudecode a.uu\nuudecode -o - a.uu | xxd"),
     row("join", "join [-t ,] [-1 n] [-2 n] [-a 1] [-v 1] file file", "lines of two sorted files with the same first word").how(FILTER)
         .options("-t sign  what is between fields\n-1 n  the field of the first file\n-2 n  the field of the second one\n-j n  the field of both\n-a n  lines of file 1 or 2 without a partner, too\n-v n  only those")
         .examples("join a.txt b.txt\njoin -t , -1 2 a.csv b.csv"),
@@ -697,7 +729,7 @@ const SCRIPTS: &[Command] = &[
         .examples("while getopts ab:c x; do echo $x $OPTARG; done\ngetopts v x && loud=1")
         .more(&["$x is the letter, $OPTARG its value if there is a : behind it, $OPTIND the next word."]),
     word("eval", "eval text", "runs a text as a line").how(RAW).examples("eval \"$line\"\neval x_$n=5"),
-    word("exec", "exec name [word ...] | > file", "the last command of a script; or where all words go from here on").how(FRONT).examples("exec run galaga\nexec > log.txt 2>&1"),
+    word("exec", "exec name [word ...] | > file", "the last command of a script; or where all words go from here on").how(FRONT).examples("exec > log.txt 2>&1\nexec 3> list.txt; echo one >&3"),
     word("trap", "trap 'commands' EXIT INT ERR", "at the end of a script, when it is stopped, or when something fails").how(FRONT).options("-p  shows them").examples("trap 'rm -f $t' EXIT\ntrap 'echo stopped' INT"),
     word("return", "return [n]", "leaves a function").how(NO_FILES).examples("return\nreturn 1"),
     word("exit", "exit [n]", "leaves a script").how(NO_FILES).examples("exit\nexit 1"),
@@ -713,6 +745,7 @@ const SCRIPTS: &[Command] = &[
 /// What isn't a command: names, and what `help` says about them.
 pub const PAGES: &[(&str, &[&str])] = &[
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
+    ("programs", &["A program of your own, in C or Rust, is a command as soon as it lies in /home/bin.", "It sees the files that you name behind it, and its own folder in /home/tools. For others it asks once: allow shows the answers.", "Ctrl+C ends it, and F9 one with the whole screen. How to make one: docs/tools.md in Beam's repository."]),
     ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "pc.app there is the PC: without its file it doesn't run. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
     ("story adventure zork", &["run zork: a text adventure from /games/story. Files that end in .z1 to .z8, or .dat of the old disks; .z6 has pictures and can't be played.", "Say in English what you do: open mailbox, go north, take all, inventory (i), look (l).", "Escape leaves, and next time it goes on there. restart begins anew, undo takes a move back.", "save and restore ask for a name. The states are in /saves/STORY, and other interpreters read them.", "PgUp looks back, the arrows bring back what was typed, F9 has the colours of old screens: amber, green, blue."]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),

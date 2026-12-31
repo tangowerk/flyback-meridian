@@ -2,7 +2,7 @@
 //! was really looked at, most of it while the start screen was there: nobody waits longer for the shell because of it than the
 //! lines need to be read, and any key ends that, too.
 
-use crate::{card::{Shelf, User}, cores, date, display::Display, heap::{self, CLERK}, mailbox, osd::Keys, println, record, sd, seat, status::Status, sticks::Sticks};
+use crate::{card::{Shelf, User}, cores, date, display::Display, heap::{self, TOOLS}, mailbox, osd::Keys, println, record, sd, seat, status::Status, sticks::Sticks};
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -27,7 +27,7 @@ const LATE_US: u64 = 400_000;
 const DISK_US: u64 = 3_000_000;
 
 /// RAM that nothing else uses: behind the pages of the menu, the tray, the pictures of guests and the helper (heap.rs), and all behind the first GiB up to the peripherals.
-const FREE: [Range<usize>; 2] = [CLERK.end..0x2000_0000, if cfg!(feature = "usb-sim") { 0x6000_0000 } else { 0x4000_0000 }..0xFC00_0000];
+const FREE: [Range<usize>; 2] = [TOOLS, if cfg!(feature = "usb-sim") { 0x6000_0000 } else { 0x4000_0000 }..0xFC00_0000];
 /// In one go of core 1, a few milliseconds: a game that wants the core waits for it.
 const PIECE: usize = 4 << 20;
 /// The whole RAM, once `size` was asked.
@@ -69,6 +69,11 @@ fn free_len() -> usize {
 /// Whether core 1 may be writing there right now.
 pub fn is_testing() -> bool {
     cores::busy() && DONE.load(Relaxed) < free_len()
+}
+
+/// Whether it may be writing to the memory of tools right now. Once these have it (`heap::is_used`) it doesn't begin there.
+pub fn is_at_tools() -> bool {
+    cores::busy() && DONE.load(Relaxed) < free()[0].len()
 }
 
 /// Where the next piece is.

@@ -3,8 +3,8 @@
 use crate::{Door, Event, Menus, Net, Voice, Wish, Zone};
 use alloc::format;
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
-use core::fmt;
 use core::task::Poll;
+use luneo_beam_process::{Begin, End, News, Reply, Want};
 
 /// 0xRRGGBB, line by line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,26 +14,7 @@ pub struct Picture {
     pub pixels: Vec<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Folder,
-    File,
-    /// Can be started: a game for a guest.
-    Game,
-    /// The state of a guest: starting it goes on from there.
-    State,
-    /// A value of a running machine: reading gives it as text, writing changes it.
-    Value,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    pub name: String,
-    pub kind: Kind,
-    pub size: u64,
-    /// Seconds since 1970, 0: unknown.
-    pub time: u64,
-}
+pub use beam_app::{Entry, Fault, Kind};
 
 /// What a folder lies on, in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,44 +34,6 @@ pub struct Growth {
     pub fixed: u64,
     /// Why nothing came of it the last time.
     pub last: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Fault {
-    NotFound,
-    NotAFolder,
-    IsAFolder,
-    Exists,
-    NotEmpty,
-    ReadOnly,
-    Full,
-    NoCard,
-    BadName,
-    /// Nothing runs that could be looked into, or the thing can't be started.
-    NoGuest,
-    /// `Way::Tls`: what is wrong with the other side's certificate.
-    Certificate(String),
-    /// `Way::Tls`: why there is no safe connection otherwise.
-    Secure(String),
-    Other(String),
-}
-
-impl fmt::Display for Fault {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match self {
-            Fault::NotFound => "not found",
-            Fault::NotAFolder => "not a folder",
-            Fault::IsAFolder => "is a folder",
-            Fault::Exists => "exists already",
-            Fault::NotEmpty => "not empty",
-            Fault::ReadOnly => "can't be changed",
-            Fault::Full => "the card is full",
-            Fault::NoCard => "no card",
-            Fault::BadName => "a name can't be like this",
-            Fault::NoGuest => "nothing to start or look into",
-            Fault::Certificate(why) | Fault::Secure(why) | Fault::Other(why) => why,
-        })
-    }
 }
 
 /// `Pending`: ask the same again in the next turn of the main loop, nothing else in between. An answer may take many turns, but no
@@ -139,6 +82,15 @@ pub struct Task {
     pub spent: Option<u64>,
     /// Thousandths of one processor, in the last second.
     pub share: u32,
+}
+
+/// What there is from a tool. It is over once there is an `end`, and what it said before comes along.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub news: Vec<News>,
+    /// It waits for the answer to this.
+    pub want: Option<Want>,
+    pub end: Option<End>,
 }
 
 /// Something that can be set for the game in front, one of a few words.
@@ -457,6 +409,20 @@ pub trait World {
     fn end(&mut self) -> Result<(), Fault>;
     /// The game that was played last, and its path: for the line of a fresh shell.
     fn last_game(&self) -> Option<(String, String)>;
+
+    /// Lets this program run as a tool (`luneo_beam_process`). The answer is the tool's number.
+    fn start_tool(&mut self, _file: &Arc<Vec<u8>>, _begin: &Begin) -> Answer<u32> {
+        Poll::Ready(Err(Fault::Other("programs don't run here".into())))
+    }
+    /// What it has said and what it wants, each once. `None`: it computes. Whoever doesn't ask makes it wait.
+    fn look_at_tool(&mut self, _id: u32) -> Option<Look> {
+        None
+    }
+    fn tell_tool(&mut self, _id: u32, _reply: Reply) {}
+    /// The terminal has another size, columns and rows.
+    fn resize_tool(&mut self, _id: u32, _size: (u16, u16)) {}
+    /// Nobody will ask for it any more, whether it is over or not.
+    fn end_tool(&mut self, _id: u32) {}
 
     /// The start screen instead of the shell, until somebody presses a key.
     fn intro(&mut self);

@@ -3,13 +3,14 @@
 use crate::{
     commands,
     expand::{self, assign, letters, matches, one, words},
-    less, parse, path,
+    less, parse, path, program,
     regex::{Desk, Regex},
     purse::{Args, EACH, Held, Kept, MOST_TEXT, Purse},
     streams::{self, Batch, Files, Fixed, Input, Lines, Step, Stream},
     table,
     syntax::{self, After, Command, Function, LARGEST, List, Pipeline, Redirect, Stage, bare},
     text, tools, when,
+    outlet::{Inner, Runs},
     work::{Ctx, Found, NULL, Out, Port, Res, Thing, pause, says},
 };
 use alloc::{
@@ -32,6 +33,8 @@ use luneo_beam_home::{Fault, Ink, Kind, Line};
 
 /// Lists, functions and scripts inside each other: each needs some of the stack (`stack` in the tests; the kernel has 4 MB).
 const DEEPEST: usize = 100;
+/// How many of these the shell inside `awk` counts for.
+const INSIDE: usize = 10;
 pub const TOO_DEEP: &str = "too many things inside each other";
 /// Steps that need no turn of their own, until there is one all the same.
 const STEPS: u32 = 24;
@@ -46,7 +49,7 @@ const LONGEST_ERROR: usize = 500;
 const MOST_LOCALS: usize = 1000;
 const PROGRAMS: &str = "/programs";
 /// `$PATH` until somebody changes it: own scripts, and the apps.
-const PATH: &str = "/home/bin:/apps";
+pub const PATH: &str = "/home/bin:/apps";
 /// Folders of it that count.
 const MOST_PLACES: usize = 20;
 
@@ -128,8 +131,18 @@ struct Trap {
     list: Program,
 }
 
+/// What 3 to 9 stand for.
+#[derive(Clone)]
+enum Open {
+    /// Words go there: into a pipe, behind what is in a file, or on the screen.
+    Words(Option<Pipe>, Option<String>),
+    Errors(Errors),
+    Lines(Option<Source>),
+}
+
 /// `exec > file` and the like.
 struct Turned {
+    others: Vec<(u8, Open)>,
     sink: Option<Pipe>,
     file: Option<String>,
     input: Option<Source>,
@@ -282,6 +295,10 @@ pub struct Env {
     turned: Option<Rc<Turned>>,
     input: Option<Source>,
     errors: Errors,
+    /// `3> file`
+    others: Vec<(u8, Open)>,
+    /// A file that is being written, and the pipe that goes there: nobody else may write it meanwhile.
+    into: Option<(String, Pipe)>,
     /// The line came from there, wherever its errors go.
     elsewhere: bool,
     /// Its folder isn't the one of the prompt.
@@ -314,7 +331,7 @@ pub async fn line(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> 
         // At the prompt it only counts for its line.
         s.turned = None;
     }
-    let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, file: None, turned: None, input: None, errors: Errors::Screen, elsewhere: false, apart: false, talks, asked: false, depth: 0 };
+    let env = Env { port: ctx.port, columns: ctx.columns, state, sink: None, file: None, turned: None, input: None, errors: Errors::Screen, others: Vec::new(), into: None, elsewhere: false, apart: false, talks, asked: false, depth: 0 };
     run(env, Rc::new(list)).await;
     Ok(())
 }
@@ -325,7 +342,7 @@ pub async fn startup(ctx: Ctx, state: Rc<RefCell<State>>, file: String) -> Res<(
         let mut s = state.borrow_mut();
         (s.folder, s.fatal, s.steps, s.sure) = (ctx.folder.clone(), false, 0, true);
     }
-    let env = Env { port: ctx.port, columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Screen, elsewhere: false, apart: false, talks: false, asked: false, depth: 0 };
+    let env = Env { port: ctx.port, columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Screen, others: Vec::new(), into: None, elsewhere: false, apart: false, talks: false, asked: false, depth: 0 };
     let list = load(&env, &file).await?.0;
     state.borrow_mut().tells = Some(path::name(&file).into());
     run(env, list.it.clone()).await;
@@ -348,7 +365,7 @@ const MOST_SHOWN: usize = 200;
 pub async fn elsewhere(ctx: Ctx, state: Rc<RefCell<State>>, line: String) -> Res<()> {
     let list = Rc::new(syntax::parse(&line, true)?);
     let state = Rc::new(RefCell::new(State { folder: ctx.folder.clone(), sure: true, fatal: false, steps: 0, status: 0, locals: Vec::new(), turned: None, ..state.borrow().copy()? }));
-    let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Elsewhere, elsewhere: true, apart: true, talks: false, asked: false, depth: 0 };
+    let env = Env { port: ctx.port.clone(), columns: ctx.columns, state: state.clone(), sink: None, file: None, turned: None, input: None, errors: Errors::Elsewhere, others: Vec::new(), into: None, elsewhere: true, apart: true, talks: false, asked: false, depth: 0 };
     let mut running = Running::new(env, |env| run(env, list));
     // Bytes may end within a line.
     let (mut begun, mut shown) = (String::new(), 0);
@@ -406,7 +423,7 @@ impl Env {
 
     pub fn ctx(&self) -> Ctx {
         let s = self.state.borrow();
-        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, before: false, elsewhere: self.elsewhere, sure: s.sure, moved: Rc::default() }
+        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, before: false, elsewhere: self.elsewhere, sure: s.sure, moved: Rc::default(), inner: None }
     }
 
     /// Changes in there stay in there.
@@ -427,11 +444,18 @@ impl Env {
         env
     }
 
+    /// What a number stands for from now on.
+    fn open(&mut self, n: u8, open: Option<Open>) {
+        self.others.retain(|o| o.0 != n);
+        self.others.extend(open.map(|o| (n, o)));
+    }
+
     /// Goes where the last `exec` led.
     fn follow(&mut self) {
         let Some(new) = self.state.borrow().turned.clone() else { return };
         if self.turned.as_ref().is_none_or(|old| !Rc::ptr_eq(old, &new)) {
             (self.sink, self.file, self.input, self.errors) = (new.sink.clone(), new.file.clone(), new.input.clone(), new.errors.clone());
+            self.others = new.others.clone();
             self.turned = Some(new);
         }
     }
@@ -460,39 +484,60 @@ impl Env {
     }
 
     /// Among the errors, but none.
-    async fn complain(&self, why: String) {
+    pub async fn complain(&self, why: String) {
         // `grep -s`: only the code says it.
         if why.is_empty() {
             return;
         }
+        self.complain_all(vec![why]).await;
+    }
+
+    /// The same for several lines.
+    pub async fn complain_all(&self, lines: Vec<String>) {
         let ctx = self.ctx();
-        let line = text::line(Ink::Normal, text::short(why, LONGEST_ERROR));
+        let lines: Vec<Line> = lines.into_iter().map(|line| text::clean(text::line(Ink::Normal, text::short(line, LONGEST_ERROR)))).collect();
+        let rows = |lines: Vec<Line>| Fixed::of(lines.into_iter().map(|line| Thing::Row(line, None)));
         match (&self.errors, &self.sink) {
             (Errors::Null, _) => (),
             (Errors::File(path), _) => {
                 let reads = take(&mut self.port.borrow_mut().reads);
-                let done = streams::store(&ctx, Fixed::row(line.clone()), path, true).await;
+                let done = streams::store(&ctx, rows(lines.clone()), path, true).await;
                 self.port.borrow_mut().reads = reads;
                 // Better there than nowhere.
                 if done.is_err() {
-                    ctx.out(Out::Lines(vec![line]));
+                    ctx.out(Out::Lines(lines));
                 }
             }
-            (Errors::Pipe(pipe), _) | (Errors::Out, Some(pipe)) => pump(pipe, Fixed::row(line)).await.unwrap_or(()),
+            (Errors::Pipe(pipe), _) | (Errors::Out, Some(pipe)) => pump(pipe, rows(lines)).await.unwrap_or(()),
             (Errors::Elsewhere, _) => {
                 poll_fn(|_| if self.port.borrow().heard.errors.len() < MOST_HEARD { Poll::Ready(()) } else { Poll::Pending }).await;
-                self.port.borrow_mut().heard.errors.extend((text::flat(&line) + "\n").bytes());
-                ctx.out(Out::Lines(vec![line]));
+                lines.iter().for_each(|line| self.port.borrow_mut().heard.errors.extend((text::flat(line) + "\n").bytes()));
+                ctx.out(Out::Lines(lines));
             }
             _ => {
                 self.port.borrow_mut().complained = true;
-                ctx.out(Out::Lines(vec![line]));
+                ctx.out(Out::Lines(lines));
             }
         }
     }
 
+    /// Whether input, output and errors of a command here are those of whoever sits there. `fed`: something comes through a pipe.
+    pub fn people(&self, fed: bool) -> [bool; 3] {
+        let (input, out) = (!fed && self.input.is_none() && !self.elsewhere, self.sink.is_none() && self.file.is_none() && !self.elsewhere);
+        [input, out, match self.errors {
+            Errors::Screen => !self.elsewhere,
+            Errors::Out => out,
+            _ => false,
+        }]
+    }
+
+    /// Whether somebody is there who can be asked.
+    pub fn has_person(&self) -> bool {
+        !self.elsewhere && !self.state.borrow().sure
+    }
+
     /// The end of a pipe that isn't a file.
-    async fn deliver(&self, input: Input, nothing: &str) -> Res<()> {
+    pub async fn deliver(&self, input: Input, nothing: &str) -> Res<()> {
         match &self.sink {
             Some(pipe) => pump(pipe, input).await,
             None if matches!(self.errors, Errors::Elsewhere) => {
@@ -561,7 +606,13 @@ async fn catch_up(port: &RefCell<Port>, late: &Late) {
 impl Running {
     /// `make` gets the environment whose words come out here.
     fn new(env: Env, make: impl FnOnce(Env) -> Going) -> Self {
+        Self::to(env, None, make)
+    }
+
+    /// `file`: what comes out is stored there.
+    fn to(mut env: Env, file: Option<&str>, make: impl FnOnce(Env) -> Going) -> Self {
         let pipe = Pipe::default();
+        env.into = file.map(|f| (env.ctx().whole(f), pipe.clone())).or(env.into);
         let env = Env { sink: Some(pipe.clone()), file: None, talks: false, ..env };
         Self { env: env.clone(), going: Some(make(env)), pipe, end: Rc::new(Cell::new(Flow::Next)), waits: false, late: None, ends: false }
     }
@@ -852,9 +903,30 @@ fn shared(env: &Env, command: &str) -> Option<Input> {
     Some(Box::new(Shared(source)))
 }
 
+/// For `awk`, which has a shell inside: what changes in there stays there.
+fn runs(env: &Env) -> Runs {
+    let env = env.clone();
+    Rc::new(move |line, input, mouth| {
+        let env = env.clone();
+        Box::pin(async move {
+            let (list, size) = sized(&env, &line, false)?;
+            let inner = Env { asked: true, depth: env.depth + INSIDE, ..env.apart()? }.with_input(Some(input));
+            let state = inner.state.clone();
+            let _held = state.borrow().purse.take(size)?;
+            let mut running = Running::new(inner, |env| run(env, Rc::new(list)));
+            while let Some(batch) = running.next().await? {
+                mouth.bytes(&batch.bytes()).await;
+            }
+            let code = state.borrow().status;
+            Ok(code)
+        })
+    })
+}
+
 /// One of the shell's own commands, and what it changed.
 async fn stream(env: &Env, words: Vec<parse::Word>, input: Option<Input>, last: bool, screen: bool) -> Res<Input> {
-    let ctx = Ctx { screen, before: !last, ..env.ctx() };
+    let inner = (words[0].text == "awk").then(|| Inner { runs: runs(env), exported: exported(env, true) });
+    let ctx = Ctx { screen, before: !last, inner, ..env.ctx() };
     let result = commands::stage(&ctx, words, input, last).await;
     if let Some(folder) = ctx.moved.take() {
         let old = core::mem::replace(&mut env.state.borrow_mut().folder, folder.clone());
@@ -872,6 +944,8 @@ struct Ways {
     input: Option<Input>,
     /// True: behind what is there.
     out: Option<(String, bool)>,
+    /// The lines are those that the environment has, not those of the pipe.
+    own: bool,
 }
 
 /// Names that aren't files: 0, 1 and 2 as they are, and whoever sits there.
@@ -940,12 +1014,87 @@ async fn ways(env: &mut Env, all: &[Redirect]) -> Res<Ways> {
             Redirect::ErrorToOut => errors_to_out(env, &ways),
             Redirect::OutToError => out_to_errors(env, &mut ways),
             Redirect::Same => (),
+            Redirect::On(n, what) => {
+                let mut there = env.clone();
+                let all = Box::pin(self::ways(&mut there, core::slice::from_ref(&**what))).await?;
+                let open = if matches!(**what, Redirect::Out(..)) {
+                    let file = all.out.map(|o| o.0);
+                    if let Some(Redirect::Out(_, append)) = file.as_ref().map(|_| &**what) {
+                        store(env, Fixed::of([]), file.as_deref().unwrap_or(NULL), *append).await?;
+                    }
+                    let file = file.map(|f| env.ctx().whole(&f));
+                    Open::Words(there.sink.filter(|_| file.is_none()), file)
+                } else {
+                    Open::Lines(there.with_input(all.input).input)
+                };
+                env.open(*n, Some(open));
+            }
+            Redirect::Copy(n, from) => copied(env, &mut ways, *n, *from).await?,
+            Redirect::Close(n) => env.open(*n, None),
         }
     }
     if ways.out.is_none() {
         ways.out = env.file.clone().map(|f| (f, true));
     }
+    let ctx = env.ctx();
+    let same = |a: &str, b: &str| path::same(&ctx.whole(a), b);
+    if let Some((file, pipe)) = &env.into {
+        if ways.out.as_ref().is_some_and(|o| o.1 && same(&o.0, file)) {
+            (env.sink, env.file, ways.out) = (Some(pipe.clone()), None, None);
+        }
+        if matches!(&env.errors, Errors::File(f) if path::same(f, file)) {
+            env.errors = Errors::Pipe(pipe.clone());
+        }
+    }
+    if let (Errors::File(f), Some((file, _))) = (&env.errors, &ways.out) && same(file, f) {
+        env.errors = Errors::Out;
+    }
     Ok(ways)
+}
+
+/// `3>&1`, `>&3`, `<&3` and the like.
+async fn copied(env: &mut Env, ways: &mut Ways, n: u8, from: u8) -> Res<()> {
+    if let Some(input) = ways.input.take_if(|_| from == 0) {
+        (*env, ways.own) = (env.with_input(Some(input)), true);
+    }
+    if let Some((file, append)) = ways.out.as_mut().filter(|o| from == 1 && !o.1) {
+        // Both write behind what is there from now on.
+        store(env, Fixed::of([]), file, false).await?;
+        *append = true;
+    }
+    let words = || match &ways.out {
+        Some((file, _)) => Open::Words(None, Some(env.ctx().whole(file))),
+        None => Open::Words(env.sink.clone(), env.file.clone()),
+    };
+    let open = match (from, &env.errors) {
+        (0, _) => Open::Lines(env.input.clone()),
+        (1, _) | (2, Errors::Out) => words(),
+        (2, errors) => Open::Errors(errors.clone()),
+        _ => env.others.iter().find(|o| o.0 == from).map(|o| o.1.clone()).ok_or_else(|| format!("{from} isn't open. exec {from}> file opens it"))?,
+    };
+    match (n, open) {
+        (0, Open::Lines(source)) => (env.input, ways.input, ways.own) = (source, None, true),
+        (0, _) => return Err(format!("{from} is there to write, not to read")),
+        (1 | 2, Open::Lines(_)) => return Err(format!("{from} is there to read, not to write")),
+        (1, Open::Words(sink, file)) => (env.sink, env.file, ways.out) = (sink, None, file.map(|f| (f, true))),
+        (1, Open::Errors(errors)) => {
+            let errors = core::mem::replace(&mut env.errors, errors);
+            out_to_errors(env, ways);
+            env.errors = errors;
+        }
+        (2, Open::Errors(errors)) => env.errors = errors,
+        (2, Open::Words(sink, file)) => {
+            env.errors = match (sink, file) {
+                (_, Some(file)) if file == NULL => Errors::Null,
+                (_, Some(file)) => Errors::File(file),
+                (Some(pipe), _) => Errors::Pipe(pipe),
+                _ if env.elsewhere => Errors::Elsewhere,
+                _ => Errors::Screen,
+            }
+        }
+        (n, open) => env.open(n, Some(open)),
+    }
+    Ok(())
 }
 
 async fn out_to(env: &mut Env, ways: &mut Ways, name: String, append: bool) -> Res<()> {
@@ -1010,14 +1159,23 @@ fn close<'a>(env: &'a Env, stage: Rc<Stage>, input: Option<Input>) -> Pin<Box<dy
     Box::pin(async move {
         let mut env = env.clone();
         env.state.borrow_mut().line = stage.line;
+        let mut input = input;
+        if input.is_some() && stage.redirects.iter().any(|r| matches!(r, Redirect::Copy(_, 0))) {
+            env = env.with_input(input.take());
+        }
         // What an error says goes where this stage has it.
         let mut out = None;
+        let mut ends = false;
         let result = match ways(&mut env, &stage.redirects).await {
             Ok(ways) => {
                 out = ways.out.clone().filter(|_| matches!(env.errors, Errors::Out));
                 with_ways(&env, stage, input, ways).await
             }
-            Err(why) => Err(why),
+            Err(why) => {
+                // All that follows would go to the wrong place.
+                ends = matches!(&stage.command, Command::Simple { words, .. } if matches!(&words[..], [w] if bare(w) == Some("exec")));
+                Err(why)
+            }
         };
         let Err(why) = result else { return result };
         if let Some((file, append)) = out {
@@ -1031,13 +1189,13 @@ fn close<'a>(env: &'a Env, stage: Rc<Stage>, input: Option<Input>) -> Pin<Box<dy
         } else {
             env.report(why).await;
         }
-        Ok(Flow::Next)
+        Ok(if ends { Flow::Exit } else { Flow::Next })
     })
 }
 
 fn with_ways<'a>(env: &'a Env, stage: Rc<Stage>, input: Option<Input>, ways: Ways) -> Pin<Box<dyn Future<Output = Res<Flow>> + 'a>> {
     Box::pin(async move {
-        let input = ways.input.or(input);
+        let input = ways.input.or(input.filter(|_| !ways.own));
         if let Command::Simple { .. } = &stage.command {
             return simple(env, &stage, input, ways.out).await;
         }
@@ -1048,7 +1206,7 @@ fn with_ways<'a>(env: &'a Env, stage: Rc<Stage>, input: Option<Input>, ways: Way
         let result = match ways.out {
             None => Ok(compound(env, stage).await),
             Some((file, append)) => {
-                let running = Running::new(env.clone(), |env| compound(env, stage));
+                let running = Running::to(env.clone(), Some(&file), |env| compound(env, stage));
                 let end = running.end.clone();
                 store(&env, Box::new(running), &file, append).await.map(|()| end.get())
             }
@@ -1328,7 +1486,7 @@ async fn simple(env: &Env, stage: &Stage, input: Option<Input>, out: Option<(Str
         }
         if !stage.redirects.is_empty() {
             let env = env.with_input(input);
-            let turned = Turned { sink: env.sink.filter(|_| file.is_none()), file, input: env.input, errors: env.errors };
+            let turned = Turned { sink: env.sink.filter(|_| file.is_none()), file, input: env.input, errors: env.errors, others: env.others };
             env.state.borrow_mut().turned = Some(Rc::new(turned));
         }
         env.status(0);
@@ -1625,6 +1783,7 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
                 let going = |env: Env| script(env, file, None, args, Vec::new());
                 return through(env.with_input(input), out, going).await;
             }
+            Some(Place::Tool(file)) => return tool(env, file, words, input, out).await,
             Some(Place::App(_)) if words.len() > 1 => {
                 env.port.borrow_mut().failure = Some(2);
                 return Err(format!("{first}: is an app and takes no words. Use: {first}"));
@@ -1639,8 +1798,12 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
     }
     if first == "run"
         && let Some(name) = words.get(1)
-        && let Some(file) = Box::pin(script_file(env, &name.text)).await?
+        && let Some(place) = Box::pin(script_file(env, &name.text)).await?
     {
+        let file = match place {
+            Place::Tool(file) => return tool(env, file, words.split_off(1), input, out).await,
+            Place::Script(file) | Place::App(file) => file,
+        };
         let args = Args::new(&purse, args(&words[1..]))?;
         return through(env.with_input(input), out, |env| script(env, file, None, args, Vec::new())).await;
     }
@@ -1678,6 +1841,27 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
         (code, _) => code.unwrap_or(0),
     });
     Ok(Flow::Next)
+}
+
+/// A program for this processor, with these words. No `async`: whoever calls it, commands in commands in commands, would need its room, too.
+#[inline(never)]
+fn tool<'a>(env: &'a Env, file: String, words: Vec<parse::Word>, input: Option<Input>, out: Option<(String, bool)>) -> Pin<Box<dyn Future<Output = Res<Flow>> + 'a>> {
+    let words: Vec<String> = words.into_iter().map(|w| w.text).collect();
+    let input = input.or_else(|| env.input.clone().map(|source| Box::new(Shared(source)) as Input));
+    let going = |env: Env| -> Going {
+        Box::pin(async move {
+            let values = exported(&env, true);
+            match program::run(&env, file, words, values, input).await {
+                Ok(code) => env.status(code),
+                Err(why) => {
+                    env.port.borrow_mut().failure.get_or_insert(126);
+                    env.report(why).await;
+                }
+            }
+            Flow::Next
+        })
+    };
+    Box::pin(through(env.clone(), out, going))
 }
 
 /// Lines of the shell itself.
@@ -1748,7 +1932,7 @@ async fn through(env: Env, out: Option<(String, bool)>, make: impl FnOnce(Env) -
     let Some((file, append)) = out else { return Ok(make(env).await) };
     // An `exec` in there leads elsewhere only as long as it runs.
     let before = env.state.borrow().turned.clone();
-    let running = Running::new(env.clone(), make);
+    let running = Running::to(env.clone(), Some(&file), make);
     let end = running.end.clone();
     let result = store(&env, Box::new(running), &file, append).await;
     env.state.borrow_mut().turned = before;
@@ -1788,6 +1972,8 @@ fn call(env: Env, function: Rc<Kept<Rc<Function>>>, args: Args) -> Going {
 /// What a name stands for that is no command.
 enum Place {
     Script(String),
+    /// A program for this processor.
+    Tool(String),
     App(String),
 }
 
@@ -1800,11 +1986,11 @@ async fn place(env: &Env, typed: &str, takes: bool) -> Res<Option<Place>> {
         if takes
             && let Some(found) = ctx.look(&ctx.whole(typed)).await.ok().flatten()
             && found.entry.kind == Kind::File
-            && is_for_shell(&ctx, typed, &found, true).await?
+            && let Some(place) = is_for_shell(&ctx, typed, &found, true).await?
         {
-            return Ok(Some(Place::Script(found.path)));
+            return Ok(Some(place));
         }
-        return Ok(script_file(env, typed).await?.map(Place::Script));
+        return script_file(env, typed).await;
     }
     // These are folders everywhere.
     let folders = if matches!(typed, "" | "." | "..") { Vec::new() } else { env.state.borrow().places() };
@@ -1814,32 +2000,40 @@ async fn place(env: &Env, typed: &str, takes: bool) -> Res<Option<Place>> {
             let Some(found) = ctx.look(&path::join(&folder, &name)).await.ok().flatten() else { continue };
             match found.entry.kind {
                 Kind::Game | Kind::State => return Ok(Some(Place::App(found.path))),
-                Kind::File if is_for_shell(&ctx, typed, &found, true).await? => return Ok(Some(Place::Script(found.path))),
+                Kind::File => {
+                    if let Some(place) = is_for_shell(&ctx, typed, &found, true).await? {
+                        return Ok(Some(place));
+                    }
+                }
                 _ => (),
             }
         }
     }
-    Ok(script_file(env, typed).await?.map(Place::Script))
+    script_file(env, typed).await
 }
 
 /// By its ending, or by its first line. `any`: also a text without an ending that doesn't say what it is.
-async fn is_for_shell(ctx: &Ctx, typed: &str, found: &Found, any: bool) -> Res<bool> {
+async fn is_for_shell(ctx: &Ctx, typed: &str, found: &Found, any: bool) -> Res<Option<Place>> {
     let name = path::name(&found.path);
+    let script = || Some(Place::Script(found.path.clone()));
     if commands::is_script(name) {
-        return Ok(true);
+        return Ok(script());
     }
     let start = ctx.read(&found.path, 0, 200).await?;
+    if program::is_tool(&start) {
+        return Ok(Some(Place::Tool(found.path.clone())));
+    }
     if let Some(rest) = start.strip_prefix(b"#!") {
         let line = text::decode(rest.split(|b| matches!(b, b'\r' | b'\n')).next().unwrap_or_default());
         let mut words = line.split_whitespace().map(path::name).filter(|w| *w != "env");
         let by = words.next().unwrap_or("sh");
         if matches!(by, "sh" | "bash" | "dash" | "ash" | "ksh" | "zsh") {
-            return Ok(true);
+            return Ok(script());
         }
         ctx.port.borrow_mut().failure = Some(126);
         return Err(format!("{typed}: is for {by}, which isn't here"));
     }
-    Ok(any && !name.contains('.') && !start.is_empty() && !streams::is_binary(&start))
+    Ok(script().filter(|_| any && !name.contains('.') && !start.is_empty() && !streams::is_binary(&start)))
 }
 
 /// What `.` reads: any text, from the folders of `$PATH` or from here.
@@ -1860,8 +2054,8 @@ async fn text_file(env: &Env, typed: &str) -> Option<String> {
     None
 }
 
-/// The script that a word means: a file, also without its ending, here or below the programs.
-async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
+/// The script or tool that a word means: a file, also without its ending, here or below the programs.
+async fn script_file(env: &Env, typed: &str) -> Res<Option<Place>> {
     let ctx = env.ctx();
     let whole = ctx.whole(typed);
     let mut places = vec![whole.clone(), format!("{whole}.sh")];
@@ -1875,8 +2069,8 @@ async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
         }
         // A folder that isn't there has no script in it.
         if let Ok(Some(f)) = ctx.look(place).await {
-            if f.entry.kind == Kind::File && is_for_shell(&ctx, typed, &f, false).await? {
-                return Ok(Some(f.path));
+            if f.entry.kind == Kind::File && let Some(place) = is_for_shell(&ctx, typed, &f, false).await? {
+                return Ok(Some(place));
             }
             // Its name says what it is: a folder, a game.
             if i == 0 {
@@ -1989,6 +2183,7 @@ fn script(env: Env, path: String, body: Option<Program>, args: Args, mut how: ta
             let tells = s.tells.as_ref().map(|_| path::name(&path).into());
             State { tells, purse: s.purse.clone(), folder: s.folder.clone(), vars, exported: s.exported.clone(), name: path, args, settings: s.settings, sure: true, seed, begun, ..State::default() }
         };
+        let _ = state.set("IFS", " \t\n".into());
         let wrong = how.iter().filter(|f| f.0 != 'n').find_map(|(c, name)| state.switch(*c, name, true).err());
         if let Some(why) = wrong {
             env.port.borrow_mut().failure = Some(2);
@@ -2026,7 +2221,9 @@ async fn for_each(env: Env, words: Rc<Vec<parse::Word>>, flags: table::Flags) ->
 async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow> {
     let quoted = |text: String| parse::Word { text, quoted: true };
     let (mut most, mut put, mut told, mut always, mut lines) = (MOST_AT_ONCE, None::<String>, false, true, false);
-    let (all, mut command) = if words[0].text == "xargs" {
+    // `find` may have several: each is done if the one before it was content.
+    let mut commands = Vec::new();
+    let all = if words[0].text == "xargs" {
         let rest = &words[1..];
         for (option, value) in flags {
             match option {
@@ -2045,38 +2242,46 @@ async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow
             Some(source) => Box::new(Shared(source.clone())),
             None => return Err(format!("xargs: takes words out of a pipe. {}", table::how_to("xargs"))),
         };
-        (crate::more::Words::on(&env.ctx(), input, lines), if rest.is_empty() { vec![quoted("echo".into())] } else { rest.to_vec() })
+        commands.push(if rest.is_empty() { vec![quoted("echo".into())] } else { rest.to_vec() });
+        crate::more::Words::on(&env.ctx(), input, lines)
     } else {
+        let is_print = |w: &parse::Word| !w.quoted && w.text == "-print";
         let at = words.iter().position(|w| !w.quoted && RUNS.contains(&w.text.as_str())).unwrap_or(words.len());
+        // -print says each of them before the command behind it runs.
+        let at = at - words[at - 1..at].iter().filter(|w| is_print(w)).count();
         let (find, behind) = words.split_at(at);
         // It gets what a -print at this place would show: with -o that isn't all.
         let mut find = find.to_vec();
         if find.iter().any(|w| !w.quoted && w.text.starts_with("-print")) {
-            return Err("find: -print and a command together don't go. -exec echo {} \\; shows them".into());
+            return Err("find: -print belongs right before or behind -exec".into());
         }
         find.push(parse::Word { text: "-print".into(), quoted: false });
-        let mut command = behind[1..].to_vec();
-        if behind[0].text == "-delete" {
-            command = vec![quoted("rm".into()), quoted("{}".into()), quoted(";".into())];
-            command[1].quoted = false;
-        }
-        let end = command.pop().map(|w| w.text);
-        match end.as_deref() {
-            Some(";") => most = 1,
-            Some("+") => (),
-            _ => return Err("find: -exec command {} \\; or + at its end".into()),
-        }
         always = false;
-        if end.as_deref() == Some("+") && command.last().is_some_and(|w| w.text == "{}") {
-            command.pop();
-        } else {
-            put = Some("{}".into());
-            most = 1;
+        put = Some("{}".into());
+        let mut rest = behind;
+        while let Some((first, behind)) = rest.split_first() {
+            let mut command = match first.text.as_str() {
+                "-print" => vec![quoted("printf".into()), quoted("%s\\n".into()), quoted("{}".into())],
+                "-delete" => vec![quoted("rm".into()), quoted("{}".into())],
+                "-exec" | "-ok" => {
+                    let end = behind.iter().position(|w| w.text == ";" || w.text == "+").ok_or("find: -exec command {} \\; or + at its end")?;
+                    rest = &behind[end + 1..];
+                    if behind[end].text == "+" && rest.is_empty() && commands.is_empty() && behind[..end].last().is_some_and(|w| w.text == "{}") {
+                        put = None;
+                    }
+                    commands.push(behind[..end - put.is_none() as usize].to_vec());
+                    if commands.last().is_none_or(Vec::is_empty) {
+                        return Err("find: -exec which command?".into());
+                    }
+                    continue;
+                }
+                other => return Err(format!("find: {other} belongs before -exec")),
+            };
+            command[1].quoted = first.text == "-print";
+            commands.push(command);
+            rest = behind;
         }
-        if command.is_empty() {
-            return Err("find: -exec which command?".into());
-        }
-        (crate::more::Words::on(&env.ctx(), stream(env, find, None, true, false).await?, true), command)
+        crate::more::Words::on(&env.ctx(), stream(env, find, None, true, false).await?, true)
     };
     if put.is_some() {
         most = 1;
@@ -2084,7 +2289,7 @@ async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow
     // Reading is for the words, not for what it runs.
     let env = Env { input: Some(Source::default()), asked: true, talks: false, ..env.clone() };
     let (mut all, mut n, mut status) = (all, 0, 0);
-    command.iter_mut().for_each(|w| w.quoted |= !w.text.starts_with('-'));
+    commands.iter_mut().flatten().for_each(|w| w.quoted |= !w.text.starts_with('-'));
     loop {
         let (mut some, mut len) = (Vec::new(), 0);
         while some.len() < most && len < MOST_TEXT / 4 {
@@ -2097,32 +2302,35 @@ async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow
         }
         n += 1;
         let ends = some.is_empty();
-        let line: Vec<parse::Word> = match &put {
-            Some(put) => command.iter().map(|w| parse::Word { text: w.text.replace(put.as_str(), &some[0]), quoted: w.quoted }).collect(),
-            None => command.iter().cloned().chain(some.into_iter().map(quoted)).collect(),
-        };
-        if line.iter().map(|w| w.text.len()).sum::<usize>() > MOST_TEXT {
-            return Err(format!("{}: too much text for one command", words[0].text));
-        }
-        if told {
-            env.complain(line.iter().map(|w| parse::quote(&w.text, false)).collect::<Vec<_>>().join(" ")).await;
-        }
-        env.step().await;
-        let first = line[0].text.clone();
-        env.status(0);
-        let flow = match Box::pin(self::command(&env, &first, line, None, None)).await {
-            Ok(flow) => flow,
-            Err(why) => {
-                env.report(why).await;
-                Flow::Next
+        for command in &commands {
+            let line: Vec<parse::Word> = match &put {
+                Some(put) => command.iter().map(|w| parse::Word { text: w.text.replace(put.as_str(), &some[0]), quoted: w.quoted }).collect(),
+                None => command.iter().cloned().chain(some.iter().cloned().map(quoted)).collect(),
+            };
+            if line.iter().map(|w| w.text.len()).sum::<usize>() > MOST_TEXT {
+                return Err(format!("{}: too much text for one command", words[0].text));
             }
-        };
-        let code = env.state.borrow().status;
-        if code == 127 || flow == Flow::Exit {
-            return Ok(if code == 127 { Flow::Next } else { flow });
-        }
-        if code != 0 {
-            status = if words[0].text == "xargs" { 123 } else { 0 };
+            if told {
+                env.complain(line.iter().map(|w| parse::quote(&w.text, false)).collect::<Vec<_>>().join(" ")).await;
+            }
+            env.step().await;
+            let first = line[0].text.clone();
+            env.status(0);
+            let flow = match Box::pin(self::command(&env, &first, line, None, None)).await {
+                Ok(flow) => flow,
+                Err(why) => {
+                    env.report(why).await;
+                    Flow::Next
+                }
+            };
+            let code = env.state.borrow().status;
+            if code == 127 || flow == Flow::Exit {
+                return Ok(if code == 127 { Flow::Next } else { flow });
+            }
+            if code != 0 {
+                status = if words[0].text == "xargs" { 123 } else { 0 };
+                break;
+            }
         }
         if ends {
             break;
@@ -2153,6 +2361,7 @@ async fn meaning(env: &Env, name: &str) -> Res<Option<(&'static str, String)>> {
     Ok(match Box::pin(place(env, name, true)).await? {
         Some(Place::Script(path)) => Some(("a script", path)),
         Some(Place::App(path)) => Some(("an app", path)),
+        Some(Place::Tool(path)) => Some(("a program", path)),
         None => table::other(name).map(|(means, _)| ("known here", means.into())),
     })
 }
@@ -2169,6 +2378,7 @@ async fn tells(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
         return alias(env, &args).map(Some);
     }
     let short = match first {
+        "umask" if args.is_empty() => return Ok(Some((vec!["0022".into()], 0))),
         "printenv" if args.is_empty() => return Ok(Some((exported(env, true), 0))),
         "printenv" => {
             let mut said = Vec::new();
@@ -2559,7 +2769,7 @@ async fn quick(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
         }
         "printf" if args.first() == Some(&"-v") => {
             let name = args.get(1).filter(|n| syntax::is_name(n)).ok_or("printf: -v which name?")?;
-            assign(env, name, tools::printf(&args[2..])?).await?;
+            assign(env, name, tools::joined(tools::printf(&args[2..])?)).await?;
         }
         // Nothing is remembered: it only asks whether they are there.
         "hash" => {

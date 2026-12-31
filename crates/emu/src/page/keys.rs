@@ -53,9 +53,9 @@ impl Taps {
         if self.since >= REPEAT.0 && (self.since - REPEAT.0).is_multiple_of(REPEAT.1) {
             new |= now & button::REPEATED;
         }
-        let mut down = input.keys;
-        down.0.iter_mut().zip(self.keys).for_each(|(now, before)| *now &= !before);
-        (self.held, self.keys) = (now, input.keys.0);
-        (new, down)
+        let keys = input.keys.words();
+        let down = core::array::from_fn(|i| keys[i] & !self.keys[i]);
+        (self.held, self.keys) = (now, keys);
+        (new, crate::Keys::of_words(down))
     }
 }

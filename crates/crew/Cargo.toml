@@ -1,7 +1,0 @@
-[package]
-name = "luneo-beam-crew"
-description = "How the processors of the luneo-beam receiver share the work for one picture"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-repository.workspace = true

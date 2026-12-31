@@ -49,8 +49,11 @@ arrows and OK will do. Much in one ring is worth far more than one by one.
 
 ## Apps in the network
 
-An app that wants to use the network asks once at the TV set, and the answer is kept; *Network for apps* there or `allow` in the shell changes it.
+An app that wants to use the network asks once at the TV set, and the answer is kept; *What apps may do* there or `allow` in the shell changes it.
 The app never gets a connection of its own: Beam makes it, only to addresses outside of the home network, and only while the app is the one that is on.
+
+Apps by others are single files, `NAME.app`, copied to `/apps`. Such an app sees the file that it was given and a folder of its own, `/home/apps/NAME`; before it gets any other file, or goes
+into the internet, Beam asks once. A new version asks again. [apps.md](apps.md) says how to write one.
 
 ## Apps as files
 

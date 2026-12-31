@@ -13,4 +13,13 @@ fn main() {
     let bytes: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).unwrap()).collect();
     let out = std::env::var("OUT_DIR").unwrap();
     std::fs::write(format!("{out}/update.key"), bytes).unwrap();
+
+    // Which apps are Beam's own (crates/app, trust.rs): scripts/build.sh makes this file of those that are in target/apps. Without it none is.
+    println!("cargo:rerun-if-env-changed=LUNEO_BEAM_PROGRAMS");
+    let programs = std::env::var("LUNEO_BEAM_PROGRAMS").map_or(Vec::new(), |path| {
+        println!("cargo:rerun-if-changed={path}");
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    });
+    assert!(programs.len().is_multiple_of(40), "LUNEO_BEAM_PROGRAMS isn't the file that scripts/programs.py makes");
+    std::fs::write(format!("{out}/programs.bin"), programs).unwrap();
 }

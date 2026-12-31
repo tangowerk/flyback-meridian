@@ -1,0 +1,43 @@
+diff --git a/arm64-link.c b/arm64-link.c
+index 08f6c6b0..ace39262 100644
+--- a/arm64-link.c
++++ b/arm64-link.c
+@@ -11,7 +11,7 @@
+ 
+ #define R_NUM      R_AARCH64_NUM
+ 
+-#define ELF_START_ADDR 0x00400000
++#define ELF_START_ADDR 0x200400000
+ #define ELF_PAGE_SIZE 0x10000
+ 
+ #define PCRELATIVE_DLLPLT 1
+@@ -243,7 +243,7 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
+             return;
+         case R_AARCH64_ADR_PREL_PG_HI21: {
+             uint64_t off = (val >> 12) - (addr >> 12);
+-#ifdef TCC_TARGET_PE
++#if 1 /* Beam */
+             /* Weak undefined symbols resolve to address 0 on PE. ADRP cannot
+                encode that from the default 64-bit image base, so materialize
+                zero directly and let the paired ADD handle any low addend. */
+@@ -318,7 +318,7 @@ ST_FUNC void relocate(TCCState *s1, ElfW_Rel *rel, int type, unsigned char *ptr,
+ 		    (char *) symtab_section->link->data + sym->st_name);
+ #endif
+             if (((val - addr) + ((uint64_t)1 << 27)) & ~(uint64_t)0xffffffc) {
+-#ifdef TCC_TARGET_PE
++#if 1 /* Beam */
+                 ElfW(Sym) *sym = &((ElfW(Sym) *)symtab_section->data)[sym_index];
+                 if (sym->st_shndx == SHN_UNDEF
+                     && ELFW(ST_BIND)(sym->st_info) == STB_WEAK) {
+diff --git a/libtcc.c b/libtcc.c
+index 9fd92e2d..567fc669 100644
+--- a/libtcc.c
++++ b/libtcc.c
+@@ -878,6 +878,7 @@ LIBTCCAPI TCCState *tcc_new(void)
+ #undef gnu_ext
+     s->gnu_ext = 1;
+     s->tcc_ext = 1;
++    s->static_link = 1; /* Beam: there are no shared libraries */
+     s->nocommon = 1;
+     s->dollars_in_identifiers = 1; /*on by default like in gcc/clang*/
+     s->cversion = 199901; /* default unless -std=c11 is supplied */

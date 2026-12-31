@@ -107,6 +107,125 @@ pub struct Fake {
     pub voice: Option<Box<dyn Voice>>,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
+    /// Programs that run.
+    pub tools: Vec<Tool>,
+    /// How they were begun, all of them.
+    pub begun: Vec<process::Begin>,
+}
+
+/// A program as the kernel would run it, but it is a list of things to do: `Fake::tool`.
+pub struct Tool {
+    pub id: u32,
+    begin: process::Begin,
+    todo: std::collections::VecDeque<String>,
+    asked: bool,
+    reply: Option<process::Reply>,
+    said: u32,
+}
+
+impl Tool {
+    /// `$1` is its first word.
+    fn path(&self, word: &str) -> String {
+        let word = word.strip_prefix('$').and_then(|n| n.parse().ok()).map_or(word, |n: usize| self.begin.words.get(n).map_or("", |w| w));
+        if word.starts_with('/') { word.into() } else { format!("{}/{word}", self.begin.folder.trim_end_matches('/')) }
+    }
+
+    fn turn(&mut self) -> Option<Look> {
+        use process::{End, Mode, News, Reply, Want};
+        let out = |s: String| News::Out(s.replace("\\n", "\n").replace("\\e", "\x1b").into());
+        let Some(line) = self.todo.front().cloned() else {
+            return Some(Look { end: Some(End { code: 0, why: None }), ..Look::default() });
+        };
+        let (what, rest) = line.split_once(' ').unwrap_or((&line, ""));
+        let mut look = Look::default();
+        // Before `ask` has the rest.
+        let mut parts = rest.splitn(2, ' ');
+        let (path, more) = (self.path(parts.next().unwrap()), parts.next().unwrap_or(""));
+        let to = self.path(more);
+        let mut ask = |want: Want| {
+            let reply = self.reply.take();
+            if reply.is_none() && !self.asked {
+                self.asked = true;
+                look.want = Some(want);
+            }
+            if reply.is_some() {
+                self.asked = false;
+            }
+            reply
+        };
+        match what {
+            "out" => look.news.push(out(rest.into())),
+            "err" => look.news.push(News::Errors(rest.replace("\\n", "\n").into())),
+            "raw" => look.news.push(News::Mode(Mode { raw: true, echo: false, stops: rest != "all", returns: true })),
+            "cooked" => look.news.push(News::Mode(Mode::default())),
+            "words" => look.news.push(out(format!("{:?}\n", self.begin.words))),
+            "value" => {
+                let name = format!("{rest}=");
+                look.news.push(out(format!("{:?}\n", self.begin.values.iter().find_map(|v| v.strip_prefix(&name)))));
+            }
+            "spin" => return None,
+            "yes" => {
+                self.said += 1;
+                look.news.push(out("y\n".repeat(100)));
+                return Some(look);
+            }
+            "exit" | "crash" => return Some(Look { end: Some(End { code: rest.parse().unwrap_or(139), why: (what == "crash").then(|| "read at 0x0, an address that is empty (at 0x1234)".into()) }), ..look }),
+            // Until the end, in capitals.
+            "cat" => match ask(Want::Input { us: None, keys: true, lines: vec![] }) {
+                Some(Reply::Input { data, end }) => {
+                    if !data.is_empty() {
+                        look.news.push(News::Out(data.to_ascii_uppercase()));
+                    }
+                    if !end {
+                        return Some(look);
+                    }
+                }
+                Some(r) => panic!("{r:?}"),
+                None => return Some(look),
+            },
+            // `key 1000`: so long.
+            "line" | "key" => match ask(Want::Input { us: rest.parse().ok(), keys: true, lines: vec![] }) {
+                Some(Reply::Input { data, end }) => look.news.push(News::Out(format!("<{}{}>\n", String::from_utf8_lossy(&data).escape_debug(), if end { " end" } else { "" }).into())),
+                Some(r) => panic!("{r:?}"),
+                None => return Some(look),
+            },
+            _ => {
+                let want = match what {
+                    "wait" => Want::Wait { us: rest.parse().unwrap() },
+                    "look" => Want::Look { path, write: false },
+                    "new" => Want::Look { path, write: true },
+                    "list" => Want::List(path),
+                    "read" => Want::Read { path, from: 0, len: 100_000 },
+                    "save" => Want::Save { path, data: more.into() },
+                    "more" => Want::More { path, from: 0, behind: false, data: more.into(), last: false },
+                    "last" => Want::More { path, from: 0, behind: false, data: more.into(), last: true },
+                    "mkdir" => Want::MakeFolder(path),
+                    "rm" => Want::Remove { path, folder: false },
+                    "mv" => Want::Rename { from: path, to },
+                    // `call name port`, then `send`, `came` and `hang` are about the last line; `keys` hears both.
+                    "call" | "secure" => Want::Call { host: rest.split(' ').next().unwrap().into(), port: more.parse().unwrap(), secure: what == "secure" },
+                    "send" => Want::Send { line: 1, data: rest.replace("\\n", "\n").into() },
+                    "came" => Want::Input { us: None, keys: false, lines: vec![1] },
+                    "keys" => Want::Input { us: rest.parse().ok(), keys: true, lines: vec![1] },
+                    "hang" => Want::HangUp(1),
+                    _ => panic!("{line}"),
+                };
+                match ask(want) {
+                    None => return Some(look),
+                    Some(Reply::Done) => (),
+                    Some(Reply::Bytes(b)) => look.news.push(News::Out(b)),
+                    Some(Reply::No(n)) => look.news.push(out(format!("{what}: {n}\n"))),
+                    Some(Reply::Line(n)) => look.news.push(out(format!("line {n}\n"))),
+                    Some(Reply::Came { line, data, end }) => look.news.push(out(format!("({line} {}{})\n", String::from_utf8_lossy(&data).trim_end(), if end { "end" } else { "" }))),
+                    Some(Reply::Input { data, end }) => look.news.push(out(format!("<{}{}>\n", String::from_utf8_lossy(&data).trim_end(), if end { " end" } else { "" }))),
+                    Some(Reply::Entry(e)) => look.news.push(out(format!("{} {:?} {}\n", e.name, e.kind, e.size))),
+                    Some(Reply::Entries(all)) => look.news.push(out(all.iter().map(|e| format!("{}\n", e.name)).collect())),
+                }
+            }
+        }
+        self.todo.pop_front();
+        Some(look)
+    }
 }
 
 fn key(path: &str) -> String {
@@ -195,6 +314,8 @@ impl Fake {
             sounds: Vec::new(),
             voice: None,
             written: None,
+            tools: Vec::new(),
+            begun: Vec::new(),
         }
     }
 
@@ -210,6 +331,11 @@ impl Fake {
         w.put("/home/notes.txt", Kind::File, "one\ntwo words\nthree\nfour\nfünf".as_bytes());
         w.put("/home/Ein Brief.txt", Kind::File, "Schöne Grüße\n".as_bytes());
         w
+    }
+
+    /// A program that does this, line by line (`Tool::turn`).
+    pub fn tool(&mut self, path: &str, does: &str) {
+        self.put(path, Kind::File, format!("\x7fELF\n{does}").as_bytes());
     }
 
     pub fn put(&mut self, path: &str, kind: Kind, data: &[u8]) {
@@ -313,6 +439,34 @@ impl World for Fake {
         let parts = [("shell", "on", 5_250_000, 4), ("sound", "on", 3_725_000_000, 21), ("bluetooth", "off", 0, 0)];
         let parts = parts.map(|(name, state, spent, share)| Task { id: None, name: name.into(), state, memory: None, spent: Some(spent), share });
         front.into_iter().chain(self.parked.iter().rev().map(|(id, name)| game(*id, name, "stored"))).chain(parts).collect()
+    }
+
+    fn start_tool(&mut self, file: &Arc<Vec<u8>>, begin: &process::Begin) -> Answer<u32> {
+        slowly!(self, "start");
+        let text = String::from_utf8(file.to_vec()).unwrap();
+        if text.contains("damaged") {
+            return Poll::Ready(Err(Fault::Other("the file is damaged".into())));
+        }
+        let id = 1001 + self.begun.len() as u32;
+        self.begun.push(begin.clone());
+        self.tools.push(Tool { id, begin: begin.clone(), todo: text.lines().skip(1).map(String::from).collect(), asked: false, reply: None, said: 0 });
+        assert!(self.tools.len() <= 8);
+        Poll::Ready(Ok(id))
+    }
+
+    fn look_at_tool(&mut self, id: u32) -> Option<Look> {
+        self.tools.iter_mut().find(|t| t.id == id)?.turn()
+    }
+
+    fn tell_tool(&mut self, id: u32, reply: process::Reply) {
+        let tool = self.tools.iter_mut().find(|t| t.id == id).unwrap();
+        assert!(tool.asked && tool.reply.is_none(), "{reply:?}");
+        tool.reply = Some(reply);
+    }
+
+    fn end_tool(&mut self, id: u32) {
+        assert!(self.tools.iter().any(|t| t.id == id));
+        self.tools.retain(|t| t.id != id);
     }
 
     fn kill(&mut self, id: u32) -> Answer<()> {

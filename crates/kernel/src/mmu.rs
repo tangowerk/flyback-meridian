@@ -142,6 +142,7 @@ pub fn name(address: usize) -> &'static str {
         a if (BASE..BASE + ROOM).contains(&a) => "its data",
         a if heap::TRAY.contains(&a) => "what it was told",
         a if heap::PICTURES.contains(&a) => "a guest's picture",
+        a if heap::TOOLS.contains(&a) => "a tool's memory",
         a if (DEVICES..1 << 32).contains(&a) || (PCIE..PCIE + (1 << 30)).contains(&a) => "a device",
         a if a < DEVICES => "the kernel's",
         _ => "nowhere",
@@ -311,6 +312,51 @@ pub unsafe fn open_clerk(at: usize, plan: &Plan) {
 /// This core uses the map of the kernel's helper until `enter(None)`.
 pub fn enter_clerk() {
     let table = CLERK.level1.get() as u64 | CLERK_ASID << 48;
+    // SAFETY: as in `enter`.
+    unsafe { asm!("msr ttbr0_el1, {}", "isb", in(reg) table, options(nostack)) };
+}
+
+/// The numbers of the maps of tools begin here, behind the clerk's.
+const FIRST_TOOL: u64 = CLERK_ASID + 1;
+
+/// The first tables of a tool's map: `BASE` leads to `level2`, all else is the kernel's, which it can't touch. Both have to be full of zeros.
+///
+/// # Safety
+/// Two pages that nothing else uses, and no core has this map.
+pub unsafe fn begin_tool(level1: *mut u64, level2: usize) {
+    let kernel = TABLES.level2.get() as u64;
+    // SAFETY: the caller's word, and indices below 512.
+    unsafe {
+        (0..4).for_each(|i| level1.add(i).write_volatile((kernel + (i * PAGE) as u64) | TABLE));
+        level1.add(BASE >> 30).write_volatile(level2 as u64 | TABLE);
+    }
+}
+
+/// What leads to a table of level 3.
+pub fn table_at(address: usize) -> u64 {
+    address as u64 | TABLE
+}
+
+/// One of 16 entries that belong together, for a piece of 64 KB.
+pub fn tool_page(address: usize, write: bool, run: bool) -> u64 {
+    page(address) | TOGETHER | FOR_ALL | NOT_BY_KERNEL | if write { 0 } else { READ_ONLY } | if run { 0 } else { NOT_BY_GUESTS }
+}
+
+/// Everything about this tool's map that the cores remember is gone.
+pub fn forget_tool(slot: usize) {
+    // SAFETY: only makes the cores forget.
+    unsafe { asm!("dsb ishst", "tlbi aside1is, {}", "dsb ish", "isb", in(reg) (FIRST_TOOL + slot as u64) << 48, options(nostack)) };
+}
+
+/// New entries are there before the tool goes on.
+pub fn tables_written() {
+    // SAFETY: a barrier.
+    unsafe { asm!("dsb ishst", "isb", options(nostack)) };
+}
+
+/// This core uses this tool's map until `enter(None)`.
+pub fn enter_tool(slot: usize, level1: usize) {
+    let table = level1 as u64 | (FIRST_TOOL + slot as u64) << 48;
     // SAFETY: as in `enter`.
     unsafe { asm!("msr ttbr0_el1, {}", "isb", in(reg) table, options(nostack)) };
 }

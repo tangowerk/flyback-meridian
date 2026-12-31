@@ -1,13 +1,13 @@
-//! What a guest is asked, as bytes: the kernel writes them to the tray, and the guest can only read there. A guest that was made elsewhere, as a
-//! file, understands them just as one that is built in. What comes back is in `answer.rs`.
-//!
-//! Large parts are never copied to be understood: a disk may be half as large as all that a guest has.
+//! What a guest is asked, as bytes. What an app of somebody else is asked as well is in crates/beam-app, `ask.rs`, and this has to be the same byte by
+//! byte (its tests/same.rs): here systems and ROMs are those of our own lists, there names and numbers.
 
-use alloc::{string::String, vec::Vec};
-use luneo_beam_home::Calling;
+use alloc::vec::Vec;
+
+pub use beam_app::ask::{CanGoBack, Look, MOST_READ, Ran, Run};
+use beam_app::ask::{many, maybe, put_maybe, slice, text};
 
 use crate::answer::{Answer, Bytes, all_roms, put_slice};
-use crate::{Field, Input, Keys, Mouse, Pad, Rom, Roms, System, Told};
+use crate::{Input, Rom, Roms, System, Told};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask<'a> {
@@ -33,68 +33,6 @@ pub enum Ask<'a> {
     Run(Run),
 }
 
-/// Pictures in another way than one after the other.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Run {
-    pub input: Input,
-    /// For the pictures after the first; the last one holds for all that follow.
-    pub later: Vec<Input>,
-    pub rate: u32,
-    pub drive_sound: usize,
-    pub side: usize,
-    pub told: Option<Told>,
-    /// Microseconds for all of it.
-    pub time: u32,
-    /// As many pictures as there is time for; only the last one is drawn.
-    pub fast: bool,
-    /// Marks are made to go back to.
-    pub marks: bool,
-    /// Not 0: first goes back by so many pictures.
-    pub back: u32,
-    /// Of a machine that makes fields of a picture whole ones are wanted, with twice the lines.
-    pub weave: bool,
-    /// Shows the picture that will be so many pictures later if nothing changes. What is heard, and all that stays, is of the one that it is about. Only if
-    /// it is neither `fast` nor goes `back`, and if there is time.
-    pub ahead: u32,
-}
-
-/// What can be said about going back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Ran {
-    pub can: CanGoBack,
-    /// How many pictures before the last mark there are, in how many marks, and the bytes they take.
-    pub pictures: u32,
-    pub marks: u32,
-    pub bytes: u32,
-    /// Pictures that it went back this time.
-    pub back: u32,
-    /// Microseconds that the last mark took, and the last way back.
-    pub mark_us: u32,
-    pub back_us: u32,
-    /// The same for a picture that nobody hears or sees, and for one that is heard and shown.
-    pub quiet_us: u32,
-    pub loud_us: u32,
-    /// Which lines the last picture has, if it is only a field.
-    pub field: Option<Field>,
-    /// By how many pictures the one that was drawn last is ahead, and the microseconds for that, with the mark and the way back.
-    pub ahead: u32,
-    pub ahead_us: u32,
-    /// It should have been, and there was no time.
-    pub is_short: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CanGoBack {
-    /// Nobody asked for marks yet.
-    #[default]
-    Unknown,
-    Yes,
-    /// Not this machine, or not with what it has in its drives.
-    Never,
-    /// Too little of its memory is left.
-    NoRoom,
-}
-
 /// All that a machine starts with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Start<'a> {
@@ -117,49 +55,6 @@ impl Start<'_> {
         self.roms.iter().for_each(|(rom, data)| roms.put(rom, data));
         roms
     }
-}
-
-/// Something in a machine, by its path there: the functions of `Inside`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Look<'a> {
-    /// `Vec<Entry>`
-    List(&'a str),
-    /// `Entry`
-    Entry(&'a str),
-    /// `Vec<u8>`
-    Read { path: &'a str, from: u64, len: usize },
-    /// `()`, like the next two.
-    Write { path: &'a str, from: u64, data: &'a [u8] },
-    Remove(&'a str),
-    Rename { from: &'a str, to: &'a str },
-    /// `(u64, u64)`
-    Room(&'a str),
-}
-
-/// Most bytes that somebody reads at once.
-pub const MOST_READ: usize = 1 << 20;
-
-fn text<'a>(from: &mut Bytes<'a>) -> Option<&'a str> {
-    core::str::from_utf8(slice(from)?).ok()
-}
-
-/// From the kernel, so there is no limit but what is there.
-fn slice<'a>(from: &mut Bytes<'a>) -> Option<&'a [u8]> {
-    from.slice(usize::MAX)
-}
-
-fn maybe<'a>(from: &mut Bytes<'a>) -> Option<Option<&'a [u8]>> {
-    if bool::get(from)? { slice(from).map(Some) } else { Some(None) }
-}
-
-fn put_maybe(slice: Option<&[u8]>, out: &mut Vec<u8>) {
-    slice.is_some().put(out);
-    slice.iter().for_each(|s| put_slice(s, out));
-}
-
-/// So many of them. The memory for it grows with what is really there.
-fn many<T>(from: &mut Bytes, get: impl Fn(&mut Bytes) -> Option<T>) -> Option<Vec<T>> {
-    (0..usize::get(from)?).map(|_| get(from)).collect()
 }
 
 fn system(from: &mut Bytes) -> Option<System> {
@@ -282,20 +177,6 @@ impl<'a> Ask<'a> {
     }
 }
 
-impl Answer for Ran {
-    fn put(&self, out: &mut Vec<u8>) {
-        let Self { can, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us, ahead, ahead_us, is_short, field } = *self;
-        [can as u32, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us, ahead, ahead_us, is_short as u32, field.map_or(0, |f| 1 + f as u32)].put(out);
-    }
-
-    fn get(from: &mut Bytes) -> Option<Self> {
-        let [can, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us, ahead, ahead_us, is_short, field] = Answer::get(from)?;
-        let can = [CanGoBack::Unknown, CanGoBack::Yes, CanGoBack::Never, CanGoBack::NoRoom].into_iter().nth(can as usize)?;
-        let field = [None, Some(Field::Upper), Some(Field::Lower)].into_iter().nth(field as usize)?;
-        Some(Self { can, pictures, marks, bytes, back, mark_us, back_us, quiet_us, loud_us, ahead, ahead_us, is_short: is_short != 0, field })
-    }
-}
-
 impl<'a> Start<'a> {
     fn put(&self, out: &mut Vec<u8>) {
         let Self { system, name, disks, first, options, roms, state, changes } = self;
@@ -323,192 +204,5 @@ impl<'a> Start<'a> {
         let (first, options) = (usize::get(from)?, many(from, usize::get)?);
         let roms = (0..usize::get(from)?).map(|_| Some((all_roms().nth(usize::get(from)?)?, slice(from)?))).collect::<Option<_>>()?;
         Some(Self { system, name, disks, first, options, roms, state: maybe(from)?, changes: maybe(from)? })
-    }
-}
-
-impl<'a> Look<'a> {
-    fn put(&self, out: &mut Vec<u8>) {
-        let mut path = |kind: u8, path: &str| {
-            out.push(kind);
-            put_slice(path.as_bytes(), out);
-        };
-        match self {
-            Look::List(p) => path(0, p),
-            Look::Entry(p) => path(1, p),
-            Look::Read { path: p, from, len } => {
-                path(2, p);
-                from.put(out);
-                len.put(out);
-            }
-            Look::Write { path: p, from, data } => {
-                path(3, p);
-                from.put(out);
-                put_slice(data, out);
-            }
-            Look::Remove(p) => path(4, p),
-            Look::Rename { from, to } => {
-                path(5, from);
-                put_slice(to.as_bytes(), out);
-            }
-            Look::Room(p) => path(6, p),
-        }
-    }
-
-    fn get(from: &mut Bytes<'a>) -> Option<Self> {
-        let (kind, path) = (from.byte()?, text(from)?);
-        Some(match kind {
-            0 => Look::List(path),
-            1 => Look::Entry(path),
-            2 => Look::Read { path, from: u64::get(from)?, len: usize::get(from).filter(|n| *n <= MOST_READ)? },
-            3 => Look::Write { path, from: u64::get(from)?, data: slice(from)? },
-            4 => Look::Remove(path),
-            5 => Look::Rename { from: path, to: text(from)? },
-            6 => Look::Room(path),
-            _ => return None,
-        })
-    }
-}
-
-/// Among the buttons of the first pad, where no button is: how far the sticks are pushed comes behind the keys.
-const STICKS: u16 = 1 << 15;
-
-impl Answer for Input {
-    fn put(&self, out: &mut Vec<u8>) {
-        let Self { pads: [Pad(a), Pad(b)], keys, mouse: Mouse { x, y, left, right, middle }, sticks } = *self;
-        // An app from before there were sticks knows nothing of them: it never gets one.
-        let has_sticks = sticks != [[0; 2]; 2];
-        let a = a & !STICKS | if has_sticks { STICKS } else { 0 };
-        [a as u32 | (b as u32) << 16, x as u16 as u32 | (y as u16 as u32) << 16].put(out);
-        [left, right, middle].put(out);
-        keys.words().put(out);
-        if has_sticks {
-            u32::from_le_bytes(sticks.as_flattened().iter().map(|v| *v as u8).collect::<Vec<_>>().try_into().unwrap_or_default()).put(out);
-        }
-    }
-
-    fn get(from: &mut Bytes) -> Option<Self> {
-        let ([pads, way], [left, right, middle]) = (<[u32; 2]>::get(from)?, <[bool; 3]>::get(from)?);
-        let mouse = Mouse { x: way as u16 as i16, y: (way >> 16) as u16 as i16, left, right, middle };
-        let keys = Keys::of_words(Answer::get(from)?);
-        let sticks = if pads as u16 & STICKS != 0 { u32::get(from)?.to_le_bytes().map(|v| v as i8) } else { [0; 4] };
-        Some(Self { pads: [Pad(pads as u16 & !STICKS), Pad((pads >> 16) as u16)], keys, mouse, sticks: [[sticks[0], sticks[1]], [sticks[2], sticks[3]]] })
-    }
-}
-
-/// Whole, unlike what a guest says: it comes from the kernel.
-fn put_text(text: &str, out: &mut Vec<u8>) {
-    put_slice(text.as_bytes(), out);
-}
-
-fn own_text(from: &mut Bytes) -> Option<String> {
-    text(from).map(String::from)
-}
-
-impl Answer for Told {
-    fn put(&self, out: &mut Vec<u8>) {
-        match self {
-            Told::Names(names) => {
-                out.push(0);
-                names.len().put(out);
-                names.iter().for_each(|(name, size)| {
-                    put_text(name, out);
-                    size.put(out);
-                });
-            }
-            Told::Read(data) => {
-                out.push(1);
-                put_slice(data, out);
-            }
-            Told::Written => out.push(2),
-            Told::Journal { size, whose, seed, note } => {
-                out.push(3);
-                [*size, *whose, *seed].put(out);
-                put_text(note, out);
-            }
-            Told::Time { now, zone } => {
-                out.push(4);
-                now.put(out);
-                (*zone as u32).put(out);
-            }
-            Told::Notes(text) => {
-                out.push(5);
-                put_text(text, out);
-            }
-            Told::Call(call) => {
-                out.push(6);
-                call.put(out);
-            }
-            Told::Said(n) => {
-                out.push(7);
-                n.put(out);
-            }
-            Told::Taken(data, how) => {
-                out.push(8);
-                put_slice(data, out);
-                how.put(out);
-            }
-            Told::HungUp => out.push(9),
-            Told::Failed(why) => {
-                out.push(10);
-                put_text(why, out);
-            }
-            Told::Noise(noise) => {
-                out.push(11);
-                out.extend(noise);
-            }
-        }
-    }
-
-    fn get(from: &mut Bytes) -> Option<Self> {
-        Some(match from.byte()? {
-            0 => Told::Names(many(from, |from| Some((own_text(from)?, u64::get(from)?)))?),
-            1 => Told::Read(slice(from)?.to_vec()),
-            2 => Told::Written,
-            3 => {
-                let [size, whose, seed] = Answer::get(from)?;
-                Told::Journal { size, whose, seed, note: own_text(from)? }
-            }
-            4 => Told::Time { now: u64::get(from)?, zone: u32::get(from)? as i32 },
-            5 => Told::Notes(own_text(from)?),
-            6 => Told::Call(u32::get(from)?),
-            7 => Told::Said(usize::get(from)?),
-            8 => Told::Taken(slice(from)?.to_vec(), Calling::get(from)?),
-            9 => Told::HungUp,
-            10 => Told::Failed(own_text(from)?),
-            11 => {
-                let mut noise = [0; crate::NOISE];
-                for byte in &mut noise {
-                    *byte = from.byte()?;
-                }
-                Told::Noise(noise)
-            }
-            _ => return None,
-        })
-    }
-}
-
-impl Answer for Calling {
-    fn put(&self, out: &mut Vec<u8>) {
-        out.push(match self {
-            Calling::Asks => 0,
-            Calling::Opening => 1,
-            Calling::Open => 2,
-            Calling::Ended => 3,
-            Calling::Failed(_) => 4,
-        });
-        if let Calling::Failed(why) = self {
-            put_text(why, out);
-        }
-    }
-
-    fn get(from: &mut Bytes) -> Option<Self> {
-        Some(match from.byte()? {
-            0 => Calling::Asks,
-            1 => Calling::Opening,
-            2 => Calling::Open,
-            3 => Calling::Ended,
-            4 => Calling::Failed(own_text(from)?),
-            _ => return None,
-        })
     }
 }

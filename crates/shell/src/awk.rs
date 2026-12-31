@@ -1,15 +1,16 @@
 //! `awk`: a small language for lines with fields. A program is read into a tree, that into simple steps, and those run one after the other,
-//! so that the main loop has its turn whatever a program does. Not here: other commands (`system`, `|`) and writing into files.
+//! so that the main loop has its turn whatever a program does.
 
 use crate::{
     format::{self, Spec},
-    more::Mouth,
+    more::{Mouth, made},
+    outlet::Outlet,
     purse::{EACH, Kept, MOST_TEXT, Purse},
     regex::{Desk, Regex},
-    streams::Files,
+    streams::{Files, Input},
     text,
     texts::Texts,
-    tools::unescape,
+    tools::{joined, unescape},
     work::{Ctx, Res, pause},
 };
 use alloc::{boxed::Box, collections::BTreeMap, format, rc::Rc, string::String, vec, vec::Vec};
@@ -96,7 +97,7 @@ fn tokens(program: &str) -> Res<Vec<(Token, usize)>> {
                     }
                 }
                 let end = end.ok_or_else(|| format!("line {line}: a \" isn't closed"))?;
-                let text = unescape(&rest[1..end].replace("\\/", "/"));
+                let text = joined(unescape(&rest[1..end].replace("\\/", "/")));
                 rest = &rest[end + 1..];
                 Token::Text(text)
             }
@@ -184,8 +185,8 @@ enum Expr {
     Plus(Box<Expr>),
     Call(String, Many),
     Own(&'static str, Many),
-    /// Into what, and out of which file.
-    Getline(Option<Box<Expr>>, Option<Box<Expr>>),
+    /// Into what, and out of which file, or if true which command.
+    Getline(Option<Box<Expr>>, Option<Box<Expr>>, bool),
     /// `(a, b)`
     List(Many),
 }
@@ -204,8 +205,8 @@ enum Math {
 enum Do {
     Block(Vec<Do>),
     Expr(Expr),
-    Print(Many),
-    Printf(Many),
+    /// True: `printf`. Behind it `>`, `>>` or `|`, and where to.
+    Print(Many, bool, Option<(&'static str, Expr)>),
     If(Expr, Box<Do>, Option<Box<Do>>),
     While(Expr, Box<Do>),
     Until(Box<Do>, Expr),
@@ -394,7 +395,7 @@ impl Parser {
             } else if matches!(when, When::Begin | When::End) {
                 return Err(self.says("{ is missing"));
             } else {
-                vec![Do::Print(Vec::new())]
+                vec![Do::Print(Vec::new(), false, None)]
             };
             rules.push((when, body));
         }
@@ -423,9 +424,6 @@ impl Parser {
         if *self.peek() == Token::Line {
             self.at += 1;
             return Ok(());
-        }
-        if matches!(self.peek(), Token::Sign(">" | ">>" | "|")) {
-            return Err(self.says("awk writes no files and starts no commands here: > and | belong behind it"));
         }
         Err(self.says("something isn't expected here"))
     }
@@ -472,7 +470,7 @@ impl Parser {
         Ok(e)
     }
 
-    fn printed(&mut self) -> Res<Many> {
+    fn printed(&mut self, printf: bool) -> Res<Do> {
         let mut all = Vec::new();
         self.print = true;
         while !matches!(self.peek(), Token::Line | Token::End | Token::Sign(";" | "}" | ">" | ">>" | "|")) {
@@ -486,7 +484,17 @@ impl Parser {
         if let [Expr::List(inner)] = &mut all[..] {
             all = take(inner);
         }
-        Ok(all)
+        if printf && all.is_empty() {
+            return Err(self.says("printf: which text?"));
+        }
+        let to = match *self.peek() {
+            Token::Sign(sign @ (">" | ">>" | "|")) => {
+                self.at += 1;
+                Some((sign, self.join()?))
+            }
+            _ => None,
+        };
+        Ok(Do::Print(all, printf, to))
     }
 
     fn any_statement(&mut self) -> Res<Do> {
@@ -544,14 +552,8 @@ impl Parser {
                 let step = if self.eat(")") { None } else { Some(self.simple(")")?) };
                 return Ok(Do::For(first, when, step, self.body()?));
             }
-            "print" => Do::Print(self.printed()?),
-            "printf" => {
-                let all = self.printed()?;
-                if all.is_empty() {
-                    return Err(self.says("printf: which text?"));
-                }
-                Do::Printf(all)
-            }
+            "print" => self.printed(false)?,
+            "printf" => self.printed(true)?,
             "break" => Do::Break,
             "continue" => Do::Continue,
             "next" => Do::Next,
@@ -663,7 +665,12 @@ impl Parser {
     }
 
     fn compare(&mut self) -> Res<Expr> {
-        let left = self.join()?;
+        let mut left = self.join()?;
+        while *self.peek() == Token::Sign("|") && matches!(self.all.get(self.at + 1), Some((Token::Name(n), _)) if n == "getline") {
+            self.at += 2;
+            self.link()?;
+            left = Expr::Getline(self.into()?, Some(Box::new(left)), true);
+        }
         let sign = match self.peek() {
             Token::Sign(s @ ("<" | "<=" | "==" | "!=" | ">=")) => *s,
             Token::Sign(">") if !self.print => ">",
@@ -755,6 +762,12 @@ impl Parser {
         Ok(self.patterns.len() - 1)
     }
 
+    /// Behind `getline`: where the line goes.
+    fn into(&mut self) -> Res<Option<Box<Expr>>> {
+        let any = matches!(self.peek(), Token::Name(n) if !WORDS.contains(&n.as_str())) || matches!(self.peek(), Token::Sign("$"));
+        Ok(if any { Some(Box::new(self.primary()?)) } else { None })
+    }
+
     fn primary(&mut self) -> Res<Expr> {
         self.deeper()?;
         let e = match self.next() {
@@ -783,9 +796,9 @@ impl Parser {
                 }
             }
             Token::Name(n) if n == "getline" => {
-                let into = if matches!(self.peek(), Token::Name(n) if !WORDS.contains(&n.as_str())) || matches!(self.peek(), Token::Sign("$")) { Some(Box::new(self.primary()?)) } else { None };
+                let into = self.into()?;
                 let from = if self.eat("<") { Some(Box::new(self.primary()?)) } else { None };
-                Expr::Getline(into, from)
+                Expr::Getline(into, from, false)
             }
             Token::Name(n) if n == "length" => Expr::Own("length", Vec::new()),
             Token::Name(n) if !WORDS.contains(&n.as_str()) => {
@@ -829,7 +842,6 @@ impl Parser {
             "substr" | "split" | "sub" | "gsub" => (2, 3),
             "index" | "match" | "atan2" => (2, 2),
             "sprintf" => (1, 1000),
-            "system" => return Err(self.says("system: awk starts no commands here")),
             _ => (1, 1),
         };
         if !(least..=most).contains(&all.len()) {
@@ -899,8 +911,10 @@ enum Op {
     /// All of them or the first; the pattern, if the program has it.
     Swaps(bool, Option<usize>),
     Match(Option<usize>),
-    /// True: out of a file; its name is on top.
-    Getline(bool),
+    /// Out of a file or, if true, a command; its name is on top.
+    Getline(Option<bool>),
+    /// The next `print` goes there; the name is on top.
+    To(&'static str),
     Print(usize),
     Printf(usize),
     /// Begins to go through an array, takes its next key or goes there, and ends it.
@@ -1147,7 +1161,7 @@ impl Code {
                 args.iter().try_for_each(|a| self.expr(a))?;
                 self.op(Op::Own(name, args.len()));
             }
-            Expr::Getline(into, from) => {
+            Expr::Getline(into, from, command) => {
                 // The key of the place, then the number and the line.
                 match into.as_deref() {
                     Some(Expr::At(_, _, keys)) => self.key(keys)?,
@@ -1158,7 +1172,7 @@ impl Code {
                 if let Some(from) = from {
                     self.expr(from)?;
                 }
-                self.op(Op::Getline(from.is_some()));
+                self.op(Op::Getline(from.as_ref().map(|_| *command)));
                 match into.as_deref() {
                     None => {
                         self.op(Op::Under);
@@ -1210,13 +1224,13 @@ impl Code {
                 self.expr(e)?;
                 self.op(Op::Drop);
             }
-            Do::Print(all) => {
+            Do::Print(all, printf, to) => {
                 all.iter().try_for_each(|e| self.expr(e))?;
-                self.op(Op::Print(all.len()));
-            }
-            Do::Printf(all) => {
-                all.iter().try_for_each(|e| self.expr(e))?;
-                self.op(Op::Printf(all.len()));
+                if let Some((sign, to)) = to {
+                    self.expr(to)?;
+                    self.op(Op::To(sign));
+                }
+                self.op(if *printf { Op::Printf(all.len()) } else { Op::Print(all.len()) });
             }
             Do::If(when, then, other) => {
                 self.expr(when)?;
@@ -1365,7 +1379,7 @@ impl Arrays<'_> {
                 }
                 all.iter().for_each(|e| self.expr(e));
             }
-            Expr::Getline(a, b) => [a, b].into_iter().flatten().for_each(|e| self.expr(e)),
+            Expr::Getline(a, b, _) => [a, b].into_iter().flatten().for_each(|e| self.expr(e)),
             Expr::List(all) => all.iter().for_each(|e| self.expr(e)),
         }
     }
@@ -1374,7 +1388,7 @@ impl Arrays<'_> {
         match d {
             Do::Block(all) => all.iter().for_each(|d| self.statement(d)),
             Do::Expr(e) => self.expr(e),
-            Do::Print(all) | Do::Printf(all) => all.iter().for_each(|e| self.expr(e)),
+            Do::Print(all, _, to) => all.iter().chain(to.as_ref().map(|t| &t.1)).for_each(|e| self.expr(e)),
             Do::If(e, a, b) => {
                 self.expr(e);
                 self.statement(a);
@@ -1415,6 +1429,13 @@ pub struct Program {
     each: Option<usize>,
     end: Option<usize>,
     ranges: usize,
+}
+
+impl Program {
+    /// No line is needed, so no file.
+    pub fn only_begins(&self) -> bool {
+        self.each.is_none()
+    }
 }
 
 pub fn parse(program: &str) -> Res<Program> {
@@ -1564,6 +1585,10 @@ struct Machine {
     /// What is behind the end of a record, if that isn't a line.
     rest: String,
     files: Vec<(String, Option<Texts>)>,
+    /// Those that it writes.
+    outlets: Vec<(String, Outlet)>,
+    /// Which of them the next `print` means.
+    to: Option<usize>,
     regexes: Vec<(String, Rc<Regex>)>,
     desk: Desk,
     seed: u64,
@@ -2067,7 +2092,7 @@ impl Machine {
     fn assign(&mut self, name: &str, value: &str) -> Res<()> {
         // One that the program never names is of no use.
         if let Some(i) = self.p.globals.iter().position(|g| g == name) {
-            self.globals[i] = self.outside(&unescape(value))?;
+            self.globals[i] = self.outside(&joined(unescape(value)))?;
         }
         Ok(())
     }
@@ -2173,7 +2198,14 @@ impl Machine {
                 let name = self.string(&first.unwrap_or_default())?;
                 let n = self.files.len();
                 self.files.retain(|f| f.0 != name);
-                Value::Number(if self.files.len() < n { 0.0 } else { -1.0 })
+                match self.outlets.iter().position(|o| o.0 == name) {
+                    Some(i) => Value::Number(f64::from(self.outlets.remove(i).1.end().await?)),
+                    None => Value::Number(if self.files.len() < n { 0.0 } else { -1.0 }),
+                }
+            }
+            "system" => {
+                let line = self.string(&first.unwrap_or_default())?;
+                Value::Number(f64::from(self.outlet(line, "|")?.end().await?))
             }
             _ => Value::Number(0.0),
         })
@@ -2220,19 +2252,42 @@ impl Machine {
         self.push(Value::Number(n as f64))
     }
 
-    async fn getline(&mut self, file: bool) -> Res<()> {
-        let line = if file {
+    fn outlet(&self, name: String, sign: &str) -> Res<Outlet> {
+        if sign != "|" && name != "/dev/stderr" {
+            return Ok(Outlet::file(&self.ctx, name, sign == ">>"));
+        }
+        let runs = &self.ctx.inner.as_ref().ok_or("commands don't go here")?.runs;
+        Ok(Outlet::command(runs, if sign == "|" { name } else { "cat >&2".into() }, self.mouth.clone()))
+    }
+
+    fn many(&self) -> Res<()> {
+        if self.files.len() + self.outlets.len() == 20 { Err("more than 20 files. close(name) ends one".into()) } else { Ok(()) }
+    }
+
+    async fn tell(&mut self, text: &str) -> Res<()> {
+        match self.to.take().and_then(|i| self.outlets.get_mut(i)) {
+            Some((_, outlet)) => outlet.add(text.as_bytes()).await,
+            None => {
+                self.mouth.say(text).await;
+                Ok(())
+            }
+        }
+    }
+
+    async fn getline(&mut self, from: Option<bool>) -> Res<()> {
+        let line = if let Some(command) = from {
             let name = self.pop_text()?;
             let i = match self.files.iter().position(|f| f.0 == name) {
                 Some(i) => i,
                 None => {
-                    if self.files.len() == 20 {
-                        return Err("getline: more than 20 files. close(name) ends one".into());
-                    }
-                    let found = self.ctx.look(&self.ctx.whole(&name)).await.ok().flatten().filter(|f| !f.is_folder());
-                    let texts = match found {
-                        Some(f) => Some(Texts::on(Files::of(&self.ctx, vec![f])?)),
-                        None => None,
+                    self.many()?;
+                    let texts = if command {
+                        let (runs, line) = (self.ctx.inner.as_ref().ok_or("commands don't go here")?.runs.clone(), name.clone());
+                        let said: Input = made(|mouth| async move { runs(line, crate::commands::none(), mouth).await.map(|_| ()) });
+                        Some(Texts::on(said))
+                    } else {
+                        let found = self.ctx.look(&self.ctx.whole(&name)).await.ok().flatten().filter(|f| !f.is_folder());
+                        found.map(|f| Files::of(&self.ctx, vec![f])).transpose()?.map(Texts::on)
                     };
                     self.files.push((name, texts));
                     self.files.len() - 1
@@ -2490,20 +2545,32 @@ impl Machine {
                     self.globals[RLENGTH] = Value::Number(len);
                     self.push(Value::Number(at))?;
                 }
-                Op::Getline(file) => self.getline(file).await?,
+                Op::Getline(from) => self.getline(from).await?,
+                Op::To(sign) => {
+                    let name = self.pop_text()?;
+                    let i = self.outlets.iter().position(|o| o.0 == name);
+                    if i.is_none() && !(sign != "|" && matches!(name.as_str(), "/dev/stdout" | "-")) {
+                        self.many()?;
+                        let outlet = self.outlet(name.clone(), sign)?;
+                        self.outlets.push((name, outlet));
+                        self.to = Some(self.outlets.len() - 1);
+                    } else {
+                        self.to = i;
+                    }
+                }
                 Op::Print(0) => {
                     let line = self.whole_line()?.it.clone() + &self.global(ORS)?;
-                    self.mouth.say(&line).await;
+                    self.tell(&line).await?;
                 }
                 Op::Print(n) => {
                     let all = self.stack.split_off(self.stack.len() - n);
                     let all = all.iter().map(|v| self.string_by(v, OFMT)).collect::<Res<Vec<_>>>()?;
                     let line = all.join(&self.global(OFS)?) + &self.global(ORS)?;
-                    self.mouth.say(&line).await;
+                    self.tell(&line).await?;
                 }
                 Op::Printf(n) => {
                     let text = self.formatted(n)?;
-                    self.mouth.say(&text).await;
+                    self.tell(&text).await?;
                 }
                 Op::Each(v) => {
                     let map = self.map(v)?;
@@ -2568,13 +2635,13 @@ impl Machine {
     }
 }
 
-/// `values`: what `-v` and `-F` said.
-pub async fn run(ctx: Ctx, program: Program, sources: Vec<Source>, values: Vec<(String, String)>, mouth: Mouth) -> Res<()> {
+/// `values`: what `-v` and `-F` said. `words`: all behind the program.
+pub async fn run(ctx: Ctx, program: Program, sources: Vec<Source>, values: Vec<(String, String)>, words: Vec<String>, mouth: Mouth) -> Res<()> {
     let purse = Purse::default();
     let empty = Kept::new(String::new(), purse.take(0)?);
     let mut m = Machine {
         ctx, mouth, purse, globals: vec![Value::None; program.globals.len()], locals: Vec::new(), stack: Vec::new(), frames: Vec::new(), each: Vec::new(), on: vec![false; program.ranges], line: empty, fields: Vec::new(),
-        split: false, stale: false, sources: sources.into_iter(), now: None, rest: String::new(), files: Vec::new(), regexes: Vec::new(), desk: Desk::default(), seed: 1, told: 0.0, code: 0, worked: 0, p: program,
+        split: false, stale: false, sources: sources.into_iter(), now: None, rest: String::new(), files: Vec::new(), outlets: Vec::new(), to: None, regexes: Vec::new(), desk: Desk::default(), seed: 1, told: 0.0, code: 0, worked: 0, p: program,
     };
     for (i, text) in [(FS, " "), (OFS, " "), (ORS, "\n"), (RS, "\n"), (SUBSEP, "\x1C"), (CONVFMT, "%.6g"), (OFMT, "%.6g")] {
         m.globals[i] = Value::Text(m.text(text.into())?);
@@ -2582,10 +2649,30 @@ pub async fn run(ctx: Ctx, program: Program, sources: Vec<Source>, values: Vec<(
     for i in [NR, NF, FNR] {
         m.globals[i] = Value::Number(0.0);
     }
+    let [argc, argv, environ] = ["ARGC", "ARGV", "ENVIRON"].map(|name| m.p.globals.iter().position(|g| g == name).map(|i| Var(i, false)));
+    if let Some(var) = argc {
+        *m.slot(var) = Value::Number(words.len() as f64 + 1.0);
+    }
+    let lines = m.ctx.inner.as_ref().map(|i| i.exported.clone()).unwrap_or_default();
+    let exported: Vec<(String, String)> = lines.iter().filter_map(|l| l.split_once('=')).map(|(n, v)| (n.into(), v.into())).collect();
+    let words = core::iter::once("awk".into()).chain(words).enumerate().map(|(i, w)| (format!("{i}"), w)).collect();
+    for (var, all) in [(argv, words), (environ, exported)] {
+        // Only if the program uses it as an array.
+        let Some(var) = var else { continue };
+        let map = m.map(var)?;
+        for (at, text) in all {
+            let value = m.outside(&text)?;
+            m.put(&map, &at, value)?;
+        }
+    }
     for (name, value) in values {
         m.assign(&name, &value)?;
     }
-    let done = m.all().await.map_err(|why| format!("awk: {why}"));
+    let mut done = m.all().await;
+    for (_, outlet) in take(&mut m.outlets) {
+        done = done.and(outlet.end().await.map(|_| ()));
+    }
+    let done = done.map_err(|why| format!("awk: {why}"));
     for v in take(&mut m.globals) {
         if let Value::Array(map) = v {
             forget(&map).await;
@@ -2610,7 +2697,7 @@ mod tests {
 
     #[test]
     fn broken_programs() {
-        for p in ["{", "}", "{ print", "BEGIN", "BEGIN { x = }", "{ $ }", "/a", "\"a", "{ (1 }", "function", "function f(", "function f(a) { return a", "{ f(1) }", "{ break }", "{ a[ }", "{ for (", "{ for (i in", "return", "{ split(1, 2) }", "{ 1 = 2 }", "{ system(\"x\") }", "{ print > \"x\" }", "{ print | \"x\" }", "/(/", "@", "{ (1, 2) }", "{ getline <", "\\", "{ x[1", "do"] {
+        for p in ["{", "}", "{ print", "BEGIN", "BEGIN { x = }", "{ $ }", "/a", "\"a", "{ (1 }", "function", "function f(", "function f(a) { return a", "{ f(1) }", "{ break }", "{ a[ }", "{ for (", "{ for (i in", "return", "{ split(1, 2) }", "{ 1 = 2 }", "{ system() }", "{ print > }", "{ print | }", "{ \"x\" | }", "/(/", "@", "{ (1, 2) }", "{ getline <", "\\", "{ x[1", "do"] {
             assert!(parse(p).is_err(), "{p}");
         }
         assert!(parse(&(String::from("{ x = ") + &"(".repeat(5000))).is_err());

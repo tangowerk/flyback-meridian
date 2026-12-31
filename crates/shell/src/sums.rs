@@ -81,20 +81,63 @@ impl Md5 {
     }
 }
 
+/// Which one, by the name of its command.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Md5,
+    Sha256,
+    /// `cksum`: the one of POSIX.
+    Crc,
+    /// `sum`: the oldest one.
+    Old,
+}
+
 enum Sum {
     Md5(Md5),
     Sha256(Box<Sha256>),
+    /// And how many bytes there were.
+    Crc(u32, u64),
+    Old(u16, u64),
+}
+
+/// Four bits further.
+const STEPS: [u32; 16] = {
+    let (mut all, mut i) = ([0; 16], 0);
+    while i < 16 {
+        let (mut n, mut k) = ((i as u32) << 28, 0);
+        while k < 4 {
+            n = if n >> 31 == 1 { n << 1 ^ 0x04c1_1db7 } else { n << 1 };
+            k += 1;
+        }
+        all[i] = n;
+        i += 1;
+    }
+    all
+};
+
+fn crc(sum: u32, data: &[u8]) -> u32 {
+    data.iter().fold(sum, |sum, b| {
+        let half = sum << 4 ^ STEPS[(sum >> 28 ^ u32::from(b >> 4)) as usize];
+        half << 4 ^ STEPS[(half >> 28 ^ u32::from(b & 15)) as usize]
+    })
 }
 
 impl Sum {
-    fn new(md5: bool) -> Self {
-        if md5 { Self::Md5(Md5::new()) } else { Self::Sha256(Box::default()) }
+    fn new(kind: Kind) -> Self {
+        match kind {
+            Kind::Md5 => Self::Md5(Md5::new()),
+            Kind::Sha256 => Self::Sha256(Box::default()),
+            Kind::Crc => Self::Crc(0, 0),
+            Kind::Old => Self::Old(0, 0),
+        }
     }
 
     fn update(&mut self, data: &[u8]) {
         match self {
             Self::Md5(sum) => sum.update(data),
             Self::Sha256(sum) => sum.update(data),
+            Self::Crc(sum, len) => (*sum, *len) = (crc(*sum, data), *len + data.len() as u64),
+            Self::Old(sum, len) => (*sum, *len) = (data.iter().fold(*sum, |s, b| s.rotate_right(1).wrapping_add(u16::from(*b))), *len + data.len() as u64),
         }
     }
 
@@ -102,16 +145,23 @@ impl Sum {
         let bytes = match self {
             Self::Md5(sum) => sum.finish(),
             Self::Sha256(sum) => sum.finalize().to_vec(),
+            Self::Crc(sum, len) => {
+                // The length counts, too, without the zeros in front of it.
+                let bytes = len.to_le_bytes();
+                let used = 8 - len.leading_zeros() as usize / 8;
+                return format!("{} {len}", !crc(sum, &bytes[..used]));
+            }
+            Self::Old(sum, len) => return format!("{sum:05} {:5}", len.div_ceil(1024)),
         };
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 }
 
-async fn of_file(ctx: &Ctx, md5: bool, file: &Found) -> Res<String> {
+async fn of_file(ctx: &Ctx, kind: Kind, file: &Found) -> Res<String> {
     if file.is_folder() {
         return Err(says(&file.path, &Fault::IsAFolder));
     }
-    let (mut sum, mut at) = (Sum::new(md5), 0);
+    let (mut sum, mut at) = (Sum::new(kind), 0);
     loop {
         let data = ctx.read(&file.path, at, PIECE).await?;
         if data.is_empty() {
@@ -122,8 +172,8 @@ async fn of_file(ctx: &Ctx, md5: bool, file: &Found) -> Res<String> {
     }
 }
 
-async fn of_pipe(md5: bool, input: &mut Input) -> Res<String> {
-    let mut sum = Sum::new(md5);
+async fn of_pipe(kind: Kind, input: &mut Input) -> Res<String> {
+    let mut sum = Sum::new(kind);
     while let Some(batch) = input.next().await? {
         sum.update(&batch.bytes());
     }
@@ -143,11 +193,12 @@ async fn from(ctx: &Ctx, word: &Word, input: &mut Option<Input>) -> Res<From> {
     commands::starts(ctx, core::slice::from_ref(word)).await.map(From::Files)
 }
 
-/// `md5sum` or `sha256sum` of files, or with `check` of those that are named in lists.
-pub fn sums(ctx: &Ctx, md5: bool, check: bool, words: Vec<Word>, input: Option<Input>) -> Input {
+/// `md5sum`, `sha256sum` and the old ones of files, or with `check` of those that are named in lists.
+pub fn sums(ctx: &Ctx, kind: Kind, check: bool, words: Vec<Word>, input: Option<Input>) -> Input {
     let ctx = ctx.clone();
     made(move |mouth| async move {
         let (mut words, mut input) = (words, input);
+        let old = matches!(kind, Kind::Crc | Kind::Old);
         if words.is_empty() {
             words.push(Word { text: "-".into(), quoted: false });
         }
@@ -157,17 +208,20 @@ pub fn sums(ctx: &Ctx, md5: bool, check: bool, words: Vec<Word>, input: Option<I
             match from(&ctx, word, &mut input).await {
                 Err(why) => ctx.fault(why),
                 Ok(From::Pipe(input)) if check => {
-                    seen.list(&ctx, md5, input, &mouth).await?;
+                    seen.list(&ctx, kind, input, &mouth).await?;
                     listed = true;
                 }
-                Ok(From::Pipe(mut input)) => mouth.line(&format!("{}  -", of_pipe(md5, &mut input).await?)).await,
+                Ok(From::Pipe(mut input)) => {
+                    let sum = of_pipe(kind, &mut input).await?;
+                    mouth.line(&if old { sum } else { sum + "  -" }).await;
+                }
                 Ok(From::Files(files)) if check => {
-                    seen.list(&ctx, md5, Files::of(&ctx, files)?, &mouth).await?;
+                    seen.list(&ctx, kind, Files::of(&ctx, files)?, &mouth).await?;
                     listed = true;
                 }
                 Ok(From::Files(files)) => for f in files {
-                    match of_file(&ctx, md5, &f).await {
-                        Ok(sum) => mouth.line(&format!("{sum}  {}", f.entry.name)).await,
+                    match of_file(&ctx, kind, &f).await {
+                        Ok(sum) => mouth.line(&format!("{sum} {}{}", if old { "" } else { " " }, f.entry.name)).await,
                         Err(why) => ctx.fault(why),
                     }
                 },
@@ -188,18 +242,18 @@ struct Seen {
 }
 
 impl Seen {
-    async fn list(&mut self, ctx: &Ctx, md5: bool, input: Input, mouth: &Mouth) -> Res<()> {
+    async fn list(&mut self, ctx: &Ctx, kind: Kind, input: Input, mouth: &Mouth) -> Res<()> {
         let mut lines = Texts::on(input);
         while let Some(line) = lines.next().await? {
             pause().await;
             let line = line.trim_end_matches('\r');
-            let len = if md5 { 32 } else { 64 };
+            let len = if kind == Kind::Md5 { 32 } else { 64 };
             // Two spaces, or one and a * for a file that isn't a text.
             let Some((sum, name)) = line.split_at_checked(len).filter(|(s, _)| s.bytes().all(|b| b.is_ascii_hexdigit())) else { continue };
             let Some(name) = name.strip_prefix("  ").or(name.strip_prefix(" *")) else { continue };
             self.all += 1;
             let now = match ctx.look(&ctx.whole(name)).await {
-                Ok(Some(file)) => of_file(ctx, md5, &file).await,
+                Ok(Some(file)) => of_file(ctx, kind, &file).await,
                 Ok(None) => Err(String::new()),
                 Err(why) => Err(why),
             };
@@ -351,6 +405,64 @@ pub fn decode(input: Input, any: bool) -> Input {
     })
 }
 
+/// A file as letters, as mail had it before base64: `begin 644 name`, lines of 45 bytes with their length in front, `end`.
+pub fn uuencode(input: Input, name: &str) -> Input {
+    let (mut rest, mut head) = (Vec::new(), format!("begin 644 {name}\n"));
+    let letter = |n: u32| if n & 63 == 0 { b'`' } else { 32 + (n & 63) as u8 };
+    through(input, move |bytes, out| {
+        out.extend(take(&mut head).into_bytes());
+        rest.extend(bytes);
+        let whole = if bytes.is_empty() { rest.len() } else { rest.len() / 45 * 45 };
+        for line in rest[..whole].chunks(45) {
+            out.push(letter(line.len() as u32));
+            for three in line.chunks(3) {
+                let n = three.iter().chain(&[0; 2]).take(3).fold(0u32, |n, b| n << 8 | u32::from(*b));
+                out.extend((0..4).map(|i| letter(n >> (18 - 6 * i))));
+            }
+            out.push(b'\n');
+        }
+        rest.drain(..whole);
+        if bytes.is_empty() {
+            out.extend(b"`\nend\n");
+        }
+        Ok(())
+    })
+}
+
+/// Back into bytes, and the name that is in there. What stands in front of it and behind it may be the letter it came in.
+pub async fn uudecode(input: Input) -> Res<(String, Input)> {
+    let mut lines = Texts::on(input);
+    let name = loop {
+        let line = lines.next().await?.ok_or("uudecode: there is no line begin 644 name")?;
+        let mut words = line.trim_end().splitn(3, ' ');
+        if words.next() == Some("begin") && words.next().is_some_and(|m| m.len() >= 3 && m.bytes().all(|b| (b'0'..b'8').contains(&b))) && let Some(name) = words.next() {
+            break String::from(name);
+        }
+        pause().await;
+    };
+    let bytes = move |mouth: Mouth| async move {
+        while let Some(line) = lines.next().await? {
+            let line = line.trim_end_matches('\r');
+            if line == "end" {
+                return Ok(());
+            }
+            let value = |b: u8| u32::from(b.wrapping_sub(32) & 63);
+            let mut all = line.bytes();
+            let len = all.next().map_or(0, value) as usize;
+            // Whatever sent it may have cut off blanks at the end.
+            let letters: Vec<u8> = all.chain(core::iter::repeat(b' ')).take(len.div_ceil(3) * 4).collect();
+            if line.bytes().any(|b| !(32..=96).contains(&b)) || line.len() > 70 {
+                return Err("uudecode: that isn't as it should be".into());
+            }
+            let mut out: Vec<u8> = letters.chunks(4).flat_map(|c| c.iter().fold(0u32, |n, b| n << 6 | value(*b)).to_be_bytes().into_iter().skip(1)).collect();
+            out.truncate(len);
+            mouth.bytes(&out).await;
+        }
+        Err("uudecode: it ends too early".into())
+    };
+    Ok((name, made(bytes)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,7 +470,7 @@ mod tests {
     #[test]
     fn known_sums() {
         let sum = |md5, data: &[u8], piece| {
-            let mut sum = Sum::new(md5);
+            let mut sum = Sum::new(if md5 { Kind::Md5 } else { Kind::Sha256 });
             data.chunks(piece).for_each(|d| sum.update(d));
             sum.finish()
         };

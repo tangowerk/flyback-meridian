@@ -34,7 +34,7 @@ fn tolds() -> Vec<Option<Told>> {
 fn asks() -> Vec<Ask<'static>> {
     let mut keys = Keys::default();
     [0, 4, 0x2C, 0xE1, 255].iter().for_each(|k| keys.set(*k, true));
-    let input = Input { pads: [Pad::UP | Pad::FIRE, Pad::SELECT], keys, mouse: Mouse { x: -7, y: i16::MIN, left: true, right: false, middle: true }, sticks: [[-128, 127], [3, 0]] };
+    let input = Input { pads: [Pad::UP | Pad::FIRE, Pad::SELECT], keys, mouse: Mouse { x: -7, y: i16::MIN, wheel: -2, left: true, right: false, middle: true }, sticks: [[-128, 127], [3, 0]] };
     let rom = &System::C64.roms()[1];
     let full = Start {
         system: System::C64, name: "Größe.d64", disks: vec![&[1; 500], &[], &[2; 3]], first: 2, options: vec![1, 0], roms: vec![(rom, &[5; 0x2000])], state: Some(&[6; 9]), changes: Some(&[]),
@@ -70,7 +70,7 @@ fn files_understand_pictures_of_another_kind() {
     let (all, input) = (put(&Ask::Run(run)), put(&Ask::Picture { input: Input::default(), rate: 0, drive_sound: 0, side: 0, told: None }));
     // Behind which question it is, and the input, which is the same for one picture.
     let same = all.iter().zip(&input).skip(1).take_while(|(a, b)| a == b).count();
-    assert_eq!((all[0], same, &all[1 + same..]), (9, 51, &[128, 187, 0, 0, 104, 66, 0, 0, 5, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0][..]));
+    assert_eq!((all[0], same, &all[1 + same..]), (9, 55, &[128, 187, 0, 0, 104, 66, 0, 0, 5, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0][..]));
     let mut ran = Vec::new();
     let field = Some(Field::Lower);
     Ran { can: CanGoBack::Yes, pictures: 1, marks: 2, bytes: 3, back: 4, mark_us: 5, back_us: 6, quiet_us: 7, loud_us: 8, field, ahead: 9, ahead_us: 10, is_short: true }.put(&mut ran);

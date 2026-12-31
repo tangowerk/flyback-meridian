@@ -452,7 +452,7 @@ const MOST_MEMBERS: usize = 20_000;
 enum Goes {
     Nowhere,
     Out,
-    To(Pen),
+    To(Box<Pen>),
 }
 
 pub async fn take(ctx: &Ctx, input: Input, take: Take) -> Res<Input> {
@@ -655,7 +655,7 @@ impl Untaring<'_> {
                 let progress = &mut ctx.port.borrow_mut().progress;
                 (progress.name, progress.files, progress.size) = (path::name(name).into(), self.done.files, 0);
             }
-            self.goes = Goes::To(Pen::on(ctx, &to, over, piece(&to)).await);
+            self.goes = Goes::To(Box::new(Pen::on(ctx, &to, over, piece(&to)).await));
         }
         if take.tells {
             self.rows.push(shown);

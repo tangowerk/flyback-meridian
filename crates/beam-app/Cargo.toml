@@ -1,0 +1,29 @@
+[package]
+name = "beam-app"
+description = "Apps for Beam, the system of a Raspberry Pi 4 on a TV set: write one, try it on a PC, pack it into a file"
+# Of the contract with Beam: 2.
+version = "2.0.0"
+edition.workspace = true
+# Not Beam's own GPL: whoever makes an app chooses its licence. So nothing may come here that isn't ours or as free as this.
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+
+[features]
+default = ["program", "window"]
+# What a program for the Pi has around its app: the way in, memory, last words. Beam itself takes only the types.
+program = ["dep:talc"]
+# On a PC. Without it only pictures as files.
+window = ["dep:minifb"]
+
+[target.'cfg(not(target_os = "none"))'.dependencies]
+minifb = { version = "0.29.1", default-features = false, features = ["x11"], optional = true }
+
+[target.'cfg(target_os = "none")'.dependencies]
+talc = { version = "5.2.0", default-features = false, optional = true }
+
+[dev-dependencies]
+talc = { version = "5.2.0", default-features = false }
+luneo-beam-app = { path = "../app" }
+luneo-beam-emu = { path = "../emu" }
+luneo-beam-systems = { path = "../systems" }
+luneo-beam-home = { path = "../beam" }

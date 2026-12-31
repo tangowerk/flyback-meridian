@@ -3,9 +3,12 @@
 //!
 //! On the card a system has `games/FOLDER`, `roms/FOLDER` and `saves/NAME`, and while its game runs it is the folder `/FOLDER`.
 #![no_std]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+extern crate alloc;
 
 pub mod buttons;
+pub mod others;
 
 use buttons::{Function, key, mouse, pad};
 
@@ -205,16 +208,22 @@ macro_rules! systems {
         #[repr(u8)]
         pub enum System {
             $($(#[$when])* $system,)*
+            /// Those of others, see `others`.
+            Other0, Other1, Other2, Other3, Other4, Other5, Other6, Other7, Other8, Other9, Other10, Other11, Other12, Other13, Other14, Other15,
         }
 
         impl System {
+            /// All that Beam itself knows.
             pub const ALL: &[System] = &[$($(#[$when])* System::$system,)*];
 
+            /// The same as `about` for those of `ALL`, also before there is a program.
+            ///
             /// Never inline: every crate that asks would have a copy of all this in the kernel, 6 KB each.
             #[inline(never)]
-            pub const fn about(self) -> &'static About {
+            pub const fn known(self) -> &'static About {
                 match self {
                     $($(#[$when])* System::$system => const { &$about },)*
+                    _ => &others::NOBODY,
                 }
             }
         }
@@ -642,19 +651,52 @@ systems! {
 }
 
 impl System {
-    pub const fn name(self) -> &'static str {
+    /// The places for apps of others.
+    pub const OTHERS: [System; 16] = {
+        use System::*;
+        [Other0, Other1, Other2, Other3, Other4, Other5, Other6, Other7, Other8, Other9, Other10, Other11, Other12, Other13, Other14, Other15]
+    };
+
+    pub fn about(self) -> &'static About {
+        // A guest that is one of Beam's own never looks at the places, which are the kernel's.
+        match self.is_other() {
+            true => self.other().map_or(&others::NOBODY, |o| &o.about),
+            false => self.known(),
+        }
+    }
+
+    /// Whether it isn't one of `ALL`: nothing that is said about it is Beam's word.
+    pub const fn is_other(self) -> bool {
+        self as u8 >= System::Other0 as u8
+    }
+
+    pub fn other(self) -> Option<&'static others::Other> {
+        others::at((self as usize).checked_sub(System::Other0 as usize)?)
+    }
+
+    /// All of Beam's, then those of others that have been seen since the start, whether they still have a file or not.
+    pub fn every() -> impl Iterator<Item = System> {
+        System::ALL.iter().copied().chain(System::OTHERS.into_iter().filter(|s| s.other().is_some()))
+    }
+
+    /// The one with this folder.
+    pub fn of_folder(name: &str) -> Option<System> {
+        System::every().find(|s| s.folder().eq_ignore_ascii_case(name))
+    }
+
+    pub fn name(self) -> &'static str {
         self.about().name
     }
 
-    pub const fn folder(self) -> &'static str {
+    pub fn folder(self) -> &'static str {
         self.about().folder
     }
 
-    pub const fn endings(self) -> &'static [Ending] {
+    pub fn endings(self) -> &'static [Ending] {
         self.about().endings
     }
 
-    pub const fn options(self) -> &'static [Choice] {
+    pub fn options(self) -> &'static [Choice] {
         self.about().options
     }
 
@@ -692,7 +734,7 @@ impl System {
     }
 
     /// An app that shows or plays files. One of each is enough: another file goes to the one that is open.
-    pub const fn is_for_files(self) -> bool {
+    pub fn is_for_files(self) -> bool {
         self.about().app && !self.about().alone
     }
 
@@ -702,7 +744,7 @@ impl System {
             System::Weather | System::Radio => true,
             #[cfg(feature = "probe")]
             System::Probe => true,
-            _ => false,
+            _ => self.other().is_some_and(|o| o.uses.internet),
         }
     }
 
@@ -722,13 +764,13 @@ impl System {
     }
 
     /// Whether games of it are looked for in a .zip.
-    pub const fn is_in_zips(self) -> bool {
+    pub fn is_in_zips(self) -> bool {
         !self.about().app && !self.is_text()
     }
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian | System::Vectrex)
+        !self.is_other() && !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian | System::Vectrex)
     }
 
     /// One that isn't built in and too large to come with every card and update: whoever wants it gets it as a package of its own.
@@ -743,10 +785,10 @@ impl System {
 
     /// The app of this name that starts without a file, or the machine that does.
     pub fn alone(folder: &str) -> Option<System> {
-        System::ALL.iter().copied().find(|s| s.about().alone && s.folder().eq_ignore_ascii_case(folder))
+        System::every().find(|s| s.about().alone && s.folder().eq_ignore_ascii_case(folder))
     }
 
-    pub const fn roms(self) -> &'static [Rom] {
+    pub fn roms(self) -> &'static [Rom] {
         self.about().roms
     }
 
@@ -764,15 +806,15 @@ impl System {
         // Asked for each of thousands of names in one turn: its ending is looked for once.
         let Some((_, ending)) = name.rsplit_once('.') else { return false };
         let is = |e: &str| ending.eq_ignore_ascii_case(e);
-        is("zip") || !OF_ANYTHING.iter().any(|e| is(e)) && System::ALL.iter().any(|s| s.endings().iter().any(|e| is(e.name)))
+        is("zip") || !OF_ANYTHING.iter().any(|e| is(e)) && System::every().any(|s| s.endings().iter().any(|e| is(e.name)))
     }
 
     /// The first system for a file, by its ending. Endings may belong to more than one, and some to anything: with a path ask `of_path`.
     pub fn of_file(name: &str) -> Option<System> {
-        System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name) && !OF_ANYTHING.iter().any(|e| has_ending(name, e)))
+        System::every().find(|s| s.can_load(name) && !is_zip(name) && !OF_ANYTHING.iter().any(|e| has_ending(name, e)))
     }
 
-    /// The same for files of a folder: what `of_folder` says of it is asked for once for all of them. A story with such an ending is looked into by the shell.
+    /// The same for files of a folder: what `of_place` says of it is asked for once for all of them. A story with such an ending is looked into by the shell.
     pub fn is_known_in(of: Option<System>, name: &str) -> bool {
         System::is_known(name) || of.is_some_and(|s| !s.is_text() && s.can_load(name))
     }
@@ -782,17 +824,17 @@ impl System {
         if let Some(name) = app_of(path) {
             return System::alone(name);
         }
-        System::of_folder(path).filter(|s| s.can_load(path)).or_else(|| System::of_file(path))
+        System::of_place(path).filter(|s| s.can_load(path)).or_else(|| System::of_file(path))
     }
 
     /// The system in whose folder below `games` this is, or whose folder it is: on the card (also as `/card`), a stick or a share.
-    pub fn of_folder(path: &str) -> Option<System> {
+    pub fn of_place(path: &str) -> Option<System> {
         let path = path.trim_start_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
         let there = if ["usb", "net"].iter().any(|p| first.eq_ignore_ascii_case(p)) { rest.split_once('/').map_or("", |(_, there)| there) } else if first.eq_ignore_ascii_case("card") { rest } else { path };
         let mut parts = there.split('/');
         let folder = parts.next().filter(|p| p.eq_ignore_ascii_case("games")).and(parts.next())?;
-        System::ALL.iter().copied().find(|s| folder.eq_ignore_ascii_case(s.folder()))
+        System::of_folder(folder)
     }
 }
 
@@ -839,7 +881,7 @@ mod tests {
     fn endings_of_anything_count_in_their_folder() {
         let known = |path: &str| {
             let (folder, name) = path.rsplit_once('/').unwrap();
-            System::is_known_in(System::of_folder(folder), name)
+            System::is_known_in(System::of_place(folder), name)
         };
         for path in ["/games/vectrex/a.bin", "/card/Games/VECTREX/old/A.BIN", "/usb/STICK/games/vectrex/a.bin", "/net/nas/games/vectrex/a.bin", "/games/c64/a.prg", "/a.zip", "/home/a.vec"] {
             assert!(known(path), "{path}");

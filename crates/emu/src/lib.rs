@@ -50,11 +50,9 @@ pub mod answer;
 pub mod ask;
 mod c64;
 mod caller;
-mod crew;
 pub mod desk;
 pub mod drives;
 mod hard;
-mod input;
 mod inside;
 pub mod lace;
 mod late;
@@ -76,7 +74,17 @@ pub mod state;
 mod vectrex;
 mod viewer;
 mod weather;
-mod wish;
+
+// What apps of others link as well: crates/beam-app, which has a licence of its own.
+mod crew {
+    pub use beam_app::{Alone, Chip, Crew, DRAWS, Draw, Job};
+}
+mod input {
+    pub use beam_app::{Input, Keys, Mouse, Pad};
+}
+mod wish {
+    pub use beam_app::{Calling, DATA, JOURNAL, MOST, NOISE, PIECE, Told, Wish};
+}
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::fmt;
@@ -87,25 +95,19 @@ pub use luneo_beam_systems::{has_ending, in_zip, is_zip};
 
 pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DRIVES, Drives, FOR_ALL, INTERLACE, OPTIONS, RUN_AHEAD, WITHIN, app_of, drive_sound, modem_speed};
 
-pub use crew::{Alone, Chip, Crew, DRAWS, Draw, Job};
 pub use input::{Input, Keys, Mouse, Pad};
+pub use crew::{Alone, Chip, Crew, DRAWS, Draw, Job};
 pub use inside::Inside;
+pub use wish::{Calling, DATA, JOURNAL, MOST, NOISE, PIECE, Told, Wish};
 pub use lace::Field;
 pub use luneo_beam_modem::{Book, Dialled, Modem, Target};
 pub use luneo_beam_pc486::Zone;
-pub use luneo_beam_systems::{Choice, Rom, System, buttons};
+pub use luneo_beam_systems::{Choice, Rom, System, buttons, others};
 pub use phone::WRONG_NUMBER;
 pub use rom::{Roms, Search};
-pub use wish::{Calling, DATA, JOURNAL, MOST, NOISE, PIECE, Told, Wish};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Video {
-    pub width: usize,
-    pub height: usize,
-    /// One picture lasts `ticks / clock` seconds, exactly.
-    pub clock: u32,
-    pub ticks: u32,
-}
+/// What a picture is like: `Machine::video`.
+pub use beam_app::Video;
 
 /// See [`Machine::memory`].
 pub struct Memory<'a> {
@@ -400,7 +402,8 @@ pub fn built_in(system: System) -> Option<Core> {
         System::Viewer => Core::VIEWER,
         #[cfg(feature = "probe")]
         System::Probe => Core::PROBE,
-        System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian | System::Vectrex | System::Story => return None,
+        // Only files: `System::is_built_in` says the same, a test compares them.
+        _ => return None,
     })
 }
 

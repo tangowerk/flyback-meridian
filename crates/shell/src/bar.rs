@@ -779,6 +779,7 @@ impl Shell {
                 _ if call.is_files => ("Leave the files", "F10"),
                 _ if call.is_story => ("Leave the story", "Esc"),
                 _ if call.own => ("What it can do...", "F1"),
+                _ if call.is_plain => ("End it", ""),
                 _ => ("End or transfer...", ""),
             };
             l.push(Sign::None, name.into(), note, Does::Leave);
@@ -840,6 +841,7 @@ impl Shell {
             }
             None if port.call.as_ref().is_some_and(|c| c.is_files) => l.caption("The keys are the commander's"),
             None if port.call.as_ref().is_some_and(|c| c.is_story) => l.caption("The keys are the story's"),
+            None if port.call.as_ref().is_some_and(|c| c.is_plain) => l.caption("The keys are the program's"),
             None if port.call.as_ref().is_some_and(|c| c.own) => l.caption("It has the keys"),
             None if port.call.is_some() => l.caption("The keys are the other computer's"),
             None => {

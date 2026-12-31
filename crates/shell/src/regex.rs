@@ -17,7 +17,7 @@ const MOST_TIMES: u32 = 255;
 /// Ways in one turn of the main loop.
 const AT_ONCE: usize = 6_000;
 
-type Range = (char, char);
+pub type Range = (char, char);
 
 #[derive(Debug, Clone)]
 enum Node {
@@ -73,7 +73,8 @@ enum Sign {
     End,
 }
 
-fn class(name: &str) -> Option<&'static [Range]> {
+/// `[:alpha:]` and the like.
+pub fn class(name: &str) -> Option<&'static [Range]> {
     Some(match name {
         "alpha" => &[('a', 'z'), ('A', 'Z'), ('À', 'Ö'), ('Ø', 'ö'), ('ø', 'ÿ')],
         "digit" => &[('0', '9')],

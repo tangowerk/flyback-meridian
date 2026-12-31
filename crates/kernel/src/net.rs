@@ -340,6 +340,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         parts.done(Part::Kernel, "recording and clock");
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
         https.turn(&mut osd.beam.lines, &mut shelf);
+        osd.beam.tools.turn();
         let beam = &mut osd.beam;
         beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
         shelf.nets.poll(&mut interface, &mut sockets, &names, &mut beam.door, shelf.careful, date::now());

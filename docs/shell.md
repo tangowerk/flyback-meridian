@@ -70,7 +70,11 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `gzip notes.txt`, `gunzip notes.txt.gz`, `zcat notes.txt.gz` | packs one file, unpacks it, shows it |
 | `find / -name "*.sid"` | looks everywhere |
 | `tree /home`, `stat a.txt`, `file a.bin` | a folder with all that is in it; size and time of a file; what is in a file |
-| `md5sum *.d64 > list.md5`, `md5sum -c list.md5` | whether files are still the same. `sha256sum` is the safer one |
+| `md5sum *.d64 > list.md5`, `md5sum -c list.md5` | whether files are still the same. `sha256sum` is the safer one, `cksum` and `sum` are the short ones of old systems |
+| `diff -ruN old new > new.diff`, `patch -p1 < new.diff` | what has changed in a folder, and the same change somewhere else. `patch -C` only says what would happen, `-R` takes it back; what finds no place is in `a.txt.rej` |
+| `iconv -f CP437 readme.txt \| less` | texts of DOS, old Macs and Windows with the right letters |
+| `uudecode a.uu`, `uuencode a.prg a.prg` | files out of old mails, and into letters |
+| `dd if=disk.img of=boot.bin bs=512 count=1` | some of the bytes of a file; `printf '\1' \| dd of=a.prg bs=1 seek=100 conv=notrunc` changes one in the middle |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
@@ -90,10 +94,14 @@ sed -i 's/colour/color/g' notes.txt                      # change a word everywh
 awk -F, '{ n += $3 } END { print n }' table.csv          # add up the third column
 find / -name "*.txt" -mtime -7 | xargs grep -l disk      # texts of this week that have a word
 diff old.txt new.txt                                     # what has changed
+sort -t, -k2,2n -k1,1 table.csv                          # by the second column, and by the first where that is the same
+awk '{ print > ($1 ".txt") }' all.txt                    # each line into a file that has its first word as a name
+printf '%s\n' 1d w q | ed -s notes.txt                   # ed: a text changed by commands, here without its first line
 ```
 
 And some that others have, too: `watch ls /usb` shows again and again what a command says, `free` the memory, `uptime` since when it is on, `top` what is busy, `cal` a calendar,
-`echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them.
+`echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them,
+`tail -f log.txt | ts` puts the time in front of each line, `expand` makes blanks of tabs.
 
 ### In two panes
 
@@ -163,8 +171,8 @@ More about pairing, BBS systems and safety: [network.md](network.md).
 - **The old services**: `gopher` for menus and texts from before the web, `gemini` for its younger brother, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
-- **Apps in the network**: an app that wants to go there asks once, at the TV set, and Beam keeps the answer. `allow` shows who may, `allow weather yes`, `no` or `ask`
-  changes it. Apps never reach the devices at home, only the world outside.
+- **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Beam keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`
+  changes it. Apps never reach the devices at home, only the world outside. An app by others asks again when there is a new version of it.
 - `receive` shows the [picture of a PC](from-a-pc.md) that sends one.
 
 ## Scripts
@@ -183,6 +191,9 @@ and `/programs`; `./name` always means the one here. `type name` says what it is
 It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
 the rest on a few lines.
 `sh file` runs a script whose name doesn't end in `.sh`, too.
+
+Programs of your own work the same way: one in C or Rust in `/home/bin` is a command, in pipes and scripts, too. [tools.md](tools.md) says how to make one in five minutes. It sees the files that you
+name, for others and for the internet it asks once, and `allow` shows the answers.
 
 All commands follow the same rules:
 

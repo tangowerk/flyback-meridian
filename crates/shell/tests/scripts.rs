@@ -153,6 +153,7 @@ fn functions() {
     d.run("f() { echo here; }; x=1");
     assert_eq!(d.run("f; echo $x"), "here\n1");
     deep(|| {
+        assert_eq!(desk().run("fac() { if [ $1 -le 1 ]; then echo 1; else echo $(($1 * $(fac $(($1 - 1))))); fi; }; fac 5"), "120");
         assert!(desk().run("g() { g; }; g").contains("too many things inside each other"));
         assert_eq!(desk().run("fac() { if [ $1 -le 1 ]; then echo 1; else echo $(($1 * $(fac $(($1 - 1))))); fi; }; fac 5"), "120");
         assert_eq!(desk().run("n=0; g() { n=$((n+1)); [ $n = 40 ] || g; }; g; echo $n"), "40");
@@ -435,6 +436,8 @@ fn the_stack_is_enough() {
         format!("f() {{ echo $(f{}); }}; f", args.repeat(4)),
         format!("f() {{ sh -c 'echo a'{} | f; }}; f", args.repeat(9)),
         format!("echo '. ~/r{}' > ~/r; . ~/r", args.repeat(9)),
+        "f() { awk 'BEGIN { system(\"f\") }'; }; f".to_string(),
+        format!("f() {{ awk 'BEGIN {{ \"f{}\" | getline x; print x }}'; }}; f", args.repeat(9)),
         // Whoever reads the pipe is further down than where it was begun.
         "g() { if [ $1 -gt 0 ]; then g $(($1 - 1)); else echo a; fi; }; r() { if [ $1 -gt 0 ]; then r $(($1 - 1)); else read x; g 90; echo $x; fi; }; g 90 | r 90".to_string(),
     ] {

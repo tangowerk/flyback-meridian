@@ -13,9 +13,12 @@
 //! own, for work with the bytes of strangers that is too long for core 0. Whoever comes first has core 3, the clerk or core 1; if that is the clerk a
 //! picture is made with one core less. Neither notices when the other one crashes.
 //!
+//! And whenever nobody else wants core 3 the shell's tools have it (tools.rs), a slice of time each. Unlike a guest a tool can be paused anywhere, and the others
+//! don't wait until it is done.
+//!
 //! The firmware lets each wait for an address at its `slot`, and before another kernel starts they go back to such a loop.
 
-use crate::{gic, heap, mmu, println, spent, time};
+use crate::{gic, heap, mmu, println, spent, time, tools};
 use alloc::{boxed::Box, string::{String, ToString}, vec::Vec};
 use core::any::Any;
 use core::arch::{asm, global_asm};
@@ -25,9 +28,10 @@ use core::marker::PhantomData;
 use core::ptr::{addr_of, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use luneo_beam_app::{App, BASE, HELPER_ASKED, HELPER_ROOM, ROOM};
-pub use luneo_beam_crew::Calls;
+pub use beam_app::Calls;
 use luneo_beam_emu::{Alone, Crew, Job, answer::{Answer, Bytes}};
 use luneo_beam_menu::Text;
+use luneo_beam_process::Registers;
 
 pub const CORES: usize = 4;
 
@@ -73,6 +77,7 @@ static LAST_WORDS: [LastWords; CORES] = [const { LastWords(UnsafeCell::new(Text:
 unsafe extern "C" {
     static second_start: u8;
     fn second_again() -> !;
+    fn enter_tool(registers: *mut Registers, who: usize) -> Stopped;
     fn enter_guest(told: *const u8, len: usize, hands: usize, work: Guest, stack: usize, who: usize, end: usize) -> Left;
     static parking_start: u8;
     static parking_end: u8;
@@ -105,6 +110,9 @@ global_asm!(
 /// TPIDRRO_EL0 says who a core is, for guests, too, which can't write it (boot.s): its number, and while it works for a guest this bit and
 /// where the guest's room begins.
 const VISITING: usize = 0x100;
+
+/// The same for a tool, for boot.s.
+const TOOL: usize = 0x200;
 
 fn who() -> usize {
     let who;
@@ -242,9 +250,14 @@ fn stop_all() -> Result<(), &'static str> {
     if !CAN_STOP.load(Ordering::Relaxed) {
         return Err("the cores can't be stopped");
     }
-    // Core 1 first: after that nobody gives core 3 anything. What the clerk does goes on.
-    let done = stop_those(1..CLERK) && (clerk_works() || stop_those(CLERK..CORES));
+    // Core 1 first: after that nobody gives core 3 anything. What the clerk or a tool does goes on.
+    let done = stop_those(1..CLERK) && (is_let_be() || stop_those(CLERK..CORES));
     if done { Ok(()) } else { Err("a core doesn't stop") }
+}
+
+/// Whether core 3 has nothing to do with the guest on core 1.
+fn is_let_be() -> bool {
+    clerk_works() || is_tool_on()
 }
 
 fn is_still(core: usize) -> bool {
@@ -259,7 +272,7 @@ fn stop_those(cores: core::ops::Range<usize>) -> bool {
 /// After `stop_all`: they wait for work, with empty stacks.
 fn begin_anew() -> Result<(), &'static str> {
     // The clerk may have come to its end meanwhile: then core 3 was never stopped.
-    restart_those(1..if is_still(CLERK) && !clerk_works() { CORES } else { CLERK })
+    restart_those(1..if is_still(CLERK) && !is_let_be() { CORES } else { CLERK })
 }
 
 fn restart_those(cores: core::ops::Range<usize>) -> Result<(), &'static str> {
@@ -501,6 +514,14 @@ pub fn clear_stacks() {
 
 /// Whether this core will help; not if it has something else to do, or somebody has waited too long for it.
 fn ask_help(core: usize, help: fn()) -> bool {
+    if core == CLERK && is_tool_on() {
+        if TOOL_WAITS.swap(false, Ordering::Relaxed) {
+            return false;
+        }
+        gic::pause(core);
+        // Not if it is just being given a lot of memory, or its program.
+        wait(PAUSES_US, || !is_tool_on());
+    }
     let given = !CLERK_WAITS.swap(false, Ordering::Relaxed) && WORK[core].compare_exchange(IDLE, help as usize, Ordering::Release, Ordering::Relaxed).is_ok();
     wake();
     given
@@ -588,8 +609,8 @@ pub fn take_failure() -> Option<String> {
             core::str::from_utf8(words.bytes()).unwrap_or("?").to_string()
         }
     };
-    let clerk = clerk_works();
-    // SAFETY: as above; those of the clerk are its own business.
+    let clerk = is_let_be();
+    // SAFETY: as above; those of the clerk and of tools are their own business.
     LAST_WORDS.iter().enumerate().filter(|(core, _)| !(clerk && *core == CLERK)).for_each(|(_, words)| unsafe { *words.0.get() = Text::new() });
     Some(why)
 }
@@ -754,6 +775,10 @@ fn give_clerk(work: fn()) -> bool {
     CLERK_UNTIL.store(time::micros() + CLERK_US, Ordering::Relaxed);
     CLERK_TURN.store(GUESTS, Ordering::Relaxed);
     CLERK_DONE.store(false, Ordering::Relaxed);
+    if is_tool_on() {
+        // It is gone in the next turn.
+        gic::pause(CLERK);
+    }
     let given = WORK[CLERK].compare_exchange(IDLE, work as usize, Ordering::Release, Ordering::Relaxed).is_ok();
     wake();
     CLERK_HAS.store(given, Ordering::Relaxed);
@@ -817,6 +842,9 @@ pub fn clerk_moved() -> Result<(), luneo_beam_app::Error> {
 pub fn ask_clerk(question: &[u8]) -> bool {
     assert!(!CLERK_HAS.load(Ordering::Relaxed) && question.len() <= luneo_beam_app::BLOCK);
     if WORK[CLERK].load(Ordering::Acquire) != IDLE {
+        if is_tool_on() {
+            gic::pause(CLERK);
+        }
         note_wait(false);
         return false;
     }
@@ -892,9 +920,72 @@ pub fn clerk_failed() -> Option<String> {
     Some(why)
 }
 
+/// Why a tool stopped: ESR_EL1 and FAR_EL1, or `PAUSED`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Stopped {
+    pub why: u64,
+    pub at: u64,
+}
+pub const PAUSED: u64 = !0;
+/// Core 1 lets the tools have core 3 for one picture.
+static TOOL_WAITS: AtomicBool = AtomicBool::new(false);
+/// So long core 1 waits until a tool has left core 3: usually it takes two or three.
+const PAUSES_US: u64 = 40;
+
+/// Whether there can be tools here.
+pub fn has_tools() -> bool {
+    has_clerk()
+}
+
+/// Whether core 3 runs one, or crashed while it did.
+pub fn is_tool_on() -> bool {
+    WORK[CLERK].load(Ordering::Acquire) == tools::slice as *const () as usize
+}
+
+/// Has core 3 do `tools::slice`. False: it does something else.
+pub fn give_tool() -> bool {
+    let given = WORK[CLERK].compare_exchange(IDLE, tools::slice as *const () as usize, Ordering::Release, Ordering::Relaxed).is_ok();
+    wake();
+    given
+}
+
+/// `long`: they have wanted core 3 for a while, but core 1 always had it.
+pub fn note_tools(long: bool) {
+    TOOL_WAITS.store(long, Ordering::Relaxed);
+}
+
+/// It leaves core 3 as soon as it can.
+pub fn pause_tool() {
+    gic::pause(CLERK);
+}
+
+/// On core 3, with its interrupts masked and the tool's map: lets it go on until something stops it.
+pub fn run_tool(registers: &mut Registers) -> Stopped {
+    // SAFETY: at EL0 and with its map the tool can't do anything to the kernel, and all that this core had is as it was afterwards. If core 0 stops this core
+    // it never comes back.
+    unsafe { enter_tool(registers, TOOL | current()) }
+}
+
+/// Call often, after `check`: why core 3 crashed while it was with a tool, or worked for it. Core 3 has begun anew then.
+pub fn tool_failed() -> Option<String> {
+    if !is_tool_on() || STATE[CLERK].load(Ordering::Acquire) != CRASHED {
+        return None;
+    }
+    // SAFETY: see LastWords: that core stands still.
+    let words = unsafe { &mut *LAST_WORDS[CLERK].0.get() };
+    let why = core::str::from_utf8(words.bytes()).unwrap_or("?").to_string();
+    *words = Text::new();
+    assert!(!heap::is_broken(), "core 3, in the kernel's memory: {why}");
+    if let Err(what) = restart_those(CLERK..CORES) {
+        panic!("core 3, {what}: {why}");
+    }
+    Some(why)
+}
+
 /// Call often: sees that another core has crashed. If that was a guest's fault only the guest is gone, otherwise it is one of the whole kernel.
 pub fn check() {
-    let clerk = clerk_works();
+    let clerk = is_let_be();
     let crashed = (1..CORES).filter(|core| !(clerk && *core == CLERK)).find(|core| STATE[*core].load(Ordering::Acquire) == CRASHED);
     let guest = GUEST.load(Ordering::Relaxed);
     if crashed.is_none() {
@@ -1042,6 +1133,7 @@ pub fn stop() {
     // Core 1 first: it may still need the others.
     for core in running {
         set_slot(core, 0);
+        let tool = core == CLERK && is_tool_on();
         WORK[core].store(PARK, Ordering::Release);
         wake();
         let is_gone = || {
@@ -1050,7 +1142,7 @@ pub fn stop() {
             unsafe { read_volatile(parked(core) as *const u64) == HERE }
         };
         // A guest may hang, and has nothing to finish.
-        let guest = (GUEST.load(Ordering::Relaxed) || core == CLERK && clerk_works()) && CAN_STOP.load(Ordering::Relaxed);
+        let guest = (GUEST.load(Ordering::Relaxed) || core == CLERK && (clerk_works() || tool)) && CAN_STOP.load(Ordering::Relaxed);
         let mut gone = wait(if guest { LEAVE_US } else { ANSWERS_US }, is_gone);
         if !gone {
             gic::stop(core);

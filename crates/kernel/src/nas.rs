@@ -204,7 +204,7 @@ pub struct Net {
 impl Net {
     /// As others know files.
     fn found(&mut self, folder: &str, f: luneo_beam_smb::Found) -> Found {
-        if f.entry.kind == Kind::File && System::is_known_in(System::of_folder(folder), &f.entry.name) && self.paths.len() < MOST_PATHS {
+        if f.entry.kind == Kind::File && System::is_known_in(System::of_place(folder), &f.entry.name) && self.paths.len() < MOST_PATHS {
             self.paths.entry(f.place).or_insert_with(|| format!("{}/{}", folder.trim_end_matches('/'), f.entry.name));
         }
         Found { entry: f.entry, cluster: f.place, stamp: f.stamp }
