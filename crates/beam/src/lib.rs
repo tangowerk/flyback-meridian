@@ -17,7 +17,7 @@ mod world;
 mod zone;
 
 pub use air::*;
-pub use bar::{Bar, BarSpot, Menus, Sheet, Wish};
+pub use bar::{Bar, BarSpot, Menus, Section, Sheet, Wish};
 pub use cells::*;
 pub use door::*;
 pub use luneo_beam_synth::{Event, Tick, Voice};

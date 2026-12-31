@@ -31,7 +31,7 @@ What isn't in the font is written in plain letters: "Müde" becomes "Muede".
 
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
-controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
+controller stop it and open its menu at the left edge: save and load a state,
 joystick port, fast forward, ten seconds back, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
 *Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [controller.md](controller.md). *Controllers* in the menu *Beam*, or `pads`, shows live what they send, to try one.
@@ -44,7 +44,7 @@ then the one that wasn't used for longest makes room, and is loaded from its sta
 
 **Ctrl+Alt+Del** is for the machine you sit at. With an imitated one in front it resets only that, as *Reset* in the menu does, and *Undo* in *Load state* takes it back. A PC gets the keys
 itself, and its BIOS starts it again; if it hasn't after a second, because it hangs or its program doesn't care, it is reset like the others. Everywhere else, also in Beam's own apps, the
-keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press F12 first: with the menu bar open they are Beam's, and
+keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press F12 first: with the menu open they are Beam's, and
 *Restart...* is in its menu *Beam*.
 
 ## Going on, and going back
@@ -122,7 +122,7 @@ The core is that of [badline](https://github.com/tangowerk/badline), exact to th
 
 ## The Amiga
 
-An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Machine, settings...* in its menu has the usual one with 1 MB, one with 512 KB for early games and one with 1.5 MB for late ones.
+An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Settings...* in its menu has the usual one with 1 MB, one with 512 KB for early games and one with 1.5 MB for late ones.
 
 In an Amiga the Windows keys are the Amiga keys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
 On a keyboard without a right one the menu key does it, pressed last.

@@ -9,7 +9,7 @@ use crate::{
     path, text,
 };
 use alloc::{format, string::String, vec::Vec};
-use luneo_beam_home::bar::{BarSpot, Entry, Hanging, Kind, Sheet, Wish};
+use luneo_beam_home::bar::{BarSpot, Entry, Hanging, Kind, Section as Menu, Sheet, Sign, Wish};
 use luneo_beam_home::{Guest, Part, Place, World, Zone};
 
 /// Without a key for so long the menu goes, in microseconds.
@@ -17,21 +17,12 @@ const IDLE: u64 = 60_000_000;
 /// Letters of the name of a thing above what can be done with it.
 const NAME: usize = 24;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Menu {
-    Beam,
-    File,
-    Edit,
-    View,
-    Apps,
-    /// Of the program in front.
-    Program,
-}
-
-const MENUS: [(Menu, &str); 5] = [(Menu::Beam, "Beam"), (Menu::File, "File"), (Menu::Edit, "Edit"), (Menu::View, "View"), (Menu::Apps, "Apps")];
+const MENUS: [(Menu, &str); 5] = Menu::ALL;
 
 /// Pages that had a digit in the menu before there was a bar: remotes with digits still have them.
 const DIGITS: [Sheet; 10] = [Sheet::Games, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Sound, Sheet::Lag, Sheet::Details, Sheet::System, Sheet::Effects];
+/// What the digits from 1 on do in the menu of a program: always the same, wherever it is in the list, and whatever is missing.
+const OF_PROGRAM: [Sign; 9] = [Sign::GoOn, Sign::Page(Sheet::SaveState), Sign::Page(Sheet::LoadState), Sign::Port, Sign::Page(Sheet::Reset), Sign::End, Sign::Hurry, Sign::Rewind, Sign::Page(Sheet::Disks)];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Does {
@@ -58,6 +49,8 @@ enum Mark {
     /// The mouse has opened it.
     None,
     At(usize),
+    /// On what leads to this page.
+    On(Sheet),
 }
 
 #[derive(Default)]
@@ -73,7 +66,12 @@ pub(crate) struct State {
     /// The thing that File is about, if it isn't the one with the focus: its block and where it is.
     of: Option<(u32, Place)>,
     /// What was chosen last.
-    last: Option<(Menu, usize)>,
+    last: Option<(Menu, Mark)>,
+    /// Whoever pressed the key for it last had a controller.
+    wants_column: bool,
+    /// It is to stand at the left edge, and doesn't hang from the bar; and there the arrows go from menu to menu.
+    column: bool,
+    on_edge: bool,
     /// The bar is over something that isn't the shell's.
     over: bool,
     /// Somebody at a terminal has opened it.
@@ -107,12 +105,12 @@ struct List {
 // Not inline: that would be 5 KB more.
 impl List {
     #[inline(never)]
-    fn push(&mut self, name: String, note: &str, does: Does) -> &mut Entry {
+    fn push(&mut self, sign: Sign, name: String, note: &str, does: Does) -> &mut Entry {
         let kind = match does {
             Does::Nothing => Kind::Dim,
             _ => Kind::Choice,
         };
-        self.entries.push(Entry { name, note: note.into(), kind, is_on: false });
+        self.entries.push(Entry { name, note: note.into(), kind, is_on: false, sign });
         self.does.push(does);
         self.entries.last_mut().unwrap_or_else(|| unreachable!())
     }
@@ -121,7 +119,7 @@ impl List {
     fn rule(&mut self) {
         // None at the ends, and never two.
         if self.entries.last().is_some_and(|e| e.kind != Kind::Rule) {
-            self.push(String::new(), "", Does::Nothing).kind = Kind::Rule;
+            self.push(Sign::None, String::new(), "", Does::Nothing).kind = Kind::Rule;
         }
     }
 
@@ -131,43 +129,49 @@ impl List {
         if name.chars().count() > NAME {
             name = name.chars().take(NAME - 1).chain(['…']).collect();
         }
-        self.push(name, "", Does::Nothing);
+        self.push(Sign::None, name, "", Does::Nothing);
     }
 
     #[inline(never)]
-    fn line(&mut self, name: &str, line: String) -> &mut Entry {
+    fn line(&mut self, sign: Sign, name: &str, line: String) -> &mut Entry {
         let does = if self.busy { Does::Nothing } else { Does::Line(line) };
-        self.push(name.into(), "", does)
+        self.push(sign, name.into(), "", does)
     }
 
     #[inline(never)]
-    fn wish(&mut self, name: &str, wish: Wish) -> &mut Entry {
+    fn wish(&mut self, sign: Sign, name: &str, wish: Wish) -> &mut Entry {
         let does = if self.far { Does::Nothing } else { Does::Wish(wish) };
-        self.push(name.into(), "", does)
+        self.push(sign, name.into(), "", does)
     }
 
     #[inline(never)]
-    fn sheet(&mut self, name: &str, sheet: Sheet) -> &mut Entry {
-        self.wish(name, Wish::Show(sheet))
+    fn sheet(&mut self, sheet: Sheet) -> &mut Entry {
+        self.wish(Sign::Page(sheet), &format!("{}...", sheet.title()), Wish::Show(sheet))
+    }
+
+    /// Those of a menu that are there, in their order.
+    #[inline(never)]
+    fn sheets(&mut self, menu: Menu, is_there: impl Fn(Sheet) -> bool) {
+        Sheet::ALL.iter().filter(|s| s.3 == menu && is_there(s.0)).for_each(|s| _ = self.sheet(s.0));
     }
 
     /// Dim if nothing is behind.
     #[inline(never)]
     fn pull(&mut self, can: bool) {
         let does = if can && !self.far { Does::Wish(Wish::Pull) } else { Does::Nothing };
-        self.push("Pull down".into(), "", does);
+        self.push(Sign::Pull, "Pull down".into(), "", does);
     }
 
     #[inline(never)]
     fn key(&mut self, name: &str, note: &str, key: Key) {
-        self.push(name.into(), note, Does::Key(key));
+        self.push(Sign::None, name.into(), note, Does::Key(key));
     }
 
     /// `ctrl`: how the keys for them begin.
     #[inline(never)]
     fn clipboard(&mut self, ctrl: &str, shell: &Shell) {
         for (name, key, does, can) in [("Copy", "C", Does::Copy, shell.is_marked()), ("Paste", "V", Does::Paste, shell.has_clipboard())] {
-            self.push(name.into(), &format!("{ctrl}{key}"), if can { does } else { Does::Nothing });
+            self.push(Sign::None, name.into(), &format!("{ctrl}{key}"), if can { does } else { Does::Nothing });
         }
     }
 }
@@ -233,8 +237,10 @@ impl Shell {
         self.bar.page = self.bar.page.take().or(page);
     }
 
-    /// The key for the menu: it opens and closes.
-    pub fn menu_key(&mut self) {
+    /// The key for the menu: it opens and closes. `column`: somebody with a controller pressed it, who has it at the left edge wherever that is.
+    /// Over something else everybody has it there.
+    pub fn menu_key(&mut self, column: bool) {
+        self.bar.wants_column = column;
         // After those before it that still wait for the menu to be made.
         if self.bar.make.is_some() && !self.bar.keys.is_empty() {
             return self.bar.keys.push(Key::F(2));
@@ -243,11 +249,13 @@ impl Shell {
     }
 
     pub(crate) fn toggle_bar(&mut self, far: bool) {
+        let wants_column = core::mem::take(&mut self.bar.wants_column);
         if self.bar.which.is_some() {
             return self.close_bar();
         }
         self.held = None;
         self.bar.far = far;
+        self.bar.column = !far && (wants_column || self.is_over());
         let has_thing = !self.transcript().starting && !self.is_writing() && self.transcript().focus.is_some_and(|p| !self.actions(p).is_empty());
         let menu = match () {
             _ if self.is_over() && self.bar.guest.is_some() => Menu::Program,
@@ -265,7 +273,8 @@ impl Shell {
     pub fn call_bar(&mut self) {
         self.bar.used = self.port.borrow().now;
         if !self.is_bar_open() {
-            self.bar.far = false;
+            // From that edge the picture is pulled down: the bar hangs there.
+            (self.bar.far, self.bar.column) = (false, false);
             self.answers.change().bar.called = true;
         }
     }
@@ -280,25 +289,43 @@ impl Shell {
     pub fn close_bar(&mut self) {
         if self.is_bar_open() {
             let bar = &mut self.answers.change().bar;
-            (bar.open, bar.called) = (None, false);
+            (bar.open, bar.called, bar.column, bar.on_edge) = (None, false, false, false);
         }
         let b = &mut self.bar;
-        (b.which, b.make, b.of, b.pulls, b.far) = (None, None, None, false, false);
+        (b.which, b.make, b.of, b.pulls, b.far, b.on_edge) = (None, None, None, false, false, false);
         b.does.clear();
         b.keys.clear();
     }
 
     /// Back from a page that was chosen in it.
     pub fn reopen_bar(&mut self) {
-        let (menu, at) = self.bar.last.unwrap_or((Menu::Beam, 0));
-        self.open_menu(menu, Mark::At(at));
+        let (menu, at) = self.bar.last.unwrap_or((Menu::Beam, Mark::First));
+        self.open_menu(menu, at);
     }
 
     fn open_menu(&mut self, menu: Menu, mark: Mark) {
         self.keyboard.release();
         (self.bar.which, self.bar.make) = (Some(menu), Some(mark));
         self.bar.used = self.port.borrow().now;
-        self.answers.change().bar.called = true;
+        let (column, on_edge) = (self.bar.column, self.bar.on_edge);
+        let bar = &mut self.answers.change().bar;
+        (bar.called, bar.column, bar.on_edge) = (true, column, on_edge);
+    }
+
+    /// The arrows go to the menus at the edge, or back into the open one.
+    fn go_to_edge(&mut self, on_edge: bool) {
+        self.bar.on_edge = on_edge;
+        self.answers.change().bar.on_edge = on_edge;
+        let first = self.hanging().and_then(|h| next(&h.entries, None, true, |_| true));
+        self.set_mark(first.filter(|_| !on_edge));
+    }
+
+    /// The menu after this one or before it, all around.
+    fn turn_menu(&mut self, which: Menu, back: bool) {
+        let n = MENUS.len() + self.bar.guest.is_some() as usize;
+        let at = (0..n).find(|i| self.menu_at(*i) == Some(which)).unwrap_or(0);
+        self.bar.of = None;
+        self.open_menu(self.menu_at(if back { at + n - 1 } else { at + 1 } % n).unwrap_or(Menu::Beam), Mark::First);
     }
 
     /// What the right button asks for: the menu for this thing, or for the folder.
@@ -307,7 +334,7 @@ impl Shell {
         if self.bar.which.is_some() {
             return self.close_bar();
         }
-        self.bar.far = false;
+        (self.bar.far, self.bar.column) = (false, false);
         let place = place.filter(|p| !self.transcript().starting && !self.is_writing() && !self.answers.is_question() && self.answers.is_there(*p));
         if let Some(place) = place {
             self.answers.set_focus(Some(place));
@@ -341,8 +368,14 @@ impl Shell {
         self.bar.used = self.port.borrow().now;
         match spot {
             Some(BarSpot::Title(i)) => {
+                self.bar.column &= self.is_bar_open();
+                self.bar.on_edge = false;
                 let menu = self.menu_at(i);
-                if menu.is_none() || menu == self.bar.which {
+                if self.bar.column && menu == self.bar.which {
+                    // The pointer was on it already, and that has opened it.
+                    self.go_to_edge(false);
+                    self.set_mark(None);
+                } else if menu.is_none() || menu == self.bar.which {
                     self.close_bar();
                 } else if let Some(menu) = menu {
                     self.bar.of = None;
@@ -350,7 +383,7 @@ impl Shell {
                     self.bar.pulls = true;
                 }
             }
-            Some(BarSpot::Entry(i)) => self.set_mark(self.choice(i)),
+            Some(BarSpot::Entry(i)) => self.point_at(i),
             Some(BarSpot::Ground) => (),
             None => self.close_bar(),
         }
@@ -368,7 +401,7 @@ impl Shell {
                     self.open_menu(menu, Mark::None);
                 }
             }
-            Some(BarSpot::Entry(i)) => self.set_mark(self.choice(i)),
+            Some(BarSpot::Entry(i)) => self.point_at(i),
             _ => self.set_mark(None),
         }
         true
@@ -400,6 +433,14 @@ impl Shell {
         self.hanging()?.entries.get(i).filter(|e| e.kind == Kind::Choice).map(|_| i)
     }
 
+    /// With the mouse.
+    fn point_at(&mut self, i: usize) {
+        if self.bar.on_edge {
+            self.go_to_edge(false);
+        }
+        self.set_mark(self.choice(i));
+    }
+
     fn set_mark(&mut self, mark: Option<usize>) {
         if self.hanging().is_some_and(|h| h.mark != mark)
             && let Some(open) = &mut self.answers.change().bar.open
@@ -424,17 +465,24 @@ impl Shell {
                 _ => self.open_menu(if self.bar.guest.is_some() { Menu::Program } else { Menu::Beam }, Mark::First),
             };
         };
+        if self.bar.column {
+            let on_edge = self.bar.on_edge;
+            match key {
+                Key::PageUp | Key::PageDown => return self.turn_menu(which, key == Key::PageUp),
+                Key::Up { .. } | Key::Down { .. } if on_edge => return self.turn_menu(which, matches!(key, Key::Up { .. })),
+                Key::Left { .. } if !on_edge => return self.go_to_edge(true),
+                Key::Right { .. } | Key::Enter if on_edge => return self.go_to_edge(false),
+                Key::Left { .. } | Key::Right { .. } => return,
+                Key::Home | Key::End if on_edge => self.go_to_edge(false),
+                Key::Char(c) if on_edge && !c.is_ascii_digit() => self.go_to_edge(false),
+                _ => (),
+            }
+        }
         let Some(open) = self.hanging() else { return };
         let (entries, mark) = (&open.entries, open.mark);
         let to = match key {
             Key::Escape | Key::F(_) => return self.close_bar(),
-            Key::Left { .. } | Key::Right { .. } | Key::Tab { .. } => {
-                let n = MENUS.len() + self.bar.guest.is_some() as usize;
-                let at = (0..n).find(|i| self.menu_at(*i) == Some(which)).unwrap_or(0);
-                let to = if matches!(key, Key::Left { .. } | Key::Tab { back: true }) { at + n - 1 } else { at + 1 } % n;
-                self.bar.of = None;
-                return self.open_menu(self.menu_at(to).unwrap_or(Menu::Beam), Mark::First);
-            }
+            Key::Left { .. } | Key::Right { .. } | Key::Tab { .. } => return self.turn_menu(which, matches!(key, Key::Left { .. } | Key::Tab { back: true })),
             Key::Enter => return mark.into_iter().for_each(|i| self.choose_entry(i)),
             Key::Up { .. } => next(entries, mark, false, |_| true),
             Key::Down { .. } => next(entries, mark, true, |_| true),
@@ -447,23 +495,18 @@ impl Shell {
         self.set_mark(to);
     }
 
-    /// Of a program: which of what can be done with it. Elsewhere the pages of the device.
+    /// Of a program: what can be done with it. Elsewhere the pages of the device.
     fn digit(&mut self, which: Menu, n: usize) {
         if which == Menu::Program {
-            let nth = self.hanging().and_then(|o| o.entries.iter().enumerate().filter(|(_, e)| e.kind != Kind::Rule).nth(n.checked_sub(1)?));
-            if let Some(i) = nth.filter(|(_, e)| e.kind == Kind::Choice).map(|(i, _)| i) {
+            let sign = n.checked_sub(1).and_then(|n| OF_PROGRAM.get(n));
+            if let Some(i) = self.hanging().and_then(|o| o.entries.iter().position(|e| Some(&e.sign) == sign && e.kind == Kind::Choice)) {
                 self.choose_entry(i);
             }
         } else if !self.bar.far {
             self.close_bar();
             // Back from it leads to where it is.
             let sheet = DIGITS[n];
-            let at = match sheet {
-                Sheet::Games => (Menu::Apps, 0),
-                Sheet::Mode | Sheet::Position | Sheet::Shape | Sheet::Images | Sheet::Effects => (Menu::View, if self.is_over() { 3 } else { 5 }),
-                _ => (Menu::Beam, 3),
-            };
-            self.bar.last = Some(at);
+            self.bar.last = Some((sheet.section(), Mark::On(sheet)));
             self.bar.page = Some(Vec::new());
             self.bar.wishes.push(Wish::Show(sheet));
         }
@@ -475,7 +518,7 @@ impl Shell {
             return;
         }
         let (over, of, far) = (self.is_over(), self.bar.of, self.bar.far);
-        self.bar.last = Some((which, i));
+        self.bar.last = Some((which, Mark::At(i)));
         if does == Does::Wish(Wish::SwapPorts) {
             // Nothing is over by that: one wants to see where it is now.
             self.bar.wishes.push(Wish::SwapPorts);
@@ -485,7 +528,8 @@ impl Shell {
         self.close_bar();
         self.touched();
         let place = of.and_then(|(id, p)| Some(Place { block: self.answers.index(id)?, ..p })).or(self.answers.transcript.focus);
-        let shell = !matches!(does, Does::GoOn | Does::Wish(_));
+        // Letters are for the line of the shell.
+        let shell = !matches!(does, Does::GoOn | Does::Wish(_)) || does == Does::Wish(Wish::Show(Sheet::Letters));
         if over && shell {
             self.bar.wishes.push(Wish::ToShell);
             self.bar.ran = true;
@@ -560,9 +604,11 @@ impl Shell {
         while let (Some(which), Some(mark)) = (self.bar.which, self.bar.make.take()) {
             let list = self.fill(which, world);
             let mark = match mark {
+                _ if self.bar.on_edge => None,
                 Mark::First => next(&list.entries, None, true, |_| true),
                 Mark::None => None,
                 Mark::At(i) => next(&list.entries, i.checked_sub(1), true, |_| true),
+                Mark::On(sheet) => next(&list.entries, None, true, |e| e.sign == Sign::Page(sheet)).or(next(&list.entries, None, true, |_| true)),
             };
             let title = (0..=MENUS.len()).find(|i| self.menu_at(*i) == Some(which)).unwrap_or(0);
             (self.bar.does, self.bar.busy) = (list.does, list.busy);
@@ -585,29 +631,24 @@ impl Shell {
         let mut l = List { entries: Vec::new(), does: Vec::new(), busy: self.is_shut(), far: self.bar.far };
         match which {
             Menu::Beam => {
-                l.line("About Beam", "about".into());
-                l.line("Help", "help".into());
+                l.line(Sign::About, "About Beam", "about".into());
+                l.line(Sign::Help, "Help", "help".into());
                 l.rule();
-                l.sheet("Sound...", Sheet::Sound);
-                l.sheet("USB disks...", Sheet::Usb);
-                l.sheet("Controllers...", Sheet::Pads);
-                l.sheet("Diagnostics...", Sheet::Details);
-                l.sheet("Lag test...", Sheet::Lag);
-                l.sheet("System...", Sheet::System);
+                let ends = |s| matches!(s, Sheet::Restart | Sheet::PowerOff);
+                l.sheets(which, |s| !ends(s));
                 if let Some(s) = world.setting("autoexec") {
-                    let entry = l.line("Run autoexec.sh", format!("set autoexec {}", if s.value == 0 { "on" } else { "off" }));
+                    let entry = l.line(Sign::Line, "Run autoexec.sh", format!("set autoexec {}", if s.value == 0 { "on" } else { "off" }));
                     (entry.note, entry.is_on) = ("at the start".into(), s.value != 0);
                 }
                 l.rule();
-                l.sheet("Restart...", Sheet::Restart);
-                l.sheet("Switch off...", Sheet::PowerOff);
+                l.sheets(which, ends);
             }
             Menu::File => self.fill_file(&mut l),
             Menu::Edit => self.fill_edit(&mut l),
             Menu::View => {
                 let large = world.setting("letters").is_some_and(|s| s.value > 1);
                 for (name, line, is_on) in [("40 columns", "columns 40", large), ("80 columns", "columns 80", !large)] {
-                    l.line(name, line.into()).is_on = is_on;
+                    l.line(Sign::Line, name, line.into()).is_on = is_on;
                 }
                 l.rule();
                 if !self.is_over() {
@@ -615,45 +656,39 @@ impl Shell {
                     l.rule();
                 }
                 let (crt, hdmi) = world.outputs();
-                for (name, sheet, is_there) in [
-                    ("Mode...", Sheet::Mode, true), ("Geometry...", Sheet::Position, crt), ("Shape...", Sheet::Shape, crt), ("Effects...", Sheet::Effects, hdmi),
-                    ("Test images...", Sheet::Images, true),
-                ] {
-                    if is_there {
-                        l.sheet(name, sheet);
-                    }
-                }
+                l.sheets(which, |s| match s {
+                    Sheet::Position | Sheet::Shape => crt,
+                    Sheet::Effects => hdmi,
+                    _ => true,
+                });
                 if let Some(s) = world.setting("show-mode") {
-                    let entry = l.line("Tell a new mode", format!("set show-mode {}", if s.value == 0 { "on" } else { "off" }));
+                    let entry = l.line(Sign::Line, "Tell a new mode", format!("set show-mode {}", if s.value == 0 { "on" } else { "off" }));
                     (entry.note, entry.is_on) = ("3 s".into(), s.value != 0);
                 }
             }
             Menu::Apps => {
                 let menus = world.menus();
-                l.sheet("Games...", Sheet::Games);
+                l.sheet(Sheet::Games);
                 l.rule();
                 for app in &menus.apps {
                     let start = format!("/apps/{}", app.folder);
                     match () {
-                        _ if app.for_files => l.sheet(&format!("{}...", app.title), Sheet::Files(app.folder)),
+                        _ if app.for_files => l.wish(Sign::Folder, &format!("{}...", app.title), Wish::Show(Sheet::Files(app.folder))),
                         // Over a game the shell needn't come between.
-                        _ if self.is_over() => l.wish(app.title, Wish::Start(start)),
-                        _ => l.line(app.title, format!("run {start}")),
+                        _ if self.is_over() => l.wish(Sign::App, app.title, Wish::Start(start)),
+                        _ => l.line(Sign::App, app.title, format!("run {start}")),
                     };
                 }
                 l.rule();
-                l.line("Call a BBS", "dial".into());
+                l.line(Sign::Call, "Call a BBS", "dial".into());
                 let receives = world.receiving().is_some();
-                let entry = l.line("Receive a PC", "receive".into());
+                let entry = l.line(Sign::Receive, "Receive a PC", "receive".into());
                 (entry.note, entry.is_on) = ("F10".into(), receives);
-                l.sheet("Network for apps...", Sheet::Network);
-                let open: Vec<_> = world.opened().into_iter().filter(|o| !o.front).collect();
-                if !open.is_empty() {
-                    l.rule();
-                    l.caption("Open");
-                    for o in open {
-                        l.line(&o.title, format!("go {}", quote(path::name(&o.folder), false)));
-                    }
+                l.sheet(Sheet::Passes);
+                l.rule();
+                l.sheet(Sheet::Open);
+                for o in world.opened().into_iter().filter(|o| !o.front) {
+                    l.line(Sign::GoOn, &o.title, format!("go {}", quote(path::name(&o.folder), false)));
                 }
             }
             Menu::Program => {
@@ -669,49 +704,51 @@ impl Shell {
         l
     }
 
-    /// The order of the first ones is that of the digits.
+    /// The digits have places of their own: `OF_PROGRAM`.
     fn fill_program(&self, l: &mut List, guest: &Guest, world: &mut dyn World) {
         let (over, menus) = (self.is_over(), world.menus());
-        l.push("Go on".into(), "Enter", Does::GoOn);
+        l.push(Sign::GoOn, "Go on".into(), "Enter", Does::GoOn);
+        if over {
+            l.wish(Sign::ToShell, "To the shell", Wish::ToShell).note = "F11".into();
+        }
+        l.rule();
         if menus.states {
-            l.sheet("Save state...", Sheet::SaveState);
-            l.sheet("Load state...", Sheet::LoadState);
+            l.sheet(Sheet::SaveState);
+            l.sheet(Sheet::LoadState);
         }
-        if let Some(port) = menus.port {
-            l.wish(&format!("Joystick in port {port}"), Wish::SwapPorts);
-        }
-        if menus.states {
-            l.sheet("Reset...", Sheet::Reset);
-        }
-        let end = if menus.app.is_some() { "End app" } else { "End game" };
-        if over { l.wish(end, Wish::End) } else { l.line(end, "stop".into()) };
         if let Some(on) = menus.hurry {
-            l.rule();
-            let entry = l.wish("Fast forward", Wish::Hurry);
+            l.wish(Sign::Rewind, "Back 10 seconds", Wish::Rewind).note = "Alt+PgUp".into();
+            let entry = l.wish(Sign::Hurry, "Fast forward", Wish::Hurry);
             (entry.note, entry.is_on) = ("Alt+End".into(), on);
-            l.wish("Back 10 seconds", Wish::Rewind).note = "Alt+PgUp".into();
         }
         l.rule();
         if menus.disks {
-            l.sheet("Disks...", Sheet::Disks);
+            let inside = world.disks().and_then(|d| Some(format!("{} of {}", (*d.drives.first()?)? + 1, d.count)));
+            l.sheet(Sheet::Disks).note = inside.unwrap_or_default();
         }
-        if menus.options {
-            l.sheet(if menus.machines { "Machine, settings..." } else { "Settings..." }, Sheet::Options);
-        }
-        if menus.buttons {
-            l.sheet("Controller...", Sheet::Buttons);
-        }
-        if menus.states {
-            l.line("List states", format!("ls {}", quote(&format!("/{}/states", guest.folder.trim_start_matches('/')), false)));
+        l.sheets(Menu::Program, |s| match s {
+            Sheet::Options => menus.options,
+            Sheet::Buttons => menus.buttons,
+            _ => false,
+        });
+        if let Some(port) = menus.port {
+            l.wish(Sign::Port, &format!("Joystick in port {port}"), Wish::SwapPorts);
         }
         if let Some(app) = menus.app.filter(|a| a.for_files) {
-            l.sheet("Other file...", Sheet::Files(app.folder));
+            l.wish(Sign::Folder, "Other file...", Wish::Show(Sheet::Files(app.folder)));
+        }
+        if menus.states {
+            l.line(Sign::Line, "List states", format!("ls {}", quote(&format!("/{}/states", guest.folder.trim_start_matches('/')), false)));
         }
         if over {
-            l.rule();
             l.pull(self.bar.pulls_down);
-            l.wish("To the shell", Wish::ToShell).note = "F11".into();
         }
+        l.rule();
+        if menus.states {
+            l.sheet(Sheet::Reset);
+        }
+        let end = if menus.app.is_some() { "End app" } else { "End game" };
+        if over { l.wish(Sign::End, end, Wish::End) } else { l.line(Sign::End, end, "stop".into()) };
     }
 
     fn fill_file(&self, l: &mut List) {
@@ -722,19 +759,19 @@ impl Shell {
                 l.key("Save", "Ctrl+S", Key::Ctrl('s'));
                 l.key("Save as", "Ctrl+O", Key::Ctrl('o'));
             }
-            l.push("Close".into(), if page.is_vi() { "" } else { "Esc" }, Does::Leave);
+            l.push(Sign::None, "Close".into(), if page.is_vi() { "" } else { "Esc" }, Does::Leave);
             return;
         }
         if port.stage.is_some() {
-            l.push("Close".into(), "Esc", Does::Leave);
+            l.push(Sign::None, "Close".into(), "Esc", Does::Leave);
             return;
         }
         if port.pager.is_some() {
-            l.push("Close".into(), "q", Does::Leave);
+            l.push(Sign::None, "Close".into(), "q", Does::Leave);
             return;
         }
         if let Some(call) = &port.call {
-            l.push(if call.is_story { "Leave the story" } else { "End or transfer..." }.into(), if call.is_story { "Esc" } else { "" }, Does::Leave);
+            l.push(Sign::None, if call.is_story { "Leave the story" } else { "End or transfer..." }.into(), if call.is_story { "Esc" } else { "" }, Does::Leave);
             return;
         }
         let place = self.bar.of.and_then(|(id, p)| Some(Place { block: self.answers.index(id)?, ..p })).or(self.transcript().focus);
@@ -745,20 +782,20 @@ impl Shell {
             }
             for (name, act) in acts {
                 match act {
-                    Act::Choose => _ = l.push(name.into(), "Enter", if l.busy { Does::Nothing } else { Does::Choose }),
-                    Act::Line(line) => _ = l.line(name, line),
+                    Act::Choose => _ = l.push(Sign::None, name.into(), "Enter", if l.busy { Does::Nothing } else { Does::Choose }),
+                    Act::Line(line) => _ = l.line(Sign::Line, name, line),
                     Act::Take => {
                         if let Some(taken) = self.name_of(place).filter(|_| !port.secret) {
-                            l.push(name.into(), "", Does::Insert(taken));
+                            l.push(Sign::None, name.into(), "", Does::Insert(taken));
                         }
                     }
                 }
             }
             l.rule();
         }
-        l.line("List folder", "ls".into());
-        l.line("Up one folder", "cd ..".into());
-        l.line("Home folder", "cd".into());
+        l.line(Sign::Folder, "List folder", "ls".into());
+        l.line(Sign::Folder, "Up one folder", "cd ..".into());
+        l.line(Sign::Folder, "Home folder", "cd".into());
     }
 
     fn title(&self, place: Place) -> String {
@@ -780,7 +817,7 @@ impl Shell {
                 l.key("Undo", "Ctrl+Z", Key::Ctrl('z'));
                 l.key("Redo", "Ctrl+Y", Key::Ctrl('y'));
                 l.rule();
-                l.push("Cut".into(), "Ctrl+X", if self.is_marked() { Does::Key(Key::Ctrl('x')) } else { Does::Nothing });
+                l.push(Sign::None, "Cut".into(), "Ctrl+X", if self.is_marked() { Does::Key(Key::Ctrl('x')) } else { Does::Nothing });
                 l.clipboard("Ctrl+", self);
                 l.key("Select all", "Ctrl+A", Key::Ctrl('a'));
                 l.rule();
@@ -800,5 +837,7 @@ impl Shell {
                 l.key("Clear screen", "Ctrl+L", Key::Ctrl('l'));
             }
         }
+        l.rule();
+        l.sheet(Sheet::Letters);
     }
 }

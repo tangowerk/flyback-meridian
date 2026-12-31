@@ -37,7 +37,7 @@ files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMOD
 each other, after the norms of the ITU: V.21, V.22, V.22bis, V.32bis or V.34. Busy, nobody there and a wrong name have tones of their own. All of it is computed. The connection is made meanwhile, and the other side gets its answers; the screen opens when the
 modems are through. Any key skips the rest, Ctrl+C ends the call.
 
-- `set modem-sound off` is for good, `on` is as usual, `all` is for `ssh`, too. With the volume at 0 nothing is played and nobody waits. Scripts, and whoever works over SSH, are never kept waiting.
+- `set modem-sound off` is for good, `on` is as usual, `all` is for `ssh`, too. *Modem* on the page *Sound* is the same. With the volume at 0 nothing is played and nobody waits. Scripts, and whoever works over SSH, are never kept waiting.
 - `telnet -b 1200 name` is as slow as such a modem was, from 300 to 115200 bits a second, and sounds like it. Without `-b` a C64's terminal sounds like 2400, an Amiga's like 14400, all others like 33600, and all are as fast as the network. In the list:
   `Old times: telnet -b 300 bbs.example`. Files come at full speed.
 
