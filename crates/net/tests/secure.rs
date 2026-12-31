@@ -136,6 +136,22 @@ fn there_and_back() {
 }
 
 #[test]
+fn not_the_web() {
+    let mut w = World::new("good");
+    let mut strict = ServerConfig::clone(&w.config);
+    strict.alpn_protocols = vec![b"nntp".to_vec()];
+    w.config = Arc::new(strict);
+    let web = w.call("a.example");
+    w.turns(60);
+    assert_eq!(failed(w.net.lines.stage(web)), Fault::Secure("it refuses https".into()));
+    let (port, socket) = (600, w.net.listener(600));
+    w.served.push(Served { socket, tls: ServerConnection::new(w.config.clone()).unwrap(), heard: Vec::new(), says: b"200 hello\r\n".to_vec() });
+    let news = w.net.lines.open(Way::Private { to: SocketAddrV4::new(FAR, port), host: "a.example".into() }).unwrap();
+    w.turns(60);
+    assert_eq!(w.net.bytes(news), b"200 hello\r\n");
+}
+
+#[test]
 fn several_at_a_time() {
     let mut w = World::new("good");
     let lines: Vec<_> = (0..MOST_LINES).map(|_| w.call("a.example")).collect();

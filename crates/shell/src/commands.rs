@@ -590,6 +590,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             return crate::scp::scp(ctx, args.flags, words, local).await;
         }
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
+        "finger" => crate::query::finger(ctx, &args.flags, args.words),
+        "whois" => crate::query::whois(ctx, &args.flags, args.words),
+        "tftp" | "irc" | "news" | "gopher" | "ftp" => return classic(ctx, args, input).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
@@ -907,7 +910,7 @@ async fn zone(ctx: &Ctx, args: &Args) -> Res<Input> {
 
 /// The files of the words, with patterns in the last part of a path filled in. One that isn't there is told, and the others count; if there is none
 /// at all, that is an error.
-async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
+pub(crate) async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
     Ok(every(ctx, words).await?.into_iter().flat_map(|e| e.1).collect())
 }
 
@@ -2053,8 +2056,20 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
     launch(ctx, found).await
 }
 
+/// These are large. In a box, that is made in here: a script that calls itself would have all of them on the stack each time.
+#[inline(never)]
+fn classic(ctx: &Ctx, args: Args, input: Option<Input>) -> Pin<Box<dyn Future<Output = Res<Input>> + '_>> {
+    match args.command {
+        "tftp" => Box::pin(crate::query::tftp(ctx, args.words)),
+        "irc" => Box::pin(crate::irc::irc(ctx, args.flags, args.words)),
+        "news" => Box::pin(crate::news::news(ctx, args.flags, args.words)),
+        "gopher" => Box::pin(crate::gopher::gopher(ctx, args.flags, args.words)),
+        _ => Box::pin(crate::ftp::ftp(ctx, args.flags, args.words, input)),
+    }
+}
+
 /// A game or a state, in front of everything.
-async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
+pub(crate) async fn launch(ctx: &Ctx, found: Found) -> Res<Input> {
     let p = found.path.clone();
     ctx.port.borrow_mut().leaving = true;
     let started = ctx.world(move |w| w.start(&p)).await;

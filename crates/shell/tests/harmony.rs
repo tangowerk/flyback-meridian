@@ -30,7 +30,7 @@ const TELLS: At = At::Typed("only tells something, for who wants to know more");
 fn at(command: &str) -> At {
     use At::*;
     match command {
-        "about" | "help" | "ls" | "cd" | "dial" | "receive" | "go" => Line,
+        "about" | "help" | "ls" | "cd" | "dial" | "gopher" | "news" | "receive" | "go" => Line,
         "columns" => Line,
         "stop" => Page(Sheet::Open),
         "kill" | "open" | "ps" => Page(Sheet::Open),
@@ -63,7 +63,8 @@ fn at(command: &str) -> At {
         "du" | "df" | "tree" | "stat" | "file" | "free" | "hostname" | "cal" | "date" | "history" | "man" | "which" | "type" => TELLS,
         "intro" => Typed("a toy"),
         "sound" => Typed("plays each of them by its name; the page plays one when it is set"),
-        "key" | "scp" | "telnet" | "ping" | "traceroute" | "nslookup" | "dig" | "curl" | "wget" | "nc" | "weather" | "radio" => AWAY,
+        "key" | "scp" | "telnet" | "ping" | "traceroute" | "nslookup" | "dig" | "curl" | "wget" | "nc" | "weather" | "radio" | "ftp" | "tftp" | "finger" | "whois" => AWAY,
+        "irc" => Typed("one talks there, and talking wants a keyboard"),
         "echo" | "grep" | "sed" | "awk" | "head" | "tail" | "from" | "sort" | "uniq" | "cut" | "paste" | "fold" | "tr" | "tac" | "rev" | "nl" | "wc" | "tee" | "comm" | "cmp" | "diff" | "hex" | "xxd" | "od" | "strings"
         | "md5sum" | "sha256sum" | "base64" | "join" | "split" => TEXT,
         "printf" | "seq" | "expr" | "basename" | "dirname" | "test" | "read" | "sleep" | "watch" | "bc" | "yes" | "time" | "xargs" | "sh" | "." | "command" | "alias" | "unalias" | "export" | "readonly" | "local" | "declare"
@@ -262,6 +263,8 @@ fn what_is_in_front_by_name() {
         assert_eq!((d.run(line).as_str(), d.world.wishes.first()), ("", wish.as_ref()), "{line}");
     }
     assert_eq!((d.run("port 3"), d.run("fast 2")), ("port: 1 or 2".into(), "fast: on or off".into()));
+    d.world.players = true;
+    assert_eq!(d.run("port"), "The first controller is player 1");
     let before = d.world.resets;
     assert_eq!((d.run("reset").as_str(), d.world.resets), ("", before + 1));
     assert_eq!((d.run("reset new").as_str(), d.world.resets), ("", before + 101));

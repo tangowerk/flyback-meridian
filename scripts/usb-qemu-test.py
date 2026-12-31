@@ -652,6 +652,8 @@ TESTS = [superspeed, high, hub, mouse, early, disk_first, several, exfat, format
 
 def main():
     names = [a for a in sys.argv[1:] if a != "-v"]
+    if unknown := set(names) - {t.__name__ for t in TESTS}:
+        sys.exit(f"no test {', '.join(sorted(unknown))}; there are {', '.join(t.__name__ for t in TESTS)}")
     wanted = [t for t in TESTS if not names or t.__name__ in names]
     if any(t in PADS for t in wanted) and run("qemu-system-aarch64", "-device", "usb-redir,help")[0]:
         print("NOT TESTED: " + ", ".join(t.__name__ for t in PADS) + " (this QEMU has no usb-redir)", flush=True)

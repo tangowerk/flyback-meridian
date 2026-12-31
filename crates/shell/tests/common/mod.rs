@@ -97,6 +97,8 @@ pub struct Fake {
     pub opened: Vec<Mount>,
     /// Writes something else than it was told.
     pub garbles: bool,
+    /// The controllers of what is in front belong to players, not to ports.
+    pub players: bool,
     /// Files with this in their name are different once the disk was doubted.
     pub loses: Option<&'static str>,
     /// What was heard, and whether that was only to try it.
@@ -307,6 +309,7 @@ impl Fake {
             mounts: Vec::new(),
             opened: Vec::new(),
             garbles: false,
+            players: false,
             loses: None,
             sounds: Vec::new(),
             voice: None,
@@ -907,7 +910,7 @@ impl World for Fake {
     fn menus(&self) -> Menus {
         let app = |folder, title, for_files| bar::App { folder, title, for_files };
         let runs = self.guest.is_some();
-        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty(), machines: false, buttons: false, hurry: runs.then_some(false) }
+        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2 - self.players as u8), players: self.players, disks: self.disks.is_some(), options: !self.options.is_empty(), machines: false, buttons: false, hurry: runs.then_some(false) }
     }
 
     fn wish(&mut self, wish: Wish) {
@@ -996,6 +999,10 @@ impl Desk {
         // Nobody comes back for what was asked before.
         let world = Fake { alone: true, waits: Default::default(), ..world };
         let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0 };
+        // Without the compiler's best each call needs many times as much: the tests have threads for that.
+        if cfg!(debug_assertions) {
+            desk.shell.set_stack(100 << 20);
+        }
         desk.settle();
         desk
     }

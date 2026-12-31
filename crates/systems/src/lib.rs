@@ -709,6 +709,11 @@ impl System {
         self.options().iter().any(|o| o.name == MODEM)
     }
 
+    /// Whether its joysticks are known by the number of their port, not by the player.
+    pub const fn has_ports(self) -> bool {
+        matches!(self, System::C64 | System::Amiga)
+    }
+
     /// Its games are texts, which the shell runs itself: nothing goes in front of it, and no guest gets a room.
     pub const fn is_text(self) -> bool {
         matches!(self, System::Story)

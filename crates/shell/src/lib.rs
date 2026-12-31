@@ -10,8 +10,10 @@ mod awk;
 mod bar;
 mod bc;
 mod bluetooth;
+mod board;
 mod bootdisk;
 mod bytes;
+mod cable;
 mod calc;
 mod call;
 mod commands;
@@ -24,11 +26,14 @@ mod expand;
 mod fetch;
 mod filters;
 mod format;
+mod ftp;
+mod gopher;
 mod grep;
 mod hdimage;
 mod help;
 mod history;
 mod info;
+mod irc;
 /// Apps have the same.
 use beam_app::typing as keys;
 mod less;
@@ -36,6 +41,8 @@ mod marks;
 mod menus;
 mod more;
 mod net;
+mod news;
+mod notes;
 mod pack;
 mod page;
 mod parse;
@@ -43,6 +50,7 @@ mod path;
 mod phone;
 mod program;
 mod purse;
+mod query;
 mod regex;
 mod sed;
 mod texts;
@@ -302,6 +310,11 @@ impl Shell {
         let port = self.port.borrow();
         let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle) || port.stage.as_ref().is_some_and(orrery::Stage::is_idle);
         self.job.is_some() && !waits || self.tidy.is_some() || !self.waiting.is_empty()
+    }
+
+    /// How many bytes of the stack scripts may use, for whoever has more or less than the kernel.
+    pub fn set_stack(&mut self, most: usize) {
+        self.port.borrow_mut().stack.most = most;
     }
 
     /// Lines of text on the screen: below the bar, and on all of it.
@@ -584,7 +597,7 @@ impl Shell {
         self.touched();
         let held = self.held_keys();
         if let Some(call) = &mut self.port.borrow_mut().call {
-            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse && !call.is_story {
+            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse && !call.own {
                 call.menu();
             }
             call.mouse(Some(at), act, held);
@@ -740,7 +753,7 @@ impl Shell {
         let still = {
             let mut port = self.port.borrow_mut();
             port.asleep = !self.apart && world.guest().is_some_and(|g| !g.frozen);
-            port.asleep && !port.leaving
+            port.asleep && !port.leaving && !port.awake
         };
         // Waiting for a person isn't work, nor is a program that somebody looks at.
         if still || self.job.is_none() || self.is_writing() || self.is_reading() || self.answers.is_question() {
@@ -749,8 +762,12 @@ impl Shell {
             let mut port = self.port.borrow_mut();
             port.since = if port.since == 0 { port.now } else { port.since };
         }
+        self.port.borrow_mut().stack.begin();
         if let Some(job) = self.job.as_mut().filter(|_| !still) {
-            let done = job.flow.as_mut().poll(context);
+            let mut done = job.flow.as_mut().poll(context);
+            if core::mem::take(&mut self.port.borrow_mut().stack.is_out) && done.is_pending() {
+                done = Poll::Ready(Err(script::TOO_DEEP.into()));
+            }
             self.publish(world);
             if let Poll::Ready(result) = done {
                 self.finish(result);

@@ -34,7 +34,7 @@ aarch64-linux-gnu-gcc -static-pie -O2 -s hello.c -o hello
 zig cc -target aarch64-linux-musl -static -pie -O2 -s hello.c -o hello
 ```
 
-Examples: [hello-c](../examples/hello-c), [hello-rust](../examples/hello-rust), [factor](../examples/factor) (words and pipes), [life](../examples/life) (the whole screen), [whois](../examples/whois) (the network),
+Examples: [hello-c](../examples/hello-c), [hello-rust](../examples/hello-rust), [factor](../examples/factor) (words and pipes), [life](../examples/life) (the whole screen), [domain](../examples/domain) (the network),
 and [Rogue](../vendor/rogue), a game of 1980 with 30 files.
 
 ## What it is

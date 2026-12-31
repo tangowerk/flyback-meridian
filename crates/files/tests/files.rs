@@ -1499,3 +1499,19 @@ fn without_room_or_a_card_nothing_is_lost() {
     let now = look(&image.card).unwrap().0;
     assert!(new_view(&now) == before && old_view(&now) == before);
 }
+
+#[test]
+fn several_write_the_same_file() {
+    for (i, kinds) in KINDS.into_iter().enumerate() {
+        let image = Image::new("several", kinds);
+        image.card.most.set([1, 16][i % 2]);
+        let mut files = image.files();
+        many_writers(&image.card, &mut files, &mut Random(70 + i as u32), kinds.per_cluster as usize * 512, |what| {
+            let (tree, lost) = look(&image.card).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(lost, 0, "{what}");
+            tree
+        });
+        wait(&image.card, || files.tidy()).unwrap();
+        assert_eq!(image.fsck(), Vec::<String>::new());
+    }
+}

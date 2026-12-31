@@ -1,4 +1,4 @@
-/* Whom a name in the internet belongs to: whois example.org, or whois -h whois.nic.ch example.ch to ask this server.
+/* Whom a name in the internet belongs to: domain example.org, or domain -h whois.nic.ch example.ch to ask this server.
 
    An example of a program that calls other computers. The file /dev/tcp/HOST/PORT is one of Beam (and of bash), other systems want a socket.
 
@@ -32,7 +32,7 @@ static int ask(const char *server, const char *name, char next[256]) {
 int main(int argc, char **argv) {
     char next[256] = "";
     if (argc == 4 && !strcmp(argv[1], "-h")) return ask(argv[2], argv[3], next);
-    if (argc != 2) return fputs("Use: whois [-h server] name\n", stderr), 2;
+    if (argc != 2) return fputs("Use: domain [-h server] name\n", stderr), 2;
     /* This one knows who has the end of the name. */
     if (ask("whois.iana.org", argv[1], next)) return 1;
     return *next ? putchar('\n'), ask(next, argv[1], next) : 0;

@@ -43,6 +43,8 @@ pub struct Ask<'a> {
 pub enum What<'a> {
     /// A new connection, to the computer with this name.
     Open(&'a str),
+    /// The same for something that isn't the web (news, IRC): http isn't offered there, as some of these servers hang up on that.
+    Call(&'a str),
     /// What has come from the network, and what is to be said once it is open. `finish`: nothing more will be said.
     Go { heard: &'a [u8], say: &'a [u8], finish: bool },
     /// Nobody needs it any more. The answer is `Ended`.
@@ -162,6 +164,10 @@ impl<'a> Ask<'a> {
                 put(out, say);
             }
             What::Close => out.push(2),
+            What::Call(host) => {
+                out.push(3);
+                put(out, host.as_bytes());
+            }
         }
     }
 
@@ -181,6 +187,8 @@ impl<'a> Ask<'a> {
                 What::Go { heard: from.part(PIECE)?, say: from.part(PIECE)?, finish }
             }
             2 => What::Close,
+            // Helpers of 0.1.0 don't know it, and give no answer.
+            3 => What::Call(core::str::from_utf8(from.part(MOST_NAME)?).ok()?),
             _ => return None,
         };
         from.0.is_empty().then_some(Self { fresh, now, call, what })
@@ -236,7 +244,7 @@ mod tests {
     use alloc::vec;
 
     fn asks() -> Vec<Ask<'static>> {
-        [What::Open("a.example"), What::Go { heard: &[1; 300], say: &[], finish: false }, What::Go { heard: &[], say: &[2; PIECE], finish: true }, What::Close]
+        [What::Open("a.example"), What::Go { heard: &[1; 300], say: &[], finish: false }, What::Go { heard: &[], say: &[2; PIECE], finish: true }, What::Close, What::Call("a.example")]
             .map(|what| Ask { fresh: [7; FRESH], now: 1 << 40, call: 9, what }).into()
     }
 

@@ -16,6 +16,8 @@ const GONE: u8 = 0xE5;
 const END: u32 = 0x0FFF_FFF8;
 /// So many pieces of the table are kept: 8 MB.
 const PIECES: usize = 64;
+/// Parts of a chain that don't follow each other: 4 MB. A damaged one may have as many as there are clusters.
+const MOST_RUNS: usize = 512 << 10;
 
 /// Clusters one after the other: the first one, and how many.
 pub type Run = (u32, u32);
@@ -170,8 +172,10 @@ impl Volume {
             if !self.contains(cluster) || count >= self.clusters {
                 return Err(Reason::Damaged.into());
             }
+            let is_full = runs.len() == MOST_RUNS;
             match runs.last_mut() {
                 Some((first, n)) if *first + *n == cluster => *n += 1,
+                _ if is_full => return Err(Reason::TooFull.into()),
                 _ => runs.push((cluster, 1)),
             }
             count += 1;
@@ -186,6 +190,7 @@ impl Volume {
                 break;
             }
         }
+        runs.shrink_to_fit();
         Ok(runs)
     }
 

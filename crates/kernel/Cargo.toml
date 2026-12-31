@@ -102,6 +102,8 @@ opt-level = "z"
 # What programs for the shell ask of it: copying, which is the same at any level.
 [profile.release.package.luneo-beam-process]
 opt-level = "s"
+[profile.release.package.luneo-beam-classic]
+opt-level = "z"
 
 # Text adventures wait for people: what a line sets off takes milliseconds.
 [profile.release.package.luneo-beam-story]

@@ -119,6 +119,7 @@ fn into_files() {
     assert_eq!(d.world.data("/home/empty"), "");
     assert_eq!(d.run("sort notes.txt > NOTES.txt"), "sort: ~/notes.txt: is being read by the same line");
     assert_eq!(d.run("cat notes.txt >> notes.txt"), "cat: ~/notes.txt: is being read by the same line");
+    two_write(&mut d);
     assert_eq!(d.run("echo a > saves"), "echo: ~/saves: is a folder");
     assert_eq!(d.run("echo a > x/y"), "echo: ~/x/y: not found");
     d.world.put("/home/long", Kind::File, "0123456789abcde\n".repeat(5000).as_bytes());
@@ -891,7 +892,7 @@ fn it_switches_off() {
 fn a_stranger_is_helped() {
     let mut d = Desk::new(Fake::new(), "/games", 40);
     let all = d.run("help");
-    assert!(all.lines().count() < 50 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat less edit vi cp\n         mv rm mkdir rmdir touch mkdisk\n         hdimage unzip"), "{all}");
+    assert!(all.lines().count() < 52 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat less edit vi cp\n         mv rm mkdir rmdir touch mkdisk\n         hdimage unzip"), "{all}");
     for (line, said) in [
         ("cd /; dir -d /games", "/games"),
         ("pause", "pause: no such command. Here it is freeze: stop the running game or app for a while"),
@@ -1802,4 +1803,42 @@ fn the_root_has_what_is_ones_own() {
     // Whoever names it gets it, and elsewhere such a name is one's own.
     assert!(d.run("ls /config.txt").contains("config.txt") && d.run("ls /home").contains("config.txt"));
     assert_eq!(d.run("cd /; for f in *.txt; do echo $f; done"), "config.txt");
+}
+
+/// Two in one line who write the same file. Behind its end both have their place; who begins it anew has it alone.
+fn two_write(d: &mut Desk) {
+    d.run("cd /home; seq 3000 > long");
+    let busy = "~/both: is being written by the same line";
+    for old in [false, true] {
+        for line in ["cat long | tee both > both", "cat long | tee both | tee both | wc -l", "cat long | tee both | cat >> both", "cat long | tee -a both > both", "{ cat long; echo a > BOTH; } > both"] {
+            d.run("rm -f both");
+            if old {
+                d.run("echo old > both");
+            }
+            let said = d.run(line);
+            assert!(said.contains(busy), "{line}: {said}");
+            assert_eq!(d.run("echo new > both; cat both"), "new", "{line}");
+        }
+        let long: String = (1..=3000).map(|i| format!("{i}\n")).collect();
+        for (line, twice) in [("cat long | tee -a both >> both", true), ("{ cat long; ls nothing; } >> both 2>> both", false), ("{ cat long; echo a >> both; echo b; } >> both", false)] {
+            d.run("rm -f both");
+            let mut all = String::new();
+            if old {
+                d.run("echo old > both");
+                all += "old\n";
+            }
+            assert_eq!(d.run(line), "", "{line}");
+            let data = d.world.data("/home/both");
+            // Pieces of one may be between those of the other: nothing is lost.
+            let count = |text: &str| text.lines().filter(|l| l.parse::<u32>().is_ok()).count();
+            assert!(data.starts_with(&all) && data.len() >= all.len() + long.len() * (1 + twice as usize), "{line}: {}", data.len());
+            assert!(twice || count(&data) >= 2999, "{line}: {}", count(&data));
+            assert!(!line.contains("ls") || data.contains("not found"), "{line}");
+        }
+    }
+    d.run("rm -f new both long; true >> new");
+    assert_eq!(d.world.data("/home/new"), "");
+    d.run("echo a | tee new > /dev/null; echo b >> new; ls nothing 2>> new");
+    assert_eq!(d.world.data("/home/new"), "a\nb\nls: ~/nothing: not found\n");
+    d.run("rm new; cd -");
 }
