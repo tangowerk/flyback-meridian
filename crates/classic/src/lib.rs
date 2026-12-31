@@ -7,6 +7,7 @@ extern crate alloc;
 
 pub mod flow;
 pub mod ftp;
+pub mod gemini;
 pub mod gopher;
 mod lines;
 pub mod irc;

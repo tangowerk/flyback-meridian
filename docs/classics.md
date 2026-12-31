@@ -2,7 +2,7 @@
 
 What was there before the web, and still is: a client for each of them in the shell. `help NAME` tells the options.
 
-None of them has encryption of its own: whoever is on the way can read along, passwords, too. Everything a server says has a limit, and nothing it says can move the cursor, change colours or lead a line
+Only Gemini has encryption of its own, and news and IRC have it on request; with all others whoever is on the way can read along, passwords, too. Everything a server says has a limit, and nothing it says can move the cursor, change colours or lead a line
 to another computer.
 
 ## Gopher
@@ -30,6 +30,17 @@ Pictures open in Beam's own viewer, and when that ends gopher is where it was. P
 For scripts: `gopher -p ADDRESS` only says the words (a menu line by line, with the address behind each), `gopher -o file ADDRESS` saves what is there.
 
 A menu may name any computer, so one out there can't lead to a device in your own network: that has to be typed.
+
+## Gemini
+
+Gopher's younger brother, from 2019: pages of plain text with links, and always encrypted. The same program shows both, and links lead from one to the other. `gemini geminiprotocol.net` goes there,
+`gemini` alone shows the same places as `gopher`. The keys are the same, and so are `-p` (what the server sends, as it is) and `-o file`.
+
+- A page may ask for a word, or for a secret one, which isn't shown while you type it.
+- Its servers make their certificates themselves, so nobody vouches for them. Beam keeps the fingerprint of the one that a server shows the first time, in `/home/.gemini`, a line for each. If a server shows another one later, Beam says so and sends nothing there until you
+  choose *Take the new one*. In a script that is an error. The first time nobody can tell whether it is the right server.
+- Some places want a certificate of yours to know you again. Beam has none, and says so.
+- It needs `https.app` of this version, like everything with encryption, and that code [hasn't been audited](https.md).
 
 ## News
 

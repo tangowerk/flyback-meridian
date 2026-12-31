@@ -1,18 +1,25 @@
 //! `sed`: changes lines on their way.
 
 use crate::{
+    path,
     regex::{Desk, Hit, Regex},
+    safe::Pen,
     streams::{Batch, Files, Input, Step, Stream},
     text,
     texts::Texts,
-    work::{Ctx, Res, pause},
+    work::{Ctx, NULL, Res, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::String, vec::Vec};
-use core::{iter::Peekable, mem::take, str::Chars};
+use core::{iter::Peekable, mem::{replace, take}, str::Chars};
+use luneo_beam_home::Fault;
 
 /// Letters that it keeps for a line and beside it.
 const MOST: usize = 128 << 10;
 const MOST_COMMANDS: usize = 1000;
+const MOST_FILES: usize = 20;
+/// Letters in a line of `l`.
+const WIDTH: usize = 70;
+const SAID: &str = "/dev/stdout";
 /// Bytes that go on at once.
 const PIECE: usize = 4096;
 /// Commands in one turn of the main loop.
@@ -32,12 +39,14 @@ enum What {
     /// `{`: where it goes on if the lines don't fit.
     Block(usize),
     End,
-    Swap { find: Rc<Regex>, with: Vec<Part>, nth: usize, all: bool, print: bool },
+    Swap { find: Rc<Regex>, with: Vec<Part>, nth: usize, all: bool, print: bool, write: Option<usize> },
     Letters(Vec<(char, char)>),
     Append(String),
     Insert(String),
     Change(String),
     Read(String),
+    /// Into which of the files.
+    Write(usize),
     /// `b`, `t`, `T`
     Jump(char, usize),
     /// Those with one letter.
@@ -45,7 +54,7 @@ enum What {
     Quit(bool, i32),
 }
 
-enum Part {
+pub enum Part {
     Text(char),
     Group(usize),
     /// `\U`, `\L`, `\u`, `\l`, `\E`
@@ -65,6 +74,8 @@ struct Parser<'a> {
     rest: Peekable<Chars<'a>>,
     extended: bool,
     last: Option<Rc<Regex>>,
+    /// Those that `w` writes.
+    files: Vec<String>,
 }
 
 impl Parser<'_> {
@@ -167,12 +178,31 @@ impl Parser<'_> {
         out.trim().into()
     }
 
+    /// Behind `w`: all of the line is the name.
+    fn file(&mut self) -> Res<usize> {
+        self.blanks();
+        let mut name = String::new();
+        while let Some(c) = self.rest.next_if(|c| *c != '\n') {
+            name.push(c);
+        }
+        if name.is_empty() {
+            return Err("w: into which file?".into());
+        }
+        if self.files.len() == MOST_FILES {
+            return Err(format!("w: at most {MOST_FILES} files"));
+        }
+        Ok(self.files.iter().position(|f| *f == name).unwrap_or_else(|| {
+            self.files.push(name);
+            self.files.len() - 1
+        }))
+    }
+
     fn swap(&mut self) -> Res<What> {
         let end = self.rest.next().filter(|c| !matches!(c, '\n' | '\\')).ok_or("s: like s/old/new/")?;
         let pattern = self.until(end, "s")?;
         // A \ in front of the sign that ends it is still needed: & and \1 count in there.
         let with = self.until(end, "s with").map_err(|_| format!("s: {end} is missing"))?;
-        let (mut nth, mut all, mut print, mut fold) = (1, false, false, false);
+        let (mut nth, mut all, mut print, mut fold, mut write) = (1, false, false, false, None);
         loop {
             match self.rest.peek() {
                 Some('g') => all = true,
@@ -182,36 +212,19 @@ impl Parser<'_> {
                     nth = self.number().filter(|n| *n > 0).ok_or("s: the first one is 1")?;
                     continue;
                 }
-                Some('w' | 'e' | 'm' | 'M') => return Err("s: only g, p, i and a number may follow".into()),
+                Some('w') => {
+                    self.rest.next();
+                    write = Some(self.file()?);
+                    break;
+                }
+                Some('e' | 'm' | 'M') => return Err("s: only g, p, i, w and a number may follow".into()),
                 _ => break,
             }
             self.rest.next();
         }
         let find = self.regex(&pattern, fold)?;
-        let mut parts = Vec::new();
-        let mut rest = with.chars();
-        while let Some(c) = rest.next() {
-            parts.push(match c {
-                '&' => Part::Group(0),
-                '\\' => match rest.next() {
-                    Some(d @ '0'..='9') => {
-                        let n = d as usize - 48;
-                        if n > find.groups {
-                            return Err(format!("s: \\{n}, but there are only {} groups", find.groups));
-                        }
-                        Part::Group(n)
-                    }
-                    Some('n') => Part::Text('\n'),
-                    Some('t') => Part::Text('\t'),
-                    Some('r') => Part::Text('\r'),
-                    Some(c @ ('U' | 'L' | 'u' | 'l' | 'E')) => Part::Case(c),
-                    Some(c) => Part::Text(c),
-                    None => Part::Text('\\'),
-                },
-                c => Part::Text(c),
-            });
-        }
-        Ok(What::Swap { find, with: parts, nth, all, print })
+        let parts = parts(&with, find.groups)?;
+        Ok(What::Swap { find, with: parts, nth, all, print, write })
     }
 
     fn letters(&mut self) -> Res<What> {
@@ -236,8 +249,99 @@ impl Parser<'_> {
     }
 }
 
-fn parse(script: &str, extended: bool) -> Res<Vec<Command>> {
-    let mut p = Parser { rest: script.chars().peekable(), extended, last: None };
+/// What comes instead of a hit.
+pub fn parts(with: &str, groups: usize) -> Res<Vec<Part>> {
+    let mut parts = Vec::new();
+    let mut rest = with.chars();
+    while let Some(c) = rest.next() {
+        parts.push(match c {
+            '&' => Part::Group(0),
+            '\\' => match rest.next() {
+                Some(d @ '0'..='9') => {
+                    let n = d as usize - 48;
+                    if n > groups {
+                        return Err(format!("s: \\{n}, but there are only {} groups", groups));
+                    }
+                    Part::Group(n)
+                }
+                Some('n') => Part::Text('\n'),
+                Some('t') => Part::Text('\t'),
+                Some('r') => Part::Text('\r'),
+                Some(c @ ('U' | 'L' | 'u' | 'l' | 'E')) => Part::Case(c),
+                Some(c) => Part::Text(c),
+                None => Part::Text('\\'),
+            },
+            c => Part::Text(c),
+        });
+    }
+    Ok(parts)
+}
+
+/// The text with other words for what fits, from the `nth` hit on. `None`: nothing does.
+pub async fn swapped(text: &[char], find: &Regex, with: &[Part], nth: usize, all: bool, desk: &mut Desk) -> Res<Option<Vec<char>>> {
+    let (mut new, mut from, mut at, mut n, mut done) = (Vec::new(), 0, 0, 0, false);
+    while at <= text.len() {
+        let Some(hit) = find.find(text, at, desk).await else { break };
+        let (start, end) = hit.all();
+        // Nothing, right behind a hit, is none.
+        let counts = !(start == end && n > 0 && start == from);
+        if counts {
+            n += 1;
+            if n >= nth {
+                new.extend(&text[from..start]);
+                put(&mut new, with, &hit, text);
+                from = end;
+                done = true;
+                if !all {
+                    break;
+                }
+            }
+        }
+        if n < nth {
+            // Those that don't count yet stay.
+            new.extend(&text[from..end]);
+            from = end;
+        }
+        at = if start == end { end + 1 } else { end };
+        if new.len() > MOST {
+            return Err("s: that is too much text".into());
+        }
+    }
+    if done {
+        new.extend(&text[from.min(text.len())..]);
+    }
+    Ok(done.then_some(new))
+}
+
+/// As `l` shows it: what can't be seen as `\t` or `\033`, long lines in several, and a $ at the end.
+pub fn visible(text: &[char], width: usize) -> String {
+    let (mut out, mut n) = (String::new(), 0);
+    for c in text {
+        let shown = match c {
+            '\\' => "\\\\".into(),
+            '\x07' => "\\a".into(),
+            '\x08' => "\\b".into(),
+            '\x0c' => "\\f".into(),
+            '\n' => "\\n".into(),
+            '\r' => "\\r".into(),
+            '\t' => "\\t".into(),
+            '\x0b' => "\\v".into(),
+            c if c.is_control() => format!("\\{:03o}", *c as u32),
+            c => String::from(*c),
+        };
+        let len = shown.chars().count();
+        if n + len + 1 > width {
+            out += "\\\n";
+            n = 0;
+        }
+        out += &shown;
+        n += len;
+    }
+    out + "$"
+}
+
+fn parse(script: &str, extended: bool) -> Res<(Vec<Command>, Vec<String>)> {
+    let mut p = Parser { rest: script.chars().peekable(), extended, last: None, files: Vec::new() };
     let (mut all, mut open): (Vec<Command>, Vec<usize>) = (Vec::new(), Vec::new());
     let mut labels: Vec<(String, usize)> = Vec::new();
     let mut jumps: Vec<(String, usize)> = Vec::new();
@@ -304,8 +408,8 @@ fn parse(script: &str, extended: bool) -> Res<Vec<Command>> {
                 p.blanks();
                 What::Quit(c == 'q', p.number().unwrap_or(0) as i32)
             }
-            'd' | 'D' | 'g' | 'G' | 'h' | 'H' | 'n' | 'N' | 'p' | 'P' | 'x' | '=' => What::Plain(c),
-            'w' => return Err("w isn't here: > file writes what it says".into()),
+            'd' | 'D' | 'g' | 'G' | 'h' | 'H' | 'n' | 'N' | 'p' | 'P' | 'x' | '=' | 'l' => What::Plain(c),
+            'w' => What::Write(p.file()?),
             c => return Err(format!("{c} isn't known")),
         };
         if ends {
@@ -327,13 +431,16 @@ fn parse(script: &str, extended: bool) -> Res<Vec<Command>> {
             *at = to;
         }
     }
-    Ok(all)
+    Ok((all, p.files))
 }
 
 pub struct Sed {
     ctx: Ctx,
     texts: Texts,
     commands: Vec<Command>,
+    /// Files that are written, and whether they are open.
+    files: Vec<(String, Option<Pen>)>,
+    begun: bool,
     /// `-n`
     quiet: bool,
     /// The line, and what is kept beside it.
@@ -361,9 +468,14 @@ enum Next {
 }
 
 impl Sed {
-    pub fn on(ctx: &Ctx, input: Input, script: &str, quiet: bool, extended: bool) -> Res<Input> {
-        let commands = parse(script, extended).map_err(|why| format!("sed: {why}"))?;
-        Ok(Box::new(Self { ctx: ctx.clone(), texts: Texts::on(input), commands, quiet, space: Vec::new(), hold: Vec::new(), n: 0, out: String::new(), behind: VecDeque::new(), desk: Desk::default(), worked: 0, ended: false, open: false }))
+    /// `several`: other files are to get the same, each alone.
+    pub fn on(ctx: &Ctx, input: Input, script: &str, quiet: bool, extended: bool, several: bool) -> Res<Input> {
+        let (commands, files) = parse(script, extended).map_err(|why| format!("sed: {why}"))?;
+        if several && !files.is_empty() {
+            return Err("sed: w and -i go together only for one file".into());
+        }
+        let files = files.into_iter().map(|f| (f, None)).collect();
+        Ok(Box::new(Self { ctx: ctx.clone(), texts: Texts::on(input), commands, files, begun: false, quiet, space: Vec::new(), hold: Vec::new(), n: 0, out: String::new(), behind: VecDeque::new(), desk: Desk::default(), worked: 0, ended: false, open: false }))
     }
 
     async fn work(&mut self) {
@@ -428,45 +540,58 @@ impl Sed {
         }
     }
 
+    /// The files are there from the start on, also if nothing gets into them.
+    async fn begin(&mut self) -> Res<()> {
+        for (name, pen) in &mut self.files {
+            let path = self.ctx.whole(name);
+            if matches!(path.as_str(), NULL | SAID) {
+                continue;
+            }
+            let there = self.ctx.look(&path).await?;
+            let path = there.as_ref().map_or(path, |f| f.path.clone());
+            if there.as_ref().is_some_and(|f| f.is_folder()) {
+                return Err(says(&path, &Fault::IsAFolder));
+            }
+            if self.ctx.port.borrow().reads.iter().any(|r| path::same(r, &path)) {
+                return Err(format!("sed: w {name}: is being read by the same line"));
+            }
+            *pen = Some(Pen::on(&self.ctx, &path, there.is_some(), PIECE).await);
+        }
+        Ok(())
+    }
+
+    async fn write(&mut self, file: usize) -> Res<()> {
+        let (name, pen) = &mut self.files[file];
+        if let Some(pen) = pen {
+            let line: String = self.space.iter().chain(&['\n']).collect();
+            pen.add(line.as_bytes()).await?;
+        } else if name == SAID {
+            self.say(true);
+        }
+        Ok(())
+    }
+
+    async fn finish(&mut self, good: bool) -> Res<()> {
+        for (_, pen) in &mut self.files {
+            if let Some(mut pen) = pen.take() {
+                if good { pen.finish().await? } else { pen.give_up().await }
+            }
+        }
+        Ok(())
+    }
+
     async fn swap(&mut self, i: usize) -> Res<bool> {
-        let What::Swap { find, with, nth, all, print } = &self.commands[i].what else { return Ok(false) };
-        let (mut new, mut from, mut at, mut n, mut done) = (Vec::new(), 0, 0, 0, false);
-        while at <= self.space.len() {
-            let Some(hit) = find.find(&self.space, at, &mut self.desk).await else { break };
-            let (start, end) = hit.all();
-            // Nothing, right behind a hit, is none.
-            let counts = !(start == end && n > 0 && start == from);
-            if counts {
-                n += 1;
-                if n >= *nth {
-                    new.extend(&self.space[from..start]);
-                    put(&mut new, with, &hit, &self.space);
-                    from = end;
-                    done = true;
-                    if !all {
-                        break;
-                    }
-                }
-            }
-            if n < *nth {
-                // Those that don't count yet stay.
-                new.extend(&self.space[from..end]);
-                from = end;
-            }
-            at = if start == end { end + 1 } else { end };
-            if new.len() > MOST {
-                return Err("sed: that is too much text".into());
-            }
+        let What::Swap { find, with, nth, all, print, write } = &self.commands[i].what else { return Ok(false) };
+        let Some(new) = swapped(&self.space, find, with, *nth, *all, &mut self.desk).await.map_err(|why| format!("sed: {why}"))? else { return Ok(false) };
+        let (print, write) = (*print, *write);
+        self.space = new;
+        if print {
+            self.say(true);
         }
-        if done {
-            new.extend(&self.space[from.min(self.space.len())..]);
-            let print = *print;
-            self.space = new;
-            if print {
-                self.say(true);
-            }
+        if let Some(file) = write {
+            self.write(file).await?;
         }
-        Ok(done)
+        Ok(true)
     }
 
     async fn run(&mut self, i: usize, swapped: &mut bool) -> Res<Next> {
@@ -481,6 +606,7 @@ impl Sed {
                 }
             }
             What::Append(text) => self.behind.push_back((false, text.clone())),
+            What::Write(file) => self.write(*file).await?,
             What::Read(file) => self.behind.push_back((true, file.clone())),
             What::Insert(text) => {
                 self.out += text;
@@ -533,6 +659,10 @@ impl Sed {
                 'p' => self.say(true),
                 'P' => {
                     self.out.extend(self.space.iter().take_while(|c| **c != '\n'));
+                    self.out.push('\n');
+                }
+                'l' => {
+                    self.out += &visible(&self.space, WIDTH);
                     self.out.push('\n');
                 }
                 '=' => self.out += &format!("{}\n", self.n),
@@ -660,9 +790,18 @@ fn put(new: &mut Vec<char>, with: &[Part], hit: &Hit, text: &[char]) {
 impl Stream for Sed {
     fn next(&mut self) -> Step<'_> {
         Box::pin(async {
+            if !replace(&mut self.begun, true) {
+                self.begin().await?;
+            }
             while !self.ended && self.out.len() < PIECE {
-                self.line().await?;
+                if let Err(why) = self.line().await {
+                    self.finish(false).await?;
+                    return Err(why);
+                }
                 self.work().await;
+            }
+            if self.ended {
+                self.finish(true).await?;
             }
             pause().await;
             if self.out.is_empty() {

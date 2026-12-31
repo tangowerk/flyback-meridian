@@ -6692,6 +6692,17 @@ def https(server, qmp_path, wait, port):
         until_said("read|/home/codes", 'Ok("7 ')
         for s in servers:
             s.shutdown()
+    # Gemini: any certificate the first time, but nothing is sent to a server that shows another one later.
+    capsule = fake_classics.Gemini(fake_tls.context("stranger"))
+    at, says = f"10.0.2.2:{fake_classics.serve(capsule)}", sayer(port)
+    for _ in range(2):
+        assert "=> about.gmi About this place" in (said := says(f"gemini -p {at}")), said
+    capsule.tls = fake_tls.context("expired")
+    says(f"gemini -o none {at} || echo no")
+    ask("read|/home/none", "Err(")
+    assert len(capsule.said) == 2, capsule.said
+    says("rm -f .gemini; echo")
+    assert "About this place" in says(f"gemini -p {at}") and len(capsule.said) == 3, capsule.said
     time.sleep(4)
     quiet(answered)
 

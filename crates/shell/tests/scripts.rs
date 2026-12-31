@@ -435,6 +435,8 @@ fn the_stack_is_enough() {
         format!("f() {{ echo $(f{}); }}; f", args.repeat(4)),
         format!("f() {{ sh -c 'echo a'{} | f; }}; f", args.repeat(9)),
         format!("echo '. ~/r{}' > ~/r; . ~/r", args.repeat(9)),
+        "f() { awk 'BEGIN { system(\"f\") }'; }; f".to_string(),
+        format!("f() {{ awk 'BEGIN {{ \"f{}\" | getline x; print x }}'; }}; f", args.repeat(9)),
         // Whoever reads the pipe is further down than where it was begun.
         "g() { if [ $1 -gt 0 ]; then g $(($1 - 1)); else echo a; fi; }; r() { if [ $1 -gt 0 ]; then r $(($1 - 1)); else read x; g 90; echo $x; fi; }; g 90 | r 90".to_string(),
     ] {

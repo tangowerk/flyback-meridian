@@ -1,4 +1,4 @@
-//! More of what POSIX has for lines: `tac`, `rev`, `paste`, `comm`, `nl`, `fold`, `cmp`, `diff`, `expr` and `xargs`' words.
+//! More of what POSIX has for lines: `tac`, `rev`, `paste`, `comm`, `nl`, `fold`, `cmp`, `expr` and `xargs`' words.
 
 use crate::{
     calc, path,
@@ -8,7 +8,7 @@ use crate::{
     texts::Texts,
     work::{Ctx, Found, Res, pause},
 };
-use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::String, vec, vec::Vec};
+use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::String, vec::Vec};
 use core::{
     cell::RefCell,
     future::{Future, poll_fn},
@@ -22,28 +22,30 @@ const WAITING: usize = 4096;
 /// Lines, and bytes, that are kept.
 const MOST_LINES: usize = 10_000;
 const MOST_KEPT: usize = 2 << 20;
-/// Differences that `diff` looks for: their number counts twice, once for each way to go.
-const MOST_CHANGES: usize = 1000;
 
 type Going = Pin<Box<dyn Future<Output = Res<()>>>>;
 
 /// Where a command says its words, that runs as far as somebody takes them.
 #[derive(Clone, Default)]
-pub struct Mouth(Rc<RefCell<String>>);
+pub struct Mouth(Rc<RefCell<Vec<u8>>>);
 
 impl Mouth {
-    pub async fn say(&self, text: &str) {
+    pub async fn bytes(&self, some: &[u8]) {
         poll_fn(|_| if self.0.borrow().len() < WAITING { Poll::Ready(()) } else { Poll::Pending }).await;
-        *self.0.borrow_mut() += text;
+        self.0.borrow_mut().extend_from_slice(some);
+    }
+
+    pub async fn say(&self, text: &str) {
+        self.bytes(text.as_bytes()).await;
     }
 
     pub async fn line(&self, text: &str) {
         self.say(text).await;
-        self.0.borrow_mut().push('\n');
+        self.0.borrow_mut().push(b'\n');
     }
 
     /// What was said since the last time.
-    pub fn take(&self) -> String {
+    pub fn take(&self) -> Vec<u8> {
         take(&mut *self.0.borrow_mut())
     }
 }
@@ -79,8 +81,8 @@ impl Stream for Made {
             }
             let said = self.mouth.take();
             if !said.is_empty() {
-                self.open = !said.ends_with('\n');
-                return Poll::Ready(Ok(Some(Batch::Bytes(said.into_bytes()))));
+                self.open = said.last() != Some(&b'\n');
+                return Poll::Ready(Ok(Some(Batch::Bytes(said))));
             }
             self.waits = false;
             if self.going.is_none() { Poll::Ready(Ok(None)) } else { Poll::Pending }
@@ -94,10 +96,10 @@ impl Stream for Made {
 
 /// Lines let others have their turn now and then.
 #[derive(Default)]
-struct Pace(usize);
+pub struct Pace(usize);
 
 impl Pace {
-    async fn step(&mut self, work: usize) {
+    pub async fn step(&mut self, work: usize) {
         self.0 += work + 20;
         if self.0 > 20_000 {
             self.0 = 0;
@@ -116,14 +118,6 @@ async fn all_lines(input: Input, of: &str) -> Res<Vec<String>> {
         }
     }
     Ok(all)
-}
-
-/// Ten thousand lines at once take milliseconds to give back.
-async fn give_back(mut all: Vec<String>) {
-    while !all.is_empty() {
-        all.truncate(all.len().saturating_sub(1000));
-        pause().await;
-    }
 }
 
 pub fn tac(input: Input) -> Input {
@@ -293,143 +287,6 @@ pub async fn cmp(ctx: &Ctx, a: &str, b: &str) -> Res<Option<(u64, u64, bool)>> {
             return Ok(Some((at, line, true)));
         }
     }
-}
-
-/// Lines that go, and that come: from, how many, in the first and in the second.
-type Change = (usize, usize, usize, usize);
-
-/// The shortest way from one to the other (Myers). It gives up if they have little in common.
-async fn changes(a: &[String], b: &[String]) -> Option<Vec<Change>> {
-    let start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    let end = a[start..].iter().rev().zip(b[start..].iter().rev()).take_while(|(x, y)| x == y).count();
-    let (p, q) = (&a[start..a.len() - end], &b[start..b.len() - end]);
-    if p.is_empty() && q.is_empty() {
-        return Some(Vec::new());
-    }
-    let (n, m) = (p.len() as isize, q.len() as isize);
-    let most = (p.len() + q.len()).min(MOST_CHANGES);
-    let mid = most as isize + 1;
-    let mut v = vec![0isize; 2 * most + 3];
-    let mut trace: Vec<Vec<isize>> = Vec::new();
-    let mut pace = Pace::default();
-    let mut found = None;
-    'all: for d in 0..=most as isize {
-        trace.push(v[(mid - d - 1) as usize..=(mid + d + 1) as usize].to_vec());
-        for k in (-d..=d).step_by(2) {
-            let i = (mid + k) as usize;
-            let mut x = if k == -d || k != d && v[i - 1] < v[i + 1] { v[i + 1] } else { v[i - 1] + 1 };
-            let before = x;
-            while x < n && x - k < m && x - k >= 0 && p[x as usize] == q[(x - k) as usize] {
-                x += 1;
-            }
-            v[i] = x;
-            pace.step((x - before) as usize * 20).await;
-            if x >= n && x - k >= m {
-                found = Some(d);
-                break 'all;
-            }
-        }
-    }
-    let mut steps = Vec::new();
-    let (mut x, mut y) = (n, m);
-    for d in (1..=found?).rev() {
-        // Of this round the part from -d-1 to d+1.
-        let v = &trace[d as usize];
-        let of = |k: isize| v[(k + d + 1) as usize];
-        let k = x - y;
-        let down = k == -d || k != d && of(k - 1) < of(k + 1);
-        let from = if down { k + 1 } else { k - 1 };
-        (x, y) = (of(from), of(from) - from);
-        steps.push((x as usize + start, y as usize + start, down));
-    }
-    let mut all: Vec<Change> = Vec::new();
-    for (x, y, comes) in steps.into_iter().rev() {
-        match all.last_mut() {
-            Some(c) if c.0 + c.1 == x && c.2 + c.3 == y => if comes { c.3 += 1 } else { c.1 += 1 },
-            _ => all.push(if comes { (x, 0, y, 1) } else { (x, 1, y, 0) }),
-        }
-    }
-    Some(all)
-}
-
-/// `names`: for `-u`; without them as POSIX has it at first.
-pub fn diff(ctx: &Ctx, a: Input, b: Input, names: Option<(String, String)>) -> Input {
-    let ctx = ctx.clone();
-    made(move |mouth| async move {
-        let (a, b) = (all_lines(a, "diff").await?, all_lines(b, "diff").await?);
-        let all = match changes(&a, &b).await {
-            Some(all) => all,
-            // Hardly a line is the same.
-            None => vec![(0, a.len(), 0, b.len())],
-        };
-        if all.is_empty() {
-            return Ok(());
-        }
-        ctx.code(1);
-        let Some((first, second)) = names else {
-            for (x, gone, y, new) in all {
-                // Where nothing is, the line before is named.
-                let range = |from: usize, n: usize| match n {
-                    0 => format!("{from}"),
-                    1 => format!("{}", from + 1),
-                    n => format!("{},{}", from + 1, from + n),
-                };
-                let kind = if gone == 0 { 'a' } else if new == 0 { 'd' } else { 'c' };
-                mouth.line(&format!("{}{kind}{}", range(x, gone), range(y, new))).await;
-                for line in &a[x..x + gone] {
-                    mouth.line(&format!("< {line}")).await;
-                }
-                if kind == 'c' {
-                    mouth.line("---").await;
-                }
-                for line in &b[y..y + new] {
-                    mouth.line(&format!("> {line}")).await;
-                }
-            }
-            give_back(a).await;
-            give_back(b).await;
-            return Ok(());
-        };
-        const AROUND: usize = 3;
-        mouth.line(&format!("--- {first}\n+++ {second}")).await;
-        let mut rest = &all[..];
-        while let Some(first) = rest.first() {
-            // Those that are near each other stand together.
-            let n = 1 + rest.windows(2).take_while(|w| w[1].0 - (w[0].0 + w[0].1) <= 2 * AROUND).count();
-            let (some, behind) = rest.split_at(n);
-            rest = behind;
-            let last = some[n - 1];
-            let from = first.0.min(AROUND);
-            let end = (last.0 + last.1 + AROUND).min(a.len());
-            let (x, y) = (first.0 - from, first.2 - from);
-            let (lines, others) = (end - x, end - (last.0 + last.1) + last.2 + last.3 - y);
-            let range = |at: usize, n: usize| match n {
-                0 => format!("{at},0"),
-                1 => format!("{}", at + 1),
-                n => format!("{},{n}", at + 1),
-            };
-            mouth.line(&format!("@@ -{} +{} @@", range(x, lines), range(y, others))).await;
-            let mut at = x;
-            for (x, gone, y, new) in some {
-                for line in &a[at..*x] {
-                    mouth.line(&format!(" {line}")).await;
-                }
-                for line in &a[*x..x + gone] {
-                    mouth.line(&format!("-{line}")).await;
-                }
-                for line in &b[*y..y + new] {
-                    mouth.line(&format!("+{line}")).await;
-                }
-                at = x + gone;
-            }
-            for line in &a[at..end] {
-                mouth.line(&format!(" {line}")).await;
-            }
-        }
-        give_back(a).await;
-        give_back(b).await;
-        Ok(())
-    })
 }
 
 /// Loosest first, as POSIX has them.

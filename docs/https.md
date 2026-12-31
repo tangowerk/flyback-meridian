@@ -18,6 +18,8 @@ The file comes with the card image, with updates and with `scripts/apps.sh`. Wit
 - TLS 1.2 and 1.3, nothing older. ChaCha20 or AES-GCM, key exchange with X25519, P-256 or P-384, in this order: what the Pi's processor does quickest comes first, and the server chooses.
 - The certificate: signed by one of the roots that Mozilla trusts, through a chain that is allowed to do this (dates, purpose, depth, limits for names), for the name that was called. No SHA-1, no RSA under
   2048 bits, no name that is only in the old field. There is no switch that turns this off.
+- Gemini is the one exception (`What::Trust`, only the shell's [`gemini`](classics.md#gemini) asks for it): its servers make their certificates themselves, so any is taken if the server has the key for it, and the shell compares its
+  fingerprint with the one of the last time before anything is sent.
 - The clock. Without the time no certificate can be judged, so there is no https before Beam knows it: `no https: nobody has told Beam the time yet`. The time comes from the router.
 
 ## What it doesn't promise

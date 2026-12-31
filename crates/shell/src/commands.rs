@@ -10,11 +10,12 @@ use crate::{
     pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
     path,
+    rare,
     regex::Regex,
     safe::Writer,
     sed::Sed,
     share::NET,
-    streams::{self, By, Bytes, Chain, Fields, LastBytes, Lines, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
+    streams::{self, By, Bytes, Chain, Key, LastBytes, Lines, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
     table,
     sums, text, tools,
     hdimage::Wanted as HardDisk,
@@ -35,8 +36,10 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 /// Why there is no such command, and what may have been meant.
 pub fn unknown(name: &str) -> String {
     let missing = match name {
-        "chmod" | "chown" | "chgrp" | "umask" | "su" | "sudo" | "whoami" | "id" => "there is only one user here, who may do everything",
+        "chmod" | "chown" | "chgrp" | "umask" | "su" | "sudo" | "whoami" | "id" | "logname" | "who" => "there is only one user here, who may do everything",
         "bg" | "wait" | "nohup" | "nice" | "disown" => "one thing at a time, nothing goes on in the background",
+        "at" | "cron" | "crontab" | "batch" => "nothing starts by the clock. watch and sleep wait in the front",
+        "make" => "a script does it, with [ new -nt old ] in front of what takes long",
         "ln" | "readlink" | "mkfifo" | "mknod" => "the card has only files and folders",
         _ => "",
     };
@@ -180,6 +183,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             words.insert(i + 1, Word { text: format!("-I{copy}"), quoted: false });
         }
     }
+    if command == "patch" {
+        crate::patch::long(&mut words);
+    }
     let (flags, mut words) = row.take(words)?;
     // The pipe by its name.
     if input.is_some() && !matches!(command, "tr" | "ssh" | "awk") && !row.is_shell() {
@@ -264,11 +270,82 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(2)?;
             info::cal(ctx, &args.texts(), args.has('s'), args.has('y')).await
         }
-        "md5sum" | "sha256sum" => {
+        "md5sum" | "sha256sum" | "cksum" | "sum" => {
             if args.words.is_empty() && input.is_none() {
                 return Err(format!("{command}: which file? {}", args.usage()));
             }
-            Ok(sums::sums(ctx, command == "md5sum", args.has('c'), args.words, input))
+            let kind = match command {
+                "md5sum" => sums::Kind::Md5,
+                "sha256sum" => sums::Kind::Sha256,
+                "cksum" => sums::Kind::Crc,
+                _ => sums::Kind::Old,
+            };
+            Ok(sums::sums(ctx, kind, args.has('c'), args.words, input))
+        }
+        "uuencode" => {
+            args.at_most(2)?;
+            // The last word is the name it gets.
+            let name = args.words.pop().ok_or_else(|| format!("uuencode: which name does it get? {}", args.usage()))?.text;
+            if args.words.is_empty() && input.is_none() {
+                args.words.push(Word { text: name.clone(), quoted: true });
+            }
+            let input = read_from(ctx, &args, input).await?;
+            Ok(sums::uuencode(input, path::name(&name)))
+        }
+        "uudecode" => {
+            args.at_most(1)?;
+            let (name, bytes) = sums::uudecode(read_from(ctx, &args, input).await?).await?;
+            // It comes from somebody else: only into this folder, and never over a file that is there.
+            let to = args.value('o').map_or_else(|| String::from(path::name(&name)), String::from);
+            if matches!(to.as_str(), "-" | "/dev/stdout") {
+                return Ok(bytes);
+            }
+            if matches!(to.as_str(), "" | "." | ".." | "~") {
+                return Err(format!("uudecode: {name} isn't a name for a file. -o name gives another one"));
+            }
+            if !args.has('o') && !args.has('f') && ctx.look(&ctx.whole(&to)).await?.is_some() {
+                return Err(format!("uudecode: {to} is there already. -f replaces it, -o name gives another one"));
+            }
+            streams::store(ctx, bytes, &to, false).await.map(|()| none())
+        }
+        "iconv" => {
+            if args.has('l') {
+                return Ok(say(rare::NAMES));
+            }
+            let input = read_from(ctx, &args, input).await?;
+            rare::iconv(input, args.value('f').unwrap_or("UTF-8"), args.value('t').unwrap_or("UTF-8"), args.has('c'))
+        }
+        "dd" => {
+            let dd = rare::Dd::read(&args.texts())?;
+            args.words = dd.from.iter().map(|f| Word { text: f.clone(), quoted: true }).collect();
+            let input = read_from(ctx, &args, input).await?;
+            // It may be the file that it changes: a new one takes its place at the end.
+            ctx.port.borrow_mut().reads.clear();
+            dd.run(ctx, input).await
+        }
+        "expand" | "unexpand" => {
+            let width = args.value('t').map_or(Some(8), |n| n.parse().ok()).filter(|n| (1..=1000).contains(n)).ok_or_else(|| format!("{command}: -t how many letters?"))?;
+            let back = command == "unexpand";
+            let only = if back { !args.has('a') && !args.has('t') } else { args.has('i') };
+            Ok(rare::tabs(read_from(ctx, &args, input).await?, width, back, only))
+        }
+        "ts" => {
+            args.at_most(1)?;
+            let input = input.ok_or_else(|| format!("ts: takes lines out of a pipe. {}", args.usage()))?;
+            rare::stamped(ctx, input, args.texts().first().copied())
+        }
+        "pathchk" => {
+            for name in args.texts() {
+                if let Some(why) = rare::unfit(name, args.has('p')) {
+                    ctx.fault(format!("{name}: {why}"));
+                }
+            }
+            Ok(none())
+        }
+        "getconf" => {
+            args.at_most(2)?;
+            let name = args.words.first().map_or("", |w| w.text.as_str());
+            rare::getconf(name).map(say).ok_or_else(|| format!("getconf: {name}: nobody knows that here. {}", args.usage()))
         }
         "base64" => {
             let width = args.value('w').map_or(Some(76), |n| n.parse().ok()).ok_or("base64: -w how many letters?")?;
@@ -389,19 +466,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "awk" => awk(ctx, args, input).await,
         "sort" => {
             let flags = core::mem::take(&mut args.flags);
-            let mut options: String = flags.iter().map(|f| f.0).collect();
-            let mut fields = None;
-            if let Some((_, key)) = flags.iter().find(|f| f.0 == 'k') {
-                let wrong = || format!("sort: -k {key} isn't like 2 or 2,3");
-                // 2,2nr: how this one is sorted.
-                options.extend(key.chars().filter(|c| c.is_ascii_alphabetic()));
-                let bare: String = key.chars().filter(|c| !c.is_ascii_alphabetic()).collect();
-                let (from, to) = bare.split_once(',').unwrap_or((&bare, ""));
-                let from = from.parse().ok().filter(|n| *n > 0).ok_or_else(wrong)?;
-                let to = if to.is_empty() { usize::MAX } else { to.parse().ok().filter(|n| *n >= from).ok_or_else(wrong)? };
-                fields = Some(Fields { by: flags.iter().find(|f| f.0 == 't').and_then(|f| f.1.chars().next()), from, to: to.min(from + 10_000) });
+            let has = |c| flags.iter().any(|f| f.0 == c);
+            let mut all = Key::default();
+            flags.iter().for_each(|f| _ = all.letter(f.0));
+            if has('b') {
+                all.from = (1, 1, true);
             }
-            let reverse = options.contains('r');
             let by = match args.words.first().filter(|w| !w.quoted && input.is_some()).map(|w| w.text.as_str()) {
                 Some("size") => Some(By::Size),
                 Some("time") => Some(By::Time),
@@ -411,10 +481,19 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             if by.is_some() {
                 args.words.remove(0);
             }
-            let by = if options.contains('h') { By::Human } else if options.contains('n') { By::Number } else { by.unwrap_or(By::Name) };
-            let how = Order { by, reverse, only: options.contains('u'), fold: options.contains('f'), version: options.contains('V'), fields };
+            if all.by == By::Name {
+                all.by = by.unwrap_or(By::Name);
+            }
+            let mut keys = Vec::new();
+            for (_, key) in flags.iter().filter(|f| f.0 == 'k').take(20) {
+                keys.push(Key::read(key, &all).ok_or_else(|| format!("sort: -k {key} isn't like 2, 2,3 or 2.1,2.5n"))?);
+            }
+            if keys.is_empty() {
+                keys.push(all);
+            }
+            let how = Order { keys, reverse: all.reverse, only: has('u'), stable: has('s'), tab: flags.iter().find(|f| f.0 == 't').and_then(|f| if f.1 == "\\t" { Some('\t') } else { f.1.chars().next() }) };
             let input = read_from(ctx, &args, input).await?;
-            if options.contains('c') {
+            if has('c') {
                 let wrong = how.wrong(input).await?;
                 ctx.code(wrong.is_some() as i32);
                 return wrong.map_or(Ok(none()), |line| {
@@ -456,33 +535,33 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let (Some(a), Some(b)) = (both.next(), both.next()) else { return Err(format!("comm: which two files? {}", args.usage())) };
             Ok(more::comm(a, b, without))
         }
-        "cmp" | "diff" => {
+        "diff" => {
             args.at_most(2)?;
-            if command == "diff" && !args.has('q') {
-                let names = match &args.words[..] {
-                    [a, b] if args.has('u') => Some((a.text.clone(), b.text.clone())),
-                    _ => None,
-                };
-                let mut both = each(ctx, &args, input, 2).await?.into_iter();
-                let (Some(a), Some(b)) = (both.next(), both.next()) else { return Err(format!("diff: which two files? {}", args.usage())) };
-                return Ok(more::diff(ctx, a, b, names));
-            }
+            diff(ctx, args, input).await
+        }
+        "ed" => {
+            args.at_most(1)?;
+            let file = args.words.pop().map(|w| w.text);
+            crate::ed::ed(ctx, args.flags, file, input, is_seen(ctx)).await
+        }
+        "patch" => crate::patch::patch(ctx, args.flags, args.words, input).await,
+        "cmp" => {
+            args.at_most(2)?;
             let mut named = Vec::new();
             for w in &args.words {
                 named.extend(one(ctx, w).await?);
             }
-            let [a, b] = &named[..] else { return Err(format!("{command}: which two files? {}", args.usage())) };
+            let [a, b] = &named[..] else { return Err(format!("cmp: which two files? {}", args.usage())) };
             if let Some(f) = [a, b].iter().find(|f| f.is_folder()) {
                 return Err(says(&f.path, &Fault::IsAFolder));
             }
             let Some((byte, line, end)) = more::cmp(ctx, &a.path, &b.path).await? else { return Ok(none()) };
             ctx.code(1);
             let (a, b) = (&args.words[0].text, &args.words[1].text);
-            Ok(match (command, end) {
-                ("cmp", _) if args.has('s') => none(),
-                ("diff", _) => say(format!("Files {a} and {b} differ")),
-                (_, true) => say(format!("{} ends after byte {byte}", if named[0].entry.size < named[1].entry.size { a } else { b })),
-                _ => say(format!("{a} {b} differ: byte {byte}, line {line}")),
+            Ok(match end {
+                _ if args.has('s') => none(),
+                true => say(format!("{} ends after byte {byte}", if named[0].entry.size < named[1].entry.size { a } else { b })),
+                false => say(format!("{a} {b} differ: byte {byte}, line {line}")),
             })
         }
         "expr" => {
@@ -506,7 +585,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(none())
         }
         "uniq" => {
-            Ok(Uniq::on(read_from(ctx, &args, input).await?, &args.letters()))
+            Ok(Uniq::on(ctx, read_from(ctx, &args, input).await?, &args.letters()))
         }
         "cut" => {
             let how = filters::cut_how(&args.flags, &args.usage())?;
@@ -599,7 +678,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
         "finger" => crate::query::finger(ctx, &args.flags, args.words),
         "whois" => crate::query::whois(ctx, &args.flags, args.words),
-        "tftp" | "irc" | "news" | "gopher" | "ftp" => return classic(ctx, args, input).await,
+        "tftp" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return classic(ctx, args, input).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
@@ -1021,6 +1100,40 @@ async fn piped(command: &str, input: Option<Input>) -> Res<Vec<Found>> {
     Ok(all)
 }
 
+async fn diff(ctx: &Ctx, args: Args, mut input: Option<Input>) -> Res<Input> {
+    use crate::diff::{Form, How, Loose, Side, What};
+    const AROUND: usize = 3;
+    let mut sides = Vec::new();
+    for w in &args.words {
+        let what = if w.text == "-" && !w.quoted {
+            What::Pipe(input.take().ok_or("diff: - is the pipe, and there is none")?)
+        } else {
+            let mut found = one(ctx, w).await?;
+            found.pop().filter(|_| found.is_empty()).map(What::There).ok_or_else(|| format!("diff: {}: more than one file", w.text))?
+        };
+        sides.push(Side { name: w.text.clone(), what });
+    }
+    let mut sides = sides.into_iter();
+    let (Some(a), Some(b)) = (sides.next(), sides.next()) else { return Err(format!("diff: which two files? {}", args.usage())) };
+    let mut form = Form::Normal;
+    let mut typed = String::new();
+    for (option, value) in &args.flags {
+        let around = || value.parse().map_err(|_| format!("diff: -{option} how many lines?"));
+        form = match option {
+            'u' => Form::Unified(AROUND),
+            'U' => Form::Unified(around()?),
+            'c' => Form::Context(AROUND),
+            'C' => Form::Context(around()?),
+            'e' => Form::Ed,
+            _ => form,
+        };
+        typed += &format!(" -{option}{value}");
+    }
+    let has = |c| args.has(c);
+    let loose = Loose { blanks: has('b'), all: has('w'), fold: has('i') };
+    Ok(crate::diff::diff(ctx, a, b, How { form, loose, quick: has('q'), same: has('s'), deep: has('r'), new: has('N'), typed }))
+}
+
 async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
     // One a line is what a pipe gets anyway, and sizes are always for people.
     let options = args.letters();
@@ -1108,7 +1221,8 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         return Ok(all.on());
     }
     let (named, reverse) = (!options.contains(['t', 'S']), options.contains('r'));
-    Ok(Sort::on(all.on(), if named { Order { by: By::Name, reverse, ..Order::default() } } else { Order { by, reverse: reverse != (by == By::Size), ..Order::default() } }))
+    let key = if named { Key::by(By::Name, reverse) } else { Key::by(by, reverse != (by == By::Size)) };
+    Ok(Sort::on(all.on(), Order { keys: vec![key], reverse: key.reverse, ..Order::default() }))
 }
 
 /// Files and folders that `find` and `du` begin with, named as they were typed; nothing typed: the folder one is in.
@@ -2210,7 +2324,7 @@ fn classic(ctx: &Ctx, args: Args, input: Option<Input>) -> Pin<Box<dyn Future<Ou
         "tftp" => Box::pin(crate::query::tftp(ctx, args.words)),
         "irc" => Box::pin(crate::irc::irc(ctx, args.flags, args.words)),
         "news" => Box::pin(crate::news::news(ctx, args.flags, args.words)),
-        "gopher" => Box::pin(crate::gopher::gopher(ctx, args.flags, args.words)),
+        "gopher" | "gemini" => Box::pin(crate::gopher::gopher(ctx, args.command, args.flags, args.words)),
         _ => Box::pin(crate::ftp::ftp(ctx, args.flags, args.words, input)),
     }
 }
@@ -2429,7 +2543,7 @@ async fn sed(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     }
     let extended = has('E') || has('r');
     if !has('i') {
-        return Sed::on(ctx, read_from(ctx, &args, input).await?, &script, has('n'), extended);
+        return Sed::on(ctx, read_from(ctx, &args, input).await?, &script, has('n'), extended, false);
     }
     let files = files(ctx, &args.words).await?;
     if files.is_empty() {
@@ -2439,6 +2553,7 @@ async fn sed(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
     if ending.is_some_and(|e| e.contains(['/', '*'])) {
         return Err(format!("sed: -i.bak has only an ending behind it. {}", args.usage()));
     }
+    let several = files.len() > 1;
     for f in files {
         if let Some(ending) = ending.filter(|_| !f.is_folder()) {
             copy_file(ctx, &f.path, &format!("{}{ending}", f.path), true, &mut Done::default()).await?;
@@ -2446,7 +2561,7 @@ async fn sed(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         // It is read to its end before the new one takes its place.
         let reads = core::mem::take(&mut ctx.port.borrow_mut().reads);
         let new = async {
-            let new = Sed::on(ctx, Files::of(ctx, vec![f.clone()])?, &script, has('n'), extended)?;
+            let new = Sed::on(ctx, Files::of(ctx, vec![f.clone()])?, &script, has('n'), extended, several)?;
             ctx.port.borrow_mut().reads.clear();
             streams::store(ctx, new, &f.path, false).await
         };
@@ -2477,6 +2592,10 @@ async fn awk(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         program = rest.remove(0).text;
     }
     let program = crate::awk::parse(&program)?;
+    let words = rest.iter().map(|w| w.text.clone()).collect();
+    if program.only_begins() {
+        rest.clear();
+    }
     let mut sources = Vec::new();
     let mut input = input;
     for w in &rest {
@@ -2503,7 +2622,7 @@ async fn awk(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         sources.push(Source::File(String::new(), input));
     }
     let ctx = ctx.clone();
-    Ok(more::made(|mouth| crate::awk::run(ctx, program, sources, values, mouth)))
+    Ok(more::made(|mouth| crate::awk::run(ctx, program, sources, values, words, mouth)))
 }
 
 /// A script for `sed` or `awk` out of a file.

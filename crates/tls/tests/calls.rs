@@ -4,6 +4,7 @@ mod common;
 
 use common::{BOTH, NOW, Pair, ask, engine, server};
 use luneo_beam_secure::{MOST_CALLS, PIECE, Stage, What, Why};
+use ring::digest::{SHA256, digest};
 
 #[test]
 fn there_and_back() {
@@ -83,6 +84,30 @@ fn http_only_for_the_web() {
         }
         assert_eq!(wrong, (!good).then_some(rustls::Error::NoApplicationProtocol), "{what:?}");
         assert_eq!(said.stage == Stage::Open, good, "{what:?}: {:?}", said.stage);
+    }
+}
+
+/// Nobody vouches for these, and some are for another name or too old: they are taken, but their fingerprint comes before all that is said.
+#[test]
+fn whoever_it_is() {
+    for version in BOTH {
+        for name in ["self_signed", "expired", "good", "changed"] {
+            let (mut engine, config) = (engine(), server(name, "leaf", &[version]));
+            for call in 0..2 {
+                let mut pair = Pair::open(&mut engine, &config, call, What::Trust("b.example"), NOW);
+                let print = digest(&SHA256, &common::chain(name)[0]);
+                assert_eq!((pair.stage, &pair.client_heard[..]), (Stage::Open, print.as_ref()), "{name}, {version:?}");
+                pair.say(&mut engine, NOW, b"gemini://b.example/\r\n", false);
+                pair.serve(&mut engine, NOW, b"20 text/gemini\r\n");
+                assert_eq!((&pair.server_heard[..], &pair.client_heard[32..]), (&b"gemini://b.example/\r\n"[..], &b"20 text/gemini\r\n"[..]));
+            }
+            // The others are as strict as before.
+            assert_ne!(Pair::new(&mut engine, &config, 5, "b.example", NOW).stage, Stage::Open, "{name}");
+        }
+        // Somebody who shows the certificate of another one has no key for it.
+        let (mut engine, config) = (engine(), server("self_signed", "other", &[version]));
+        let pair = Pair::open(&mut engine, &config, 1, What::Trust("a.example"), NOW);
+        assert!(matches!(pair.stage, Stage::Failed(_)) && pair.client_heard.is_empty(), "{:?}", pair.stage);
     }
 }
 

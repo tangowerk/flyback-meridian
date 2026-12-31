@@ -12,7 +12,7 @@ pub const ALL: &[Target] = &[
 ];
 
 fn scripts() -> Vec<Vec<u8>> {
-    let all: [&str; 9] = [
+    let all: [&str; 11] = [
         "a=1; while [ $a -lt 5 ]; do echo $a; a=$((a + 1)); done\nfor i in *.txt \"b c\"; do case $i in (a*|b*) echo \"${i%.txt}\";; *) ;; esac; done",
         "f() { local x=$1; [ \"$x\" -gt 0 ] && f $((x - 1)); return 3; }; f 3; echo $?\nif true; then echo a; elif false; then :; else echo b; fi",
         "cat <<EOF | sort -r | uniq -c > /tmp/x\nb $HOME `echo a` $(echo $(echo c))\n\ta ${x:-y} ${#x} ${x#*.} ${x:=z}\nEOF\nwc /tmp/x 2>&1 < /tmp/x",
@@ -22,6 +22,8 @@ fn scripts() -> Vec<Vec<u8>> {
         "sed -n -e 's/\\(a\\).*/\\1x/gp' -e '2,/b/{h;x;G;d}' -e '$!N;y/ab/cd/;t;:l;bl2' a.txt; grep -E '^(a|b)+[[:digit:]]{2,3}$' a.txt; sed '1d;$p' a.txt",
         "echo 'scale=5; 2^10/3; sqrt(2); define f(x) { return x*2; }; f(3); for(i=0;i<3;i++) i' | bc; expr 3 + 4; seq 1 3 10 | tr 1-5 a-e | cut -c1 | head -2",
         "ls -l /; find / -name '*.txt' -exec cat {} +; cp a.txt b; mv b c; rm c; mkdir -p x/y; ls | xargs -n1 echo; date +%s; sleep 0; eval 'echo x'; . ./a.sh &\nwait",
+        "exec 3>o 4>&1; echo a >&3; { echo b >&2; } 2>&3 | cat; exec 5< a.txt; read x <&5; while read y <&5; do echo $y >&4; done; exec 3>&- 5<&-; cat o - 6<<E <&6\nx\nE",
+        "case a1 in [[:alpha:]][![:space:]-]) printf '\\303\\244%b' '\\0101';; esac; sort -t, -k2.1,2n -k1r a.txt; find . -name 'a*' -print -exec grep -q a {} \\; -exec cat {} \\;; awk '{ print | \"sort\"; print > \"o\" }' a.txt\nprintf x | dd of=a.txt seek=1 bs=2 conv=notrunc; echo a | tr a '[b*]'",
     ];
     all.map(|s| s.as_bytes().to_vec()).to_vec()
 }
@@ -68,10 +70,12 @@ fn script(data: &[u8]) {
     run(&mut world(data), "sh a.sh");
 }
 
-const LINES: [&str; 32] = [
+const LINES: [&str; 47] = [
     "less file", "cat file", "hexdump file", "sort file", "awk -f file a.txt", "sed -f file a.txt", "bc < file", "grep -f file a.txt", "unzip file", "tar tf file", "tar xf file", "gunzip -c file", "cat file | less", "vi file", "sheet file",
     "file file", "strings file", "wc file", "od file", "base64 -d file", "sha256sum -c file", "diff file a.txt", "uniq -c file", "head -c 100 file", "tail -r file", "tr -d a < file", "cut -f2 file", "xxd -r file", "json file", "column -t file",
     "cmp file a.txt", "info file",
+    "patch a.txt < file", "patch -p1 -N < file", "patch -R a.txt file; patch a.txt file", "ed a.txt < file", "ed -s file < a.txt", "uudecode -o - file", "uudecode -f file", "diff -u file a.txt | patch -R file", "diff -c a.txt file | patch a.txt", "diff -e file a.txt | ed -s file",
+    "iconv -f UTF-16 -t CP437//TRANSLIT file", "iconv -c file | expand -t 3 | unexpand -a", "sort -k2.2,3n -k1,1r file", "od -tx1z -c -to4 file", "uuencode file x | uudecode",
 ];
 
 fn tools() -> Vec<Vec<u8>> {
@@ -80,6 +84,13 @@ fn tools() -> Vec<Vec<u8>> {
     all.push(b"\x05s/a\\{1,2\\}/[&]/2\n/b/!{\ny/abc/xyz/\n}\n1~2p\na\\\ntext\n$=\n".to_vec());
     all.push(b"\x06a=5; b[3]=a^2; while(a>0){a-=1; if(a==2) break}\nprint \"x\", b[3]\nobase=16; 255\nscale=20; e(1); s(1)\n".to_vec());
     all.push(b"\x07^a.*[0-9]$\n\\(x\\)\\1\n[[:alpha:]]*\n".to_vec());
+    let diff = b"--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@ x\n a 1\n-b 22\n+b 23\n ab,\"c d\",3\n--- /dev/null\n+++ b/new\n@@ -0,0 +1 @@\n+x\n\\ No newline at end of file\n";
+    (32..35).for_each(|i| all.push([&[i][..], diff].concat()));
+    all.push(b"\x20*** a.txt\n--- a.txt\n***************\n*** 1,3 ****\n  a 1\n! b 22\n  ab\n--- 1,2 ----\n  a 1\n! b\n".to_vec());
+    all.push(b"\x202c\n< b 22\n---\n> b\n3a4,5\n> x\n> y\n".to_vec());
+    all.push(b"\x23,p\n2s/\\(b\\) /\\1&/gp\ng/a/s/a/b/\\\nm$\n1,2j\n/a/;+1t0\nu\n'xka\n.r a.txt\nw o\na\nnew\n.\nv/x/d\nf\ne a.txt\nE\nH\nwq\n".to_vec());
+    all.push(b"\x25begin 644 x\n#86)C\n`\nend\n".to_vec());
+    all.push(b"\x2a\xff\xfea\0\x3d\xd8\x00\xde".to_vec());
     all
 }
 

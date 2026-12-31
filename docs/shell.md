@@ -70,7 +70,11 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `gzip notes.txt`, `gunzip notes.txt.gz`, `zcat notes.txt.gz` | packs one file, unpacks it, shows it |
 | `find / -name "*.sid"` | looks everywhere |
 | `tree /home`, `stat a.txt`, `file a.bin` | a folder with all that is in it; size and time of a file; what is in a file |
-| `md5sum *.d64 > list.md5`, `md5sum -c list.md5` | whether files are still the same. `sha256sum` is the safer one |
+| `md5sum *.d64 > list.md5`, `md5sum -c list.md5` | whether files are still the same. `sha256sum` is the safer one, `cksum` and `sum` are the short ones of old systems |
+| `diff -ruN old new > new.diff`, `patch -p1 < new.diff` | what has changed in a folder, and the same change somewhere else. `patch -C` only says what would happen, `-R` takes it back; what finds no place is in `a.txt.rej` |
+| `iconv -f CP437 readme.txt \| less` | texts of DOS, old Macs and Windows with the right letters |
+| `uudecode a.uu`, `uuencode a.prg a.prg` | files out of old mails, and into letters |
+| `dd if=disk.img of=boot.bin bs=512 count=1` | some of the bytes of a file; `printf '\1' \| dd of=a.prg bs=1 seek=100 conv=notrunc` changes one in the middle |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
@@ -90,10 +94,14 @@ sed -i 's/colour/color/g' notes.txt                      # change a word everywh
 awk -F, '{ n += $3 } END { print n }' table.csv          # add up the third column
 find / -name "*.txt" -mtime -7 | xargs grep -l disk      # texts of this week that have a word
 diff old.txt new.txt                                     # what has changed
+sort -t, -k2,2n -k1,1 table.csv                          # by the second column, and by the first where that is the same
+awk '{ print > ($1 ".txt") }' all.txt                    # each line into a file that has its first word as a name
+printf '%s\n' 1d w q | ed -s notes.txt                   # ed: a text changed by commands, here without its first line
 ```
 
 And some that others have, too: `watch ls /usb` shows again and again what a command says, `free` the memory, `uptime` since when it is on, `top` what is busy, `cal` a calendar,
-`echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them.
+`echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them,
+`tail -f log.txt | ts` puts the time in front of each line, `expand` makes blanks of tabs.
 
 ### In two panes
 
@@ -160,7 +168,7 @@ More about pairing, BBS systems and safety: [network.md](network.md).
   `dial name` calls. You hear the modems meanwhile, [unless you don't want to](network.md#bbs-systems).
 - **Files from the web**: `wget http://nas/new.d64` keeps one, `curl -s http://nas/list.txt | head 5` shows one; `-o` says the name, `-L` goes on if the server leads elsewhere, `-d` sends a form. Both know
   http and [https](https.md), and there is no switch to accept a wrong certificate. Whoever types an address may call devices at home, too; a server out there can't lead to them.
-- **The old services**: `gopher` for menus and texts from before the web, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
+- **The old services**: `gopher` for menus and texts from before the web, `gemini` for its younger brother, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
 - **Apps in the network**: an app that wants to go there asks once, at the TV set, and Beam keeps the answer. `allow` shows who may, `allow weather yes`, `no` or `ask`

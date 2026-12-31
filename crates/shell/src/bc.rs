@@ -596,7 +596,7 @@ impl<'a> Parser<'a> {
             "print" => loop {
                 self.step()?;
                 if let Token::Text(text) = &self.now {
-                    let text = crate::tools::unescape(text);
+                    let text = crate::tools::joined(crate::tools::unescape(text));
                     self.step()?;
                     self.push(Op::Say(text))?;
                 } else {
@@ -1261,7 +1261,7 @@ pub async fn talk(ctx: &Ctx, library: bool) -> Res<()> {
         let mut going = pin!(machine.run(&text, &mouth));
         let result = poll_fn(|c| {
             let result = going.as_mut().poll(c);
-            let lines: Vec<_> = mouth.take().lines().map(|l| text::line(Ink::Normal, l)).collect();
+            let lines: Vec<_> = text::decode(&mouth.take()).lines().map(|l| text::line(Ink::Normal, l)).collect();
             if !lines.is_empty() {
                 ctx.out(Out::Lines(lines));
             }
