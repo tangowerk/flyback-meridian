@@ -9,6 +9,11 @@ const HEAD: usize = 32;
 const MOST_FOLDERS: usize = 100_000;
 /// Their part of the table is made in memory: 32 MB.
 const MOST_CLUSTERS: u32 = 8 << 20;
+/// Bytes for all that is known of folders and files, some 200000 of them, and for what belongs to something already: the table takes that room
+/// later. The kernel has 112 MB, and up to 20 more are needed for what was read lately.
+const MOST_HELD: usize = 32 << 20;
+/// How often each cluster may belong to something, on the whole. Moving something leaves two names, and what is in a folder has those, too.
+const MOST_NAMES: u64 = 4;
 
 enum Child {
     Folder(usize),
@@ -52,18 +57,25 @@ impl Meter<'_> {
 }
 
 /// Clusters of the old one that belong to something already: to anything at all, and to something with a single name.
-struct Seen([Vec<u64>; 2]);
+struct Seen {
+    clusters: [Vec<u64>; 2],
+    /// So many more may be taken: who goes through the same folder again and again would hardly come to an end.
+    left: u64,
+}
 
 impl Seen {
     /// False: one of them belongs to something else, and not both say so.
     fn take(&mut self, runs: &[Run], twin: bool) -> bool {
+        let count = runs.iter().map(|r| r.1 as u64).sum();
+        let Some(left) = self.left.checked_sub(count) else { return false };
+        self.left = left;
         let mut free = true;
         for cluster in runs.iter().flat_map(|(first, count)| *first..first + count) {
             let (word, bit) = (cluster as usize / 64, 1 << (cluster % 64));
-            free &= self.0[twin as usize][word] & bit == 0;
-            self.0[0][word] |= bit;
+            free &= self.clusters[twin as usize][word] & bit == 0;
+            self.clusters[0][word] |= bit;
             if !twin {
-                self.0[1][word] |= bit;
+                self.clusters[1][word] |= bit;
             }
         }
         free
@@ -72,13 +84,21 @@ impl Seen {
 
 fn scan<D: Disk>(disk: &mut D, old: &mut Volume, layout: &Layout, tell: &mut dyn FnMut(Progress)) -> Result<Tree, D::Error> {
     let each = layout.per_cluster as usize * BLOCK;
-    let mut seen = Seen([(); 2].map(|()| vec![0; old.clusters as usize / 64 + 1]));
+    if old.clusters as usize / 8 * 2 > MOST_HELD {
+        return Err(Reason::TooFull.into());
+    }
+    let mut seen = Seen { clusters: [(); 2].map(|()| vec![0; old.clusters as usize / 64 + 1]), left: old.clusters as u64 * MOST_NAMES };
     let mut tree = Tree { folders: vec![Folder::default()], files: Vec::new(), end: 2 };
     // Of each folder of the tree: where it is, and whether it, or one above it, has two names.
     let mut places = vec![(old.root, false)];
     let mut room = layout.clusters.min(MOST_CLUSTERS);
     let mut take = |clusters: usize| {
         room = u32::try_from(clusters).ok().and_then(|n| room.checked_sub(n)).ok_or(Reason::TooFull)?;
+        core::result::Result::<_, Reason>::Ok(())
+    };
+    let mut memory = MOST_HELD;
+    let mut hold = |bytes: usize| {
+        memory = memory.checked_sub(bytes).ok_or(Reason::TooFull)?;
         core::result::Result::<_, Reason>::Ok(())
     };
     let mut at = 0;
@@ -88,7 +108,9 @@ fn scan<D: Disk>(disk: &mut D, old: &mut Volume, layout: &Layout, tell: &mut dyn
         if !seen.take(&runs, twin) {
             return Err(Reason::Damaged.into());
         }
-        let mut data = Vec::new();
+        // Itself, and what it is in `places`: both lists may have twice the room that they need.
+        hold(2 * (size_of::<Folder>() + size_of::<(u32, bool)>()) + items.iter().map(|i| size_of_val(&i.entries[..])).sum::<usize>())?;
+        let mut data = Vec::with_capacity(items.iter().map(|i| size_of_val(&i.entries[..])).sum::<usize>() + 2 * ENTRY);
         if at > 0 {
             data.resize(2 * ENTRY, 0);
         }
@@ -124,11 +146,14 @@ fn scan<D: Disk>(disk: &mut D, old: &mut Volume, layout: &Layout, tell: &mut dyn
                         return Err(Reason::Damaged.into());
                     }
                     take((item.size() as usize).div_ceil(each))?;
+                    hold(2 * size_of::<File>() + size_of_val(&runs[..]))?;
                     children.push((place, Child::File(tree.files.len())));
                     tree.files.push(File { runs, size: item.size(), first: 0 });
                 }
             }
         }
+        children.shrink_to_fit();
+        hold(size_of_val(&children[..]))?;
         // The end of a folder that fills its last cluster is that of its chain.
         take(data.len().div_ceil(each).max(1))?;
         (tree.folders[at].data, tree.folders[at].children) = (data, children);
@@ -345,8 +370,11 @@ pub fn copy<D: Disk>(disk: &mut D, mut old: Volume, layout: &Layout, tell: &mut 
         meter.done(count);
     }
     let new = Volume::read(disk, layout.place()).map_err(|e| if let Error::Stays(_) = e { Reason::Faulty.into() } else { e })?;
+    let end = layout.data() + (tree.end - 2) * layout.per_cluster;
+    // Both take much of the memory, and now two file systems are read.
+    drop((tree, table));
     compare(disk, old, new, &mut meter)?;
-    Ok(layout.data() + (tree.end - 2) * layout.per_cluster)
+    Ok(end)
 }
 
 /// Goes through both, folder by folder, as somebody would who has never heard of the copying.

@@ -151,8 +151,10 @@ pub struct Menus {
     pub app: Option<App>,
     /// It can be saved.
     pub states: bool,
-    /// Where the first player's joystick is, 1 or 2.
+    /// Where the first joystick is, 1 or 2: a port, or whose it is.
     pub port: Option<u8>,
+    /// That is a player.
+    pub players: bool,
     pub disks: bool,
     pub options: bool,
     /// One of the options is which machine it runs on.

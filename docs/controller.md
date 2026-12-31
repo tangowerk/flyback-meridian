@@ -19,7 +19,7 @@ pressed on the third.
 | NES | the first socket | the second one, where a game for the light gun has the gun |
 | PC | presses keys, see below | presses the same keys |
 
-*Joystick in port 2* in the menu of a game swaps the two ports, for games that want it the other way round. It is for this
+*Joystick in port 2*, or *You are player 1* where there are no numbered ports, in the menu of a game swaps the two, for games that want it the other way round. It is for this
 game, also after a reset or when a state of it is loaded; a game that is started has the ports as in the table. The arrows and right Ctrl of a keyboard are player 1.
 
 ## Which ones work

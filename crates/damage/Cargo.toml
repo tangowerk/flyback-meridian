@@ -35,6 +35,7 @@ luneo-beam-shell = { path = "../shell" }
 luneo-beam-smb = { path = "../smb" }
 luneo-beam-storage = { path = "../storage" }
 luneo-beam-term = { path = "../term" }
+luneo-beam-story = { path = "../story" }
 luneo-beam-tty = { path = "../tty" }
 luneo-beam-tune = { path = "../tune", features = ["make"] }
 luneo-beam-update = { path = "../update" }

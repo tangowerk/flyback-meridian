@@ -303,6 +303,11 @@ impl Shell {
         self.job.is_some() && !waits || self.tidy.is_some() || !self.waiting.is_empty()
     }
 
+    /// How many bytes of the stack scripts may use, for whoever has more or less than the kernel.
+    pub fn set_stack(&mut self, most: usize) {
+        self.port.borrow_mut().stack.most = most;
+    }
+
     /// Lines of text on the screen: below the bar, and on all of it.
     pub fn set_rows(&mut self, below: usize, whole: usize) {
         self.rows = (below, whole);
@@ -753,8 +758,12 @@ impl Shell {
             let mut port = self.port.borrow_mut();
             port.since = if port.since == 0 { port.now } else { port.since };
         }
+        self.port.borrow_mut().stack.begin();
         if let Some(job) = self.job.as_mut().filter(|_| !still) {
-            let done = job.flow.as_mut().poll(context);
+            let mut done = job.flow.as_mut().poll(context);
+            if core::mem::take(&mut self.port.borrow_mut().stack.is_out) && done.is_pending() {
+                done = Poll::Ready(Err(script::TOO_DEEP.into()));
+            }
             self.publish(world);
             if let Poll::Ready(result) = done {
                 self.finish(result);

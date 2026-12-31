@@ -396,7 +396,7 @@ const GAMES: &[Command] = &[
         .more(&["Its disks stay as the game left them. reset new takes them as they are in their files: what the game wrote on them is gone."]),
     row("fast", "fast [on|off]", "forward faster than time, or as usual again").words("on off").how(NO_FILES).examples("fast\nfast off"),
     row("rewind", "rewind", "back by 10 seconds").how(NO_FILES),
-    row("port", "port [1|2]", "the port of the first player's joystick").words("1 2").how(NO_FILES).examples("port\nport 1"),
+    row("port", "port [1|2]", "the port of the first joystick, or which player it is").words("1 2").how(NO_FILES).examples("port\nport 1"),
     row("disk", "disk [number|none [drive]]", "change the disk of a game that has several").words("none").examples("disk 2\ndisk none 2  # nothing in the second drive"),
     row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option floppy fast\noption modem 2400"),
 ];

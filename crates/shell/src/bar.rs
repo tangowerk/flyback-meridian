@@ -733,7 +733,8 @@ impl Shell {
             _ => false,
         });
         if let Some(port) = menus.port {
-            l.wish(Sign::Port, &format!("Joystick in port {port}"), Wish::SwapPorts);
+            let where_it_is = if menus.players { "You are player" } else { "Joystick in port" };
+            l.wish(Sign::Port, &format!("{where_it_is} {port}"), Wish::SwapPorts);
         }
         if let Some(app) = menus.app.filter(|a| a.for_files) {
             l.wish(Sign::Folder, "Other file...", Wish::Show(Sheet::Files(app.folder)));
