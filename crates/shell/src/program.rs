@@ -34,9 +34,9 @@ const KEPT: usize = 4;
 const MOST_KEPT: usize = 4 << 20;
 /// Of what it said, for a screen that only begins now.
 const MOST_SAID: usize = 4096;
-/// Bytes for its screen, and lines with what went wrong, in one turn.
-const DRAWN: usize = 1 << 10;
-const COMPLAINTS: usize = 1000;
+/// Bytes for its screen, and lines with what went wrong, in one turn: a line feed there or a line takes a Pi 7 us.
+const DRAWN: usize = 1 << 8;
+const COMPLAINTS: usize = 250;
 /// Pictures of the screen, at most so often.
 const FRAME: u64 = 16_666;
 /// Whoever only asks whether there is something in the pipe leaves time for it to come.
@@ -387,12 +387,16 @@ impl Tool {
 
     async fn tell_errors(&self, bytes: &[u8]) {
         let mut escape = Escape::Text;
-        let text: Vec<u8> = bytes.iter().copied().filter(|b| escape.is_text(*b) && *b != b'\r').collect();
-        for (i, lines) in text::decode(&text).split('\n').collect::<Vec<_>>().chunks(COMPLAINTS).enumerate() {
-            if i > 0 {
+        let mut lines = bytes.split(|b| *b == b'\n').peekable();
+        while lines.peek().is_some() {
+            let some = lines.by_ref().take(COMPLAINTS).map(|line| {
+                let text: Vec<u8> = line.iter().copied().filter(|b| escape.is_text(*b) && *b != b'\r').collect();
+                text::decode(&text)
+            });
+            self.env.complain_all(some.collect()).await;
+            if lines.peek().is_some() {
                 crate::work::pause().await;
             }
-            self.env.complain_all(lines.iter().map(|line| String::from(*line)).collect()).await;
         }
     }
 
