@@ -6778,6 +6778,9 @@ def test_app_files():
         with zipfile.ZipFile(neogeo / "none.zip", "w") as file:
             file.writestr("none", b"nothing")
         subprocess.run(["mcopy", "-s", "-i", card, neogeo, "::games/"], check=True)
+        (mac := pathlib.Path(tmp, "mac")).mkdir()
+        (mac / "none.iso").write_bytes(bytes(2048))
+        subprocess.run(["mcopy", "-s", "-i", card, mac, "::games/"], check=True)
         (disks := pathlib.Path(tmp, "probe")).mkdir()
         for kind, n in itertools.product(DISKS, (1, 2)):
             (disks / f"crash{kind} (Disk {n} of 2).prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, kind]))
