@@ -414,7 +414,7 @@ impl Remote {
                 return;
             }
             if shell.is_writing() {
-                line.complain(b"A text is open in the shell, it has to be closed first.\n");
+                line.complain(b"Something is open in the shell and has to be closed first. ssh without a command shows it; F9 ends a program.\n");
                 line.end(1);
             } else if is_stuck {
                 refuse(line);

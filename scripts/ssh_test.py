@@ -483,7 +483,7 @@ def terminal(me):
     a.type("edit /home/notes.txt\r")
     a.until("  1 one")
     r = me.run("ls")
-    assert r.returncode == 1 and b"A text is open" in r.stderr, r
+    assert r.returncode == 1 and b"Something is open" in r.stderr, r
     a.type("abc\x13")
     a.until("saved|5 lines")
     a.type("\x1b")
