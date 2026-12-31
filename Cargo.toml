@@ -3,7 +3,7 @@ resolver = "3"
 members = [
     "crates/a500", "crates/app", "crates/beam", "crates/control", "crates/crew",
     "crates/badline-core", "crates/bluetooth", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/mcp", "crates/memory", "crates/menu", "crates/neogeo", "crates/nes", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/post", "crates/proto", "crates/record", "crates/remote", "crates/ringlet", "crates/signal", "crates/video",
-    "crates/saves", "crates/scene", "crates/secure", "crates/sftp", "crates/shell", "crates/smb", "crates/storage", "crates/systems", "crates/term", "crates/tls", "crates/tty",
+    "crates/saves", "crates/scene", "crates/secure", "crates/sftp", "crates/shell", "crates/smb", "crates/storage", "crates/synth", "crates/systems", "crates/term", "crates/tls", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb", "crates/web", "crates/ym2610", "crates/zip", "crates/z80",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).

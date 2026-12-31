@@ -965,6 +965,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-synth"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-systems"
 version = "0.1.0"
 
