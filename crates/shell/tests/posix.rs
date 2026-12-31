@@ -479,11 +479,12 @@ fn time_of_a_turn() {
         w.put("/home/n", Kind::File, (0..60_000).map(|i| format!("{} some words {}\n", i * 7919 % 60_000, i % 10)).collect::<String>().as_bytes());
         w.put("/home/m", Kind::File, (0..9_000).map(|i| format!("{}\n", i * 7919 % 9_000)).collect::<String>().as_bytes());
         w.put("/home/s", Kind::File, (0..9_000).map(|i| format!("{}\n", i * 7919 % 9_001)).collect::<String>().as_bytes());
+        w.put("/home/d", Kind::File, (0..2_000).map(|i| format!("@@ -{0} +{0} @@\n-{1}\n+x{1}\n", i * 4 + 1, i * 4 * 7919 % 9_000)).collect::<String>().as_bytes());
         w.put("/home/long", Kind::File, &vec![b'a'; 60_000]);
         w
         };
         for line in [
-            "cat n | wc -l", "grep 'w.*[0-7]$' n | wc", "grep -c '\\(a*\\)*b' long", "sed 's/[a-z]*/<&>/g' n | wc", "sed 's/a/b/g' long | wc", "sort -n n | wc", "sort -u -k 2 n | wc", "tac m | wc", "diff m s | wc", "comm m s | wc", "paste n n | wc",
+            "cat n | wc -l", "grep 'w.*[0-7]$' n | wc", "grep -c '\\(a*\\)*b' long", "sed 's/[a-z]*/<&>/g' n | wc", "sed 's/a/b/g' long | wc", "sort -n n | wc", "sort -u -k 2 n | wc", "sort -k 1.2,1n -k 1,1r m | wc", "sort -u m | wc", "patch m d | wc", "cksum n; uuencode n x | uudecode -o - | wc", "iconv -t UTF-16 n | iconv -f UTF-16 | wc", "expand n | unexpand -a | wc", "printf '%s\\n' 'g/7/s/1/2/' '1,$j' | ed -s m", "tac m | wc", "diff m s | wc", "comm m s | wc", "paste n n | wc",
             "fold -w 1 long | wc", "awk '{ c[$1]++ } END { for (k in c) n++; print n }' n", "awk '{ $3 = \"x\"; print }' n | wc", "awk '{ gsub(/a/, \"b\"); print length($0) }' long", "awk -F a '{ print NF }' long", "awk 'BEGIN { for (i = 0; i < 100000; i++) x = x \"a\"; print length(x) }'",
             "awk 'BEGIN { while (i < 60000) a[i++] = i; for (k in a) s += k; print s }'", "seq 3000 | xargs -n 1 echo | wc", "xargs echo < n | wc", "expr aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa : '\\(a*\\)*b'",
         ] {

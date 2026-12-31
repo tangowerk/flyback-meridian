@@ -684,6 +684,8 @@ pub struct Sort {
     input: Lines,
     how: Order,
     sorted: Option<VecDeque<Keyed>>,
+    /// The key of the line before, for `-u`.
+    last: Option<Values>,
 }
 
 impl Key {
@@ -840,7 +842,7 @@ fn version(text: &str) -> String {
 
 impl Sort {
     pub fn on(input: Input, how: Order) -> Input {
-        Box::new(Self { input: Lines::on(input), how, sorted: None })
+        Box::new(Self { input: Lines::on(input), how, sorted: None, last: None })
     }
 
     /// In small steps: runs that are sorted, then two of them into one until there is only one.
@@ -850,11 +852,12 @@ impl Sort {
         while let Some(some) = things(&mut self.input).await? {
             n += some.len();
             bytes += some.iter().map(Thing::len).sum::<usize>();
-            if bytes > MOST_KEPT {
-                return Err("sort: too much text".into());
-            }
-            if n > MOST_TO_SORT {
-                return Err(format!("sort: more than {MOST_TO_SORT} lines"));
+            if bytes > MOST_KEPT || n > MOST_TO_SORT {
+                // Also to forget them all takes its time.
+                while runs.pop_front().is_some() {
+                    pause().await;
+                }
+                return Err(if n > MOST_TO_SORT { format!("sort: more than {MOST_TO_SORT} lines") } else { "sort: too much text".into() });
             }
             let mut some = some.into_iter().peekable();
             while some.peek().is_some() {
@@ -885,18 +888,7 @@ impl Sort {
             runs = next;
             pause().await;
         }
-        let mut all = runs.pop_front().unwrap_or_default();
-        if self.how.only {
-            let mut last: Option<Values> = None;
-            all.retain(|(key, _)| {
-                let new = last.as_ref() != Some(key);
-                if new {
-                    last = Some(key.clone());
-                }
-                new
-            });
-        }
-        Ok(all)
+        Ok(runs.pop_front().unwrap_or_default())
     }
 }
 
@@ -906,10 +898,21 @@ impl Stream for Sort {
             if self.sorted.is_none() {
                 self.sorted = Some(self.sort().await?);
             }
-            pause().await;
-            let Some(sorted) = &mut self.sorted else { return Ok(None) };
-            let some: Vec<Thing> = core::iter::from_fn(|| sorted.pop_front()).take(SOME).map(|(_, t)| t).collect();
-            Ok((!some.is_empty()).then_some(Batch::Things(some)))
+            loop {
+                pause().await;
+                let Some(sorted) = self.sorted.as_mut().filter(|s| !s.is_empty()) else { return Ok(None) };
+                let mut some = Vec::new();
+                for (key, thing) in sorted.drain(..sorted.len().min(SOME)) {
+                    // With -u only the first of those with the same key.
+                    if !self.how.only || self.last.as_ref() != Some(&key) {
+                        some.push(thing);
+                        self.last = self.how.only.then_some(key);
+                    }
+                }
+                if !some.is_empty() {
+                    return Ok(Some(Batch::Things(some)));
+                }
+            }
         })
     }
 }
