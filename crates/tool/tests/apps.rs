@@ -22,7 +22,7 @@ struct Desk(PathBuf);
 
 impl Desk {
     fn new(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("beam-update-{name}-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("flyback-update-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join("apps")).unwrap();
         std::fs::write(folder.join("key"), "07".repeat(32)).unwrap();

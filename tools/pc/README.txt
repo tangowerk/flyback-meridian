@@ -1,5 +1,6 @@
-flyback, a program for a PC with Linux beside a luneo-beam. It needs nothing
-installed to start; copy it to a folder of your PATH, ~/.local/bin for example.
+flyback, a program for a PC with Linux, beside a Raspberry Pi with Beam. It
+needs nothing installed to start; copy it to a folder of your PATH,
+~/.local/bin for example.
 
   flyback update   brings new versions: flyback update send FILE ... ADDRESS,
                    and tells what the device has to say:

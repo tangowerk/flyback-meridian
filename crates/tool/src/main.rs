@@ -111,5 +111,5 @@ fn texts(args: Vec<OsString>) -> Vec<String> {
 
 /// A variable of the environment and its name: `FLYBACK_` and this, or `BEAM_` and this as before 0.3.0.
 fn variable(name: &str) -> Option<(String, String)> {
-    ["FLYBACK", "BEAM"].iter().map(|of| format!("{of}_{name}")).find_map(|n| std::env::var(&n).ok().map(|value| (n, value)))
+    ["FLYBACK_", "BEAM_"].iter().map(|of| format!("{of}{name}")).find_map(|n| std::env::var(&n).ok().map(|value| (n, value)))
 }
