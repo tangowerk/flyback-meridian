@@ -7616,15 +7616,27 @@ def several(_, wait, port):
     press(super_tab)
     comes(title("G1"), "after Super+Escape")
     # Without Super none of them is Beam's: F10, F11, F12, Alt+Tab, Alt+Page Up, Escape; nor is Super alone, or with a key that means nothing.
-    lines = len(wait.log())
-    press("=43", "=44", "=45", "=2b+e2", "=4b+e2", "=29", "=e3", "=04+e3", "@0.5")
-    ask("guest|", title("G1"))
-    assert not re.search(r"^(back|forward|receive): ", wait.log()[lines:], re.M), "a key without Super did something"
+    def goes_on():
+        """Whether G1 is in front, and its pictures go on."""
+        frames = []
+        for _ in range(2):
+            n = len(wait.log())
+            ask("guest|", title("G1"))
+            frames.append(int(re.search(r"WORLD guest\|.* frame: (\d+)", wait.log()[n:])[1]))
+            time.sleep(0.4)
+        return frames[1] > frames[0]
+
+    assert goes_on(), "it doesn't go on to begin with"
+    for key in ("=43", "=44", "=45", "=2b+e2", "=4b+e2", "=29", "=e3", "=04+e3"):
+        lines = len(wait.log())
+        press(key, "@0.2")
+        assert goes_on(), f"{key} stops the game"
+        assert not re.search(r"^(back|forward|receive): ", wait.log()[lines:], re.M), f"{key} did something"
     # And with it the menu comes, over a game that stands still, and goes.
-    press("=2c+e3", "@0.3")
-    comes(title("G1", "true"), "Super+space")
-    press("=2c+e3", "@0.3")
-    comes(title("G1"), "after the menu")
+    press("=2c+e3", "@0.5")
+    assert not goes_on(), "no menu"
+    press("=2c+e3", "@0.5")
+    assert goes_on(), "the menu stays"
     ask("start|/open/G2/states/6", 'Ok("done")')
     red("G2", 22)
     ask("start|/open/G3/states/2", 'Ok("done")')
