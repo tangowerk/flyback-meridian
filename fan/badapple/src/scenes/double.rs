@@ -175,7 +175,7 @@ impl Scene for Double {
         } else {
             // Rows of her, and we go back and back.
             let c = part(MANY, 16.0, b);
-            let zoom = mix(0.95, 0.60, smooth(part(0.0, 0.85, c)));
+            let zoom = mix(0.98, 0.72, smooth(part(0.0, 0.85, c)));
             let camera = Camera::new(frame, v3(0.0, 0.9, 8.0), v3(0.0, 0.92, 0.0), 6.6, 0.0);
             let is_odd = |x: i32, y: i32| (x + y).rem_euclid(2) == 1;
             let tile = p2(1.40, 1.62);
