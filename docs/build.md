@@ -58,6 +58,8 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/memory` | copying and comparing memory, fast on the Pi's processor |
 | `crates/tool` | `beam-update`, and `beam-app` for those who [write an app](apps.md) or a [program for the shell](tools.md) |
 | `crates/beam-app`, `examples/hello-app` | what an app links, how several processors share its work, and one to begin with: not under Beam's GPL |
+| `crates/shadow` | shadow plays in real time, for apps: solids of which only the outline is seen, joints, cloth and hair, smooth edges, and a synthesiser; nothing of Beam itself needs it |
+| `fan` | fan works, which aren't Beam's: an app each with a notice of its own; neither the image nor `programs.zip` has them, and no build or test needs the folder |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [https.md](https.md) |
