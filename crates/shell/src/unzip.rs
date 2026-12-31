@@ -8,7 +8,7 @@ use crate::{
     text,
     work::{Ctx, Found, Out, Res, pause, says},
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 use luneo_beam_home::{Fault, Ink};
 use luneo_beam_zip::{self as zip, Entry, Look, Stream};
 
@@ -26,6 +26,21 @@ pub struct Wanted {
     pub to: String,
     /// Replaces whatever is there.
     pub sure: bool,
+    pub part: Option<Part>,
+}
+
+/// What somebody has marked in an archive: these files and folders, by their exact names, without the folder that they are in.
+pub struct Part {
+    pub base: String,
+    pub names: BTreeSet<String>,
+}
+
+impl Part {
+    /// Where this one goes, if it is one of them.
+    pub fn takes<'a>(&self, name: &'a str) -> Option<&'a str> {
+        let is_one = self.names.contains(name) || name.match_indices('/').any(|(i, _)| self.names.contains(&name[..i]));
+        name.strip_prefix(&*self.base).filter(|_| is_one)
+    }
 }
 
 /// All files in it.
@@ -79,7 +94,9 @@ pub async fn list(ctx: &Ctx, file: &Found, names: Vec<String>) -> Res<Input> {
 }
 
 pub async fn unzip(ctx: &Ctx, file: &Found, wanted: Wanted) -> Res<Input> {
-    let all = chosen(look(ctx, file).await?, &wanted.names)?;
+    let mut all = chosen(look(ctx, file).await?, &wanted.names)?;
+    let goes = |e: &Entry| wanted.part.as_ref().map_or(Some(e.name.clone()), |p| p.takes(&e.name).map(String::from));
+    all.retain(|e| goes(e).is_some());
     // The folder may still have to be made: then what it will lie in.
     let mut there = wanted.to.clone();
     while ctx.look(&there).await?.is_none() {
@@ -93,7 +110,8 @@ pub async fn unzip(ctx: &Ctx, file: &Found, wanted: Wanted) -> Res<Input> {
     let mut done = Done { all: wanted.sure || ctx.sure, ..Done::default() };
     let mut folder = String::new();
     for e in &all {
-        if let Err(why) = one(ctx, file, e, &wanted.to, &mut folder, all.len() > 1, &mut done).await {
+        let to = path::join(&wanted.to, &goes(e).unwrap_or_default());
+        if let Err(why) = one(ctx, file, e, to, &mut folder, all.len() > 1, &mut done).await {
             if done.files > 0 {
                 ctx.out(Out::Lines([text::line(Ink::Normal, format!("{} done, then:", text::count(done.files, "file")))].into()));
             }
@@ -124,8 +142,7 @@ pub async fn way(ctx: &Ctx, folder: &str, made: &mut String) -> Res<()> {
     Ok(())
 }
 
-async fn one(ctx: &Ctx, file: &Found, e: &Entry, to: &str, made: &mut String, several: bool, done: &mut Done) -> Res<()> {
-    let to = path::join(to, &e.name);
+async fn one(ctx: &Ctx, file: &Found, e: &Entry, to: String, made: &mut String, several: bool, done: &mut Done) -> Res<()> {
     if path::same(&to, &file.path) {
         return Err(format!("{}: is the .zip itself", path::shown(&to)));
     }
@@ -135,6 +152,10 @@ async fn one(ctx: &Ctx, file: &Found, e: &Entry, to: &str, made: &mut String, se
         May::Make => (to, false),
         May::Replace(old) => (old.path, true),
     };
+    {
+        let progress = &mut ctx.port.borrow_mut().progress;
+        (progress.name, progress.files, progress.size) = (path::name(&e.name).into(), done.files, 0);
+    }
     let mut pen = Pen::on(ctx, &to, over, piece(&to)).await;
     let mut result = pour(ctx, file, e, &mut pen, &mut done.bytes, &mut done.told).await;
     if result.is_ok() {
@@ -171,6 +192,7 @@ pub async fn pour(ctx: &Ctx, file: &Found, e: &Entry, pen: &mut Pen, bytes: &mut
         let Some(more) = stream.step(&data, at).map_err(why)? else { return Ok(()) };
         pen.add(more).await?;
         *bytes += more.len() as u64;
+        ctx.port.borrow_mut().progress.bytes = *bytes;
         if *bytes >= *told + TELL {
             *told = *bytes;
             ctx.status(format!("{}  {}", path::name(&e.name), text::size(*bytes)));

@@ -10,7 +10,7 @@ use core::{
     pin::Pin,
     task::{Context, Poll::{self, Pending, Ready}},
 };
-use luneo_beam_home::{Answer, Cells, Entry, Fault, Item, Kind, Line, World};
+use luneo_beam_home::{Answer, Cells, Entry, Event, Fault, Item, Kind, Line, World};
 
 /// What is told to a person when something fails.
 pub type Res<T> = Result<T, String>;
@@ -58,6 +58,18 @@ pub struct Heard {
 
 /// So many of them are kept until they are said.
 const MOST_FAULTS: usize = 100;
+
+/// How far a command that copies or removes has come, for whoever shows more of it than a line.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    /// The file that has its turn, and how much of it is done.
+    pub name: String,
+    pub at: u64,
+    pub size: u64,
+    /// Of all of them.
+    pub files: usize,
+    pub bytes: u64,
+}
 
 /// How much of the stack a turn uses. What runs inside each other in pipes, functions and scripts is only known when it is there: each may be
 /// little, and all of it together too much.
@@ -176,6 +188,15 @@ pub struct Port {
     pub lessons: usize,
     /// The terminal of another computer that has the screen.
     pub call: Option<crate::call::Call>,
+    pub progress: Progress,
+    /// To be heard, though the command goes on.
+    pub event: Option<Event>,
+    /// Whoever began the command from elsewhere is gone.
+    pub deserted: bool,
+    /// Lines to run when the command has ended, before all others.
+    pub follow: Vec<String>,
+    /// Where the commander was when somebody left it.
+    pub files: Option<crate::commander::Kept>,
     /// A call that is heard while it is made.
     pub phone: Option<crate::phone::Phone>,
     /// Who works here sits elsewhere, and hears nothing.
@@ -188,6 +209,13 @@ impl Port {
         let Some(mut ask) = port.borrow_mut().ask.take() else { return };
         if !ask(world) {
             port.borrow_mut().ask = Some(ask);
+        }
+    }
+
+    /// Something that goes on beside a command has a port of its own: what it asks goes on from here when nobody else asks.
+    pub fn lend(&mut self, main: &mut Self) {
+        if main.ask.is_none() {
+            main.ask = self.ask.take();
         }
     }
 }

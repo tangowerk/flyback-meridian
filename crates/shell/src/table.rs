@@ -183,6 +183,7 @@ const SAME: &[(&str, &str)] = &[
     ("rd", "rmdir"),
     ("unmount", "umount"),
     ("lsusb lsblk", "usb"),
+    ("commander norton guppy files", "mc"),
     ("nano emacs pico", "edit"),
     ("vim", "vi"),
     ("play start launch frotz", "run"),
@@ -294,6 +295,9 @@ const FILES: &[Command] = &[
         .more(&["Ctrl+S saves, Escape leaves."]),
     row("vi", "vi file", "the same with the keys of vi, on the whole screen").examples("vi notes.txt\nvi ../list.txt")
         .more(&["i a o: write, Esc: commands again. h j k l w b e 0 $ gg G: go.", "d c y with a way (dw, c$, yy), x p J r ~ u . and Ctrl+R; v V: mark. 3 in front: three times.", "/word n N: find. :w :q :q! :x :w name :%s/old/new/g :12. Words as they are, no patterns."]),
+    row("mc", "mc [folder [folder]]", "files in two panes, with all that can be done with them").how(NO_FILES)
+        .examples("mc\nmc /games /usb/STICK")
+        .more(&["Enter opens, Backspace goes up, Tab changes the side, letters find, Space marks.", "F5 copies, F6 moves, F7 makes a folder, F8 deletes, F9 is the menu, F10 ends it. F1 tells the rest.", "Copies go on beside it: Ctrl+J shows and stops them. While a game is in front they wait."]),
     row("cp", "cp [-r] [-f | -i | -n | -u] from ... to", "copy files and folders").how(FINDS)
         .options("-f  replaces without asking\n-i  asks, also in a script\n-n  replaces nothing\n-u  only what is newer, or not there\n-v -r -R -p -a  taken: folders go along anyway")
         .examples("cp notes.txt old.txt\ncp *.txt /usb/STICK"),
@@ -445,6 +449,10 @@ const NETWORK: &[Command] = &[
         .options("-p  only the words, for the pipe\n-o file  into this one")
         .examples("gopher\ngopher -p gopher://gopher.floodgap.com/0/gopher/proxy | head")
         .more(&["Enter opens, left goes back, F1 or Back on a remote shows what else there is: other addresses, search, saving, large and small letters. gopher alone begins with the places that you keep; they are in /home/gopher.txt, a line for each."]),
+    row("gemini", "gemini [-p] [-o file] [name | gemini://name/path]", "the same for gopher's younger brother").how(NO_FILES)
+        .options("-p  only what the server sends, for the pipe\n-o file  into this one")
+        .examples("gemini geminiprotocol.net\ngemini -p gemini://geminiprotocol.net/ | head")
+        .more(&["The certificate that a server shows the first time is kept in /home/.gemini. If it shows another one later nothing is sent there until you agree."]),
     row("news", "news [-t] [-s server] [-g word | -p group [number] | group]", "read and write in groups of the Usenet").how(NO_FILES)
         .options("-p group  only the words: its articles, or the one with this number\n-g word  only the words: groups with this in the name\n-s server  another one for now\n-t  that one with TLS")
         .examples("news\nnews -s news.example.org -p comp.sys.raspberry-pi | head")

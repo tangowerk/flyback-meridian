@@ -2,7 +2,7 @@
 
 use luneo_beam_home::{Ask, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{ErrorKind, Read, Write},
     net::{TcpStream, UdpSocket},
     process::{Child, Command, Stdio},
@@ -41,6 +41,10 @@ pub struct Sockets {
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The names that a line with TLS was opened for.
     pub secure: Arc<Mutex<Vec<String>>>,
+    /// What the certificates of servers in Gemini look like: whoever changes it is another one.
+    pub print: Arc<Mutex<u8>>,
+    /// Lines that still have to tell it.
+    prints: BTreeSet<u32>,
     lines: BTreeMap<u32, (Option<TcpStream>, Stage)>,
     packets: BTreeMap<u32, UdpSocket>,
     last: u32,
@@ -84,6 +88,11 @@ impl Net for Sockets {
             Way::Tls { to, .. } | Way::Private { to, .. } if to.ip().octets()[3] == 35 => return Ok(self.failed(Fault::Secure("no https: https.app is missing".into()))),
             Way::Tls { to, host } | Way::Private { to, host } => {
                 self.secure.lock().unwrap().push(host);
+                Way::Tcp(to)
+            }
+            Way::Trust { to, host } => {
+                self.secure.lock().unwrap().push(host);
+                self.prints.insert(self.last + 1);
                 Way::Tcp(to)
             }
             way => way,
@@ -142,6 +151,9 @@ impl Net for Sockets {
                 _ => *stage = Stage::Ended(None),
             }
             return None;
+        }
+        if self.prints.remove(&line.0) {
+            return Some(News::Bytes(vec![*self.print.lock().unwrap(); 32], false));
         }
         let mut data = vec![0; 4096];
         match socket.as_mut()?.read(&mut data) {

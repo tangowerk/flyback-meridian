@@ -37,6 +37,9 @@ pub enum Button {
     Context,
     /// The one in the middle.
     Middle,
+    /// X and Y of a controller: only the commander in the shell has a use for them.
+    Mark,
+    More,
 }
 
 impl Button {
@@ -82,6 +85,8 @@ impl Button {
                 PadKey::Next => Self::Next,
                 PadKey::PageUp => Self::PageUp,
                 PadKey::PageDown => Self::PageDown,
+                PadKey::Mark => Self::Mark,
+                PadKey::More => Self::More,
             },
             _ => return None,
         })

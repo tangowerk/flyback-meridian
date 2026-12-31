@@ -6,6 +6,7 @@ What you choose holds for both controllers.
 ## Two players
 
 The first controller that is plugged in is player 1, the next one player 2. Both work the menu: Guide, or Start and Select together, opens it at the left edge; the arrows, A and B, and LB and RB for the menu before and after. [More about it](screen.md#the-menu).
+Files are copied, moved and deleted with a controller in [`mc`](shell.md#in-two-panes): X marks, Y is its menu, the shoulders change the side.
 
 Who is pulled out and put back has the old place again, also when both were out and come back in the other order. Two of the same kind are told apart by their sockets.
 After a minute the place is forgotten: whoever is plugged in then gets the first one that is free. A third controller has no place until one of the two is pulled out and a button is

@@ -103,6 +103,30 @@ And some that others have, too: `watch ls /usb` shows again and again what a com
 `echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them,
 `tail -f log.txt | ts` puts the time in front of each line, `expand` makes blanks of tabs.
 
+### In two panes
+
+`mc` (or `commander`, or `norton`) shows two folders beside each other, as the commanders of old did: one side is where things come from, the other where they go.
+`mc /home /usb/STICK` opens these two, `mc` alone those of the last time.
+
+![Two panes with files, and a box that asks whether a file may be replaced](pictures/files.png)
+
+| | |
+|---|---|
+| Enter, or two clicks | opens what has the bar: a folder, a game, music, a picture, a text. A `.zip` or `.tar` opens like a folder, and F5 takes out of it what is marked |
+| Tab, Backspace, letters | the other side; one folder up; finds names, Escape ends that |
+| Space or Insert, `+` `-` `*` | marks one; marks by a pattern, takes such marks away, turns all round. Ctrl+A marks all |
+| F5, F6 | copies or moves to the other side, or to another name |
+| F2, F3, F4, F7, F8 | renames, shows (what isn't a text as bytes), edits, makes a folder, deletes |
+| Alt+F1, Alt+F2, `/`, `~` | card, USB disks and shares for the left or the right side; goes to a folder that is typed |
+| Ctrl+U, `=`, Ctrl+S | changes the sides; opens the same folder on the other one; order by name, size, date or kind, a second time the other way round |
+| F9, F1, F10 | a menu with all of this, help, and the end. The shell is then in the folder where you were |
+
+It copies beside everything else: the line below the panes says how far it is, and what is copied next waits its turn. Ctrl+J shows more, and can hold it or stop it. A file that is there is only replaced after a question:
+this one, all, none, or only by newer ones. If a stick is pulled out in the middle, put it back and choose *Try again*; nothing is taken away from where it was before the copy is written and read. While a game is in front, the copying stands still, too.
+The sizes of folders come one after the other. A folder that has something in it is deleted only after a second question that says how much that is.
+
+On a screen of 40 columns there is one pane, and Tab shows the other. With a controller: A opens, B goes up, X marks, Y is the menu, and the shoulders change the side; it is *Files* in the menu *Apps*. In a terminal over SSH it is the same with the size of the terminal; if the connection breaks, it copies to the end what it has begun and then leaves.
+
 What the device starts from can't be changed or removed here. More about cards, USB disks and shares: [storage.md](storage.md).
 
 ## Games and apps
@@ -144,7 +168,7 @@ More about pairing, BBS systems and safety: [network.md](network.md).
   `dial name` calls. You hear the modems meanwhile, [unless you don't want to](network.md#bbs-systems).
 - **Files from the web**: `wget http://nas/new.d64` keeps one, `curl -s http://nas/list.txt | head 5` shows one; `-o` says the name, `-L` goes on if the server leads elsewhere, `-d` sends a form. Both know
   http and [https](https.md), and there is no switch to accept a wrong certificate. Whoever types an address may call devices at home, too; a server out there can't lead to them.
-- **The old services**: `gopher` for menus and texts from before the web, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
+- **The old services**: `gopher` for menus and texts from before the web, `gemini` for its younger brother, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
 - **Apps in the network**: an app that wants to go there asks once, at the TV set, and Beam keeps the answer. `allow` shows who may, `allow weather yes`, `no` or `ask`
