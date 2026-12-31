@@ -140,6 +140,16 @@ pub struct Place {
     pub choice: usize,
 }
 
+/// How far a transcript is shown that comes in letter by letter: what follows isn't there yet, nor is the line to type in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit {
+    pub block: usize,
+    pub part: usize,
+    /// Of a text, or an item; and so many letters of it are there. Of other parts nothing is.
+    pub line: usize,
+    pub letters: usize,
+}
+
 /// Everything there is to draw. The newest block is the last one, and below it the line that is being typed.
 #[derive(Clone, Debug, Default)]
 pub struct Transcript {

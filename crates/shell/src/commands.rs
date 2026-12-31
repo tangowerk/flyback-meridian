@@ -5,6 +5,7 @@ use crate::{
     filters::{self, Cut, Find, Tee, Test, Tr, Uniq, Wanted},
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
+    menus,
     bytes, history, info, less, marks, more,
     pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
@@ -23,9 +24,9 @@ use crate::{
     work::{Ctx, Found, Out, Res, Target, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, string::String, vec, vec::Vec};
-use core::{future::Future, iter::Peekable, pin::Pin};
+use core::{future::{Future, poll_fn}, iter::Peekable, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_games::OneOf;
-use luneo_beam_home::{Choice, Disks, Entry, Fault, Ink, Kind, Open, Setting, Where, Wish, Zone};
+use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Where, Zone};
 use luneo_beam_systems::{System, is_zip};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
@@ -58,7 +59,7 @@ const GROW: &[&str] = &["Not now", "Restart and do it"];
 const LOSE: &[&str] = &["Not now", "Switch off anyway"];
 const ERASE: &[&str] = &["Remove", "Keep"];
 
-struct Args {
+pub struct Args {
     command: &'static str,
     /// Its options, each with its value.
     flags: table::Flags,
@@ -90,11 +91,11 @@ impl Args {
     }
 
     /// All words as one name, also without quotes, for whoever takes only one.
-    fn name(&self) -> Option<String> {
+    pub fn name(&self) -> Option<String> {
         (!self.words.is_empty()).then(|| self.texts().join(" "))
     }
 
-    fn at_most(&self, n: usize) -> Res<()> {
+    pub fn at_most(&self, n: usize) -> Res<()> {
         if self.words.len() > n { Err(format!("{}: too many words. {}", self.command, self.usage())) } else { Ok(()) }
     }
 
@@ -149,6 +150,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             // A path alone does what choosing the thing would do.
             let found = ctx.look(&ctx.whole(&first.text)).await.ok().flatten().filter(|_| words.is_empty() && input.is_none());
+            // In no list: whoever finds it, finds it. A file of that name goes first.
+            if found.is_none() && let Some(caller) = crate::orrery::caller(&first.text) && words.is_empty() && input.is_none() && last && is_seen(ctx) {
+                return crate::orrery::open(ctx, caller).await.map(|()| none());
+            }
             let command = match found.as_ref().map(|f| f.entry.kind) {
                 None => {
                     ctx.port.borrow_mut().failure = Some(127);
@@ -719,15 +724,22 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(format!("{name} {} {when}", option.said(at))))
         }
         "reset" => {
-            args.at_most(0)?;
-            ctx.now(|w| w.reset()).await.map_err(|_| "reset: nothing is running")?;
+            args.at_most(1)?;
+            let new_disk = match args.name().as_deref() {
+                None => false,
+                Some("new") => true,
+                Some(_) => return Err(format!("reset: only new can stand behind it. {}", args.usage())),
+            };
+            ctx.now(move |w| w.reset(new_disk)).await.map_err(|_| "reset: nothing is running")?;
             Ok(none())
         }
-        "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
-        "telnet" => crate::call::telnet(ctx, args.flags, args.words, false).await.map(|()| none()),
+        "menu" | "mode" | "port" | "fast" | "rewind" | "pads" => Box::pin(menus::run(ctx, command, args)).await,
+        // These are large, and every command within a command would have the room for them on its stack.
+        "dial" => Box::pin(crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last)).await,
+        "telnet" => Box::pin(crate::call::telnet(ctx, args.flags, args.words, None)).await.map(|()| none()),
         "allow" => allow(ctx, &args.texts()).await,
         "bluetooth" => Ok(say_all(crate::bluetooth::bluetooth(ctx, &args.texts()).await?)),
-        "ssh" => match crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, false).await? {
+        "ssh" => match Box::pin(crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, None)).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
         },
@@ -773,14 +785,6 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 return Err(format!("intro: {} has the screen. freeze stops it for a while", guest.title));
             }
             ctx.now(|w| w.intro()).await;
-            Ok(none())
-        }
-        "pads" => {
-            args.at_most(0)?;
-            if let Some(guest) = ctx.now(|w| w.guest()).await.filter(|g| !g.frozen) {
-                return Err(format!("pads: {} has the screen. freeze stops it for a while", guest.title));
-            }
-            ctx.now(|w| w.wish(Wish::Pads)).await;
             Ok(none())
         }
         "receive" => {
@@ -836,6 +840,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(when::date(pattern.as_deref().unwrap_or(usual), now, zone)?))
         }
         "zone" => zone(ctx, &args).await,
+        "sound" => sound(ctx, &args).await,
         "clear" => {
             ctx.out(Out::Clear);
             Ok(none())
@@ -855,6 +860,33 @@ pub fn is_seen(ctx: &Ctx) -> bool {
 /// Nobody can turn pages in a file or a pipe: all of it goes there.
 async fn page_by_page(ctx: &Ctx, name: String, input: Input, how: less::How) -> Res<Input> {
     if is_seen(ctx) { less::less(ctx, name, input, how).await.map(|()| none()) } else { Ok(input) }
+}
+
+/// Lets somebody hear what events sound like.
+async fn sound(ctx: &Ctx, args: &Args) -> Res<Input> {
+    args.at_most(1)?;
+    let events = match args.texts().first() {
+        None => {
+            ctx.out(Out::Buttons(Event::ALL.iter().map(|e| (e.name().into(), format!("sound {}", e.name()))).collect()));
+            return Ok(none());
+        }
+        Some(&"all") => Vec::from(Event::ALL),
+        Some(name) => Vec::from([Event::from_name(name).ok_or_else(|| format!("sound: {name}: there is no such one. sound shows them all"))?]),
+    };
+    let several = events.len() > 1;
+    for event in events {
+        if several {
+            ctx.out(Out::Lines(vec![text::line(Ink::Normal, event.name())]));
+        }
+        ctx.now(move |w| w.sound(event, true)).await;
+        if several {
+            // The longest one takes that.
+            const NEXT: u64 = 1_900_000;
+            let end = ctx.port.borrow().now + NEXT;
+            poll_fn(|_| if ctx.port.borrow().now >= end { Ready(()) } else { Pending }).await;
+        }
+    }
+    Ok(none())
 }
 
 /// Shows the zone, or sets it.
@@ -1278,7 +1310,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             let (app, may) = (String::from(*app), if *said == "ask" { None } else { Some(*said == "yes") });
             let known = ctx.now(move |w| {
                 let door = w.door();
-                let known = door.apps.iter().any(|a| path::same(a, &app));
+                let known = door.callers().iter().any(|a| path::same(a, &app));
                 if known {
                     door.set_pass(&app, may);
                 }
@@ -1292,7 +1324,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     }
     let all = ctx.now(|w| {
         let door = &*w.door();
-        door.apps.iter().map(|a| (a.clone(), door.may_call(a))).collect::<Vec<_>>()
+        door.callers().into_iter().map(|a| (door.may_call(&a), a)).map(|(may, a)| (a, may)).collect::<Vec<_>>()
     });
     let all = all.await;
     if all.is_empty() {
@@ -1993,6 +2025,11 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
             }
         }
     };
+    if crate::story::is_one(&found) {
+        // Not in this one: a command within a command would take its room on the stack as well.
+        alloc::boxed::Box::pin(crate::story::play(ctx, &found)).await?;
+        return Ok(none());
+    }
     // The file of an app: the system knows whether it is one that it can start.
     let is_app = found.entry.kind == Kind::File && found.path.to_ascii_lowercase().ends_with(".app");
     if !is_game(found.entry.kind) && !is_app {
@@ -2334,7 +2371,7 @@ async fn ask_keyboard(ctx: &Ctx) -> Res<Input> {
     let which = ctx.ask("Which keyboard do you have?".into(), &["German", "US"]).await;
     ctx.port.borrow_mut().optional = false;
     ctx.now(move |w| w.set("keyboard", 1 + which as i32)).await.map_err(|f| format!("keyboard: {f}"))?;
-    Ok(say(if which == 0 { "A German one. keyboard 2 makes it a US one." } else { "A US one. keyboard 1 makes it a German one." }))
+    Ok(say(if which == 0 { "A German one. keyboard US makes it a US one." } else { "A US one. keyboard German makes it a German one." }))
 }
 
 async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
@@ -2354,7 +2391,7 @@ async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
     };
     let word = now.words.iter().position(|w| w.eq_ignore_ascii_case(value)).map(|i| now.min + i as i32);
     let value = match value {
-        _ if !now.words.is_empty() => word,
+        _ if word.is_some() => word,
         "on" if (now.min, now.max) == (0, 1) => Some(1),
         "off" if (now.min, now.max) == (0, 1) => Some(0),
         v => match v.strip_prefix('-') {

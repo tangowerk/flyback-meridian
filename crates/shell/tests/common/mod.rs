@@ -99,6 +99,10 @@ pub struct Fake {
     pub garbles: bool,
     /// Files with this in their name are different once the disk was doubted.
     pub loses: Option<&'static str>,
+    /// What was heard, and whether that was only to try it.
+    pub sounds: Vec<(Event, bool)>,
+    /// What plays.
+    pub voice: Option<Box<dyn Voice>>,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -185,6 +189,8 @@ impl Fake {
             opened: Vec::new(),
             garbles: false,
             loses: None,
+            sounds: Vec::new(),
+            voice: None,
             written: None,
         }
     }
@@ -714,9 +720,9 @@ impl World for Fake {
         Ok(())
     }
 
-    fn reset(&mut self) -> Result<(), Fault> {
+    fn reset(&mut self, new_disk: bool) -> Result<(), Fault> {
         self.guest.as_ref().ok_or(Fault::NoGuest)?;
-        self.resets += 1;
+        self.resets += if new_disk { 100 } else { 1 };
         Ok(())
     }
 
@@ -789,8 +795,21 @@ impl World for Fake {
         Ok(())
     }
 
+    fn sound(&mut self, event: Event, trial: bool) {
+        self.sounds.push((event, trial));
+    }
+
+    fn play(&mut self, voice: Box<dyn Voice>) -> bool {
+        self.voice = Some(voice);
+        true
+    }
+
     fn settings(&self) -> &'static [&'static str] {
         &["volume", "keyboard", "brightness", "scanlines", "drive-sound", "show-mode"]
+    }
+
+    fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
+        (vec![("288p50", 5008), ("576i50", 5000)], Some(0))
     }
 
     fn outputs(&self) -> (bool, bool) {
@@ -829,6 +848,11 @@ impl Desk {
 
     pub fn turn(&mut self) {
         self.now += 1000;
+        if let Some(voice) = &mut self.world.voice
+            && !(0..48).all(|_| voice.next().is_some())
+        {
+            self.world.voice = None;
+        }
         self.shell.time(self.now);
         self.shell.turn(&mut self.world, self.columns);
     }

@@ -8,9 +8,9 @@ use crate::{
     work::{Ctx, Out, Res, Target},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use luneo_beam_home::{Ink, Item};
+use luneo_beam_home::{Ink, Item, places};
 
-pub const FILE: &str = "/home/dial.txt";
+pub const FILE: &str = places::DIAL;
 const KINDS: &[&str] = &["PC", "C64", "Amiga", "SSH"];
 const NEW: &str = "# Who dial calls, a line for each. Name: telnet [-t petscii|amiga] address [port], or Name: ssh user@address\n";
 
@@ -85,7 +85,7 @@ pub async fn dial(ctx: &Ctx, words: Vec<String>, last: bool) -> Res<Input> {
             let words: Vec<String> = words.collect();
             call::check(&command, words.clone()).map_err(|why| format!("dial: {name}: {why}"))?;
             let (flags, words) = call::taken(&command, words)?;
-            if command == "ssh" { Ok(call::ssh(ctx, flags, words, None, last, true).await?.unwrap_or_else(|| Fixed::of([]))) } else { call::telnet(ctx, flags, words, true).await.map(|()| Fixed::of([])) }
+            if command == "ssh" { Ok(call::ssh(ctx, flags, words, None, last, Some(&name)).await?.unwrap_or_else(|| Fixed::of([]))) } else { call::telnet(ctx, flags, words, Some(&name)).await.map(|()| Fixed::of([])) }
         }
     }
 }

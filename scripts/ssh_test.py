@@ -413,7 +413,8 @@ def control(me, other):
     mcp.close()
     stranger = Mcp(other, program)
     for tool, args in (("status", {}), ("run", {"command": "ls"}), ("screenshot", {})):
-        assert "isn't paired" in stranger.call(tool, fails=True, **args)
+        words = stranger.call(tool, fails=True, **args)
+        assert "isn't paired" in words, (tool, words)
     stranger.close()
 
 

@@ -8,13 +8,18 @@ use alloc::{boxed::Box, vec, format, string::{String, ToString}, sync::Arc, vec:
 
 use badline_core::c64::cart::Cartridge;
 use badline_core::c64::input::{self as matrix, RSHIFT, key_by_name};
+use badline_core::c64::modem::Interface;
 use badline_core::c64::{C64 as Core, Roms as CoreRoms, palette};
 use badline_core::drive::{DosRom, MechConfig};
 use badline_core::media::{Disk, FluxTrack, crt::Crt, d64};
 
 use crate::drives::{Doings, kinds};
 use crate::state::{self, Reader};
-use crate::{Crew, Error, Game as Files, Input, Inside, Machine, Pad, Progress, Roms, System, Video, has_ending, sum};
+use crate::{Crew, Error, Game as Files, Input, Inside, Machine, Modem, Pad, Progress, Roms, System, Video, has_ending, sum};
+
+/// In `System::C64.options()`: where the modem is, if there is one.
+const MODEM: usize = 2;
+const MODEMS: [Option<Interface>; 3] = [None, Some(Interface::Userport), Some(Interface::SwiftLinkDe)];
 
 /// Pictures until BASIC must have said READY, and until a program must have been loaded: 10 s and 10 min.
 const READY_LIMIT: u32 = 500;
@@ -95,6 +100,7 @@ pub struct C64 {
     seen: files::Seen,
     head: Head,
     marked: Option<Marked>,
+    modem: Option<Interface>,
 }
 
 /// What was written to the disks when the last mark was made, and the tracks of the one in the drive then: as long as they are the same nobody
@@ -165,6 +171,8 @@ impl C64 {
             }
             Game::Program(data.into())
         };
+        let modem = MODEMS[files.option(System::C64, MODEM)];
+        plug(&mut core, modem);
         Ok(C64 {
             core,
             game,
@@ -180,6 +188,7 @@ impl C64 {
             seen: Default::default(),
             head: Head::default(),
             marked: None,
+            modem,
         })
     }
 
@@ -277,6 +286,14 @@ fn goes_on(core: &Core) -> bool {
     let t = vic.timing();
     let sids = core.bus.extra_sids.iter().map(|x| &x.sid).chain([&core.bus.sid]);
     (1..=t.cycles).contains(&vic.cycle) && vic.line < t.lines && now < 1 << 40 && sids.into_iter().all(|s| now.saturating_sub(s.time) < 1_000_000)
+}
+
+/// The modem that was chosen, whatever a state had. A cartridge in its place wins.
+fn plug(core: &mut Core, modem: Option<Interface>) {
+    if core.modem().map(|m| m.iface) != modem {
+        core.set_modem(modem);
+    }
+    core.with_modem(&mut |modem, _| modem.set_line(0, true));
 }
 
 /// Puts back what was taken out of the disk in the drive.
@@ -437,6 +454,7 @@ impl Machine for C64 {
             put_tracks(&mut core, disks.take(disks.inside).tracks);
             *now = disks;
         }
+        plug(&mut core, self.modem);
         self.core = core;
         (self.stage, self.waited, self.outside, self.typing, self.loaded, self.marked) = (stage, waited, outside, typing, true, None);
         self.progress = stage.progress(failed);
@@ -500,6 +518,7 @@ impl Machine for C64 {
             });
         }
         self.core.back_to_plain(plain).map_err(|_| Error::State)?;
+        plug(&mut self.core, self.modem);
         if let Some(tracks) = tracks {
             put_tracks(&mut self.core, tracks);
         }
@@ -544,6 +563,10 @@ impl Machine for C64 {
 
     fn inside(&mut self) -> &mut dyn Inside {
         self
+    }
+
+    fn with_modem(&mut self, f: &mut dyn FnMut(&mut Modem, u64)) {
+        self.core.with_modem(f);
     }
 
     fn copy(&self) -> Box<dyn Machine> {

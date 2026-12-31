@@ -6,11 +6,11 @@ pub use off::Off;
 
 use crate::browse::{Browse, Wish};
 use crate::far::Hand;
-use crate::over::Over;
+use crate::over::{Over, is_column};
 use crate::pull::Behind;
-use crate::play::{self, Event, FIRE, Play, by_place};
+use crate::play::{self, Event, FIRE, Finder, Play, by_place};
 use crate::world::{Beam, Turn};
-use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, time};
+use crate::{audio::{self, Audio}, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, time};
 #[cfg(feature = "test-keys")]
 use crate::scart;
 use crate::v3d::{Gpu, Progress};
@@ -18,12 +18,13 @@ use alloc::{format, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::cell::{Cell, RefCell};
 use core::task::Poll;
 use core::fmt::Write;
-use luneo_beam_games::buttons::{BUTTONS, Does};
+use luneo_beam_games::{System, buttons::{BUTTONS, Does}};
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_home::{Bar, Wish as Asked, Zone};
-use luneo_beam_menu::{Action, Clock, Button, Cover, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
+use luneo_beam_home::{Bar, Where, Wish as Asked, World, Zone};
+use luneo_beam_menu::{Action, Around, BAUD_STANDARD, Clock, Button, Cover, Device, Facts, Menu, Opened, Passes, Running, Settings, Share, Sign, SoundOut, Text, Usb, View, letters_a_second};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
+use luneo_beam_synth::Level;
 use luneo_beam_usb::{Events, Key, Link, Look, Pad, Players, Seats, Swap, Typed, Way, Who};
 
 /// Until a restart by the shell, for its words to get to whoever is connected.
@@ -274,6 +275,7 @@ impl Keys {
     pub fn plug_pad(&self, who: Who) -> Option<usize> {
         let player = change(&self.players, |players| players.plug(who, time::micros()))?;
         self.seats.borrow_mut().plug(player, who.id, time::micros());
+        audio::tell(luneo_beam_synth::Event::ControllerIn);
         Some(player)
     }
 
@@ -305,6 +307,7 @@ impl Keys {
 
     pub fn unplug_pad(&self, player: usize) {
         self.person_plays(player, &Pad::default());
+        audio::tell(luneo_beam_synth::Event::ControllerOut);
         self.seats.borrow_mut().unplug(player, time::micros());
         change(&self.players, |players| players.unplug(player, time::micros(), |key, down| self.push(key, down)));
     }
@@ -438,6 +441,10 @@ pub struct Osd {
     pull: bool,
     /// A command for the shell.
     type_in: Option<String>,
+    /// Letters for its line.
+    letters: Vec<char>,
+    /// Looks for the text adventure that was chosen in the list of games: the shell wants its path.
+    story: Option<Finder>,
     /// A stick that is to be ejected.
     eject: Option<String>,
     /// The pages were given up: a new mode, or the signal began anew.
@@ -452,7 +459,7 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -551,6 +558,26 @@ impl Osd {
         }
     }
 
+    /// From the page of letters, for the line of the shell.
+    pub fn take_letters(&mut self) -> Vec<char> {
+        core::mem::take(&mut self.letters)
+    }
+
+    /// For the pages of what is open, near and in the network.
+    #[inline(never)]
+    fn around(&mut self, shelf: &mut Shelf, audio: &mut Audio) -> Around {
+        let world = self.world(crate::card::User::Shell, shelf, audio);
+        let open = world.opened().into_iter().map(|o| Opened { id: o.id, name: o.folder.rsplit('/').next().unwrap_or("").into(), title: o.title, state: if o.front { "in front" } else if o.whole { "" } else { "on the card" } }).collect();
+        let shares = world.mounts().into_iter().map(|m| Share { name: m.name, kept: m.kept }).collect();
+        let home = match world.home() {
+            Where::Disk(name) => name,
+            _ => String::new(),
+        };
+        let door = &self.beam.door;
+        let devices = door.air.paired.iter().map(|p| Device { name: p.name.clone(), here: p.here, battery: p.battery.clone() }).collect();
+        Around { open, devices, name: door.name.clone(), address: door.address.clone().unwrap_or_default(), lets_in: !door.off, shares, home }
+    }
+
     pub fn take_command(&mut self) -> Option<String> {
         self.type_in.take()
     }
@@ -576,8 +603,12 @@ impl Osd {
     }
 
     /// Whether the bar has the keys now, and what of it is to be seen over the picture that isn't the shell's.
-    pub fn show_bar(&mut self, has_keys: bool, over: Option<&Bar>, now: u64) {
+    /// `tip`: the pointer, if somebody sees it.
+    pub fn show_bar(&mut self, has_keys: bool, over: Option<&Bar>, tip: Option<(i32, i32)>, now: u64) {
         self.bar = has_keys;
+        if over.is_some_and(is_column) && !self.menu.is_open() && self.menu.set_pointer(tip, now) {
+            self.refresh = 0;
+        }
         if self.over.show(over, now) {
             self.refresh = 0;
         }
@@ -610,6 +641,25 @@ impl Osd {
     /// Whether the file of the start runs.
     pub fn starts_file(&self) -> bool {
         self.menu.settings.autoexec
+    }
+
+    /// How loud Beam itself is.
+    pub fn system_sound(&self) -> Level {
+        self.menu.settings.system_sound
+    }
+
+    /// Letters in a second on the shell's screen, 0: all at once.
+    pub fn letters_a_second(&self) -> u32 {
+        letters_a_second(self.beam.baud(&self.menu.settings))
+    }
+
+    /// True once: the shell's screen is a slow one, and nobody has been told how to change that.
+    pub fn take_slow_news(&mut self, now: u64) -> bool {
+        let is_new = !self.beam.tested && self.menu.settings.baud.is_none();
+        if is_new {
+            self.menu.change(now, |s| s.baud = Some(BAUD_STANDARD));
+        }
+        is_new
     }
 
     /// Where it is to come out.
@@ -646,6 +696,13 @@ impl Osd {
         self.act_later(audio, shelf);
         self.switch_off(display, audio, shelf);
         self.browse(shelf);
+        if let Some(Poll::Ready(found)) = self.story.as_mut().map(|s| s.poll(shelf)) {
+            self.story = None;
+            match found {
+                Some(path) => self.open_story(&path),
+                None => self.menu.tell(format_args!("It isn't on the card any more"), now),
+            }
+        }
         if let Some(name) = &self.eject
             && let Poll::Ready(done) = shelf.sticks.eject(name, now)
         {
@@ -664,10 +721,13 @@ impl Osd {
         self.output = display.output();
         self.play(keys, sender, display, picture, audio, shelf);
         self.play.network(&mut self.beam.lines, &mut self.beam.door);
-        let passes = Passes { apps: self.beam.door.apps.clone(), given: self.beam.door.passes.clone(), asks: self.beam.door.app_asks.clone() };
+        let passes = Passes { apps: self.beam.door.callers(), given: self.beam.door.passes.clone(), asks: self.beam.door.app_asks.clone() };
+        let around = if self.menu.is_open() || !self.beam.wishes.is_empty() { self.around(shelf, audio) } else { Around::default() };
         // A copy, as a key may change them; the pictures in it are shared.
         let (states, disk) = self.play.states();
-        let opens = self.menu.is_open() || !self.beam.wishes.is_empty();
+        let column = self.over.column().filter(|_| !self.menu.is_open()).cloned();
+        let opens = self.menu.is_open() || column.is_some() || !self.beam.wishes.is_empty();
+        self.beam.mode = Some(display.mode());
         let states = if opens { states.clone() } else { Default::default() };
         let options = if opens { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
         let system = self.play.system_shown();
@@ -698,12 +758,15 @@ impl Osd {
             pads: seats.all(),
             clock: self.clock,
             game,
+            around: &around,
+            bar: column.as_ref(),
         };
         for wish in core::mem::take(&mut self.beam.wishes) {
             self.refresh = 0;
             let action = match wish {
                 Asked::Show(sheet) => self.menu.open_sheet(sheet, now, &facts),
-                Asked::Pads => self.menu.show_pads(now),
+                Asked::Page(sheet) => self.menu.show_page(sheet, now, &facts),
+                Asked::Try(mode) => self.menu.try_mode(mode, now, &facts),
                 other => {
                     self.asked(other, sender, picture);
                     None
@@ -749,7 +812,7 @@ impl Osd {
                 }
                 None => continue,
             };
-            if button == Button::Main && !self.menu.is_open() {
+            if matches!(button, Button::Main | Button::Guide) && !self.menu.is_open() {
                 self.for_shell.push(Did::Button(button, down), !down);
                 self.bar |= down;
                 continue;
@@ -867,17 +930,23 @@ impl Osd {
             }
             Action::Volume => audio.set_volume(if self.menu.muted { 0 } else { self.menu.settings.volume }),
             Action::Sound(tone) => audio.tone(tone),
+            Action::Event(event) => {
+                audio.desk.level = self.system_sound();
+                audio.desk.try_out(event);
+            }
             Action::Restart => self.reset = true,
             Action::PowerOff { anyway } if matches!(self.beam.off, Off::Idle | Off::Refused(..)) => self.beam.off = Off::Wanted { anyway, by_shell: false },
             Action::PowerOff { .. } => {}
             Action::ReadGames => shelf.read(),
             Action::Play(game) => {
                 self.menu.tell(format_args!("Loading ..."), time::micros());
-                self.play.start(game);
+                let library = shelf.library();
+                let text = library.game(game).filter(|g| g.system.is_text()).and_then(|g| Some(Finder::new(g.system, library.disks(g.id).next()?.stored, shelf)));
+                if text.is_some() { self.story = text } else { self.play.start(game) }
             }
             Action::Answer(may) => self.beam.door.app_told = Some(may),
             Action::Pass { app, may } => {
-                if let Some(app) = self.beam.door.apps.get(app).cloned() {
+                if let Some(app) = self.beam.door.callers().get(app).cloned() {
                     self.beam.door.set_pass(&app, may);
                 }
             }
@@ -903,6 +972,13 @@ impl Osd {
                 self.beam.receive(false);
                 self.type_in = Some(format!("format {number} {}", if exfat { "exfat" } else { "fat32" }));
             }
+            Action::Line(line) => {
+                self.play.freeze();
+                self.beam.receive(false);
+                self.type_in = Some(String::from_utf8_lossy(line.bytes()).into_owned());
+            }
+            Action::LetIn(on) => (self.beam.door.off, self.beam.door.changed) = (!on, true),
+            Action::Type(letter) => self.letters.push(letter),
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
             Action::Bind { all, button, bind } => self.play.set_button(all, button, bind),
             Action::ResetButtons { all } => self.play.reset_buttons(all),
@@ -941,7 +1017,7 @@ impl Osd {
     /// What no page of the menu does.
     fn asked(&mut self, wish: Asked, sender: bool, picture: &Picture) {
         match wish {
-            Asked::Show(_) | Asked::Pads | Asked::SwapPorts => {}
+            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::SwapPorts => {}
             Asked::Pull => self.pull = true,
             Asked::GoOn => _ = self.play.go_on(),
             Asked::ToShell if picture.playing => self.play.freeze(),
@@ -959,7 +1035,18 @@ impl Osd {
         }
     }
 
+    /// A text adventure isn't played here: the shell has it, and what is in front waits.
+    fn open_story(&mut self, path: &str) {
+        self.play.freeze();
+        self.beam.receive(false);
+        self.menu.hush();
+        self.type_in = Some(luneo_beam_shell::line_to_run(path));
+    }
+
     fn open_file(&mut self, path: &str) {
+        if System::of_path(path).is_some_and(System::is_text) {
+            return self.open_story(path);
+        }
         self.menu.tell(format_args!("Loading ..."), time::micros());
         self.play.start_file(path, None);
     }
@@ -1133,7 +1220,10 @@ impl Osd {
         }
         match event {
             Some(Event::Failed(why)) => self.menu.tell(format_args!("{why}"), time::micros()),
-            Some(Event::Crashed(why)) => self.menu.tell(format_args!("Crashed: {why}"), time::micros()),
+            Some(Event::Crashed(why)) => {
+                audio::tell(luneo_beam_synth::Event::Crash);
+                self.menu.tell(format_args!("Crashed: {why}"), time::micros());
+            }
             Some(Event::Started(true)) => self.menu.tell(format_args!("Goes on where you stopped"), time::micros()),
             Some(Event::Started(false)) => self.menu.hush(),
             Some(Event::NotLoaded(n)) => self.not_loaded(n),
@@ -1187,7 +1277,7 @@ impl Osd {
         if self.drawing.is_none() && display.overlay_is_shown() && (now >= self.refresh || self.menu.moves()) {
             self.refresh = now + REFRESH_US;
             let bar = self.over.begin(facts.mode, self.menu.settings.large, now);
-            let sign = self.menu.only_sign().filter(|_| !bar).cloned();
+            let sign = self.menu.only_sign().filter(|_| !bar && facts.bar.is_none()).cloned();
             if self.shown.is_some() && sign.is_some() && sign == self.signed {
                 return;
             }

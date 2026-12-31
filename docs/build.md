@@ -14,6 +14,7 @@ scripts/usb-qemu-test.py    # the USB driver with sticks, disks, controllers and
 scripts/ssh_test.py         # the shell over SSH with the real ssh, scp and sftp, without a Pi
 scripts/damage-all.py 600 8  # looks 10 minutes on 8 processors for damaged input that does harm (crates/damage); cargo test tries some thousand cases
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
+scripts/stories.sh          # fetches Zork I to III for the image, and checks their sums
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
 scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
 scripts/pc-tools.sh DIR     # beam-update, beam-mcp and beam-record as static programs for any Linux
@@ -38,6 +39,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/storage` | USB sticks: SCSI, partitions, what is still to be written, and a made-up device to test all of it |
 | `crates/grow` | gives the files the whole card, with the first start or when somebody wants it |
 | `crates/heap` | the kernel's memory: small blocks are found at once, however many there are |
+| `crates/modem` | the one modem of all machines: Hayes commands, the numbers of the list of `dial`, and what a call sounds like (`--example wav` writes it) |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
 | `crates/sftp` | the asking side of it, for `scp` in the shell |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
@@ -61,6 +63,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/jit`, `crates/crew` | what translators of processors have in common, and how several of the Pi's processors share the work of one machine |
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
 | `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
+| `crates/story` | the Z-machine for text adventures, with its screen and its states; `scripts/stories.sh tests` fetches two more test programs than those it has |
 | `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |

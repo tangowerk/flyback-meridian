@@ -33,6 +33,7 @@ luneo-beam-shell = { path = "../shell" }
 luneo-beam-signal = { path = "../signal" }
 luneo-beam-smb = { path = "../smb" }
 luneo-beam-storage = { path = "../storage" }
+luneo-beam-synth = { path = "../synth" }
 luneo-beam-term = { path = "../term" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }
@@ -97,6 +98,10 @@ opt-level = "s"
 opt-level = "z"
 
 [profile.release.package.luneo-beam-classic]
+opt-level = "z"
+
+# Text adventures wait for people: what a line sets off takes milliseconds.
+[profile.release.package.luneo-beam-story]
 opt-level = "z"
 
 [profile.release.package.luneo-beam-tty]
@@ -216,3 +221,9 @@ opt-level = "s"
 
 [profile.release.package.luneo-beam-bluetooth]
 opt-level = "z"
+
+[profile.release.package.luneo-beam-modem]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-synth]
+opt-level = "s"

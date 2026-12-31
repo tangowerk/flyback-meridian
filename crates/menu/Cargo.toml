@@ -13,4 +13,5 @@ luneo-beam-home = { path = "../beam" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-saves = { path = "../saves" }
 luneo-beam-signal = { path = "../signal" }
+luneo-beam-synth = { path = "../synth" }
 luneo-beam-usb = { path = "../usb" }

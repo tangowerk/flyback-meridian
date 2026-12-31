@@ -185,7 +185,7 @@ const SAME: &[(&str, &str)] = &[
     ("lsusb lsblk", "usb"),
     ("nano emacs pico", "edit"),
     ("vim", "vi"),
-    ("play start launch", "run"),
+    ("play start launch frotz", "run"),
     ("fg", "go"),
     ("tracert", "traceroute"),
     ("host", "nslookup"),
@@ -211,7 +211,7 @@ pub const NEARLY: &[(&str, &str)] = &[
     ("pause", "freeze"),
     ("jobs", "open"),
     ("config", "set"),
-    ("mode stty width", "columns"),
+    ("stty width", "columns"),
     ("calc dc", "bc"),
 ];
 
@@ -378,7 +378,7 @@ const FILES: &[Command] = &[
 const STATES: &[&str] = &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Beam keeps by itself. save or load alone shows all."];
 
 const GAMES: &[Command] = &[
-    row("run", "run name", "start a game, an app, a song, a picture or a state").examples("run gal  # the only one that begins so\nrun /music/theme.xm"),
+    row("run", "run name", "start a game, an app, a song, a picture or a state").examples("run gal  # the only one that begins so\nrun /music/theme.xm").more(&["Text adventures, as Zork: see help story."]),
     row("freeze", "freeze", "stop the running game or app for a while").how(NO_FILES),
     row("go", "go [name]", "go on with what is frozen, or with another open one").examples("go\ngo gal"),
     row("stop", "stop [name]", "end a game or an app, keep its state").examples("stop\nstop gal"),
@@ -389,12 +389,16 @@ const GAMES: &[Command] = &[
     row("save", "save [1-8] [name]", "keep a state of the game in a place, or show them").words("1 2 3 4 5 6 7 8").examples("save 2\nsave 2 gal").more(STATES),
     row("load", "load [1-8|last|before] [name]", "go back to a state of the game").words("1 2 3 4 5 6 7 8 last before").examples("load 2\nload last gal").more(STATES),
     row("open", "open", "all games and apps that are open").how(NO_FILES),
-    row("reset", "reset", "the running game or app from the beginning").how(NO_FILES),
+    row("reset", "reset [new]", "the running game or app from the beginning").words("new").how(NO_FILES).examples("reset\nreset new")
+        .more(&["Its disks stay as the game left them. reset new takes them as they are in their files: what the game wrote on them is gone."]),
+    row("fast", "fast [on|off]", "forward faster than time, or as usual again").words("on off").how(NO_FILES).examples("fast\nfast off"),
+    row("rewind", "rewind", "back by 10 seconds").how(NO_FILES),
+    row("port", "port [1|2]", "the port of the first player's joystick").words("1 2").how(NO_FILES).examples("port\nport 1"),
     row("disk", "disk [number|none [drive]]", "change the disk of a game that has several").words("none").examples("disk 2\ndisk none 2  # nothing in the second drive"),
-    row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option\noption floppy fast"),
+    row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option floppy fast\noption modem 2400"),
 ];
 
-const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one";
+const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one\n-b speed  as slow as a modem with 300 to 115200 bits a second, and sounds like it";
 
 const NETWORK: &[Command] = &[
     row("ssh", "ssh [-p port] user@name [command] | pair|on|off|remove n|hosts|key", "go to a computer, or let PCs in").how(FRONT).words("pair on off remove hosts key")
@@ -405,15 +409,16 @@ const NETWORK: &[Command] = &[
         .options("-r  folders with all that is in them\n-P port  if it isn't 22\n-q  says nothing")
         .examples("scp kim@pc:music/song.mod /home\nscp -r /home/pictures kim@pc:")
         .more(&["name:path is there, name: alone the home there; * and ? work there, too. Keys and known computers are those of ssh."]),
-    row("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer").how(FRONT | NO_FILES)
+    row("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-b speed] [-e] name [port]", "call a BBS or another computer").how(FRONT | NO_FILES)
         .options(CALLS)
         .examples("telnet bbs.example 6400\ntelnet -t petscii bbs.example")
-        .more(&["A terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
+        .more(&["A terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in.", "The telephone and the modems are heard while it calls, any key ends that. set modem-sound off is for good, all is for ssh, too."]),
     row("dial", "dial [name] | add [name telnet|ssh ...] | remove name", "a list of BBS systems to call").how(FRONT).words("add remove")
         .examples("dial hub\ndial add \"My BBS\" telnet -t petscii bbs.example 6400")
         .more(&["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough. dial add alone asks.", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     row("receive", "receive", "show the picture of a PC in the network").how(NO_FILES),
-    row("allow", "allow [app yes|no|ask]", "which apps may use the network").words("weather radio").examples("allow\nallow weather no"),
+    row("allow", "allow [app yes|no|ask]", "which apps and games may use the network").words("weather radio").examples("allow\nallow weather no")
+        .more(&["A game is asked about once, when its modem dials the first time. A device at home is only called if its address is in the list of dial."]),
     row("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers").how(NO_FILES)
         .options("-c n  so often, 0: until Ctrl+C\n-i seconds  between two\n-s bytes  how large\n-t n  over so many routers at most\n-W seconds  how long to wait")
         .examples("ping nas\nping -c 10 192.0.2.1"),
@@ -463,6 +468,9 @@ const NETWORK: &[Command] = &[
         .examples("nc -z nas 1-99\necho hello | nc nas 9000"),
 ];
 
+/// Those of `Event::ALL`, and all in a row.
+const SOUNDS: &str = "crash battery lost off start error done saved disk-in disk-out pad-in pad-out all";
+
 const DEVICE: &[Command] = &[
     row("set", "set [name [value]] | -e, -u, -x, -f, -E, -a, -o pipefail | -- a b", "volume and the like; in scripts how they go on").how(RAW)
         .options("-e  ends at an error\n-u  ends at a name without a value\n-x  shows each line\n-f  no patterns\n-E  functions have the trap for ERR, too\n-a  exports all that gets a value\n-o word  errexit nounset xtrace noglob errtrace allexport or pipefail\n--  new $1 $2 ...")
@@ -472,8 +480,16 @@ const DEVICE: &[Command] = &[
         .examples("bluetooth pair\nbluetooth remove 1")
         .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Beam shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on. bluetooth shows what is paired, and how full its battery is if it says so.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
     row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
+    row("menu", "menu [page]", "a page of the menu, or which there are").how(NO_FILES)
+        .words("sound pads bluetooth usb network system diagnostics lag restart off letters mode geometry shape effects images games open apps save load disks settings controller reset")
+       .examples("menu\nmenu sound"),
+    row("mode", "mode [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).examples("mode\nmode 288p50")
+        .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back."]),
+    row("sound", "sound [name | all]", "what Beam sounds like when something happens").how(NO_FILES).words(SOUNDS)
+        .examples("sound crash\nsound all")
+        .more(&["sound alone shows the names, OK plays one. set system-sound says how loud they are: off, quiet or normal.", "While a game or music plays only a crash, a lost disk or share, an empty battery and switching off are heard."]),
     row("columns", "columns [40|80]", "large letters or small ones: so many in a line").words("40 80").examples("columns\ncolumns 40")
-        .more(&["columns alone says how many there are now. columns 40 is letters 2, columns 80 is letters 1.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
+        .more(&["columns alone says how many there are now. columns 40 is letters large, columns 80 is letters small.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
     row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)
         .options("-b  in bytes\n-k  in kilobytes\n-m  in megabytes\n!-h")
         .examples("free\nfree -m"),
@@ -690,6 +706,7 @@ const SCRIPTS: &[Command] = &[
 pub const PAGES: &[(&str, &[&str])] = &[
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
     ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "pc.app there is the PC: without its file it doesn't run. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
+    ("story adventure zork", &["run zork: a text adventure from /games/story. Files that end in .z1 to .z8, or .dat of the old disks; .z6 has pictures and can't be played.", "Say in English what you do: open mailbox, go north, take all, inventory (i), look (l).", "Escape leaves, and next time it goes on there. restart begins anew, undo takes a move back.", "save and restore ask for a name. The states are in /saves/STORY, and other interpreters read them.", "PgUp looks back, the arrows bring back what was typed, F9 has the colours of old screens: amber, green, blue."]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),
     ("while until", &["while [ $n -lt 10 ]; do n=$((n + 1)); done", "ls | while read name; do echo \"$name\"; done"]),
@@ -721,6 +738,12 @@ mod tests {
             let known = find(&words.next().unwrap().text).expect(means);
             assert!(known.take(words.collect()).is_ok(), "{name}");
         }
+    }
+
+    /// Tab knows every page of the menu.
+    #[test]
+    fn pages_of_the_menu() {
+        assert!(find("menu").unwrap().words.split(' ').eq(luneo_beam_home::Sheet::ALL.iter().map(|s| s.1)));
     }
 
     /// Everything that `help` needs, and that it is short enough for a TV set.

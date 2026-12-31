@@ -1,6 +1,6 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use luneo_beam_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Page, Part, Place, Point, Row, Span, Stands, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
+use luneo_beam_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Limit, Page, Part, Place, Point, Row, Span, Stands, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
 use luneo_beam_proto::Mode;
 use luneo_beam_term::{Faces, GROUND, Screen, Strip, sample};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -64,7 +64,7 @@ impl Dice {
         let mut bar = sample::bar((self.roll(2) == 0).then_some("Giana Sisters"));
         bar.clock = self.text(6);
         bar.called = self.roll(2) == 0;
-        let entries: Vec<Entry> = (0..self.roll(40)).map(|_| Entry { name: self.text(30), note: self.text(9), kind: [Kind::Choice, Kind::Dim, Kind::Rule][self.roll(3)], is_on: self.roll(9) == 0 }).collect();
+        let entries: Vec<Entry> = (0..self.roll(40)).map(|_| Entry { name: self.text(30), note: self.text(9), kind: [Kind::Choice, Kind::Dim, Kind::Rule][self.roll(3)], is_on: self.roll(9) == 0, ..Entry::default() }).collect();
         bar.open = (self.roll(3) > 0).then(|| Hanging { title: self.roll(7), mark: (self.roll(3) > 0).then(|| self.roll(entries.len() + 1)), entries });
         bar
     }
@@ -405,10 +405,10 @@ fn absurd_input() {
             Part::Page(Page::default()),
         ], ..Block::default() },
     ];
-    let entries: Vec<Entry> = (0..300).map(|i| Entry { name: long.clone(), note: long.clone(), kind: if i % 7 == 0 { Kind::Rule } else { Kind::Choice }, is_on: true }).collect();
+    let entries: Vec<Entry> = (0..300).map(|i| Entry { name: long.clone(), note: long.clone(), kind: if i % 7 == 0 { Kind::Rule } else { Kind::Choice }, is_on: true, ..Entry::default() }).collect();
     let bars = [
-        Bar { titles: vec![long.clone(); 9], program: true, clock: long.clone(), open: Some(Hanging { title: 77, entries: entries.clone(), mark: Some(usize::MAX) }), called: true },
-        Bar { titles: vec![String::new()], program: true, clock: String::new(), open: Some(Hanging::default()), called: true },
+        Bar { titles: vec![long.clone(); 9], program: true, clock: long.clone(), open: Some(Hanging { title: 77, entries: entries.clone(), mark: Some(usize::MAX) }), called: true, ..Bar::default() },
+        Bar { titles: vec![String::new()], program: true, clock: String::new(), open: Some(Hanging::default()), called: true, ..Bar::default() },
         Bar { titles: vec!["a".into(); 99], open: Some(Hanging { title: 98, entries, mark: Some(299) }), ..Bar::default() },
     ];
     for name in MODES {
@@ -436,7 +436,7 @@ fn absurd_input() {
 /// Every title and every entry can be clicked, whatever fits; what is marked is in sight, and nothing is outside the margins.
 #[test]
 fn menus_hang_from_the_bar() {
-    let entry = |i: usize| Entry { name: format!("Number {i}"), note: if i == 3 { "Ctrl+X".into() } else { String::new() }, kind: if i % 6 == 5 { Kind::Rule } else { Kind::Choice }, is_on: i == 1 };
+    let entry = |i: usize| Entry { name: format!("Number {i}"), note: if i == 3 { "Ctrl+X".into() } else { String::new() }, kind: if i % 6 == 5 { Kind::Rule } else { Kind::Choice }, is_on: i == 1, ..Entry::default() };
     for name in MODES {
         let mode = Mode::from_name(name).unwrap();
         let (w, h) = (mode.width() as i32, mode.height() as i32);
@@ -493,4 +493,40 @@ fn the_bar_alone() {
 
 fn strip_height(strip: &Strip) -> usize {
     (0..).find(|y| strip.hit(5, *y).is_none()).unwrap() as usize
+}
+
+/// Letter by letter there is never less on the screen than before, nothing is where it won't be in the end, and any place is one it can stop at.
+#[test]
+fn a_transcript_that_comes_in() {
+    for (name, large) in [("files", false), ("files", true), ("long", false), ("long", true), ("guest", false)] {
+        let t = sample::transcript(name);
+        let mode = Mode::from_name("576i50").unwrap();
+        let mut screen = Screen::new(mode, large, Arc::default());
+        screen.smooth = false;
+        let mut count = |limit| {
+            screen.limit = limit;
+            screen.show(&t, 0);
+            let mut line = vec![0; mode.width()];
+            (0..mode.height()).map(|y| { screen.draw(y, &mut line); line.iter().filter(|p| **p != GROUND).count() }).sum::<usize>()
+        };
+        for (block, b) in t.blocks.iter().enumerate() {
+            for (part, p) in b.parts.iter().enumerate() {
+                let lines = match p {
+                    Part::Text(lines) => lines.iter().map(|l| l.iter().map(|s| s.text.chars().count()).sum()).collect(),
+                    Part::Items(items) => items.iter().map(|i| i.name.chars().count() + i.note.chars().count()).collect(),
+                    _ => vec![0usize],
+                };
+                for (line, letters) in lines.into_iter().enumerate().rev().take(12) {
+                    for letters in [0, 1, letters / 2, letters, letters + 1, usize::MAX] {
+                        assert!(count(Some(Limit { block, part, line, letters })) > 0);
+                    }
+                }
+            }
+        }
+        // Places that aren't there.
+        for limit in [Limit { block: 99, part: 0, line: 0, letters: 0 }, Limit { block: 0, part: 99, line: usize::MAX, letters: 3 }] {
+            count(Some(limit));
+        }
+        assert!(count(None) > 0);
+    }
 }

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, the licenses and folders for games, music and pictures on one FAT32 partition.
+# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, three text adventures, the licenses and folders for games, music and pictures on one FAT32 partition.
 # The film is in it if scripts/film-data.sh has fetched its data before, and then its package for other cards is made, too: target/showcase.zip.
 # HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=480i60 or another mode: what the receiver shows after
 # power on, which fixes its output, too. Without it an adapter for a CRT means 576i50, and none 480p60 over HDMI.
@@ -28,6 +28,7 @@ case ${START:=} in
     *) echo "no mode $START" >&2; exit 1 ;;
 esac
 scripts/build.sh
+scripts/stories.sh
 apps=$(scripts/apps.sh shipped)
 if (cd target/film 2>/dev/null && sha256sum --quiet --status -c ../../tools/scene/film/data.sha256 2>/dev/null); then
     notice=target/film/LICENSE-FluidR3.txt
@@ -60,6 +61,7 @@ mkfs.fat -F 32 -s 1 -n LUNEO-BEAM --offset $start "$image" $(((sectors - start) 
 files=$(ls -d "$firmware"/* | grep -v LICENCE)
 mcopy -i "$image@@$((start * 512))" $files $config "${LUNEO_BEAM_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
 mcopy -s -i "$image@@$((start * 512))" boot/card/* ::
+mcopy -i "$image@@$((start * 512))" target/stories/games/*.z3 ::/games/story/
 mmd -i "$image@@$((start * 512))" ::/apps ::/system ::/system/ssh ::/system/firmware ::/system/licenses
 mcopy -i "$image@@$((start * 512))" "$radio"/* ::/system/firmware/
 for app in $apps; do

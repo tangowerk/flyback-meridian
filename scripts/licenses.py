@@ -89,6 +89,9 @@ def main():
         out += ["", RULE, *(f"{p['name']} {p['version']} ({p['license']}){' ' + p['repository'] if p['repository'] else ''}" for p in those), RULE, "", text]
     # Not crates, but parts of the kernel (docs/third-party.md), and of a static program for Linux.
     out += ["", RULE, "musl (MIT) https://musl.libc.org", RULE, "", (ROOT / "tools/pc/musl-COPYRIGHT.txt").read_text().strip("\n")] if pc else ["", RULE, "SeaBIOS 1.17.0 (LGPL-3.0-only) https://www.seabios.org", RULE, "", (ROOT / "crates/pc/bios/COPYING.LESSER").read_text().strip("\n")]
+    # Only files on the card (scripts/stories.sh).
+    if not pc:
+        out += ["", RULE, "Zork I, II and III (MIT) https://github.com/historicalsource", RULE, "", (ROOT / "boot/card/games/story/Zork LICENSE.txt").read_text().partition("\n\n")[2].strip()]
     # The film's data has a part by somebody else, and that one's text comes with it (scripts/film-data.sh).
     if not pc and len(sys.argv) > 2:
         out += ["", RULE, "In the music of apps/meridian.app", RULE, "", pathlib.Path(sys.argv[2]).read_text().strip()]

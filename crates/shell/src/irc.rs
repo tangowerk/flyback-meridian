@@ -14,9 +14,10 @@ use crate::{
 };
 use alloc::{collections::{BTreeMap, VecDeque}, format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_classic::{irc::{Incoming, Message, PORT, SECURE, command, ctcp, folded, is_channel, is_nick, is_target, names, pieces, plain, same, spans}, text::clean};
+use luneo_beam_home::places;
 use luneo_beam_tty::Key;
 
-const SETTINGS: &str = "/home/irc.txt";
+const SETTINGS: &str = places::IRC;
 const NEW: &str = "# For irc. server: name [port] [tls]; nick: who you are there; join: channels to go to at once\n";
 const PORTS: (u16, u16) = (PORT, SECURE);
 /// Lines of a window, windows, people of a channel and lines typed before that are kept.

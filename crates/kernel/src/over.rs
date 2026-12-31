@@ -2,13 +2,18 @@
 //! menu key or by pushing the pointer on at the upper edge. osd.rs puts it into the page over the picture.
 
 use luneo_beam_home::{Bar, BarSpot};
-use luneo_beam_menu::{Along, Pace, Push};
+use luneo_beam_menu::{Along, Pace, Push, hit, place};
 use luneo_beam_proto::Mode;
 use luneo_beam_term::{Geometry, Strip, depth, menu_place};
 use luneo_beam_usb::Way;
 
 /// The pointer goes when nobody moves it.
 pub const POINTER_US: u64 = 4_000_000;
+
+/// It is open at the left edge.
+pub fn is_column(bar: &Bar) -> bool {
+    bar.column && bar.open.is_some()
+}
 
 pub struct Over {
     strip: Strip,
@@ -89,9 +94,22 @@ impl Over {
         self.tip.1 = (self.tip.1 + lines).clamp(0, self.size().1 - 1);
     }
 
+    /// The menu at the left edge, if that is open: the pages draw it.
+    pub fn column(&self) -> Option<&Bar> {
+        self.bar.as_ref().filter(|b| is_column(b))
+    }
+
     /// What is under the pointer, of what is on the screen.
     pub fn hit(&self) -> Option<BarSpot> {
+        if let Some(bar) = self.column() {
+            return self.column_at(bar, self.tip);
+        }
         self.strip.hit(self.tip.0, self.line())
+    }
+
+    /// The same for a pointer that is somewhere else.
+    pub fn column_at(&self, bar: &Bar, tip: (i32, i32)) -> Option<BarSpot> {
+        hit((self.size.0 as usize, self.size.1 as usize), bar, tip)
     }
 
     /// The pointer is well below the bar.
@@ -106,7 +124,7 @@ impl Over {
 
     /// Where that menu is, in pixels.
     pub fn menu_place(&self, bar: &Bar) -> Option<(i32, i32, i32, i32)> {
-        menu_place(bar, &Geometry::new(self.of.0, self.of.1))
+        if is_column(bar) { Some(place((self.size.0 as usize, self.size.1 as usize))) } else { menu_place(bar, &Geometry::new(self.of.0, self.of.1)) }
     }
 
     /// What is to be there from now on. True: it has to be drawn.
@@ -128,13 +146,11 @@ impl Over {
         if self.of != (mode, large) {
             (self.strip, self.of) = (Strip::new(Geometry::new(mode, large)), (mode, large));
         }
-        self.strip.show(self.bar.as_ref());
-        self.pointer = self.seen(now);
-        self.is_there()
-    }
-
-    pub fn is_there(&self) -> bool {
-        self.bar.is_some()
+        let bar = self.bar.as_ref().filter(|b| !is_column(b));
+        self.strip.show(bar);
+        let is_there = bar.is_some();
+        self.pointer = self.seen(now).filter(|_| is_there);
+        is_there
     }
 
     /// Line `y` of the page, as it was at `begin`.

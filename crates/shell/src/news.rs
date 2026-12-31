@@ -19,13 +19,14 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::BTreeMap, format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_classic::{flow, mime::Message, nntp::{self, Answers, Group, Head, PORT, Read, SECURE, Status, active, article, command, draft, head, is_group, threads, wants_mail}, text::clean};
+use luneo_beam_home::places;
 use luneo_beam_tty::Key;
 
-const SETTINGS: &str = "/home/news.txt";
+const SETTINGS: &str = places::NEWS;
 /// Without TLS and with it.
 const PORTS: (u16, u16) = (PORT, SECURE);
-const READ: &str = "/home/.newsrc";
-const DRAFT: &str = "/home/article.txt";
+const READ: &str = places::NEWS_READ;
+const DRAFT: &str = places::NEWS_DRAFT;
 const NEW: &str = "# For news. server: name [port] [tls]; name: who you are in what you write; user: if the server wants to know who comes\n";
 /// So many of the last articles of a group, bytes of a list, of an article, and groups that are found.
 const MOST_HEADS: u64 = 1000;

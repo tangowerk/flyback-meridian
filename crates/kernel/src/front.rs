@@ -1,9 +1,9 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
 //! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, autoexec::Autoexec, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{About, Facts, Post}, println, pull::{self, Behind, Pull, Source}, restart::Origin, status::Status, time};
+use crate::{audio::{self, Audio}, autoexec::Autoexec, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::{POINTER_US, is_column}, picture::Picture, post::{About, Facts, Post}, println, pull::{self, Behind, Pull, Source}, restart::Origin, status::Status, time};
 use alloc::boxed::Box;
-use luneo_beam_home::BarSpot;
+use luneo_beam_home::{BarSpot, Event, Tick};
 use luneo_beam_menu::{Along, Button, Pace, Push};
 use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_usb::{Key, Way};
@@ -11,6 +11,8 @@ use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseBut
 
 /// So long without a key, and the start screen comes back.
 const IDLE_US: u64 = 600_000_000;
+/// Once on each card, as text that comes in slowly isn't for everybody.
+const SLOW: &str = "Text comes in at 300 baud, as on a terminal of the 70s. Any key shows the rest at once, baud off ends it for good.";
 /// How far the pointer is pushed on at the upper edge until the bar comes, in pictures: over a game, whose own pointer often goes there, and
 /// elsewhere.
 const FAR: i32 = 3;
@@ -28,6 +30,8 @@ pub struct Front {
     awake: bool,
     /// It was there once.
     started: bool,
+    /// That has been heard.
+    greeted: bool,
     /// The start screen was asked for: only a key that goes down ends it, as the one that asked is still held.
     intro: bool,
     /// Pictures from the network are on.
@@ -76,7 +80,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, greeted: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
             pull: Pull::new(),
             there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
@@ -118,6 +122,18 @@ impl Front {
             if !self.shell.run(&command) {
                 osd.tell(format_args!("Close what is open in the shell first"));
             }
+        }
+        for letter in osd.take_letters() {
+            (self.started, self.used, self.intro) = (true, now, false);
+            let usage = match letter {
+                '\n' => 0x28,
+                '\x08' => 0x2A,
+                _ => {
+                    self.shell.text(letter.encode_utf8(&mut [0; 4]));
+                    continue;
+                }
+            };
+            [true, false].into_iter().for_each(|down| self.shell.key(usage, down));
         }
         // The shell comes by itself then: nobody has to press a key first.
         if self.auto.poll(now, osd.starts_file(), self.post.is_over(), picture.playing, keys.had_shift(), shelf, &mut self.shell) && !self.started {
@@ -181,25 +197,39 @@ impl Front {
             if shown {
                 audio.music(false);
                 status.stop();
+                if !core::mem::replace(&mut self.greeted, true) {
+                    audio::tell(Event::Start);
+                }
             }
         }
         self.shown = shown;
+        if shown && self.post.is_over() && osd.take_slow_news(now) {
+            self.shell.tell(SLOW);
+        }
+        // Nobody is held up from afar by what the TV set looks like.
+        let speed = if shown && self.remote.controls().is_none() { osd.letters_a_second() } else { 0 };
+        self.home.limit = self.shell.slowly(speed);
+        if let Some(tick) = self.shell.take_tick().filter(|t| speed > 0 || shown && matches!(t, Tick::Bell(_))) {
+            audio.desk.tick(tick);
+        }
         let has_bar = self.shell.is_bar_here();
         self.pull(free, shown, osd, display, now);
         let is_pulled = self.pull.is_there();
-        osd.show_bar(has_bar || self.pull.way.has_keys(), ((has_bar || is_pulled) && !free).then_some(&self.shell.transcript().bar), now);
+        let column = is_column(&self.shell.transcript().bar);
+        let tip = if free { self.home.pointer.filter(|_| now < self.moved + POINTER_US).and(self.tip) } else { osd.over.pointer(now) };
+        osd.show_bar(has_bar || self.pull.way.has_keys(), (column || (has_bar || is_pulled) && !free).then_some(&self.shell.transcript().bar), tip, now);
         let scene = match () {
             _ if picture.playing => Scene::Game,
             _ if shown => Scene::Shell,
             _ if sender => Scene::Sender,
             _ => Scene::Start,
         };
-        let mut eye = Eye { display, keys, scene, menu: osd.is_open() || (has_bar || is_pulled) && !free, us: keyboard, private: osd.private().1.clone() };
+        let mut eye = Eye { display, keys, scene, menu: osd.is_open() || column || (has_bar || is_pulled) && !free, us: keyboard, private: osd.private().1.clone() };
         self.remote.control(&mut osd.world(User::Remote, shelf, audio), &mut eye, &time::micros);
         let waits = eye.paused().is_some();
         let beside = self.remote.controls().and_then(|_| {
             let bar = &self.shell.transcript().bar;
-            if free { self.home.menu_place(bar).filter(|_| shown) } else { osd.over.menu_place(bar).filter(|_| has_bar || is_pulled) }
+            if free && !column { self.home.menu_place(bar).filter(|_| shown) } else { osd.over.menu_place(bar).filter(|_| has_bar || is_pulled) }
         });
         osd.sign(self.remote.controls(), waits, beside);
         if shown {
@@ -250,8 +280,8 @@ impl Front {
             front,
             behind: osd.behind(!free),
             large: self.large,
-            menu: bar.open.is_some().then(|| if free { self.home.depth(bar) } else { osd.over.depth(bar) }),
-            page: osd.is_open(),
+            menu: (bar.open.is_some() && !is_column(bar)).then(|| if free { self.home.depth(bar) } else { osd.over.depth(bar) }),
+            page: osd.is_open() || is_column(bar),
             tip,
         };
         let (home, shell, at) = (&self.home, &self.shell, self.pull.at());
@@ -343,7 +373,7 @@ impl Front {
                     pressed |= down;
                     self.typed(usage, down, osd, now);
                 }),
-                Did::Button(Button::Main, down) => {
+                Did::Button(button @ (Button::Main | Button::Guide), down) => {
                     if down && !osd.is_open() {
                         (used, pressed) = (true, true);
                         self.hurry |= free;
@@ -352,7 +382,7 @@ impl Front {
                         if self.pull.way.has_keys() {
                             self.let_go(osd);
                         } else {
-                            self.shell.menu_key();
+                            self.shell.menu_key(button == Button::Guide);
                         }
                     }
                 }
@@ -435,7 +465,7 @@ impl Front {
     fn go(&mut self, way: Way, mine: bool, sender: bool, osd: &mut Osd, now: u64) {
         if !self.over {
             if mine {
-                self.mouse(way, now);
+                self.mouse(way, osd, now);
             }
             return;
         }
@@ -565,7 +595,7 @@ impl Front {
         }
         let spot = match self.over {
             true => osd.over.is_seen(now).then(|| osd.over.hit()),
-            false => self.home.pointer.map(|(x, y)| self.home.bar(x, y)),
+            false => self.home.pointer.map(|at| self.spot(at, osd)),
         };
         let tip = if self.over { osd.over.pointer(now) } else { self.tip.filter(|_| now < self.moved + POINTER_US && self.pull.is_there() || self.home.pointer.is_some()) };
         if self.grips(button, down, spot, tip, osd) {
@@ -665,7 +695,13 @@ impl Front {
         self.shell.pull(touch, self.home.hit(x, y).map(|h| h.place), beyond);
     }
 
-    fn mouse(&mut self, mouse: Way, now: u64) {
+    /// What of the bar and its menu is under the pointer in the shell.
+    fn spot(&self, (x, y): (i32, i32), osd: &Osd) -> Option<BarSpot> {
+        let bar = &self.shell.transcript().bar;
+        if is_column(bar) { osd.over.column_at(bar, self.tip.unwrap_or((x, y))) } else { self.home.bar(x, y) }
+    }
+
+    fn mouse(&mut self, mouse: Way, osd: &Osd, now: u64) {
         if mouse.wheel != 0 && !self.shell.is_bar_here() {
             self.shell.wheel(mouse.wheel.saturating_mul(NOTCH as i32));
         }
@@ -689,7 +725,7 @@ impl Front {
         if self.push.go(beyond, NEAR * height, now) && !self.afar {
             self.shell.call_bar();
         }
-        let spot = self.home.pointer.and_then(|(x, y)| self.home.bar(x, y));
+        let spot = self.home.pointer.and_then(|at| self.spot(at, osd));
         if self.drag.is_none() && self.marks.is_none() && !self.shell.is_grabbing() && (self.shell.bar_move(spot) || spot.is_some()) {
             return;
         }

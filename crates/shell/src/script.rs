@@ -479,7 +479,10 @@ impl Env {
                 self.port.borrow_mut().heard.errors.extend((text::flat(&line) + "\n").bytes());
                 ctx.out(Out::Lines(vec![line]));
             }
-            _ => ctx.out(Out::Lines(vec![line])),
+            _ => {
+                self.port.borrow_mut().complained = true;
+                ctx.out(Out::Lines(vec![line]));
+            }
         }
     }
 

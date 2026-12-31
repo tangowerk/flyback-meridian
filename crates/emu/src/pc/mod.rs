@@ -11,15 +11,17 @@ use core::mem::take;
 
 use alloc::{boxed::Box, vec::Vec};
 
-use luneo_beam_pc::{Asked, Config, Pc as Core, SECTOR, Speed, Voice};
+use luneo_beam_pc::{Asked, Config, Pc as Core, SECTOR, Serial, Speed, Voice};
 use luneo_beam_proto::Mode;
 
 use crate::hard::{self, Image};
 use crate::input::Keys;
 use crate::state::{self, Reader};
-use crate::{Alone, Crew, Error, Game, Input, Inside, Machine, Progress, System, Told, Video, Wish, Zone};
+use crate::{Alone, Crew, Error, Game, Input, Inside, Machine, Modem, Progress, System, Told, Video, Wish, Zone};
 
 const STATE: &[u8; 4] = b"LBP3";
+/// The same with a serial port before the machine.
+const STATE_WITH_PORT: &[u8; 4] = b"LBP4";
 /// The same without the size of its memory, which was always `MEMORY`.
 const OLD_STATE: &[u8; 4] = b"LBP2";
 /// Pictures until it runs, whatever it does.
@@ -39,7 +41,9 @@ const SECOND: u64 = 1_000_000_000;
 
 const SPEED: usize = 0;
 const REFRESH: usize = 1;
-/// The value of each of `System::Pc.options()`.
+/// Behind these. A state goes on with any.
+const MODEM: usize = 2;
+/// The value of each of the first of `System::Pc.options()`.
 type Settings = [u8; 2];
 const SPEEDS: [Speed; 4] = [Speed(2), Speed(7), Speed(20), Speed::FULL];
 
@@ -76,6 +80,8 @@ pub struct Pc {
     most: u8,
     memory: u8,
     settings: Settings,
+    /// Bits a second of its line, 0: as fast as the port.
+    modem: Option<u32>,
     image: Image,
     /// It has its disk and is switched on.
     on: bool,
@@ -110,23 +116,25 @@ pub(crate) const MEMORY_OF_APP: u8 = 16;
 /// Pieces of 64 KB of its disk: with more of them a state wouldn't find room.
 const PIECES: usize = 16;
 
-fn config(settings: &Settings, memory: u8, sectors: u64) -> Config {
+fn config(settings: &Settings, modem: Option<u32>, memory: u8, sectors: u64) -> Config {
     let speed = SPEEDS[settings[SPEED] as usize & 3];
-    Config { speed, memory_mb: memory as u32, sectors: sectors.min(u32::MAX as u64) as u32, ..Config::default() }
+    Config { speed, memory_mb: memory as u32, modem: modem.is_some(), sectors: sectors.min(u32::MAX as u64) as u32, ..Config::default() }
 }
 
 impl Pc {
     /// `most`: MB of memory, at most. One from a state has what it had then.
     pub fn load(game: &Game, most: u8) -> Result<Self, Error> {
         let settings: Settings = core::array::from_fn(|i| game.option(System::Pc, i) as u8);
+        let modem = crate::modem_speed(game.option(System::Pc, MODEM));
         let usable = |_: &[u8]| None;
         let mut image = if game.data().is_empty() { Image::new(game.name, usable) } else { Image::whole(game.name, usable, game.data()) };
         image.room = PIECES;
         Ok(Self {
-            core: Core::new(&config(&settings, most, 0)),
+            core: Core::new(&config(&settings, modem, most, 0)),
             most,
             memory: most,
             settings,
+            modem,
             image,
             on: false,
             started: 0,
@@ -149,9 +157,17 @@ impl Pc {
 
     fn switch_on(&mut self) {
         let sectors = self.image.size.filter(|_| self.image.broken.is_none()).unwrap_or(0) / SECTOR as u64;
-        self.core.start_again(&config(&self.settings, self.memory, sectors));
+        self.core.start_again(&config(&self.settings, self.modem, self.memory, sectors));
+        self.plug();
         (self.on, self.started, self.halfway, self.held) = (true, 0, false, Keys::default());
         self.forget_chord();
+    }
+
+    /// The line of the modem, which no state knows.
+    fn plug(&mut self) {
+        if let (Some(serial), Some(most)) = (self.core.serial(), self.modem) {
+            serial.modem.set_line(most, true);
+        }
     }
 
     fn forget_chord(&mut self) {
@@ -345,7 +361,8 @@ impl Machine for Pc {
     }
 
     fn add_state(&mut self, out: &mut Vec<u8>) {
-        out.extend(state::begin(STATE, self.image.id()));
+        let port = self.core.serial().as_mut().filter(|_| self.on).map(|s| s.save());
+        out.extend(state::begin(if port.is_some() { STATE_WITH_PORT } else { STATE }, self.image.id()));
         out.extend(self.settings);
         out.push(self.memory);
         out.extend([self.on as u8, self.halfway as u8, self.screen as u8, self.other.0 as u8]);
@@ -353,6 +370,10 @@ impl Machine for Pc {
         [self.end, self.rest, self.time].iter().for_each(|n| out.extend(n.to_le_bytes()));
         out.extend((0..32).map(|i| (0..8).fold(0u8, |b, bit| b | (self.held.has(i * 8 + bit) as u8) << bit)));
         self.image.save(out);
+        if let Some(port) = port {
+            out.extend((port.len() as u32).to_le_bytes());
+            out.extend(port);
+        }
         if self.on {
             out.extend((self.core.sectors()).to_le_bytes());
             *out = self.core.save(core::mem::take(out));
@@ -360,10 +381,8 @@ impl Machine for Pc {
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
-        let (old, inside) = match state::open(state, OLD_STATE, self.image.id()) {
-            Ok(inside) => (true, inside),
-            Err(_) => (false, state::open(state, STATE, self.image.id())?),
-        };
+        let (old, has_port) = (state.starts_with(OLD_STATE), state.starts_with(STATE_WITH_PORT));
+        let inside = state::open(state, if old { OLD_STATE } else if has_port { STATE_WITH_PORT } else { STATE }, self.image.id())?;
         let mut r = Reader(inside);
         let long = |r: &mut Reader| Ok::<_, Error>(r.number()? as u64 | (r.number()? as u64) << 32);
         if r.take(self.settings.len())? != self.settings {
@@ -382,10 +401,16 @@ impl Machine for Pc {
             return Err(Error::State);
         }
         let image = self.image.restored(&mut r)?;
+        let port = if has_port {
+            let len = r.number()? as usize;
+            Some(r.take(len)?)
+        } else {
+            None
+        };
         // The machine is the last that can be bad, and stays as it is then.
         if on {
             let sectors = r.number()? as u64;
-            let config = config(&self.settings, memory, sectors);
+            let config = config(&self.settings, self.modem, memory, sectors);
             // One that runs with another memory stays until it is sure that the new one is good. Only an app has both sizes, and room for both.
             let before = (self.on && memory != self.memory).then(|| core::mem::replace(&mut self.core, Core::new(&config)));
             if !self.on {
@@ -402,11 +427,20 @@ impl Machine for Pc {
             // The end of a picture isn't far.
             self.halfway = halfway && end.saturating_sub(self.core.cpu.count) < self.core.rate();
         } else if r.0.is_empty() {
-            self.core.start_again(&config(&self.settings, memory, 0));
+            self.core.start_again(&config(&self.settings, self.modem, memory, 0));
             self.halfway = false;
         } else {
             return Err(Error::State);
         }
+        let (now, rate) = (self.core.cpu.count, self.core.rate());
+        if let Some(serial) = self.core.serial() {
+            // One that had none has a new one now.
+            **serial = Serial::new(rate);
+            if let Some(port) = port {
+                serial.load(port, now);
+            }
+        }
+        self.plug();
         self.memory = memory;
         (self.image, self.on, self.end, self.rest, self.time) = (image, on, end, rest, time);
         (self.screen, self.other, self.started, self.way, self.held, self.anew) = (screen, (other, sure), started, way, held, None);
@@ -437,6 +471,13 @@ impl Machine for Pc {
 
     fn told(&mut self, answer: &Told) {
         self.image.told(answer);
+    }
+
+    fn with_modem(&mut self, f: &mut dyn FnMut(&mut Modem, u64)) {
+        let now = self.core.cpu.count;
+        if let Some(serial) = self.core.serial() {
+            f(&mut serial.modem, now);
+        }
     }
 
     fn copy(&self) -> Box<dyn Machine> {

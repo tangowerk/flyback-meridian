@@ -19,11 +19,11 @@ use crate::{
 };
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
 use luneo_beam_classic::{flow, gopher::{Address, Item, Kind, menu, plain}, mime, text::{clean, line as shown}};
-use luneo_beam_home::{SocketAddrV4, Way};
+use luneo_beam_home::{SocketAddrV4, Way, places};
 use luneo_beam_tty::Key;
 
 /// Places to begin with, until somebody changes the list.
-const FILE: &str = "/home/gopher.txt";
+const FILE: &str = places::GOPHER;
 const PLACES: &str = "# Places for gopher, a line for each. Name: gopher://address\n\
     Floodgap, a good start: gopher://gopher.floodgap.com/\n\
     Search with Veronica-2: gopher://gopher.floodgap.com/7/v2/vs\n\
@@ -294,7 +294,7 @@ impl App {
         // Some say the port of gopher for it.
         let port = if a.port == luneo_beam_classic::gopher::PORT { 23 } else { a.port };
         let words = [to.ip().to_string(), port.to_string()].map(|text| Word { text, quoted: true }).into();
-        let done = call::telnet(&self.ctx, Vec::new(), words, true).await;
+        let done = call::telnet(&self.ctx, Vec::new(), words, Some(&a.host)).await;
         self.board.take();
         done
     }
