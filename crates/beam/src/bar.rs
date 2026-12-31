@@ -9,8 +9,12 @@ pub enum Sheet {
     Games,
     /// Files for the app with this folder.
     Files(&'static str),
-    /// Which apps may use the network.
+    /// What is open, to go on with it or to end it.
+    Open,
+    /// The place in the network, who may come in, and storage of others.
     Network,
+    /// Which apps may use the network.
+    Passes,
     Mode,
     Position,
     Shape,
@@ -18,11 +22,15 @@ pub enum Sheet {
     Effects,
     Sound,
     Usb,
+    /// Controllers, keyboards and mice without a cable.
+    Bluetooth,
     /// What the controllers send.
     Pads,
     System,
     Details,
     Lag,
+    /// Letters for whoever has no keyboard.
+    Letters,
     Restart,
     PowerOff,
     // Of the program in front.
@@ -34,12 +42,79 @@ pub enum Sheet {
     Reset,
 }
 
+/// The menu that a page belongs to, in the order of the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Beam,
+    File,
+    Edit,
+    View,
+    Apps,
+    /// Of the program in front.
+    Program,
+}
+
+impl Section {
+    /// Those that are always there, and what they are called.
+    pub const ALL: [(Self, &'static str); 5] = [(Self::Beam, "Beam"), (Self::File, "File"), (Self::Edit, "Edit"), (Self::View, "View"), (Self::Apps, "Apps")];
+}
+
+impl Sheet {
+    /// All but `Files`, which every app has for itself: the word for it behind `menu`, what it is called in a menu and above the page, and where it is.
+    /// Nothing else says what a page is called.
+    pub const ALL: [(Self, &'static str, &'static str, Section); 25] = [
+        (Self::Sound, "sound", "Sound", Section::Beam),
+        (Self::Pads, "pads", "Controllers", Section::Beam),
+        (Self::Bluetooth, "bluetooth", "Bluetooth", Section::Beam),
+        (Self::Usb, "usb", "USB disks", Section::Beam),
+        (Self::Network, "network", "Network", Section::Beam),
+        (Self::System, "system", "System", Section::Beam),
+        (Self::Details, "diagnostics", "Diagnostics", Section::Beam),
+        (Self::Lag, "lag", "Lag test", Section::Beam),
+        (Self::Restart, "restart", "Restart", Section::Beam),
+        (Self::PowerOff, "off", "Switch off", Section::Beam),
+        (Self::Letters, "letters", "Letters", Section::Edit),
+        (Self::Mode, "mode", "Mode", Section::View),
+        (Self::Position, "geometry", "Geometry", Section::View),
+        (Self::Shape, "shape", "Shape", Section::View),
+        (Self::Effects, "effects", "Effects", Section::View),
+        (Self::Images, "images", "Test images", Section::View),
+        (Self::Games, "games", "Games", Section::Apps),
+        (Self::Open, "open", "Open", Section::Apps),
+        (Self::Passes, "apps", "Apps in the network", Section::Apps),
+        (Self::SaveState, "save", "Save state", Section::Program),
+        (Self::LoadState, "load", "Load state", Section::Program),
+        (Self::Disks, "disks", "Disks", Section::Program),
+        (Self::Options, "settings", "Settings", Section::Program),
+        (Self::Buttons, "controller", "Controller", Section::Program),
+        (Self::Reset, "reset", "Reset", Section::Program),
+    ];
+
+    fn row(self) -> Option<&'static (Self, &'static str, &'static str, Section)> {
+        const { &Self::ALL }.iter().find(|s| s.0 == self)
+    }
+
+    /// What it is called.
+    pub fn title(self) -> &'static str {
+        self.row().map_or("Files", |s| s.2)
+    }
+
+    pub fn section(self) -> Section {
+        self.row().map_or(Section::Apps, |s| s.3)
+    }
+
+    /// The page for the word behind `menu`.
+    pub fn of_word(word: &str) -> Option<Self> {
+        Self::ALL.iter().find(|s| s.1.eq_ignore_ascii_case(word)).map(|s| s.0)
+    }
+}
+
 /// What a menu asks of the device, as there is no line for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wish {
     Show(Sheet),
-    /// The page of `Sheet::Pads`, and the shell after it instead of the bar.
-    Pads,
+    /// The page for somebody who typed its name: the shell comes after it, and not the bar.
+    Page(Sheet),
     /// The first player's joystick into the other port.
     SwapPorts,
     /// The program in front goes on, if it is frozen.
@@ -56,6 +131,8 @@ pub enum Wish {
     End,
     /// This path is started, without the shell between.
     Start(String),
+    /// The picture in the mode of this name, on trial: somebody has to say that it stays.
+    Try(&'static str),
 }
 
 /// An app that can be started, or wants a file.
@@ -74,8 +151,10 @@ pub struct Menus {
     pub app: Option<App>,
     /// It can be saved.
     pub states: bool,
-    /// Where the first player's joystick is, 1 or 2.
+    /// Where the first joystick is, 1 or 2: a port, or whose it is.
     pub port: Option<u8>,
+    /// That is a player.
+    pub players: bool,
     pub disks: bool,
     pub options: bool,
     /// One of the options is which machine it runs on.
@@ -104,6 +183,30 @@ pub struct Entry {
     pub kind: Kind,
     /// This one holds, of several.
     pub is_on: bool,
+    /// For where there is room for it.
+    pub sign: Sign,
+}
+
+/// The little picture before an entry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sign {
+    #[default]
+    None,
+    Page(Sheet),
+    About,
+    Help,
+    GoOn,
+    ToShell,
+    End,
+    Hurry,
+    Rewind,
+    Port,
+    Pull,
+    App,
+    Call,
+    Receive,
+    Folder,
+    Line,
 }
 
 /// The menu that hangs from a title.
@@ -126,6 +229,10 @@ pub struct Bar {
     pub open: Option<Hanging>,
     /// It was called over something that has the whole screen, and goes again.
     pub called: bool,
+    /// The menu isn't to hang from the bar: it stands at the left edge, over whatever is there, as somebody with a controller wants it.
+    pub column: bool,
+    /// The arrows go from menu to menu there, not through the open one.
+    pub on_edge: bool,
 }
 
 /// What of the bar is at some place.

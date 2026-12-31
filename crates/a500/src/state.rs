@@ -1,7 +1,7 @@
 //! The whole machine as bytes and back. Every struct names its fields once, in `kept!`, for both ways: one that is forgotten doesn't
 //! compile. Without a sum and a version: whoever keeps states adds these.
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 use crate::Amiga;
 use crate::board::{Board, CLOCKS, Change, LINES, Taken};
@@ -16,7 +16,7 @@ pub(crate) struct Keeper<'a> {
     way: Way<'a>,
     /// There was too little, or something that can't be.
     bad: bool,
-    /// Which kind of state it is: 0 before a disk could be fast, 1 before tracks had a length, 2 now.
+    /// Which kind of state it is: 0 before a disk could be fast, 1 before tracks had a length, 2 now, 3 the same with a modem.
     pub(crate) version: u8,
     /// Not in a mark: there it is kept by its pages, see [`Amiga::memory`].
     pub(crate) has_memory: bool,
@@ -52,6 +52,10 @@ impl Keeper<'_> {
                 None => self.bad = true,
             },
         }
+    }
+
+    pub(crate) fn reads(&self) -> bool {
+        matches!(self.way, Way::In(_))
     }
 
     pub(crate) fn refuse_if(&mut self, bad: bool) {
@@ -211,22 +215,37 @@ impl Keep for Board {
     fn keep(&mut self, k: &mut Keeper) {
         let size = self.memory.len();
         self.keep_chips(k);
+        if k.version >= WITH_CABLE {
+            // This machine may have none any more.
+            let mut other = None;
+            let cable = if self.cable.is_some() { &mut self.cable } else { &mut other };
+            cable.get_or_insert_default().keep_all(k);
+            if k.reads() {
+                self.cable_changed();
+            }
+        }
         k.refuse_if(self.memory.len() != size || self.h > CLOCKS || self.v >= LINES || !self.lists_fit());
     }
 }
 
-/// The version that [`Amiga::save`] writes.
+/// The version that [`Amiga::save`] writes, and the one of a machine with a modem.
 pub const NOW: u8 = 2;
+pub const WITH_CABLE: u8 = 3;
 
 impl Amiga {
+    /// [`NOW`] or [`WITH_CABLE`].
+    pub fn version(&self) -> u8 {
+        if self.board.cable.is_some() { WITH_CABLE } else { NOW }
+    }
+
     /// All but the ROM and the disks.
     pub fn save(&self) -> Vec<u8> {
-        self.save_as(NOW)
+        self.save_as(self.version())
     }
 
     /// The same behind what is in `out`, but without the memory and without a copy of the machine. For [`Amiga::back_to`].
     pub fn mark(&mut self, out: Vec<u8>) -> Vec<u8> {
-        let mut k = Keeper { way: Way::Out(out), bad: false, version: NOW, has_memory: false };
+        let mut k = Keeper { way: Way::Out(out), bad: false, version: self.version(), has_memory: false };
         // Written with what it has: nothing changes in it.
         self.cpu.keep(&mut k);
         self.board.keep(&mut k);
@@ -236,7 +255,7 @@ impl Amiga {
 
     /// This machine goes back to its own mark. The memory is still to be put back. False: it is none any more.
     pub fn back_to(&mut self, mark: &[u8]) -> bool {
-        let mut k = Keeper { way: Way::In(mark), bad: false, version: NOW, has_memory: false };
+        let mut k = Keeper { way: Way::In(mark), bad: false, version: self.version(), has_memory: false };
         self.cpu.keep(&mut k);
         self.board.keep(&mut k);
         matches!(k.way, Way::In([])) && !k.bad
@@ -258,11 +277,12 @@ impl Amiga {
     }
 
     /// The same machine as it was then, with the ROM and the disks that are in this one. `None`: it isn't one, or of a machine with
-    /// another memory. `version`: up to [`NOW`].
+    /// another memory. `version`: up to [`WITH_CABLE`]. The modem is as new if there was none.
     pub fn restored(&self, state: &[u8], version: u8) -> Option<Amiga> {
         let mut k = Keeper { way: Way::In(state), bad: false, version, has_memory: true };
         let mut new = self.clone();
         new.board.touched.fill(1);
+        new.board.cable = new.board.cable.map(|_| Box::default());
         new.cpu.keep(&mut k);
         new.board.keep(&mut k);
         let whole = matches!(k.way, Way::In([]));

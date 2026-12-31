@@ -4,7 +4,7 @@ use crate::{
     more::{Mouth, Pace, made},
     path,
     regex::{Desk, Regex},
-    safe::Pen,
+    safe::{Behind, Pen},
     sed::{Part, parts, swapped, visible},
     streams::{Files, Input},
     table::Flags,
@@ -350,8 +350,11 @@ impl Ed {
         let rows = self.rows.get(from.max(1) - 1..to).unwrap_or(&[]);
         // Whatever isn't in the old signs makes all of it UTF-8.
         let old = self.old && rows.iter().all(|r| r.chars().all(|c| (c as u32) < 256));
-        let mut at = there.as_ref().filter(|_| append).map(|f| f.entry.size);
-        let mut pen = if at.is_none() && path != NULL { Some(Pen::on(&self.ctx, &path, there.is_some(), PIECE).await) } else { None };
+        let mut end = match there.as_ref().filter(|_| append) {
+            Some(f) => Some(Behind::on(&self.ctx, &path, Some(f.entry.size)).map_err(|f| says(&path, &f))?),
+            None => None,
+        };
+        let mut pen = if end.is_none() && path != NULL { Some(Pen::on(&self.ctx, &path, there.is_some(), PIECE).await) } else { None };
         let done = async {
             let mut piece = Vec::new();
             for (i, row) in rows.iter().enumerate() {
@@ -361,16 +364,15 @@ impl Ed {
                     continue;
                 }
                 size += piece.len();
-                match (&mut pen, &mut at) {
+                match (&mut pen, &mut end) {
                     (Some(pen), _) => pen.add(&piece).await?,
-                    (_, Some(at)) => {
-                        let len = piece.len() as u64;
-                        self.ctx.write(&path, *at, take(&mut piece)).await?;
-                        *at += len;
-                    }
+                    (_, Some(end)) => end.write(take(&mut piece)).await.map_err(|f| says(&path, &f))?,
                     _ => (),
                 }
                 piece.clear();
+            }
+            if let Some(end) = &mut end {
+                end.finish().await.map_err(|f| says(&path, &f))?;
             }
             if let Some(pen) = &mut pen { pen.finish().await } else { Ok(()) }
         };

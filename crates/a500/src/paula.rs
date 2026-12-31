@@ -484,7 +484,7 @@ impl Board {
     }
 }
 
-/// The serial port. What it sends comes back to nobody, but in its time.
+/// The serial port. What it sends goes to the modem, if there is one (`cable.rs`), and takes its time in any case.
 #[derive(Clone, Debug)]
 pub struct Serial {
     pub at: u64,
@@ -515,6 +515,7 @@ impl Board {
     pub(crate) fn serial_step(&mut self) {
         self.serial.at = NEVER;
         self.serial.busy = false;
+        self.cable_sends(self.serial.next.map(|word| word as u8));
         if let Some(word) = self.serial.next.take() {
             self.serial.busy = true;
             if self.serial.sent.len() < 4096 {
@@ -528,7 +529,7 @@ impl Board {
     }
 
     pub(crate) fn serial_status(&self) -> u16 {
-        (self.intreq >> 11 & 1) << 14 | (self.serial.next.is_none() as u16) << 13 | (!self.serial.busy as u16) << 12 | 1 << 11
+        (self.intreq >> 11 & 1) << 14 | (self.serial.next.is_none() as u16) << 13 | (!self.serial.busy as u16) << 12 | 1 << 11 | self.cable.as_ref().map_or(0, |cable| cable.data)
     }
 }
 

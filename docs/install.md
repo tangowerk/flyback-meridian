@@ -40,6 +40,6 @@ It takes a little longer: the files get the whole card, a page tells how far tha
 After that the device tells how it is: processor, graphics chip, memory, all storage (`boot` is what it was started from, `home` where games and what you save are), keyboards, mice and controllers, and its address.
 Another key gets past that at once. And then there is [a shell](shell.md).
 
-With a keyboard plugged in it asks once which one that is, German or US; `keyboard 1` and `keyboard 2` change it later. Whoever has only a remote or a controller, or comes over the network, isn't asked.
+With a keyboard plugged in it asks once which one that is, German or US; `keyboard German` and `keyboard US` change it later, or *Keyboard* on the page *System*. Whoever has only a remote or a controller, or comes over the network, isn't asked.
 
 Put games on the card after this first start: before it there is room for about 16 MB only.

@@ -43,6 +43,8 @@ fn world(file: &[u8]) -> Fake {
 /// Stops it after a while: a script may go on for ever, but not a turn.
 fn run(world: &mut Fake, line: &str) {
     let mut shell = Shell::new(Layout::German, "/home");
+    // What counts the branches needs some, too.
+    shell.set_stack(2 << 20);
     shell.text(line);
     shell.text("\n");
     let mut quiet = 0;

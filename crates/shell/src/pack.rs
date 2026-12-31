@@ -446,7 +446,7 @@ pub struct Take {
 enum Goes {
     Nowhere,
     Out,
-    To(Pen),
+    To(Box<Pen>),
 }
 
 pub async fn take(ctx: &Ctx, input: Input, take: Take) -> Res<Input> {
@@ -628,7 +628,7 @@ impl Untaring<'_> {
                     return Ok(());
                 }
             };
-            self.goes = Goes::To(Pen::on(ctx, &to, over, piece(&to)).await);
+            self.goes = Goes::To(Box::new(Pen::on(ctx, &to, over, piece(&to)).await));
         }
         if take.tells {
             self.rows.push(shown);

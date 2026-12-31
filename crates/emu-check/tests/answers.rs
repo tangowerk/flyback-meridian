@@ -3,7 +3,7 @@
 use core::task::Poll;
 
 use luneo_beam_emu::answer::{Answer, Bytes, Facts, MOST_ENTRIES, MOST_NAME, MOST_SOUND, MOST_TEXT, Report};
-use luneo_beam_emu::{Error, JOURNAL, MOST, OPTIONS, PIECE, System, Video, Wish};
+use luneo_beam_emu::{Error, JOURNAL, MOST, PIECE, System, Video, WITHIN, Wish};
 use luneo_beam_home::{Entry, Fault, Kind};
 
 fn put(value: &impl Answer) -> Vec<u8> {
@@ -41,13 +41,13 @@ fn faults() -> Vec<Fault> {
 fn wishes() -> Vec<Wish> {
     vec![
         Wish::Names, Wish::Journal, Wish::Time, Wish::Notes, Wish::Note("Grüße".into()), Wish::Call { host: "a.example".into(), port: 8000 }, Wish::Say { call: 3, data: vec![1; 9] },
-        Wish::Take { call: 3, len: PIECE }, Wish::HangUp(u32::MAX), Wish::Secure { host: "a.example".into(), port: 443 }, Wish::Noise,
+        Wish::Take { call: 3, len: PIECE }, Wish::HangUp(u32::MAX), Wish::Secure { host: "a.example".into(), port: 443 }, Wish::Noise, Wish::Dial("bbs.example:6400".into()),
         Wish::Read { file: "a.adf".into(), from: 5, len: MOST }, Wish::Write { file: JOURNAL.into(), from: 512, data: vec![3; 512] },
     ]
 }
 
 fn report(wish: Option<Wish>, done: Result<bool, Error>) -> Report {
-    let mut options = [None; OPTIONS];
+    let mut options = [None; WITHIN];
     options[1] = Some(3);
     let facts = Facts { starting: true, failed: Some("no".into()), drives: 2, inside: Default::default(), has_disk: true, screen: Some("288p50"), over: false, stuck: true, file: Some("b".into()), options };
     Report { done, video: Some(Video { width: 768, height: 576, clock: 50, ticks: 1 }), count: 1, sound: (0..960).map(|n| [n, -n]).collect(), wish, content: true, facts, used: 9 }

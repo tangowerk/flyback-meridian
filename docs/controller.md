@@ -5,7 +5,7 @@ What you choose holds for both controllers.
 
 ## Two players
 
-The first controller that is plugged in is player 1, the next one player 2. Both work the menu: Guide, Start and Select together, and all the rest.
+The first controller that is plugged in is player 1, the next one player 2. Both work the menu: Guide, or Start and Select together, opens it at the left edge; the arrows, A and B, and LB and RB for the menu before and after. [More about it](screen.md#the-menu).
 
 Who is pulled out and put back has the old place again, also when both were out and come back in the other order. Two of the same kind are told apart by their sockets.
 After a minute the place is forgotten: whoever is plugged in then gets the first one that is free. A third controller has no place until one of the two is pulled out and a button is
@@ -18,7 +18,7 @@ pressed on the third.
 | NES | the first socket | the second one, where a game for the light gun has the gun |
 | PC | presses keys, see below | presses the same keys |
 
-*Joystick in port 2* in the menu of a game swaps the two ports, for games that want it the other way round. It is for this
+*Joystick in port 2*, or *You are player 1* where there are no numbered ports, in the menu of a game swaps the two, for games that want it the other way round. It is for this
 game, also after a reset or when a state of it is loaded; a game that is started has the ports as in the table. The arrows and right Ctrl of a keyboard are player 1.
 
 ## Which ones work
@@ -49,6 +49,8 @@ does the same. Beam's warning about the current of all devices counts what they 
 Not at all: the PlayStation 3's controller, the Xbox 360's receiver, and other receivers that don't behave as one of these.
 
 ## Without a cable
+
+Nothing has to be typed: *Bluetooth* in the menu *Beam* switches it on, pairs, and forgets a device again. In the shell it is `bluetooth`.
 
 By Bluetooth: the Xbox controllers since 2021 with their current firmware (tried with one of the Xbox Series X|S: all buttons and sticks, also in a game, and it comes back by itself after a restart or after it was switched off), those of the PlayStation 4 and 5, of the Switch and most of 8BitDo
 (**not tried with real ones yet**), Apple's Magic Keyboard with Touch ID (tried), and other keyboards and mice of both kinds of Bluetooth (**not tried with real ones yet**, either). Six devices can be connected at once. No lights, no rumble, no gyroscope.

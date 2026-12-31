@@ -34,6 +34,7 @@ mod info;
 mod keys;
 mod less;
 mod marks;
+mod menus;
 mod more;
 mod net;
 mod pack;
@@ -42,6 +43,7 @@ mod parse;
 mod outlet;
 mod patch;
 mod path;
+mod phone;
 mod purse;
 mod rare;
 mod regex;
@@ -303,6 +305,11 @@ impl Shell {
         let port = self.port.borrow();
         let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle) || port.stage.as_ref().is_some_and(orrery::Stage::is_idle);
         self.job.is_some() && !waits || self.tidy.is_some() || !self.waiting.is_empty()
+    }
+
+    /// How many bytes of the stack scripts may use, for whoever has more or less than the kernel.
+    pub fn set_stack(&mut self, most: usize) {
+        self.port.borrow_mut().stack.most = most;
     }
 
     /// Lines of text on the screen: below the bar, and on all of it.
@@ -750,8 +757,12 @@ impl Shell {
             let mut port = self.port.borrow_mut();
             port.since = if port.since == 0 { port.now } else { port.since };
         }
+        self.port.borrow_mut().stack.begin();
         if let Some(job) = self.job.as_mut().filter(|_| !still) {
-            let done = job.flow.as_mut().poll(context);
+            let mut done = job.flow.as_mut().poll(context);
+            if core::mem::take(&mut self.port.borrow_mut().stack.is_out) && done.is_pending() {
+                done = Poll::Ready(Err(script::TOO_DEEP.into()));
+            }
             self.publish(world);
             if let Poll::Ready(result) = done {
                 self.finish(result);
@@ -930,7 +941,9 @@ impl Shell {
         if !job.far && !job.elsewhere && !job.startup {
             let port = self.port.borrow();
             let is_lengthy = port.since > 0 && port.now >= port.since + LENGTHY;
-            self.event = if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
+            // A busy tone says enough.
+            let is_told = port.phone.as_ref().is_some_and(phone::Phone::rings_on);
+            self.event = if is_told { None } else if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
         }
         if let Err(why) = result {
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
@@ -956,6 +969,7 @@ impl Shell {
         port.stage = None;
         port.bells.clear();
         (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
+        port.phone = port.phone.take().filter(phone::Phone::rings_on);
         port.scripts.clear();
         port.farewell.clear();
         if core::mem::take(&mut port.pairing) {
@@ -1056,6 +1070,7 @@ impl Shell {
             self.answers.slow.hurry(id);
         }
         let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, ..Ctx::default() };
+        self.port.borrow_mut().far = next.far;
         let state = self.state.clone();
         let flow: Flow<Res<()>> = match next {
             Waiting { startup: true, line, .. } => Box::pin(script::startup(ctx, state, line)),
@@ -1071,6 +1086,7 @@ impl Shell {
         self.answers.hurry();
         if let Some(job) = &mut self.job {
             job.far = self.far;
+            self.port.borrow_mut().far = self.far;
         }
     }
 
@@ -1172,7 +1188,7 @@ impl Shell {
         if self.is_bar_open() {
             return self.bar_key(key);
         }
-        if self.keep_for_page(key) {
+        if self.keep_for_page(key) || key != Key::Ctrl('c') && phone::skip(&mut self.port.borrow_mut()) {
             return;
         }
         // Any key ends the report of the start; only letters are meant for the line.
@@ -1311,6 +1327,9 @@ impl Shell {
     }
 
     fn write_button(&mut self, button: Button) {
+        if phone::skip(&mut self.port.borrow_mut()) {
+            return;
+        }
         let key = match button {
             Button::Up => Key::Up { shift: false },
             Button::Down => Key::Down { shift: false },

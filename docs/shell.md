@@ -3,7 +3,7 @@
 What the device shows after the start is a line to type into, as on a home computer of old. This page is for whoever sees it for the first time.
 On the device `help` has all commands on one page, `help files` a line for each command of a group, `help cp` or `cp --help` how one is used: all its options and two examples.
 
-Nobody has to type: the menu bar at the top has *Games* and *Apps*, also for a remote or a controller (menu key, arrows, OK), and what the shell answers can be walked through with the arrows and OK.
+Nobody has to type: the menu has *Games* and *Apps*, at the top for a mouse and a keyboard, at the left edge for a remote or a controller (menu key, arrows, OK), and what the shell answers can be walked through with the arrows and OK.
 
 ## First steps
 
@@ -18,9 +18,10 @@ run gal             # start the only game whose name begins like that
 - **Ctrl+C** stops whatever takes too long.
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
-- `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard 2` is for a US keyboard, `keyboard 1` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set system-sound off`, `quiet` or `normal`: how loud Beam itself is when [something happens](screen.md#sound), `sound` lets you hear it. `baud off`, `300`, `1200`, `2400` or `9600`: how fast text [comes in](screen.md#sound) on the screen. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
+- `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, large and small). Pictures that are only 256 or 320 wide always have 40.
+- `keyboard US` is for a US keyboard, `keyboard German` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set system-sound off`, `quiet` or `normal`: how loud Beam itself is when [something happens](screen.md#sound), `sound` lets you hear it. `set modem-sound off`, `on` or `all`: whether `telnet` and `dial`, or `ssh` as well, sound like a modem. `baud off`, `300`, `1200`, `2400` or `9600`: how fast text [comes in](screen.md#sound) on the screen. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect tube`: how games look, `off` is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
+- `menu` names all pages of the menu, `menu sound` opens one. `mode` shows the modes of the picture, `mode 288p50` puts one on trial for 15 seconds, as the page does.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
 ## With a mouse, or without
@@ -121,7 +122,9 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 | `ps`, `top`, `kill gal` | what is at work, the same every two seconds, end a game or an app at once, without a state |
 | `disk 2` | the second disk, when a game asks for it |
 | `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound`, `run-ahead` and `interlace` at once; `as set`: as `set drive-sound`, or the menu for the other two, says for all games) |
-| `reset` | from the beginning |
+| `reset` | from the beginning, with its disks as the game left them; `reset new` takes these as they are in their files |
+| `fast`, `rewind` | faster than time until `fast` once more, back by 10 seconds |
+| `port 1` | the first player's joystick into port 1, or 2 |
 
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
 another open one, and `save` or `load` alone shows what there is. *Undo* in the menu under *Load state* takes back a `load`, too.
@@ -138,7 +141,7 @@ More about pairing, BBS systems and safety: [network.md](network.md).
   A question that the shell asked in a terminal ends with its connection. While one is open, `ssh ADDRESS COMMAND` says so after a second and ends with 1.
 - **From here to a computer**: `ssh user@name`. `ssh key` shows the key that has to be let in there.
 - **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
-  `dial name` calls.
+  `dial name` calls. You hear the modems meanwhile, [unless you don't want to](network.md#bbs-systems).
 - **Files from the web**: `wget http://nas/new.d64` keeps one, `curl -s http://nas/list.txt | head 5` shows one; `-o` says the name, `-L` goes on if the server leads elsewhere, `-d` sends a form. Both know
   http and [https](https.md), and there is no switch to accept a wrong certificate. Whoever types an address may call devices at home, too; a server out there can't lead to them.
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.

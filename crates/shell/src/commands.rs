@@ -5,6 +5,7 @@ use crate::{
     filters::{self, Cut, Find, Tee, Test, Tr, Uniq, Wanted},
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
+    menus,
     bytes, history, info, less, marks, more,
     pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
@@ -26,7 +27,7 @@ use crate::{
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, string::String, vec, vec::Vec};
 use core::{future::{Future, poll_fn}, iter::Peekable, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_games::OneOf;
-use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Where, Wish, Zone};
+use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Where, Zone};
 use luneo_beam_systems::{System, is_zip};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
@@ -61,7 +62,7 @@ const GROW: &[&str] = &["Not now", "Restart and do it"];
 const LOSE: &[&str] = &["Not now", "Switch off anyway"];
 const ERASE: &[&str] = &["Remove", "Keep"];
 
-struct Args {
+pub struct Args {
     command: &'static str,
     /// Its options, each with its value.
     flags: table::Flags,
@@ -93,11 +94,11 @@ impl Args {
     }
 
     /// All words as one name, also without quotes, for whoever takes only one.
-    fn name(&self) -> Option<String> {
+    pub fn name(&self) -> Option<String> {
         (!self.words.is_empty()).then(|| self.texts().join(" "))
     }
 
-    fn at_most(&self, n: usize) -> Res<()> {
+    pub fn at_most(&self, n: usize) -> Res<()> {
         if self.words.len() > n { Err(format!("{}: too many words. {}", self.command, self.usage())) } else { Ok(()) }
     }
 
@@ -799,15 +800,22 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(say(format!("{name} {} {when}", option.said(at))))
         }
         "reset" => {
-            args.at_most(0)?;
-            ctx.now(|w| w.reset()).await.map_err(|_| "reset: nothing is running")?;
+            args.at_most(1)?;
+            let new_disk = match args.name().as_deref() {
+                None => false,
+                Some("new") => true,
+                Some(_) => return Err(format!("reset: only new can stand behind it. {}", args.usage())),
+            };
+            ctx.now(move |w| w.reset(new_disk)).await.map_err(|_| "reset: nothing is running")?;
             Ok(none())
         }
-        "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
-        "telnet" => crate::call::telnet(ctx, args.flags, args.words, false).await.map(|()| none()),
+        "menu" | "mode" | "port" | "fast" | "rewind" | "pads" => Box::pin(menus::run(ctx, command, args)).await,
+        // These are large, and every command within a command would have the room for them on its stack.
+        "dial" => Box::pin(crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last)).await,
+        "telnet" => Box::pin(crate::call::telnet(ctx, args.flags, args.words, None)).await.map(|()| none()),
         "allow" => allow(ctx, &args.texts()).await,
         "bluetooth" => Ok(say_all(crate::bluetooth::bluetooth(ctx, &args.texts()).await?)),
-        "ssh" => match crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, false).await? {
+        "ssh" => match Box::pin(crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, None)).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
         },
@@ -853,14 +861,6 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
                 return Err(format!("intro: {} has the screen. freeze stops it for a while", guest.title));
             }
             ctx.now(|w| w.intro()).await;
-            Ok(none())
-        }
-        "pads" => {
-            args.at_most(0)?;
-            if let Some(guest) = ctx.now(|w| w.guest()).await.filter(|g| !g.frozen) {
-                return Err(format!("pads: {} has the screen. freeze stops it for a while", guest.title));
-            }
-            ctx.now(|w| w.wish(Wish::Pads)).await;
             Ok(none())
         }
         "receive" => {
@@ -1421,7 +1421,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             let (app, may) = (String::from(*app), if *said == "ask" { None } else { Some(*said == "yes") });
             let known = ctx.now(move |w| {
                 let door = w.door();
-                let known = door.apps.iter().any(|a| path::same(a, &app));
+                let known = door.callers().iter().any(|a| path::same(a, &app));
                 if known {
                     door.set_pass(&app, may);
                 }
@@ -1435,7 +1435,7 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     }
     let all = ctx.now(|w| {
         let door = &*w.door();
-        door.apps.iter().map(|a| (a.clone(), door.may_call(a))).collect::<Vec<_>>()
+        door.callers().into_iter().map(|a| (door.may_call(&a), a)).map(|(may, a)| (a, may)).collect::<Vec<_>>()
     });
     let all = all.await;
     if all.is_empty() {
@@ -2137,7 +2137,8 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
         }
     };
     if crate::story::is_one(&found) {
-        crate::story::play(ctx, &found).await?;
+        // Not in this one: a command within a command would take its room on the stack as well.
+        alloc::boxed::Box::pin(crate::story::play(ctx, &found)).await?;
         return Ok(none());
     }
     // The file of an app: the system knows whether it is one that it can start.
@@ -2474,7 +2475,7 @@ async fn ask_keyboard(ctx: &Ctx) -> Res<Input> {
     let which = ctx.ask("Which keyboard do you have?".into(), &["German", "US"]).await;
     ctx.port.borrow_mut().optional = false;
     ctx.now(move |w| w.set("keyboard", 1 + which as i32)).await.map_err(|f| format!("keyboard: {f}"))?;
-    Ok(say(if which == 0 { "A German one. keyboard 2 makes it a US one." } else { "A US one. keyboard 1 makes it a German one." }))
+    Ok(say(if which == 0 { "A German one. keyboard US makes it a US one." } else { "A US one. keyboard German makes it a German one." }))
 }
 
 async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
@@ -2494,7 +2495,7 @@ async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
     };
     let word = now.words.iter().position(|w| w.eq_ignore_ascii_case(value)).map(|i| now.min + i as i32);
     let value = match value {
-        _ if !now.words.is_empty() => word,
+        _ if word.is_some() => word,
         "on" if (now.min, now.max) == (0, 1) => Some(1),
         "off" if (now.min, now.max) == (0, 1) => Some(0),
         v => match v.strip_prefix('-') {

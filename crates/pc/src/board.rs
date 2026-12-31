@@ -1,6 +1,6 @@
 //! What is around the processor: which address and which port belongs to whom, and who has to be looked after next.
 
-use alloc::vec::Vec;
+use alloc::{boxed::Box, vec::Vec};
 
 use luneo_beam_pc486::{Bus, Map, Planes, kept};
 
@@ -9,6 +9,7 @@ use crate::disk::Disk;
 use crate::dma::Dma;
 use crate::interrupts::Interrupts;
 use crate::keyboard::Keyboard;
+use crate::serial::{self, Serial};
 use crate::sound::Sound;
 use crate::timer::{Timer, Wave};
 use crate::vga::{self, Vga};
@@ -36,9 +37,10 @@ pub struct Board {
     fast_a20: bool,
     reset: bool,
     pub said: Option<Vec<u8>>,
+    pub serial: Option<Box<Serial>>,
 }
 
-kept!(Board { speed ram interrupts timer dma keyboard clock disk has_disk vga sound speaker fast_a20 reset; said });
+kept!(Board { speed ram interrupts timer dma keyboard clock disk has_disk vga sound speaker fast_a20 reset; said serial });
 
 impl Board {
     pub fn new(config: &Config, ram: usize) -> Self {
@@ -73,6 +75,7 @@ impl Board {
             fast_a20: false,
             reset: false,
             said: None,
+            serial: config.modem.then(|| Box::new(Serial::new(config.speed.rate()))),
         }
     }
 
@@ -96,7 +99,7 @@ impl Board {
     /// When somebody has to look at the devices again.
     pub fn next(&self, now: u64) -> u64 {
         let clock = self.clock.next().saturating_mul(crate::timer::RATE as u64) / clock::RATE as u64;
-        self.timer.next().min(clock.saturating_add(1)).saturating_mul(self.speed).min(self.sound.next()).clamp(now + 1, now + STEP * self.speed)
+        self.timer.next().min(clock.saturating_add(1)).saturating_mul(self.speed).min(self.sound.next()).min(self.serial.as_ref().map_or(u64::MAX, |s| s.next())).clamp(now + 1, now + STEP * self.speed)
     }
 
     /// All devices up to now, and their lines.
@@ -115,6 +118,10 @@ impl Board {
         self.interrupts.line(8, asks);
         self.disk.advance(micros);
         self.interrupts.line(14, self.disk.asks());
+        if let Some(serial) = &mut self.serial {
+            serial.advance(now);
+            self.interrupts.line(4, serial.asks());
+        }
         if coprocessor {
             self.interrupts.pulse(13);
         }
@@ -156,6 +163,11 @@ impl Board {
             }
             0x388..=0x38B => self.sound.read_chip(port, now),
             0x3B0..=0x3DF => self.vga.input(port, now),
+            serial::PORT..=0x3FF if let Some(serial) = &mut self.serial => {
+                let v = serial.read(port, now);
+                self.interrupts.line(4, serial.asks());
+                v
+            }
             0x402 if self.said.is_some() => 0xE9,
             _ => 0xFF,
         }
@@ -215,6 +227,13 @@ impl Board {
                 return port == 0x22C;
             }
             0x388..=0x38B => self.sound.write_chip(port, v, now),
+            serial::PORT..=0x3FF => {
+                if let Some(serial) = &mut self.serial {
+                    serial.write(port, v, now);
+                    self.interrupts.line(4, serial.asks());
+                    return true;
+                }
+            }
             0x402 => {
                 if let Some(said) = &mut self.said {
                     said.push(v);

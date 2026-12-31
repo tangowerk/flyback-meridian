@@ -76,6 +76,7 @@ Options are the usual ones, not all: `help sort` tells which.
 - `set` alone shows the settings of the device, and `set volume 40` changes one; `declare` shows the values. In a script `set a b` is `set -- a b`, unless `a` is the name of a setting.
 - `exec > file` and `exec 3> file` at the prompt count only for their line.
 - `read -d ''` takes a line in a loop behind `find -print0`, where a name is a line, and a text that is only for it as a whole.
+- Two in one line who write behind the end of the same file (`{ echo a; awk '... print >> "x"'; } >> x`) lose nothing, but their lines may change places. Two who begin it anew: the second one hears that it is being written.
 - What runs with `>` has its own `exec`: `{ exec > a; } > b` leads nobody else into `a`.
 - `rm`, `cp` and `mv` ask at the prompt before something is lost. In a script they don't, but with `-i`.
 - `wc` alone at the prompt says a sentence (`5 lines  6 words  30 bytes`); in front of a pipe, in a script or with an option it has the usual numbers.
@@ -85,5 +86,5 @@ Options are the usual ones, not all: `help sort` tells which.
 
 ## Limits
 
-Everything has one, because there is no disk that memory could go to: 256 KB for a value, 4 MB for all, 100 functions or scripts inside each other. `awk` has 3.5 MB for its values, 20000 fields
+Everything has one, because there is no disk that memory could go to: 256 KB for a value, 4 MB for all, 100 functions or scripts inside each other, fewer if they call each other in long pipes. `awk` has 3.5 MB for its values, 20000 fields
 in a line and 200 functions inside each other. `sort`, `tac` and `diff` take 10000 lines, `ed` 20000 with 2 MB, `patch` 60000. Lines of more than 1000 letters are split by all but `sed`, `awk`, `diff` and the like.

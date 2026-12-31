@@ -2,7 +2,7 @@
 
 use crate::{
     path,
-    safe::Writer,
+    safe::{Behind, Writer, is_far},
     text,
     work::{Ctx, Found, NULL, Out, Res, Tag, Target, Thing, pause, says},
 };
@@ -1075,7 +1075,14 @@ pub async fn store(ctx: &Ctx, mut input: Input, typed: &str, append: bool) -> Re
     }
     match found {
         Some(f) if f.entry.kind == Kind::Value => store_value(ctx, input, &path).await,
-        Some(f) if append => store_behind(ctx, input, &path, f.entry.size).await,
+        found if append && (found.is_some() || !is_far(&path)) => {
+            let mut to = Behind::on(ctx, &path, found.map(|f| f.entry.size)).map_err(|f| says(&path, &f))?;
+            let done = store_behind(input, &path, &mut to).await;
+            if done.is_err() {
+                to.give_up().await;
+            }
+            done
+        }
         found => {
             let mut to = Writer::on(ctx, &path, found.is_some()).await;
             let done = store_all(input, &path, &mut to).await;
@@ -1109,15 +1116,13 @@ async fn store_all(mut input: Input, path: &str, to: &mut Writer) -> Res<()> {
     }
 }
 
-async fn store_behind(ctx: &Ctx, mut input: Input, path: &str, mut at: u64) -> Res<()> {
+async fn store_behind(mut input: Input, path: &str, to: &mut Behind) -> Res<()> {
     loop {
         let data = piece(&mut input).await?;
         if data.is_empty() {
-            return Ok(());
+            return to.finish().await.map_err(|f| says(path, &f));
         }
-        let len = data.len() as u64;
-        ctx.write(path, at, data).await?;
-        at += len;
+        to.write(data).await.map_err(|f| says(path, &f))?;
     }
 }
 

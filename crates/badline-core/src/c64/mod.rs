@@ -2151,4 +2151,14 @@ impl C64 {
         self.apply_clock(false);
         Ok(())
     }
+
+    /// The modem and the time that it goes by, for whoever has the network. Nothing if none is plugged in.
+    pub fn with_modem(&mut self, f: &mut dyn FnMut(&mut luneo_beam_modem::Modem, u64)) {
+        let now = self.cpu.cycles;
+        if let Some(modem) = &mut self.bus.modem {
+            f(&mut modem.hayes, now);
+            modem.after(now);
+            self.bus.tape_sync();
+        }
+    }
 }

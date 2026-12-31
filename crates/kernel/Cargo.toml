@@ -218,3 +218,9 @@ opt-level = "s"
 
 [profile.release.package.luneo-beam-bluetooth]
 opt-level = "z"
+
+[profile.release.package.luneo-beam-modem]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-synth]
+opt-level = "s"

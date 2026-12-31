@@ -46,7 +46,7 @@ impl core::fmt::Debug for Share {
 /// Whether an app may use the network, as a person has said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pass {
-    /// As its folder is called.
+    /// As its folder is called. A game whose machine has a modem: the system's folder, a slash and its name.
     pub app: String,
     pub may: bool,
 }
@@ -116,6 +116,12 @@ impl Door {
     /// Whether this app may use the network. `None`: nobody has said anything yet.
     pub fn may_call(&self, app: &str) -> Option<bool> {
         self.passes.iter().find(|p| p.app.eq_ignore_ascii_case(app)).map(|p| p.may)
+    }
+
+    /// All that have asked for the network or may do so: apps, and games with a modem that a person has answered.
+    pub fn callers(&self) -> Vec<String> {
+        let games = self.passes.iter().map(|p| &p.app).filter(|p| p.contains('/'));
+        self.apps.iter().chain(games).cloned().collect()
     }
 
     /// `None`: it asks again.

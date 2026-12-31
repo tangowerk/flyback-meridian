@@ -35,6 +35,7 @@ use luneo_beam_home::{Fault, Ink, Kind, Line};
 const DEEPEST: usize = 100;
 /// How many of these the shell inside `awk` counts for.
 const INSIDE: usize = 10;
+pub const TOO_DEEP: &str = "too many things inside each other";
 /// Steps that need no turn of their own, until there is one all the same.
 const STEPS: u32 = 24;
 /// So many letters are as much work as a step.
@@ -494,8 +495,12 @@ impl Env {
             (Errors::Null, _) => (),
             (Errors::File(path), _) => {
                 let reads = take(&mut self.port.borrow_mut().reads);
-                let _ = streams::store(&ctx, Fixed::row(line), path, true).await;
+                let done = streams::store(&ctx, Fixed::row(line.clone()), path, true).await;
                 self.port.borrow_mut().reads = reads;
+                // Better there than nowhere.
+                if done.is_err() {
+                    ctx.out(Out::Lines(vec![line]));
+                }
             }
             (Errors::Pipe(pipe), _) | (Errors::Out, Some(pipe)) => pump(pipe, Fixed::row(line)).await.unwrap_or(()),
             (Errors::Elsewhere, _) => {
@@ -545,6 +550,7 @@ async fn pump(pipe: &Pipe, mut input: Input) -> Res<()> {
 
 /// Commands whose words go on through a pipe: they run as far as somebody asks for more.
 struct Running {
+    env: Env,
     going: Option<Going>,
     pipe: Pipe,
     end: Rc<Cell<Flow>>,
@@ -552,6 +558,8 @@ struct Running {
     waits: bool,
     /// Where it goes if nobody has asked for anything before it is dropped.
     late: Option<Late>,
+    /// It was too much for the stack, and only says so.
+    ends: bool,
 }
 
 type Late = Rc<RefCell<Vec<(Going, Pipe)>>>;
@@ -565,10 +573,12 @@ impl Drop for Running {
 }
 
 /// `{ echo a > b; } | true`: nobody has read, but it was meant to be done. It ends where it says something that nobody hears.
-async fn catch_up(late: &Late) {
+async fn catch_up(port: &RefCell<Port>, late: &Late) {
     loop {
         let Some((mut going, pipe)) = late.borrow_mut().pop() else { return };
-        poll_fn(|cx| if going.as_mut().poll(cx).is_ready() || !pipe.borrow().is_empty() { Poll::Ready(()) } else { Poll::Pending }).await;
+        // The stack may be too short for one of them here: it ends, too.
+        let out = || take(&mut port.borrow_mut().stack.is_out);
+        poll_fn(|cx| if going.as_mut().poll(cx).is_ready() || !pipe.borrow().is_empty() || out() { Poll::Ready(()) } else { Poll::Pending }).await;
     }
 }
 
@@ -583,7 +593,7 @@ impl Running {
         let pipe = Pipe::default();
         env.into = file.map(|f| (env.ctx().whole(f), pipe.clone())).or(env.into);
         let env = Env { sink: Some(pipe.clone()), file: None, talks: false, ..env };
-        Self { going: Some(make(env)), pipe, end: Rc::new(Cell::new(Flow::Next)), waits: false, late: None }
+        Self { env: env.clone(), going: Some(make(env)), pipe, end: Rc::new(Cell::new(Flow::Next)), waits: false, late: None, ends: false }
     }
 }
 
@@ -597,11 +607,23 @@ impl Stream for Running {
             if core::mem::take(&mut self.waits) {
                 return Poll::Pending;
             }
-            if let Some(going) = &mut self.going
+            let port = self.env.port.clone();
+            // What `( )` and the like have changed goes with them. Others leave it to whoever is around them.
+            let is_short = self.env.apart && !self.ends && port.borrow().stack.is_short();
+            if let Some(going) = self.going.as_mut().filter(|_| !is_short)
                 && let Poll::Ready(flow) = going.as_mut().poll(cx)
             {
                 self.end.set(flow);
                 self.going = None;
+            }
+            if is_short || self.env.apart && !self.ends && core::mem::take(&mut port.borrow_mut().stack.is_out) {
+                self.ends = true;
+                let env = self.env.clone();
+                self.going = Some(Box::pin(async move {
+                    env.report(TOO_DEEP.into()).await;
+                    Flow::Exit
+                }));
+                return Poll::Pending;
             }
             self.waits = self.going.is_some() && !self.pipe.borrow().is_empty();
             match self.pipe.borrow_mut().pop_front() {
@@ -702,10 +724,12 @@ pub async fn capture(env: &Env, list: Rc<List>) -> Res<String> {
 
 #[inline(never)]
 fn run(mut env: Env, list: Rc<List>) -> Going {
-    Box::pin(async move {
+    let port = env.port.clone();
+    let mut begun = false;
+    let mut going = Box::pin(async move {
         env.depth += 1;
-        if env.depth > DEEPEST {
-            env.report("too many things inside each other".into()).await;
+        if env.depth > DEEPEST || env.port.borrow().stack.is_short() {
+            env.report(TOO_DEEP.into()).await;
             return Flow::Exit;
         }
         for chain in list.iter() {
@@ -731,7 +755,15 @@ fn run(mut env: Env, list: Rc<List>) -> Going {
             }
         }
         Flow::Next
-    })
+    });
+    Box::pin(poll_fn(move |cx| {
+        // What reads a pipe may be further down now than when this began.
+        if core::mem::replace(&mut begun, true) && port.borrow().stack.is_short() {
+            port.borrow_mut().stack.is_out = true;
+            return Poll::Pending;
+        }
+        going.as_mut().poll(cx)
+    }))
 }
 
 async fn pipeline(env: &Env, p: &Pipeline) -> Flow {
@@ -793,7 +825,7 @@ async fn stages(env: &Env, p: &Pipeline) -> Res<Flow> {
     }
     let flow = close(env, last.clone(), input).await;
     if !late.borrow().is_empty() && flow == Ok(Flow::Next) {
-        catch_up(&late).await;
+        catch_up(&env.port, &late).await;
     }
     if env.state.borrow().all_count && env.state.borrow().status == 0 && let Some(code) = states.iter().rev().map(|s| s.borrow().status).find(|s| *s != 0) {
         env.status(code);

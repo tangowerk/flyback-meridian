@@ -97,10 +97,14 @@ pub struct Fake {
     pub opened: Vec<Mount>,
     /// Writes something else than it was told.
     pub garbles: bool,
+    /// The controllers of what is in front belong to players, not to ports.
+    pub players: bool,
     /// Files with this in their name are different once the disk was doubted.
     pub loses: Option<&'static str>,
     /// What was heard, and whether that was only to try it.
     pub sounds: Vec<(Event, bool)>,
+    /// What plays.
+    pub voice: Option<Box<dyn Voice>>,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -186,8 +190,10 @@ impl Fake {
             mounts: Vec::new(),
             opened: Vec::new(),
             garbles: false,
+            players: false,
             loses: None,
             sounds: Vec::new(),
+            voice: None,
             written: None,
         }
     }
@@ -717,9 +723,9 @@ impl World for Fake {
         Ok(())
     }
 
-    fn reset(&mut self) -> Result<(), Fault> {
+    fn reset(&mut self, new_disk: bool) -> Result<(), Fault> {
         self.guest.as_ref().ok_or(Fault::NoGuest)?;
-        self.resets += 1;
+        self.resets += if new_disk { 100 } else { 1 };
         Ok(())
     }
 
@@ -750,7 +756,7 @@ impl World for Fake {
     fn menus(&self) -> Menus {
         let app = |folder, title, for_files| bar::App { folder, title, for_files };
         let runs = self.guest.is_some();
-        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2), disks: self.disks.is_some(), options: !self.options.is_empty(), machines: false, buttons: false, hurry: runs.then_some(false) }
+        Menus { apps: vec![app("ringlet", "Ringlet", false), app("player", "Music player", true)], app: None, states: runs, port: runs.then_some(2 - self.players as u8), players: self.players, disks: self.disks.is_some(), options: !self.options.is_empty(), machines: false, buttons: false, hurry: runs.then_some(false) }
     }
 
     fn wish(&mut self, wish: Wish) {
@@ -796,8 +802,17 @@ impl World for Fake {
         self.sounds.push((event, trial));
     }
 
+    fn play(&mut self, voice: Box<dyn Voice>) -> bool {
+        self.voice = Some(voice);
+        true
+    }
+
     fn settings(&self) -> &'static [&'static str] {
         &["volume", "keyboard", "brightness", "scanlines", "drive-sound", "show-mode"]
+    }
+
+    fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
+        (vec![("288p50", 5008), ("576i50", 5000)], Some(0))
     }
 
     fn outputs(&self) -> (bool, bool) {
@@ -830,12 +845,21 @@ impl Desk {
         // Nobody comes back for what was asked before.
         let world = Fake { alone: true, waits: Default::default(), ..world };
         let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0 };
+        // Without the compiler's best each call needs many times as much: the tests have threads for that.
+        if cfg!(debug_assertions) {
+            desk.shell.set_stack(100 << 20);
+        }
         desk.settle();
         desk
     }
 
     pub fn turn(&mut self) {
         self.now += 1000;
+        if let Some(voice) = &mut self.world.voice
+            && !(0..48).all(|_| voice.next().is_some())
+        {
+            self.world.voice = None;
+        }
         self.shell.time(self.now);
         self.shell.turn(&mut self.world, self.columns);
     }
