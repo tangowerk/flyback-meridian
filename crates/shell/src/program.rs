@@ -34,6 +34,9 @@ const KEPT: usize = 4;
 const MOST_KEPT: usize = 4 << 20;
 /// Of what it said, for a screen that only begins now.
 const MOST_SAID: usize = 4096;
+/// Bytes for its screen, and lines with what went wrong, in one turn.
+const DRAWN: usize = 1 << 10;
+const COMPLAINTS: usize = 1000;
 /// Pictures of the screen, at most so often.
 const FRAME: u64 = 16_666;
 /// Whoever only asks whether there is something in the pipe leaves time for it to come.
@@ -329,8 +332,8 @@ impl Tool {
         if !self.person[1] {
             return tap.give(Batch::Bytes(bytes)).await;
         }
-        if let Some(screen) = &mut self.screen {
-            return screen.feed(&bytes, self.mode);
+        if self.screen.is_some() {
+            return self.shows(&bytes).await;
         }
         self.said.extend(&bytes);
         let old = self.said.len().saturating_sub(MOST_SAID);
@@ -350,9 +353,21 @@ impl Tool {
         }
     }
 
+    /// On its screen: a few letters may move all of it, so that others have their turn in between.
+    async fn shows(&mut self, bytes: &[u8]) {
+        for (i, piece) in bytes.chunks(DRAWN).enumerate() {
+            if i > 0 {
+                crate::work::pause().await;
+            }
+            if let Some(screen) = &mut self.screen {
+                screen.feed(piece, self.mode);
+            }
+        }
+    }
+
     async fn complains(&mut self, bytes: Vec<u8>) {
-        if self.person[2] && let Some(screen) = &mut self.screen {
-            return screen.feed(&bytes, self.mode);
+        if self.person[2] && self.screen.is_some() {
+            return self.shows(&bytes).await;
         }
         self.errors.extend(bytes);
         let Some(end) = self.errors.iter().rposition(|b| *b == b'\n') else {
@@ -373,7 +388,12 @@ impl Tool {
     async fn tell_errors(&self, bytes: &[u8]) {
         let mut escape = Escape::Text;
         let text: Vec<u8> = bytes.iter().copied().filter(|b| escape.is_text(*b) && *b != b'\r').collect();
-        self.env.complain_all(text::decode(&text).split('\n').map(String::from).collect()).await;
+        for (i, lines) in text::decode(&text).split('\n').collect::<Vec<_>>().chunks(COMPLAINTS).enumerate() {
+            if i > 0 {
+                crate::work::pause().await;
+            }
+            self.env.complain_all(lines.iter().map(|line| String::from(*line)).collect()).await;
+        }
     }
 
     fn set_mode(&mut self, mode: Mode) {

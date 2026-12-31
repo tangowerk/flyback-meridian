@@ -378,3 +378,19 @@ fn it_hears_keys_and_a_line() {
     settle(&mut d);
     assert!(d.world.tools.is_empty());
 }
+
+/// What a program has said in a slice of its time isn't shown in one turn: the sound of a game beside it has to go on.
+#[test]
+fn nobody_waits_for_its_screen() {
+    // Each of them moves the whole screen.
+    let mut d = desk(&[("t", &format!("raw\nout {}end", "\\n".repeat(60_000)))]);
+    d.shell.text("t\n");
+    let shown = |d: &Desk| screen(d).is_some_and(|s| s.iter().any(|row| row.contains("end")));
+    let mut turns = 0;
+    while !shown(&d) {
+        d.turn();
+        turns += 1;
+        assert!(turns < 1000, "never shown");
+    }
+    assert!(turns > 50, "{turns}");
+}
