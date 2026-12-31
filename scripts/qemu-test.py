@@ -3164,6 +3164,59 @@ def test_net():
             assert "PANIC" not in log and "EXCEPTION" not in log
 
 
+ADDRESS_CARD = ROOT / "target/test-address-card.img"
+
+
+def address(again, qmp_path, wait, port):
+    """Another address, that nobody keeps and then somebody does. QEMU only brings keys to 10.0.2.15: what is typed goes on alone until that is back."""
+    if again:
+        # Not from the network: it is there before anybody could have answered.
+        assert wait("address 10.0.2.15/16"), "the kept address isn't there after the start"
+        assert "called kitchen" in wait.log(), "the kept name isn't there after the start"
+    else:
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    time.sleep(0.5)
+    says = sayer(port)
+    if again:
+        said = says("ip")
+        assert re.search(r"address +10.0.2.15/16\nmask +255.255.0.0\ngateway +10.0.2.2\nnames +10.0.2.3\nfrom +fixed\n", said) and "kitchen" in said, said
+        press(*typed("(ip dhcp -k; ip renew; ip get from; hostname -r) >/home/said 2>&1"), ENTER)
+        assert wait("net: 10.0.2.15/24 from the network"), "it isn't asked again"
+        time.sleep(3)
+        said = says("cat /home/said")
+        assert "10.0.2.15/24\ndhcp 10.0.2.2\n" in said, said
+        return
+    said = says("ip")
+    assert "10.0.2.15/24" in said and "DHCP of 10.0.2.2" in said, said
+    _, ask = asker(wait, port)
+    ask("folder|/home", 'Ok("done")')
+    # The line to `nc` would end with the address: what is said goes to a file until the old one is back.
+    commands = "ip set 10.0.2.77 10.0.2.2 10.0.2.3; sleep 2; ip get address; ip get left; ping -c 1 10.0.2.2; ip back; sleep 1; ip get address; ping -c 1 10.0.2.2"
+    press(*typed(f"({commands}) >/home/said 2>&1"), ENTER)
+    assert wait("address 10.0.2.77/24"), "no other address"
+    assert wait("address 10.0.2.15/24", 2), "the old one doesn't come back"
+    time.sleep(3)
+    said = says("cat /home/said")
+    assert re.search(r"^On trial for 120 s: 10.0.2.77/24\n.*\n10.0.2.77/24\n11\d\n", said) and "\nBack to " in said and "\n10.0.2.15/24\n" in said, said
+    assert said.count("1 sent, 1 came back") == 2, said
+    press(*typed("rm /home/said"), ENTER)
+    # The same one in a larger network: the line goes on.
+    said = says("(ip set 10.0.2.15/16 10.0.2.2 10.0.2.3; ip keep; hostname kitchen; sync)", 40)
+    assert "Kept: 10.0.2.15/16" in said, said
+    assert wait("net: address and name are on the card"), "not kept"
+
+
+def test_address():
+    make_card(ADDRESS_CARD)
+    for again in (False, True):
+        log = run("address again" if again else "address", "keys", "ready", functools.partial(address, again), ("-drive", f"if=sd,format=raw,file={ADDRESS_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+    check_card(ADDRESS_CARD)
+
+
 CLASSICS_CARD = ROOT / "target/test-classics-card.img"
 
 
@@ -9792,7 +9845,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -9808,7 +9861,7 @@ make_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}

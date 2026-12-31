@@ -5,6 +5,8 @@
 extern crate alloc;
 
 mod actions;
+mod address;
+mod art;
 mod answers;
 mod aside;
 mod awk;
@@ -20,6 +22,7 @@ mod call;
 mod commander;
 mod commands;
 mod complete;
+mod cpio;
 mod dial;
 mod diff;
 mod disks;

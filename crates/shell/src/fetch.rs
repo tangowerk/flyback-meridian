@@ -27,6 +27,8 @@ const NAME: &str = concat!("luneo-beam/", env!("CARGO_PKG_VERSION"));
 /// So long until somebody is there, and without a word from there.
 const OPEN_US: u64 = 30 * SECOND;
 const SILENT_US: u64 = 60 * SECOND;
+/// For something that is shown at once.
+const BRING_US: u64 = 60 * SECOND;
 /// So much of what came is looked at in one turn: a game beside it needs its sound.
 const PART: usize = 16 << 10;
 /// How often it tells how far it is.
@@ -133,7 +135,9 @@ impl Ask {
 /// Where it goes.
 struct Sink<'a> {
     ctx: &'a Ctx,
-    tap: &'a Tap,
+    tap: Option<&'a Tap>,
+    /// Instead of both: here, and so many bytes at the most.
+    kept: Option<(Vec<u8>, usize)>,
     pen: Option<Pen>,
     name: String,
     quiet: bool,
@@ -146,8 +150,17 @@ struct Sink<'a> {
 impl Sink<'_> {
     async fn give(&mut self, data: Vec<u8>) -> Try<()> {
         self.bytes += data.len() as u64;
+        if let Some((kept, most)) = &mut self.kept {
+            if kept.len() + data.len() > *most {
+                return wrong(63, format!("it is larger than {}", text::size(*most as u64)));
+            }
+            kept.extend(data);
+            return Ok(());
+        }
         let Some(pen) = &mut self.pen else {
-            self.tap.give(Batch::Bytes(data)).await;
+            if let Some(tap) = self.tap {
+                tap.give(Batch::Bytes(data)).await;
+            }
             return Ok(());
         };
         pen.add(&data).await.map_err(|why| Wrong(23, why))?;
@@ -203,8 +216,8 @@ async fn once(ask: &Ask, url: &Url, line: Line, sink: &mut Sink<'_>) -> Try<Opti
         }
         if !seen && let Some(head) = &reader.head {
             seen = true;
-            if ask.heads {
-                sink.tap.give(Batch::Bytes(shown(head))).await;
+            if let Some(tap) = sink.tap && ask.heads {
+                tap.give(Batch::Bytes(shown(head))).await;
             }
             if ask.follows && matches!(head.status, 301 | 302 | 303 | 307 | 308) && let Some(to) = head.get("location") {
                 return url.follow(to).map(|to| Some((head.status, to))).map_err(|why| Wrong(3, format!("{to}: {why}")));
@@ -324,6 +337,16 @@ fn last(url: &Url) -> &str {
     path::name(url.path.split('?').next().unwrap_or_default())
 }
 
+/// What is at an address, for a command that needs it itself. It goes where the address leads, and takes no page that says no.
+pub async fn bring(ctx: &Ctx, address: &str, most: usize) -> Res<Vec<u8>> {
+    let url = Url::parse(address).map_err(|why| format!("{address}: {why}"))?;
+    let until = ctx.port.borrow().now + BRING_US;
+    let ask = Ask { method: "GET".into(), fixed: false, lines: Vec::new(), body: None, follows: true, heads: false, fails: true, until };
+    let mut sink = Sink { ctx, tap: None, kept: Some((Vec::new(), most)), pen: None, name: String::new(), quiet: true, bytes: 0, all: None, told: 0 };
+    fetch(ask, url, &mut sink).await.map_err(|why| why.1)?;
+    Ok(sink.kept.map(|k| k.0).unwrap_or_default())
+}
+
 pub async fn start(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<String>, input: Option<Input>) -> Res<Input> {
     let typed = Typed { wget: command == "wget", flags };
     let usage = |what: &str| format!("{command}: {what} {}", how_to(command));
@@ -380,7 +403,7 @@ pub async fn start(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<St
     let work = Work::on(async move |tap: Tap| {
         let (ctx, several) = (&own, all.len() > 1);
         for each in all {
-            let mut sink = Sink { ctx, tap: &tap, pen: None, name: String::new(), quiet, bytes: 0, all: None, told: 0 };
+            let mut sink = Sink { ctx, tap: Some(&tap), kept: None, pen: None, name: String::new(), quiet, bytes: 0, all: None, told: 0 };
             let result = match each {
                 Ok((url, to)) => get(ask.clone(), url, to, several, &mut sink).await,
                 Err(why) => Err(why),
@@ -460,8 +483,8 @@ async fn get(ask: Ask, url: Url, to: Option<String>, several: bool, sink: &mut S
     }
     result?;
     ctx.settle(&to).await.map_err(|why| Wrong(23, why))?;
-    if !sink.quiet && !ctx.sure {
-        sink.tap.rows(vec![format!("{}, {}", sink.name, text::size(sink.bytes))]).await;
+    if let Some(tap) = sink.tap && !sink.quiet && !ctx.sure {
+        tap.rows(vec![format!("{}, {}", sink.name, text::size(sink.bytes))]).await;
     }
     Ok(())
 }

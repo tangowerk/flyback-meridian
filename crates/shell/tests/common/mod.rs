@@ -87,6 +87,9 @@ pub struct Fake {
     /// Names of sticks: `/usb/NAME`. What was written there and isn't stored yet.
     pub sticks: Vec<String>,
     pub unstored: Vec<String>,
+    /// How often all was stored.
+    pub synced: usize,
+    pub make: Make,
     pub erased: Vec<(u32, Format)>,
     pub home: Where,
     /// What it was set to.
@@ -429,6 +432,8 @@ impl Fake {
             zone: Zone::Utc,
             sticks: Vec::new(),
             unstored: Vec::new(),
+            synced: 0,
+            make: Make::default(),
             erased: Vec::new(),
             home: Where::Card,
             homes: Vec::new(),
@@ -783,6 +788,17 @@ impl World for Fake {
         slowly!(self, "settle {path}");
         self.unstored.clear();
         Poll::Ready(Ok(()))
+    }
+
+    fn sync(&mut self) -> Answer<()> {
+        slowly!(self, "sync");
+        self.synced += 1;
+        self.unstored.clear();
+        Poll::Ready(Ok(()))
+    }
+
+    fn make(&self) -> Make {
+        self.make.clone()
     }
 
     fn doubt(&mut self, path: &str) -> Answer<()> {
@@ -1199,13 +1215,15 @@ pub struct Desk {
     pub world: Fake,
     pub columns: usize,
     pub now: u64,
+    /// What else the main loop does in each turn.
+    pub after: Option<fn(&mut Fake, u64)>,
 }
 
 impl Desk {
     pub fn new(world: Fake, folder: &str, columns: usize) -> Self {
         // Nobody comes back for what was asked before.
         let world = Fake { alone: true, waits: Default::default(), ..world };
-        let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0 };
+        let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0, after: None };
         // Without the compiler's best each call needs many times as much: the tests have threads for that.
         if cfg!(debug_assertions) {
             desk.shell.set_stack(100 << 20);
@@ -1223,6 +1241,9 @@ impl Desk {
         }
         self.shell.time(self.now);
         self.shell.turn(&mut self.world, self.columns);
+        if let Some(after) = self.after {
+            after(&mut self.world, self.now);
+        }
     }
 
     /// Until nothing happens any more, or a question is open.

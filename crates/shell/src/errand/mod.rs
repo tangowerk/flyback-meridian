@@ -1,4 +1,4 @@
-//! Commands of Beam that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `ed`, `patch` and text adventures. All of them are
+//! Commands of Beam that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `ed`, `patch`, `cpio` and text adventures. All of them are
 //! in one program, `/apps/commands.app` (crates/commands), that comes with the kernel as the helper for https does.
 //!
 //! Their code is the same as if they were built in: it has a `Ctx`, a `Port` and a `World`. `there` makes these for them inside of the program, and says with one call of
@@ -22,7 +22,7 @@ use core::{future::poll_fn, task::Poll::{Pending, Ready}};
 pub use luneo_beam_app::COMMANDS as FILE;
 /// Grows with every change of `talk`, or of what the commands expect of each other, and *with every mend of a hole* in one of them or here: the kernel also knows the sums
 /// of files that older updates have brought, and one of those could be put back.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 /// A story isn't a command of its own.
 pub(crate) const STORY: &str = "story";
 

@@ -26,6 +26,8 @@ enum Kind {
     Edits,
     /// `patch`: these, and what is below its folder.
     Patches,
+    /// `cpio`: reads what is named to it, and writes below one folder, or one file.
+    Packs,
     /// These only ask somebody.
     Asks,
     /// Keeps its own files.
@@ -48,6 +50,8 @@ pub struct Leave {
     patterns: VecDeque<(String, String)>,
     /// Where `patch` is at work, or `ftp` after `lcd`.
     folder: String,
+    /// `cpio -o`: the files whose names come.
+    gives: bool,
     /// Where `lcd` leads, if that is there.
     leads_to: Option<String>,
     /// Of a script: a line that goes on in the next piece.
@@ -65,6 +69,7 @@ impl Leave {
         let (kind, own): (_, &[&str]) = match command {
             "ed" => (Kind::Edits, &[]),
             "patch" => (Kind::Patches, &[]),
+            "cpio" => (Kind::Packs, &[]),
             "gopher" | "gemini" => (Kind::Saves, &[places::GOPHER, places::GEMINI]),
             "news" => (Kind::Saves, &[places::NEWS, places::NEWS_READ, places::NEWS_DRAFT]),
             "ftp" => (Kind::Carries, &[]),
@@ -72,17 +77,31 @@ impl Leave {
             STORY => (Kind::Own, &[crate::story::FOLDER]),
             _ => (Kind::Asks, &[]),
         };
-        let folder = job.flags.iter().rfind(|f| kind == Kind::Patches && f.0 == 'd').map_or_else(|| job.folder.clone(), |f| path::whole(&job.folder, &f.1));
-        let words = job.flags.iter().filter(|f| kind != Kind::Patches || f.0 == 'o').map(|f| &f.1).chain(job.words.iter().map(|w| &w.0));
+        let has = |c| job.flags.iter().any(|f| f.0 == c);
+        let mut folder = job.flags.iter().rfind(|f| kind == Kind::Patches && f.0 == 'd' || kind == Kind::Packs && f.0 == 'D').map_or_else(|| job.folder.clone(), |f| path::whole(&job.folder, &f.1));
+        let words = job.flags.iter().filter(|f| match kind {
+            Kind::Patches => f.0 == 'o',
+            Kind::Packs => f.0 == 'F',
+            _ => true,
+        });
+        let words = words.map(|f| &f.1).chain(job.words.iter().filter(|_| kind != Kind::Packs).map(|w| &w.0));
         let mut named: Vec<String> = words.map(|w| path::whole(&job.folder, w)).collect();
         if kind == Kind::Carries {
             // In an address the name may be written in another way.
             named.extend(job.words.iter().filter_map(|w| Address::parse(&w.0).ok()).map(|a| path::whole("/", &a.path)));
         }
-        if !matches!(kind, Kind::Edits | Kind::Patches) {
+        if kind == Kind::Packs {
+            match job.words.first() {
+                _ if has('i') && !has('t') => (),
+                Some(to) if has('p') => folder = path::whole(&folder, &to.0),
+                // Nothing is below no folder.
+                _ => folder.clear(),
+            }
+        }
+        if !matches!(kind, Kind::Edits | Kind::Patches | Kind::Packs) {
             named.push(job.folder.clone());
         }
-        let mut leave = Self { command, kind, own, named, said: VecDeque::new(), patterns: VecDeque::new(), folder, leads_to: None, rest: Vec::new() };
+        let mut leave = Self { command, kind, own, named, said: VecDeque::new(), patterns: VecDeque::new(), folder, gives: has('o') || has('p'), leads_to: None, rest: Vec::new() };
         if kind == Kind::Carries && job.flags.iter().any(|f| f.0 == 'u') {
             // The first one is where they go.
             job.words.iter().skip(1).filter(|w| !w.1).for_each(|w| leave.takes(&w.0));
@@ -206,12 +225,16 @@ impl Leave {
             Kind::Edits => called(path),
             Kind::Patches => {
                 let before = [".orig", ".rej"].iter().find_map(|e| path.strip_suffix(e).or_else(|| path.rsplit_once(".new").and_then(|p| p.0.strip_suffix(e))));
-                let is_below = path::inside(path, &self.folder).is_some_and(|rest| !rest.is_empty()) && !is_beams(path) && !reach::is_short(path);
-                called(path) || before.is_some_and(called) || is_below && (!is_kept(path) || is_kept(&self.folder))
+                called(path) || before.is_some_and(called) || self.is_below(path) && (!is_kept(path) || is_kept(&self.folder))
             }
+            Kind::Packs => self.gives && self.folder.is_empty() && called(path) || self.is_below(path) && (!is_kept(path) || is_kept(&self.folder)),
             Kind::Asks | Kind::Own => false,
             Kind::Saves | Kind::Carries => !is_beams(path) && !reach::is_short(path) && !leads(path) && self.may_touch(path),
         }
+    }
+
+    fn is_below(&self, path: &str) -> bool {
+        !self.folder.is_empty() && path::inside(path, &self.folder).is_some_and(|rest| !rest.is_empty()) && !is_beams(path) && !reach::is_short(path)
     }
 
     /// What Beam starts, or a game or an app keeps, is only for a person who names it, or is there.
@@ -231,12 +254,13 @@ impl Leave {
         }
         let more = match self.kind {
             _ if matches!(deed, Deed::Look | Deed::Read) => return Fault::Other(format!("{} has no business there", self.command)),
-            Kind::Edits | Kind::Patches | Kind::Saves | Kind::Carries if starts(path) => "may not write there, as Beam starts what is there",
-            Kind::Patches | Kind::Saves | Kind::Carries if is_kept(path) => "may not write there, as a game or an app keeps it",
+            Kind::Edits | Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries if starts(path) => "may not write there, as Beam starts what is there",
+            Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries if is_kept(path) => "may not write there, as a game or an app keeps it",
             _ => return Fault::Other(format!("{} has no business there", self.command)),
         };
         Fault::Other(match self.kind {
             Kind::Edits | Kind::Patches => format!("{} {more}, unless you name the file", self.command),
+            Kind::Packs => format!("{} {more}, unless you go into that folder", self.command),
             _ => format!("{} {more}: save it elsewhere, and cp brings it there", self.command),
         })
     }
@@ -250,6 +274,12 @@ impl Leave {
         let may = self.is_own(path) || match (self.kind, deed) {
             (Kind::Edits | Kind::Patches, Deed::Look | Deed::Read) => true,
             (Kind::Edits, Deed::Folder) | (Kind::Asks, _) => false,
+            (Kind::Packs, Deed::Look) => true,
+            // What a person keeps secret there is no business of an archive.
+            (Kind::Packs, Deed::Read) => !is_beams(path) && (self.gives || self.is_named(|n| path::same(n, path)) || self.is_open(path)),
+            (Kind::Packs, Deed::Folder) if !is_beams(path) && path::inside(&self.folder, path).is_some() => true,
+            (Kind::Packs, Deed::Remove) => self.is_open(path) && made.has(path),
+            (Kind::Packs, _) => self.is_open(path),
             (Kind::Edits | Kind::Patches, _) => self.is_open(path),
             (Kind::Own | Kind::Saves, Deed::Look | Deed::Folder) if on_the_way() => true,
             // Somebody has started it with this file.
@@ -278,11 +308,12 @@ impl Leave {
 
     pub fn way(&self, way: &Way) -> bool {
         match way {
-            _ if matches!(self.kind, Kind::Edits | Kind::Patches) || self.command == STORY => false,
+            _ if matches!(self.kind, Kind::Edits | Kind::Patches | Kind::Packs) || self.command == STORY => false,
             // Names of computers.
             Way::Udp(None) | Way::Tcp(_) => true,
             Way::Trust { .. } => matches!(self.command, "gopher" | "gemini"),
             Way::Private { .. } => matches!(self.command, "news" | "irc" | "ftp"),
+            Way::Tls { .. } => self.command == "art",
             _ => false,
         }
     }
@@ -309,7 +340,7 @@ impl Leave {
 
     pub fn tell(&self, tell: &Tell) -> bool {
         match tell {
-            Tell::Cells(_) => self.has_screen(),
+            Tell::Cells(cells) => self.has_screen() || self.command == "art" && !cells.open,
             Tell::Rescue(..) => self.command == "ed",
             Tell::Bells(_) => self.command == STORY,
             Tell::Question(..) => matches!(self.kind, Kind::Saves | Kind::Carries),

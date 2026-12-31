@@ -10,7 +10,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const WORKS: Step = Step::Works { us: 0 };
 /// With a server in the network at home, and with one out there.
-const HOME: [&str; 6] = ["gopher 192.168.7.9", "gemini 192.168.7.9", "news 192.168.7.9", "ftp 192.168.7.9", "irc 192.168.7.9", "finger x@192.168.7.9"];
+const HOME: [&str; 7] = ["gopher 192.168.7.9", "gemini 192.168.7.9", "news 192.168.7.9", "ftp 192.168.7.9", "irc 192.168.7.9", "finger x@192.168.7.9", "art http://192.168.7.9/x"];
 
 /// Whoever is called picks up and says nothing. The server for names knows `nas.example` at home and `far.example` out there.
 #[derive(Default)]
@@ -28,7 +28,7 @@ impl Net for Quiet {
     }
 
     fn open(&mut self, way: Way) -> Result<LineId, Fault> {
-        if let Way::Tcp(to) | Way::Private { to, .. } | Way::Trust { to, .. } = way {
+        if let Way::Tcp(to) | Way::Tls { to, .. } | Way::Private { to, .. } | Way::Trust { to, .. } = way {
             self.called.borrow_mut().push(to);
         }
         self.lines += 1;
@@ -159,7 +159,7 @@ fn folders_stay() {
     }
 }
 
-/// `ed` writes what a person has named, `patch` what is below its folder as well; both only change what Beam starts if that was named.
+/// `ed` writes what a person has named, `patch` and `cpio` what is below their folder as well; all only change what Beam starts if that was named.
 #[test]
 fn only_what_was_named() {
     let may = |line: &str, path: &str| {
@@ -190,6 +190,22 @@ fn only_what_was_named() {
         ("patch -o /games/out a.txt a.txt", "/games/out", true),
         ("cd bin; patch < x.diff", "/home/bin/new", true),
         ("cd /; patch < /home/a.txt", "/system/ssh/authorized_keys", false),
+        ("cpio -i < a.txt", "/home/sub/new", true),
+        ("cpio -i < a.txt", "/games/new", false),
+        ("cpio -i < a.txt", "/home/autoexec.sh", false),
+        ("cpio -i < a.txt", "/home/bin/new", false),
+        ("cpio -i -D / < a.txt", "/system/ssh/authorized_keys", false),
+        ("cpio -i -D / < a.txt", "/kernel8.img", false),
+        ("cpio -i -D /games < a.txt", "/games/new", true),
+        ("cpio -i -D /games < a.txt", "/home/new", false),
+        ("cpio -i -D bin < a.txt", "/home/bin/new", true),
+        ("cpio -it < a.txt", "/home/sub/new", false),
+        ("cpio -t -F a.txt", "/home/a.txt", false),
+        ("ls | cpio -o", "/home/new", false),
+        ("ls | cpio -o -F /games/x", "/games/x", true),
+        ("ls | cpio -o -F /games/x", "/games/y", false),
+        ("ls | cpio -p sub", "/home/sub/new", true),
+        ("ls | cpio -p sub", "/home/new", false),
     ] {
         assert_eq!(may(line, path), good, "{line}: {path}");
     }
@@ -244,7 +260,7 @@ fn nobody_leads_home() {
         called.take().iter().map(|to| to.to_string()).collect()
     };
     let (out, home, other) = ("8.8.8.8:70", "192.168.7.1:80", "192.168.7.1:81");
-    for line in ["finger kim@8.8.8.8", "whois x -h 8.8.8.8", "gopher -p 8.8.8.8", "news -p a.b -s 8.8.8.8", "ftp ftp://8.8.8.8/x"] {
+    for line in ["finger kim@8.8.8.8", "whois x -h 8.8.8.8", "gopher -p 8.8.8.8", "news -p a.b -s 8.8.8.8", "ftp ftp://8.8.8.8/x", "art http://8.8.8.8/x"] {
         assert_eq!(opened(line, vec![tcp(out), tcp(home)]), [out], "{line}");
     }
     // Where it was before that, and what was named.

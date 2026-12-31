@@ -132,6 +132,11 @@ impl Terminal {
         &self.screen
     }
 
+    /// The rows that have left it at its upper edge since the last time.
+    pub fn take_gone(&mut self) -> Vec<Vec<Cell>> {
+        self.screen.take_gone()
+    }
+
     /// Red, green and blue of every colour that a cell may have.
     pub fn colours(&self) -> Vec<u32> {
         match self.kind {

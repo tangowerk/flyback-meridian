@@ -10,11 +10,12 @@ use luneo_beam_storage::home;
 use ed25519_dalek::Signer;
 use luneo_beam_update::{Action, SigningKey, Update};
 use luneo_beam_web::{Icy, Item, Json, Reader, Url, encode, plain, read_list, write_list};
-use luneo_beam_zip::{Look, Stream, Unpack, gzip, tar, write::Zip};
+use luneo_beam_zip::{Look, Stream, Unpack, cpio, gzip, tar, write::Zip};
 
 pub const ALL: &[Target] = &[
     Target { name: "zip", seeds: zips, run: zip, longest: 8 * KB, memory: 24 * MB, cases: 4000 },
     Target { name: "tar", seeds: tars, run: untar, longest: 8 * KB, memory: 2 * MB, cases: 6000 },
+    Target { name: "cpio", seeds: cpios, run: uncpio, longest: 8 * KB, memory: 2 * MB, cases: 6000 },
     Target { name: "gzip", seeds: gzips, run: gunzip, longest: 8 * KB, memory: 2 * MB, cases: 6000 },
     Target { name: "state", seeds: states, run: state, longest: 40 * KB, memory: 70 * MB, cases: 3000 },
     Target { name: "app-file", seeds: apps, run: app, longest: 16 * KB, memory: MB, cases: 6000 },
@@ -100,6 +101,54 @@ fn tars() -> Vec<Vec<u8>> {
     pax.resize(1024, 0);
     pax.extend_from_slice(&all);
     vec![[&[0][..], &all].concat(), [&[1][..], &pax].concat()]
+}
+
+fn cpios() -> Vec<Vec<u8>> {
+    let of = |format, how: u8| {
+        let (mut packs, mut all) = (cpio::Cpio::new(format), vec![how]);
+        for (name, data) in [("folder", &b""[..]), ("folder/file.txt", b"some text"), (&"long/".repeat(40), &[1; 600])] {
+            all.extend(packs.begin(name, name == "folder", data.len() as u64, 1_700_000_000).unwrap());
+            all.extend(data);
+            all.extend(packs.end(data.len() as u64));
+        }
+        all.extend(packs.finish());
+        all
+    };
+    let (new, old) = (of(cpio::Format::Newc, 0), of(cpio::Format::Odc, 1));
+    // Two names for one file, and sums.
+    let mut sums = new.clone();
+    for at in (0..sums.len() - 6).filter(|i| new[*i..].starts_with(b"070701")) {
+        sums[at + 5] = b'2';
+        sums[at + 45] = b'2';
+    }
+    vec![new, old, sums]
+}
+
+fn uncpio(data: &[u8]) {
+    let Some((how, data)) = data.split_first() else { return };
+    let mut from = cpio::Uncpio::new();
+    let mut pieces = data.chunks([1, 100, 512, 5000][*how as usize % 4]);
+    let (mut steps, mut all) = (0, 0);
+    loop {
+        steps += 1;
+        assert!(steps < 100_000, "it doesn't end");
+        match from.step() {
+            Ok(cpio::Next::More) => match pieces.next() {
+                Some(p) => from.add(p),
+                None => from.end(),
+            },
+            Ok(cpio::Next::Member { member, .. }) => {
+                let path = member.path().unwrap_or_default();
+                assert!(!path.split('/').any(|p| p == "..") && !path.starts_with('/'));
+            }
+            Ok(cpio::Next::Data(some)) => {
+                all += some.len();
+                assert!(!some.is_empty() && all <= data.len());
+            }
+            Ok(cpio::Next::End) => {}
+            Ok(cpio::Next::Over) | Err(_) => break,
+        }
+    }
 }
 
 fn mend_tar(data: &mut [u8]) {
@@ -287,7 +336,8 @@ fn update(data: &[u8]) {
 }
 
 fn texts() -> Vec<Vec<u8>> {
-    let all: [&str; 9] = [
+    let all: [&str; 10] = [
+        "address 192.168.7.9/255.255.255.0\ngateway 192.168.7.1\nnames 192.168.7.1 9.9.9.9\nname beam-9\n",
         "# receive\n# name pi\nkernel=kernel8.img\narm_freq=1800\n[pi4]\nkernel=kernel_b.img # build 77\n",
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f me@pc\noff\n",
         "[pc]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f x\n",
@@ -316,6 +366,9 @@ fn text(data: &[u8]) {
     assert!(list.len() <= 1000);
     write_list(&list);
     let Ok(text) = str::from_utf8(data) else { return };
+    let kept = luneo_beam_home::Kept::read(text);
+    assert_eq!(luneo_beam_home::Kept::read(&kept.text()), kept);
+    assert!(kept.fixed.is_none_or(|f| f.check().is_ok()));
     let (known, off) = luneo_beam_remote::keys::read(text);
     assert_eq!(luneo_beam_remote::keys::read(&luneo_beam_remote::keys::write(&known, off)).0, known);
     luneo_beam_remote::keys::write_hosts(&luneo_beam_remote::keys::read_hosts(text));

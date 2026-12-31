@@ -190,6 +190,8 @@ const SAME: &[(&str, &str)] = &[
     ("fg", "go"),
     ("tracert", "traceroute"),
     ("host", "nslookup"),
+    ("ifconfig ipconfig route", "ip"),
+    ("dhclient udhcpc dhcpcd", "ip renew"),
     ("netcat", "nc"),
     ("settings", "set"),
     ("timezone", "zone"),
@@ -200,13 +202,14 @@ const SAME: &[(&str, &str)] = &[
     ("ncftp lftp", "ftp"),
     ("cls", "clear"),
     ("info", "help"),
+    ("version winver neofetch fastfetch lsb_release", "ver"),
     ("md5", "md5sum"),
     ("sha256", "sha256sum"),
 ];
 
 /// What others call it where it isn't quite the same: nobody is surprised by what it does here.
 pub const NEARLY: &[(&str, &str)] = &[
-    ("sync", "eject"),
+    ("nmcli nmtui netplan iwconfig", "ip"),
     ("smbclient cifs samba smb nas net", "mount"),
     ("mkfs fdisk parted sfdisk diskpart", "format"),
     ("pause", "freeze"),
@@ -341,6 +344,10 @@ const FILES: &[Command] = &[
         .options("-c  makes one of these files and folders\n-x  takes all out of it, or only these\n-t  lists what is in it\n-f file  the .tar; else the pipe\n-z  packed with gzip; known by itself when it is read\n-v  says each name\n-C folder  works there, not where you are\n-k  what is there stays as it is\n-U  replaces without asking\n-O  into the pipe, not into files\n-p -a -m  taken")
         .examples("tar -czf saves.tgz /saves\ntar xf saves.tgz -C /home")
         .more(&["The first word goes without its -, too. Links and names that no file can have here are left out, and told."]),
+    row("cpio", "cpio -o|-i|-t|-p [-d] [-u] [-v] [-H newc|odc] [-F file] [-D folder] [folder|name ...]", "files into one, by names from the pipe, and out again").how(FILTER)
+        .options("-o  makes one of the files whose names come through the pipe\n-i  takes all out of it, or only what fits these names\n-t  lists what is in it\n-p  copies the files, whose names come, into this folder\n-F file  the archive; else the pipe\n-H form  writes newc, or the old odc; it knows by itself what it reads\n-c  the same as -H newc\n-d  makes folders that are missing\n-u  also over files that are as new, or newer\n-v  says each name\n-0  a zero byte ends each name, as find -print0 has it\n-D folder  works there, not where you are\n-q  doesn't say how many files it were\n-m -a -B  taken")
+        .examples("find . | cpio -o > all.cpio\ncpio -id < all.cpio")
+        .more(&["cpio -itv -F all.cpio shows what is in one, find . -name \"*.d64\" | cpio -pd /usb/STICK/disks copies these files with their folders.", "An archive may be packed with gzip: it is read as it is. Links and devices are left out, and told; a file with several names is there several times.", "It asks nothing. What is there and as new stays, unless you say -u."]),
     row("find", "find [folder ...] [-name *.txt] [-type f|d] [-size +100k] [-mtime -7] [! ...] [-o ...] [-exec command {} ;]", "look in all folders below").how(FINDS | RAW)
         .options("-name -iname pattern  names like this\n-path pattern  the whole path\n-type f|d  files, or folders\n-size +100k  larger; -100k: smaller\n-mtime -7  changed in the last 7 days; +7: before\n-newer file  changed after this one\n-empty  nothing is in it\n-mindepth -maxdepth n  so many folders deep\n-prune  doesn't go into it\n-print -print0  show it\n-exec -ok command {} ;  runs it for each\n-delete  removes them\n-a -and  both; it is so anyway\n-o -or  one of both\n-not  the opposite, as !")
         .examples("find / -name \"*.sid\"\nfind . -name \"*.txt\" -mtime -7"),
@@ -352,6 +359,9 @@ const FILES: &[Command] = &[
         .examples("df\ndf /usb/STICK"),
     row("usb", "usb", "what is plugged in").how(NO_FILES),
     row("eject", "eject [name]", "store everything on a USB stick, so that it can be pulled out").examples("eject\neject HOLIDAY"),
+    row("sync", "sync [name ...]", "wait until all that was written is really stored").how(FINDS)
+        .examples("sync\nsync /usb/STICK && echo done")
+        .more(&["Alone it is for the card, all sticks and all storage in the network. A stick may still be pulled out only after eject."]),
     row("format", "format [disk [fat32|exfat|system] [name]]", "erase a USB disk and make it new")
         .examples("format  # shows them, with numbers\nformat 1 system T7  # for Beam without a card")
         .more(&["It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB, and Beam can start from it. exfat: larger files, PCs and newer TV sets. The table is MBR.", "system: two partitions. A small one with FAT32, BEAM-SYSTEM, that Beam can start from, and all the rest with exFAT, which gets the name, for games and states. Another computer then has nothing to write where the system is.", "What has a game open can't be formatted, nor the card that Beam starts from."]),
@@ -405,6 +415,10 @@ const GAMES: &[Command] = &[
 const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one\n-b speed  as slow as a modem with 300 to 115200 bits a second, and sounds like it";
 
 const NETWORK: &[Command] = &[
+    row("ip", "ip [get value] [set address/24 gateway names] [dhcp] [renew] [keep] [back] [-k]", "the address in the network, or another one").words("get set dhcp renew keep back").how(NO_FILES)
+        .options("-k  with set and dhcp: keeps it at once, without a trial")
+        .examples("ip set 192.168.1.50/24 192.168.1.1\nip get address")
+        .more(&["ip shows how it stands: address, mask, gateway, servers for names, where it is from, and the cable. ip get says one of them for scripts: address mask gateway names from left link mac name.", "ip set gives it a fixed address, ip dhcp takes the one from the network again, ip renew asks there anew. ip set alone asks for all of it. Without a gateway it stays as it is, none means there is none.", "A new address is on trial for 2 minutes: ip keep keeps it, ip back ends it, and if nobody says anything the one before comes back by itself, also with a restart. So nobody is locked out who comes by SSH.", "What is kept stands in /system/network on the card. Without that file the address comes from the network."]),
     row("ssh", "ssh [-p port] user@name [command] | pair|on|off|remove n|hosts|key", "go to a computer, or let PCs in").how(FRONT).words("pair on off remove hosts key")
         .options("-p port  if it isn't 22\n-l user  the same as user@\n-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't")
         .examples("ssh kim@pc\nssh kim@pc df -h")
@@ -460,6 +474,10 @@ const NETWORK: &[Command] = &[
     row("tftp", "tftp name get|put file [as]", "one file from or to a small server").words("get put")
         .examples("tftp nas get boot.img\ntftp nas put notes.txt")
         .more(&["No names, no lists, no encryption: network devices are fed like this. Only put needs a file that is there, get asks before it replaces one here.", "Packets that got lost are sent again, for about 20 seconds."]),
+    row("art", "art [-r] [-o] [-p] [file | address]", "a picture made of letters, another one each day")
+        .options("-r  any other one\n-o  one of Beam's own, without the network\n-p  letters without colours, as in a pipe")
+        .examples("art\nart -r")
+        .more(&["The one of the day is a painting of the Cleveland Museum of Art, which gives away the pictures of its old works (CC0). It says who has painted it, and where there is more about it. The museum hears which painting is wanted, and nothing about you. Without the network one of Beam's own is there.", "art FILE makes letters of a picture (JPEG, PNG, GIF, BMP, IFF), or shows a drawing for terminals in its colours (.ans, .asc). An address takes one from the web: art https://example.org/cat.jpg"]),
     row("finger", "finger [-l] [user]@name", "who somebody is there").how(NO_FILES)
         .options("-l  all that there is")
         .examples("finger @example.org\nfinger kim@example.org"),
@@ -523,10 +541,12 @@ const DEVICE: &[Command] = &[
     row("uname", "uname [-a] [-s] [-n] [-r] [-m]", "what system this is").how(NO_FILES)
         .options("-a  all of it\n-s  the system\n-n  the name in the network\n-r  the version\n-m  the processor")
         .examples("uname -a\nuname -n"),
-    row("hostname", "hostname [-I]", "what it is called in the network").how(NO_FILES)
-        .options("-I  its address")
-        .examples("hostname\nhostname -I")
-        .more(&["The name is in config.txt on the card: # name NAME"]),
+    row("ver", "ver", "which Beam this is, since when, and on what Pi").how(NO_FILES)
+        .more(&["The name of the version, when it was built, the file it was started from (kernel8.img and kernelb.img take turns with each update), and the Raspberry Pi. uname -r has the bare version, for scripts."]),
+    row("hostname", "hostname [-I] [-r] [name]", "what it is called in the network, or a new name").how(NO_FILES)
+        .options("-I  its address\n-r  the name in config.txt again")
+        .examples("hostname\nhostname tv")
+        .more(&["Up to 32 letters, digits and hyphens. The new name holds at once and after each start; routers learn it when they give an address. Without one it is that of config.txt on the card: # name NAME"]),
     row("cal", "cal [-s] [-y] [[month] year]", "a calendar").how(NO_FILES)
         .options("-s  weeks begin with Sunday\n-y  the whole year\n!-m")
         .examples("cal\ncal 2 2027"),

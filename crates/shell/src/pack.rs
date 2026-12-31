@@ -73,7 +73,7 @@ impl Unpacked {
     }
 }
 
-fn wrong(name: &str, why: impl ToString) -> String {
+pub(crate) fn wrong(name: &str, why: impl ToString) -> String {
     if name.is_empty() { why.to_string() } else { format!("{}: {}", path::shown(name), why.to_string()) }
 }
 
@@ -124,8 +124,19 @@ impl Stream for Begun {
     }
 }
 
+/// The same, unpacked if it was packed with gzip.
+pub(crate) async fn unpacked(mut input: Input, name: &str) -> Res<Input> {
+    let mut first = Vec::new();
+    while first.len() < 512 && let Some(batch) = input.next().await? {
+        first.extend(batch.bytes());
+    }
+    let packed = is_gzip(&first);
+    let input = Box::new(Begun(Some(Batch::Bytes(first)), Some(input)));
+    Ok(if packed { Unpacked::on(input, name) } else { input })
+}
+
 /// All that comes, into the file. Tells how far it is, and gives how much it was.
-async fn pour(ctx: &Ctx, mut input: Input, pen: &mut Pen, name: &str, mut each: impl AsyncFnMut()) -> Res<u64> {
+pub(crate) async fn pour(ctx: &Ctx, mut input: Input, pen: &mut Pen, name: &str, mut each: impl AsyncFnMut()) -> Res<u64> {
     let (mut bytes, mut told) = (0, TELL);
     while let Some(batch) = input.next().await? {
         let data = batch.bytes();
@@ -257,13 +268,24 @@ pub struct Make {
     pub sure: bool,
 }
 
-/// How the files get into it.
+/// How files get into it.
+pub(crate) trait Shape {
+    fn head(&mut self, name: &str, f: &Found) -> Res<Vec<u8>>;
+    /// What is behind a file of this size.
+    fn end(&mut self, name: &str, size: u64) -> Res<Vec<u8>>;
+
+    /// It packs each file by itself. All others have said in front how long a file is.
+    fn zip(&mut self) -> Option<&mut Zip> {
+        None
+    }
+}
+
 enum Format {
     Tar,
     Zip(Zone, Box<Zip>),
 }
 
-impl Format {
+impl Shape for Format {
     fn head(&mut self, name: &str, f: &Found) -> Res<Vec<u8>> {
         let e = &f.entry;
         match self {
@@ -272,12 +294,15 @@ impl Format {
         }
     }
 
-    /// What is behind a file of this size.
     fn end(&mut self, name: &str, size: u64) -> Res<Vec<u8>> {
         match self {
             Format::Tar => Ok(vec![0; tar::pad(size)]),
             Format::Zip(_, zip) => zip.end().map_err(|why| too_large(name, why)),
         }
+    }
+
+    fn zip(&mut self) -> Option<&mut Zip> {
+        if let Format::Zip(_, zip) = self { Some(zip) } else { None }
     }
 }
 
@@ -287,6 +312,55 @@ fn too_large(name: &str, why: luneo_beam_zip::Fault) -> String {
         luneo_beam_zip::Fault::Zip64 => format!("{name}: a .zip has room for 4 GB, tar for more"),
         why => format!("{name}: {why}"),
     }
+}
+
+/// One file. If it can't be read at all it is left out.
+pub(crate) async fn add(ctx: &Ctx, shape: &mut impl Shape, f: &Found, name: &str, names: &RefCell<Vec<String>>, tap: &Tap) -> Res<()> {
+    let size = f.entry.size;
+    let mut data = match ctx.read(&f.path, 0, PIECE).await {
+        Ok(data) => data,
+        Err(why) => {
+            ctx.fault(why);
+            return Ok(());
+        }
+    };
+    let (mut out, mut at) = (shape.head(name, f)?, 0);
+    names.borrow_mut().push(name.into());
+    loop {
+        data.truncate(usize::try_from(size - at).unwrap_or(usize::MAX));
+        if data.is_empty() {
+            break;
+        }
+        at += data.len() as u64;
+        match shape.zip() {
+            None => out.append(&mut data),
+            Some(zip) => {
+                for some in data.chunks(AT_ONCE) {
+                    out.extend(zip.add(some));
+                    pause().await;
+                }
+            }
+        }
+        tap.give(Batch::Bytes(core::mem::take(&mut out))).await;
+        data = ctx.read(&f.path, at, PIECE).await.unwrap_or_else(|why| {
+            ctx.fault(why);
+            Vec::new()
+        });
+    }
+    if at < size {
+        ctx.fault(wrong(&f.path, "is shorter than it was when this began"));
+        while at < size && shape.zip().is_none() {
+            let n = (size - at).min(PIECE as u64);
+            // What is in front of an empty one comes first.
+            out.resize(out.len() + n as usize, 0);
+            tap.give(Batch::Bytes(core::mem::take(&mut out))).await;
+            pause().await;
+            at += n;
+        }
+    }
+    out.extend(shape.end(name, size)?);
+    tap.give(Batch::Bytes(out)).await;
+    Ok(())
 }
 
 /// Files, and folders with all in them, one behind the other. Whoever takes the bytes finds the names in `names`.
@@ -320,50 +394,7 @@ async fn collect(ctx: &Ctx, make: &Make, mut format: Format, names: &RefCell<Vec
                 }
                 continue;
             }
-            // One that can't be read at all is left out.
-            let size = f.entry.size;
-            let mut data = match ctx.read(&f.path, 0, PIECE).await {
-                Ok(data) => data,
-                Err(why) => {
-                    ctx.fault(why);
-                    continue;
-                }
-            };
-            names.borrow_mut().push(name.clone());
-            let (mut out, mut at) = (format.head(&name, &f)?, 0);
-            loop {
-                data.truncate(usize::try_from(size - at).unwrap_or(usize::MAX));
-                if data.is_empty() {
-                    break;
-                }
-                at += data.len() as u64;
-                match &mut format {
-                    Format::Tar => out.append(&mut data),
-                    Format::Zip(_, zip) => {
-                        for some in data.chunks(AT_ONCE) {
-                            out.extend(zip.add(some));
-                            pause().await;
-                        }
-                    }
-                }
-                tap.give(Batch::Bytes(core::mem::take(&mut out))).await;
-                data = ctx.read(&f.path, at, PIECE).await.unwrap_or_else(|why| {
-                    ctx.fault(why);
-                    Vec::new()
-                });
-            }
-            if at < size {
-                ctx.fault(wrong(&f.path, "is shorter than it was when this began"));
-                // A .tar has said how long it is.
-                while at < size && matches!(format, Format::Tar) {
-                    let n = (size - at).min(PIECE as u64);
-                    tap.give(Batch::Bytes(vec![0; n as usize])).await;
-                    pause().await;
-                    at += n;
-                }
-            }
-            out.extend(format.end(&name, size)?);
-            tap.give(Batch::Bytes(out)).await;
+            add(ctx, &mut format, &f, &name, names, tap).await?;
         }
     }
     tap.give(Batch::Bytes(match format {
@@ -386,16 +417,24 @@ pub async fn at_once(mut work: Input) -> Res<Input> {
 pub async fn make(ctx: &Ctx, make: Make) -> Res<Input> {
     let zone = ctx.now(|w| w.zone()).await;
     let format = if make.zip { Format::Zip(zone, Box::new(Zip::new())) } else { Format::Tar };
-    let (names, own, tells, sure, packed, to) = (Rc::new(RefCell::new(Vec::new())), ctx.clone(), make.tells, make.sure || ctx.sure, make.packed, make.to.clone());
+    let (names, own, tells, sure, packed, to) = (Names::default(), ctx.clone(), make.tells, make.sure, make.packed, make.to.clone());
     let bytes = {
         let names = names.clone();
         Work::on(async move |tap| collect(&own, &make, format, &names, &tap).await)
     };
     let bytes: Input = if packed { Box::new(Packed { input: bytes, gzip: Some(Gzip::new("", 0)), data: Vec::new(), at: 0 }) } else { bytes };
     let Some(to) = to else { return Ok(bytes) };
-    let (to, over) = match may_replace(ctx, &to, false, &mut Done { all: sure, ..Done::default() }).await? {
+    store(ctx, bytes, &to, names, tells, sure).await
+}
+
+/// What was packed since somebody has looked.
+pub(crate) type Names = Rc<RefCell<Vec<String>>>;
+
+/// Into a file.
+pub(crate) async fn store(ctx: &Ctx, bytes: Input, to: &str, names: Names, tells: bool, sure: bool) -> Res<Input> {
+    let (to, over) = match may_replace(ctx, to, false, &mut Done { all: sure || ctx.sure, ..Done::default() }).await? {
         May::Keep => return Ok(none()),
-        May::Make => (to, false),
+        May::Make => (to.into(), false),
         May::Replace(old) => (old.path, true),
     };
     let own = ctx.clone();

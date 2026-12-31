@@ -9,7 +9,7 @@ use luneo_beam_app::{self as app, choice::Step};
 use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
-use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Make, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings, numbers, shape_numbers};
 use luneo_beam_saver::Saver;
 use luneo_beam_net::Lines;
@@ -47,6 +47,7 @@ pub struct Beam {
     /// Which disk is just made the home, its mark, and how far that is.
     homing: Option<(String, Mark, u8)>,
     pub door: Door,
+    pub make: Make,
     /// How often `Shelf` had looked for apps when those in `door` were noted.
     pub apps_read: u32,
     /// Of the picture, since the last turn.
@@ -72,7 +73,7 @@ impl Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, unsaved: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
+        Self { states: States::default(), receiving: false, unsaved: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), make: Make::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -797,6 +798,17 @@ impl World for Turn<'_> {
 
     fn settle(&mut self, path: &str) -> Answer<()> {
         self.shelf.settled(self.user, path)
+    }
+
+    fn sync(&mut self) -> Answer<()> {
+        if self.shelf.is_writing() || !self.beam.door.is_stored() || !self.shelf.is_tidy() {
+            return Poll::Pending;
+        }
+        self.settle("/")
+    }
+
+    fn make(&self) -> Make {
+        self.beam.make.clone()
     }
 
     fn doubt(&mut self, path: &str) -> Answer<()> {

@@ -73,12 +73,13 @@ fn script(data: &[u8]) {
     run(&mut world(data), "sh a.sh");
 }
 
-const LINES: [&str; 47] = [
+const LINES: [&str; 50] = [
     "less file", "cat file", "hexdump file", "sort file", "awk -f file a.txt", "sed -f file a.txt", "bc < file", "grep -f file a.txt", "unzip file", "tar tf file", "tar xf file", "gunzip -c file", "cat file | less", "vi file", "sheet file",
     "file file", "strings file", "wc file", "od file", "base64 -d file", "sha256sum -c file", "diff file a.txt", "uniq -c file", "head -c 100 file", "tail -r file", "tr -d a < file", "cut -f2 file", "xxd -r file", "json file", "column -t file",
     "cmp file a.txt", "info file",
     "patch a.txt < file", "patch -p1 -N < file", "patch -R a.txt file; patch a.txt file", "ed a.txt < file", "ed -s file < a.txt", "uudecode -o - file", "uudecode -f file", "diff -u file a.txt | patch -R file", "diff -c a.txt file | patch a.txt", "diff -e file a.txt | ed -s file",
-    "iconv -f UTF-16 -t CP437//TRANSLIT file", "iconv -c file | expand -t 3 | unexpand -a", "sort -k2.2,3n -k1,1r file", "od -tx1z -c -to4 file", "uuencode file x | uudecode",
+    "iconv -f UTF-16 -t CP437//TRANSLIT file", "iconv -c file | expand -t 3 | unexpand -a", "sort -k2.2,3n -k1,1r file", "od -tx1z -c -to4 file", "uuencode file x | uudecode", "cpio -idu < file; find . | cpio -o | cpio -t",
+    "art file", "cat file | art -p",
 ];
 
 fn tools() -> Vec<Vec<u8>> {
@@ -92,6 +93,15 @@ fn tools() -> Vec<Vec<u8>> {
     all.push(b"\x20*** a.txt\n--- a.txt\n***************\n*** 1,3 ****\n  a 1\n! b 22\n  ab\n--- 1,2 ----\n  a 1\n! b\n".to_vec());
     all.push(b"\x202c\n< b 22\n---\n> b\n3a4,5\n> x\n> y\n".to_vec());
     all.push(b"\x23,p\n2s/\\(b\\) /\\1&/gp\ng/a/s/a/b/\\\nm$\n1,2j\n/a/;+1t0\nu\n'xka\n.r a.txt\nw o\na\nnew\n.\nv/x/d\nf\ne a.txt\nE\nH\nwq\n".to_vec());
+    let mut packs = luneo_beam_zip::cpio::Cpio::new(luneo_beam_zip::cpio::Format::Newc);
+    let files = ["a/b", "../c"].map(|name| [packs.begin(name, false, 4, 4_000_000_000).unwrap(), b"evil".to_vec()].concat()).concat();
+    all.push([&[47][..], &files, &packs.finish()].concat());
+    let mut drawing = b"\x30\x1b[1;31m\xdb\xdb\x1b[0m two\r\n\x1b[5;200Hx\x1a".to_vec();
+    drawing.extend(b"SAUCE00Boxes");
+    drawing.resize(drawing.len() + 82, b' ');
+    drawing.extend([0; 34]);
+    all.push(drawing);
+    all.push([b"\x31BM".as_slice(), &[70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0], &[0; 24], &[200; 16]].concat());
     all.push(b"\x25begin 644 x\n#86)C\n`\nend\n".to_vec());
     all.push(b"\x2a\xff\xfea\0\x3d\xd8\x00\xde".to_vec());
     all
@@ -99,9 +109,9 @@ fn tools() -> Vec<Vec<u8>> {
 
 /// Commands that aren't in the kernel: what their program says to the shell. One of the things it says is another one. Behind the first four nobody
 /// in the network has to do with a person's files.
-const ERRANDS: [&str; 8] = [
+const ERRANDS: [&str; 10] = [
     "printf '1p\\na\\nx\\n.\\nw b\\n' | ed a.txt", "ed a.txt", "diff file a.txt | patch file b", "gopher 10.0.0.1",
-    "finger x@10.0.0.1", "whois x -h 10.0.0.1", "irc 10.0.0.1", "ftp 10.0.0.1",
+    "finger x@10.0.0.1", "whois x -h 10.0.0.1", "irc 10.0.0.1", "ftp 10.0.0.1", "art http://10.0.0.1/x", "cpio -idF file -D bin/..",
 ];
 const MOST_SAID: u8 = 12;
 /// What Beam starts by itself, and who may come in.
@@ -210,7 +220,7 @@ fn takens() -> Vec<Vec<u8>> {
     all.push(vec![3, 0, 14, 0, 3, 14, 12, 1, 12, 0]);
     // A write that is done and hasn't been answered, and two behind it.
     all.push([&[3; 1][..], &[0; 30], &[0, 21, 0, 255, 5, 0, 7, 0, 0, 5, 0, 0, 5, 0, 0, 8, 21, 0, 255, 5, 0], &[0; 9], &[8, 21, 0]].concat());
-    all.extend((0..8).map(|which| [&[which][..], &(0..60).flat_map(|i| [i % 12, i * 7, i * 5]).collect::<Vec<u8>>()].concat()));
+    all.extend((0..ERRANDS.len() as u8).map(|which| [&[which][..], &(0..60).flat_map(|i: u8| [i % 12, i.wrapping_mul(7), i.wrapping_mul(5)]).collect::<Vec<u8>>()].concat()));
     all
 }
 

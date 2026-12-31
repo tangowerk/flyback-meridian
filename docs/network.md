@@ -1,6 +1,24 @@
 # Network
 
-Gigabit ethernet with DHCP, no Wi-Fi. Beam is called `luneo-beam` there; a line `# name beam-two` in `config.txt` on the card gives it another name, which two of them in one network need.
+Gigabit ethernet, with DHCP or a fixed address, no Wi-Fi. Beam is called `luneo-beam` there; a line `# name beam-two` in `config.txt` on the card gives it another name, which two of them in one network need. `hostname beam-two` in the shell does the same, without the card in a PC (`hostname -r` takes it back).
+
+## The address
+
+`ip` shows how it stands: address, mask, gateway, servers for names, where all that is from, and the cable. The page Network of the menu has it, too, under Address.
+
+| | |
+|---|---|
+| `ip set 192.168.1.50/24 192.168.1.1 9.9.9.9` | a fixed address, then the gateway and who knows names (up to 3; without them it is the gateway). `ip set` alone asks for each |
+| `ip dhcp` | the one from the network again |
+| `ip renew` | asks the network for it anew |
+| `ip keep`, `ip back` | keeps a new address, or ends it |
+| `ip get address` | one value alone, for scripts: `address mask gateway names from left link mac name` |
+
+**A new address is on trial for two minutes.** If nobody says `ip keep` until then, the one before comes back by itself; it also does with a restart. Whoever works from a PC loses the connection with
+the change, comes back at the new address and says `ip keep` there: a wrong address locks nobody out. `-k` keeps it at once, for scripts at the device itself; by SSH it isn't taken.
+
+SSH, shares, the clock, apps and what a PC sends follow the new address without a restart. What is kept stands in `/system/network` on the card. If that file is damaged or gone the address comes from the network, and
+kernels from before don't read it.
 
 ## From a PC
 

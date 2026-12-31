@@ -184,7 +184,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
     }
     if command == "patch" {
-        crate::patch::long(&mut words);
+        crate::patch::long(&mut words, crate::patch::LONG);
+    }
+    if command == "cpio" {
+        crate::patch::long(&mut words, crate::cpio::LONG);
     }
     let (flags, mut words) = row.take(words)?;
     // The pipe by its name.
@@ -264,6 +267,19 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "uname" => {
             args.at_most(0)?;
             Ok(info::uname(ctx, &args.flags).await)
+        }
+        "ver" => {
+            args.at_most(0)?;
+            Ok(info::ver(ctx).await)
+        }
+        "sync" => sync(ctx, &args.words).await,
+        "ip" => {
+            let keeps = args.has('k');
+            crate::address::ip(ctx, args.words, keeps).await
+        }
+        "hostname" if args.has('r') || !args.words.is_empty() => {
+            args.at_most(if args.has('r') { 0 } else { 1 })?;
+            crate::address::rename(ctx, args.words.into_iter().next().map(|w| w.text)).await
         }
         "hostname" => {
             args.at_most(0)?;
@@ -546,7 +562,14 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             return outside(ctx, args, input).await;
         }
-        "patch" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
+        // A file goes there as if it came through the pipe: the program outside gets to no file.
+        "art" if args.words.first().is_some_and(|w| !w.text.contains("://")) => {
+            args.at_most(1)?;
+            let file = ctx.find(&ctx.whole(&args.words.remove(0).text)).await?;
+            let input = streams::Files::large(ctx, &file)?;
+            return outside(ctx, args, Some(input)).await;
+        }
+        "art" | "patch" | "cpio" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
         "cmp" => {
             args.at_most(2)?;
             let mut named = Vec::new();
@@ -1453,6 +1476,31 @@ async fn eject(ctx: &Ctx, name: Option<String>) -> Res<Input> {
         *ctx.moved.borrow_mut() = Some("/".into());
     }
     Ok(say(format!("{} can be pulled out", names.join(" and "))))
+}
+
+/// Waits until all is stored that was written: here, or on the card, on every stick and in the network.
+async fn sync(ctx: &Ctx, words: &[Word]) -> Res<Input> {
+    let mut all = Vec::new();
+    for w in words {
+        match ctx.find(&ctx.whole(&w.text)).await {
+            Ok(found) => all.push(found.path),
+            Err(why) => ctx.fault(why),
+        }
+    }
+    if words.is_empty() {
+        // One that doesn't work keeps nobody from storing the others.
+        if let Err(why) = ctx.sync().await {
+            ctx.fault(why);
+        }
+        all = others(ctx).await;
+    }
+    for path in all {
+        ctx.status(format!("storing {}", path::shown(&path)));
+        if let Err(why) = ctx.settle(&path).await {
+            ctx.fault(why);
+        }
+    }
+    Ok(none())
 }
 
 /// What apps may do. The first time each of them asks by itself.

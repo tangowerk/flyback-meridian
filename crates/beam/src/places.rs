@@ -38,6 +38,8 @@ pub const NEWS: &str = "/home/news.txt";
 pub const NEWS_READ: &str = "/home/.newsrc";
 pub const NEWS_DRAFT: &str = "/home/article.txt";
 pub const IRC: &str = "/home/irc.txt";
+/// An address in the network that somebody has set, and a name. Without it both are as config.txt and the network say.
+pub const NETWORK: &str = "/system/network";
 /// What apps may do: `weather yes`.
 pub const PERMISSIONS: &str = "/system/permissions";
 /// The apps that signed updates have brought: `NEOGEO` and a sum. Whoever could write there would make an app Beam's own.

@@ -224,6 +224,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-pictures"
+version = "0.2.0"
+dependencies = [
+ "luneo-beam-zip",
+]
+
+[[package]]
 name = "luneo-beam-process"
 version = "0.2.0"
 
@@ -242,6 +249,7 @@ dependencies = [
  "luneo-beam-games",
  "luneo-beam-home",
  "luneo-beam-modem",
+ "luneo-beam-pictures",
  "luneo-beam-sftp",
  "luneo-beam-story",
  "luneo-beam-systems",

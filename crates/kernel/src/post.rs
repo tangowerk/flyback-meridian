@@ -121,6 +121,8 @@ fn test_memory() {
 pub struct Facts {
     pub mbit: Option<u32>,
     pub address: Option<Ipv4Address>,
+    /// A person has set it.
+    pub is_fixed: bool,
     pub zone: Zone,
     /// Nobody has said yet what kind of keyboard it is.
     pub is_new: bool,
@@ -509,12 +511,12 @@ fn line(n: usize, last: bool, facts: Facts, display: &Display) -> Option<Line> {
             ("Display", format!("{}, {port}, {}x{}{lines}, {}.{:02} Hz", standard(mode, mhz), mode.width(), mode.height(), mhz / 1000, mhz % 1000 / 10), true)
         }
         // Not the address, where a video shows it to everybody.
-        6 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{} Mbit/s, DHCP", facts.mbit.unwrap_or(0)), true),
+        6 if facts.address.is_some() && record::taken().is_some() => ("Network", format!("{} Mbit/s, {}", facts.mbit.unwrap_or(0), if facts.is_fixed { "fixed" } else { "DHCP" }), true),
         6 => match (facts.mbit, facts.address) {
             (None | Some(_), None) if !last => return None,
             (None, _) => ("Network", "no cable".into(), false),
             (Some(mbit), None) => ("Network", format!("{mbit} Mbit/s, DHCP gave no address yet"), true),
-            (Some(mbit), Some(address)) => ("Network", format!("{address} (DHCP), {mbit} Mbit/s"), true),
+            (Some(mbit), Some(address)) => ("Network", format!("{address} ({}), {mbit} Mbit/s", if facts.is_fixed { "fixed" } else { "DHCP" }), true),
         },
         _ => match date::now() {
             0 if !last => return None,

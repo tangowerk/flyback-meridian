@@ -5,7 +5,7 @@ mod pack;
 
 use common::{Desk, Fake, flat};
 use pack::zip;
-use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Divide, Part, Paired, Setting, Stands, Where, World, places};
+use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Make, Divide, Part, Paired, Setting, Stands, Where, World, places};
 use luneo_beam_shell::Button;
 
 fn desk() -> Desk {
@@ -704,7 +704,7 @@ fn lines_from_before() {
     // Switched on again, and quicker than the card.
     w = d.world;
     w.slow = 40;
-    let mut d = Desk { shell: luneo_beam_shell::Shell::new(luneo_beam_shell::Layout::German, "/home"), world: w, columns: 80, now: 0 };
+    let mut d = Desk { shell: luneo_beam_shell::Shell::new(luneo_beam_shell::Layout::German, "/home"), world: w, columns: 80, after: None, now: 0 };
     d.shell.text("echo three\n");
     d.settle();
     for line in ["echo three", "history", "echo two", "echo one", "echo one"] {
@@ -900,7 +900,6 @@ fn a_stranger_is_helped() {
         ("help dir | head 2", "dir is ls here:\nls [-l] [-a] [-t] [-S] [-r] [-R] [-d]"),
         ("clear --help", "clear\nempty the screen"),
         ("unset --help | head 1", "unset name ..."),
-        ("sync", "sync: no such command. Here it is eject: store everything on a USB stick, so that it can be pulled out"),
         ("ping --help | tail 1", "> ping -c 10 192.0.2.1"),
         ("echo --help", "--help"),
         ("ls --all", "ls: there is no --all, only options with one letter. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]"),
@@ -1135,6 +1134,31 @@ fn what_belongs_to_the_other_output_says_so() {
         assert_eq!(d.run(line), format!("{who}drive-sound: only for a display over HDMI, and this picture is for a CRT"));
     }
     assert!(!d.run("set").contains("drive-sound"));
+}
+
+#[test]
+fn all_is_stored() {
+    let mut d = desk();
+    d.world.plug("HOLIDAY");
+    assert_eq!(d.run("sync; echo $?"), "0");
+    assert_eq!(d.world.synced, 1);
+    // One place: only that.
+    assert_eq!(d.run("sync /home /usb/HOLIDAY; sync nothing; echo $?"), "sync: /nothing: not found\n1");
+    assert_eq!(d.world.synced, 1);
+}
+
+#[test]
+fn which_beam() {
+    let mut d = desk();
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(d.run("ver"), format!("Beam {version}\nstarted from RAM"));
+    let make = Make { codename: "ZAPHOD".into(), built: Some(1_798_000_000), kernel: "kernelb.img".into(), board: 0xD0_3114, ..Make::default() };
+    d.world.make = make.clone();
+    assert_eq!(d.run("version"), format!("Beam {version} \"ZAPHOD\"\nbuilt 2026-12-23 04:26 UTC\nkernelb.img on the card\nRaspberry Pi 4 Model B 1.4, 8 GB (d03114)"));
+    for (board, said) in [(0xA0_3111, "Raspberry Pi 4 Model B 1.1, 1 GB (a03111)"), (0xC0_3130, "Raspberry Pi 400 1.0, 4 GB (c03130)"), (0xB0_FFF7, "Raspberry Pi 1.7, 2 GB (b0fff7)"), (0x12, "Raspberry Pi (12)")] {
+        d.world.make = Make { board, on_trial: true, from_usb: true, ..make.clone() };
+        assert_eq!(d.run("ver | tail -n 2"), format!("kernelb.img on the USB disk, on trial\n{said}"));
+    }
 }
 
 #[test]
