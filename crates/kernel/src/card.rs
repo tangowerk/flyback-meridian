@@ -3,7 +3,7 @@
 //! into config.txt, in one write of a single sector. Until then every other start brings the old one back.
 
 use crate::{date, global::Global, nas::{self, At, Nets}, println, restart, seat, sd::{self, Card, Stream}, sticks::{self, Medium, Sticks, Trouble}, time};
-use alloc::{collections::VecDeque, rc::Rc, string::String, sync::Arc, vec, vec::Vec};
+use alloc::{collections::VecDeque, format, rc::Rc, string::String, sync::Arc, vec, vec::Vec};
 use core::cell::Cell;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::task::{Poll, ready};
@@ -15,7 +15,7 @@ use luneo_beam_home::{Answer, Fault, Kind, places};
 use luneo_beam_menu::{FILE_LEN, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
-use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, TimeSource, Timestamp, VolumeIdx, VolumeManager};
+use embedded_sdmmc::{Block, BlockDevice, BlockIdx, Mode, ShortFileName, TimeSource, Timestamp, VolumeIdx, VolumeManager};
 use luneo_beam_storage::home::{self, Home, Mark, Moved};
 use luneo_beam_signal::output::Output;
 use luneo_beam_update::{MAX_CONFIG, Update, config};
@@ -40,6 +40,8 @@ pub enum Error {
     Config,
     /// The card gives back something else than was written.
     Verify,
+    /// The disk at USB had it, and then no more.
+    Loses,
     /// There is no other kernel.
     NoKernel,
     Restart(crate::mailbox::Error),
@@ -168,8 +170,12 @@ pub fn install(update: &Update) -> Result<(), Error> {
         let len = config::make(from, other, update.build, start, &mut trial).ok_or(Error::Config)?;
         Ok((other, start, trial, len))
     })?;
+    let before = seat::is_usb().then(|| needed(1 - other)).transpose()?;
     write_kernel(config::KERNELS[other], update.kernel)?;
     with_card(|root| replace(root, TRIAL, &trial[..len]))?;
+    if let Some(before) = before {
+        keeps(&[(config::KERNELS[other], update.kernel), (TRIAL, &trial[..len])], 1 - other, before)?;
+    }
     if start.is_none() {
         return Ok(());
     }
@@ -182,6 +188,57 @@ pub fn install(update: &Update) -> Result<(), Error> {
         settings.number = settings.number.wrapping_add(1);
         write_settings(files, &settings, has_old)
     })
+}
+
+/// Name, length and sum of a file.
+type Sum = (ShortFileName, u32, u64);
+
+/// What else the next start needs, with this kernel.
+fn needed(kernel: usize) -> Result<Vec<Sum>, Error> {
+    with_card(|root| {
+        let mut sums = Vec::new();
+        root.iterate_dir(|e| {
+            let name = format!("{}", e.name);
+            let ours = [CONFIG, config::KERNELS[kernel]].iter().any(|n| n.eq_ignore_ascii_case(&name));
+            if !e.attributes.is_directory() && !e.attributes.is_volume() && (ours || matches!(e.name.extension(), b"ELF" | b"DAT" | b"DTB")) {
+                sums.push((e.name.clone(), e.size, 0xcbf2_9ce4_8422_2325));
+            }
+            core::ops::ControlFlow::Continue(())
+        })?;
+        for (name, _, sum) in &mut sums {
+            let file = root.open_file_in_dir(&*name, Mode::ReadOnly)?;
+            let mut block = [0; 512];
+            while !file.is_eof() {
+                let n = file.read(&mut block)?;
+                *sum = block[..n].iter().fold(*sum, |a, b| (a ^ *b as u64).wrapping_mul(0x100_0000_01b3));
+            }
+            restart::watchdog();
+        }
+        Ok(sums)
+    })
+}
+
+/// Whether the disk that Beam was started from has these files, and still what the next start needs as well: asked again after a while and not
+/// from our memory. With the power some lose a whole piece of what they had in hand, which may be anybody's.
+fn keeps(files: &[(&str, &[u8])], kernel: usize, before: Vec<Sum>) -> Result<(), Error> {
+    let begun = time::micros();
+    seat::doubt().map_err(Error::Card)?;
+    for (name, data) in files {
+        match with_card(|root| verify(root, name, data)) {
+            Err(Error::Verify) => {
+                println!("start disk: {name} isn't what was written");
+                return Err(Error::Loses);
+            }
+            done => done?,
+        }
+        restart::watchdog();
+    }
+    if needed(kernel)? != before {
+        println!("start disk: what it starts from has changed");
+        return Err(Error::Loses);
+    }
+    println!("start disk: read again, {} ms", (time::micros() - begun) / 1000);
+    Ok(())
 }
 
 /// Makes the other kernel the one for the next trial. It stays if it works, like an update.

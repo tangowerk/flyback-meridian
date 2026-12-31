@@ -93,6 +93,8 @@ pub struct Fake {
     pub opened: Vec<Mount>,
     /// Writes something else than it was told.
     pub garbles: bool,
+    /// Files with this in their name are different once the disk was doubted.
+    pub loses: Option<&'static str>,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
 }
@@ -175,6 +177,7 @@ impl Fake {
             mounts: Vec::new(),
             opened: Vec::new(),
             garbles: false,
+            loses: None,
             written: None,
         }
     }
@@ -422,6 +425,16 @@ impl World for Fake {
     fn settle(&mut self, path: &str) -> Answer<()> {
         slowly!(self, "settle {path}");
         self.unstored.clear();
+        Poll::Ready(Ok(()))
+    }
+
+    fn doubt(&mut self, path: &str) -> Answer<()> {
+        slowly!(self, "doubt {path}");
+        self.unstored.clear();
+        if let Some(name) = self.loses {
+            let lost = self.nodes.iter_mut().filter(|(p, _)| stick(p).is_some() && p.contains(&name.to_lowercase()));
+            lost.filter_map(|(_, n)| n.data.last_mut()).for_each(|b| *b ^= 1);
+        }
         Poll::Ready(Ok(()))
     }
 

@@ -431,6 +431,14 @@ impl Flow {
                 disk.has_stopped();
                 (String::from("stopping"), done)
             }
+            Order::Start => {
+                let done = match self.scsi.start(lun).await {
+                    Err(Fault::Refused(_)) => Ok(()),
+                    done => done,
+                };
+                disk.has_started();
+                (String::from("starting"), done)
+            }
         };
         let ms = (self.port.now.get() - begun).saturating_sub(self.port.waited.get()) / 1000;
         let Err(fault) = done else {

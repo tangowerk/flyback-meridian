@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use core::task::Poll;
 use embedded_sdmmc::{Block, BlockDevice, BlockIdx};
 use luneo_beam_files::{Device, Files};
-use luneo_beam_storage::{Error, Part, Taken};
+use luneo_beam_storage::{DOUBT_US, Error, Part, Taken};
 use luneo_beam_update::{MAX_CONFIG, config};
 
 /// Disks with motors take their time, and the bootloader has cut their power.
@@ -113,6 +113,20 @@ pub fn park() {
     if let Err(why) = done {
         println!("start disk: not everything stored: {why}");
     }
+}
+
+/// After something that must not be lost: the disk stops, gets time, and is read from anew by whoever comes next, not from our memory.
+pub fn doubt() -> Result<(), sd::Error> {
+    let Some(part) = part() else { return Ok(()) };
+    let part = part?;
+    store()?;
+    wait(|| Ok(part.disk().park().then_some(())))?;
+    let end = time::micros() + DOUBT_US;
+    while time::micros() < end {
+        restart::watchdog();
+        usb::turn();
+    }
+    wait(|| Ok(part.disk().forget().then_some(())))
 }
 
 /// Finds it, before anything else is read. Without one there are neither settings nor files, until it comes.

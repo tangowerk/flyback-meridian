@@ -772,6 +772,12 @@ impl World for Turn<'_> {
         self.shelf.settled(self.user, path)
     }
 
+    fn doubt(&mut self, path: &str) -> Answer<()> {
+        ready!(self.settle(path))?;
+        let Some((name, _)) = sticks::split(path) else { return Poll::Ready(Ok(())) };
+        self.shelf.sticks.doubt(name, time::micros()).map_err(|why| Fault::Other(format!("{why}")))
+    }
+
     fn volumes(&self) -> Vec<Volume> {
         self.shelf.sticks.infos().into_iter().map(volume).collect()
     }

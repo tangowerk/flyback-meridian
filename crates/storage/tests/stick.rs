@@ -500,8 +500,7 @@ fn parked_before_the_power_goes() {
         rig.stored(&disk).unwrap();
         if parks {
             assert!(rig.until(|_| disk.park().then_some(())).is_some() && rig.device.units[0].stopped);
-            // Whoever writes afterwards has to ask again.
-            rig.device.units[0].stopped = false;
+            // Whoever writes afterwards has to ask again. It is told to start before.
             rig.write(&mut files, "/b.txt", b"more", 512).unwrap();
             assert!(!disk.park());
             assert!(rig.until(|_| disk.park().then_some(())).is_some() && rig.device.units[0].stopped);
@@ -514,6 +513,31 @@ fn parked_before_the_power_goes() {
         rig.device.units[0].stopped = true;
         assert!(rig.part().is_ok() && !rig.device.units[0].stopped);
     }
+}
+
+/// What a stick has lost only shows if it is asked again.
+#[test]
+fn read_again_from_the_stick_itself() {
+    let image = Image::new(vec![7; 1 << 20]);
+    let mut rig = Rig::of(&image);
+    (0..100_000).for_each(|_| rig.turn());
+    let disk = rig.line.drive.disks()[0].clone().unwrap();
+    let get = |rig: &mut Rig| {
+        rig.until(|_| disk.is_there(100).unwrap().then_some(())).unwrap();
+        let mut block = [0; 512];
+        assert!(disk.read(100, &mut block).unwrap());
+        block[0]
+    };
+    disk.write(100, &[8; 512]).unwrap();
+    assert!(!disk.forget() && get(&mut rig) == 8);
+    rig.stored(&disk).unwrap();
+    assert_eq!(get(&mut rig), 8);
+    image.0.borrow_mut()[100 * 512..][..512].fill(9);
+    assert_eq!(get(&mut rig), 8);
+    // Also after it was stopped.
+    assert!(rig.until(|_| disk.park().then_some(())).is_some() && rig.device.units[0].stopped);
+    assert!(rig.until(|_| disk.forget().then_some(())).is_some());
+    assert!(get(&mut rig) == 9 && !rig.device.units[0].stopped);
 }
 
 #[test]

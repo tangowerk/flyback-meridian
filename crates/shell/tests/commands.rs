@@ -1116,6 +1116,16 @@ fn a_disk_to_start_from() {
     let said = yes(&mut d);
     assert!(said.contains("the copy isn't the same") && d.world.fitted.is_empty(), "{said}");
     d.world.garbles = false;
+    // Or it was right, and the disk loses it afterwards.
+    let before = d.world.nodes.clone();
+    for name in ["start4.elf", "list.txt", "BEAM-A.CFG"] {
+        d.world.loses = Some(name);
+        d.run("bootdisk SYS");
+        let said = yes(&mut d);
+        assert!(said.contains(&format!("{name}: this disk doesn't keep what is written to it. Use another one")) && d.world.fitted.is_empty(), "{name}: {said}");
+        d.world.nodes = before.clone();
+    }
+    d.world.loses = None;
     // Beside an exFAT home.
     d.world.home = Where::Disk("T7".into());
     d.world.put(places::HOME, Kind::File, b"id: 7");

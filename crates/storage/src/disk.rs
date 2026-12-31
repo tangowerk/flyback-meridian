@@ -99,6 +99,8 @@ pub(crate) enum Order {
     Sync,
     /// To park: see `Disk::park`.
     Stop,
+    /// It did, and is needed again.
+    Start,
 }
 
 #[derive(Default)]
@@ -446,7 +448,7 @@ impl Disk {
             s.stats.us[what] += now - since;
             s.stats.each[what] += 1;
         }
-        s.busy = order.as_ref().map(|o| (match o { Order::Read { .. } => 0, Order::Write { .. } => 1, Order::Sync | Order::Stop => 2 }, now));
+        s.busy = order.as_ref().map(|o| (match o { Order::Read { .. } => 0, Order::Write { .. } => 1, Order::Sync | Order::Stop | Order::Start => 2 }, now));
         order
     }
 
@@ -455,6 +457,10 @@ impl Disk {
         s.now = now;
         if s.dead.is_some() {
             return None;
+        }
+        // Some do nothing more until they are told to start again.
+        if s.parked && (s.wanted.is_some() || s.waiting > 0) {
+            return Some(Order::Start);
         }
         if let Some(at) = s.wanted.take() {
             // If it follows what was read before, that is known already; else only a little.
@@ -538,6 +544,23 @@ impl Disk {
         } else {
             s.grow(self.large);
         }
+    }
+
+    /// Reads again from the device what it is asked for from now on. For whoever wants to know what it has kept; false while something is still
+    /// to be written, which would come from here.
+    pub fn forget(&self) -> bool {
+        let s = &mut *self.state.borrow_mut();
+        if s.waiting + s.cached > 0 || s.reading.is_some() {
+            return false;
+        }
+        (s.wanted, s.ahead) = (None, None);
+        s.runs.clear();
+        true
+    }
+
+    pub(crate) fn has_started(&self) {
+        let s = &mut *self.state.borrow_mut();
+        (s.parked, s.park) = (false, false);
     }
 
     pub(crate) fn has_stopped(&self) {

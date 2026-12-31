@@ -159,6 +159,13 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     if let Bluetooth::Comes(text) = &bluetooth {
         take_along(ctx, &root, text).await?;
     }
+    // Only what the disk still has after a while gets its name: from one that loses it nobody can start.
+    ctx.status("reading it again from the disk".into());
+    ctx.doubt(&root).await?;
+    for f in apps.files.iter().chain(files.iter().map(|(f, _)| f)) {
+        let new = if f.there || apps.files.iter().any(|a| core::ptr::eq(a, f)) { f.to.clone() } else { format!("{}.new", f.to) };
+        check(ctx, &f.from, &new, &f.to).await.map_err(|_| format!("bootdisk: {}: this disk doesn't keep what is written to it. Use another one for the system.", path::shown(&f.to)))?;
+    }
     for (_, e) in files.iter().filter(|(f, _)| !f.there) {
         ctx.settle(&root).await?;
         let (disk, name) = (name.clone(), e.name.clone());

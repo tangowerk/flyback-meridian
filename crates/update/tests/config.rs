@@ -11,7 +11,7 @@ fn switches_the_kernel_and_back() {
     b[len..].fill(b'\n');
     let mut a = [0; MAX_CONFIG];
     let len = config::make(&b, 0, 7, None, &mut a).unwrap();
-    assert_eq!(std::str::from_utf8(&a[..len]).unwrap(), format!("{}# build 7\n", std::str::from_utf8(from).unwrap()));
+    assert_eq!(std::str::from_utf8(&a[..len]).unwrap(), format!("{}# build 7\n", std::str::from_utf8(from).unwrap()).replace("kernel=kernel8.img\n", "kernel=kernel8.img\nkernel_watchdog_timeout=15\n"));
 }
 
 #[test]
@@ -20,9 +20,19 @@ fn refuses_what_would_not_start() {
     assert_eq!(config::make(b"arm_64bit=1\n", 0, 1, None, &mut out), None);
     assert_eq!(config::make(b"kernel=other.img\n", 0, 1, None, &mut out), None);
     let long = [b"kernel=kernel8.img\n".as_slice(), &[b'#'; MAX_CONFIG]].concat();
-    assert_eq!(config::make(&long, 0, 1, None, &mut out).map(|len| &out[..len]), Some(b"kernel=kernel8.img\n# build 1\n".as_slice()));
+    assert_eq!(config::make(&long, 0, 1, None, &mut out).map(|len| &out[..len]), Some(b"kernel=kernel8.img\nkernel_watchdog_timeout=15\n# build 1\n".as_slice()));
     let long = [b"kernel=kernel8.img\n".as_slice(), &[b'x'; MAX_CONFIG]].concat();
     assert_eq!(config::make(&long, 0, 1, None, &mut out), None);
+}
+
+/// A damaged kernel that hangs at once is ended by the firmware's watchdog. Who has a line for that keeps it, and without room it goes without.
+#[test]
+fn somebody_watches_over_a_new_kernel() {
+    let mut out = [0; MAX_CONFIG];
+    let mut made = |from: &str| config::make(from.as_bytes(), 1, 5, None, &mut out).map(|len| String::from_utf8(out[..len].into()).unwrap()).unwrap();
+    assert_eq!(made("kernel=kernel8.img\nkernel_watchdog_timeout=0\n"), "kernel=kernelb.img\nkernel_watchdog_timeout=0\n# build 5\n");
+    let full = format!("kernel=kernel8.img\n{}\n", "x".repeat(MAX_CONFIG - 40));
+    assert_eq!(made(&full), full.replace("8.img", "b.img") + "# build 5\n");
 }
 
 #[test]
@@ -34,7 +44,8 @@ fn sets_and_keeps_the_start_mode() {
     assert_eq!(config::start(&a[..len]), Some("576i50"));
     // No comments then, but every setting.
     let settings = |c: &[u8]| c.split(|&b| b == b'\n').filter(|l| !l.is_empty() && l[0] != b'#').count();
-    assert_eq!(settings(&a[..len]), settings(from));
+    // And the one for the watchdog.
+    assert_eq!(settings(&a[..len]), settings(from) + 1);
     let len = config::make(&a[..len], 0, 2, None, &mut b).unwrap();
     assert_eq!((config::start(&b[..len]), config::build(&b[..len])), (Some("576i50"), 2));
     let len = config::make(&b[..len], 0, 3, Some("480p60"), &mut a).unwrap();
@@ -139,5 +150,5 @@ fn a_full_config_keeps_the_output() {
     let long = format!("# {}\nkernel=kernel8.img\n# output crt\n", "x".repeat(MAX_CONFIG - 40));
     let mut out = [0; MAX_CONFIG];
     let len = config::make(long.as_bytes(), 1, 1_800_000_000, None, &mut out).unwrap();
-    assert_eq!(std::str::from_utf8(&out[..len]).unwrap(), "kernel=kernelb.img\n# output crt\n# build 1800000000\n");
+    assert_eq!(std::str::from_utf8(&out[..len]).unwrap(), "kernel=kernelb.img\nkernel_watchdog_timeout=15\n# output crt\n# build 1800000000\n");
 }
