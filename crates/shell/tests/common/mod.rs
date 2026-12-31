@@ -117,6 +117,10 @@ pub struct Fake {
     pub ours: bool,
     /// Sees each thing that it says before the shell does, and may change it. Then it may also crash.
     pub meddles: Option<Meddler>,
+    /// Somebody has taken it over: it says these, one after the other, and then is gone.
+    pub taken: Option<Vec<Vec<u8>>>,
+    /// What it heard after each, and how long the shell needed for that.
+    pub heard: Vec<(Vec<u8>, std::time::Duration)>,
 }
 
 /// What is in Beam's own program for the shell's commands. It isn't built for the tests: what it does runs in a thread.
@@ -124,6 +128,12 @@ const OWN: &[u8] = b"Beam's own";
 pub const COMMANDS: &str = "/apps/commands.app";
 
 pub type Meddler = Box<dyn FnMut(&mut Vec<u8>)>;
+
+/// Says what it was told to say, whatever it hears.
+struct Taken {
+    says: std::vec::IntoIter<Vec<u8>>,
+    since: Option<std::time::Instant>,
+}
 
 struct Own {
     /// `None`: it has ended, whether it crashed or not.
@@ -202,6 +212,7 @@ pub struct Tool {
     begin: process::Begin,
     /// Beam's own, which is no list.
     own: Option<Own>,
+    taken: Option<Taken>,
     todo: std::collections::VecDeque<String>,
     asked: bool,
     reply: Option<process::Reply>,
@@ -215,7 +226,19 @@ impl Tool {
         if word.starts_with('/') { word.into() } else { format!("{}/{word}", self.begin.folder.trim_end_matches('/')) }
     }
 
-    fn turn(&mut self, may_crash: bool) -> Option<Look> {
+    fn turn(&mut self, may_crash: bool, heard: &mut Vec<(Vec<u8>, std::time::Duration)>) -> Option<Look> {
+        if let Some(taken) = &mut self.taken {
+            if let Some(process::Reply::Beam(bytes)) = self.reply.take() {
+                heard.push((bytes, taken.since.take().unwrap().elapsed()));
+                self.asked = false;
+            }
+            if self.asked {
+                return Some(Look::default());
+            }
+            let Some(bytes) = taken.says.next() else { return Some(Look { end: Some(process::End { code: 1, why: Some("crashed".into()) }), ..Look::default() }) };
+            (self.asked, taken.since) = (true, Some(std::time::Instant::now()));
+            return Some(Look { want: Some(process::Want::Beam(bytes)), ..Look::default() });
+        }
         if let Some(own) = &mut self.own {
             return own.turn(self.reply.take(), &mut self.asked, may_crash);
         }
@@ -408,6 +431,8 @@ impl Fake {
             commands: Some(commands_app()),
             ours: true,
             meddles: None,
+            taken: None,
+            heard: Vec::new(),
         }
     }
 
@@ -558,13 +583,14 @@ impl World for Fake {
         }
         let id = 1001 + self.begun.len() as u32;
         self.begun.push(begin.clone());
-        let own = (**file == OWN).then(Own::start);
-        self.tools.push(Tool { id, begin: begin.clone(), own, todo: text.lines().skip(1).map(String::from).collect(), asked: false, reply: None, said: 0 });
+        let taken = if **file == OWN { self.taken.take().map(|says| Taken { says: says.into_iter(), since: None }) } else { None };
+        let own = (**file == OWN && taken.is_none()).then(Own::start);
+        self.tools.push(Tool { id, begin: begin.clone(), own, taken, todo: text.lines().skip(1).map(String::from).collect(), asked: false, reply: None, said: 0 });
         Poll::Ready(Ok(id))
     }
 
     fn look_at_tool(&mut self, id: u32) -> Option<Look> {
-        let mut look = self.tools.iter_mut().find(|t| t.id == id)?.turn(self.meddles.is_some())?;
+        let mut look = self.tools.iter_mut().find(|t| t.id == id)?.turn(self.meddles.is_some(), &mut self.heard)?;
         if let (Some(meddle), Some(process::Want::Beam(bytes))) = (&mut self.meddles, &mut look.want) {
             meddle(bytes);
         }

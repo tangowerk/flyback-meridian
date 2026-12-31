@@ -116,10 +116,10 @@ fn not_its_business() {
         let (_, d) = ask("finger kim@192.168.7.9", write(path));
         assert!(!d.world.has("/ssh/authorized_keys") && !d.world.has("/system/ssh/authorized_keys"), "{path}");
     }
-    // Each command may do what its own code does.
+    // Each command may do what its own code does; `ed` only with files that somebody has named.
     let (asks, saves, keeps, near) = ("finger kim@192.168.7.9", "gopher 192.168.7.9", "irc 192.168.7.9", "printf p | ed -s a.txt");
     for (command, path, may) in [
-        (asks, "/home/new", false), (saves, "/home/new", true), (keeps, "/home/new", false), (near, "/home/new", true), (keeps, "/home/irc.txt", true), (keeps, "/home/irc.txt.new~", true),
+        (asks, "/home/new", false), (saves, "/home/new", true), (keeps, "/home/new", false), (near, "/home/new", false), ("printf p | ed -s new", "/home/new", true), (keeps, "/home/irc.txt", true), (keeps, "/home/irc.txt.new~", true),
         (keeps, "/home/gopher.txt", false), (saves, "/home/autoexec.sh", false), (saves, "/home/AUTOEXEC.sh.", false), (saves, "/home/bin/ls", false), (saves, "/config.txt", false),
         (saves, "/apps/commands.app", false), (saves, "/kernel8.img", false), (saves, "/home/AUTOEX~1.SH", false), (saves, "/usb/1/kernel8.img", false), ("ftp 192.168.7.9", "/home/autoexec.sh", false),
     ] {
@@ -131,7 +131,7 @@ fn not_its_business() {
         let (_, d) = ask(near, Ask::Write { path: path.into(), from, data: Raw(b"mine".into()) });
         assert_eq!(d.world.data(path), ends, "{from}");
     }
-    assert!(!ask(near, Ask::Write { path: "/home/none".into(), from: 4, data: Raw(b"mine".into()) }).1.world.has("/home/none"));
+    assert!(!ask("printf p | ed -s none", Ask::Write { path: "/home/none".into(), from: 4, data: Raw(b"mine".into()) }).1.world.has("/home/none"));
     // Who is there already may name it, and stands for it.
     let (_, d) = ask("mkdir -p bin; cd bin; gopher 192.168.7.9", write("/home/bin/new"));
     assert!(d.world.has("/home/bin/new"));
@@ -173,7 +173,7 @@ fn not_its_business() {
                 *bytes = say.packed();
             }
         }));
-        d.run("printf p | ed -s a.txt");
+        d.run("printf p | ed -s half");
         assert_eq!(d.world.has("/home/half"), !unfinished);
     }
     // The line itself writes there.
@@ -192,7 +192,7 @@ fn not_its_business() {
             say.tells.extend(tell.take());
             *bytes = say.packed();
         }));
-        assert_eq!(d.run("printf '1p\\n' | ed -s a.txt").contains("shouldn't"), !good);
+        assert_eq!(d.run("gopher 192.168.7.9").contains("shouldn't"), !good);
     }
 }
 

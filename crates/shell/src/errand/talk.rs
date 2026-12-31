@@ -11,6 +11,13 @@ pub const PIECE: usize = 512 << 10;
 /// So much of a text to be rescued goes with something else.
 pub const RESCUED: usize = 64 << 10;
 
+/// More of these in one message nobody says: the shell looks at each, and has a picture to make in between.
+pub const TELLS: usize = 64;
+pub const NAMES: usize = 16;
+/// For an answer: so many, and letters in one.
+pub const BUTTONS: usize = 8;
+pub const BUTTON: usize = 200;
+
 /// What a command has to do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Job {
@@ -40,7 +47,8 @@ pub struct State {
     /// It has the keys: 1 as a command, 2 as a story.
     pub call: u8,
     pub failure: Option<i32>,
-    pub reads: Vec<String>,
+    /// The files that the line reads are read, and may be written.
+    pub has_read: bool,
     pub unfinished: Vec<String>,
     pub farewell: Vec<String>,
 }
@@ -169,7 +177,7 @@ as_apps_say_it!(Entry Fault);
 
 structs! {
     Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone }
-    State { reading, secret, awake, open, call, failure, reads, unfinished, farewell }
+    State { reading, secret, awake, open, call, failure, has_read, unfinished, farewell }
     Say { tells, state, ask, step }
     Hear { now, time, asleep, screen, terminal, did, line, answer, reply }
     Cell { letter, ink, paper, underline, blink }
@@ -189,7 +197,7 @@ enums! {
         0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a);
     }
     Step { 0 Works { us }; 1 Began(a); 2 Lines { rows, open }; 3 Bytes { data, open }; 4 Ends(a); }
-    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name }; }
+    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; }
     Did { 0 Key(a, b); 1 Mouse(a); 2 Menu; }
     Ink { 0 Shade; 1 Dim; 2 Normal; 3 Bright; }
     Letters { 0 Ansi; 1 Petscii; 2 Topaz; }

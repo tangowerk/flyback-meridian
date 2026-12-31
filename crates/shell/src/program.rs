@@ -1047,7 +1047,7 @@ fn is_shut(path: &str) -> bool {
 }
 
 /// `/c64/states/1`, `/open/NAME/states/1`: these are in `/saves`.
-fn is_state(path: &str) -> bool {
+pub(crate) fn is_state(path: &str) -> bool {
     let mut names = path.split('/');
     let is_game = names.next().is_some_and(|first| if first.eq_ignore_ascii_case("open") { names.next().is_some() } else { System::of_folder(first).is_some() });
     is_game && names.next().is_some_and(|name| name.eq_ignore_ascii_case("states"))

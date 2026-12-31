@@ -202,9 +202,12 @@ pub fn is_far(path: &str) -> bool {
     path::inside(path, crate::share::NET).is_some()
 }
 
+/// Letters of the old name in the new one: no disk takes any length.
+const STEM: usize = 100;
+
 /// The name for the new one. Nobody else gives such names: what has it was left when the power went, and is written over.
 fn beside(ctx: &Ctx, to: &str) -> String {
-    let stem: String = path::name(to).chars().take(100).collect();
+    let stem: String = path::name(to).chars().take(STEM).collect();
     let mut new = path::join(path::parent(to), &format!("{stem}.new~"));
     // The same line may write the same file twice.
     let all = &ctx.port.borrow().unfinished;
@@ -218,8 +221,17 @@ fn beside(ctx: &Ctx, to: &str) -> String {
 
 /// Whether somebody writes `to` in a file of this name, until it is whole.
 pub(crate) fn is_beside(name: &str, to: &str) -> bool {
-    let rest = path::behind(name, to).and_then(|n| n.strip_prefix(".new")).and_then(|n| n.strip_suffix('~'));
-    rest.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+    let stem = to.char_indices().nth(STEM).map_or(to, |(i, _)| &to[..i]);
+    path::behind(name, stem).is_some_and(is_end_of_new)
+}
+
+/// Whether it is any such name.
+pub(crate) fn is_new(name: &str) -> bool {
+    name.rfind(".new").is_some_and(|i| is_end_of_new(&name[i..]))
+}
+
+fn is_end_of_new(text: &str) -> bool {
+    text.strip_prefix(".new").and_then(|n| n.strip_suffix('~')).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// A [`Writer`] that puts small pieces together, so that a card gets large ones.

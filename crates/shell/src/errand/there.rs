@@ -13,7 +13,7 @@ use crate::{
     text,
     work::{Ctx, Out, Port, Res, Thing},
 };
-use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, task::Wake, vec::Vec};
+use alloc::{boxed::Box, format, collections::VecDeque, string::{String, ToString}, sync::Arc, task::Wake, vec::Vec};
 use core::{future::Future, mem::take, pin::{Pin, pin}, sync::atomic::{AtomicBool, Ordering::Relaxed}, task::{Context, Poll::{self, Pending, Ready}, Waker}};
 use luneo_beam_home::{
     Answer, Choice, Disks, Door, Entry, Fault, Guest, Ipv4Addr, LineId, Link, Net, News, Open, Picture, Room, Setting, SocketAddrV4, Stage, Way, World, Zone,
@@ -374,7 +374,7 @@ pub fn run(wire: &mut dyn Wire) {
     world.zone = job.zone;
     let ctx = Ctx { folder: job.folder.clone(), columns: job.columns, screen: job.screen, elsewhere: job.elsewhere, sure: job.sure, before: job.before, ..Ctx::default() };
     ctx.port.borrow_mut().reads = job.reads.clone();
-    let mut desk = Desk { state: State { reads: job.reads.clone(), ..State::default() }, ctx: ctx.clone(), world, idle: 0, looked: 0 };
+    let mut desk = Desk { state: State::default(), reads: !job.reads.is_empty(), more: VecDeque::new(), ctx: ctx.clone(), world, idle: 0, looked: 0 };
     let Some(begun) = desk.drive(begin(ctx, job)) else { return };
     let mut said = match begun {
         Ok(said) => said,
@@ -418,6 +418,10 @@ struct Desk<'a> {
     world: Remote<'a>,
     /// What the shell knows of the port.
     state: State,
+    /// The line reads files.
+    reads: bool,
+    /// Said, and too much for one message.
+    more: VecDeque<Tell>,
     /// Steps since something has happened.
     idle: u32,
     /// When the shell was heard last.
@@ -466,7 +470,7 @@ impl Desk<'_> {
                 continue;
             }
             let us = match self.world.open {
-                _ if works || self.ctx.port.borrow().rescue.is_some() => 0,
+                _ if works || !self.more.is_empty() || self.ctx.port.borrow().rescue.is_some() => 0,
                 Some(_) => LONGEST_US,
                 None => (self.idle.saturating_sub(QUICK).saturating_mul(500)).min(LONGEST_US),
             };
@@ -478,7 +482,7 @@ impl Desk<'_> {
 
     /// The person is with somebody else until it is done.
     fn grant(&mut self, favour: Favour) -> Option<()> {
-        let (tells, state) = self.news();
+        let (tells, state) = self.last_news()?;
         let hear = self.world.say(&Say { tells, state, ask: Some((Ask::Favour(favour), true)), step: Step::Works { us: 0 } })?;
         let done = if let Some(Reply::Favour(done)) = &hear.reply { done.clone() } else { Err(lost().to_string()) };
         self.hears(Hear { reply: None, ..hear });
@@ -488,7 +492,7 @@ impl Desk<'_> {
 
     /// The shell takes it when somebody wants it.
     fn over(&mut self, step: Step) {
-        let (tells, state) = self.news();
+        let Some((tells, state)) = self.last_news() else { return };
         if let Some(hear) = self.world.say(&Say { tells, state, ask: None, step }) {
             self.looked = self.world.wire.micros();
             self.hears(hear);
@@ -496,12 +500,24 @@ impl Desk<'_> {
         self.idle = 0;
     }
 
+    /// All that is left for one message. What is more than that is said here.
+    fn last_news(&mut self) -> Option<(Vec<Tell>, Option<State>)> {
+        loop {
+            let (tells, state) = self.news();
+            if self.more.is_empty() {
+                return Some((tells, state));
+            }
+            let hear = self.world.say(&Say { tells, state, ask: None, step: Step::Works { us: 0 } })?;
+            self.hears(hear);
+        }
+    }
+
     /// What the command has left at the port since.
     fn news(&mut self) -> (Vec<Tell>, Option<State>) {
         let port = &mut *self.ctx.port.borrow_mut();
-        let mut tells: Vec<Tell> = Vec::new();
+        let tells = &mut self.more;
         for out in port.out.drain(..) {
-            tells.push(match out {
+            tells.push_back(match out {
                 Out::More(line) => Tell::More(line),
                 Out::Lines(lines) => Tell::Lines(lines),
                 Out::Status(words) => Tell::Status(words),
@@ -517,10 +533,19 @@ impl Desk<'_> {
                 let rest = text.split_off(text.floor_char_boundary(talk::RESCUED));
                 port.rescue = Some((from + text.len(), rest));
             }
-            tells.push(Tell::Rescue(from, text));
+            tells.push_back(Tell::Rescue(from, text));
         }
         if !port.bells.is_empty() {
-            tells.push(Tell::Bells(port.bells.drain(..).collect()));
+            tells.push_back(Tell::Bells(port.bells.drain(..).collect()));
+        }
+        let mut n = tells.len().min(talk::TELLS);
+        if let Some((second, _)) = tells.iter().enumerate().filter(|t| matches!(t.1, Tell::Question(..))).nth(1) {
+            n = n.min(second);
+        }
+        let tells: Vec<Tell> = tells.drain(..n).collect();
+        if !self.more.is_empty() {
+            // How it stands is said behind its words.
+            return (tells, None);
         }
         let state = State {
             reading: port.reading,
@@ -529,7 +554,7 @@ impl Desk<'_> {
             open: port.open,
             call: port.call.as_ref().map_or(0, |call| 1 + call.is_story as u8),
             failure: port.failure,
-            reads: port.reads.clone(),
+            has_read: self.reads && port.reads.is_empty(),
             unfinished: port.unfinished.clone(),
             farewell: port.farewell.clone(),
         };

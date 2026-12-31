@@ -2,11 +2,13 @@
 
 use super::{
     FILE, Favour, STORY, VERSION,
-    leave::{Deed, Leave},
+    leave::{Deed, Leave, Made},
     pack::{Pack, Raw},
-    talk::{Ask, Did, Hear, Job, PIECE, Reply, Say, State, Step, Tell},
+    talk::{Ask, BUTTON, BUTTONS, Did, Hear, Job, NAMES, PIECE, Reply, Say, State, Step, TELLS, Tell},
+    ways::Ways,
 };
 use crate::{
+    board::Board,
     call::{self, Call},
     commands,
     net::Wire,
@@ -17,9 +19,9 @@ use crate::{
     work::{Ctx, Found, Out, Res, Thing, pause},
 };
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec::Vec};
-use core::{cell::RefCell, future::{Future, poll_fn}, mem::take, pin::Pin, task::{Poll::{Pending, Ready}, ready}};
+use core::{cell::RefCell, future::{Future, poll_fn}, mem::take, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_app::App;
-use luneo_beam_home::{Answer, Cells, Fault, LineId, Look, World, process::{self, Begin, End, News, Want, errno}};
+use luneo_beam_home::{Answer, Cells, Fault, Ipv4Addr, Kind, LineId, Link, Look, News as Line, SocketAddrV4, Way, World, places, process::{self, Begin, End, News, Want, errno}};
 
 /// So long nothing is said if nothing happens: whatever the other side wants.
 const LONGEST_US: u32 = 100_000;
@@ -32,6 +34,10 @@ const ROWS: usize = 100;
 /// `ed` has no larger text, and a line feed for each line.
 const MOST_RESCUED: usize = 3 << 20;
 const MOST_WORDS: usize = 1000;
+/// Of what is piped to `ftp`: its commands.
+const PIPED: usize = 64 << 10;
+/// Letters of a question, or of what it still has to say when it is stopped.
+const LONGEST: usize = 1000;
 
 /// Runs a command that isn't in the kernel, as if it were.
 pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, String)>, words: Vec<Word>, mut input: Option<Input>) -> Res<Input> {
@@ -54,9 +60,8 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
     };
     let begin = Begin { words: [command.into()].into(), values: Vec::new(), folder: "/".into(), person: [false; 3], size: (80, 25), now, seed: [0; 32] };
     let id = ctx.world(move |w| w.start_tool(&file, &begin)).await.map_err(|why| format!("{name}: {why}"))?;
-    let state = State { reads: job.reads.clone(), ..State::default() };
     let mut errand = Errand {
-        held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), job: Some(job), state, lines: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now,
+        held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now,
     };
     match errand.step().await? {
         Step::Began(begun) => begun?,
@@ -93,6 +98,17 @@ async fn file(ctx: &Ctx, command: &str) -> Res<Arc<Vec<u8>>> {
 
 type Going = Pin<Box<dyn Future<Output = Reply>>>;
 
+/// What the answer to its last question tells of what a person wants.
+#[derive(Default)]
+enum Looks {
+    #[default]
+    Else,
+    /// Notes of its own, as a person has written them.
+    Notes,
+    Pipe,
+    Entry(String),
+}
+
 struct Errand {
     held: Running,
     ctx: Ctx,
@@ -101,6 +117,11 @@ struct Errand {
     /// Until it was fetched.
     job: Option<Job>,
     leave: Leave,
+    ways: Ways,
+    made: Rc<RefCell<Made>>,
+    looks: Looks,
+    /// What is on its screen.
+    cells: Option<Arc<Cells>>,
     state: State,
     /// Into the network. They are closed with it.
     lines: Vec<Wire>,
@@ -226,7 +247,24 @@ impl Errand {
             if is_new || self.came.is_some() { Ready(()) } else { Pending }
         }).await;
         let reply = self.came.take();
+        self.learns(reply.as_ref());
         self.hear(reply)
+    }
+
+    fn learns(&mut self, reply: Option<&Reply>) {
+        let Some(reply) = reply else { return };
+        self.made.borrow_mut().tell(&mut self.ctx.port.borrow_mut());
+        match (take(&mut self.looks), reply) {
+            (Looks::Notes, Reply::Bytes(Ok(data))) => self.ways.said(&text::decode(&data.0)),
+            (Looks::Pipe, Reply::Input(Ok(Some(data)))) => {
+                self.leave.piped(&self.ctx.folder, &data.0);
+                if self.name == "ftp" {
+                    self.ways.said(&text::decode(&data.0[..data.0.len().min(PIPED)]));
+                }
+            }
+            (Looks::Entry(path), Reply::Entry(Ok(entry))) => self.leave.is_there_as(&path, &entry.name),
+            _ => (),
+        }
     }
 
     /// For whoever is in the middle of something, and only wants this answer: what a person has done has to wait.
@@ -248,8 +286,14 @@ impl Errand {
             }));
         hear.answer = port.answer.take();
         hear.line = port.line.take();
+        for did in &hear.did {
+            if let Did::Key(key, held) = did {
+                self.ways.typed(*key, *held);
+            }
+        }
         if let Some(line) = &hear.line {
             self.leave.typed(&self.ctx.folder, line);
+            self.ways.said(line);
             (port.reading, self.state.reading, self.state.open) = (false, false, false);
         }
         hear
@@ -257,6 +301,13 @@ impl Errand {
 
     /// What the command has left at its port goes to ours.
     fn apply(&mut self, tells: Vec<Tell>, state: Option<State>) -> Res<()> {
+        let is_short = |all: &[String]| all.len() <= NAMES && all.iter().all(|s| s.len() <= LONGEST);
+        let asks = |tell: &Tell| matches!(tell, Tell::Question(text, buttons) if text.len() <= LONGEST && buttons.len() <= BUTTONS && buttons.iter().all(|b| b.chars().count() <= BUTTON));
+        let questions = tells.iter().filter(|t| matches!(t, Tell::Question(..))).count();
+        let may = tells.len() <= TELLS && questions <= 1 && tells.iter().filter(|t| asks(t)).count() == questions && tells.iter().all(|t| self.leave.tell(t));
+        if !may || state.as_ref().is_some_and(|s| !is_short(&s.unfinished) || !is_short(&s.farewell) || !self.leave.state(s)) {
+            return Err(self.nonsense());
+        }
         let ctx = &self.ctx;
         if let Some(new) = state {
             let port = &mut *ctx.port.borrow_mut();
@@ -273,11 +324,12 @@ impl Errand {
                     _ => Some(Call::of_story()),
                 };
             }
-            if new.reads != old.reads {
-                port.reads = new.reads.clone();
+            if new.has_read {
+                port.reads.clear();
             }
-            port.unfinished.retain(|p| !old.unfinished.contains(p));
-            port.unfinished.extend(new.unfinished.iter().filter(|p| self.leave.unfinished(p)).cloned());
+            let made = &mut *self.made.borrow_mut();
+            made.wanted.clone_from(&new.unfinished);
+            made.tell(port);
             port.farewell = new.farewell.clone();
         }
         for tell in tells {
@@ -289,7 +341,11 @@ impl Errand {
                     ctx.port.borrow_mut().answer = None;
                     Out::Question { text, buttons }
                 }
-                Tell::Cells(cells) if fits(&cells) => Out::Cells(Arc::new(cells)),
+                Tell::Cells(cells) if fits(&cells) => {
+                    let cells = Arc::new(cells);
+                    self.cells = Some(cells.clone());
+                    Out::Cells(cells)
+                }
                 Tell::Cells(_) => return Err(self.nonsense()),
                 Tell::Fault(why) => {
                     ctx.fault(why);
@@ -337,6 +393,7 @@ impl Errand {
             Ask::Link => Reply::Link(ctx.now(|w| w.net().link()).await),
             Ask::Open(_) if self.lines.len() >= MOST_LINES => Reply::Line(Err(Fault::Other("too many lines".into()))),
             Ask::Open(way) if !self.leave.way(&way) => return Err(self.nonsense()),
+            Ask::Open(way) if !self.may_call(&way).await => Reply::Line(Err(Fault::Other("a server out there leads into the network at home. If you want to go there, type it".into()))),
             Ask::Open(way) => Reply::Line(match Wire::open(&ctx, way).await {
                 Ok(line) => {
                     let id = line.id().0;
@@ -351,11 +408,19 @@ impl Errand {
             }
             Ask::Turn { line, out, most } => {
                 let line = self.line(line)?;
-                let (sent, news, stage) = ctx.now(move |w| w.net().turn(line, &out.0, most.min(SOME))).await;
+                let ((sent, news, stage), link) = ctx.now(move |w| (w.net().turn(line, &out.0, most.min(SOME)), w.net().link())).await;
+                for news in &news {
+                    if let Line::Packet { from, data, .. } = news {
+                        self.ways.heard(*from, data, link.as_ref());
+                    }
+                }
                 Reply::Turn(sent, news, stage)
             }
             Ask::SendTo { line, to, data } => {
                 let line = self.line(line)?;
+                if !Ways::may_send(to, self.link().await.as_ref()) {
+                    return Err(self.nonsense());
+                }
                 Reply::Sent(ctx.now(move |w| w.net().send_to(line, to, &data.0, None)).await)
             }
             Ask::Finish(line) => {
@@ -369,47 +434,102 @@ impl Errand {
                 Reply::Done(Ok(()))
             }
             Ask::Favour(what) if !self.leave.favour(&what) => return Err(self.nonsense()),
+            Ask::Favour(Favour::Telnet { address, port, name, login }) => Reply::Favour(Box::pin(self.telnet(&address, port, &name, &login)).await),
             Ask::Favour(what) => Reply::Favour(Box::pin(favour(&ctx, what)).await),
-            other => self.some_time(other)?.await,
+            other => {
+                // Ours has one of these at a time. Two at once would find what the other one is changing.
+                if let Some(first) = self.going.take() {
+                    first.await;
+                }
+                let reply = self.some_time(other)?.await;
+                self.learns(Some(&reply));
+                reply
+            }
         })
+    }
+
+    async fn link(&self) -> Option<Link> {
+        self.ctx.now(|w| w.net().link_now()).await
+    }
+
+    async fn may_call(&mut self, way: &Way) -> bool {
+        let (Way::Tcp(to) | Way::Private { to, .. } | Way::Trust { to, .. }) = way else { return true };
+        let link = self.link().await;
+        let may = self.ways.may_call(*to, link.as_ref()) || self.leave.may_ask() && self.asks("At home", &format!("A server out there leads to {to}, into the network at home. Go there?"), &["No", "Go there"]).await == Some(1);
+        if may {
+            self.ways.calls(*to, link.as_ref());
+        }
+        may
+    }
+
+    /// A question that is the shell's own: whatever the program says, it can't answer this.
+    async fn asks(&mut self, title: &str, words: &str, choices: &[&str]) -> Option<usize> {
+        let ctx = self.ctx.clone();
+        if !ctx.screen || ctx.sure {
+            return None;
+        }
+        let Some(cells) = self.cells.clone() else { return Some(ctx.ask(words.into(), choices).await) };
+        // Over what is there, and then all is as before.
+        let call = ctx.port.borrow_mut().call.take();
+        let answer = Board::over(&ctx, &cells).choose(title, words, choices).await;
+        ctx.port.borrow_mut().call = call;
+        ctx.out(Out::Cells(cells));
+        answer
+    }
+
+    async fn telnet(&mut self, address: &str, port: u16, name: &str, login: &str) -> Res<()> {
+        let ip: Ipv4Addr = address.parse().map_err(|_| self.nonsense())?;
+        let short = |text: &str| -> String { luneo_beam_classic::text::clean(text).chars().take(60).collect() };
+        // As people know it, if that is where it leads.
+        let is_it = name == address || self.ways.is_known_as(ip, name);
+        let place = if is_it { short(name) } else { format!("{} ({address})", short(name)) };
+        let place = if port == 23 { place } else { format!("{place}:{port}") };
+        let mut words = format!("Call {place} with telnet? ");
+        let link = self.link().await;
+        if !self.ways.may_call(SocketAddrV4::new(ip, port), link.as_ref()) {
+            words += "It is in the network at home. ";
+        }
+        words += &if login.is_empty() { "It is left with F9.".into() } else { format!("Log in there as {}. It is left with F9.", short(login)) };
+        if self.asks("Another computer", &words, &["Call", "No"]).await != Some(0) {
+            return Ok(());
+        }
+        call::telnet(&self.ctx, Vec::new(), [address.to_string(), port.to_string()].map(|text| Word { text, quoted: true }).into(), Some(name)).await
     }
 
     /// Files and the pipe, beside everything else.
     fn some_time(&mut self, ask: Ask) -> Res<Going> {
-        let (ctx, leave) = (&self.ctx.clone(), &mut self.leave);
+        let (ctx, leave, made) = (&self.ctx.clone(), &self.leave, self.made.clone());
+        let may = |path: &str, deed| leave.file(path, deed, &made.borrow());
+        self.looks = match &ask {
+            Ask::Input => Looks::Pipe,
+            Ask::Entry(path) => Looks::Entry(path.clone()),
+            // Not what somebody out there may have changed since.
+            Ask::Read { path, .. } if !self.ways.is_out() && [places::GOPHER, places::NEWS, places::IRC].contains(&&**path) => Looks::Notes,
+            _ => Looks::Else,
+        };
         Ok(match ask {
-            Ask::List(path) => asks(ctx, leave.file(&path, Deed::Read), Reply::Entries, move |w| w.list(&path)),
-            Ask::Entry(path) => asks(ctx, leave.file(&path, Deed::Look), Reply::Entry, move |w| w.entry(&path)),
+            Ask::List(path) => asks(ctx, may(&path, Deed::Read), Reply::Entries, move |w| w.list(&path)),
+            Ask::Entry(path) => asks(ctx, may(&path, Deed::Look), Reply::Entry, move |w| w.entry(&path)),
             Ask::Read { path, from, len } => {
                 let mut buffer = alloc::vec![0; len.min(PIECE)];
-                asks(ctx, leave.file(&path, Deed::Read), Reply::Bytes, move |w| w.read(&path, from, &mut buffer).map_ok(|n| {
+                asks(ctx, may(&path, Deed::Read), Reply::Bytes, move |w| w.read(&path, from, &mut buffer).map_ok(|n| {
                     let mut data = take(&mut buffer);
                     data.truncate(n);
                     Raw(data)
                 }))
             }
             Ask::Write { path, from, data } => {
-                let may = leave.file(&path, Deed::Write).and_then(|()| is_free(ctx, &path));
-                let mut is_there = leave.goes_on(&path, from, data.0.len());
-                asks(ctx, may, Reply::Done, move |w| {
-                    if !is_there {
-                        let end = ready!(w.entry(&path)).map_or(0, |e| e.size);
-                        if end != from {
-                            return Ready(Err(Fault::Other("that isn't where it ends".into())));
-                        }
-                        is_there = true;
-                    }
-                    w.write(&path, from, &data.0)
-                })
+                let may = may(&path, Deed::Write).and_then(|()| is_free(ctx, &path));
+                done(may, write(ctx.clone(), made.clone(), path, from, data.0))
             }
-            Ask::MakeFolder(path) => asks(ctx, leave.file(&path, Deed::Folder), Reply::Done, move |w| w.make_folder(&path)),
-            Ask::Remove(path) => asks(ctx, leave.file(&path, Deed::Remove), Reply::Done, move |w| w.remove(&path)),
-            Ask::Rename(from, to) => asks(ctx, leave.file(&from, Deed::Remove).and_then(|()| leave.file(&to, Deed::Write)), Reply::Done, move |w| w.rename(&from, &to)),
+            Ask::MakeFolder(path) => asks(ctx, may(&path, Deed::Folder), Reply::Done, move |w| w.make_folder(&path)),
+            Ask::Remove(path) => done(may(&path, Deed::Remove), away(ctx.clone(), made.clone(), path, None)),
+            Ask::Rename(from, to) => done(leave.renames(&from, &to, &made.borrow()), away(ctx.clone(), made.clone(), from, Some((to, false)))),
             Ask::Replace(from, to) => {
-                let may = leave.file(&from, Deed::Remove).and_then(|()| leave.file(&to, Deed::Write)).and_then(|()| is_free(ctx, &to));
-                asks(ctx, may, Reply::Done, move |w| w.replace(&from, &to))
+                let may = leave.replaces(&from, &to, &made.borrow()).and_then(|()| is_free(ctx, &to));
+                done(may, away(ctx.clone(), made.clone(), from, Some((to, true))))
             }
-            Ask::Settle(path) => asks(ctx, leave.file(&path, Deed::Look), Reply::Done, move |w| w.settle(&path)),
+            Ask::Settle(path) => asks(ctx, may(&path, Deed::Look), Reply::Done, move |w| w.settle(&path)),
             Ask::Input => {
                 let (input, rest) = (self.input.clone(), self.rest.clone());
                 Box::pin(async move {
@@ -457,6 +577,75 @@ fn asks<T: 'static>(ctx: &Ctx, may: Result<(), Fault>, reply: fn(Result<T, Fault
     })
 }
 
+fn done(may: Result<(), Fault>, what: impl Future<Output = Result<(), Fault>> + 'static) -> Going {
+    Box::pin(async move {
+        Reply::Done(match may {
+            Err(why) => Err(why),
+            Ok(()) => what.await,
+        })
+    })
+}
+
+async fn is_there(ctx: &Ctx, path: &str) -> Result<Option<Kind>, Fault> {
+    size(ctx, path).await.map(|e| e.map(|e| e.0))
+}
+
+/// `None`: there is nothing of this name.
+async fn size(ctx: &Ctx, path: &str) -> Result<Option<(Kind, u64)>, Fault> {
+    let path = String::from(path);
+    match ctx.world(move |w| w.entry(&path)).await {
+        Ok(entry) => Ok(Some((entry.kind, entry.size))),
+        Err(Fault::NotFound) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
+async fn write(ctx: Ctx, made: Rc<RefCell<Made>>, path: String, from: u64, data: Vec<u8>) -> Result<(), Fault> {
+    let mut is_new = false;
+    // Large files come in many pieces.
+    if from == 0 || !made.borrow().ends_at(&path, from) {
+        let there = size(&ctx, &path).await?;
+        if from != 0 && there.is_none_or(|t| t.1 != from) {
+            return Err(Fault::Other("that isn't where it ends".into()));
+        }
+        is_new = there.is_none();
+        if there.is_none_or(|t| t.0 != Kind::Folder) {
+            // Before the first byte: it may be stopped in the middle of it.
+            made.borrow_mut().begins(&path, is_new);
+            made.borrow_mut().tell(&mut ctx.port.borrow_mut());
+        }
+    }
+    let (to, len) = (path.clone(), data.len() as u64);
+    // It may ask for something else before this is done: then nobody knows.
+    made.borrow_mut().ends_nowhere();
+    let done = ctx.world(move |w| w.write(&to, from, &data)).await;
+    if done.is_ok() {
+        made.borrow_mut().wrote(&path, from.saturating_add(len));
+    } else if is_new && !matches!(is_there(&ctx, &path).await, Ok(Some(_))) {
+        made.borrow_mut().is_gone(&path);
+    }
+    done
+}
+
+/// A file goes, or gets another name. `to`: and whether it takes the place of another one.
+async fn away(ctx: Ctx, made: Rc<RefCell<Made>>, path: String, to: Option<(String, bool)>) -> Result<(), Fault> {
+    for path in [Some(&path), to.as_ref().filter(|to| to.1).map(|to| &to.0)].into_iter().flatten() {
+        if is_there(&ctx, path).await? == Some(Kind::Folder) {
+            return Err(Fault::IsAFolder);
+        }
+    }
+    let from = path.clone();
+    let done = ctx.world(move |w| match &to {
+        None => w.remove(&from),
+        Some((to, false)) => w.rename(&from, to),
+        Some((to, true)) => w.replace(&from, to),
+    }).await;
+    if done.is_ok() {
+        made.borrow_mut().is_gone(&path);
+    }
+    done
+}
+
 /// Whether nothing else of the same line leads its words there.
 fn is_free(ctx: &Ctx, path: &str) -> Result<(), Fault> {
     if crate::safe::is_written(ctx, path) { Err(Fault::Other("is being written by the same line".into())) } else { Ok(()) }
@@ -478,7 +667,8 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
             pause().await;
             shown.map(|_| ())
         }
-        Favour::Telnet { address, port, name } => call::telnet(ctx, Vec::new(), [address, port.to_string()].map(|text| Word { text, quoted: true }).into(), Some(&name)).await,
+        // `Errand::telnet`.
+        Favour::Telnet { .. } => Ok(()),
     }
 }
 

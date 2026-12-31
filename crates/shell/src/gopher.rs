@@ -339,15 +339,11 @@ impl App {
         if from == Some(true) && !is_away(&self.ctx, to).await {
             return Err(format!("a server out there leads to {}, into the network at home", a.place()));
         }
-        let name = shown(&a.selector);
-        let words = if name.is_empty() { "It is left with F9.".into() } else { format!("Log in there as {name}. It is left with F9.") };
-        if self.board.choose("Another computer", &format!("Call {} with telnet? {words}", a.place()), &["Call", "No"]).await != Some(0) {
-            return Ok(());
-        }
+        // The shell asks before it does that.
         self.board.leave();
         // Some say the port of gopher for it.
         let port = if a.port == luneo_beam_classic::gopher::PORT { 23 } else { a.port };
-        let done = favour(&self.ctx, Favour::Telnet { address: to.ip().to_string(), port, name: a.host.clone() }).await;
+        let done = favour(&self.ctx, Favour::Telnet { address: to.ip().to_string(), port, name: a.host.clone(), login: shown(&a.selector) }).await;
         self.board.take();
         done
     }
