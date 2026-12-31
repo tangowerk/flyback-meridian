@@ -3523,6 +3523,7 @@ def test_systems():
 
 
 TOLD_CARD = ROOT / "target/test-told-card.img"
+OVERLAY_CARD = ROOT / "target/test-overlay-card.img"
 
 
 def tells_mode(again, qmp_path, wait, port):
@@ -3692,14 +3693,14 @@ def overlays(qmp_path, wait, port):
 
 
 def test_overlay():
-    fill_states(TOLD_CARD)
+    fill_states(OVERLAY_CARD)
     with tempfile.TemporaryDirectory() as tmp:
         (one := pathlib.Path(tmp, "games/probe/One.prb")).parent.mkdir(parents=True)
         one.write_bytes(b"PRB1\x40\x80\xc0\0")
-        subprocess.run(["mcopy", "-s", "-i", f"{TOLD_CARD}@@1048576", one.parent, "::games/"], check=True)
-    log = run("overlay", "systems", "ready", overlays, ("-drive", f"if=sd,format=raw,file={TOLD_CARD}"))
+        subprocess.run(["mcopy", "-s", "-i", f"{OVERLAY_CARD}@@1048576", one.parent, "::games/"], check=True)
+    log = run("overlay", "systems", "ready", overlays, ("-drive", f"if=sd,format=raw,file={OVERLAY_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
-    check_card(TOLD_CARD)
+    check_card(OVERLAY_CARD)
 
 
 def beside_pictures(again, _, wait, port):

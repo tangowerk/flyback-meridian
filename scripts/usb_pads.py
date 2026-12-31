@@ -159,10 +159,12 @@ class Switch(Device):
         if self.is_deaf or not self.listening:
             return
         if data[0] == 0x80:
-            self.steps.append(data[1])
+            # Asked twice, because the answer was late, counts once.
+            if self.steps[-1:] != [data[1]]:
+                self.steps.append(data[1])
             if data[1] in (2, 3):
                 self.say(0x81, data[1], *[0] * 62)
-        elif data[0] == 1 and data[10:12] == b"\x03\x30" and self.steps == [2, 3, 2, 4]:
+        elif data[0] == 1 and data[10:12] == b"\x03\x30" and self.steps[-4:] == [2, 3, 2, 4]:
             self.started = True
             self.state()
 
