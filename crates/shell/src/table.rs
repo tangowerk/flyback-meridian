@@ -390,7 +390,7 @@ const GAMES: &[Command] = &[
     row("open", "open", "all games and apps that are open").how(NO_FILES),
     row("reset", "reset", "the running game or app from the beginning").how(NO_FILES),
     row("disk", "disk [number|none [drive]]", "change the disk of a game that has several").words("none").examples("disk 2\ndisk none 2  # nothing in the second drive"),
-    row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option\noption floppy fast\noption modem 2400"),
+    row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option floppy fast\noption modem 2400"),
 ];
 
 const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one\n-b speed  as slow as a modem with 300 to 115200 bits a second, and sounds like it";

@@ -373,9 +373,10 @@ impl Disk {
     /// has to ask again.
     pub fn park(&self) -> bool {
         let s = &mut *self.state.borrow_mut();
-        s.park = true;
         s.hurry = s.waiting + s.cached > 0;
-        s.dead.is_some() || s.parked && !s.hurry
+        // Not for later, if it has stopped already: it would stop again after whatever is written next.
+        s.park = !s.parked || s.hurry;
+        s.dead.is_some() || !s.park
     }
 
     /// By what is in this block the medium is known again. It was just read.
@@ -574,7 +575,9 @@ impl Disk {
     }
 
     pub(crate) fn has_stopped(&self) {
-        self.state.borrow_mut().parked = true;
+        // What is written from now on stops it only if somebody asks again: some take a second for it each time.
+        let s = &mut *self.state.borrow_mut();
+        (s.parked, s.park) = (true, false);
     }
 
     /// The device was reset, or may have been: what of this round was in its cache may be lost.
