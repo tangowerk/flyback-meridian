@@ -171,16 +171,20 @@ impl Asking {
             },
             _ => return refuse("no such file"),
         };
-        if let Some(Reach::Anywhere(_)) = Reach::of(file)
-            && !path.eq_ignore_ascii_case("/usb")
-        {
+        // Only the one that a person has opened with it may lie anywhere.
+        let (is_anywhere, is_beside) = match Reach::of(file) {
+            Some(Reach::Anywhere(_)) => (true, false),
+            Some(Reach::Beside(name)) => (false, who.by.is_some() && !given.is_some_and(|(_, given)| given.eq_ignore_ascii_case(name))),
+            _ => (false, false),
+        };
+        if (is_anywhere || is_beside) && !path.eq_ignore_ascii_case("/usb") {
             // A home on a disk is seen in two places, and each volume may be somebody's system.
             let real = ready!(shelf.resolve(&path))?;
-            if nas::split(&real).is_some() {
+            if is_anywhere && nas::split(&real).is_some() {
                 return refuse("apps don't get to storage in the network");
             }
             let real = nas::outside(&real).map_or(&*real, |(_, rest)| rest);
-            if !reach::is_open(real, changes) || places::is_ours(real) || !reach::is_open(&path, changes) {
+            if !reach::is_open(real, changes) || places::is_ours(real) || !reach::is_open(&path, changes) || changes && reach::is_short(real) {
                 return refuse(if changes { "can't be changed" } else { "nobody gets to see this" });
             }
         }
