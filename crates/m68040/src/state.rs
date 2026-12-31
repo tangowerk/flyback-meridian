@@ -22,8 +22,11 @@ impl Default for Frame {
 }
 
 impl<B: Bus> Cpu<B> {
-    /// Between two calls of [`Cpu::run`]. After it was read all of it is possible, whatever the bytes were.
+    /// Between two calls of [`Cpu::run`]. After it was read all of it is possible, whatever the bytes were, and nothing is known of
+    /// [`Cpu::mem`]: that may be another one.
     pub fn keep_state(&mut self, k: &mut Keeper) {
+        // The codes in one way only, whatever they came from.
+        self.set_ccr(self.ccr());
         self.r.keep(k);
         self.f.keep(k);
         self.count.keep(k);
@@ -43,6 +46,7 @@ impl<B: Bus> Cpu<B> {
             self.user = if self.is_supervisor() { 0 } else { memory::USER };
             (self.stop, self.away, self.single, self.until, self.fault) = (false, false, false, 0, Fault::None);
             self.remap();
+            self.blocks.forget_all();
         }
     }
 }

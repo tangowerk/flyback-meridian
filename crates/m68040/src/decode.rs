@@ -12,6 +12,9 @@ pub(crate) const LONG: u8 = 4;
 pub(crate) const BEFORE: u8 = 8;
 pub(crate) const AFTER: u8 = 16;
 
+/// Of [`Ea::kind`]: there is no such instruction.
+pub(crate) const NOTHING: u8 = 7;
+
 pub(crate) enum Decoded<B: Bus> {
     Op(Op<B>, Ends),
     /// It has more words than there were.
@@ -294,7 +297,7 @@ pub(crate) fn decode<B: Bus>(words: &[u16], at: u16) -> Decoded<B> {
                 _ => rare::illegal::<B>,
             };
             // With all words that were looked at: if one of them is written, it may be an instruction after all.
-            (Made { run, a: NONE, b: NONE, ext: 0, ends: Ends::Jump }, w.used as u16)
+            (Made { run, a: Ea { kind: NOTHING, ..NONE }, b: NONE, ext: 0, ends: Ends::Jump }, w.used as u16)
         }
     };
     Decoded::Op(Op { run: made.run, a: made.a, b: made.b, code, ext: made.ext, at, next: at + 2 * used }, made.ends)

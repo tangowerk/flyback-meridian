@@ -22,18 +22,27 @@ const PLAIN: usize = 1024;
 /// And twice more: pages with code, where every write has to be looked at.
 pub(crate) const ENTRIES: usize = PLAIN + 512;
 pub(crate) const USER: usize = 512;
-const WRITE: usize = 256;
+pub(crate) const WRITE: usize = 256;
 
+/// Translated code reads both at once: the page is the lower half.
 #[derive(Clone, Copy)]
+#[repr(C)]
 pub(crate) struct Entry {
-    /// The page's address, or 1, which none has.
+    /// The page's address. If there is none, one that never asks here.
     page: u32,
     /// What to add to an address to come to its place in `mem`.
     to: u32,
 }
 
 impl Entry {
-    pub const NONE: Self = Self { page: 1, to: 0 };
+    /// For this place in the table: a page that has another one, and isn't beside those that have this.
+    pub const fn none(place: usize) -> Self {
+        Self { page: (place as u32 & 0xFF ^ 0x80) << 12, to: 0 }
+    }
+
+    pub fn clear(table: &mut [Self]) {
+        table.iter_mut().enumerate().for_each(|(i, e)| *e = Self::none(i));
+    }
 }
 
 const PAGE: u32 = 0xFFF;
@@ -449,7 +458,8 @@ impl<B: Bus> Cpu<B> {
     /// Code was decoded in this page of `mem`: every write to it has to be seen from now on.
     pub(crate) fn forget_writes(&mut self, page: u32) {
         for table in [WRITE, USER + WRITE] {
-            self.tlb[table..][..WRITE].iter_mut().filter(|e| e.page != 1 && e.page.wrapping_add(e.to) >> 12 == page).for_each(|e| *e = Entry::NONE);
+            let table = &mut self.tlb[table..][..WRITE];
+            table.iter_mut().enumerate().filter(|(_, e)| e.page.wrapping_add(e.to) >> 12 == page).for_each(|(i, e)| *e = Entry::none(i));
         }
     }
 }

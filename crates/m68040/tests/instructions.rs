@@ -366,3 +366,22 @@ fn a_write_that_reaches_into_code() {
         }
     }
 }
+
+/// A state is read, and with it comes other memory, without a word to the processor: what it has decoded before is of no use.
+#[test]
+fn a_state_with_another_program() {
+    use luneo_beam_keep::Keeper;
+    // ADDQ.L #1,D0; BRA back; and the same with SUBQ.
+    let programs = [[0x5280, 0x60FC], [0x5380, 0x60FC]];
+    let mut cpu = machine(&programs[0]);
+    let mut k = Keeper::writer(Vec::new());
+    cpu.keep_state(&mut k);
+    let state = k.written();
+    cpu.run(100);
+    assert_eq!(cpu.d(0), 50);
+    words(&mut cpu, CODE, &programs[1]);
+    cpu.keep_state(&mut Keeper::reader(&state));
+    let until = cpu.count + 100;
+    cpu.run(until);
+    assert_eq!(cpu.d(0), (-50i32) as u32);
+}

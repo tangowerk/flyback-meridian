@@ -8,6 +8,7 @@ use alloc::{vec, vec::Vec};
 
 use crate::decode::{self, Decoded, Ends};
 use crate::memory::Space;
+use crate::native::Native;
 use crate::{Bus, Cpu, Done, Map, PC};
 
 pub(crate) type Run<B> = fn(&mut Cpu<B>, &Op<B>) -> Done;
@@ -103,16 +104,19 @@ struct Place {
 }
 
 pub(crate) struct Blocks<B: Bus> {
-    ops: Vec<Op<B>>,
-    blocks: Vec<Block>,
+    /// Translated code has their addresses: with it the list has room for all from the beginning, and never moves.
+    pub ops: Vec<Op<B>>,
+    pub blocks: Vec<Block>,
     hash: Vec<u32>,
     places: Vec<Place>,
+    /// Their code, for a processor that translates.
+    pub native: Option<Native>,
 }
 
 impl<B: Bus> Default for Blocks<B> {
     /// Takes no room until something is decoded.
     fn default() -> Self {
-        Self { ops: Vec::new(), blocks: Vec::new(), hash: Vec::new(), places: Vec::new() }
+        Self { ops: Vec::new(), blocks: Vec::new(), hash: Vec::new(), places: Vec::new(), native: None }
     }
 }
 
@@ -187,18 +191,57 @@ impl Code {
 }
 
 impl<B: Bus> Blocks<B> {
+    pub fn with(native: Native) -> Self {
+        Self { native: Some(native), ..Self::default() }
+    }
+
+    /// See [`Native::age`].
+    pub fn age(&self) -> u32 {
+        self.native.as_ref().map_or(0, |n| n.age)
+    }
+
+    pub fn link_native(&mut self, site: usize, stamp: u64, pc: u32, to: u32) {
+        if let Some(native) = &mut self.native {
+            native.link(site, stamp, pc, to);
+        }
+    }
+
+    /// The instructions of a block, where it is in `mem`, and its bytes.
+    pub fn to_translate<'a>(blocks: &[Block], ops: &'a [Op<B>], at: u32) -> Option<(&'a [Op<B>], u32, u32)> {
+        let b = blocks.get(at as usize).filter(|b| b.place != NONE)?;
+        Some((&ops[b.first as usize..][..b.count as usize], b.place, b.len as u32))
+    }
+
+    /// The block with the instruction at this address, and which of its instructions that is.
+    pub fn whose(&self, op: usize) -> (u32, usize) {
+        let op = (op - self.ops.as_ptr() as usize) / size_of::<Op<B>>();
+        // They come one after the other.
+        let at = self.blocks.partition_point(|b| b.first as usize <= op) - 1;
+        (at as u32, op - self.blocks[at].first as usize)
+    }
+
     /// All are gone.
     fn clear(&mut self, code: &mut Code) {
         code.bits.fill(0);
         code.parts.fill(NONE);
         code.pages.fill(0);
         self.ops.clear();
+        if let Some(native) = &mut self.native {
+            self.ops.reserve_exact(OPS);
+            native.clear::<B>();
+        }
         self.blocks.clear();
         self.hash.clear();
         self.hash.resize(HASH, NONE);
         self.places.clear();
         self.places.resize(PLACES, Place { pc: 0, user: false, epoch: 0, block: NONE });
         code.new_epoch();
+    }
+
+    /// The same, as soon as something is decoded: until then nobody finds one.
+    pub fn forget_all(&mut self) {
+        self.hash.clear();
+        self.places.clear();
     }
 
     #[inline(always)]
@@ -270,7 +313,6 @@ impl<B: Bus> Blocks<B> {
     /// Whatever was decoded from these bytes, all in one page, is gone.
     #[cold]
     fn kill(&mut self, code: &mut Code, from: u32, to: u32) {
-        // What is no longer code.
         let (mut low, mut high) = (NONE, 0);
         for part in Code::parts(from, to) {
             let Some(first) = code.parts.get_mut(part) else { return };
@@ -294,6 +336,9 @@ impl<B: Bus> Blocks<B> {
                         }
                         (low, high) = (low.min(begin), high.max(end));
                         self.forget(at);
+                        if let Some(native) = &mut self.native {
+                            native.forget(at);
+                        }
                         self.blocks[at as usize].place = NONE;
                         if b.second != NONE {
                             let (begin, end) = b.bytes(1 - which);
@@ -331,6 +376,9 @@ impl<B: Bus> Blocks<B> {
     fn add(&mut self, code: &mut Code, block: Block) -> u32 {
         let slot = Self::slot(block.place, block.single);
         let at = self.blocks.len() as u32;
+        if let Some(native) = &mut self.native {
+            native.add();
+        }
         self.blocks.push(Block { same: self.hash[slot], ..block });
         self.hash[slot] = at;
         for (which, place) in [block.place, block.second].into_iter().enumerate().filter(|(_, p)| *p != NONE) {

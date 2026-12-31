@@ -16,7 +16,7 @@ use luneo_beam_quadra::{Asked, DRIVES, HEIGHT, Quadra, RATE, TICKS, WIDTH};
 use crate::hard::{self, Image, SECTOR};
 use crate::input::Keys;
 use crate::state::{self, Reader};
-use crate::{Error, Game, Input, Inside, Machine, Progress, Roms, System, Told, Video, Wish, has_ending, sum};
+use crate::{Error, Game, Input, Inside, Machine, Progress, Roms, System, Told, Video, Wish, Zone, has_ending, sum};
 
 const STATE: &[u8; 4] = b"LBM1";
 const MODE: &str = "480i60";
@@ -359,6 +359,7 @@ impl Mac {
 
     fn resize(&mut self, memory: u8) {
         let rom = self.core.rom().to_vec();
+        let zone = self.core.cpu.give_zone();
         // The old one goes first.
         for memory in [8, memory] {
             if let Some(core) = Quadra::new(&rom, (memory as usize) << 20, self.speed) {
@@ -366,6 +367,9 @@ impl Mac {
             }
         }
         self.memory = memory;
+        if let Some(zone) = zone {
+            self.core.translate_into(zone);
+        }
     }
 
     fn line_of(&self, y: usize) -> [u32; WIDTH] {
@@ -541,6 +545,10 @@ impl Machine for Mac {
 
     fn inside(&mut self) -> &mut dyn Inside {
         self
+    }
+
+    fn translate_into(&mut self, zone: Zone) {
+        self.core.translate_into(zone);
     }
 
     fn screen(&self) -> Option<&'static str> {

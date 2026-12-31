@@ -658,6 +658,7 @@ dependencies = [
 name = "luneo-beam-m68040"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-jit",
  "luneo-beam-keep",
 ]
 

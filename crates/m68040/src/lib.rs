@@ -11,7 +11,7 @@
 //! The processor knows the rest of the computer as a [`Bus`], and all memory as one piece, [`Cpu::mem`], as the bytes lie in a Macintosh:
 //! the highest one first.
 #![no_std]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 extern crate alloc;
 
@@ -23,18 +23,22 @@ pub mod float;
 mod floating;
 pub mod fpu;
 mod memory;
+mod native;
 mod ops;
 mod rare;
 mod state;
 mod system;
+mod translate;
 
 use alloc::vec::Vec;
 
+pub use luneo_beam_jit::Zone;
 pub use memory::Map;
 
 use blocks::Blocks;
 use exceptions::Fault;
 use memory::Entry;
+use native::Back;
 
 /// What is around the processor.
 pub trait Bus: Sized {
@@ -75,6 +79,7 @@ const ZERO: usize = 17;
 
 /// The condition codes, each as it falls off when a result is calculated.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
 struct Flags {
     /// Bit 31.
     n: u32,
@@ -91,7 +96,9 @@ struct Flags {
 const S: u16 = 1 << 13;
 const M: u16 = 1 << 12;
 
+/// Translated code reaches the first fields with the numbers in its instructions: they stay in front.
 #[derive(Clone)]
+#[repr(C)]
 pub struct Cpu<B: Bus> {
     /// D0 to D7, A0 to A7, and a few more for addresses.
     r: [u32; 32],
@@ -105,6 +112,8 @@ pub struct Cpu<B: Bus> {
     /// Instructions so far. The only clock.
     pub count: u64,
     until: u64,
+    /// For translated code: see `stamp_now`.
+    stamp: u64,
     /// The upper byte of the status register.
     sr: u16,
     /// The stack pointers that aren't in use: of the user, for interrupts, of the master.
@@ -143,6 +152,7 @@ impl<B: Bus> Cpu<B> {
             stop: false,
             count: 0,
             until: 0,
+            stamp: 0,
             sr: S | 0x700,
             stacks: [0; 3],
             vbr: 0,
@@ -158,7 +168,7 @@ impl<B: Bus> Cpu<B> {
             single: false,
             fault: Fault::None,
             fpu: fpu::Fpu::default(),
-            tlb: alloc::vec![Entry::NONE; memory::ENTRIES],
+            tlb: (0..memory::ENTRIES).map(Entry::none).collect(),
             code: blocks::Code::new(mem.len()),
             blocks: Blocks::default(),
             mem,
@@ -185,7 +195,7 @@ impl<B: Bus> Cpu<B> {
 
     /// The bus has other memory at some page than before.
     pub fn remap(&mut self) {
-        self.tlb.fill(Entry::NONE);
+        Entry::clear(&mut self.tlb);
         self.code.new_epoch();
     }
 
@@ -317,17 +327,52 @@ impl<B: Bus> Cpu<B> {
     /// From block to block, until something has to be looked at.
     fn go(&mut self, blocks: &mut Blocks<B>) {
         let trace = self.sr >> 14;
+        // Whatever an exception has written into the program was looked at just now.
+        self.stop = false;
         let Some(mut at) = self.find(blocks, trace != 0 || self.single) else {
             // That takes time as well: else a handler without code would hold the clock forever.
             self.count += 1;
             return self.trouble(self.r[PC]);
         };
         loop {
+            // The instruction where the interpreter begins, and what is known of that one already.
+            let (mut first, mut said) = (0, None);
+            if trace == 0
+                && !self.single
+                && let Some(Back { how, what }) = self.run_native(blocks, at)
+            {
+                match how {
+                    translate::OVER => return,
+                    translate::FOLLOW if self.count >= self.until => return,
+                    translate::FOLLOW => {
+                        let (site, age) = (what as usize, blocks.age());
+                        // As below: it is found out again.
+                        let Some(next) = self.find(blocks, false) else {
+                            self.fault = Fault::None;
+                            return;
+                        };
+                        at = next;
+                        if blocks.age() == age {
+                            blocks.link_native(site, self.stamp_now(), self.r[PC], at);
+                        }
+                        continue;
+                    }
+                    how => {
+                        (at, first) = blocks.whose(what as usize);
+                        said = match how {
+                            translate::PLAIN => None,
+                            translate::FAULT => Some(None),
+                            _ => Some(Some(())),
+                        };
+                    }
+                }
+            } else {
+                self.count += blocks.enter(at).1.len() as u64;
+            }
             let (block, ops) = blocks.enter(at);
             let begin = self.r[PC];
-            self.count += ops.len() as u64;
-            for (i, op) in ops.iter().enumerate() {
-                let done = (op.run)(self, op);
+            for (i, op) in ops.iter().enumerate().skip(first) {
+                let done = said.take().unwrap_or_else(|| (op.run)(self, op));
                 if done.is_some() && !self.stop {
                     continue;
                 }

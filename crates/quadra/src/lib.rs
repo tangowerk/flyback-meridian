@@ -30,6 +30,7 @@ pub use drive::{Asked, Drive};
 pub use video::{HEIGHT, WIDTH};
 use luneo_beam_keep::{Keep, Keeper};
 use luneo_beam_m68040::Cpu;
+pub use luneo_beam_m68040::Zone;
 
 /// Ticks of the VIAs in a second.
 pub const TICKS: u64 = 783_360;
@@ -143,6 +144,11 @@ impl Quadra {
     pub fn answer(&mut self, data: Option<Vec<u8>>) {
         let now = self.cpu.bus.now(self.cpu.count);
         self.cpu.bus.scsi.answer(data, now);
+    }
+
+    /// From now on what runs often is translated, into this memory. The results are the same.
+    pub fn translate_into(&mut self, zone: Zone) {
+        self.cpu.translate_into(zone);
     }
 
     /// How fast it is from now on: instructions in a tick.

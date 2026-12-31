@@ -953,6 +953,12 @@ fn unknown_flags(code: u16) -> u16 {
 /// Runs an image to its end.
 pub fn run(mem: Vec<u8>) -> Vec<u8> {
     let mut cpu = Cpu::new(Flat, mem);
+    // Each case runs once: so all of them are translated at once.
+    #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+    {
+        cpu.translate_into(luneo_beam_m68040::Zone::of_linux(1 << 21));
+        cpu.translate_after(1);
+    }
     cpu.reset();
     cpu.fpu.whole = true;
     let mut last = 0;

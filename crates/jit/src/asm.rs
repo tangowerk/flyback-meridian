@@ -183,6 +183,14 @@ impl Asm {
         self.word(0x1400_0000 | by as u32 & 0x03FF_FFFF);
     }
 
+    /// The same, and register 30 is where it comes back to.
+    pub fn bl_far(&mut self, at: usize, to: usize) {
+        self.b_far(at, to);
+        if let Some(word) = self.words.last_mut() {
+            *word |= 1 << 31;
+        }
+    }
+
     pub fn br(&mut self, r: Reg) {
         self.word(0xD61F_0000 | n(r) << 5);
     }
@@ -294,6 +302,11 @@ impl Asm {
         self.word(0x8B20_4000 | n(b) << 16 | n(a) << 5 | n(d));
     }
 
+    /// a + the lowest 16 bits of b with their sign, times 1, 2, 4 or 8 (`by` 0 to 3).
+    pub fn add_half(&mut self, d: Reg, a: Reg, b: Reg, by: u8) {
+        self.word(0x0B20_A000 | n(b) << 16 | (by as u32 & 3) << 10 | n(a) << 5 | n(d));
+    }
+
     // With a number.
 
     /// 0 to 4095. `d` and `a` may be the stack pointer.
@@ -307,6 +320,15 @@ impl Asm {
 
     pub fn cmp_num(&mut self, size: Size, a: Reg, value: u32) {
         self.small(0x7100_0000, size, ZR, a, value);
+    }
+
+    /// The same as `add_num` and `sub_num`, and sets the flags. `a` may be the stack pointer, `d` is always zero then.
+    pub fn adds_num(&mut self, size: Size, d: Reg, a: Reg, value: u32) {
+        self.small(0x3100_0000, size, d, a, value);
+    }
+
+    pub fn subs_num(&mut self, size: Size, d: Reg, a: Reg, value: u32) {
+        self.small(0x7100_0000, size, d, a, value);
     }
 
     fn small(&mut self, op: u32, size: Size, d: Reg, a: Reg, value: u32) {
@@ -365,6 +387,11 @@ impl Asm {
     pub fn bfi(&mut self, size: Size, d: Reg, a: Reg, to: u8, len: u8) {
         let bits = if size == X { 64 } else { 32 };
         self.field(0x3300_0000, size, d, a, (bits - to) % bits, len - 1);
+    }
+
+    /// `len` bits of a from bit `from` on into the lowest ones of d; the rest of d stays.
+    pub fn bfxil(&mut self, size: Size, d: Reg, a: Reg, from: u8, len: u8) {
+        self.field(0x3300_0000, size, d, a, from, from + len - 1);
     }
 
     fn field(&mut self, op: u32, size: Size, d: Reg, a: Reg, r: u8, s: u8) {
@@ -441,6 +468,15 @@ impl Asm {
 
     pub fn csel(&mut self, size: Size, d: Reg, yes: Reg, no: Reg, cond: Cond) {
         self.word(sf(size) | 0x1A80_0000 | n(no) << 16 | (cond as u32) << 12 | n(yes) << 5 | n(d));
+    }
+
+    /// N, Z, C and V in bits 31 to 28.
+    pub fn flags_to(&mut self, d: Reg) {
+        self.word(0xD53B_4200 | n(d));
+    }
+
+    pub fn flags_from(&mut self, a: Reg) {
+        self.word(0xD51B_4200 | n(a));
     }
 
     // Memory. `bytes`: 0 to 3 for 1, 2, 4 and 8.
