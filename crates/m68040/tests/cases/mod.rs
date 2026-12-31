@@ -115,6 +115,8 @@ pub struct Fence {
     slot: u32,
     /// Where the tables and pages for the MMU are.
     extra: u32,
+    /// The program has no business on the stack of the exceptions: what others have left there is different in each run.
+    is_user: bool,
     /// Something else was touched.
     strayed: bool,
 }
@@ -125,6 +127,7 @@ const HERE: u32 = 0x8000;
 impl Bus for Fence {
     fn map(&self, page: u32) -> Map {
         match page {
+            2 if self.is_user => Map::Bus,
             0..=3 => Map::Ram(page << 12),
             _ if page == self.slot >> 12 => Map::Ram(HERE),
             _ if (self.extra..self.extra + EXTRA).contains(&(page << 12)) && page < 1 << 19 => Map::Ram((page << 12) - self.extra + HERE + SLOT),
@@ -137,7 +140,12 @@ impl Bus for Fence {
         (at & !0xFFF == READ).then(|| (0..1 << size).fold(0, |v, i| v << 8 | mem[at as usize + i] as u32))
     }
 
-    fn write(&mut self, _: &mut [u8], at: u32, _: u8, _: u32, _: &mut u64) -> Option<()> {
+    fn write(&mut self, mem: &mut [u8], at: u32, size: u8, value: u32, _: &mut u64) -> Option<()> {
+        if at >> 12 == 2 {
+            let bytes = value.to_be_bytes();
+            mem[at as usize..][..1 << size].copy_from_slice(&bytes[4 - (1 << size)..]);
+            return Some(());
+        }
         self.strayed |= at & !0xFFF != WRITE;
         (at & !0xFFF == WRITE).then_some(())
     }
@@ -391,7 +399,7 @@ impl Maker {
         let mut mem = self.low.clone();
         mem.extend(&page);
         mem.extend(&extra);
-        let mut cpu = Cpu::new(Fence { slot, extra: if extra.is_empty() { 0 } else { extra_at }, strayed: false }, mem);
+        let mut cpu = Cpu::new(Fence { slot, extra: if extra.is_empty() { 0 } else { extra_at }, is_user: !matches!(kind, Kind::Supervisor | Kind::Mmu), strayed: false }, mem);
         cpu.reset();
         if kind == Kind::Mmu {
             // The program before the cases does it; here a few instructions of its kind.
@@ -808,8 +816,9 @@ fn is_allowed(kind: Kind, words: &[u16]) -> bool {
     if code & 0xFFC0 == 0x4C00 && words[1] & 0x400 != 0 && words[1] >> 12 & 7 == words[1] & 7 {
         return false;
     }
-    // Sequences end with the first exception, and flags that mean nothing would go on.
-    if kind == Kind::Many && unknown_flags(code) != 0 {
+    // Sequences end with the first exception, and flags that mean nothing would go on. And after a TRAPcc that isn't taken QEMU doesn't know
+    // some flags any more: with NOP instead it agrees.
+    if kind == Kind::Many && (unknown_flags(code) != 0 || matches!(code & 0xF0FF, 0x50FA..=0x50FC)) {
         return false;
     }
     if kind == Kind::Mmu {
@@ -875,6 +884,11 @@ fn is_known(code: u16, before: &Cpu<Fence>, cpu: &Cpu<Fence>, slot: u32) -> bool
             return true;
         }
         if ext >> 13 == 3 && nan && !matches!(ext >> 10 & 7, 1 | 5) || nan && source_nan || ext >> 13 == 2 && matches!(ext >> 10 & 7, 0 | 5) && fpcr & 0xC0 != 0 {
+            return true;
+        }
+        // Just below the smallest normal number of a single or double, and rounded up to it: QEMU only looks afterwards whether it is too small.
+        let from = before.fpu.r[(ext >> 7 & 7) as usize].exp;
+        if ext >> 13 == 3 && (ext >> 10 & 7 == 1 && from == 0x3F80 || ext >> 10 & 7 == 5 && from == 0x3C00) {
             return true;
         }
         if short && (code & 0x38 == 0 || cpu.fpu.fpsr & 0x2000 != 0) || ext & 0xE800 == 0xE800 && before.d((ext >> 4) as usize) & 0xFF == 0 || ext & 0xE8FF == 0xE000 {
