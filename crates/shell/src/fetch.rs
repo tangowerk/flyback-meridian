@@ -132,13 +132,17 @@ impl Ask {
     }
 }
 
+pub type Each<'a> = &'a mut dyn FnMut(&[u8], Option<u64>) -> Res<()>;
+
 /// Where it goes.
 struct Sink<'a> {
     ctx: &'a Ctx,
     tap: Option<&'a Tap>,
     /// Instead of both: here, and so many bytes at the most.
     kept: Option<(Vec<u8>, usize)>,
-    pen: Option<Pen>,
+    /// Hears of each piece before it is kept, and of all that comes, and may say no.
+    each: Option<Each<'a>>,
+    pen: Option<&'a mut Pen>,
     name: String,
     quiet: bool,
     bytes: u64,
@@ -150,6 +154,9 @@ struct Sink<'a> {
 impl Sink<'_> {
     async fn give(&mut self, data: Vec<u8>) -> Try<()> {
         self.bytes += data.len() as u64;
+        if let Some(each) = &mut self.each {
+            each(&data, self.all).map_err(|why| Wrong(63, why))?;
+        }
         if let Some((kept, most)) = &mut self.kept {
             if kept.len() + data.len() > *most {
                 return wrong(63, format!("it is larger than {}", text::size(*most as u64)));
@@ -226,6 +233,9 @@ async fn once(ask: &Ask, url: &Url, line: Line, sink: &mut Sink<'_>) -> Try<Opti
                 return wrong(22, no(head.status));
             }
             sink.all = head.get("content-length").and_then(|n| n.parse().ok());
+            if let Some(each) = &mut sink.each {
+                each(&[], sink.all).map_err(|why| Wrong(63, why))?;
+            }
         }
         if seen && ask.method == "HEAD" {
             return Ok(None);
@@ -257,9 +267,12 @@ fn shown(head: &Head) -> Vec<u8> {
     (out + "\r\n").into_bytes()
 }
 
-async fn fetch(mut ask: Ask, mut url: Url, sink: &mut Sink<'_>) -> Try<()> {
+async fn fetch(mut ask: Ask, mut url: Url, sink: &mut Sink<'_>, may: Allowed<'_>) -> Try<Url> {
     let mut before = None;
     for _ in 0..=FOLLOWS {
+        if !may(&url) {
+            return Ok(url);
+        }
         let ctx = sink.ctx;
         let address = find(ctx, &url.host).await.map_err(|why| Wrong(6, why))?;
         let link = ctx.now(|w| w.net().link()).await;
@@ -269,7 +282,7 @@ async fn fetch(mut ask: Ask, mut url: Url, sink: &mut Sink<'_>) -> Try<()> {
         }
         before = Some(outside);
         let line = Line::open(ctx, &url, SocketAddrV4::new(address, url.port)).await?;
-        let Some((status, to)) = once(&ask, &url, line, sink).await? else { return Ok(()) };
+        let Some((status, to)) = once(&ask, &url, line, sink).await? else { return Ok(url) };
         ask.follow(status, &url, &to);
         url = to;
     }
@@ -342,9 +355,31 @@ pub async fn bring(ctx: &Ctx, address: &str, most: usize) -> Res<Vec<u8>> {
     let url = Url::parse(address).map_err(|why| format!("{address}: {why}"))?;
     let until = ctx.port.borrow().now + BRING_US;
     let ask = Ask { method: "GET".into(), fixed: false, lines: Vec::new(), body: None, follows: true, heads: false, fails: true, until };
-    let mut sink = Sink { ctx, tap: None, kept: Some((Vec::new(), most)), pen: None, name: String::new(), quiet: true, bytes: 0, all: None, told: 0 };
-    fetch(ask, url, &mut sink).await.map_err(|why| why.1)?;
+    let mut sink = Sink { ctx, tap: None, kept: Some((Vec::new(), most)), each: None, pen: None, name: String::new(), quiet: true, bytes: 0, all: None, told: 0 };
+    fetch(ask, url, &mut sink, &|_| true).await.map_err(|why| why.1)?;
     Ok(sink.kept.map(|k| k.0).unwrap_or_default())
+}
+
+/// What an answer may lead to. The one that may not is where it ends.
+pub type Allowed<'a> = &'a dyn Fn(&Url) -> bool;
+
+/// The same, and where it came from in the end. An address that nobody may go to comes back without anything.
+pub async fn bring_from(ctx: &Ctx, address: &str, most: usize, may: Allowed<'_>) -> Res<(Vec<u8>, Url)> {
+    let url = Url::parse(address).map_err(|why| format!("{address}: {why}"))?;
+    let until = ctx.port.borrow().now + BRING_US;
+    let ask = Ask { method: "GET".into(), fixed: false, lines: Vec::new(), body: None, follows: true, heads: false, fails: true, until };
+    let mut sink = Sink { ctx, tap: None, kept: Some((Vec::new(), most)), each: None, pen: None, name: String::new(), quiet: true, bytes: 0, all: None, told: 0 };
+    let to = fetch(ask, url, &mut sink, may).await.map_err(|why| why.1)?;
+    Ok((sink.kept.map(|k| k.0).unwrap_or_default(), to))
+}
+
+/// A file from there into what `pen` writes, which stays open: whoever has it finishes it or takes it away, also if nobody waits for this any more.
+pub async fn pour(ctx: &Ctx, address: &str, pen: &mut Pen, each: Each<'_>, may: Allowed<'_>) -> Res<()> {
+    let url = Url::parse(address).map_err(|why| format!("{address}: {why}"))?;
+    let ask = Ask { method: "GET".into(), fixed: false, lines: Vec::new(), body: None, follows: true, heads: false, fails: true, until: u64::MAX };
+    let mut sink = Sink { ctx, tap: None, kept: None, each: Some(each), pen: Some(pen), name: String::new(), quiet: true, bytes: 0, all: None, told: 0 };
+    let to = fetch(ask, url, &mut sink, may).await.map_err(|why| why.1)?;
+    if may(&to) { Ok(()) } else { Err(format!("it leads to {}, which isn't its own", to.place())) }
 }
 
 pub async fn start(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<String>, input: Option<Input>) -> Res<Input> {
@@ -403,7 +438,7 @@ pub async fn start(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<St
     let work = Work::on(async move |tap: Tap| {
         let (ctx, several) = (&own, all.len() > 1);
         for each in all {
-            let mut sink = Sink { ctx, tap: Some(&tap), kept: None, pen: None, name: String::new(), quiet, bytes: 0, all: None, told: 0 };
+            let mut sink = Sink { ctx, tap: Some(&tap), kept: None, each: None, pen: None, name: String::new(), quiet, bytes: 0, all: None, told: 0 };
             let result = match each {
                 Ok((url, to)) => get(ask.clone(), url, to, several, &mut sink).await,
                 Err(why) => Err(why),
@@ -463,7 +498,7 @@ fn of_wget(code: i32) -> i32 {
 /// One address, into the pipe or a file.
 async fn get(ask: Ask, url: Url, to: Option<String>, several: bool, sink: &mut Sink<'_>) -> Try<()> {
     let ctx = sink.ctx;
-    let Some(to) = to else { return fetch(ask, url, sink).await };
+    let Some(to) = to else { return fetch(ask, url, sink, &|_| true).await.map(|_| ()) };
     let mut done = Done { all: ctx.sure, ..Done::default() };
     let (to, over) = match may_replace(ctx, &to, several, &mut done).await.map_err(|why| Wrong(23, why))? {
         May::Keep => return Ok(()),
@@ -471,15 +506,15 @@ async fn get(ask: Ask, url: Url, to: Option<String>, several: bool, sink: &mut S
         May::Replace(old) => (old.path, true),
     };
     sink.name = path::name(&to).into();
-    sink.pen = Some(Pen::on(ctx, &to, over, piece(&to)).await);
-    let mut result = fetch(ask, url, sink).await;
-    if let Some(pen) = &mut sink.pen {
-        if result.is_ok() {
-            result = pen.finish().await.map_err(|why| Wrong(23, why));
-        }
-        if result.is_err() {
-            pen.give_up().await;
-        }
+    let mut pen = Pen::on(ctx, &to, over, piece(&to)).await;
+    let mut into = Sink { ctx, tap: None, kept: None, each: None, pen: Some(&mut pen), name: sink.name.clone(), quiet: sink.quiet, bytes: 0, all: None, told: 0 };
+    let mut result = fetch(ask, url, &mut into, &|_| true).await.map(|_| ());
+    sink.bytes = into.bytes;
+    if result.is_ok() {
+        result = pen.finish().await.map_err(|why| Wrong(23, why));
+    }
+    if result.is_err() {
+        pen.give_up().await;
     }
     result?;
     ctx.settle(&to).await.map_err(|why| Wrong(23, why))?;

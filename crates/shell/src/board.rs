@@ -246,6 +246,17 @@ impl Board {
         stops
     }
 
+    /// Whether somebody has pressed something, whatever it is. The mouse on its way is nothing.
+    pub fn is_touched(&mut self) -> bool {
+        let (mut touched, mut size) = (false, None);
+        while let Some(hand) = self.hand() {
+            touched |= matches!(hand, Hand::Key(..) | Hand::Back | Hand::At { click: true, .. });
+            size = size.or(Some(hand).filter(|h| *h == Hand::Size));
+        }
+        self.waits = size;
+        touched
+    }
+
     /// Goes on with this until it is done. `None`: somebody didn't want to wait.
     pub async fn until<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
         let mut work = pin!(work);

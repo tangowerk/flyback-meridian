@@ -109,9 +109,10 @@ fn tools() -> Vec<Vec<u8>> {
 
 /// Commands that aren't in the kernel: what their program says to the shell. One of the things it says is another one. Behind the first four nobody
 /// in the network has to do with a person's files.
-const ERRANDS: [&str; 10] = [
+const ERRANDS: [&str; 11] = [
     "printf '1p\\na\\nx\\n.\\nw b\\n' | ed a.txt", "ed a.txt", "diff file a.txt | patch file b", "gopher 10.0.0.1",
     "finger x@10.0.0.1", "whois x -h 10.0.0.1", "irc 10.0.0.1", "ftp 10.0.0.1", "art http://10.0.0.1/x", "cpio -idF file -D bin/..",
+    "get -f http://10.0.0.1/x.prg",
 ];
 const MOST_SAID: u8 = 12;
 /// What Beam starts by itself, and who may come in.

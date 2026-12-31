@@ -215,6 +215,7 @@ pub enum Sign {
     Port,
     Pull,
     App,
+    Find,
     Call,
     Gopher,
     News,

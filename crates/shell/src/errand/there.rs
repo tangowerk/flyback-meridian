@@ -353,6 +353,7 @@ fn begin(ctx: Ctx, job: Job) -> Going {
             "patch" => crate::patch::patch(ctx, flags, words, input).await,
             "cpio" => crate::cpio::cpio(ctx, flags, words, input).await,
             "art" => crate::art::art(ctx, flags, words, input).await,
+            "get" => crate::get::get(ctx, flags, words).await,
             "finger" => crate::query::finger(ctx, &flags, words),
             "whois" => crate::query::whois(ctx, &flags, words),
             "irc" => crate::irc::irc(ctx, flags, words).await,

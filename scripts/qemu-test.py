@@ -3281,6 +3281,28 @@ def classics(qmp_path, wait, port):
     time.sleep(0.5)
     # The shell is there again.
     assert says("echo back") == "back\n"
+    # Programs from a list of one's own: as text, into their folder, and with the whole screen.
+    web = fake_web.start()
+    says(f"echo 'club http://10.0.2.2:{web.server_port}/programs.txt' >sources.txt; echo")
+    said = says("get -l -s club small")
+    assert said.startswith("  1  http://10.0.2.2") and "Small, Pat, 1991, 4, CC BY 4.0" in said, said
+    said = says("get -n 1 -s club two", 90)
+    assert "/games/c64/two" in said, said
+    for n in (1, 2):
+        want = hashlib.sha256(random.Random(n).randbytes(174_848)).hexdigest()
+        assert says(f"sha256sum '/games/c64/two/disk {n}.d64'", 60).split()[0] == want, "get: another file"
+    ask("entry|/tmp/get.zip", "Err(")
+    press(*typed("get -s club small"), ENTER)
+    time.sleep(3)
+    screenshot(qmp_path, "qemu-get")
+    press(*typed("l"))
+    time.sleep(3)
+    screenshot(qmp_path, "qemu-get-start")
+    press(*typed("n"), "@1", *typed("q"), "@0.5")
+    ask("entry|/games/c64/small.prg", 'Ok("Entry')
+    assert says("echo back") == "back\n"
+    assert all(host.startswith("10.0.2.2") for host, _ in web.web.asked), web.web.asked
+    web.shutdown()
     quiet(answered)
 
 
