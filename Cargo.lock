@@ -912,6 +912,7 @@ dependencies = [
  "luneo-beam-gpu",
  "luneo-beam-home",
  "luneo-beam-proto",
+ "luneo-beam-saver",
  "luneo-beam-saves",
  "luneo-beam-signal",
  "luneo-beam-synth",
@@ -1045,6 +1046,10 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-ringlet"
+version = "0.2.0"
+
+[[package]]
+name = "luneo-beam-saver"
 version = "0.2.0"
 
 [[package]]

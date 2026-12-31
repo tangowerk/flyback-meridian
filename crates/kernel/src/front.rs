@@ -7,10 +7,9 @@ use luneo_beam_home::{BarSpot, Event, Tick};
 use luneo_beam_menu::{Along, Button, Pace, Push};
 use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_usb::{Key, Way};
+use luneo_beam_saver::Saver;
 use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseButton, NOTCH, Seat, Shell, next_seat};
 
-/// So long without a key, and the start screen comes back.
-const IDLE_US: u64 = 600_000_000;
 /// Once on each card, as text that comes in slowly isn't for everybody.
 const SLOW: &str = "Text comes in at 300 baud, as on a terminal of the 70s. Any key shows the rest at once, baud off ends it for good.";
 /// How often it is looked whether a text that is open was saved, in microseconds.
@@ -34,8 +33,12 @@ pub struct Front {
     started: bool,
     /// That has been heard.
     greeted: bool,
-    /// The start screen was asked for: only a key that goes down ends it, as the one that asked is still held.
+    /// The start screen or a saver was asked for: only a key that goes down ends it, as the one that asked is still held.
     intro: bool,
+    /// Which one it was.
+    asked: Saver,
+    /// A saver has the screen, and not the start screen: the first key does nothing but end it.
+    saves: bool,
     /// Pictures from the network are on.
     receiving: bool,
     /// The last key.
@@ -88,7 +91,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, greeted: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, greeted: false, intro: false, asked: Saver::Intro, saves: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
             pull: Pull::new(),
             from: None,
             below: None,
@@ -169,10 +172,28 @@ impl Front {
                 status.forget_sender();
             }
         }
-        let idle = now - self.used;
+        let looks = self.remote.take_looked();
+        if self.awake && (looks || is_recorded) {
+            // It would come over what they see.
+            self.used = now;
+        }
         self.started |= picture.playing;
-        self.intro |= osd.take_intro();
-        self.awake = self.started && !self.intro && (idle < IDLE_US || self.shell.is_busy());
+        if let Some(asked) = osd.take_intro() {
+            (self.intro, self.asked) = (true, asked);
+        }
+        let (saver, after) = osd.saver();
+        let comes = saver != Saver::Off && now - self.used >= after && !self.shell.is_busy();
+        self.awake = self.started && !self.intro && !comes;
+        let saver = match () {
+            // Until the first key.
+            _ if !self.started => Saver::Intro,
+            _ if self.intro => self.asked,
+            _ => saver,
+        };
+        self.saves = !self.awake && free && saver != Saver::Intro;
+        if !self.awake {
+            status.show(saver, audio);
+        }
 
         // Also while it isn't seen: it may be at work, and has to notice what the game does.
         let (letters, keyboard) = osd.typing();
@@ -435,6 +456,9 @@ impl Front {
                 Did::Button(button @ (Button::Main | Button::Guide), down) => {
                     if down && !osd.is_open() {
                         (used, pressed) = (true, true);
+                        if self.saves {
+                            continue;
+                        }
                         self.hurry |= free;
                         self.home.pointer = None;
                         osd.over.hide();

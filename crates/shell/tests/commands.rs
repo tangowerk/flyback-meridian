@@ -945,6 +945,26 @@ fn start_screen() {
     assert_eq!(d.world.intros, 1);
 }
 
+/// The one that is set, or another one, but none that isn't there, and not over a game.
+#[test]
+fn screen_savers() {
+    let mut d = desk();
+    let set = |d: &mut Desk, value| _ = d.world.values.insert("saver", Setting { value, min: 0, max: 3, words: &["off", "intro", "stars", "clock"] });
+    set(&mut d, 2);
+    assert_eq!((d.run("saver"), d.run("saver CLOCK"), d.world.savers.clone()), (String::new(), String::new(), vec!["stars", "clock"]));
+    set(&mut d, 0);
+    for (line, words) in [("saver", "it is off"), ("saver off", "set saver off"), ("saver moon", "There are intro stars clock"), ("saver stars clock", "saver")] {
+        let said = d.run(line).replace('\n', " ");
+        assert!(said.contains(words), "{line}: {said}");
+    }
+    d.run("run giana");
+    assert!(d.world.guest().is_some_and(|g| !g.frozen));
+    // Here the shell sleeps then; whoever is elsewhere hears why.
+    d.shell.set_apart(true);
+    assert_eq!(d.run("saver stars"), "saver: Giana Sisters has the screen. freeze stops it for a while");
+    assert_eq!(d.world.savers.len(), 2);
+}
+
 #[test]
 fn zones() {
     let mut d = Desk::new(Fake::new(), "/games", 80);

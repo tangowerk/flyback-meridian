@@ -69,6 +69,7 @@ pub struct Fake {
     /// The box over the picture.
     pub overlay: bool,
     pub intros: usize,
+    pub savers: Vec<&'static str>,
     /// What only menus ask for.
     pub wishes: Vec<Wish>,
     pub door: Door,
@@ -412,6 +413,7 @@ impl Fake {
             receives: false,
             overlay: false,
             intros: 0,
+            savers: Vec::new(),
             wishes: Vec::new(),
             net: Box::new(NoNet),
             door: Door { ready: true, address: Some("192.0.2.17".into()), name: "beam".into(), host: Some("SHA256:device".into()), ..Door::default() },
@@ -1072,6 +1074,10 @@ impl World for Fake {
 
     fn intro(&mut self) {
         self.intros += 1;
+    }
+
+    fn saver(&mut self, name: &'static str) {
+        self.savers.push(name);
     }
 
     fn menus(&self) -> Menus {

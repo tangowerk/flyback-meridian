@@ -16,7 +16,7 @@ Super+F10 on the device switches receiving on. If it is to be nothing but a scre
 ## Whose screen it is
 
 Pictures from the network are off until somebody wants them: Super+F10 switches them on and off from anywhere (it freezes a game), and the program `receive` shows them until
-Escape. Super+Escape or Back goes from such a picture to the shell. A picture has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back; `intro` shows it at once.
+Escape. Super+Escape or Back goes from such a picture to the shell. A picture has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back, or another [screen saver](screen.md#screen-savers); `intro` shows it at once.
 
 Over such a picture, with no menu open, the digits 1 to 9 call scenes: what they do is up to the sender.
 

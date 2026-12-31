@@ -34,7 +34,7 @@ One thing in each line, one after the other; `#` begins a comment. [demo.beamscr
 | Line | |
 |---|---|
 | `sleep 1.5` | seconds |
-| `wake` | ends the start screen |
+| `wake` | ends the start screen or the screen saver |
 | `type words` | types as a person does; `\n` is Enter |
 | `enter words` | the same, and Enter |
 | `press super+escape`, `press left space 0.5` | keys one after the other, as in `beam-mcp`; seconds (with a point) to hold each of them |

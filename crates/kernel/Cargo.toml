@@ -22,6 +22,7 @@ luneo-beam-grow = { path = "../grow" }
 luneo-beam-heap = { path = "../heap" }
 luneo-beam-home = { path = "../beam" }
 luneo-beam-intro = { path = "../intro" }
+luneo-beam-saver = { path = "../saver" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-net = { path = "../net" }
 luneo-beam-post = { path = "../post" }

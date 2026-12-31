@@ -1,11 +1,12 @@
-//! The start screen (crates/intro), a small demo, and what there is to say about the network and this device.
+//! The start screen (crates/intro), a small demo, the screen savers (crates/saver), and what there is to say about the network and this device.
 
-use crate::{audio::Audio, card, display::Display, heat::Heat, mailbox, picture::Picture, println, time};
-use alloc::{format, string::String};
+use crate::{audio::Audio, card, date, display::Display, heat::Heat, mailbox, picture::Picture, println, time};
+use alloc::{boxed::Box, format, string::String};
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use luneo_beam_intro::{Scene, Sound};
 use luneo_beam_proto::{Mode, PORT, VERSION, dither};
+use luneo_beam_saver::{Moment, Saver, Stage, TURN, Time};
 use smoltcp::wire::Ipv4Address;
 
 /// In the network too.
@@ -17,8 +18,27 @@ const PATIENCE_US: u64 = 5_000_000;
 const MISMATCH_US: u64 = 5_000_000;
 /// Drawn per turn of the main loop, so that sound and network never wait for a whole picture.
 const LINES: usize = 32;
+/// A saver has lines that take ten times as long as others: after so many microseconds it is somebody else's turn.
+const PIECE_US: u64 = 700;
+
+/// How well a saver keeps pace, for the log.
+#[derive(Default)]
+struct Pace {
+    pictures: u32,
+    /// Vsyncs that found the picture before unfinished, or no page.
+    late: u32,
+    /// Of all pictures, and of the longest piece of one, in microseconds.
+    took: u64,
+    longest: u64,
+}
 
 pub struct Status {
+    /// Instead of the start screen, and what draws it.
+    saver: Saver,
+    stage: Option<Box<Stage>>,
+    /// Pictures of the display when the one of now came: by turns there are several.
+    turned: u32,
+    pace: Pace,
     /// Not before this time.
     from: u64,
     /// The first frame since the start screen came.
@@ -53,7 +73,7 @@ pub fn when(seconds: u64) -> String {
 
 impl Status {
     pub fn new() -> Self {
-        Self { from: 0, first: None, drawing: None, sound: Sound::default(), frames: 0, last_sender: None, other: None, refused: None, build: card::build().ok() }
+        Self { saver: Saver::Intro, stage: None, turned: 0, pace: Pace::default(), from: 0, first: None, drawing: None, sound: Sound::default(), frames: 0, last_sender: None, other: None, refused: None, build: card::build().ok() }
     }
 
     /// When the kernel on the card was built.
@@ -117,8 +137,41 @@ impl Status {
         now < self.from && used + PATIENCE_US < self.from
     }
 
+    /// The start screen or this saver from now on.
+    pub fn show(&mut self, saver: Saver, audio: &mut Audio) {
+        if saver != self.saver {
+            self.stop();
+            if saver != Saver::Intro {
+                audio.music(false);
+            }
+            self.saver = saver;
+        }
+    }
+
+    /// The next one, with the picture `seq` as its first.
+    fn begin(&mut self, seq: u32) {
+        self.tell_saver();
+        let seed = time::micros() as u32;
+        let saver = match self.saver {
+            Saver::Random => Saver::any(seed, self.stage.as_ref().map(|s| s.saver), date::now() != 0),
+            saver => saver,
+        };
+        println!("saver: {}", saver.name());
+        (self.stage, self.turned) = (Some(Box::new(Stage::new(saver, seed))), seq);
+    }
+
+    /// How it goes with the saver, since the last time.
+    pub fn tell_saver(&mut self) {
+        let Pace { pictures, late, took, longest } = core::mem::take(&mut self.pace);
+        if let Some(stage) = self.stage.as_ref().filter(|_| pictures > 0) {
+            println!("saver {}: {pictures} pictures, {late} late, {} us each, longest piece {longest} us", stage.saver.name(), took / pictures as u64);
+        }
+    }
+
     /// Somebody else draws from now on.
     pub fn stop(&mut self) {
+        self.tell_saver();
+        self.stage = None;
         (self.first, self.drawing) = (None, None);
     }
 
@@ -145,16 +198,36 @@ impl Status {
 
     /// Call after a vsync while the start screen is to be seen: begins the next frame.
     pub fn vsync(&mut self, seq: u32, display: &Display, audio: &mut Audio) {
-        if time::micros() < self.from || self.drawing.is_some() {
+        if time::micros() < self.from {
             return;
         }
+        if self.drawing.is_some() {
+            self.pace.late += 1;
+            return;
+        }
+        let is_intro = self.saver == Saver::Intro;
         if self.first.is_none() {
             self.first = Some(seq);
-            audio.music(true);
+            if is_intro {
+                audio.music(true);
+            } else {
+                self.begin(seq);
+            }
+        }
+        if self.saver == Saver::Random && seq.wrapping_sub(self.turned) >= TURN {
+            self.begin(seq);
         }
         self.drawing = display.free_page().map(|page| (page, 0, seq, display.mode()));
-        if self.drawing.is_some() {
-            self.sound = audio.look();
+        match (&self.drawing, &mut self.stage) {
+            (None, _) => self.pace.late += 1,
+            (Some(_), None) => self.sound = audio.look(),
+            (Some((.., mode)), Some(stage)) => {
+                let before = time::micros();
+                let frame = seq.wrapping_sub(self.turned);
+                let left = (self.saver == Saver::Random).then(|| TURN.saturating_sub(frame));
+                stage.begin((mode.width(), mode.height()), &Moment { frame, left, time: clock() });
+                self.pace.add(before);
+            }
         }
     }
 
@@ -165,20 +238,32 @@ impl Status {
         self.drawing.take_if(|d| d.3 != mode);
         let Some((page, first, frame, _)) = self.drawing else { return };
         let lines = LINES.min(height - first);
-        let scene = Scene::new((width, height), frame, frame.wrapping_sub(self.first.unwrap_or(frame)), self.sound);
+        let before = time::micros();
+        let scene = self.stage.is_none().then(|| Scene::new((width, height), frame, frame.wrapping_sub(self.first.unwrap_or(frame)), self.sound));
+        let mut end = first + lines;
         for y in first..first + lines {
+            if self.stage.is_some() && y.is_multiple_of(4) && y > first && time::micros() > before + PIECE_US {
+                end = y;
+                break;
+            }
             let line = display.fb.line(page, y);
-            scene.draw(y, core::iter::once(&mut *line));
+            match (&scene, &self.stage) {
+                (Some(scene), _) => scene.draw(y, core::iter::once(&mut *line)),
+                (None, Some(stage)) => stage.draw(y, line),
+                (None, None) => (),
+            }
             // The SCART output only has the upper 6 bits per colour.
             if mode.is_scart() {
                 dither(line, y, mode.timing().interlaced);
             }
         }
-        display.fb.show_lines(page, first, lines);
-        self.drawing = Some((page, first + lines, frame, mode));
-        if first + lines == height {
+        display.fb.show_lines(page, first, end - first);
+        self.pace.add(before);
+        self.drawing = Some((page, end, frame, mode));
+        if end == height {
             self.drawing = None;
             self.frames += 1;
+            self.pace.pictures += 1;
             picture.forget(page);
             display.present(page);
             if seen() == 0 {
@@ -187,6 +272,21 @@ impl Status {
             }
         }
     }
+}
+
+impl Pace {
+    /// Something was done since `before`.
+    fn add(&mut self, before: u64) {
+        let took = time::micros() - before;
+        (self.took, self.longest) = (self.took + took, self.longest.max(took));
+    }
+}
+
+/// The time of day here, if somebody has told it.
+fn clock() -> Option<Time> {
+    let now = Some(date::now()).filter(|now| *now != 0)?;
+    let here = date::zone().local(now);
+    Some(Time { minutes: (here / 60 % 1440) as u16, ms: (here % 60 * 1000 + time::micros() / 1000 % 1000) as u16 })
 }
 
 /// Year, month, day of a day since 1970 (Howard Hinnant's algorithm).

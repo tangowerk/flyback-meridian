@@ -211,7 +211,7 @@ pub fn state(beam: &mut Beam) -> Result<State> {
 
 fn tell(s: &State) -> String {
     let mut lines = vec![format!("On the screen: {}{}", match s.scene {
-        Scene::Start => "the start screen (any key ends it)",
+        Scene::Start => "the start screen or the screen saver (any key ends it)",
         Scene::Shell => "the shell",
         Scene::Game => "a game or machine",
         Scene::Sender => "pictures from a PC",
@@ -418,7 +418,7 @@ fn open(beam: &mut Beam, a: &Args) -> Result<String> {
         match state(beam)?.scene {
             Scene::Game => simple(beam, &Ask::Bring(0))?,
             Scene::Shell => {}
-            Scene::Start => return Err("the start screen is there: any key ends it".to_string()),
+            Scene::Start => return Err("the start screen or the screen saver is there: any key ends it".to_string()),
             Scene::Sender => return Err("pictures from a PC are there: super+f10 ends them".to_string()),
         }
         return Ok("The shell has the screen.".to_string());
