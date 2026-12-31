@@ -8803,12 +8803,12 @@ def test_slow_text():
     def slow(qmp_path, wait, port):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
         press, (_, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
-        ask("setting|baud", 'Ok("Some(Setting { value: 0, min: 0, max: 4')
+        ask("setting|baud", 'Ok("Some(Setting { value: 0, min: 0, max: 115200')
         press("=2c")
         assert wait("post: over"), "the start was never told to its end"
         press(*typed("baud 300"), ENTER)
         assert wait("settings 1 saved"), "not saved"
-        ask("setting|baud", 'Ok("Some(Setting { value: 1')
+        ask("setting|baud", 'Ok("Some(Setting { value: 300')
         press(*typed("clear"), ENTER, "@0.5", *typed("help ls"), ENTER, "@1")
         first = lit(qmp_path)
         time.sleep(3)
@@ -8821,6 +8821,11 @@ def test_slow_text():
         assert abs(lit(qmp_path) - third) < third * 0.1, "something still comes"
         press("=2a", *typed("baud off"), ENTER)
         assert wait("settings 2 saved"), "not saved"
+        # The letters as one likes them, kept too.
+        press(*typed("tick beep"), ENTER, *typed("tick-volume 60"), ENTER, *typed("tick-pitch 2000"), ENTER, "@0.5")
+        for line in ("tick|, value: 2", "tick-volume|, value: 60", "tick-pitch|, value: 2000"):
+            name, value = line.split("|, ")
+            ask(f"setting|{name}", f'Ok("Some(Setting {{ {value}')
 
     log = run("slow text", "keys", "ready", slow, ("-drive", f"if=sd,format=raw,file={SLOW_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log

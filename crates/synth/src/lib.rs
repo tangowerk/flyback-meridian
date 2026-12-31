@@ -14,7 +14,7 @@ mod tick;
 pub use desk::{Desk, LEVELS, Level};
 pub use event::Event;
 pub use parts::{Filter, Noise, Phase, fade, power, saw, sine, square, triangle};
-pub use tick::Tick;
+pub use tick::{KINDS, Kind, Manner, Tick};
 
 /// Samples per second.
 pub const RATE: u32 = 48_000;

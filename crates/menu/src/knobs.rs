@@ -1,11 +1,11 @@
 //! What can be set: the names that `set` takes, the values with their words, and where somebody without a keyboard finds it. The shell and the pages
 //! both read this one list.
 
-use crate::settings::{BAUD_STANDARD, BAUDS, MODEM_SOUNDS, SOUND_OUTS, Settings, SoundOut};
+use crate::settings::{BAUD_MOST, BAUD_STANDARD, BAUDS, MODEM_SOUNDS, SOUND_OUTS, Settings, SoundOut};
 use luneo_beam_games::DRIVE_SOUNDS;
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Section, Sheet};
-use luneo_beam_synth::{LEVELS, Level};
+use luneo_beam_synth::{KINDS, Kind, LEVELS, Level, Manner};
 
 /// Where the menu has it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,8 +22,12 @@ pub struct Knob {
     /// Of its row.
     pub title: &'static str,
     pub place: Place,
-    /// The first value has the first word. Empty: it is a number.
+    /// The first value has the first word. Without one it is a number: all of them, or those after the last word.
     pub words: &'static [&'static str],
+    /// Behind a number.
+    pub unit: &'static str,
+    /// Of a number: where the menu stops. Empty: at each one.
+    pub steps: &'static [i32],
     pub min: i32,
     pub max: i32,
     /// Only for a display over HDMI.
@@ -37,18 +41,24 @@ const SWITCH: &[&str] = &["off", "on"];
 const EFFECTS: [&str; Effect::ALL.len()] = ["off", "tube", "monitor", "scanlines", "soft"];
 
 const fn words(name: &'static str, title: &'static str, place: Place, words: &'static [&'static str], min: i32, get: fn(&Settings) -> i32, set: fn(&mut Settings, i32)) -> Knob {
-    Knob { name, title, place, words, min, max: min + words.len() as i32 - 1, hdmi: false, get, set }
+    Knob { name, title, place, words, unit: "", steps: &[], min, max: min + words.len() as i32 - 1, hdmi: false, get, set }
 }
 
-pub static KNOBS: [Knob; 12] = [
-    Knob { name: "volume", title: "Volume", place: Place::Page(Sheet::Sound), words: &[], min: 0, max: 100, hdmi: false, get: |s| s.volume.into(), set: |s, v| s.volume = v as u8 },
+const VOLUMES: [i32; 11] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+const PITCHES: [i32; 12] = [400, 600, 800, 1000, 1200, 1500, 1800, 2200, 2600, 3000, 4000, 5000];
+
+pub static KNOBS: [Knob; 15] = [
+    Knob { name: "volume", title: "Volume", place: Place::Page(Sheet::Sound), words: &[], unit: " %", steps: &[], min: 0, max: 100, hdmi: false, get: |s| s.volume.into(), set: |s, v| s.volume = v as u8 },
     words("letters", "Letters", Place::Menu(Section::View), &["small", "large"], 1, |s| 1 + s.large as i32, |s, v| s.large = v == 2),
     words("keyboard", "Keyboard", Place::Page(Sheet::System), &["German", "US"], 1, |s| 1 + s.us as i32, |s, v| (s.us, s.is_new) = (v == 2, false)),
     Knob { hdmi: true, ..words("effect", "Effect", Place::Page(Sheet::Effects), &EFFECTS, 0, |s| s.effect as i32, |s, v| s.effect = Effect::ALL[v as usize]) },
     words("drive-sound", "Disk drives", Place::Page(Sheet::Sound), &DRIVE_SOUNDS, 0, |s| s.drive_sound as i32, |s, v| s.drive_sound = v as usize),
     words("system-sound", "Beam itself", Place::Page(Sheet::Sound), &LEVELS, 0, |s| s.system_sound as i32, |s, v| s.system_sound = Level::ALL[v as usize]),
     words("modem-sound", "Modem", Place::Page(Sheet::Sound), &MODEM_SOUNDS, 0, |s| s.modem_sound as i32, |s, v| s.modem_sound = v as usize),
-    words("baud", "Terminal", Place::Page(Sheet::Sound), &BAUDS, 0, |s| s.baud.unwrap_or(BAUD_STANDARD) as i32, |s, v| s.baud = Some(v as usize)),
+    Knob { name: "baud", title: "Speed", place: Place::Page(Sheet::Terminal), words: &["off"], unit: " baud", steps: &BAUDS, min: 0, max: BAUD_MOST as i32, hdmi: false, get: |s| s.baud.unwrap_or(BAUD_STANDARD) as i32, set: |s, v| s.baud = Some(v as u32) },
+    words("tick", "Letters", Place::Page(Sheet::Terminal), &KINDS, 0, |s| s.manner.kind as i32, |s, v| s.manner.kind = Kind::ALL[v as usize]),
+    Knob { name: "tick-volume", title: "How loud", place: Place::Page(Sheet::Terminal), words: &[], unit: " %", steps: &VOLUMES, min: 0, max: 100, hdmi: false, get: |s| s.manner.volume.into(), set: |s, v| s.manner.volume = v as u8 },
+    Knob { name: "tick-pitch", title: "How high", place: Place::Page(Sheet::Terminal), words: &[], unit: " Hz", steps: &PITCHES, min: Manner::PITCHES.0 as i32, max: Manner::PITCHES.1 as i32, hdmi: false, get: |s| s.manner.pitch.into(), set: |s, v| s.manner.pitch = v as u16 },
     Knob { hdmi: true, ..words("sound-out", "Goes to", Place::Page(Sheet::Sound), &SOUND_OUTS, 0, |s| s.sound_out as i32, |s, v| s.sound_out = SoundOut::ALL[v as usize]) },
     words("bluetooth", "Bluetooth", Place::Page(Sheet::Bluetooth), SWITCH, 0, |s| s.bluetooth as i32, |s, v| s.bluetooth = v == 1),
     words("autoexec", "Run autoexec.sh", Place::Menu(Section::Beam), SWITCH, 0, |s| s.autoexec as i32, |s, v| s.autoexec = v == 1),
@@ -65,20 +75,43 @@ pub static NAMES: [&str; KNOBS.len()] = {
     names
 };
 
+/// For people.
+pub enum Said {
+    Word(&'static str),
+    Number(i32, &'static str),
+}
+
+impl core::fmt::Display for Said {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+        match self {
+            Self::Word(word) => f.write_str(word),
+            Self::Number(n, unit) => write!(f, "{n}{unit}"),
+        }
+    }
+}
+
 impl Knob {
     pub fn of(name: &str) -> Option<&'static Self> {
         KNOBS.iter().find(|k| k.name == name)
     }
 
     /// The value in words.
-    pub fn said(&self, settings: &Settings) -> &'static str {
-        self.words.get(((self.get)(settings) - self.min) as usize).copied().unwrap_or("")
+    pub fn said(&self, settings: &Settings) -> Said {
+        let value = (self.get)(settings);
+        match self.words.get((value - self.min) as usize) {
+            Some(word) => Said::Word(word),
+            None => Said::Number(value, self.unit),
+        }
     }
 
     /// The next one or the one before, all around.
     pub fn turn(&self, settings: &mut Settings, more: bool) {
-        let count = self.max - self.min + 1;
-        let at = (self.get)(settings) - self.min;
+        let (count, now) = (self.max - self.min + 1, (self.get)(settings));
+        if let [first, .., last] = *self.steps {
+            let next = if more { self.steps.iter().find(|s| **s > now) } else { self.steps.iter().rev().find(|s| **s < now) };
+            return (self.set)(settings, next.copied().unwrap_or(if more { first } else { last }));
+        }
+        let at = now - self.min;
         (self.set)(settings, self.min + (at + if more { 1 } else { count - 1 }) % count);
     }
 }
@@ -91,14 +124,17 @@ mod tests {
     fn every_value_can_be_set_and_has_its_word() {
         for k in &KNOBS {
             let mut s = Settings::default();
-            for value in k.min..=k.max {
+            assert!(k.steps.is_sorted() && k.steps.iter().all(|s| (k.min..=k.max).contains(s)), "{}", k.name);
+            for value in (k.min..=k.max).step_by(if k.max > 1000 { 77 } else { 1 }).chain([k.max]) {
                 (k.set)(&mut s, value);
                 assert_eq!((k.get)(&s), value, "{}", k.name);
             }
-            assert!(k.words.is_empty() || k.words.len() as i32 == k.max - k.min + 1, "{}", k.name);
-            if !k.words.is_empty() {
+            let turns = if k.steps.is_empty() { k.max - k.min + 1 } else { k.steps.len() as i32 };
+            assert!(!k.steps.is_empty() || k.words.is_empty() || k.words.len() as i32 == turns, "{}", k.name);
+            if k.name != "volume" {
+                (k.set)(&mut s, *k.steps.last().unwrap_or(&k.max));
                 let before = (k.get)(&s);
-                k.words.iter().for_each(|_| k.turn(&mut s, true));
+                (0..turns).for_each(|_| k.turn(&mut s, true));
                 assert_eq!((k.get)(&s), before);
                 k.turn(&mut s, true);
                 k.turn(&mut s, false);

@@ -58,8 +58,8 @@ pub struct Beam {
 }
 
 impl Beam {
-    /// The speed of the shell's screen that holds now, one of `BAUDS`.
-    pub fn baud(&self, settings: &Settings) -> usize {
+    /// The speed of the shell's screen that holds now, 0: all at once.
+    pub fn baud(&self, settings: &Settings) -> u32 {
         if self.tested { 0 } else { settings.baud.unwrap_or(BAUD_STANDARD) }
     }
 }
@@ -1232,6 +1232,11 @@ impl World for Turn<'_> {
         if name == "volume" {
             self.menu.muted = false;
             self.audio.set_volume(value as u8);
+        }
+        if name.starts_with("tick") {
+            // So one hears what one has set.
+            self.audio.desk.manner = self.menu.settings.manner;
+            self.audio.desk.try_terminal();
         }
         Ok(())
     }

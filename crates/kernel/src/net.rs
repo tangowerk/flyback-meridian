@@ -232,7 +232,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         display.poll();
         parts.done(Part::Drawing, "the display");
         audio.follow_display(&display, osd.sound_out());
-        audio.desk.level = osd.system_sound();
+        (audio.desk.level, audio.desk.manner) = (osd.system_sound(), osd.manner());
         parts.done(Part::Sound, "sound over HDMI");
         let vsync = display.vsync();
         if let Some(vsync) = vsync {

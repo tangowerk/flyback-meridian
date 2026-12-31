@@ -6,7 +6,7 @@ use luneo_beam_games::{DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, Picture, System};
 use luneo_beam_gpu::{Effect, Look};
 use luneo_beam_home::Zone;
 use luneo_beam_proto::{Mode, Place, Scart, Shape};
-use luneo_beam_synth::{LEVELS, Level};
+use luneo_beam_synth::{KINDS, Kind, LEVELS, Level, Manner};
 
 /// None; those of `telnet` and `dial`; `ssh`, too.
 pub const MODEM_SOUNDS: [&str; 3] = ["off", "on", "all"];
@@ -88,8 +88,10 @@ pub struct Settings {
     pub system_sound: Level,
     /// Which calls of the shell are heard, in `MODEM_SOUNDS`.
     pub modem_sound: usize,
-    /// How fast text comes in on the shell's screen, one of `BAUDS`. `None`: as `BAUD_STANDARD`, and nobody has been told yet how to change it.
-    pub baud: Option<usize>,
+    /// How fast text comes in on the shell's screen, 0: at once. `None`: as `BAUD_STANDARD`, and nobody has been told yet how to change it.
+    pub baud: Option<u32>,
+    /// What its letters sound like.
+    pub manner: Manner,
     /// The radio for controllers and keyboards without a cable.
     pub bluetooth: bool,
     /// `/home/autoexec.sh` runs with the start.
@@ -109,13 +111,23 @@ pub struct Settings {
     made_places: [Option<Place>; MADE],
 }
 
-/// Speeds of the shell's screen as somebody sets them: ten bits for a letter.
-pub const BAUDS: [&str; 5] = ["off", "300", "1200", "2400", "9600"];
-pub const BAUD_STANDARD: usize = 1;
+/// Of the shell's screen, ten bits for a letter. The menu has the ones that there were; whoever types can have any.
+pub const BAUDS: [i32; 10] = [0, 110, 300, 600, 1200, 2400, 4800, 9600, 14_400, 19_200];
+pub const BAUD_STANDARD: u32 = 300;
+pub const BAUD_MOST: u32 = 115_200;
 
 /// Letters in a second, 0: at once.
-pub fn letters_a_second(baud: usize) -> u32 {
-    BAUDS.get(baud).and_then(|b| b.parse().ok()).unwrap_or(0) / 10
+pub fn letters_a_second(baud: u32) -> u32 {
+    baud.div_ceil(10)
+}
+
+fn manner(words: &str) -> Option<Manner> {
+    let mut words = words.split(' ');
+    let kind = words.next()?;
+    let kind = Kind::ALL[KINDS.iter().position(|k| *k == kind)?];
+    let volume = words.next()?.parse().ok().filter(|v| *v <= 100)?;
+    let pitch = words.next()?.parse().ok().filter(|p| (Manner::PITCHES.0..=Manner::PITCHES.1).contains(p))?;
+    Some(Manner { kind, volume, pitch })
 }
 
 impl Default for Settings {
@@ -126,7 +138,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, bluetooth: false, autoexec: true, show_mode: true, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, manner: Manner::STANDARD, bluetooth: false, autoexec: true, show_mode: true, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -260,7 +272,12 @@ impl Settings {
             let _ = writeln!(t, "modem-sound {}", MODEM_SOUNDS[self.modem_sound.min(2)]);
         }
         if let Some(baud) = self.baud {
-            let _ = writeln!(t, "baud {}", BAUDS[baud]);
+            // The word is what kernels before this one know.
+            let _ = if baud == 0 { writeln!(t, "baud off") } else { writeln!(t, "baud {baud}") };
+        }
+        if self.manner != Manner::STANDARD {
+            let Manner { kind, volume, pitch } = self.manner;
+            let _ = writeln!(t, "tick {} {volume} {pitch}", KINDS[kind as usize]);
         }
         if self.bluetooth {
             let _ = writeln!(t, "bluetooth on");
@@ -322,7 +339,8 @@ impl Settings {
                 Some(("drive-sound", word)) => s.drive_sound = DRIVE_SOUNDS.iter().position(|w| *w == word).unwrap_or(DRIVE_SOUND_STANDARD),
                 Some(("system-sound", word)) => s.system_sound = LEVELS.iter().position(|w| *w == word).map_or(Level::Normal, |i| Level::ALL[i]),
                 Some(("modem-sound", word)) => s.modem_sound = MODEM_SOUNDS.iter().position(|w| *w == word).unwrap_or(1),
-                Some(("baud", word)) => s.baud = BAUDS.iter().position(|w| *w == word),
+                Some(("baud", word)) => s.baud = if word == "off" { Some(0) } else { word.parse().ok().filter(|b| *b <= BAUD_MOST) },
+                Some(("tick", words)) => s.manner = manner(words).unwrap_or(Manner::STANDARD),
                 Some(("bluetooth", word)) => s.bluetooth = word == "on",
                 Some(("autoexec", word)) => s.autoexec = word != "off",
                 Some(("show-mode", word)) => s.show_mode = word != "off",
@@ -458,7 +476,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, baud: Some(4), bluetooth: true, autoexec: false, show_mode: false, is_new: true, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, baud: Some(115_200), manner: Manner { kind: Kind::Click, volume: 100, pitch: 6000 }, bluetooth: true, autoexec: false, show_mode: false, is_new: true, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }
@@ -490,6 +508,9 @@ mod tests {
         let third = |lines: &str| Settings::read((two.clone() + &part(format!("{PICTURES}\nnumber 13\nshift C64 1 1 0 0\n{lines}"))).as_bytes()).unwrap();
         assert_eq!((third("").drive_sound, third("drive-sound off\n").drive_sound, third("drive-sound deafening\n").drive_sound), (3, 0, 3));
         assert_eq!(third("something new\n"), third(""));
+        // The speeds that there were once, and what somebody has written there by hand.
+        assert_eq!(["", "baud off\n", "baud 9600\n", "baud 4800\n", "baud fast\n"].map(|l| third(l).baud), [None, Some(0), Some(9600), Some(4800), None]);
+        assert_eq!(["tick beep 60 2000\n", "tick beep\n", "tick beep 101 2000\n"].map(|l| third(l).manner.volume), [60, 20, 20]);
         // As written before there was a size.
         let text = format!("{TITLE}\nnumber 3\nvolume 80\nshift 480i60 2 1\n");
         let old = format!("{text}sum {:08x}\n", sum(text.as_bytes()));

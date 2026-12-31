@@ -85,6 +85,8 @@ than ten seconds and is done now have a sound, and so have a recording that ends
 
 **A terminal of the 70s.** What the shell answers comes in at 300 baud, thirty letters a second, and each letter ticks quietly, as does each key.
 
-- Any key, button or turn of the wheel shows the rest at once. `baud off` ends it for good, as does *Terminal* on the page *Sound*; `baud 1200`, `2400` and `9600` are faster. The shell says so once on each card.
+- Any key, button or turn of the wheel shows the rest at once. `baud off` ends it for good, `baud 4800` is faster, and any number up to 115200 will do. The shell says so once on each card.
+- The letters sound as you like them: `tick beep` is a clear tone, `tick click` a relay, `tick tick` the usual one and `tick off` none. `tick-volume 60` is louder (20 is usual, up to 100), `tick-pitch 2000` higher
+  (in Hz, 1200 is usual). Each of them plays a few letters at once. All of it is on the page *Terminal* in the menu *View*, too.
 - Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. What fills the screen (`less`, `edit`, `vi`, `top`, a text adventure, a call to another computer) and every question are there at once.
 - It is silent while a game or music sounds, and with `system-sound off`.

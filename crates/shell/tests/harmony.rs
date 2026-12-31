@@ -84,7 +84,7 @@ fn of_page(sheet: Sheet) -> &'static str {
         Sheet::Mode => "mode",
         // With a picture that one looks at while the arrows move it: a line can only open them.
         Sheet::Position | Sheet::Shape | Sheet::Images | Sheet::Lag | Sheet::Letters => "menu",
-        Sheet::Effects | Sheet::Sound => "set",
+        Sheet::Effects | Sheet::Sound | Sheet::Terminal => "set",
         Sheet::Usb => "eject",
         Sheet::Bluetooth => "bluetooth",
         Sheet::Pads => "pads",

@@ -659,6 +659,11 @@ impl Osd {
         self.menu.settings.system_sound
     }
 
+    /// What the letters on its screen sound like.
+    pub fn manner(&self) -> luneo_beam_synth::Manner {
+        self.menu.settings.manner
+    }
+
     /// Letters in a second on the shell's screen, 0: all at once.
     pub fn letters_a_second(&self) -> u32 {
         letters_a_second(self.beam.baud(&self.menu.settings))
@@ -949,6 +954,10 @@ impl Osd {
             Action::Event(event) => {
                 audio.desk.level = self.system_sound();
                 audio.desk.try_out(event);
+            }
+            Action::Terminal => {
+                audio.desk.manner = self.manner();
+                audio.desk.try_terminal();
             }
             Action::Restart => self.reset = true,
             Action::PowerOff { anyway } if matches!(self.beam.off, Off::Idle | Off::Refused(..)) => self.beam.off = Off::Wanted { anyway, by_shell: false },
