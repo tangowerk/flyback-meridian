@@ -214,7 +214,8 @@ impl Space {
         if let Some(to) = inside(to, 0).filter(|to| (self.heap.start..=HEAP_END * UNIT).contains(to)) {
             let (before, now) = (self.heap.end.div_ceil(UNIT), to.div_ceil(UNIT));
             if now > before {
-                if !self.has_room(host, now - before) {
+                // Something else lies there: its rights and these together would be too many.
+                if self.pages[before..now].iter().any(|p| p.mine) || !self.has_room(host, now - before) {
                     return (BASE + self.heap.end) as u64;
                 }
                 self.reserve(before..now, Rights::DATA);

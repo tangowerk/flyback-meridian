@@ -399,6 +399,32 @@ fn memory_comes_when_it_is_touched() {
     assert_eq!(b.p.end().unwrap(), &End { code: 137, why: Some("there is no more memory".into()) });
 }
 
+/// What was code once, or is now, never becomes memory to write to, however its places are taken again.
+#[test]
+fn nothing_can_be_written_and_run() {
+    let run = Rights { read: true, write: false, run: true };
+    let mut m = Memory::new(400);
+    // Only the part with code, so that the heap begins right behind it.
+    let mut f = program(3);
+    f[56] = 1;
+    let p = Process::start(&mut m, &f, Begin::default()).unwrap();
+    let mut b = Bench { m, p };
+    let (code, unit) = ((BASE + 64 * UNIT) as u64, UNIT as u64);
+    assert_eq!(b.m.places[&64].1, run);
+    let start = b.ask(214, &[0]) as u64;
+    assert_eq!(start, code + unit);
+    let larger = b.ask(216, &[code, unit, 3 * unit, 0]);
+    let end = b.ask(214, &[start + 2 * unit]) as u64;
+    for at in [start, start + unit] {
+        for (write, run) in [(true, false), (false, true)] {
+            if b.p.end().is_none() {
+                b.p.trap(&mut b.m, Trap::Memory { at, write, run });
+            }
+        }
+    }
+    assert!(b.m.places.values().all(|p| !(p.1.write && p.1.run)), "{larger} {end:#x}");
+}
+
 #[test]
 fn a_terminal() {
     let mut b = Bench::person([true, true, true]);
