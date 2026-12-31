@@ -6,7 +6,7 @@ use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::{Poll, ready};
 use luneo_beam_app::{ABOUT, ENDING, Error, HEAD, HELPERS, about, trust::{self, Noted, Sum}, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
 use luneo_beam_emu::{System, others::{self, Why}};
-use luneo_beam_home::{Answer, Entry, Kind, places::{PROGRAMS, SYSTEM}};
+use luneo_beam_home::{Answer, Entry, Kind, places::{APART, PROGRAMS, SYSTEM}};
 use luneo_beam_storage::home::Home;
 
 pub const FOLDER: &str = "/apps";
@@ -42,6 +42,20 @@ pub struct Apps {
     pub times: u32,
     /// `PROGRAMS`, if it was read.
     noted: Option<Noted>,
+    left: Left,
+    told_left: bool,
+}
+
+/// What is known of the apps that were once in the kernel (`System::has_left`).
+#[derive(Default)]
+enum Left {
+    #[default]
+    Unknown,
+    /// All there, and to be noted once this kernel stays.
+    There,
+    Noted,
+    /// Not all, and what to say.
+    Lost(String),
 }
 
 enum Reads {
@@ -62,7 +76,7 @@ pub struct AppFile {
 
 impl Default for Apps {
     fn default() -> Self {
-        Self { choice: Choice::default(), entries: Vec::new(), known: false, changed: 0, asked: false, card: 0, step: Reads::Folder(Place::Card), new: Choice::default(), new_entries: Vec::new(), stays: false, first: true, told: false, times: 0, noted: None }
+        Self { choice: Choice::default(), entries: Vec::new(), known: false, changed: 0, asked: false, card: 0, step: Reads::Folder(Place::Card), new: Choice::default(), new_entries: Vec::new(), stays: false, first: true, told: false, times: 0, noted: None, left: Left::Unknown, told_left: false }
     }
 }
 
@@ -75,7 +89,7 @@ impl Apps {
     pub(super) fn forget(&mut self) {
         (self.known, self.step, self.new) = (false, Reads::Folder(Place::Card), Choice::default());
         self.new_entries.clear();
-        self.noted = None;
+        (self.noted, self.left) = (None, Left::Unknown);
         self.changed = time::micros();
     }
 }
@@ -131,6 +145,9 @@ impl Shelf {
         // A test can change it.
         let only_small = heap::large().is_empty();
         self.apps.choice.only_small = only_small;
+        if self.apps.known {
+            self.look_for_left();
+        }
         // Whoever copies a file changes something again and again.
         if self.apps.known || !self.apps.asked && self.apps.told && time::micros() < self.apps.changed + SETTLED_US {
             return;
@@ -335,6 +352,50 @@ impl Shelf {
         let mut all: Vec<&str> = System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(HELPERS).filter(|a| !there.iter().any(|t| t == a)).collect();
         all.sort();
         (!all.is_empty()).then(|| missing(&all))
+    }
+
+    /// Looks whether the apps that kernels up to 0.2.0 had in themselves are there. Once they were it is noted, and whoever removes one later wanted that.
+    fn look_for_left(&mut self) {
+        if !matches!(self.system(), Poll::Ready(Ok(()))) {
+            return;
+        }
+        match &self.apps.left {
+            Left::Unknown => {
+                let Poll::Ready(noted) = self.tree(User::Apps, |t| t.read(APART, 0, &mut [0])) else { return };
+                self.apps.left = if matches!(noted, Err(luneo_beam_home::Fault::NotFound)) { self.lost().map_or(Left::There, Left::Lost) } else { Left::Noted };
+            }
+            Left::There if self.apps.stays => {
+                let text = b"The C64, the Amiga and the NES are files in /apps, no longer in the kernel. This card has had them.\n";
+                let Poll::Ready(done) = self.keep(APART, text) else { return };
+                done.unwrap_or_else(|why| println!("{APART}: {why}"));
+                self.apps.left = Left::Noted;
+            }
+            Left::Lost(why) if self.apps.stays && !self.apps.told_left => {
+                self.sticks.tell(why.clone());
+                self.apps.told_left = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn lost(&self) -> Option<String> {
+        let runs = |s: &System| self.apps.choice.of(s.folder()).is_some_and(|f| self.apps.choice.fits(f).is_ok());
+        let mut lost: Vec<&str> = System::ALL.iter().filter(|s| s.has_left() && !runs(s)).map(|s| s.folder()).collect();
+        lost.sort();
+        // Those that have a file can say more.
+        if lost.iter().all(|a| self.apps.choice.of(a).is_none() && self.apps.choice.left_out.is_empty()) {
+            return (!lost.is_empty()).then(|| missing(&lost));
+        }
+        lost.into_iter().filter_map(|a| self.remark(a)).reduce(|all, one| all + ". " + &one)
+    }
+
+    /// Whether somebody who comes from an older kernel would lose apps with this one, and what they should know. Pending until it is known.
+    pub fn loses(&self) -> Poll<Option<String>> {
+        match &self.apps.left {
+            Left::Unknown => Poll::Pending,
+            Left::Lost(why) => Poll::Ready(Some(why.clone())),
+            _ => Poll::Ready(None),
+        }
     }
 
     pub fn remarks(&self) -> Vec<String> {

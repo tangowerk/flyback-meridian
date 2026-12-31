@@ -97,9 +97,17 @@ struct Packed {
     package: Vec<u8>,
 }
 
-/// The apps that aren't in the kernel, but come with it, and its helpers.
-fn shipped() -> impl Iterator<Item = &'static str> {
+/// Demos in folders of their own, built with beam-app as those of anybody else.
+const DEMOS: [&str; 1] = ["badapple"];
+
+/// The apps that aren't in the kernel, but that it can't do without, and its helpers.
+fn needed() -> impl Iterator<Item = &'static str> {
     System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(luneo_beam_app::HELPERS)
+}
+
+/// What comes with a kernel: these and the demos.
+fn shipped() -> impl Iterator<Item = &'static str> {
+    needed().chain(DEMOS)
 }
 
 fn send(action: Action, args: &[String]) -> Result<()> {
@@ -149,11 +157,17 @@ fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, w
         return if there.is_some() { Ok(()) } else { Err("the receiver is too old to take apps: copy them into /apps on its card".into()) };
     };
     println!("{}", exchange(address, package)?);
+    // The new kernel may take them, and on trial already: one that misses what the old one had in itself doesn't stay.
+    let mut brought = there.is_some();
     if wait {
-        wait_for(address, build)?;
+        wait_for(address, build, || {
+            if !brought && let Ok(Some(there)) = self::there(address) {
+                bring(&there);
+                brought = true;
+            }
+        })?;
     }
-    if there.is_none() {
-        // The new kernel may take them.
+    if !brought {
         match if wait { self::there(address)? } else { None } {
             Some(there) => {
                 bring(&there);
@@ -164,9 +178,10 @@ fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, w
     Ok(())
 }
 
-/// The new kernel has no such app itself, the one that runs now may have it: whoever updates must not lose it without a word.
+/// The new kernel has no such app itself, the one that runs now may have it: whoever updates must not lose it without a word. A demo that has no room
+/// keeps nobody from an update.
 fn no_trap<'a>(there: impl Iterator<Item = &'a String> + Clone, without: bool) -> Result<()> {
-    let mut missing: Vec<&str> = shipped().filter(|s| !there.clone().any(|t| t == s)).collect();
+    let mut missing: Vec<&str> = needed().filter(|s| !there.clone().any(|t| t == s)).collect();
     missing.sort();
     if missing.is_empty() {
         return Ok(());
@@ -301,8 +316,8 @@ fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
 }
 
 /// Until the receiver runs this build for good, or an old one again.
-fn wait_for(address: &str, build: u64) -> Result<()> {
-    let end = Instant::now() + Duration::from_secs(120);
+fn wait_for(address: &str, build: u64, mut on_trial: impl FnMut()) -> Result<()> {
+    let mut end = Instant::now() + Duration::from_secs(120);
     let mut last = String::new();
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(500));
@@ -314,7 +329,12 @@ fn wait_for(address: &str, build: u64) -> Result<()> {
         }
         // Before the restart the answer is the same as when the old kernel is back, so only `card` counts.
         if state.starts_with("OK card ") && !last.is_empty() {
-            return Err(format!("the new kernel did not work, the old one is back ({state})").into());
+            return Err(format!("the new kernel did not stay, the old one is back ({state}). beam-update log {address} says why").into());
+        }
+        if state.starts_with("OK trial ") {
+            let begun = Instant::now();
+            on_trial();
+            end += begun.elapsed();
         }
         last = state;
     }

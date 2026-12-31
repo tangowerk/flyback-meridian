@@ -17,6 +17,9 @@ const GOODBYE_US: u64 = 200_000;
 /// A kernel on trial that has no address by then gives up.
 const TRIAL_US: u64 = if cfg!(feature = "short-trial") { 3_000_000 } else { 60_000_000 };
 
+/// And how long it waits for apps that would be missing.
+const APPS_US: u64 = if cfg!(feature = "test-keys") { 10_000_000 } else { 20_000_000 };
+
 enum State {
     /// Collecting: the length first, then the package.
     Receiving { length: [u8; 4], got: usize },
@@ -36,8 +39,18 @@ pub struct Ota {
     heard: u64,
     boot: Start,
     confirmed: bool,
+    /// Nothing gets lost with this kernel; or it waits for what would be. And whether it is another one than the card starts.
+    is_whole: bool,
+    is_waiting: bool,
+    is_another: Option<bool>,
     began: u64,
     clock: Option<Clock>,
+}
+
+fn fail() -> ! {
+    println!("trial failed, going back");
+    crate::uart::flush();
+    restart::restart();
 }
 
 const START: State = State::Receiving { length: [0; 4], got: 0 };
@@ -46,7 +59,7 @@ impl Ota {
     pub fn new(boot: Start) -> Self {
         let faster = mailbox::property(mailbox::BOARD_REVISION, [0]).ok().and_then(|[code]| config::faster(code)).filter(|_| !boot.no_trials());
         let clock = faster.and_then(|which| card::clock(boot.origin == Origin::Trial).map(|(fast, trial)| Clock { over: which == 1, fast, trial }));
-        Self { state: START, heard: 0, boot, confirmed: false, began: time::micros(), clock }
+        Self { state: START, heard: 0, boot, confirmed: false, is_whole: false, is_waiting: false, is_another: None, began: time::micros(), clock }
     }
 
     /// What can be chosen for the processor.
@@ -80,6 +93,29 @@ impl Ota {
             println!("another clock on trial: {heat}");
             reachable = !heat.starved();
         }
+        let now = time::micros();
+        // Then it goes on for as long as that takes.
+        if matches!(self.state, State::Bringing { .. }) {
+            self.began = now;
+        }
+        // The kernel before may have had apps in itself that this one needs as files. Without them it would take games away from whoever has just updated.
+        if reachable && clock.is_none() && !self.is_whole {
+            match shelf.loses() {
+                Poll::Pending => reachable = false,
+                Poll::Ready(Some(why)) if *self.is_another.get_or_insert_with(card::is_another) => {
+                    // A receiver that took no apps gets them now.
+                    if !self.is_waiting {
+                        println!("trial: {why}");
+                        (self.is_waiting, self.began) = (true, now);
+                    }
+                    if now - self.began > APPS_US {
+                        fail();
+                    }
+                    reachable = false;
+                }
+                Poll::Ready(_) => self.is_whole = true,
+            }
+        }
         if reachable {
             audio.silence();
             match card::confirm() {
@@ -94,9 +130,7 @@ impl Ota {
         } else if time::micros() - self.began < TRIAL_US {
             return false;
         }
-        println!("trial failed, going back");
-        crate::uart::flush();
-        restart::restart();
+        fail();
     }
 
     /// `port`: where to listen. `leave`: ends what runs here, true when that is done; it is told whether the power of the USB sockets goes, too.
@@ -257,7 +291,7 @@ impl Ota {
                 self.state = State::Starting { kernel: Some(update.kernel.len()), at: time::micros() + GOODBYE_US };
                 Ok("OK starting".into())
             }
-            Action::Install | Action::App if self.on_trial() => Err("still on trial".into()),
+            Action::Install if self.on_trial() => Err("still on trial".into()),
             Action::App => {
                 // Checked by `open`: small letters and digits.
                 let name = core::str::from_utf8(update.config).map_err(|_| "no name")?;

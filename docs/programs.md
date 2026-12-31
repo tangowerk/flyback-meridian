@@ -42,6 +42,12 @@ OK switches a station on and off, left and right change the volume. The bar show
 `run meridian`. A film of three minutes, drawn by the graphics chip while you see it, with thanks to the makers of Frontier: Elite II. The image has it. Updates don't bring it, as it is
 too large for them: `showcase.zip` beside the release has `meridian.app` (38 MB) for a card that is there already. It goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more. Any key ends it; Beam's own hotkeys only leave it for a while.
 
+## Bad Apple!!
+
+`run badapple`. A shadow play of three and a half minutes in black and white. There is no video in it and no recording: joints, cloth and curves are computed 50 or 60 times a second, and a small synthesiser plays
+our own arrangement. It is a **fan work based on Touhou Project, not official**: the melody and the characters are by ZUN, Team Shanghai Alice. Space or Enter: pause; left and right: other scenes; Escape ends it.
+Source and whose work it is: [fan/badapple](../fan/badapple/README.md).
+
 ## Ringlet
 
 `run ringlet`. Draw rings of light around the motes and darts, stay away from the thorns, never ring the violet squares. Eight directions and one button to dash; a remote's
@@ -57,7 +63,7 @@ into the internet, Beam asks once. A new version asks again. [apps.md](apps.md) 
 
 ## Apps as files
 
-The PC, the Macintosh, the Neo Geo, the Vectrex, the radio and the weather are files of their own in `apps` on the card: `pc.app`, `mac.app`, `neogeo.app`, `vectrex.app`, `radio.app`, `weather.app`. The image has them, updates bring them, and without its file such an app
+All emulators, the radio, the weather and Bad Apple!! are files of their own in `apps` on the card: `c64.app`, `amiga.app`, `nes.app`, `pc.app`, `mac.app`, `neogeo.app`, `vectrex.app`, `radio.app`, `weather.app`, `badapple.app`. The image has them, updates bring them, and without its file such an app
 says which one is missing. `https.app` and `commands.app` beside them are no apps: Beam itself uses the one for [https](https.md), and in the other one are the commands `ed`, `patch`, `cpio`, `art`, `get`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini` and `ftp` and the player of text adventures. Ringlet, the music player and the picture viewer can come as files, too: `scp ringlet.app ADDRESS:/apps/` brings a newer version, which counts from its next start on, instead of the one that is built in; its
 states and settings stay. `rm /apps/ringlet.app` goes back. One that is made for another version of Beam is left alone, and
 `ls /apps` says so. If Beam's home is a USB disk, `apps` there counts as well: of two files of an app the one that was made later runs. Whatever an app does, it only has its own memory. A Pi with 1 GB only runs those that need little memory: all of these but the Macintosh, the Neo Geo, the player and the viewer, of which the built-in ones run. `ls /apps` says so.
