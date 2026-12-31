@@ -251,7 +251,10 @@ class Gemini:
                 line.unwrap()
 
     def serve(self, line):
-        asked = line.makefile("rb").readline().rstrip(b"\r\n").decode()
+        # Whoever doesn't like the certificate hangs up without a word. Whether that is seen here or comes as a fault is chance.
+        if not (asked := line.makefile("rb").readline()):
+            return
+        asked = asked.rstrip(b"\r\n").decode()
         self.said.append(asked)
         way = "/" + asked.partition("://")[2].partition("/")[2]
         page = {
