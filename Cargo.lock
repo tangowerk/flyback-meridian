@@ -1079,6 +1079,13 @@ name = "luneo-beam-usb"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-vectrex"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "luneo-beam-video"
 version = "0.1.0"
 dependencies = [
