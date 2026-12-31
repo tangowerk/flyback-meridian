@@ -8090,6 +8090,8 @@ def test_autoexec():
     card = f"{AUTOEXEC_CARD}@@1048576"
     has = lambda path: subprocess.run(["mtype", "-i", card, f"::{path}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
     begins, over = "autoexec: begins", "autoexec: noted that it is over: Ok"
+    # It begins behind the self test, 5 s after the start on a computer with nothing else to do.
+    late = 20
 
     def start(name, script, then, trial=0):
         with tempfile.NamedTemporaryFile() as f:
@@ -8106,7 +8108,7 @@ def test_autoexec():
         check_card(AUTOEXEC_CARD, behind=True)
 
     def through(wait, press, answered, ask):
-        assert wait(begins) and wait(over), "it doesn't run"
+        assert wait(begins, timeout=late) and wait(over), "it doesn't run"
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
         # What it set is there for whoever types.
         press(*typed("echo $x > /home/typed.txt"), ENTER)
@@ -8115,13 +8117,13 @@ def test_autoexec():
             assert time.monotonic() < end, "nobody can type"
 
     def plays(wait, press, answered, ask):
-        assert wait(begins) and wait("it has begun"), "no game"
+        assert wait(begins, timeout=late) and wait("it has begun"), "no game"
         time.sleep(1)
         assert over not in wait.log()
 
     def left_out(why):
         def go(wait, press, answered, ask):
-            assert wait(f"autoexec: autoexec.sh {why}"), "not left out"
+            assert wait(f"autoexec: autoexec.sh {why}", timeout=late), "not left out"
             time.sleep(2)
             assert begins not in wait.log()
         return go
@@ -8135,7 +8137,7 @@ def test_autoexec():
         left_out("is left out: Shift")(wait, press, answered, ask)
 
     def switch(wait, press, answered, ask):
-        assert wait(begins) and wait("address 10.0.2.15/24"), "no start"
+        assert wait(begins, timeout=late) and wait("address 10.0.2.15/24"), "no start"
         ask("set|autoexec|0", 'Ok("done")')
         assert wait(" saved", timeout=20) and wait(over), "not saved"
         time.sleep(1)
