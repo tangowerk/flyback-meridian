@@ -842,7 +842,7 @@ impl World for Fake {
         slowly!(self, "format {number} {how:?}");
         self.sticks[number as usize - 4] = how.label.clone();
         if how.divide == Divide::System {
-            self.sticks = vec!["BEAM-SYSTEM".into(), how.label.clone()];
+            self.sticks = vec!["FLYBACK-SYS".into(), how.label.clone()];
             self.one_disk = Some(false);
         }
         self.erased.push((number, how.clone()));

@@ -38,7 +38,7 @@ pub const MOST_VALUES: usize = 16;
 pub const MOST_VALUE: usize = 16;
 
 /// Folders in Beam's root, where a running app is one, too. The names of Beam's own apps and emulators come besides.
-const FOLDERS: [&str; 17] = ["apps", "beam", "card", "dev", "firmware", "games", "home", "music", "net", "open", "pictures", "programs", "roms", "saves", "ssh", "system", "usb"];
+const FOLDERS: [&str; 18] = ["apps", "beam", "card", "dev", "firmware", "flyback", "games", "home", "music", "net", "open", "pictures", "programs", "roms", "saves", "ssh", "system", "usb"];
 /// No file can be called so on some PCs, whatever its ending.
 const DEVICES: [&str; 4] = ["aux", "con", "nul", "prn"];
 

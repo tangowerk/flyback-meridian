@@ -1742,7 +1742,7 @@ FRESH = b"luneo-beam: fresh card, may grow"
 def grow_card(card, fresh):
     """A card of 4 GB with what is in the image, and some files more."""
     make_card(card)
-    subprocess.run(["mlabel", "-i", f"{card}@@1M", "::LUNEO-BEAM"], check=True)
+    subprocess.run(["mlabel", "-i", f"{card}@@1M", "::FLYBACK" if fresh else "::LUNEO-BEAM"], check=True)
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(40):
             path = pathlib.Path(tmp, "games", "c64" if i % 2 else "A long name of a folder", f"Game number {i}.prg")
@@ -2843,7 +2843,7 @@ def one_disk(two):
         new = (lambda: all.make_empty(0)) if two else lambda: all.make_large(0, "T7", 64)
         look = all.check_two if two else all.check_large
         # What Beam is started from, all the volumes, and files of the home.
-        system, volumes = ("BEAM-SYSTEM", "BEAM-SYSTEM:Folder:0 | T7:Folder:0") if two else ("T7", "T7:Folder:0")
+        system, volumes = ("FLYBACK-SYS", "FLYBACK-SYS:Folder:0 | T7:Folder:0") if two else ("T7", "T7:Folder:0")
         mine = lambda name: all.get_large(0, name) if two else all.get(0, name)
         new()
         # Copies and what is told of them take a while on a computer with much to do.

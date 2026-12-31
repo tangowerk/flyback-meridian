@@ -41,7 +41,7 @@ impl Kind {
 }
 
 /// The name of the small one, see `Plan::system`.
-pub const SYSTEM: &str = "BEAM-SYSTEM";
+pub const SYSTEM: &str = "FLYBACK-SYS";
 /// Firmware, two kernels, settings and apps are far less. Of a smaller medium it is a quarter.
 const SYSTEM_LEN: u32 = 1024 * MB;
 /// Else that quarter would be too small for a FAT32.

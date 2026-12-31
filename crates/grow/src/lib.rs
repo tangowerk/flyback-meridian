@@ -253,10 +253,13 @@ fn make<D: Disk>(disk: &mut D, old: Place, layout: &Layout, blocks: u64, tries: 
     commit(disk, &table::with_trial(first, layout.place()))
 }
 
+/// What the partition of an image is called, and was up to 0.2.0.
+const LABELS: [&[u8; 11]; 2] = [b"FLYBACK    ", b"LUNEO-BEAM "];
+
 /// Whether a card with our mark is really as the image has left it, and the rest of it is nobody's.
 fn untouched<D: Disk>(disk: &mut D, old: Place, layout: &Layout, blocks: u64) -> Result<(), D::Error> {
     let volume = Volume::read(disk, old)?;
-    if old.from != 2048 || volume.label != *b"LUNEO-BEAM " {
+    if old.from != 2048 || !LABELS.contains(&&volume.label) {
         return Err(Reason::OtherTable.into());
     }
     let is = |data: &[u8], at: usize, what: &[u8]| data.get(at..at + what.len()) == Some(what);
