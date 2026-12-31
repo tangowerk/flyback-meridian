@@ -15,6 +15,7 @@ The SSH library [sunset](https://github.com/mkj/sunset) by Matt Johnston and con
 4. `chacha/`, a crate of its own: ChaCha20 four blocks at a time, NEON on aarch64, plain Rust elsewhere. The crate `chacha20` reads and writes single
    bytes on targets with `strict-align`, such as `aarch64-unknown-none`: 7.9 ns a byte on a Raspberry Pi 4, this one 4.6. (`ssh_chapoly.rs`)
 5. `Cargo.toml`: without the members that aren't here, and with `chacha`.
+6. Fault: a channel that the other side refuses to open never counted as closed, so whoever waited for it waited for ever. (`channel.rs`)
 
 ## A newer revision
 Copy the files named above over these, `git apply --directory=vendor/sunset vendor/sunset/changes.patch`, do `Cargo.toml` by hand, make the patch anew

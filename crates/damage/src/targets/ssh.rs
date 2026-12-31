@@ -415,6 +415,6 @@ mod tests {
         let heard: Vec<Vec<u8>> = strangers().iter().map(|s| door(s, false).0).collect();
         assert!(heard.iter().all(|h| h.contains(&31)) && heard[0].ends_with(&[60, 51]), "{heard:?}");
         let states: Vec<State> = hosts().iter().map(|s| away(s).0).collect();
-        assert!(matches!(states[..], [State::Ended(Some(3)), State::Ended(Some(255)), State::Failed(_), ..]), "{states:?}");
+        assert!(matches!(states[..], [State::Ended(Some(3)), State::Ended(Some(255)), State::Failed(_), State::Failed(_), ..]), "{states:?}");
     }
 }
