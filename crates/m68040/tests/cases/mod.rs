@@ -705,11 +705,11 @@ fn instruction(r: &mut Random, kind: Kind, first: u16, slot: u32) -> Vec<u16> {
                 15 => [0x4600 | size << 6 | ea, more],
                 16 => [[0xD100, 0x8100, 0x9100][r.below(3) as usize] | n << 9 | size << 6 | ea, more],
                 17 => [0xE8C0 | n << 8 | ea, more & if n & 1 != 0 { 0x7FFF } else { 0x0FFF }],
-                18 => [0xF620 | n % 7, 0x8000 | more & 0x7000],
-                19 | 20 => [0xF548 | (more & 1) << 5 | n % 7, 0x4E71],
-                21 => [0xF500 | (more & 3) << 3 | n % 7, 0x4E71],
-                22 => [[0x4ED0, 0x4E90][r.below(2) as usize] | n % 7, 0x4E71],
-                _ => [0x4850 | n % 7, more],
+                18 => [0xF620 | (n % 7), 0x8000 | more & 0x7000],
+                19 | 20 => [0xF548 | (more & 1) << 5 | (n % 7), 0x4E71],
+                21 => [0xF500 | (more & 3) << 3 | (n % 7), 0x4E71],
+                22 => [[0x4ED0, 0x4E90][r.below(2) as usize] | (n % 7), 0x4E71],
+                _ => [0x4850 | (n % 7), more],
             };
             words.extend(two);
         }
@@ -1043,7 +1043,7 @@ fn outcome(c: &Case, mem: &[u8]) -> Vec<(String, u32)> {
             ELSEWHERE..MEMORY => 0,
             MEMORY.. => !0,
             _ if is_page && long(&c.extra, at) & 3 == 2 => 0,
-            _ => !(is_page as u32 * 0x10 | failed as u32 * 8),
+            _ => !((is_page as u32 * 0x10) | (failed as u32 * 8)),
         };
         take(format!("extra+{at:x}"), c.extra_at + at, mask);
     }

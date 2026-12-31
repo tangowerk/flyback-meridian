@@ -124,7 +124,7 @@ fn over_the_end_of_a_page() {
     assert_eq!((exception(&cpu), words[6], (words[10] as u32) << 16 | words[11] as u32), (Some(2), 0x0C05, AT + 0xFFE));
     assert_eq!(long(&cpu, REAL + 0xFFC), 0);
     // It comes from another place, and the instruction is done again.
-    set(&mut cpu, PAGE_AT + 4, REAL + 0x5000 | 1);
+    set(&mut cpu, PAGE_AT + 4, (REAL + 0x5000) | 1);
     steps(&mut cpu, 2);
     assert_eq!((word(&cpu, REAL + 0xFFE), word(&cpu, REAL + 0x5000)), (0x1122, 0x3344));
 }
@@ -194,7 +194,7 @@ fn transparent() {
 fn programs_behind_tables() {
     // From the end of one page into the next one, which lies elsewhere, and then isn't there.
     let mut cpu = mapped(&[0x4ED0], REAL | 1, ON);
-    set(&mut cpu, PAGE_AT + 4, REAL + 0x3000 | 1);
+    set(&mut cpu, PAGE_AT + 4, (REAL + 0x3000) | 1);
     words(&mut cpu, REAL + 0xFFA, &[0x7205, 0x7406, 0x263C]);
     words(&mut cpu, REAL + 0x3000, &[0x1234, 0x5678, 0x4EF8, 0x0000]);
     cpu.set_a(0, AT + 0xFFA);

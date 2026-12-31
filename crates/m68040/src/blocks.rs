@@ -449,6 +449,10 @@ impl<B: Bus> Cpu<B> {
 
     #[cold]
     fn kill_written(&mut self, blocks: &mut Blocks<B>) {
+        if blocks.hash.is_empty() {
+            // Those of a copy are still to be made, and what is marked as code belongs to the other one: `decode` begins with clearing it.
+            return self.code.written.clear();
+        }
         while let Some((at, bytes)) = self.code.written.pop() {
             let end = at + bytes;
             let mut from = at;

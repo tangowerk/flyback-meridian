@@ -57,7 +57,7 @@ fn frames_with_an_address() {
     ];
     for (code, n, size, prepare) in all {
         let (vector, frame, cpu) = after(code, prepare);
-        assert_eq!((vector, &frame[1..]), (n, &[0, HERE + size, 0x2000 | 4 * n as u16, 0, HERE][..]), "{code:x?}");
+        assert_eq!((vector, &frame[1..]), (n, &[0, HERE + size, 0x2000 | (4 * n as u16), 0, HERE][..]), "{code:x?}");
         assert_eq!(cpu.a(7), STACK - 12);
     }
 }
@@ -117,7 +117,7 @@ fn accesses() {
     let mut cpu = machine(&[0x4ED0]);
     cpu.set_a(0, NOTHING);
     steps(&mut cpu, 2);
-    assert_eq!((exception(&cpu), frame(&cpu, 7)[6]), (Some(2), 0x106 | 0x40 * (frame(&cpu, 7)[6] >> 6 & 1)));
+    assert_eq!((exception(&cpu), frame(&cpu, 7)[6]), (Some(2), 0x106 | (0x40 * (frame(&cpu, 7)[6] >> 6 & 1))));
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn special_registers() {
         (0x807, 0xFFFF_FE00),
     ];
     for (n, bits) in all {
-        let mut cpu = machine(&[0x4E7B, 0x0000 | n, 0x4E7A, 0x1000 | n]);
+        let mut cpu = machine(&[0x4E7B, n, 0x4E7A, 0x1000 | n]);
         // Without the bits that switch the MMU on.
         let v = if matches!(n, 3..=7) { !0x8000 } else { !0 };
         cpu.set_d(0, v);

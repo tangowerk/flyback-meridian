@@ -293,7 +293,8 @@ pub(crate) fn decode<B: Bus>(words: &[u16], at: u16) -> Decoded<B> {
                 15 => rare::line_f::<B>,
                 _ => rare::illegal::<B>,
             };
-            (Made { run, a: NONE, b: NONE, ext: 0, ends: Ends::Jump }, 1)
+            // With all words that were looked at: if one of them is written, it may be an instruction after all.
+            (Made { run, a: NONE, b: NONE, ext: 0, ends: Ends::Jump }, w.used as u16)
         }
     };
     Decoded::Op(Op { run: made.run, a: made.a, b: made.b, code, ext: made.ext, at, next: at + 2 * used }, made.ends)
