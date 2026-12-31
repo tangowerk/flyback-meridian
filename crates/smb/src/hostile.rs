@@ -38,6 +38,8 @@ enum Way {
     Noise,
     /// Good, but it takes seconds to store something.
     Slow,
+    /// The same, but it goes on with everything else meanwhile, and the second file can't be stored.
+    Busy,
 }
 
 struct Server {
@@ -54,6 +56,8 @@ struct Server {
     /// What waits until something is stored, and for how long.
     late: Vec<(usize, Vec<u8>)>,
     stored: usize,
+    /// So many files were being stored at once.
+    most: usize,
     ids: u8,
 }
 
@@ -68,7 +72,7 @@ fn u32_at(b: &[u8], at: usize) -> usize {
 impl Server {
     fn new(way: Way, seed: u64) -> Self {
         let files = BTreeMap::from([("a".to_string(), vec![7; 700_000]), ("b".to_string(), b"text".to_vec())]);
-        Self { way, random: Random(seed), link: Link::Closed(""), came: Vec::new(), out: Vec::new(), said: 0, calls: 0, files, open: BTreeMap::new(), late: Vec::new(), stored: 0, ids: 0 }
+        Self { way, random: Random(seed), link: Link::Closed(""), came: Vec::new(), out: Vec::new(), said: 0, calls: 0, files, open: BTreeMap::new(), late: Vec::new(), stored: 0, most: 0, ids: 0 }
     }
 
     fn entry(name: &str, size: usize, folder: bool, last: bool) -> Vec<u8> {
@@ -135,7 +139,7 @@ impl Server {
             }
             line::FLUSH => {
                 self.stored += 1;
-                (0, w.u16(4).u16(0).0)
+                if self.way == Way::Busy && self.stored == 2 { (0xC000_007F, w.u16(9).zeros(7).0) } else { (0, w.u16(4).u16(0).0) }
             }
             line::SET if body.len() > 32 + 20 && body[3] == 10 => {
                 let Some(from) = self.open.get(&id(16, *last)).map(|o| o.0.clone()) else { return (0xC000_0128, w.u16(9).zeros(7).0) };
@@ -177,6 +181,11 @@ impl Server {
             let packet: Vec<u8> = self.came.drain(..4 + len).skip(4).collect();
             if self.way == Way::Slow && (!self.late.is_empty() || u16_at(&packet, 12) as u16 == line::FLUSH) {
                 self.late.push((if self.late.is_empty() { 200 } else { 0 }, packet));
+                continue;
+            }
+            if self.way == Way::Busy && u16_at(&packet, 12) as u16 == line::FLUSH {
+                self.late.push((50, packet));
+                self.most = self.most.max(self.late.len());
                 continue;
             }
             self.reply(packet);
@@ -245,7 +254,13 @@ impl Wire for Server {
     }
 
     fn receive(&mut self, take: &mut dyn FnMut(&[u8]) -> usize) {
-        if let Some(first) = self.late.first_mut() {
+        if self.way == Way::Busy {
+            self.late.iter_mut().for_each(|l| l.0 -= 1);
+            while self.late.first().is_some_and(|l| l.0 == 0) {
+                let packet = self.late.remove(0).1;
+                self.reply(packet);
+            }
+        } else if let Some(first) = self.late.first_mut() {
             first.0 = first.0.saturating_sub(1);
             if first.0 == 0 {
                 let packet = self.late.remove(0).1;
@@ -374,6 +389,25 @@ fn storing_takes_a_while() {
     assert_eq!(t.ask(|s| s.list(2, "/")).unwrap()[1].entry.size, 700_003);
     t.ask(|s| s.rename(1, "/a", "/z", true)).unwrap();
     assert_eq!((t.server.files["z"].len(), t.server.stored), (700_003, 1));
+}
+
+#[test]
+fn many_small_files_on_a_busy_disk() {
+    let mut t = Test::new(Way::Busy, 1, None);
+    let begin = t.now.get();
+    for i in 0..60 {
+        t.ask(|s| s.write(1, &format!("/f{i}"), 0, b"text")).unwrap();
+    }
+    // Each of them needs a second there, but not one after the other.
+    let took = t.now.get() - begin;
+    assert!(took < 12_000_000, "{took} us");
+    assert!((8..=20).contains(&t.server.most), "{} at once", t.server.most);
+    // One of them went wrong: nobody was told yet, so whoever wants to be sure hears it, and which one.
+    let why = t.ask(|s| s.settle(1, "/")).unwrap_err();
+    assert!(why.contains("no room left") && why.starts_with("f1:"), "{why}");
+    t.ask(|s| s.settle(1, "/")).unwrap();
+    assert_eq!((t.server.stored, t.server.open.len()), (60, 0));
+    assert!(t.share.is_quiet());
 }
 
 #[test]

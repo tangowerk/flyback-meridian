@@ -114,7 +114,7 @@ pub(crate) struct Core {
     pub most_write: Cell<usize>,
     pub opens: RefCell<Vec<Rc<ops::Open>>>,
     /// Those that are just being put away.
-    pub closing: RefCell<Vec<Rc<ops::Open>>>,
+    pub closing: RefCell<Vec<ops::Closing>>,
     /// Files that were being written when the connection was lost, or couldn't be stored: until somebody hears of it.
     pub broken: RefCell<Vec<(String, String)>>,
     pub log: RefCell<Vec<String>>,
@@ -141,8 +141,6 @@ pub struct Share {
     core: Rc<Core>,
     jobs: Vec<Job>,
     enters: Option<Work<Result<About, enter::Why>>>,
-    /// Puts away what nobody uses any more.
-    tends: Option<Work<()>>,
 }
 
 impl Share {
@@ -151,7 +149,7 @@ impl Share {
             goal, line: RefCell::new(Line::new()), now: Cell::new(0), clock: Cell::new(0), state: RefCell::new(State::Asleep), link: Cell::new(Link::Closed("")), wanted: Cell::new(false), calls: Cell::new(false), tries: Cell::new(0), tried: Cell::new(0),
             most_read: Cell::new(PIECE), most_write: Cell::new(PIECE), opens: RefCell::default(), closing: RefCell::default(), broken: RefCell::default(), log: RefCell::default(),
         };
-        Self { core: Rc::new(core), jobs: Vec::new(), enters: None, tends: None }
+        Self { core: Rc::new(core), jobs: Vec::new(), enters: None }
     }
 
     pub fn goal(&self) -> &Goal {
@@ -172,7 +170,7 @@ impl Share {
         self.core.clock.set(time);
         self.carry(wire, clock, until);
         self.enter(wire);
-        self.tend();
+        ops::tend(&self.core);
         let now = self.core.now.get();
         self.jobs.retain(|j| now < j.asked + LEFT_US);
     }
@@ -243,20 +241,6 @@ impl Share {
         *core.state.borrow_mut() = state;
         core.tries.set(core.tries.get().wrapping_add(1));
         core.tried.set(core.now.get());
-    }
-
-    fn tend(&mut self) {
-        if self.tends.is_none() {
-            self.tends = ops::idle(&self.core).map(|open| {
-                let core = self.core.clone();
-                Box::pin(async move { ops::retire(&core, open).await }) as Work<()>
-            });
-        }
-        if let Some(work) = &mut self.tends
-            && work.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_ready()
-        {
-            self.tends = None;
-        }
     }
 
     /// Stores what was written and says goodbye. Ask again until it is ready; whoever has no time just drops it.
