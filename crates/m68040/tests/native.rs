@@ -19,10 +19,13 @@ struct Board {
     last: u32,
     asked: u32,
     level: u8,
+    /// Pages 6 and 7 have changed places.
+    is_other: bool,
 }
 
 impl Bus for Board {
     fn map(&self, page: u32) -> Map {
+        let page = if self.is_other && page >> 1 == 3 { page ^ 1 } else { page };
         let place = (page << 12) % BYTES;
         match page {
             0x80000.. if page & 7 < 2 => Map::Bus,
@@ -449,5 +452,25 @@ fn comes_back_in_time() {
             c.run(i * 1000);
         }
         same(&two[0], &two[1], &format!("level {level}"));
+    }
+}
+
+/// At the same address there is other code, and whoever jumped there finds it.
+#[test]
+fn pages_change_places() {
+    // JSR $6000.L; there ADDQ.L #1,D0; RTS, and in the next page the same with D1.
+    let mut two = both(&[0x4EB9, 0, 0x6000]);
+    for c in &mut two {
+        c.mem[0x6000..0x6004].copy_from_slice(&[0x52, 0x80, 0x4E, 0x75]);
+        c.mem[0x7000..0x7004].copy_from_slice(&[0x52, 0x81, 0x4E, 0x75]);
+    }
+    for i in 1..7 {
+        for c in &mut two {
+            c.bus.is_other = i & 1 == 0;
+            c.remap();
+            c.run(i * 400);
+        }
+        same(&two[0], &two[1], &format!("{i}"));
+        assert_eq!([two[0].d(0), two[0].d(1)], [i.div_ceil(2), i / 2].map(|n| n as u32 * 100));
     }
 }
