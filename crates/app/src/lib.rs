@@ -33,7 +33,8 @@ use core::ops::Range;
 
 /// Grows with every change of what kernel and guests say to each other. An app only starts with the kernel it was made for. What is only added,
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
-pub const CONTRACT: u32 = 2;
+/// 2 is out since 0.1.0, 3 since 0.2.0: once a release has it, a number is never used for anything else.
+pub const CONTRACT: u32 = 3;
 /// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
 pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL | ABOUT | HELPER | NOISE | SECURE | DIAL;
 /// Bit of `Parts::needs`: it reads data of its own from its file.

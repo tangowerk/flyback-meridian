@@ -21,7 +21,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOL = ROOT / "target/release/beam-app"
-# Made on the first day of contract 2, and never again as long as that is the number: whatever people have made must run in every later Beam.
+# Made on the first day of contract 3, and never again as long as that is the number: whatever people have made must run in every later Beam.
 FIRST = ROOT / "crates/beam-app/tests/files/first.app"
 WORK = ROOT / "target/app-test"
 HOME = str(pathlib.Path.home())
@@ -92,7 +92,7 @@ def main():
     print("ok  the same pictures on the PC and on the Pi's processor")
     file = (hello / "ball.app").read_bytes()
     assert HOME.encode() not in file and str(ROOT).encode() not in file
-    for words in (b"MIT No Attribution", b"beam-app 2.", b"talc 5.", b"name: ball\n"):
+    for words in (b"MIT No Attribution", b"beam-app 3.", b"talc 5.", b"name: ball\n"):
         assert words in file, words
     print(f"ok  no path of this PC in it, and all licences: {len(file) >> 10} KB")
     (WORK / "cut.app").write_bytes(file[:-1])

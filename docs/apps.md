@@ -102,5 +102,5 @@ A new app can't have the name of one of Beam's. Up to 16 apps by others have a p
 
 ## What stays
 
-`beam-app` 2.x belongs to contract 2 between Beam and apps. While that number stays, things are only added, and a file that runs today runs with every later Beam. If it ever has to go up,
+`beam-app` 3.x belongs to contract 3 between Beam and apps. While that number stays, things are only added, and a file that runs today runs with every later Beam. If it ever has to go up,
 Beam says that the app is too old and leaves it alone.
