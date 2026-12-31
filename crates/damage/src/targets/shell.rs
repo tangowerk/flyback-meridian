@@ -210,7 +210,7 @@ fn takens() -> Vec<Vec<u8>> {
     all.push(vec![3, 0, 14, 0, 3, 14, 12, 1, 12, 0]);
     // A write that is done and hasn't been answered, and two behind it.
     all.push([&[3; 1][..], &[0; 30], &[0, 21, 0, 255, 5, 0, 7, 0, 0, 5, 0, 0, 5, 0, 0, 8, 21, 0, 255, 5, 0], &[0; 9], &[8, 21, 0]].concat());
-    all.extend((0..8).map(|which| [&[which][..], &(0..60).flat_map(|i| [i % 12, i * 7, i * 5]).collect::<Vec<u8>>()].concat()));
+    all.extend((0..8).map(|which| [&[which][..], &(0..60).flat_map(|i: u8| [i % 12, i.wrapping_mul(7), i.wrapping_mul(5)]).collect::<Vec<u8>>()].concat()));
     all
 }
 
