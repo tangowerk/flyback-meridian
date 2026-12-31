@@ -1,0 +1,928 @@
+//! Made-up cases: a few instructions with registers and memory, many of them in one image of memory with a program that does one after
+//! another and writes down what came of it. The same image runs here and in another emulator; afterwards both must be the same.
+//!
+//! Nobody has to say which instructions are harmless: each one is tried first, on a processor that only has the memory of its own case.
+
+#![allow(dead_code)]
+
+use luneo_beam_m68040::float::Float;
+use luneo_beam_m68040::{After, Bus, Cpu, Map};
+
+/// Where the image has what.
+pub const SLOTS: u32 = 0x10_0000;
+pub const SLOT: u32 = 0x1000;
+pub const PER_IMAGE: usize = 2048;
+pub const BYTES: usize = SLOTS as usize + PER_IMAGE * SLOT as usize;
+const RUNNER: u32 = 0x400;
+pub const CURRENT: u32 = 0x600;
+pub const END: u32 = 0x604;
+const KEPT: u32 = 0x608;
+const EMPTY: u32 = 0x60C;
+pub const DONE: u32 = 0x610;
+const FRAME: u32 = 0x620;
+pub const MAGIC: u32 = 0x600D_F00D;
+const STACK: u32 = 0x3000;
+/// Everybody may read here, and write there.
+const READ: u32 = 0x4000;
+const WRITE: u32 = 0x5000;
+/// In a slot.
+const CODE: u32 = 0x100;
+const DATA: u32 = 0x400;
+const DATA_END: u32 = 0xC00;
+const IN: u32 = 0xC00;
+pub const OUT: u32 = 0xE00;
+/// In the records: D0 to A6, A7 of the supervisor, that of the user, three registers of the FPU, its numbers; then PC and SR, or the stack.
+pub const USP: u32 = 64;
+pub const CONTROL: u32 = 68;
+pub const NUMBERS: u32 = 80;
+pub const REST: u32 = 176;
+
+pub struct Random(u64);
+
+impl Random {
+    pub fn new(seed: u32) -> Self {
+        let mut r = Self((seed as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        for _ in 0..4 {
+            r.next();
+        }
+        r
+    }
+
+    pub fn next(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as u32
+    }
+
+    pub fn below(&mut self, n: u32) -> u32 {
+        self.next() % n
+    }
+
+    /// Numbers where something is likely to happen.
+    pub fn number(&mut self) -> u32 {
+        const EDGES: [u32; 14] = [0, 1, 2, 0x7F, 0x80, 0xFF, 0x7FFF, 0x8000, 0xFFFF, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF, 0xFFFF_FF80, 0xFFFF_8000];
+        match self.below(8) {
+            0..=2 => self.next(),
+            3 => EDGES[self.below(14) as usize],
+            4 => self.next() & 0xFFFF,
+            5 => self.next() << 16 | EDGES[self.below(14) as usize] & 0xFFFF,
+            _ => self.below(96).wrapping_sub(32),
+        }
+    }
+
+    pub fn float(&mut self) -> Float {
+        let sign = self.below(2) != 0;
+        let man = match self.below(6) {
+            0 => 1 << 63,
+            1 => !0,
+            2 => (self.next() as u64) << 32,
+            3 => !0 << self.below(64),
+            _ => (self.next() as u64) << 32 | self.next() as u64,
+        } | 1 << 63;
+        let exp = match self.below(16) {
+            0 => return Float::zero(sign),
+            1 => return Float::infinity(sign),
+            2 => 0x7FFF,
+            3 => self.next() as u16 & 0x7FFF,
+            4 => 0x3F81 - 30 + self.below(60) as u16,
+            5 => 0x407E - 5 + self.below(10) as u16,
+            6 => 0x3C01 - 60 + self.below(120) as u16,
+            7 => 0x43FE - 5 + self.below(10) as u16,
+            8 => self.below(70) as u16,
+            9 => 0x7FFE - self.below(5) as u16,
+            _ => 0x3FFF - 8 + self.below(48) as u16,
+        };
+        Float { sign, exp: exp.min(0x7FFF), man }
+    }
+}
+
+/// The memory of one case: as it is in the image, but whatever else it touches is an error.
+#[derive(Clone)]
+pub struct Fence {
+    slot: u32,
+}
+
+/// Of the fence's memory: the first 32 KB as they are, then the slot.
+const HERE: u32 = 0x8000;
+
+impl Bus for Fence {
+    fn map(&self, page: u32) -> Map {
+        match page {
+            0..=3 => Map::Ram(page << 12),
+            _ if page == self.slot >> 12 => Map::Ram(HERE),
+            _ => Map::Bus,
+        }
+    }
+
+    fn read(&mut self, mem: &mut [u8], at: u32, size: u8, _: &mut u64) -> Option<u32> {
+        (at & !0xFFF == READ).then(|| (0..1 << size).fold(0, |v, i| v << 8 | mem[at as usize + i] as u32))
+    }
+
+    fn write(&mut self, _: &mut [u8], at: u32, _: u8, _: u32, _: &mut u64) -> Option<()> {
+        (at & !0xFFF == WRITE).then_some(())
+    }
+
+    fn after(&mut self) -> After {
+        After::default()
+    }
+}
+
+/// All of the image is memory.
+pub struct Flat;
+
+impl Bus for Flat {
+    fn map(&self, page: u32) -> Map {
+        if (page as usize) < BYTES >> 12 { Map::Ram(page << 12) } else { Map::Bus }
+    }
+
+    fn read(&mut self, _: &mut [u8], _: u32, _: u8, _: &mut u64) -> Option<u32> {
+        None
+    }
+
+    fn write(&mut self, _: &mut [u8], _: u32, _: u8, _: u32, _: &mut u64) -> Option<()> {
+        None
+    }
+
+    fn after(&mut self) -> After {
+        After::default()
+    }
+}
+
+pub fn long(mem: &[u8], at: u32) -> u32 {
+    u32::from_be_bytes(mem[at as usize..][..4].try_into().unwrap())
+}
+
+pub fn set_long(mem: &mut [u8], at: u32, v: u32) {
+    mem[at as usize..][..4].copy_from_slice(&v.to_be_bytes());
+}
+
+pub fn set_word(mem: &mut [u8], at: u32, v: u16) {
+    mem[at as usize..][..2].copy_from_slice(&v.to_be_bytes());
+}
+
+/// What all cases have in common: vectors, the program that runs them, something to be read. `first` page only, 32 KB.
+fn low() -> Vec<u8> {
+    let mut mem = vec![0; HERE as usize];
+    let w = |at: u32| at as u16;
+    let within = |at: u32| at as u16;
+    let mut code: Vec<u16> = vec![
+        // The next case, unless it was the last one.
+        0x4FF8, w(STACK), // lea STACK,a7
+        0x2078, w(CURRENT), // movea.l CURRENT,a0
+        0xB1F8, w(END), // cmpa.l END,a0
+        0x6400, 0, // bcc.w done
+        0xF378, w(EMPTY), // frestore EMPTY
+        0xF228, 0xD0FF, within(IN + NUMBERS), // fmovem.x (a0),fp0-fp7
+        0xF228, 0x9000, within(IN + CONTROL), // fmove.l (a0),fpcr
+        0xF228, 0x8800, within(IN + CONTROL + 4), // fmove.l (a0),fpsr
+        0x2268, within(IN + USP), // movea.l (a0),a1
+        0x4E61, // move.l a1,usp
+        0x3F3C, 0, // move.w #0,-(a7)
+        0x2F28, within(IN + REST), // move.l (a0),-(a7)
+        0x3F28, within(IN + REST + 4), // move.w (a0),-(a7)
+        0x4CE8, 0x7FFF, within(IN), // movem.l (a0),d0-a6
+        0x4E73, // rte
+    ];
+    let handler = RUNNER + 2 * code.len() as u32;
+    code.extend([
+        0xF338, w(FRAME), // fsave FRAME
+        0x21C8, w(KEPT), // move.l a0,KEPT
+        0x2078, w(CURRENT), // movea.l CURRENT,a0
+        0x48E8, 0x7EFF, within(OUT), // movem.l d0-d7/a1-a6,(a0)
+        0x2178, w(KEPT), within(OUT + 56), // move.l KEPT,(a0)
+        0x214F, within(OUT + 60), // move.l a7,(a0)
+        0x4E69, // move.l usp,a1
+        0x2149, within(OUT + USP), // move.l a1,(a0)
+        0xF228, 0xF0FF, within(OUT + NUMBERS), // fmovem.x fp0-fp7,(a0)
+        0xF228, 0xB000, within(OUT + CONTROL), // fmove.l fpcr,(a0)
+        0xF228, 0xA800, within(OUT + CONTROL + 4), // fmove.l fpsr,(a0)
+        0x4CD7, 0x7EFF, // movem.l (a7),d0-d7/a1-a6
+        0x48E8, 0x7EFF, within(OUT + REST), // movem.l d0-d7/a1-a6,(a0)
+        0x06B8, 0, SLOT as u16, w(CURRENT), // addi.l #SLOT,CURRENT
+        0x4EF8, w(RUNNER), // jmp RUNNER
+    ]);
+    let done = RUNNER + 2 * code.len() as u32;
+    code.extend([0x21FC, (MAGIC >> 16) as u16, MAGIC as u16, w(DONE), 0x4E72, 0x2700, 0x60FA]);
+    code[7] = (done - (RUNNER + 14)) as u16;
+    for (i, c) in code.into_iter().enumerate() {
+        set_word(&mut mem, RUNNER + 2 * i as u32, c);
+    }
+    for vector in 0..256 {
+        set_long(&mut mem, 4 * vector, handler);
+    }
+    set_long(&mut mem, 0, STACK);
+    set_long(&mut mem, 4, RUNNER);
+    set_long(&mut mem, CURRENT, SLOTS);
+    let mut r = Random::new(0x1234);
+    for at in (READ..WRITE).step_by(4) {
+        let v = r.number();
+        set_long(&mut mem, at, v);
+    }
+    mem
+}
+
+/// What the cases are about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Any instruction, in the order of their numbers.
+    Any,
+    /// The same for the supervisor.
+    Supervisor,
+    /// Several of them, the flags of one for the next.
+    Many,
+    /// Calculations of the FPU.
+    Float,
+    /// Its other instructions.
+    FloatRest,
+}
+
+pub struct Case {
+    pub slot: u32,
+    /// The memory of the slot, ready to run.
+    pub page: Vec<u8>,
+    /// Where each instruction is.
+    pub at: Vec<u32>,
+}
+
+pub struct Maker {
+    low: Vec<u8>,
+}
+
+impl Maker {
+    pub fn new() -> Self {
+        Self { low: low() }
+    }
+
+    /// The memory for these cases, with their numbers in order.
+    pub fn image<'a>(&self, cases: impl IntoIterator<Item = &'a Case>) -> Vec<u8> {
+        let mut mem = vec![0; BYTES];
+        mem[..HERE as usize].copy_from_slice(&self.low);
+        let mut count = 0;
+        for c in cases {
+            mem[c.slot as usize..][..SLOT as usize].copy_from_slice(&c.page);
+            count += 1;
+        }
+        set_long(&mut mem, END, SLOTS + count * SLOT);
+        mem
+    }
+
+    /// The case with this number at the n-th place, if there is one: not all numbers lead to something harmless.
+    pub fn case(&self, kind: Kind, seed: u32, n: usize) -> Option<Case> {
+        let mut r = Random::new(seed);
+        let slot = SLOTS + n as u32 * SLOT;
+        let mut page = vec![0; SLOT as usize];
+        let floats = matches!(kind, Kind::Float | Kind::FloatRest);
+        // Data: numbers, addresses of other data, numbers for the FPU.
+        let mut at = DATA;
+        while at < DATA_END {
+            match r.below(4) {
+                0 => set_long(&mut page, at, slot + DATA + 0x100 + r.below(0x600)),
+                1 if floats && at + 12 <= DATA_END => {
+                    let f = r.float();
+                    match r.below(3) {
+                        0 => set_long(&mut page, at, f.to_single()),
+                        1 => {
+                            let d = f.to_double();
+                            set_long(&mut page, at, (d >> 32) as u32);
+                            set_long(&mut page, at + 4, d as u32);
+                            at += 4;
+                        }
+                        _ => {
+                            for (i, w) in f.to_words().into_iter().enumerate() {
+                                set_long(&mut page, at + 4 * i as u32, w);
+                            }
+                            at += 8;
+                        }
+                    }
+                }
+                _ => set_long(&mut page, at, r.number()),
+            }
+            at += 4;
+        }
+        let digits = matches!(kind, Kind::Any | Kind::Supervisor) && is_decimal(seed as u16);
+        // Decimal numbers have to be some: what comes of other digits nobody knows.
+        let decent = |v: u32| (0..8).fold(0, |n, i| n | ((v >> (4 * i) & 15) % 10) << (4 * i));
+        if digits {
+            for at in (DATA..DATA_END).step_by(4) {
+                let v = decent(long(&page, at));
+                set_long(&mut page, at, v);
+            }
+        }
+        let near = |r: &mut Random| slot + DATA + 0x200 + r.below(0x400);
+        let mut regs = [0; 17];
+        for (i, v) in regs.iter_mut().enumerate() {
+            *v = if i < 8 {
+                if digits { decent(r.number()) } else { r.number() }
+            } else if r.below(4) != 0 {
+                near(&mut r) & !3
+            } else {
+                near(&mut r)
+            };
+        }
+        regs[16] &= !1;
+        for (i, v) in regs.iter().enumerate() {
+            set_long(&mut page, IN + 4 * i as u32, *v);
+        }
+        for i in 0..8 {
+            let f = if floats { r.float() } else { Float::from_int(i as i32 - 3) };
+            for (j, w) in f.to_words().into_iter().enumerate() {
+                set_long(&mut page, IN + NUMBERS + 12 * i + 4 * j as u32, w);
+            }
+        }
+        if floats {
+            let mode = r.below(3) << 6 | r.below(4) << 4;
+            set_long(&mut page, IN + CONTROL, mode);
+            let codes = r.next() & 0x0FFF_00F8;
+            set_long(&mut page, IN + CONTROL + 4, codes);
+        }
+        let system = if kind == Kind::Supervisor { 0x2700 } else { 0 };
+        let sr = system | r.below(32) as u16;
+        set_long(&mut page, IN + REST, slot + CODE);
+        set_word(&mut page, IN + REST + 4, sr);
+        // Until it is known where they end.
+        for at in (CODE..DATA).step_by(2) {
+            set_word(&mut page, at, 0x4E4F);
+        }
+
+        let mut mem = self.low.clone();
+        mem.extend(&page);
+        let mut cpu = Cpu::new(Fence { slot }, mem);
+        cpu.reset();
+        cpu.fpu.whole = true;
+        cpu.set_a(7, STACK);
+        for (i, f) in cpu.fpu.r.iter_mut().enumerate() {
+            let at = IN + NUMBERS + 12 * i as u32;
+            *f = Float::from_words([long(&page, at), long(&page, at + 4), long(&page, at + 8)]);
+        }
+        cpu.fpu.fpcr = long(&page, IN + CONTROL);
+        cpu.fpu.fpsr = long(&page, IN + CONTROL + 4);
+        for i in 0..8 {
+            cpu.set_d(i, regs[i]);
+            cpu.set_a(i, if i == 7 { STACK } else { regs[8 + i] });
+        }
+        cpu.set_sr(sr);
+        if system == 0 {
+            cpu.set_a(7, regs[16]);
+        }
+        cpu.set_pc(slot + CODE);
+        // The user's stack pointer for a supervisor.
+        if system != 0 {
+            set_long(&mut page, IN + USP, regs[16]);
+        }
+
+        let start = cpu.clone();
+        let mut places = Vec::new();
+        let count = if kind == Kind::Many { 12 } else { 1 };
+        let mut is_last = false;
+        for step in 0..count {
+            let pc = cpu.pc();
+            let first = if kind == Kind::Any || kind == Kind::Supervisor { seed as u16 } else { 0 };
+            for _attempt in 0..if kind == Kind::Many { 20 } else { 1 } {
+                let mut words = instruction(&mut r, kind, first, slot);
+                if words[0] & 0xFF00 == 0x0800 {
+                    // The number of a bit: the manual has only zeros above it, and QEMU insists on them.
+                    words[1] &= 0xFF;
+                }
+                if words[0] & 0xFFF8 == 0xF620 {
+                    words[1] |= 0x8000;
+                }
+                if words[0] & 0xFFC0 == 0xF200 && words[1] >> 14 == 3 {
+                    // Lists of registers: the one for downwards only belongs to -(An).
+                    let down = words[0] & 0x38 == 0x20 && words[1] & 0x2000 != 0;
+                    words[1] = words[1] & !0x1000 | if down { 0 } else { 0x1000 };
+                }
+                if words[0] & 0xFFC0 == 0xF240 {
+                    // There are 32 conditions.
+                    words[1] &= 31;
+                }
+                if !is_allowed(kind, &words) {
+                    continue;
+                }
+                let mut next = cpu.clone();
+                for (i, w) in words.iter().enumerate() {
+                    set_word(&mut next.mem, pc - slot + HERE + 2 * i as u32, *w);
+                }
+                next.remap();
+                let before = next.mem.clone();
+                next.step();
+                let known = {
+                    let mut was = cpu.clone();
+                    was.mem.copy_from_slice(&before);
+                    is_known(words[0], &was, &next, slot)
+                };
+                if self.is_fine(&next, &before, &page) && !known {
+                    let after = next.pc();
+                    let is_over = after < SLOTS;
+                    // A jump into its own second word: it would be cut off there.
+                    let far = matches!(words[0] & 0xF0F8, 0x50C8) || words[0] >> 12 == 6 && matches!(words[0] & 0xFF, 0 | 0xFF) || words[0] >> 12 == 15;
+                    if far && after > pc && after < pc + 4 {
+                        continue;
+                    }
+                    // As long as the instruction is, or at least what it was made of. CHK and others that trap tell the next one.
+                    let next_one = if is_over { long(&next.mem, next.a(7) + 2) } else { after };
+                    let len = if next_one > pc && next_one <= pc + 22 { (next_one - pc) / 2 } else { words.len() as u32 };
+                    let end = pc + 2 * len;
+                    if !is_over && !(slot + CODE..slot + DATA - 24).contains(&after) || kind == Kind::Many && (is_over || after != end) {
+                        continue;
+                    }
+                    let was = page.clone();
+                    for (i, w) in words.iter().take(len as usize).enumerate() {
+                        set_word(&mut page, pc - slot + 2 * i as u32, *w);
+                    }
+                    for i in len..words.len() as u32 {
+                        set_word(&mut next.mem, pc - slot + HERE + 2 * i, 0x4E4F);
+                    }
+                    if !is_over {
+                        set_word(&mut page, after - slot, 0x4E4F);
+                    }
+                    if len < words.len() as u32 {
+                        set_word(&mut page, end - slot, 0x4E4F);
+                    }
+                    next.remap();
+                    // Once more, as it will be: it may have read its own words.
+                    let mut again = cpu.clone();
+                    again.mem[(HERE + CODE) as usize..(HERE + DATA) as usize].copy_from_slice(&page[CODE as usize..DATA as usize]);
+                    // The runner's own data are others there, and below the stack is what the cases before have left.
+                    let top = if again.sr() & 0x2000 != 0 { again.a(7) } else { STACK } as usize;
+                    again.mem[CURRENT as usize..top].fill(0x99);
+                    again.step();
+                    let same = |a: &Cpu<Fence>, b: &Cpu<Fence>| (0..8).all(|i| a.d(i) == b.d(i) && a.a(i) == b.a(i)) && a.fpu.r == b.fpu.r && a.fpu.fpsr == b.fpu.fpsr;
+                    if again.pc() != after || again.sr() != next.sr() || !same(&again, &next) {
+                        page = was;
+                        break;
+                    }
+                    cpu = next;
+                    places.push(pc);
+                    // After a move from CCR, QEMU has older flags again if the next instructions don't set all of them.
+                    is_last = words[0] & 0xFFC0 == 0x42C0;
+                    break;
+                }
+            }
+            if places.len() <= step || is_last {
+                break;
+            }
+        }
+        if kind == Kind::Many {
+            // One of them may have read words that others came to later.
+            let mut again = start;
+            again.mem[(HERE + CODE) as usize..(HERE + DATA) as usize].copy_from_slice(&page[CODE as usize..DATA as usize]);
+            for pc in &places {
+                if again.pc() != *pc {
+                    return None;
+                }
+                again.step();
+            }
+            if again.pc() != cpu.pc() || (0..8).any(|i| again.d(i) != cpu.d(i) || again.a(i) != cpu.a(i)) {
+                return None;
+            }
+        }
+        (!places.is_empty()).then_some(Case { slot, page, at: places })
+    }
+
+    /// Whether it only changed what is its own.
+    fn is_fine(&self, cpu: &Cpu<Fence>, before: &[u8], page: &[u8]) -> bool {
+        if cpu.is_halted() || cpu.is_stopped() {
+            return false;
+        }
+        let top = STACK as usize - 64;
+        if cpu.mem[..top] != self.low[..top] || cpu.mem[STACK as usize..HERE as usize] != self.low[STACK as usize..] {
+            return false;
+        }
+        let here = &cpu.mem[HERE as usize..];
+        // Writing to its own code is another matter.
+        if here[CODE as usize..DATA as usize] != before[(HERE + CODE) as usize..(HERE + DATA) as usize] {
+            return false;
+        }
+        if here[IN as usize..] != page[IN as usize..] || here[..CODE as usize] != page[..CODE as usize] {
+            return false;
+        }
+        let is_over = cpu.pc() < SLOTS;
+        if !is_over {
+            let top_of_all = STACK - 64..=STACK;
+            return cpu.sr() & 0x2000 != 0 && top_of_all.contains(&cpu.a(7)) && cpu.a(7) & 1 == 0 || cpu.sr() & 0x2000 == 0 && cpu.mem[top..STACK as usize] == self.low[top..STACK as usize];
+        }
+        // An exception: any but one for a place that isn't there, and with the stack where it belongs.
+        let frame = cpu.a(7);
+        let vector = |frame: u32| long(&cpu.mem, frame + 4) & 0xFFFF;
+        // With many a place that an instruction can't have, QEMU does something else than to refuse it, and hits other cases.
+        (STACK - 64..STACK).contains(&frame) && cpu.pc() == long(&cpu.mem, vector(frame) & 0xFFC) && vector(frame) & 0xFFF != 8 && vector(frame) != 0x10
+    }
+}
+
+/// Something that looks like an instruction with its further words.
+fn instruction(r: &mut Random, kind: Kind, first: u16, slot: u32) -> Vec<u16> {
+    let mut words = Vec::new();
+    match kind {
+        Kind::Any | Kind::Supervisor => {
+            words.push(first);
+            // Half of them have a word before those of the address, and the FPU's tell much with it.
+            if r.below(2) == 0 || first >> 6 == 0xF200 >> 6 {
+                words.push(if r.below(2) == 0 { r.next() as u16 } else { r.below(8) as u16 * 0x1111 });
+            }
+        }
+        Kind::Many => {
+            // Those that calculate more often than others.
+            let line = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 14, 0][r.below(16) as usize];
+            words.push((line << 12 | r.below(0x1000)) as u16);
+            if r.below(3) == 0 {
+                words.push(r.next() as u16);
+            }
+        }
+        Kind::Float => {
+            let mut ea = r.below(64) as u16;
+            let op = [0, 0x40, 0x44, 4, 0x41, 0x45, 0x18, 0x58, 0x5C, 0x1A, 0x5A, 0x5E, 0x20, 0x60, 0x64, 0x22, 0x62, 0x66, 0x23, 0x63, 0x67, 0x24, 0x27, 0x28, 0x68, 0x6C, 0x38, 0x3A][r.below(28) as usize];
+            let ext = match r.below(8) {
+                0..=2 => {
+                    ea = 0;
+                    op
+                }
+                3 => 0x6000,
+                _ => 0x4000 | op,
+            };
+            words.extend([0xF200 | ea, ext | (r.below(64) as u16) << 7]);
+        }
+        Kind::FloatRest => {
+            let ea = r.below(64) as u16;
+            let two: [u16; 2] = match r.below(8) {
+                0 => [0xF200 | ea, 0x8000 | (r.below(16) as u16) << 10],
+                1 => [0xF200 | ea, 0xC000 | (r.next() as u16 & 0x38FF)],
+                2..=4 => [0xF240 | ea, r.below(32) as u16],
+                5 => [0xF280 | r.below(32) as u16, r.below(16) as u16 * 2],
+                6 => [0xF200 | ea, r.next() as u16],
+                _ => [0xF240 | r.below(256) as u16, r.next() as u16],
+            };
+            words.extend(two);
+        }
+    }
+    while words.len() < 11 {
+        match r.below(10) {
+            0..=2 => {
+                let to = slot + DATA + 0x100 + r.below(0x600);
+                words.extend([(to >> 16) as u16, to as u16]);
+            }
+            3 | 4 => words.push(r.below(64).wrapping_sub(32) as u16),
+            5 => words.push(r.next() as u16),
+            // With an index: short, and with all that there is.
+            6 => words.push((r.next() & 0xFE00 | r.below(64)) as u16),
+            7 => words.push((r.next() & 0xFEF7 | 0x100) as u16),
+            8 => words.push((READ + r.below(0x1000)) as u16),
+            _ => words.push((WRITE + r.below(0x1000)) as u16),
+        }
+    }
+    words.truncate(11);
+    for w in words.iter_mut().skip(if first >> 12 == 15 { 2 } else { 1 }).filter(|w| **w & 0x100 != 0) {
+        // If it is about an index: a bit that must be 0, and a way to add it that isn't one.
+        *w &= if *w & 7 == 4 { !12 } else { !8 };
+    }
+    words
+}
+
+/// Leaves out what can't be compared this way.
+fn is_allowed(kind: Kind, words: &[u16]) -> bool {
+    let code = words[0];
+    // CMP2 with a place that it can't have: QEMU 11 gives up altogether.
+    if code & 0xF9C0 == 0x00C0 && code >> 9 != 3 && (matches!(code >> 3 & 7, 0 | 1 | 3 | 4) || code & 0x3F > 0x3B) {
+        return false;
+    }
+    // CAS.B, TAS, ADDX.B, SUBX.B and CMPM.B with the stack pointer, which stays even after a byte. QEMU forgets that.
+    let steps = matches!(code & 0xF1F8, 0x9108 | 0xD108 | 0xB108) && (code & 7 == 7 || code >> 9 & 7 == 7);
+    if steps || matches!(code, 0x0ADF | 0x0AE7 | 0x4ADF | 0x4AE7) {
+        return false;
+    }
+    // Shifts in memory by one: whether the sign stays QEMU takes from a bit that belongs to the place.
+    if code & 0xFCC0 == 0xE0C0 && (code >> 3 ^ code >> 9) & 1 != 0 {
+        return false;
+    }
+    // PACK, UNPK and FDBcc, which it doesn't have. CINV and CPUSH of nothing, which aren't instructions.
+    if matches!(code & 0xF1F0, 0x8140 | 0x8180) || code & 0xFFF8 == 0xF248 || code & 0xFF38 == 0xF400 || code & 0xFF38 == 0xF420 {
+        return false;
+    }
+    // LINK and UNLK with the stack pointer itself: the manual's steps, one after another, give something else than QEMU has.
+    if matches!(code, 0x480F | 0x4E57 | 0x4E5F) {
+        return false;
+    }
+    // Several of FPCR, FPSR and FPIAR: QEMU has them the other way round in memory, and doesn't always move the address
+    // register.
+    let control = code & 0xFFC0 == 0xF200 && words[1] >> 14 == 2;
+    if control && (!matches!(words[1] >> 10 & 7, 2 | 4) || code & 0x38 == 0x20) {
+        return false;
+    }
+    // BFFFO in a register: the manual adds the offset as it is, QEMU only its lower five bits.
+    if code & 0xFFF8 == 0xEDC0 && words[1] & 0x800 != 0 {
+        return false;
+    }
+    // ASL in memory: QEMU never has an overflow.
+    if code & 0xFFC0 == 0xE1C0 {
+        return false;
+    }
+    // Conditions of the FPU that aren't there.
+    if code & 0xFFA0 == 0xF2A0 {
+        return false;
+    }
+    // Both halves of a product into the same register: nobody says which one is left.
+    if code & 0xFFC0 == 0x4C00 && words[1] & 0x400 != 0 && words[1] >> 12 & 7 == words[1] & 7 {
+        return false;
+    }
+    // Sequences end with the first exception, and flags that mean nothing would go on.
+    if kind == Kind::Many && unknown_flags(code) != 0 {
+        return false;
+    }
+    if kind == Kind::Supervisor {
+        // Those that change what the program around it needs: MOVEC to a register, the MMU, STOP, RESET, a frame of its own, tracing.
+        return !matches!(code, 0x4E7B | 0x4E70 | 0x4E72 | 0x4E73 | 0xF500..=0xF5FF | 0x46C0..=0x46FF | 0x007C | 0x027C | 0x0A7C | 0xF300..=0xF37F | 0x0E00..=0x0EBF);
+    }
+    true
+}
+
+/// Where QEMU does something else than the manual says, and the manual is right.
+fn is_known(code: u16, before: &Cpu<Fence>, cpu: &Cpu<Fence>, slot: u32) -> bool {
+    // The smallest number divided by -1 ends QEMU, with an exception of the PC.
+    if code & 0xF1C0 == 0x81C0 && before.d((code >> 9) as usize) == 1 << 31 {
+        return true;
+    }
+    let vector = if cpu.pc() < SLOTS && (STACK - 64..STACK).contains(&cpu.a(7)) { (long(&cpu.mem, cpu.a(7) + 4) & 0xFFF) >> 2 } else { 0 };
+    // CHK that finds something, and a division by 0: the address register of (An)+ or -(An) stays as it was.
+    let chk = matches!(vector, 5 | 6) && matches!(code >> 3 & 7, 3 | 4) && matches!(code >> 12, 4 | 8);
+    // It goes to odd addresses as if nothing was wrong with them.
+    // It has sines and the like, though the real one leaves them to software; and it gives up at places that a number can't have.
+    // A byte with the stack pointer, again. Numbers without their highest digit, but with an exponent: it goes on with them as they are.
+    // From the FPU to a byte or word: it stores a long word in a register, and knows no limits. A list of no registers moves -(An).
+    if code & 0xFFC0 == 0xF200 {
+        let ext = before.mem[(before.pc() - slot + HERE) as usize + 2..][..2].iter().fold(0, |v, b| v << 8 | *b as u16);
+        let short = ext >> 13 == 3 && matches!(ext >> 10 & 7, 4 | 6);
+        if ext >> 13 == 2 && has_unnormal(&mut before.clone(), slot) || ext >> 10 & 7 == 6 && ext >> 14 == 1 && matches!(code & 0x3F, 0x1F | 0x27) {
+            return true;
+        }
+        let (op, fpcr, fpsr) = (ext & 0x7F, before.fpu.fpcr, cpu.fpu.fpsr);
+        if ext & 0xA000 == 0 {
+            // FMOVE isn't rounded there. A precision of a single or double only counts for the digits, not for how large or small a
+            // result may be. FSGLDIV and FSGLMUL have the smallest exponent of an x87. FCMP with a NAN reports it as an error.
+            let (rounds, out_of_range) = (op & 0x40 != 0 || fpcr & 0xC0 != 0, fpsr & 0x1800 != 0);
+            if op == 0 && rounds || out_of_range && (rounds || matches!(op, 0x24 | 0x27)) || op == 0x38 && fpsr & 0x0100_0000 != 0 {
+                return true;
+            }
+        }
+        // Where a NAN goes that comes from a register, and which one of two if one of them reports itself; and an integer or a double that has
+        // more digits than FPCR says is rounded before anything is calculated with it.
+        let nan = before.fpu.r[(ext >> 7 & 7) as usize].is_nan();
+        let source_nan = ext >> 13 == 0 && before.fpu.r[(ext >> 10 & 7) as usize].is_nan();
+        let short_digits = matches!(op, 0x24 | 0x27) && ext >> 15 == 0;
+        if short_digits && (nan || source_nan || ext >> 10 == 0x12) || matches!(op, 0 | 0x40 | 0x44) && source_nan || ext >> 13 == 2 && nan {
+            return true;
+        }
+        // A NAN goes through FNEG and FABS as it is. The smallest exponent is another one for these two, as above.
+        let result = cpu.fpu.r[(ext >> 7 & 7) as usize];
+        if ext >> 15 == 0 && matches!(op & !0x44, 0x18 | 0x1A) && result.is_nan() || short_digits && result.exp < 2 {
+            return true;
+        }
+        let empty = |n: u16| before.fpu.r[(n & 7) as usize].exp == 0;
+        if short_digits && (empty(ext >> 7) || ext >> 13 == 0 && empty(ext >> 10)) {
+            return true;
+        }
+        // Two equal numbers below 0: the manual has N as well as Z. A move or test of a NAN that reports itself doesn't there. And it takes
+        // the smallest exponent for a denormal's even if all digits are there.
+        let snan = fpsr & 0x4000 != 0;
+        if ext >> 15 == 0 && (op == 0x38 && fpsr >> 26 & 3 == 3 || snan && matches!(op, 0 | 0x40 | 0x44 | 0x3A) || op != 0x3A && result.exp == 0 && result.man >> 63 != 0) {
+            return true;
+        }
+        if ext >> 13 == 3 && nan && !matches!(ext >> 10 & 7, 1 | 5) || nan && source_nan || ext >> 13 == 2 && matches!(ext >> 10 & 7, 0 | 5) && fpcr & 0xC0 != 0 {
+            return true;
+        }
+        if short && (code & 0x38 == 0 || cpu.fpu.fpsr & 0x2000 != 0) || ext & 0xE800 == 0xE800 && before.d((ext >> 4) as usize) & 0xFF == 0 || ext & 0xE8FF == 0xE000 {
+            return true;
+        }
+    }
+    let missing = (vector == 11 || cpu.fpu.waiting().is_some()) && matches!(code, 0xF200..=0xF37F);
+    chk || vector == 3 || missing
+}
+
+/// Whether the next instruction, of the FPU, has to do with such a number: the hardware says so in its state frame.
+fn has_unnormal(cpu: &mut Cpu<Fence>, slot: u32) -> bool {
+    cpu.fpu.whole = false;
+    cpu.step();
+    if cpu.fpu.waiting() != Some(55) || !(slot..slot + DATA).contains(&cpu.pc()) {
+        return false;
+    }
+    let pc = cpu.pc() - slot + HERE;
+    set_word(&mut cpu.mem, pc, 0xF338);
+    set_word(&mut cpu.mem, pc + 2, FRAME as u16);
+    cpu.remap();
+    cpu.set_sr(0x2700);
+    cpu.step();
+    [FRAME + 0x4C, FRAME + 0x58].into_iter().any(|at| long(&cpu.mem, at) & 0x7FFF_0000 != 0 && long(&cpu.mem, at + 4) >> 31 == 0 && long(&cpu.mem, at) & 0x7FFF_0000 != 0x7FFF_0000)
+}
+
+/// ABCD, SBCD and NBCD.
+fn is_decimal(code: u16) -> bool {
+    code & 0xB1F0 == 0x8100 || code & 0xFFC0 == 0x4800 && code & 0x38 != 8
+}
+
+/// As many cases as fit, from this number on, and the number after them. Of those that go through all instructions only every fifth, so that
+/// a few images have something of everything.
+pub fn make(maker: &Maker, kind: Kind, first: u32) -> (Vec<(u32, Case)>, u32) {
+    let step = if matches!(kind, Kind::Any | Kind::Supervisor) { 5 } else { 1 };
+    let (mut found, mut seed) = (Vec::new(), first);
+    while found.len() < PER_IMAGE && seed < first + 0x40000 {
+        if let Some(c) = maker.case(kind, seed, found.len()) {
+            found.push((seed, c));
+        }
+        seed += step;
+    }
+    (found, seed)
+}
+
+/// The condition codes that an instruction leaves as it likes.
+fn unknown_flags(code: u16) -> u16 {
+    match code {
+        // ABCD, SBCD, NBCD: N and V.
+        _ if is_decimal(code) => 0b01010,
+        // Divisions: N and Z, if there is no result.
+        _ if code & 0xF0C0 == 0x80C0 || code & 0xFFC0 == 0x4C40 => 0b01110,
+        // CHK: everything but N.
+        _ if code & 0xF140 == 0x4100 => 0b01111,
+        // CMP2 and CHK2: N and V.
+        _ if code & 0xF9C0 == 0x00C0 && code >> 9 != 3 => 0b01010,
+        _ => 0,
+    }
+}
+
+/// Runs an image to its end.
+pub fn run(mem: Vec<u8>) -> Vec<u8> {
+    let mut cpu = Cpu::new(Flat, mem);
+    cpu.reset();
+    cpu.fpu.whole = true;
+    let mut last = 0;
+    while !cpu.is_stopped() && !cpu.is_halted() && cpu.count < 100_000_000 {
+        if std::env::var("SLOW").is_ok() {
+            let now = long(&cpu.mem, CURRENT);
+            assert!(now & 0xFFF == 0 && now <= SLOTS + 0x100_0000, "after {last:x} at {:x}", cpu.pc());
+            last = now;
+            cpu.step();
+            continue;
+        }
+        let count = cpu.count;
+        cpu.run(count + 10_000);
+    }
+    assert!(long(&cpu.mem, DONE) == MAGIC, "the program is stuck at {:x} with case {:x}", cpu.pc(), long(&cpu.mem, CURRENT));
+    cpu.mem
+}
+
+/// How large the stack frame is that begins with these long words.
+fn frame_bytes(second: u32) -> u32 {
+    match second >> 12 & 15 {
+        2 | 3 => 12,
+        4 => 16,
+        7 => 60,
+        _ => 8,
+    }
+}
+
+/// What became of a case, without what means nothing: names and values.
+fn outcome(c: &Case, mem: &[u8]) -> Vec<(String, u32)> {
+    let mut all = Vec::with_capacity(600);
+    let out = c.slot + OUT;
+    let mut take = |name: String, at: u32, mask: u32| all.push((name, long(mem, at) & mask));
+    let last = c.at.last().map_or(0, |at| long(&c.page, at - c.slot));
+    let unknown = unknown_flags((last >> 16) as u16);
+    // With a result, a division has all flags.
+    let frame = [long(mem, out + REST), long(mem, out + REST + 4)];
+    let is_division = matches!(last >> 28, 8 | 4) && unknown == 0b01110;
+    let vector = frame[1] >> 2 & 0x3FF;
+    let unknown = if is_division && vector != 5 { if frame[0] >> 17 & 1 != 0 { 0b01100 } else { 0 } } else { unknown };
+    take("sr".into(), out + REST, 0xFFFF_0000 & !((unknown as u32) << 16));
+    take("pc".into(), out + REST, 0xFFFF);
+    take("frame".into(), out + REST + 4, !0);
+    for i in 2..frame_bytes(frame[1]) / 4 {
+        if i < 14 {
+            take(format!("frame[{i}]"), out + REST + 4 * i, !0);
+        }
+    }
+    for i in 0..8 {
+        take(format!("d{i}"), out + 4 * i, !0);
+    }
+    for i in 0..6 {
+        take(format!("a{}", i + 1), out + 32 + 4 * i, !0);
+    }
+    take("a0".into(), out + 56, !0);
+    take("ssp".into(), out + 60, !0);
+    take("usp".into(), out + USP, !0);
+    // QEMU also keeps bits of them that aren't there, and takes a move to memory for something that sets the condition codes.
+    take("fpcr".into(), out + CONTROL, 0xFFF0);
+    let is_out = last >> 22 == 0xF200 >> 6 && last >> 13 & 7 == 3;
+    // Only the exceptions that add up are there, not those of one instruction; and nothing at all from a condition.
+    let is_condition = last >> 24 == 0xF2 && last >> 22 & 3 != 0;
+    // FSGLMUL and FSGLDIV are never exact there.
+    let is_short = last >> 22 == 0xF200 >> 6 && last >> 15 & 1 == 0 && matches!(last & 0x7F, 0x24 | 0x27);
+    let known = if is_out {
+        0x00FF_00F8
+    } else if is_short {
+        0x0FFF_00F0
+    } else if is_condition {
+        0x0FFF_0078
+    } else {
+        0x0FFF_00F8
+    };
+    take("fpsr".into(), out + CONTROL + 4, known);
+    // Not FPIAR: QEMU doesn't keep it.
+    for i in 0..8 {
+        let at = out + NUMBERS + 12 * i;
+        // The highest digit of a NAN means nothing.
+        let digits = if long(mem, at) >> 16 & 0x7FFF == 0x7FFF { !0 >> 1 } else { !0 };
+        take(format!("fp{i}.exp"), at, !0);
+        take(format!("fp{i}.high"), at + 4, digits);
+        take(format!("fp{i}.low"), at + 8, !0);
+    }
+    for at in (CODE..DATA_END).step_by(4) {
+        take(format!("memory+{at:x}"), c.slot + at, !0);
+    }
+    all
+}
+
+/// What is different between two runs of a case, without what means nothing.
+pub fn compare(c: &Case, ours: &[u8], theirs: &[u8]) -> Vec<String> {
+    let differ = |((name, a), (other, b)): ((String, u32), (String, u32))| (name != other || a != b).then(|| format!("{name} is {a:08x}, there {b:08x}"));
+    outcome(c, ours).into_iter().zip(outcome(c, theirs)).filter_map(differ).collect()
+}
+
+/// One number for all that became of a case, for the recorded ones.
+pub fn sum(c: &Case, mem: &[u8]) -> u32 {
+    outcome(c, mem).into_iter().fold(0x811C_9DC5, |h, (_, v)| (h ^ v).wrapping_mul(0x0100_0193).rotate_left(11))
+}
+
+/// The numbers and sums of an image: how many and the first number, then of each the distance to the one before (255 is more to come) and
+/// the sum.
+pub fn pack(cases: &[(u32, u32)]) -> Vec<u8> {
+    let mut last = cases[0].0;
+    let mut bytes = [(cases.len() as u32).to_le_bytes(), last.to_le_bytes()].concat();
+    for (seed, sum) in cases {
+        let more = (seed - last) as usize;
+        bytes.extend(vec![255; more / 255]);
+        bytes.push((more % 255) as u8);
+        bytes.extend(sum.to_le_bytes());
+        last = *seed;
+    }
+    bytes
+}
+
+/// The images that were packed one after the other.
+pub fn unpack(bytes: &[u8]) -> Vec<Vec<(u32, u32)>> {
+    let mut rest = bytes.iter().copied();
+    let mut images = Vec::new();
+    while rest.len() > 0 {
+        let mut long = || u32::from_le_bytes(std::array::from_fn(|_| rest.next().unwrap()));
+        let (count, mut seed) = (long(), long());
+        images.push(Vec::new());
+        for _ in 0..count {
+            loop {
+                let more = rest.next().unwrap();
+                seed += more as u32;
+                if more < 255 {
+                    break;
+                }
+            }
+            images.last_mut().unwrap().push((seed, u32::from_le_bytes(std::array::from_fn(|_| rest.next().unwrap()))));
+        }
+    }
+    images
+}
+
+/// What a case is, for a person.
+pub fn show(c: &Case) -> String {
+    let word = |at: u32| u16::from_be_bytes(c.page[at as usize..][..2].try_into().unwrap());
+    let mut text = String::new();
+    for at in (CODE..CODE + 0x80).step_by(2) {
+        if word(at) != 0x4E4F {
+            text += &format!("{:04x} ", word(at));
+        }
+    }
+    text += &format!("\n    sr {:04x} fpcr {:x} fpsr {:x}, usp {:x}\n   ", word(IN + REST + 4), long(&c.page, IN + CONTROL), long(&c.page, IN + CONTROL + 4), long(&c.page, IN + USP));
+    for i in 0..15 {
+        text += &format!(" {}{} {:x}", if i < 8 { 'd' } else { 'a' }, i & 7, long(&c.page, IN + 4 * i));
+    }
+    if word(CODE) >> 12 == 15 {
+        text += "\n   ";
+        for i in 0..8 {
+            let at = IN + NUMBERS + 12 * i;
+            text += &format!(" fp{i} {:x}:{:08x}{:08x}", long(&c.page, at) >> 16, long(&c.page, at + 4), long(&c.page, at + 8));
+        }
+    }
+    text
+}
+
+/// Runs an image and tells what every instruction in the slots has done.
+pub fn steps(mem: Vec<u8>) {
+    let mut cpu = Cpu::new(Flat, mem);
+    cpu.reset();
+    cpu.fpu.whole = true;
+    let registers = |cpu: &Cpu<Flat>| (0..16).map(|i| if i < 8 { cpu.d(i) } else { cpu.a(i - 8) }).collect::<Vec<_>>();
+    while !cpu.is_stopped() && !cpu.is_halted() {
+        let (pc, before) = (cpu.pc(), registers(&cpu));
+        cpu.step();
+        if pc >= SLOTS {
+            let words: Vec<_> = (0..3).map(|i| format!("{:08x}", long(&cpu.mem, pc + 4 * i))).collect();
+            let changed: Vec<_> = registers(&cpu).iter().zip(before).enumerate().filter(|(_, (a, b))| *a != b).map(|(i, (a, _))| format!("{}{} {a:x}", if i < 8 { 'd' } else { 'a' }, i & 7)).collect();
+            println!("{pc:x}: {} sr {:04x} {}", words.join(""), cpu.sr(), changed.join(" "));
+        }
+    }
+}
