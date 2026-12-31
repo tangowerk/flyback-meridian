@@ -27,14 +27,14 @@ pub const PARTS: [(Part, &str); 8] = [
 ];
 
 /// Core 0 never sleeps, it asks everybody again and again whether there is something to do. What is over sooner was only the question.
-const ASKED_US: u64 = 4;
+const ASKED_US: u64 = 12;
 
 /// Ticks since the start, and thousandths of the last second.
 struct Sum(AtomicU64, AtomicU32);
 
 impl Sum {
-    fn read(&self) -> (u64, u32) {
-        (micros(self.0.load(Relaxed)), self.1.load(Relaxed))
+    fn read(&self, more: u64) -> (u64, u32) {
+        (micros(self.0.load(Relaxed) + more), self.1.load(Relaxed))
     }
 }
 
@@ -61,6 +61,12 @@ fn frequency() -> u64 {
 
 fn micros(ticks: u64) -> u64 {
     (ticks as u128 * 1_000_000 / frequency() as u128) as u64
+}
+
+/// Ticks that core 1 has been with the guest in this room and hasn't come back: long for one that hangs.
+fn since(room: usize, now: u64) -> u64 {
+    let since = SINCE.load(Relaxed);
+    if since > 0 && ROOM.load(Relaxed) as usize == room { now.saturating_sub(since) } else { 0 }
 }
 
 /// Of the main loop.
@@ -103,11 +109,8 @@ impl Meter {
             sum.0.store(now, Relaxed);
             sum.1.store(share(now, before), Relaxed);
         }
-        // One that hangs has been at it since then, too.
-        let (since, at) = (SINCE.load(Relaxed), ROOM.load(Relaxed) as usize);
         for (room, (sum, before)) in OF_ROOMS.iter().zip(&mut self.rooms).enumerate() {
-            let more = if since > 0 && at == room { self.last.saturating_sub(since) } else { 0 };
-            sum.1.store(share(sum.0.load(Relaxed) + more, before), Relaxed);
+            sum.1.store(share(sum.0.load(Relaxed) + since(room, self.last), before), Relaxed);
         }
     }
 }
@@ -140,9 +143,9 @@ pub fn begins(room: usize) {
 
 /// Microseconds since the start, and thousandths of a processor in the last second.
 pub fn of_part(part: Part) -> (u64, u32) {
-    OF_PARTS[part as usize].read()
+    OF_PARTS[part as usize].read(0)
 }
 
 pub fn of_room(room: usize) -> (u64, u32) {
-    OF_ROOMS.get(room).map_or((0, 0), Sum::read)
+    OF_ROOMS.get(room).map_or((0, 0), |sum| sum.read(since(room, ticks())))
 }

@@ -296,7 +296,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             crate::world::PARTS[_n].fetch_max(time::micros() - _since, core::sync::atomic::Ordering::Relaxed);
         };
         part(1, turn);
-        parts.done(Part::Kernel, "recording and reports");
+        parts.done(Part::Drawing, "recording and reports");
         let before = time::micros();
         osd.poll(keys, &report, sender.is_some(), &mut display, &mut picture, &mut audio, &mut shelf);
         part(2, before);
