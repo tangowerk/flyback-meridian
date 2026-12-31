@@ -2,7 +2,7 @@
 
 use crate::blocks::{Ea, Op};
 use crate::exceptions::{FORMAT, Fault, LINE_F, TRAPCC};
-use crate::float::{self, Exact, Float, Outcome, Precision};
+use crate::float::{self, Exact, Float, Outcome, Precision, quick};
 use crate::fpu::{DENORMAL, Frame, Fpu, ODD, SHORT_DENORMAL, tag, vector};
 use crate::ops::*;
 use crate::{Bus, Cpu, Done};
@@ -88,6 +88,13 @@ impl Source {
         f
     }
 
+    /// No decimal number, and nothing that the hardware leaves to software.
+    #[inline(always)]
+    fn is_plain(&self) -> bool {
+        self.packed.is_none() && self.tag < DENORMAL
+    }
+
+    #[inline(always)]
     fn new(value: Float) -> Self {
         Self { value, seen: value, tag: tag(value), packed: None }
     }
@@ -143,6 +150,32 @@ impl<B: Bus> Cpu<B> {
         let (work, own) = work(o.ext);
         let n = (o.ext >> 7 & 7) as usize;
         let here = self.here(o);
+        if self.fpu.is_usual() && s.is_plain() {
+            let (d, v, precision) = (self.fpu.r[n], s.value, own.unwrap_or(self.fpu.precision()));
+            let done = match work {
+                Work::Move => quick::one(v, precision),
+                Work::Abs => quick::one(Float { sign: false, ..v }, precision),
+                Work::Neg => quick::one(Float { sign: !v.sign, ..v }, precision),
+                Work::Add => quick::sum(d, v, precision),
+                Work::Sub => quick::sum(d, Float { sign: !v.sign, ..v }, precision),
+                Work::Mul => quick::product(d, v, precision),
+                Work::Cmp => {
+                    if let Some(codes) = quick::order(d, v) {
+                        (self.fpu.fpiar, self.fpu.empty, self.fpu.frame) = (here, false, None);
+                        self.fpu.note(codes, false);
+                        return Some(());
+                    }
+                    None
+                }
+                _ => None,
+            };
+            if let Some((value, lost)) = done {
+                (self.fpu.fpiar, self.fpu.empty, self.fpu.frame) = (here, false, None);
+                self.fpu.r[n] = value;
+                self.fpu.note(if value.sign { float::N } else { 0 }, lost);
+                return Some(());
+            }
+        }
         let d = match work {
             Work::Move | Work::Sqrt | Work::Abs | Work::Neg | Work::Tst | Work::Missing => None,
             _ => Some(self.fpu.r[n]),
@@ -272,6 +305,23 @@ pub(crate) fn to_memory<B: Bus>(c: &mut Cpu<B>, o: &Op<B>) -> Done {
     let (v, mode) = (c.fpu.r[(o.ext >> 7 & 7) as usize], c.fpu.mode());
     let here = c.here(o);
     let address = if o.b.kind == REG { 0 } else { c.place_of(&o.b)? };
+    if c.fpu.is_usual() && matches!(format, SINGLE | DOUBLE) {
+        let precision = if format == SINGLE { Precision::Single } else { Precision::Double };
+        if let Some((value, lost)) = quick::one(v, precision) {
+            if format == SINGLE {
+                c.put_to(&o.b, 2, value.to_single())?;
+                c.unsettle_of(&o.b);
+            } else {
+                let bits = value.to_double();
+                c.store::<2>(address, (bits >> 32) as u32)?;
+                c.store::<2>(address.wrapping_add(4), bits as u32)?;
+            }
+            c.settle_of(&o.b);
+            (c.fpu.fpiar, c.fpu.empty, c.fpu.frame) = (here, false, None);
+            c.fpu.note(c.fpu.fpsr & 0xFF00_0000, lost);
+            return Some(());
+        }
+    }
     let mut f = Frame { source: v, tags: [tag(v), 0], e1: true, out: true, ..Frame::new(o.ext, here) };
     let mut vector_now = 0;
     let mut bits = 0;

@@ -74,6 +74,85 @@ pub struct Exact {
     pub man: u128,
 }
 
+/// The usual case, in less than half of the time: numbers that are neither empty nor special, rounded to the next, with a result that has room. `None`: all
+/// others, and it is no mistake to ask for one of them. The result is the same as without this, and true if some of its digits were lost.
+pub mod quick {
+    use super::{BIAS, Float, N, Precision, TOP};
+
+    #[inline(always)]
+    fn is_usual(f: Float) -> bool {
+        f.man >= TOP && f.exp != 0x7FFF
+    }
+
+    /// `rest` is what comes behind `man`, whose highest bit is set; in its lowest bit is also whatever came after that.
+    #[inline(always)]
+    fn round(sign: bool, exp: i32, man: u64, rest: u64, precision: Precision) -> Option<(Float, bool)> {
+        let (drop, (least, most)) = (64 - precision.digits(), precision.range());
+        let (kept, rest, unit) = if drop == 0 { (man, rest, 1) } else { (man >> drop << drop, man << (64 - drop) | (rest != 0) as u64, 1 << drop) };
+        let up = rest > TOP || rest == TOP && kept & unit != 0;
+        let (new, over) = kept.overflowing_add(if up { unit } else { 0 });
+        // Before it is rounded it has to have room, too.
+        let after = exp + over as i32;
+        (exp >= least && after <= most).then_some((Float { sign, exp: after as u16, man: if over { TOP } else { new } }, rest != 0))
+    }
+
+    #[inline(always)]
+    pub fn one(f: Float, precision: Precision) -> Option<(Float, bool)> {
+        if is_usual(f) { round(f.sign, f.exp as i32, f.man, 0, precision) } else { None }
+    }
+
+    #[inline(always)]
+    pub fn sum(d: Float, s: Float, precision: Precision) -> Option<(Float, bool)> {
+        if !is_usual(d) || !is_usual(s) {
+            return None;
+        }
+        let (large, small) = if (d.exp, d.man) >= (s.exp, s.man) { (d, s) } else { (s, d) };
+        let (high, low) = match (large.exp - small.exp) as u32 {
+            0 => (small.man, 0),
+            by @ 1..64 => (small.man >> by, small.man << (64 - by)),
+            64 => (0, small.man),
+            by @ 65..128 => (0, small.man >> (by - 64) | (small.man << (128 - by) != 0) as u64),
+            _ => (0, 1),
+        };
+        let exp = large.exp as i32;
+        if d.sign == s.sign {
+            let (man, over) = large.man.overflowing_add(high);
+            return if over { round(d.sign, exp + 1, man >> 1 | TOP, low >> 1 | low & 1 | man << 63, precision) } else { round(d.sign, exp, man, low, precision) };
+        }
+        let (low, less) = 0u64.overflowing_sub(low);
+        let man = large.man - high - less as u64;
+        if man >= TOP {
+            return round(large.sign, exp, man, low, precision);
+        }
+        if man == 0 {
+            return None;
+        }
+        let up = man.leading_zeros();
+        round(large.sign, exp - up as i32, man << up | low >> (64 - up), low << up, precision)
+    }
+
+    #[inline(always)]
+    pub fn product(d: Float, s: Float, precision: Precision) -> Option<(Float, bool)> {
+        if !is_usual(d) || !is_usual(s) {
+            return None;
+        }
+        let all = d.man as u128 * s.man as u128;
+        let (high, low, exp) = ((all >> 64) as u64, all as u64, d.exp as i32 + s.exp as i32 - BIAS);
+        let sign = d.sign != s.sign;
+        if high >= TOP { round(sign, exp + 1, high, low, precision) } else { round(sign, exp, high << 1 | low >> 63, low << 1, precision) }
+    }
+
+    /// The condition codes for two numbers that aren't the same.
+    #[inline(always)]
+    pub fn order(d: Float, s: Float) -> Option<u32> {
+        if !is_usual(d) || !is_usual(s) || d == s {
+            return None;
+        }
+        let less = if d.sign != s.sign { d.sign } else { ((d.exp, d.man) < (s.exp, s.man)) != d.sign };
+        Some(if less { N } else { 0 })
+    }
+}
+
 /// What a calculation gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -523,6 +602,62 @@ mod tests {
             assert_eq!(p.to_int(32, Mode::Zero).0, x as i32);
             assert_eq!(p.to_int(16, Mode::Zero).0, x as i16 as i32);
         }
+    }
+
+    /// The usual case is the same as the general one, wherever it has an answer; and it has one nearly always.
+    #[test]
+    fn quick_ones() {
+        let mut seed = 5u64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut done = [0; 4];
+        for round in 0..400_000 {
+            // Few bits, long rows of ones, or anything; exponents that are near each other or at the ends.
+            let mut one = |near: u16| {
+                let (a, b, c) = (random(), random(), random());
+                let man = match a % 5 {
+                    0 => b,
+                    1 => !0 << (b % 64),
+                    2 => 1 << (b % 64) | 1 << (c % 64),
+                    3 => !(1 << (b % 64)),
+                    _ => b & !0 << (c % 64) | (a >> 8 & 1),
+                };
+                let exp = match a >> 16 & 15 {
+                    0 => [0, 1, 0x7FFE, 0x7FFF, 0x3C00, 0x3C01, 0x43FE, 0x43FF, 0x3F80, 0x3F81, 0x407E, 0x407F][(a >> 20) as usize % 12],
+                    1..=9 => near + (a >> 20) as u16 % 4,
+                    _ => near + (a >> 20) as u16 % 140,
+                };
+                Float { sign: a >> 40 & 1 != 0, exp, man: if a >> 41 & 31 == 0 { man } else { man | TOP } }
+            };
+            let (d, s) = (one(0x3FF0), one(0x3FF0));
+            for precision in [Precision::Extended, Precision::Double, Precision::Single] {
+                let slow = |o: Outcome| match o {
+                    Done(f, bits) => (f, bits),
+                    Unrounded(e) => e.round(precision, Mode::Near),
+                };
+                let all = [
+                    (quick::one(s, precision), slow(s.alone().unwrap_or_else(|| s.as_it_is()))),
+                    (quick::sum(d, s, precision), slow(Float::add(d, s, Mode::Near))),
+                    (quick::product(d, s, precision), slow(Float::product(d, s))),
+                ];
+                for (i, (quick, (f, bits))) in all.into_iter().enumerate() {
+                    if let Some((value, lost)) = quick {
+                        assert_eq!((value, if lost { INEX2 } else { 0 }), (f, bits), "{round}: {i} of {d:?} {s:?} {precision:?}");
+                        assert!(value.condition() & !N == 0);
+                        done[i] += 1;
+                    }
+                }
+            }
+            if let Some(codes) = quick::order(d, s) {
+                assert_eq!((codes, 0), Float::compare(d, s), "{d:?} {s:?}");
+                done[3] += 1;
+            }
+        }
+        assert!(done[..3].iter().all(|n| *n > 900_000) && done[3] > 300_000, "{done:?}");
     }
 
     #[test]

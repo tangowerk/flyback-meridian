@@ -186,6 +186,18 @@ impl Fpu {
         }
     }
 
+    /// Rounds to the next, and nothing that is wrong becomes an exception: nearly always.
+    #[inline(always)]
+    pub(crate) fn is_usual(&self) -> bool {
+        self.fpcr & 0xFF30 == 0
+    }
+
+    /// As `report`, if only digits can have been lost, and the condition codes.
+    #[inline(always)]
+    pub(crate) fn note(&mut self, codes: u32, lost: bool) {
+        self.fpsr = self.fpsr & 0x00FF_00FF | codes | if lost { float::INEX2 | 8 } else { 0 };
+    }
+
     /// The exceptions of an instruction, instead of those of the one before, and those that add up.
     pub(crate) fn report(&mut self, bits: u32) {
         let when = |these: u32, bit: u32| if bits & these != 0 { bit } else { 0 };
