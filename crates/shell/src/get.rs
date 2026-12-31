@@ -327,7 +327,10 @@ impl Loader<'_, '_> {
         if is_zip(&name) && self.told.to.is_none() {
             let there = self.ctx.look(SCRATCH).await?.is_some();
             let done = match self.fetch(file, SCRATCH, there).await {
-                Ok(true) => self.unpack(&name).await,
+                Ok(true) => match self.ctx.settle(SCRATCH).await {
+                    Ok(()) => self.unpack(&name).await,
+                    Err(why) => Err(why),
+                },
                 Ok(false) => return Ok(None),
                 Err(why) => return Err(why),
             };
@@ -338,8 +341,9 @@ impl Loader<'_, '_> {
         if !self.fetch(file, &to, over).await? {
             return Ok(None);
         }
-        let size = self.ctx.find(&to).await?.entry.size;
+        // Until then the card doesn't list it.
         self.ctx.settle(&to).await?;
+        let size = self.ctx.find(&to).await?.entry.size;
         Ok(Some(Stored::of(to, size)))
     }
 
