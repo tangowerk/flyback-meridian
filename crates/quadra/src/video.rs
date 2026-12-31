@@ -10,7 +10,8 @@ const MONITOR: u32 = 6;
 #[derive(Clone, Debug)]
 pub struct Video {
     regs: [u32; 256],
-    colours: [[u8; 3]; 256],
+    /// Each as 0x00RRGGBB.
+    colours: [u32; 256],
     /// Of the table: where it is written next, and which of the three.
     index: u8,
     part: u8,
@@ -21,7 +22,7 @@ pub struct Video {
 
 impl Default for Video {
     fn default() -> Self {
-        Self { regs: [0; 256], colours: [[0; 3]; 256], index: 0, part: 0, depth: 0, flags: 0, next: PICTURE }
+        Self { regs: [0; 256], colours: [0; 256], index: 0, part: 0, depth: 0, flags: 0, next: PICTURE }
     }
 }
 
@@ -40,9 +41,9 @@ impl Video {
             0x108 => self.flags as u32,
             0x200 => self.index as u32,
             0x210 => {
-                let v = self.colours[self.index as usize][self.part as usize];
+                let v = self.colours[self.index as usize] >> self.shift() & 0xFF;
                 self.step();
-                v as u32
+                v
             }
             _ => self.regs[(at as usize / 4) & 255],
         }
@@ -63,7 +64,8 @@ impl Video {
             0x114 => self.flags &= !1,
             0x200 => (self.index, self.part) = (v as u8, 0),
             0x210 => {
-                self.colours[self.index as usize][self.part as usize] = v as u8;
+                let (at, colour) = (self.shift(), &mut self.colours[self.index as usize]);
+                *colour = *colour & !(0xFF << at) | (v & 0xFF) << at;
                 self.step();
             }
             0x220 => self.depth = v as u8,
@@ -83,21 +85,21 @@ impl Video {
         self.flags as u32 & self.regs[0x104 / 4] & 7 != 0
     }
 
+    /// Of the part of a colour that comes next: red, green, blue.
+    fn shift(&self) -> u32 {
+        16 - 8 * self.part as u32
+    }
+
     /// A line as 0x00RRGGBB.
     pub fn line(&self, vram: &[u8], y: usize, out: &mut [u32; WIDTH]) {
         let base = ((self.regs[0] & 0xFFF) << 9 | (self.regs[1] & 0xF) << 5) as usize;
         let row = vram.get(base + y * (self.regs[2] as usize & 0xFFF) * 4..).unwrap_or(&[]);
-        let colour = |i: u8| {
-            let [r, g, b] = self.colours[i as usize];
-            u32::from_be_bytes([0, r, g, b])
-        };
         // What would lie behind the end of its memory is black.
         out.fill(0);
         let mut few = |bits: usize| {
-            let colours: [u32; 16] = core::array::from_fn(|i| colour(i as u8));
             for (points, byte) in out.chunks_exact_mut(8 / bits).zip(row) {
                 for (i, p) in points.iter_mut().enumerate() {
-                    *p = colours[(*byte >> (8 - bits - i * bits)) as usize & ((1 << bits) - 1)];
+                    *p = self.colours[(*byte >> (8 - bits - i * bits)) as usize & ((1 << bits) - 1)];
                 }
             }
         };
@@ -105,7 +107,7 @@ impl Video {
             0 => few(1),
             8 => few(2),
             0x10 => few(4),
-            0x18 => out.iter_mut().zip(row).for_each(|(p, byte)| *p = colour(*byte)),
+            0x18 => out.iter_mut().zip(row).for_each(|(p, byte)| *p = self.colours[*byte as usize]),
             0x14 => out.iter_mut().zip(row.as_chunks::<2>().0).for_each(|(p, two)| {
                 let v = u16::from_be_bytes(*two) as u32;
                 let c = |n: u32| (v >> n & 31) * 255 / 31;
@@ -132,6 +134,6 @@ kept!(Video { regs colours index part depth flags next });
 
 impl Video {
     pub fn is_possible(&self) -> bool {
-        self.part < 3
+        self.part < 3 && self.colours.iter().all(|c| c >> 24 == 0)
     }
 }
