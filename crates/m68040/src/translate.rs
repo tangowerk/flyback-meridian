@@ -120,6 +120,14 @@ enum What {
     Link,
     Unlk,
     Mul(bool),
+    /// 32 bits by 32; which registers is in the second word.
+    MulL,
+    Div(bool),
+    DivL,
+    /// ADDX and SUBX of registers.
+    SumX(u8),
+    /// A bit field in a register.
+    Field,
     Bit(u8),
     MovemOut,
     MovemIn,
@@ -168,7 +176,11 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
             0x4E58..=0x4E5F => of(Unlk, 2),
             0x4E71 => of(Nop, 2),
             0x4E74 | 0x4E75 => of(Rts, 2),
+            // One that divides may find a 0 when a register has changed already.
+            _ if high == 6 && size == 1 && matches!(o.a.kind, POST | PRE) => other,
             _ => match (high, size) {
+                (6, 0) => of(MulL, 2),
+                (6, 1) => of(DivL, 2),
                 (0, 3) => of(FromSr, 1),
                 (3, 3) => of(ToSr(MOVE), 1),
                 (1..=2 | 5, 3) => other,
@@ -202,23 +214,26 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
             condition => of(Bcc(condition), 2),
         },
         7 => of(Mov, 2),
-        8 if matches!(way, 3 | 7) || matches!(way, 4..=6) && mode < 2 => other,
+        8 if matches!(way, 3 | 7) => if matches!(o.a.kind, POST | PRE) { other } else { of(Div(way == 7), 1) },
+        8 if matches!(way, 4..=6) && mode < 2 => other,
         8 => of(Alu(OR), size),
         12 if matches!(way, 3 | 7) => of(Mul(way == 7), 1),
         12 if way == 4 && mode < 2 => other,
         12 if matches!(way, 5 | 6) && mode < 2 => of(Exg, 2),
         12 => of(Alu(AND), size),
         n @ (9 | 11 | 13) if matches!(way, 3 | 7) => of(AluA([SUB, CMP, ADD][(n as usize - 9) / 2]), wide),
-        9 | 13 if way >= 4 && mode < 2 => other,
+        n @ (9 | 13) if way >= 4 && mode == 0 => of(SumX(if n == 9 { SUB } else { ADD }), size),
+        9 | 13 if way >= 4 && mode == 1 => other,
         11 if way >= 4 && mode == 1 && o.a.reg == o.b.reg => other,
         11 if way >= 4 && mode == 1 => of(Cmpm, size),
         11 if way >= 4 => of(Alu(EOR), size),
         n @ (9 | 11 | 13) => of(Alu([SUB, CMP, ADD][(n as usize - 9) / 2]), size),
-        14 if size == 3 => other,
+        14 if size == 3 => if code & 0x800 != 0 && o.b.kind == REG { of(Field, 2) } else { other },
         14 => {
             let kind = [ASR, LSR, ROXR, ROR][(code >> 3 & 3) as usize];
             let kind = if code & 0x100 != 0 { kind - 1 } else { kind };
-            if matches!(kind, ROXL | ROXR) || matches!(kind, ROL | ROR) && o.a.kind != IMM { other } else { of(Shift(kind), size) }
+            let is_one = o.a.kind == IMM && o.a.disp == 1;
+            if matches!(kind, ROXL | ROXR) && !is_one || matches!(kind, ROL | ROR) && o.a.kind != IMM { other } else { of(Shift(kind), size) }
         }
         _ => other,
     }
@@ -243,18 +258,19 @@ impl Insn {
     fn asks<B: Bus>(&self, o: &Op<B>) -> bool {
         match self.what {
             Nop => false,
+            SumX(_) | Div(_) | DivL | Shift(ROXL | ROXR) => true,
             LineA | FromSr | ToSr(_) | Other | Pea | Jmp | Jsr | Rts | Bra | Bcc(_) | Dbcc(_) | Scc(_) | Link | Unlk | Bit(_) | MovemOut | MovemIn => true,
             _ => is_memory(&o.a) || is_memory(&o.b),
         }
     }
 
     fn sets_codes(&self) -> bool {
-        matches!(self.what, Alu(_) | AluA(CMP) | Cmpm | Mov | Tst | Clr | Neg | Not | Shift(_) | Ext(_) | Swap | Mul(_))
+        matches!(self.what, Alu(_) | AluA(CMP) | Cmpm | Mov | Tst | Clr | Neg | Not | Shift(_) | Ext(_) | Swap | Mul(_) | MulL | Div(_) | DivL | Field)
     }
 
     fn sets_x<B: Bus>(&self, o: &Op<B>) -> bool {
         // By a number from a register: that may be 0, and X stays.
-        matches!(self.what, Alu(ADD | SUB) | Neg) || matches!(self.what, Shift(ASL | ASR | LSL | LSR)) && o.a.kind == IMM
+        matches!(self.what, Alu(ADD | SUB) | Neg | SumX(_)) || matches!(self.what, Shift(ASL | ASR | LSL | LSR | ROXL | ROXR)) && o.a.kind == IMM
     }
 }
 
@@ -958,7 +974,7 @@ impl<B: Bus> One<'_, B> {
     /// True: the block is over, and goes on somewhere.
     fn one(&mut self, o: &Op<B>, i: &Insn, needs: Needs, is_last: bool) -> bool {
         let ends = matches!(i.what, Jmp | Jsr | Rts | Bra | Bcc(_) | Dbcc(_) | LineA | ToSr(_) | FromSr);
-        if ends || matches!(i.what, Other | Scc(_) | Bit(_)) {
+        if ends || matches!(i.what, Other | Scc(_) | Bit(_) | SumX(_)) {
             self.settle();
         }
         let before = self.state;
@@ -1179,6 +1195,11 @@ impl<B: Bus> One<'_, B> {
                 self.a.mul(W, r, X5, VALUE);
                 self.logic(In(r), 2, needs);
             }
+            MulL => self.mul_long(o, needs),
+            Div(is_signed) => self.div(o, is_signed, needs),
+            DivL => self.div_long(o, needs),
+            SumX(f) => self.sum_x(o, f, size),
+            Field => self.field(o, needs),
             Shift(f) => self.shift(o, f, size, needs),
             Scc(condition) => {
                 let yes = self.a.label();
@@ -1425,6 +1446,209 @@ impl<B: Bus> One<'_, B> {
         self.logic(In(if o.b.kind == REG { d } else { X5 }), size, needs);
     }
 
+    /// N and Z of a number. After it the function may have been at work, with a V.
+    fn see_if(&mut self, r: Reg, size: u8, needs: Needs) {
+        self.state = State::Dead;
+        if needs.codes {
+            self.see(r, size);
+            self.state = State::Held;
+        }
+    }
+
+    fn mul_long(&mut self, o: &Op<B>, needs: Needs) {
+        let s = self.take(&o.a, 2, VALUE);
+        let (low, high, is_signed) = (guest((o.ext >> 12 & 7) as u8), guest((o.ext & 7) as u8), o.ext & 0x800 != 0);
+        let s = self.in_reg(s, X6);
+        let is_wide = o.ext & 0x400 != 0;
+        if !is_wide && !needs.codes {
+            self.a.mul(W, low, low, s);
+            self.state = State::Dead;
+            return;
+        }
+        if is_signed { self.a.smull(X5, low, s) } else { self.a.umull(X5, low, s) }
+        self.a.mov(W, low, X5);
+        if is_wide {
+            self.a.lsr_num(X, high, X5, 32);
+            self.state = State::Dead;
+            if needs.codes {
+                self.a.adds_by(X, ZR, ZR, X5, Shift::Lsl(0));
+                self.a.flags_to(FL);
+                (self.state, self.fresh) = (State::Held, Fresh::Same);
+            }
+            return;
+        }
+        // V: the upper half says more than the lower one.
+        if is_signed { self.a.sbfx(X, X6, X5, 0, 32) } else { self.a.mov(W, X6, X5) }
+        self.a.cmp(X, X5, X6);
+        self.a.cset(X6, Cond::Ne);
+        self.see(low, 2);
+        self.a.orr_by(W, FL, FL, X6, Shift::Lsl(V));
+        (self.state, self.fresh) = (State::Held, Fresh::No);
+    }
+
+    /// 32 bits by 16. What doesn't fit, and a 0, are for its function.
+    fn div(&mut self, o: &Op<B>, is_signed: bool, needs: Needs) {
+        let (x2, d) = (Reg(2), guest(o.b.reg));
+        let s = self.take(&o.a, 1, VALUE);
+        let s = self.in_reg(s, VALUE);
+        let cold = self.other_way();
+        if is_signed {
+            self.a.sbfx(W, VALUE, s, 0, 16);
+            self.a.cbz(W, VALUE, cold);
+            self.a.sdiv(W, X5, d, VALUE);
+            self.a.sbfx(W, X6, X5, 0, 16);
+            self.a.cmp(W, X6, X5);
+            self.a.b_if(Cond::Ne, cold);
+        } else {
+            self.a.ubfx(W, VALUE, s, 0, 16);
+            self.a.cbz(W, VALUE, cold);
+            self.a.udiv(W, X5, d, VALUE);
+            self.a.lsr_num(W, X6, X5, 16);
+            self.a.cbnz(W, X6, cold);
+        }
+        self.fresh = Fresh::No;
+        self.a.msub(W, x2, X5, VALUE, d);
+        self.a.bfi(W, X5, x2, 16, 16);
+        self.a.mov(W, d, X5);
+        self.see_if(d, 1, needs);
+    }
+
+    fn div_long(&mut self, o: &Op<B>, needs: Needs) {
+        let x2 = Reg(2);
+        let (quotient, rest, is_signed) = (guest((o.ext >> 12 & 7) as u8), guest((o.ext & 7) as u8), o.ext & 0x800 != 0);
+        let s = self.take(&o.a, 2, VALUE);
+        let s = self.in_reg(s, VALUE);
+        let cold = self.other_way();
+        self.a.cbz(W, s, cold);
+        if o.ext & 0x400 == 0 {
+            if is_signed {
+                // The smallest number by -1 is too much.
+                self.a.adds_num(W, ZR, s, 1);
+                self.a.b_if(Cond::Eq, cold);
+                self.a.sdiv(W, X5, quotient, s);
+            } else {
+                self.a.udiv(W, X5, quotient, s);
+            }
+            self.a.msub(W, x2, X5, s, quotient);
+        } else {
+            self.a.mov(W, X6, quotient);
+            self.a.bfi(X, X6, rest, 32, 32);
+            if is_signed { self.a.sbfx(X, VALUE, s, 0, 32) } else { self.a.mov(W, VALUE, s) }
+            if is_signed { self.a.sdiv(X, X5, X6, VALUE) } else { self.a.udiv(X, X5, X6, VALUE) }
+            if is_signed { self.a.sbfx(X, x2, X5, 0, 32) } else { self.a.mov(W, x2, X5) }
+            self.a.cmp(X, x2, X5);
+            self.a.b_if(Cond::Ne, cold);
+            self.a.msub(X, x2, X5, VALUE, X6);
+        }
+        self.fresh = Fresh::No;
+        self.a.mov(W, rest, x2);
+        self.a.mov(W, quotient, X5);
+        self.see_if(quotient, 2, needs);
+    }
+
+    /// Both at the top, and below the second one bits through which X gets up there.
+    fn sum_x(&mut self, o: &Op<B>, f: u8, size: u8) {
+        let (d, s, up) = (guest(o.b.reg), guest(o.a.reg), above(size));
+        let (mut one, mut other) = (d, s);
+        if up != 0 {
+            self.a.lsl_num(W, X5, d, up);
+            self.a.lsl_num(W, X6, s, up);
+            if f == ADD {
+                self.a.orr_ones(X6, X6, 0, up);
+            }
+            (one, other) = (X5, X6);
+        }
+        if f == ADD {
+            // C is X.
+            self.a.cmp_num(W, FX, 1);
+            self.a.adcs(W, X5, one, other);
+        } else {
+            self.a.cmp(W, ZR, FX);
+            self.a.sbcs(W, X5, one, other);
+        }
+        // Z stays only if this is 0, too.
+        self.a.flags_to(X6);
+        if f == SUB {
+            self.a.eor_ones(X6, X6, C, 1);
+        }
+        self.a.ubfx(W, FX, X6, C, 1);
+        self.a.lsr_num(W, X5, X5, up);
+        self.a.cmp_num(W, X5, 0);
+        self.a.cset(VALUE, Cond::Eq);
+        self.a.and_by(W, VALUE, VALUE, FL, Shift::Lsr(Z));
+        self.a.mov(W, FL, X6);
+        self.a.bfi(W, FL, VALUE, Z, 1);
+        self.a.bfi(W, d, X5, 0, bits(size));
+        self.fresh = Fresh::No;
+    }
+
+    /// It begins at the highest bit and may go round the end. The ARM counts the places to shift by only up to 31, as this does.
+    fn field(&mut self, o: &Op<B>, needs: Needs) {
+        let (r, n, ext) = (guest(o.b.reg), guest((o.ext >> 12 & 7) as u8), o.ext);
+        let kind = o.code >> 8 & 7;
+        let (from, len) = ((ext >> 6 & 31) as u8, ((ext as u8).wrapping_sub(1) & 31) + 1);
+        self.fresh = Fresh::No;
+        if ext & 0x820 == 0 && from + len <= 32 && matches!(kind, 0 | 1 | 3 | 7) {
+            let low = 32 - from - len;
+            if kind == 7 {
+                self.a.sbfx(W, X5, n, 0, len);
+                self.a.bfi(W, r, X5, low, len);
+            } else {
+                // Before the register is another one.
+                if needs.codes || kind == 3 {
+                    self.a.sbfx(W, X5, r, low, len);
+                }
+                match kind {
+                    1 => self.a.ubfx(W, n, r, low, len),
+                    3 => self.a.mov(W, n, X5),
+                    _ => {}
+                }
+            }
+            return self.see_if(X5, 2, needs);
+        }
+        let (offset, down, turned, value) = (Reg(2), Reg(3), AT, VALUE);
+        if ext & 0x800 != 0 { self.a.mov(W, offset, guest((ext >> 6 & 7) as u8)) } else { self.a.mov_num(W, offset, from as u64) }
+        // How far down from the top it is on its own.
+        if ext & 0x20 != 0 { self.a.sub(W, down, ZR, guest((ext & 7) as u8)) } else { self.a.mov_num(W, down, 32 - len as u64) }
+        self.a.sub(W, turned, ZR, offset);
+        self.a.ror(W, turned, r, turned);
+        self.a.asr(W, X5, turned, down);
+        match kind {
+            1 => self.a.lsr(W, n, turned, down),
+            3 => self.a.mov(W, n, X5),
+            5 => {
+                self.a.lsr(W, value, turned, down);
+                self.a.lsl(W, value, value, down);
+                self.a.clz(W, value, value);
+                self.a.and_ones(down, down, 0, 5);
+                self.a.mov_num(W, X6, 32);
+                self.a.sub(W, X6, X6, down);
+                self.a.cmp(W, value, X6);
+                self.a.csel(W, value, value, X6, Cond::Lo);
+                self.a.add(W, n, offset, value);
+            }
+            0 => {}
+            _ => {
+                self.a.mov_num(W, value, 0xFFFF_FFFF);
+                self.a.lsl(W, value, value, down);
+                self.a.ror(W, value, value, offset);
+                match kind {
+                    2 => self.a.eor(W, r, r, value),
+                    4 => self.a.bic(W, r, r, value),
+                    6 => self.a.orr(W, r, r, value),
+                    _ => {
+                        self.a.lsl(W, X6, n, down);
+                        self.a.asr(W, X5, X6, down);
+                        self.a.ror(W, X6, X6, offset);
+                        self.a.bic(W, r, r, value);
+                        self.a.orr(W, r, r, X6);
+                    }
+                }
+            }
+        }
+        self.see_if(X5, 2, needs);
+    }
+
     fn shift(&mut self, o: &Op<B>, f: u8, size: u8, needs: Needs) {
         let (r, up, len) = (guest(o.b.reg), above(size), bits(size));
         let (carry, value) = (X6, X5);
@@ -1469,6 +1693,16 @@ impl<B: Bus> One<'_, B> {
                     (_, true) => self.a.mov_num(W, value, 0),
                     _ => self.a.ubfx(W, value, r, n, len - n),
                 }
+            }
+            // By one, and X comes in on the other side. (FX, once it is asked for, is 0 or 1.)
+            ROXL => {
+                self.a.ubfx(W, carry, r, len - 1, 1);
+                self.a.orr_by(W, value, FX, r, Shift::Lsl(1));
+            }
+            ROXR => {
+                self.a.ubfx(W, carry, r, 0, 1);
+                self.a.ubfx(W, value, r, 1, len - 1);
+                self.a.orr_by(W, value, value, FX, Shift::Lsl(len - 1));
             }
             _ => {
                 let by = if f == ROL { len - n } else { n } & (len - 1);

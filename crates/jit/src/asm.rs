@@ -259,6 +259,16 @@ impl Asm {
         self.three(0x6B00_0000, size, d, a, b, shift);
     }
 
+    /// a + b + C.
+    pub fn adcs(&mut self, size: Size, d: Reg, a: Reg, b: Reg) {
+        self.three(0x3A00_0000, size, d, a, b, Shift::Lsl(0));
+    }
+
+    /// a - b, and one less if C isn't set.
+    pub fn sbcs(&mut self, size: Size, d: Reg, a: Reg, b: Reg) {
+        self.three(0x7A00_0000, size, d, a, b, Shift::Lsl(0));
+    }
+
     pub fn cmp(&mut self, size: Size, a: Reg, b: Reg) {
         self.subs_by(size, ZR, a, b, Shift::Lsl(0));
     }
@@ -438,6 +448,25 @@ impl Asm {
 
     pub fn mul(&mut self, size: Size, d: Reg, a: Reg, b: Reg) {
         self.word(sf(size) | 0x1B00_7C00 | n(b) << 16 | n(a) << 5 | n(d));
+    }
+
+    /// c - a * b.
+    pub fn msub(&mut self, size: Size, d: Reg, a: Reg, b: Reg, c: Reg) {
+        self.word(sf(size) | 0x1B00_8000 | n(b) << 16 | n(c) << 10 | n(a) << 5 | n(d));
+    }
+
+    /// Something divided by 0 is 0, and the smallest number by -1 is itself.
+    pub fn sdiv(&mut self, size: Size, d: Reg, a: Reg, b: Reg) {
+        self.two(3, size, d, a, b);
+    }
+
+    pub fn udiv(&mut self, size: Size, d: Reg, a: Reg, b: Reg) {
+        self.two(2, size, d, a, b);
+    }
+
+    /// How many bits at the top are 0.
+    pub fn clz(&mut self, size: Size, d: Reg, a: Reg) {
+        self.word(sf(size) | 0x5AC0_1000 | n(a) << 5 | n(d));
     }
 
     /// 32 bits by 32 bits, all 64 of the result, with signs.

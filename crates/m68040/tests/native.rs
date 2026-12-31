@@ -162,7 +162,7 @@ fn instruction(r: &mut Random, len: u32) -> Vec<u16> {
         [&[first | ea][..], between, &more].concat()
     };
     let number = |r: &mut Random, size: u32| if size == 2 { let n = r.number(); vec![(n >> 16) as u16, n as u16] } else { vec![r.number() as u16] };
-    match r.below(70) {
+    match r.below(78) {
         0..12 => {
             // MOVE and MOVEA: the second operand has its halves the other way round.
             let (from, more) = operand(r, size, 5);
@@ -247,6 +247,14 @@ fn instruction(r: &mut Random, len: u32) -> Vec<u16> {
         63 | 64 => vec![0xA000 | r.next() as u16 & 0xFFF],
         65 => vec![0xB108 | reg | s | r.below(8) as u16],
         66 => with(r, 0x40C0, 1, 2, &[]),
+        // Bit fields, MULU.L and the like, DIVU.L, ADDX and SUBX, by one through X.
+        69..72 => vec![0xE8C0 | (r.below(8) << 8) as u16 | r.below(8) as u16, r.next() as u16 & r.one(&[0x7FFF, 0x77DF, 0x77DF])],
+        72 | 73 => {
+            let (first, second) = (r.one(&[0x4C00, 0x4C40]), [r.next() as u16 & 0x7C07]);
+            with(r, first, 2, 5, &second)
+        }
+        74 | 75 => vec![r.one(&[0xD100, 0x9100]) | reg | s | r.below(8) as u16],
+        76 => vec![0xE210 | s | (r.below(2) << 8) as u16 | r.below(8) as u16],
         // Mostly the supervisor stays one, and mostly nothing is traced.
         67 | 68 => {
             let n = r.next() as u16 & 0x71F | r.one(&[0x2000, 0x2000, 0x2000, 0x2000, 0x3000, 0xA000, 0]);
