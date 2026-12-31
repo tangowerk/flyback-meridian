@@ -97,9 +97,12 @@ struct Packed {
     package: Vec<u8>,
 }
 
-/// The apps that aren't in the kernel, but come with it, and its helpers.
+/// Demos in folders of their own, built with beam-app as those of anybody else.
+const DEMOS: [&str; 1] = ["badapple"];
+
+/// The apps that aren't in the kernel, but come with it, its helpers and the demos.
 fn shipped() -> impl Iterator<Item = &'static str> {
-    System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(luneo_beam_app::HELPERS)
+    System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(luneo_beam_app::HELPERS).chain(DEMOS)
 }
 
 fn send(action: Action, args: &[String]) -> Result<()> {

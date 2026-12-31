@@ -32,12 +32,17 @@ radio 1.0 small
 weather 1.0 small
 https 1.0
 commands 1.0
+badapple own
 meridian 1.0'
 app() {
     name=$1 version=$2 needs=$3
     shift 3
     case "$name" in https | commands)
         helper "$name" "$version" target/apps
+        return ;;
+    badapple)
+        # A fan work in a folder of its own, whose app.txt has its version: built as anybody builds an app.
+        cargo run --quiet --release -p luneo-beam-tool --bin beam-app -- build fan/badapple --out target/apps/badapple.app >&2
         return ;;
     esac
     case " $busy " in

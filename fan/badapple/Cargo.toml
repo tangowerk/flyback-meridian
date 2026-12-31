@@ -7,7 +7,7 @@ license = "GPL-3.0-only"
 repository = "https://github.com/tangowerk/luneo-beam"
 publish = false
 
-# Apart from Beam: nothing there needs this folder, and no build of Beam looks into it. See README.md for whose work this is based on.
+# A workspace of its own, built by scripts/apps.sh as anybody builds an app. See README.md for whose work this is based on.
 [workspace]
 
 [dependencies]

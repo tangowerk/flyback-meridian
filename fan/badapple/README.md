@@ -9,7 +9,7 @@ recording in it. Every picture, 50 or 60 a second, is computed from joints, clot
 beam-app build fan/badapple        # makes fan/badapple/badapple.app
 ```
 
-Copy the file into `/apps` on the card, then type `badapple` or choose it in the menu Apps.
+It comes with Beam. Type `badapple` or choose it in the menu Apps; one that you have built yourself goes into `/apps` on the card.
 
 | Key | |
 |---|---|
@@ -35,5 +35,4 @@ At its end it begins again. If you look at something else in between it goes on 
   [guidelines for fan works of Touhou Project](https://touhou-project.news/guideline/) apply ([in English](https://touhou-project.news/guidelines_en/)). Whoever passes this on or changes
   it has to keep to them; among other things the note at the top stays, and works may only be handed out where the guidelines allow it.
 
-That is why all of it lives in this folder and in one app file. Nothing else needs it: Beam is built, tested and released without it, and
-deleting the folder leaves nothing behind.
+That is why all of it lives in this folder and in one app file. Nothing else in Beam needs it.
