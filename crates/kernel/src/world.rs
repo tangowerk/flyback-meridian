@@ -1615,12 +1615,12 @@ impl Test {
                 let (m, tell) = (&w.menu.meter, |n: Option<u32>| n.map_or("-".to_string(), |n| n.to_string()));
                 Poll::Ready(Ok(format!("{}, vsyncs {}, made {}, fresh {}, load {:?}, trouble {:?}, look {}", if w.menu.overlay { "on" } else { "off" }, tell(m.vsyncs()), tell(m.made()), tell(m.fresh()), m.load(), m.trouble(), m.number)))
             }
-            // `rest|0`: core 0 never sleeps, `rest|11`: as always (rest.rs). Without a number: microseconds asleep.
+            // `rest|0`: core 0 never sleeps, `rest|11`: as always (rest.rs). Without a number nothing changes. How long it has slept.
             "rest" => {
                 if let Ok(bit) = path.parse() {
                     rest::set(bit);
                 }
-                Poll::Ready(Ok(format!("{} of {} us, {} quiet turns", rest::asleep(), time::micros(), rest::quiet())))
+                Poll::Ready(Ok(format!("{} of {} us", rest::asleep(), time::micros())))
             }
             "memory" => Poll::Ready(Ok(format!("{} KB", heap::kernel_used() >> 10))),
             "output" => {
