@@ -451,7 +451,7 @@ SD = ("-drive", f"if=sd,format=raw,file={CARD}")
 
 
 # Systems that kernels up to 0.2.0 had in themselves (`System::has_left`), so every card has them.
-LEFT = ("c64", "nes")
+LEFT = ("amiga", "c64", "nes")
 
 
 def make_card(card=CARD, mb=64, apps=LEFT):
@@ -2554,7 +2554,10 @@ def test_seat():
         # One that is no start disk comes first.
         all.make(0, "HOLIDAY")
         all.make(1, "SYSTEM")
-        all.put(1, ROOT / "boot/config.txt", tmp / "kernel8.img", tmp / "games")
+        (tmp / "apps").mkdir()
+        for name in LEFT:
+            shutil.copy(ROOT / f"target/apps/{name}.app", tmp / "apps")
+        all.put(1, ROOT / "boot/config.txt", tmp / "kernel8.img", tmp / "games", tmp / "apps")
 
         def boot(name, after, kernel="sticks", trial=0, some=(0, 1), until="started from", **more):
             log = run(f"seat, {name}", kernel, until, after, (*pauses, *all.extra(), *all.there(*some), *device_tree(trial, 1700000001, mode=4)), **more)
@@ -5944,7 +5947,7 @@ def apps(qmp_path, wait, port):
 
 
 def test_apps():
-    make_card(APPS_CARD)
+    make_card(APPS_CARD, apps=())
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in {"music/Amber.mod": silent_song("a"), "music/Birch.mod": silent_song("b"), "music/Cedar.mod": silent_song("c"), "music/notes.txt": b"no song", "music/Old/Deep.mod": silent_song("d"),
                            "music/.hidden/x.mod": silent_song("x"), "pictures/lake.bmp": plain_picture(32, 64, 160), "pictures/sea.bmp": plain_picture(32, 128, 160), "pictures/song.mod": silent_song("e")}.items():
@@ -6929,7 +6932,7 @@ def other_beams(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | strange.app has another app in it | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | commands.app, https.app, mac.app, neogeo.app, pc.app, vectrex.app are missing: update Beam again, or copy them into /apps")')
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, vectrex.app are missing: update Beam again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
@@ -6956,9 +6959,9 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: commands.app, https.app, mac.app, neogeo.app, pc.app, radio.app, vectrex.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("commands.app, https.app, mac.app, neogeo.app, pc.app, radio.app, vectrex.app, weather.app are missing: ')
-    for path, name in (("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
+    assert wait("apps: amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, vectrex.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, vectrex.app, weather.app are missing: ')
+    for path, name in (("/games/c64/Probe.prg", "c64"), ("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Beam again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')

@@ -397,7 +397,6 @@ pub type Known = fn(System) -> Option<Core>;
 /// Those that the kernel has itself, see `System::is_built_in`: whatever isn't here isn't linked into it.
 pub fn built_in(system: System) -> Option<Core> {
     Some(match system {
-        System::Amiga => Core::AMIGA,
         System::Ringlet => Core::RINGLET,
         System::Player => Core::PLAYER,
         System::Viewer => Core::VIEWER,
@@ -414,6 +413,7 @@ pub fn all(system: System) -> Option<Core> {
         // They need more room, or the graphics chip.
         System::NeoGeo | System::Meridian | System::Mac => None,
         System::C64 => Some(Core::C64),
+        System::Amiga => Some(Core::AMIGA),
         System::Nes => Some(Core::NES),
         System::Pc => Some(Core::PC_SMALL),
         System::Radio => Some(Core::RADIO),

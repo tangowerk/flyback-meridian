@@ -49,6 +49,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "amiga"
+test = false
+bench = false
+
+[[bin]]
 name = "nes"
 test = false
 bench = false

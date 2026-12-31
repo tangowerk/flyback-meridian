@@ -5,7 +5,7 @@ One user, one app, every cycle.
 
 ![The start screen: LUNEO BEAM over a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
 
-**Beam** is an operating system of its own for a Raspberry Pi 4 and a tube. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files, the shell and the emulators.
+**Beam** is an operating system of its own for a Raspberry Pi 4 and a tube. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files and the shell. The emulators are files beside it, each shut in its own memory.
 It plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex, a Macintosh and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
 
 It is for people who still have a CRT TV set, or like a small computer that does one thing at a time: only what is in front runs, and it gets the whole machine. A display with HDMI works as well.

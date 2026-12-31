@@ -1,0 +1,3 @@
+rustc 1.100.1 (20ddd0171 2026-11-25)
+253 of its 363 functions are in what is built with it by name
+362 of them fit

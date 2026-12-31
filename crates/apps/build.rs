@@ -1,5 +1,5 @@
 /// Linked by small.ld, which says why. For those that were in the kernel: there they had nearly all of it, too.
-const SMALL: [&str; 3] = ["c64", "nes", "pc"];
+const SMALL: [&str; 4] = ["amiga", "c64", "nes", "pc"];
 
 fn main() {
     let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
