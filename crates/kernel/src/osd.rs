@@ -21,7 +21,7 @@ use core::fmt::Write;
 use luneo_beam_games::buttons::{BUTTONS, Does};
 use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Wish as Asked, Zone};
-use luneo_beam_menu::{Action, Clock, Button, Cover, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
+use luneo_beam_menu::{Action, BAUD_STANDARD, Clock, Button, Cover, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View, letters_a_second};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_synth::Level;
@@ -618,6 +618,20 @@ impl Osd {
     /// How loud Beam itself is.
     pub fn system_sound(&self) -> Level {
         self.menu.settings.system_sound
+    }
+
+    /// Letters in a second on the shell's screen, 0: all at once.
+    pub fn letters_a_second(&self) -> u32 {
+        letters_a_second(self.beam.baud(&self.menu.settings))
+    }
+
+    /// True once: the shell's screen is a slow one, and nobody has been told how to change that.
+    pub fn take_slow_news(&mut self, now: u64) -> bool {
+        let is_new = !self.beam.tested && self.menu.settings.baud.is_none();
+        if is_new {
+            self.menu.change(now, |s| s.baud = Some(BAUD_STANDARD));
+        }
+        is_new
     }
 
     /// Where it is to come out.

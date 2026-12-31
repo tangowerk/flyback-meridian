@@ -47,6 +47,7 @@ mod scp;
 mod script;
 mod share;
 mod sheet;
+mod slow;
 mod ssh;
 mod streams;
 mod sums;
@@ -81,7 +82,7 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{Entry, Event, Guest, Ink, Kind, Part, Place, Point, Transcript, World};
+use luneo_beam_home::{Entry, Event, Guest, Ink, Kind, Limit, Part, Place, Point, Tick, Transcript, World};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -191,6 +192,8 @@ pub struct Shell {
     wants: Vec<Want>,
     /// Something to be heard.
     event: Option<Event>,
+    /// What was typed when a letter of it ticked last, and where the cursor was.
+    ticked: (String, usize),
     listing: Option<Listing>,
     looking: Option<Flow<Listing>>,
     /// Tab waits for the listing; true: backwards.
@@ -241,6 +244,7 @@ impl Shell {
             waiting: VecDeque::new(),
             wants: Vec::new(),
             event: None,
+            ticked: Default::default(),
             listing: None,
             looking: None,
             tab: None,
@@ -650,6 +654,25 @@ impl Shell {
         }
     }
 
+    /// The device's own screen is a terminal with a slow line: after each `turn` this says how far it shows the transcript, `None`: all of it.
+    /// `speed`: letters in a second, 0: at once, as it also is while nobody sees it. Only the screen waits, nothing else.
+    pub fn slowly(&mut self, speed: u32) -> Option<Limit> {
+        let speed = if self.transcript().starting || self.is_writing() { 0 } else { speed };
+        let now = self.port.borrow().now;
+        self.answers.slowly(self.columns, speed, now)
+    }
+
+    /// What such a terminal ticks for, one at a time: a letter that came, or one that was typed.
+    pub fn take_tick(&mut self) -> Option<Tick> {
+        let came = self.answers.slow.take_tick();
+        let t = &self.answers.transcript;
+        if (&self.ticked.0, self.ticked.1) == (&t.typing, t.cursor) {
+            return came;
+        }
+        self.ticked = (t.typing.clone(), t.cursor);
+        Some(Tick::Key)
+    }
+
     /// Once per turn of the main loop.
     pub fn turn(&mut self, world: &mut dyn World, columns: usize) {
         self.columns = columns.max(1);
@@ -989,6 +1012,10 @@ impl Shell {
     fn start(&mut self, next: Waiting) {
         let typed = if next.startup { format!(". {}", next.line) } else { next.line.clone() };
         let id = self.answers.begin(&path::shown(&self.folder), &typed, next.origin);
+        if next.far || next.elsewhere {
+            // Whoever sees the screen of the device beside their own has read it already.
+            self.answers.slow.hurry(id);
+        }
         let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, ..Ctx::default() };
         let state = self.state.clone();
         let flow: Flow<Res<()>> = match next {
@@ -1002,6 +1029,7 @@ impl Shell {
     /// Before everything that somebody does.
     fn touched(&mut self) {
         self.anew();
+        self.answers.hurry();
         if let Some(job) = &mut self.job {
             job.far = self.far;
         }

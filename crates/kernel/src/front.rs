@@ -11,6 +11,8 @@ use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseBut
 
 /// So long without a key, and the start screen comes back.
 const IDLE_US: u64 = 600_000_000;
+/// Once on each card, as text that comes in slowly isn't for everybody.
+const SLOW: &str = "Text comes in at 300 baud, as on a terminal of the 70s. Any key shows the rest at once, baud off ends it for good.";
 /// How far the pointer is pushed on at the upper edge until the bar comes, in pictures: over a game, whose own pointer often goes there, and
 /// elsewhere.
 const FAR: i32 = 3;
@@ -189,6 +191,15 @@ impl Front {
             }
         }
         self.shown = shown;
+        if shown && self.post.is_over() && osd.take_slow_news(now) {
+            self.shell.tell(SLOW);
+        }
+        // Nobody is held up from afar by what the TV set looks like.
+        let speed = if shown && self.remote.controls().is_none() { osd.letters_a_second() } else { 0 };
+        self.home.limit = self.shell.slowly(speed);
+        if let Some(tick) = self.shell.take_tick().filter(|_| speed > 0) {
+            audio.desk.tick(tick);
+        }
         let has_bar = self.shell.is_bar_here();
         self.pull(free, shown, osd, display, now);
         let is_pulled = self.pull.is_there();
