@@ -465,11 +465,13 @@ fn widths() {
 #[test]
 #[ignore]
 fn width() {
+    // Only `widths` calls it with one.
+    let Ok(line) = std::env::var("LINE") else { return };
     let mut d = desk();
     if let Ok(file) = std::env::var("FILE") {
         d.world.put("/home/a.sh", Kind::File, &std::fs::read(file).unwrap());
     }
-    println!("{}", d.run(&std::env::var("LINE").unwrap()));
+    println!("{}", d.run(&line));
 }
 
 /// Names of scripts and apps are looked for in the folders of `$PATH`, behind the commands.
