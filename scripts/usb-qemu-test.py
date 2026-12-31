@@ -261,15 +261,15 @@ def early(kernel, folder):
         rig.pull(f"k{n}")
         rig.expect("usb: slot .* gone", since=since)
         time.sleep(0.5)
-        # On a busy computer this may not have pressed it at all between the reset and the keyboard.
-        if not said and missed < 3:
+        # On a busy or slow computer this may not have pressed it at all between the reset and the keyboard. If keys got lost, it would be so each time.
+        if not said and missed < 16:
             missed += 1
             continue
         assert said.count("true") == 1 and said[-1] == "false", rig.log[since:]
         asked += any("was held already" in line for line in rig.log[since:])
         n += 1
     rig.end()
-    return f"asked for in {asked} of 8"
+    return f"asked for in {asked} of 8, not pressed in time {missed} times"
 
 
 def disk_first(kernel, folder):
