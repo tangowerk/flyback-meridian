@@ -4546,7 +4546,7 @@ def vectrex(turn, qmp_path, wait, port):
     if turn == 1:
         # Who has only what is on the card image: the console itself, and a game that came with Beam.
         for path in ("/apps/vectrex", f"{HOMEBREW}/Quartz's Quest.bin", f"{HOMEBREW}/Demos/Springs.bin"):
-            ask(f"start|{path}", 'Err(Other("the Vectrex ROM isn\'t included with Beam: copy it to /roms/vectrex/exec_rom.bin (8192 bytes)"))')
+            ask(f"start|{path}", 'Err(Other("the Vectrex ROM isn\'t included with Beam: copy it to /roms/vectrex/vectrex.rom (8192 bytes)"))')
         return
     press("=2c")
     assert wait("post: over"), "the start was never told to its end"
@@ -9531,6 +9531,8 @@ if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "br
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 elif {"autoexec", "classics", "story", "tools"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", "commands"], check=True, stdout=subprocess.DEVNULL)
+if "vectrex" in sys.argv[1:]:
+    subprocess.run([ROOT / "scripts/apps.sh", "vectrex"], check=True, stdout=subprocess.DEVNULL)
 if not sys.argv[1:] or "https" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 for name, features in KERNELS.items():
