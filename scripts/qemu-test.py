@@ -339,6 +339,9 @@ def shows_shell(qmp_path, name):
 def switch_modes(qmp_path, wait, port):
     """Every mode, the first one again at the end: the picture has the new size and arrives whole."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    # What tells a new mode would lie over the picture. Without a card it can't be saved, which takes a moment.
+    asker(wait, port)[1]("set|show-mode|0", 'Ok("done")')
+    assert wait("settings not saved") or wait("saved in"), "the setting is still on its way"
     # Super+F10: pictures from the network, please. It ends the start screen, too.
     time.sleep(1)
     keys.press("127.0.0.1", "=43+e3", port=port)
