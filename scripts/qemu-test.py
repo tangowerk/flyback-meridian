@@ -3412,6 +3412,99 @@ def test_systems():
         check_card(SYSTEMS_CARD)
 
 
+TOLD_CARD = ROOT / "target/test-told-card.img"
+
+
+def tells_mode(again, qmp_path, wait, port):
+    """A new mode is told over the running game for three seconds, once for one that changes fast, and not at all if somebody has switched that off."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    lines = lambda: re.findall(r"^told: (.*?)\s*$", wait.log(), re.M)
+    wide, usual = "384 x 240 progressive, 60.1 Hz  15.7 kHz  NTSC", "256 x 240 progressive, 60"
+
+    def there():
+        """Whether the two lines are on the screen, by the ground they stand on; elsewhere is only the game's colour."""
+        screenshot(qmp_path, "qemu-told")
+        _, size, _, data = (ROOT / "target/qemu-told.ppm").read_bytes().split(b"\n", 3)
+        width, height = map(int, size.split())
+        # Its last column of blanks, a line below its upper edge.
+        x, y = width - width // 12 - 4, height // 9 + 2
+        ground, beside = dot(data, y * width + x), dot(data, (y + 60) * width + x)
+        assert beside[2] > 0x90, (size, beside)
+        return ground[2] < 0x50
+
+    def until(is_there, seconds):
+        end = time.monotonic() + seconds
+        while there() != is_there:
+            assert time.monotonic() < end, f"on the screen: {not is_there}"
+            time.sleep(0.1)
+        return time.monotonic()
+
+    def change(on):
+        ask(f"write|/probe/video/wide|0|{on}", 'Ok("done")')
+
+    if again:
+        ask("setting|show-mode", 'Ok("Some(Setting { value: 0')
+        ask("start|/games/probe/One.prb", 'Ok("done")')
+        time.sleep(6)
+        assert lines() == [], lines()
+        return
+    time.sleep(5)
+    assert lines() == [], "the mode of the start is told"
+    ask("start|/games/probe/One.prb", 'Ok("done")')
+    assert wait(f"told: {usual}", timeout=20), "nothing is told of the game's mode"
+    since = until(True, 2)
+    gone = until(False, 6)
+    assert 2 < gone - since < 4.5, gone - since
+    # It asks for another mode, and goes on under it.
+    change(1)
+    assert wait(f"told: {wide}", timeout=20), "nothing is told of the mode it wants"
+    until(True, 2)
+    ask("write|/probe/video/red|0|77", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"77')
+    until(False, 6)
+    assert len(lines()) == 2, lines()
+    # The menu goes first, and what it has covered doesn't come back.
+    time.sleep(4)
+    change(0)
+    assert wait(f"told: {usual}", 2, 20)
+    press("m", "@0.3", "m")
+    time.sleep(0.5)
+    assert not there(), "it comes back behind the menu"
+    # As fast as it may.
+    time.sleep(12)
+    before, modes = len(lines()), wait.log().count("One wants ")
+    for on in (1, 0, 1):
+        change(on)
+        time.sleep(0.6)
+    time.sleep(8)
+    now = lines()[before:]
+    assert wait.log().count("One wants ") == modes + 3, "it didn't change three times"
+    assert now in ([wide], [wide] * 2), now
+    # The last entry of the menu View.
+    press("m", "@1", "l", "@0.5", "l", "@1", "u", "@0.5", "o", "@1")
+    ask("setting|show-mode", 'Ok("Some(Setting { value: 0')
+    before = len(lines())
+    change(0)
+    time.sleep(6)
+    assert len(lines()) == before, "it is told although that is off"
+    assert wait("settings 1 saved", timeout=20), "not saved"
+    quiet(answered)
+
+
+def test_told():
+    fill_states(TOLD_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (one := pathlib.Path(tmp, "games/probe/One.prb")).parent.mkdir(parents=True)
+        one.write_bytes(b"PRB1\x40\x80\xc0\0")
+        subprocess.run(["mcopy", "-s", "-i", f"{TOLD_CARD}@@1048576", one.parent, "::games/"], check=True)
+    for again in (False, True):
+        log = run("told again" if again else "told", "systems", "ready", functools.partial(tells_mode, again), ("-drive", f"if=sd,format=raw,file={TOLD_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(TOLD_CARD)
+
+
 def beside_pictures(again, _, wait, port):
     """A state that isn't a file yet, while a person saves, changes the disk, resets, loads or ends the game, and while the power goes."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
@@ -8240,7 +8333,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -8319,7 +8412,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
