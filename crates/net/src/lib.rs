@@ -9,9 +9,11 @@
 #![no_std]
 extern crate alloc;
 
+mod address;
 mod calls;
 mod secure;
 
+pub use address::*;
 pub use calls::*;
 
 use alloc::{boxed::Box, collections::VecDeque, format, string::{String, ToString}, vec, vec::Vec};

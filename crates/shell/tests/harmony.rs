@@ -46,7 +46,7 @@ fn at(command: &str) -> At {
         "disk" => Page(Sheet::Disks),
         "option" => Page(Sheet::Options),
         "eject" | "sync" | "format" | "home" | "bootdisk" | "usb" => Page(Sheet::Usb),
-        "mount" | "umount" | "ssh" => Page(Sheet::Network),
+        "mount" | "umount" | "ssh" | "ip" => Page(Sheet::Network),
         "allow" => Page(Sheet::Passes),
         "bluetooth" => Page(Sheet::Bluetooth),
         "pads" => Page(Sheet::Pads),

@@ -27,7 +27,7 @@ With a SCART adapter on its pins the Pi begins with 576i50 for the TV set, witho
 |---|---|
 | `# output crt`, `# output hdmi` | the output, whatever is on the pins |
 | `# start 480i60` | begins with this mode: for a TV set that only takes 60 Hz |
-| `# name beam-two` | the name in the network. Without it it is `luneo-beam`, so two of them in one network need one |
+| `# name beam-two` | the name in the network. Without it it is `luneo-beam`, so two of them in one network need one. `hostname NAME` in the shell sets one, too, and that one goes first |
 | `# receive` | nothing but a [screen for a PC](from-a-pc.md): shows pictures from the network without being asked |
 
 How fast the processor runs is in the menu *Beam* under *System...*, *Processor*: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.

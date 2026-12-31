@@ -11,7 +11,7 @@ use luneo_beam_emu::{System, answer::MOST_STATE};
 use luneo_beam_files::LOST;
 use luneo_beam_games::{Files, Library, Load, State, Stored};
 use luneo_beam_files::wait;
-use luneo_beam_home::{Answer, Fault, Kind, Make, places};
+use luneo_beam_home::{Answer, Fault, Kept, Kind, MOST_KEPT, Make, places};
 use luneo_beam_menu::{FILE_LEN, Settings};
 use luneo_beam_proto as proto;
 use luneo_beam_saves::{BLOCK, Check, HEAD, Room, Run, head};
@@ -324,6 +324,21 @@ pub fn settings() -> Settings {
     with_files(read_settings).map(|(settings, _)| settings).unwrap_or_else(|why| {
         println!("settings not read: {why:?}");
         Settings::default()
+    })
+}
+
+/// The address and the name that somebody has set. Whatever is wrong with it, the network gives an address then.
+pub fn network() -> Kept {
+    let read = with_files(|files| {
+        let mut data = vec![0; MOST_KEPT];
+        let n = wait(|| files.read(places::NETWORK, 0, &mut data))?;
+        Ok(Kept::read(&String::from_utf8_lossy(&data[..n])))
+    });
+    read.unwrap_or_else(|why| {
+        if !matches!(why, Error::Fault(Fault::NotFound)) {
+            println!("net: {} not read: {why:?}", places::NETWORK);
+        }
+        Kept::default()
     })
 }
 

@@ -20,9 +20,9 @@ use core::task::Poll;
 use core::fmt::Write;
 use luneo_beam_games::{System, buttons::{BUTTONS, Does}};
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_home::{Bar, Passes, Use, Wants, Where, Wish as Asked, World, Zone};
+use luneo_beam_home::{Bar, Ipv4Addr, Net, Passes, Use, Wants, Where, Wish as Asked, World, Zone};
 use luneo_beam_shell::Standing;
-use luneo_beam_menu::{Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
+use luneo_beam_menu::{Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Near, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_synth::Level;
@@ -622,7 +622,17 @@ impl Osd {
         };
         let door = &self.beam.door;
         let devices = door.air.paired.iter().map(|p| Device { name: p.name.clone(), here: p.here, battery: p.battery.clone() }).collect();
-        Around { open, devices, name: door.name.clone(), address: door.address.clone().unwrap_or_default(), lets_in: !door.off, shares, home }
+        let link = self.beam.lines.link();
+        let first = |a: Option<&Ipv4Addr>| a.map(|a| format!("{a}")).unwrap_or_default();
+        let place = Near {
+            has_cable: door.wired.cable.is_some(),
+            is_fixed: door.wired.fixed.is_some(),
+            address: link.as_ref().map(|l| format!("{}/{}", l.address, l.prefix)).unwrap_or_default(),
+            gateway: first(link.as_ref().and_then(|l| l.router.as_ref())),
+            names: first(link.as_ref().and_then(|l| l.names.first())),
+            left: door.wired.trial.as_ref().map(|t| t.until.saturating_sub(time::micros()).div_ceil(1_000_000)),
+        };
+        Around { open, devices, place, name: door.name.clone(), address: door.address.clone().unwrap_or_default(), lets_in: !door.off, shares, home }
     }
 
     pub fn take_command(&mut self) -> Option<String> {

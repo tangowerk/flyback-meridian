@@ -4,6 +4,7 @@
 #![no_std]
 extern crate alloc;
 
+mod address;
 mod air;
 pub mod bar;
 mod cells;
@@ -18,6 +19,7 @@ mod world;
 pub use luneo_beam_process as process;
 mod zone;
 
+pub use address::*;
 pub use air::*;
 pub use bar::{Bar, BarSpot, Menus, Section, Sheet, Wish};
 pub use cells::*;

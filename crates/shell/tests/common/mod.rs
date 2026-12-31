@@ -1180,13 +1180,15 @@ pub struct Desk {
     pub world: Fake,
     pub columns: usize,
     pub now: u64,
+    /// What else the main loop does in each turn.
+    pub after: Option<fn(&mut Fake, u64)>,
 }
 
 impl Desk {
     pub fn new(world: Fake, folder: &str, columns: usize) -> Self {
         // Nobody comes back for what was asked before.
         let world = Fake { alone: true, waits: Default::default(), ..world };
-        let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0 };
+        let mut desk = Self { shell: Shell::new(Layout::German, folder), world, columns, now: 0, after: None };
         // Without the compiler's best each call needs many times as much: the tests have threads for that.
         if cfg!(debug_assertions) {
             desk.shell.set_stack(100 << 20);
@@ -1204,6 +1206,9 @@ impl Desk {
         }
         self.shell.time(self.now);
         self.shell.turn(&mut self.world, self.columns);
+        if let Some(after) = self.after {
+            after(&mut self.world, self.now);
+        }
     }
 
     /// Until nothing happens any more, or a question is open.

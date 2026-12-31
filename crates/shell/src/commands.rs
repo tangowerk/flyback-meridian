@@ -273,6 +273,14 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(info::ver(ctx).await)
         }
         "sync" => sync(ctx, &args.words).await,
+        "ip" => {
+            let keeps = args.has('k');
+            crate::address::ip(ctx, args.words, keeps).await
+        }
+        "hostname" if args.has('r') || !args.words.is_empty() => {
+            args.at_most(if args.has('r') { 0 } else { 1 })?;
+            crate::address::rename(ctx, args.words.into_iter().next().map(|w| w.text)).await
+        }
         "hostname" => {
             args.at_most(0)?;
             info::hostname(ctx, args.has('I')).await

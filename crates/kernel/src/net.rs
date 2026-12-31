@@ -4,22 +4,20 @@
 
 use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, restart::{self, Start}, seat, spent::Part, status::{self, Status}, sticks::Sticks, time, uart, usb};
 use alloc::{format, vec::Vec};
-use luneo_beam_home::Link;
 use luneo_beam_menu::Settings;
+use luneo_beam_net::{Addresses, Moved};
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
 use luneo_beam_signal::output::Output;
 use luneo_beam_storage::News;
 use luneo_beam_synth::Event;
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, PollResult, SocketSet};
-use smoltcp::socket::{dhcpv4, tcp, udp};
-use smoltcp::time::{Duration, Instant};
-use smoltcp::wire::{DhcpOption, EthernetAddress, IpAddress, IpCidr, Ipv4Address};
+use smoltcp::socket::{tcp, udp};
+use smoltcp::time::Instant;
+use smoltcp::wire::{EthernetAddress, IpAddress, Ipv4Address};
 
 static TCP_RX: Global<[u8; 65535]> = Global::new([0; 65535]);
 static TCP_TX: Global<[u8; 4096]> = Global::new([0; 4096]);
 
-/// Option of DHCP for the name.
-const HOST_NAME: u8 = 12;
 const LINK_CHECK_US: u64 = 250_000;
 /// A sender that is silent for this long gets no more vsync reports.
 const SENDER_TIMEOUT_US: u64 = 1_000_000;
@@ -75,21 +73,12 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         |_| format!("beam-{:02x}{:02x}{:02x}", mac[3], mac[4], mac[5]),
         |name| name.unwrap_or_else(|| status::NAME.into()),
     );
-    println!("called {name}");
-    let options = [DhcpOption { kind: HOST_NAME, data: name.as_bytes() }];
-    let mut dhcp = dhcpv4::Socket::new();
-    dhcp.set_outgoing_options(&options);
-    // A switch may drop the first request right after the link came up, and the default is to wait 10 s.
-    let mut retry = dhcp.get_retry_config();
-    retry.discover_timeout = Duration::from_secs(2);
-    dhcp.set_retry_config(retry);
     // SAFETY: the caller calls once.
     let (tcp_rx, tcp_tx) = unsafe { (TCP_RX.get(), TCP_TX.get()) };
     let tcp = tcp::Socket::new(tcp::SocketBuffer::new(&mut tcp_rx[..]), tcp::SocketBuffer::new(&mut tcp_tx[..]));
     // Grows with the lines of the shell.
     let mut sockets = SocketSet::new(Vec::new());
     let socket = sockets.add(socket);
-    let dhcp = sockets.add(dhcp);
     let tcp = sockets.add(tcp);
     let date_socket = sockets.add(date_socket);
     let mut ssh = crate::ssh::Sockets::new(&mut sockets);
@@ -115,6 +104,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     }
     osd.beam.receive(cfg!(feature = "receive") || card::receive(boot.origin == restart::Origin::Trial));
     osd.beam.make = card::make(boot.origin);
+    let mut addresses = Addresses::new(mac, name, card::network(), &mut osd.beam.door);
+    println!("called {}", osd.beam.door.name);
     let mut front = Front::new(&display, &osd, boot.origin);
     let mut next_words = 0;
     // SAFETY: the caller calls once.
@@ -307,7 +298,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         part(2, before);
         parts.done(Part::Drawing, "game and menu");
         let before = time::micros();
-        let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), zone: osd.zone(), is_new: osd.is_new() };
+        let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), is_fixed: osd.beam.door.wired.fixed.is_some(), zone: osd.zone(), is_new: osd.is_new() };
         front.poll(facts, keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_used();
         part(3, before);
@@ -354,36 +345,20 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         }
 
         parts.done(Part::Network, "what is sent");
-        match sockets.get_mut::<dhcpv4::Socket>(dhcp).poll() {
+        match addresses.poll(time::micros(), &mut interface, &mut sockets, &mut osd.beam.door) {
             None => {}
-            Some(dhcpv4::Event::Configured(lease)) => {
-                println!("address {} port {PORT}, {} ms after the start", lease.address, time::micros() / 1000 - start / 1000);
-                interface.update_ip_addrs(|a| {
-                    a.clear();
-                    let _ = a.push(IpCidr::Ipv4(lease.address));
-                });
-                osd.beam.door.name.clone_from(&name);
-                osd.beam.door.address = Some(format!("{}", lease.address.address()));
-                names = lease.dns_servers.to_vec();
-                osd.beam.lines.set_link(Some(Link {
-                    address: lease.address.address(),
-                    prefix: lease.address.prefix_len(),
-                    router: lease.router,
-                    names: names.clone(),
-                    mac,
-                }));
-                asking.router(lease.router);
-                interface.routes_mut().remove_default_ipv4_route();
-                if let Some(router) = lease.router {
-                    let _ = interface.routes_mut().add_default_ipv4_route(router);
+            Some(Moved::To(link)) => {
+                if let Some(l) = &link {
+                    println!("address {}/{} port {PORT}, {} ms after the start", l.address, l.prefix, time::micros() / 1000 - start / 1000);
                 }
+                names = link.as_ref().map(|l| l.names.clone()).unwrap_or_default();
+                asking.router(link.as_ref().and_then(|l| l.router));
+                osd.beam.lines.set_link(link);
             }
-            Some(dhcpv4::Event::Deconfigured) => {
-                osd.beam.door.address = None;
-                osd.beam.lines.set_link(None);
-                interface.update_ip_addrs(|a| a.clear());
-                interface.routes_mut().remove_default_ipv4_route();
-            }
+            Some(Moved::Said(said)) => osd.tell(format_args!("{said}")),
+        }
+        for line in addresses.log.drain(..) {
+            println!("{line}");
         }
 
         let up = time::micros() - start;
@@ -396,7 +371,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     None => println!("link down"),
                 }
                 // Maybe another network: ask again.
-                sockets.get_mut::<dhcpv4::Socket>(dhcp).reset();
+                addresses.plugged(eth.link().map(|l| (l.mbit, l.full_duplex)), &mut sockets, &mut osd.beam.door);
             }
         }
         parts.done(Part::Network, "the link");

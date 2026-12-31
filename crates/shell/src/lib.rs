@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod actions;
+mod address;
 mod answers;
 mod aside;
 mod awk;

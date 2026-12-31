@@ -336,7 +336,8 @@ fn update(data: &[u8]) {
 }
 
 fn texts() -> Vec<Vec<u8>> {
-    let all: [&str; 9] = [
+    let all: [&str; 10] = [
+        "address 192.168.7.9/255.255.255.0\ngateway 192.168.7.1\nnames 192.168.7.1 9.9.9.9\nname beam-9\n",
         "# receive\n# name pi\nkernel=kernel8.img\narm_freq=1800\n[pi4]\nkernel=kernel_b.img # build 77\n",
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f me@pc\noff\n",
         "[pc]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f x\n",
@@ -365,6 +366,9 @@ fn text(data: &[u8]) {
     assert!(list.len() <= 1000);
     write_list(&list);
     let Ok(text) = str::from_utf8(data) else { return };
+    let kept = luneo_beam_home::Kept::read(text);
+    assert_eq!(luneo_beam_home::Kept::read(&kept.text()), kept);
+    assert!(kept.fixed.is_none_or(|f| f.check().is_ok()));
     let (known, off) = luneo_beam_remote::keys::read(text);
     assert_eq!(luneo_beam_remote::keys::read(&luneo_beam_remote::keys::write(&known, off)).0, known);
     luneo_beam_remote::keys::write_hosts(&luneo_beam_remote::keys::read_hosts(text));

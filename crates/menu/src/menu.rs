@@ -180,10 +180,26 @@ pub struct Around {
     /// What this device is called in the network, and where it is; empty: nobody knows yet.
     pub name: String,
     pub address: String,
+    pub place: Near,
     pub lets_in: bool,
     pub shares: Vec<Share>,
     /// The disk that has the games, by its name in `/usb`; empty: they are on the card.
     pub home: String,
+}
+
+/// Where this device is in the network, as `ip` tells it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Near {
+    pub has_cable: bool,
+    /// Somebody has set the address, or it is from the network.
+    pub is_fixed: bool,
+    /// `192.168.1.50/24`. Empty, as the others: there is none.
+    pub address: String,
+    pub gateway: String,
+    /// The first who knows names.
+    pub names: String,
+    /// Seconds until the one before comes back, if nobody keeps this one.
+    pub left: Option<u64>,
 }
 
 /// The game in front, that stands still while the menu is open.
@@ -205,6 +221,15 @@ pub struct Running<'a> {
     pub states: &'a States,
     /// Seconds since 1970, 0: unknown.
     pub now: u64,
+}
+
+/// Only the network can be asked again.
+fn place_rows(place: &Near) -> usize {
+    match (place.left, place.is_fixed) {
+        (Some(_), _) => PLACE.len(),
+        (None, true) => 4,
+        (None, false) => 5,
+    }
 }
 
 impl Running<'_> {
@@ -296,6 +321,8 @@ enum Page {
     One { id: u32 },
     /// Who may come in, and storage in the network; and one of that.
     Network,
+    /// The address in it.
+    Address,
     Share { share: usize },
     Bluetooth,
     Forget { device: usize },
@@ -385,7 +412,10 @@ const ONE: [&str; 3] = ["Go on", "End, keep its state", "End at once"];
 const SHARE: [&str; 2] = ["Keep it for later", "End it"];
 /// Before what is paired, and before the shares.
 const RADIO: usize = 2;
-const NET: usize = 3;
+const NET: usize = 4;
+/// On the page of the address. The last two are only there while a new one is on trial.
+const PLACE: [&str; 6] = ["From", "Address", "Gateway", "Name server", "Keep it", "Go back"];
+const ASK_AGAIN: &str = "Ask the network again";
 /// The outputs to choose from, and in which row each is.
 const OUTPUTS: [(&str, Option<Output>); 3] = [("Automatic", None), ("CRT", Some(Output::Crt)), ("HDMI", Some(Output::Hdmi))];
 const CLOCKS: [&str; 2] = ["1500 MHz", "1800 MHz"];
@@ -515,7 +545,7 @@ fn next_zone(now: Zone, more: bool) -> Zone {
 /// In which menu a page is.
 fn section(page: Page) -> Section {
     let sheet = match page {
-        Page::Closed | Page::May | Page::Network | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Lag | Page::Pads | Page::Details | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } | Page::Sound => return Section::Beam,
+        Page::Closed | Page::May | Page::Network | Page::Address | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Lag | Page::Pads | Page::Details | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } | Page::Sound => return Section::Beam,
         Page::Games => Sheet::Games,
         Page::Files(_) => Sheet::Files(""),
         Page::Passes => Sheet::Passes,
@@ -796,7 +826,7 @@ impl Menu {
                 self.page = Page::Closed;
                 None
             }
-            Page::Games | Page::Passes | Page::Open | Page::One { .. } | Page::Network | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
+            Page::Games | Page::Passes | Page::Open | Page::One { .. } | Page::Network | Page::Address | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -1006,11 +1036,34 @@ impl Menu {
                     self.open(Page::Passes, 0);
                     None
                 }
+                (_, 3) => {
+                    self.open(Page::Address, 0);
+                    None
+                }
                 (_, row) => {
                     self.open(Page::Share { share: row - NET }, 0);
                     None
                 }
             },
+            Page::Address => {
+                let place = &facts.around.place;
+                let pick = self.choose(button, place_rows(place))?;
+                let words = match (pick, self.row) {
+                    (Pick::Back, _) => {
+                        self.open(Page::Network, 3);
+                        return None;
+                    }
+                    (_, 0) if place.is_fixed => "ip dhcp",
+                    // It asks for each of them.
+                    (_, 0) => "ip set",
+                    (Pick::Side(_), _) => return None,
+                    (_, 1..=3) => "ip set",
+                    (_, 4) if place.left.is_some() => "ip keep",
+                    (_, 5) => "ip back",
+                    _ => "ip renew",
+                };
+                self.shell(line(format_args!("{words}")), now)
+            }
             Page::Share { share } => {
                 let pick = self.choose(button, SHARE.len())?;
                 let one = facts.around.shares.get(share);
@@ -1777,6 +1830,13 @@ impl Menu {
                         }
                         1 => _ = p.row(at, is_marked, "Let a new PC in"),
                         2 => _ = p.row(at, is_marked, Sheet::Passes.title()),
+                        3 => {
+                            let y = p.row(at, is_marked, "Address");
+                            match around.place.left {
+                                Some(left) => p.value(y, format_args!("trial {left} s")),
+                                None => p.faint(y, format_args!("{}", if around.place.is_fixed { "fixed" } else { "DHCP" })),
+                            }
+                        }
                         _ => {
                             let name = plain(&around.shares[i - NET].name);
                             let (name, dots) = cut(&name, p.form.letters() - 6);
@@ -1786,6 +1846,32 @@ impl Menu {
                     }
                 }
                 p.track(NET + around.shares.len());
+            }
+            Page::Address => {
+                let place = &facts.around.place;
+                let mut p = Panel::wide(&mut v, "Address", place_rows(place), "A choose  B back", 28);
+                match place.left {
+                    Some(left) => p.note("on trial", format_args!("{left} s left")),
+                    None => p.note(&plain(&facts.around.name), format_args!("{}", if place.has_cable { "" } else { "no cable" })),
+                }
+                for i in 0..place_rows(place) {
+                    let value = match i {
+                        0 => {
+                            let y = p.row(i, i == self.row, PLACE[i]);
+                            p.choice(i, y, format_args!("{}", if place.is_fixed { "by hand" } else { "DHCP" }));
+                            continue;
+                        }
+                        1 => &place.address,
+                        2 => &place.gateway,
+                        3 => &place.names,
+                        _ => {
+                            p.row(i, i == self.row, if place.left.is_some() { PLACE[i] } else { ASK_AGAIN });
+                            continue;
+                        }
+                    };
+                    let y = p.row(i, i == self.row, PLACE[i]);
+                    if value.is_empty() { p.faint(y, format_args!("none")) } else { p.value(y, format_args!("{value}")) }
+                }
             }
             Page::Share { share } => {
                 let one = facts.around.shares.get(share);
@@ -3311,7 +3397,7 @@ mod tests {
         let mut m = menu();
         for (sheet, keys, line) in [
             (Sheet::Open, &[Ok, Ok][..], "go Gal"), (Sheet::Open, &[Down, Ok, Down, Ok], "stop 'Kim'\\''s Game; rm x'"), (Sheet::Open, &[Ok, Up, Ok], "kill Gal"),
-            (Sheet::Network, &[Digit(2)], "ssh pair"), (Sheet::Network, &[Digit(5), Ok], "mount -k 'a b'"), (Sheet::Network, &[Digit(4), Down, Ok], "umount music"),
+            (Sheet::Network, &[Digit(2)], "ssh pair"), (Sheet::Network, &[Digit(6), Ok], "mount -k 'a b'"), (Sheet::Network, &[Digit(5), Down, Ok], "umount music"),
             (Sheet::Bluetooth, &[Digit(2)], "bluetooth pair"), (Sheet::Bluetooth, &[Digit(4), Down, Ok], "bluetooth remove 2"),
             (Sheet::Usb, &[Ok, Digit(4)], "home card"), (Sheet::Usb, &[Digit(2), Digit(4)], "home '/usb/MY DISK'"), (Sheet::Usb, &[Ok, Digit(5)], "bootdisk /usb/STICK"),
         ] {
@@ -3322,12 +3408,21 @@ mod tests {
         assert_eq!(open(&mut m, S, &f, Sheet::Network, &[Ok]), Some(Action::LetIn(false)));
         assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(3)]), m.page), (None, Page::Passes));
         // It is kept already, and one never is on a long way to an accident.
-        assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(4), Ok]), m.is_open()), (None, true));
-        for (sheet, keys, back) in [(Sheet::Open, &[Ok, Back][..], Page::Open), (Sheet::Bluetooth, &[Digit(3), Ok], Page::Bluetooth), (Sheet::Network, &[Digit(4), Back], Page::Network)] {
+        assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(5), Ok]), m.is_open()), (None, true));
+        for (sheet, keys, back) in [(Sheet::Open, &[Ok, Back][..], Page::Open), (Sheet::Bluetooth, &[Digit(3), Ok], Page::Bluetooth), (Sheet::Network, &[Digit(5), Back], Page::Network), (Sheet::Network, &[Digit(4), Back], Page::Network), (Sheet::Network, &[Digit(4), Down, Left], Page::Address)] {
             assert_eq!((open(&mut m, S, &f, sheet, keys), m.page), (None, back));
         }
+        // The address: what there is to do with it follows from how it stands.
+        for (is_fixed, left, lines) in [(false, None, &["ip set", "ip set", "ip set", "ip set", "ip renew"][..]), (true, None, &["ip dhcp", "ip set", "ip set", "ip set"]), (true, Some(9), &["ip dhcp", "ip set", "ip set", "ip set", "ip keep", "ip back"])] {
+            let near = Around { place: Near { is_fixed, left, ..Near::default() }, ..Around::default() };
+            let f = Facts { around: &near, ..facts("576i50") };
+            for (n, line) in (1..).zip(lines) {
+                assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(4), Digit(n)]), m.is_open()), (runs(line), false), "{line}");
+            }
+            assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(4), Digit(lines.len() as u8 + 1)]), m.is_open()), (None, true));
+        }
         // They have gone meanwhile.
-        for (sheet, keys) in [(Sheet::Open, &[Ok][..]), (Sheet::Bluetooth, &[Digit(4), Down]), (Sheet::Network, &[Digit(5)])] {
+        for (sheet, keys) in [(Sheet::Open, &[Ok][..]), (Sheet::Bluetooth, &[Digit(4), Down]), (Sheet::Network, &[Digit(6)])] {
             open(&mut m, S, &f, sheet, keys);
             assert_eq!((press(&mut m, S, &facts("576i50"), &[Ok]), m.is_open()), (None, true), "{sheet:?}");
         }

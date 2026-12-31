@@ -11,7 +11,7 @@ getrandom = "0.4"
 luneo-beam-home = { path = "../beam" }
 luneo-beam-remote = { path = "../remote" }
 luneo-beam-secure = { path = "../secure" }
-smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-raw", "socket-tcp", "socket-udp"] }
+smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-dhcpv4", "socket-raw", "socket-tcp", "socket-udp"] }
 
 [dev-dependencies]
 luneo-beam-tls = { path = "../tls" }

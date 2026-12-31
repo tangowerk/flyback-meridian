@@ -3,7 +3,7 @@
 use crate::{keys, shares};
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::task::Poll;
-use luneo_beam_home::{Door, Fault, Paired, World, places::{FOLDERS, HOST, HOSTS, KNOWN, LOGIN, PAIRED, PERMISSIONS, SHARES}};
+use luneo_beam_home::{Door, Fault, Paired, World, places::{FOLDERS, HOST, HOSTS, KNOWN, LOGIN, NETWORK, PAIRED, PERMISSIONS, SHARES}};
 use sunset::{KeyType, SignKey, ed25519_dalek::SigningKey};
 
 /// More would be another file.
@@ -69,6 +69,8 @@ impl Store {
                 self.asks = [SYSTEM, SSH, Ask::WriteList(SHARES, shares::write(&door.shares)), Ask::Replace(SHARES)].into();
             } else if core::mem::take(&mut door.passes.changed) {
                 self.asks = [SYSTEM, SSH, Ask::WriteList(PERMISSIONS, door.passes.text()), Ask::Replace(PERMISSIONS)].into();
+            } else if core::mem::take(&mut door.wired.changed) {
+                self.asks = [SYSTEM, Ask::WriteList(NETWORK, door.wired.kept.text()), Ask::Replace(NETWORK)].into();
             } else if core::mem::take(&mut door.air.changed) {
                 let text = door.air.paired.iter().map(|p| format!("{}\n", p.line)).collect();
                 self.asks = [SYSTEM, SSH, Ask::WriteList(PAIRED, text), Ask::Replace(PAIRED)].into();
@@ -157,12 +159,17 @@ impl Store {
             },
             Ask::Replace(path) => match world.replace(&new(path), path) {
                 Poll::Pending => return,
+                Poll::Ready(done) if *path == NETWORK => done.map(|()| self.log.push("net: address and name are on the card".into())),
                 Poll::Ready(done) => done.map(|()| self.log.push(format!("ssh: who {} is on the card", match *path { KNOWN => "may come in", HOSTS => "others are", SHARES => "has storage for us", PAIRED => "is paired", _ => "of the apps may do what" }))),
             },
         };
+        let is_network = matches!(ask, Ask::Replace(NETWORK));
         self.asks.pop_front();
         if let Err(why) = done {
             self.log.push(format!("ssh: the card: {why}"));
+            if self.asks.iter().any(|a| matches!(a, Ask::Replace(NETWORK))) || is_network {
+                world.door().wired.failed = Some(format!("{why}"));
+            }
             self.asks.clear();
             // Without a key of its own nobody can come.
             if self.host.is_none() {

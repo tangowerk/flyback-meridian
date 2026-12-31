@@ -190,6 +190,8 @@ const SAME: &[(&str, &str)] = &[
     ("fg", "go"),
     ("tracert", "traceroute"),
     ("host", "nslookup"),
+    ("ifconfig ipconfig route", "ip"),
+    ("dhclient udhcpc dhcpcd", "ip renew"),
     ("netcat", "nc"),
     ("settings", "set"),
     ("timezone", "zone"),
@@ -207,6 +209,7 @@ const SAME: &[(&str, &str)] = &[
 
 /// What others call it where it isn't quite the same: nobody is surprised by what it does here.
 pub const NEARLY: &[(&str, &str)] = &[
+    ("nmcli nmtui netplan iwconfig", "ip"),
     ("smbclient cifs samba smb nas net", "mount"),
     ("mkfs fdisk parted sfdisk diskpart", "format"),
     ("pause", "freeze"),
@@ -412,6 +415,10 @@ const GAMES: &[Command] = &[
 const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one\n-b speed  as slow as a modem with 300 to 115200 bits a second, and sounds like it";
 
 const NETWORK: &[Command] = &[
+    row("ip", "ip [get value | set [address/24 [gateway [names ...]]] | dhcp | renew | keep | back] [-k]", "the address in the network, or another one").words("get set dhcp renew keep back").how(NO_FILES)
+        .options("-k  with set and dhcp: keeps it at once, without a trial")
+        .examples("ip set 192.168.1.50/24 192.168.1.1\nip get address")
+        .more(&["ip shows how it stands: address, mask, gateway, servers for names, where it is from, and the cable. ip get says one of them for scripts: address mask gateway names from left link mac name.", "ip set gives it a fixed address, ip dhcp takes the one from the network again, ip renew asks there anew. ip set alone asks for all of it. Without a gateway it stays as it is, none means there is none.", "A new address is on trial for 2 minutes: ip keep keeps it, ip back ends it, and if nobody says anything the one before comes back by itself, also with a restart. So nobody is locked out who comes by SSH.", "What is kept stands in /system/network on the card. Without that file the address comes from the network."]),
     row("ssh", "ssh [-p port] user@name [command] | pair|on|off|remove n|hosts|key", "go to a computer, or let PCs in").how(FRONT).words("pair on off remove hosts key")
         .options("-p port  if it isn't 22\n-l user  the same as user@\n-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't")
         .examples("ssh kim@pc\nssh kim@pc df -h")
@@ -526,10 +533,10 @@ const DEVICE: &[Command] = &[
         .examples("uname -a\nuname -n"),
     row("ver", "ver", "which Beam this is, since when, and on what Pi").how(NO_FILES)
         .more(&["The name of the version, when it was built, the file it was started from (kernel8.img and kernelb.img take turns with each update), and the Raspberry Pi. uname -r has the bare version, for scripts."]),
-    row("hostname", "hostname [-I]", "what it is called in the network").how(NO_FILES)
-        .options("-I  its address")
-        .examples("hostname\nhostname -I")
-        .more(&["The name is in config.txt on the card: # name NAME"]),
+    row("hostname", "hostname [-I] [-r] [name]", "what it is called in the network, or a new name").how(NO_FILES)
+        .options("-I  its address\n-r  the name in config.txt again")
+        .examples("hostname\nhostname tv")
+        .more(&["Up to 32 letters, digits and hyphens. The new name holds at once and after each start; routers learn it when they give an address. Without one it is that of config.txt on the card: # name NAME"]),
     row("cal", "cal [-s] [-y] [[month] year]", "a calendar").how(NO_FILES)
         .options("-s  weeks begin with Sunday\n-y  the whole year\n!-m")
         .examples("cal\ncal 2 2027"),
