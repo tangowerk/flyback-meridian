@@ -117,7 +117,7 @@ It copies beside everything else: the line below the panes says how far it is, a
 this one, all, none, or only by newer ones. If a stick is pulled out in the middle, put it back and choose *Try again*; nothing is taken away from where it was before the copy is written and read. While a game is in front, the copying stands still, too.
 The sizes of folders come one after the other. A folder that has something in it is deleted only after a second question that says how much that is.
 
-On a screen of 40 columns there is one pane, and Tab shows the other. With a controller: A opens, B goes up, X marks, Y is the menu, and the shoulders change the side; it is *Files* in the menu *Apps*. In a terminal over SSH it is the same with the size of the terminal.
+On a screen of 40 columns there is one pane, and Tab shows the other. With a controller: A opens, B goes up, X marks, Y is the menu, and the shoulders change the side; it is *Files* in the menu *Apps*. In a terminal over SSH it is the same with the size of the terminal; if the connection breaks, it copies to the end what it has begun and then leaves.
 
 What the device starts from can't be changed or removed here. More about cards, USB disks and shares: [storage.md](storage.md).
 
