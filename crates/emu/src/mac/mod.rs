@@ -49,6 +49,7 @@ const FIRST_CD: usize = 3;
 const CDS: usize = 4;
 /// What an image has to be called, if it is no hard disk.
 const OF_CDS: [&str; 3] = ["ISO", "TOAST", "CDR"];
+const OF_DISKS: [&str; 2] = ["IMG", "HDA"];
 /// Pieces of 64 KB that are kept of each.
 const PIECES: usize = 32;
 
@@ -123,6 +124,8 @@ pub struct Mac {
     /// Where the next sample is behind the first that waits, in parts of the rate.
     at: u32,
     failed: Option<Progress>,
+    /// The hard disk beside a CD that it is started from.
+    beside: Option<String>,
     anew: Option<Progress>,
 }
 
@@ -142,6 +145,11 @@ fn is_cd(name: &str) -> bool {
 
 fn period() -> u64 {
     Mode::from_name(MODE).map_or(SECOND / 60, Mode::period_ns)
+}
+
+/// Whether the ROM can start from a CD: it has the driver for it on it, which the CD of a game doesn't need.
+fn has_driver(first: &[u8]) -> bool {
+    first.starts_with(b"ER") && first.get(16..18).is_some_and(|n| n != [0, 0])
 }
 
 /// The first four bytes of a ROM are the sum of all others.
@@ -169,7 +177,7 @@ impl Mac {
         let kept = core.cpu.bus.clock.kept;
         Ok(Self {
             core, file, memory, speed: SPEEDS[option(SPEED)], from_cd: option(START_FROM) == 1, is_soft: option(PICTURE) == 1, disk, cds: Vec::new(), asks: None, knows: [false; 3], time: 0, kept, keeps: (kept, 0), on: false, started: 0,
-            held: Keys::default(), is_caps: false, way: [0; 2], waited: 0, end: None, rest: 0, rate: 0, clock: 0, at: 0, failed: None, anew: None,
+            held: Keys::default(), is_caps: false, way: [0; 2], waited: 0, end: None, rest: 0, rate: 0, clock: 0, at: 0, failed: None, beside: None, anew: None,
         })
     }
 
@@ -177,6 +185,7 @@ impl Mac {
     fn set_cds(&mut self, names: &[(String, u64)]) {
         let mut found: Vec<_> = names.iter().filter(|(name, size)| is_cd(name) && *size >= 1 << 16).collect();
         found.sort_by_key(|(name, _)| *name != self.file);
+        self.beside = names.iter().map(|(name, _)| name).find(|name| OF_DISKS.iter().any(|e| has_ending(name, e))).cloned();
         if self.disk.is_none() && found.first().is_none_or(|(name, _)| *name != self.file) {
             self.failed = Some(Progress::Failed(format!("{} is gone", self.file)));
         }
@@ -324,6 +333,17 @@ impl Mac {
         if !self.on {
             if self.failed.is_some() || self.knows != [true; 3] || !self.disk.as_ref().is_none_or(Image::is_ready) {
                 return false;
+            }
+            if self.disk.is_none() && let Some(cd) = self.cds.first_mut() {
+                // Its ROM would only show a question mark, for ever.
+                let Some(first) = cd.image.serve(hard::Asked::Read { from: 0, len: SECTOR }) else { return false };
+                if first.is_ok_and(|first| !has_driver(&first)) {
+                    self.failed = Some(Progress::Failed(match &self.beside {
+                        Some(disk) => format!("There is no system on {}. Start {disk}: the CD is on its desktop then", self.file),
+                        None => format!("There is no system on {}. Put the image of a hard disk with one beside it, and start that", self.file),
+                    }));
+                    return false;
+                }
             }
             self.switch_on();
         }

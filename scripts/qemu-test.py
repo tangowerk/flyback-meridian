@@ -1313,9 +1313,12 @@ def through_time(what, qmp_path, wait, port):
         return at
 
     def still():
-        at = until("the game", bool)
-        while (now := (time.sleep(1), sprite(qmp_path, f"qemu-{name}"))[1]) != at:
-            at = now
+        # A slow computer shows few pictures: one second without a new one says nothing yet.
+        at, same = until("the game", bool), 0
+        while same < (3 if what == "forward" else 1):
+            time.sleep(1)
+            now = sprite(qmp_path, f"qemu-{name}")
+            at, same = now, same + 1 if now == at else 0
         return at
 
     def moved(*how):
@@ -1333,8 +1336,7 @@ def through_time(what, qmp_path, wait, port):
         return [int(v) for v in found[n - 1]]
 
     name = what
-    # Faster than time each press lasts for several pictures, more of them on a slow computer, and the sprite shall stay where it is seen.
-    right = ["=4f"] * (3 if what == "forward" else 10)
+    right = ["=4f"] * 10
     press("m0")
     assert wait("2 games and 4 ROMs read in"), "list not read"
     press("P", "o")
@@ -1350,7 +1352,8 @@ def through_time(what, qmp_path, wait, port):
         for i, switch in enumerate((["=4d+e3"], ["m", "@0.3", "F", "o"])):
             press(*switch, "@1")
             assert len(re.findall(line, wait.log())) == i + 1, "it ended by itself"
-            at = moved(*right)
+            # Faster than time a press lasts for many pictures, more of them on a slow computer: one there and one back, or it leaves the screen.
+            at = moved(["=4f", "=50"][i])
             press(*switch)
             pictures, _, shown = counted(line, i + 2)
             assert pictures > shown > 0, (pictures, shown)
