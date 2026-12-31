@@ -759,31 +759,40 @@ impl System {
         is_zip(name) && !self.can_load(name)
     }
 
-    /// Whether a file may be a game or something for an app: by its ending, and any .zip.
+    /// Whether a file may be a game or something for an app: by its ending, and any .zip. Of those with an ending that anything has ask `is_known_in`.
     pub fn is_known(name: &str) -> bool {
         // Asked for each of thousands of names in one turn: its ending is looked for once.
         let Some((_, ending)) = name.rsplit_once('.') else { return false };
         let is = |e: &str| ending.eq_ignore_ascii_case(e);
-        is("zip") || !is("dat") && System::ALL.iter().any(|s| s.endings().iter().any(|e| is(e.name)))
+        is("zip") || !OF_ANYTHING.iter().any(|e| is(e)) && System::ALL.iter().any(|s| s.endings().iter().any(|e| is(e.name)))
     }
 
     /// The first system for a file, by its ending. Endings may belong to more than one, and some to anything: with a path ask `of_path`.
     pub fn of_file(name: &str) -> Option<System> {
-        System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name) && !["dat", "bin"].iter().any(|e| has_ending(name, e)))
+        System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name) && !OF_ANYTHING.iter().any(|e| has_ending(name, e)))
     }
 
-    /// The system for the file at this path: that of its folder below `games`, on the card (also as `/card`), a stick or a share, if it can load it. A file in a
-    /// .zip has the path `FILE.zip/NAME`.
+    /// The same for files of a folder: what `of_folder` says of it is asked for once for all of them. A story with such an ending is looked into by the shell.
+    pub fn is_known_in(of: Option<System>, name: &str) -> bool {
+        System::is_known(name) || of.is_some_and(|s| !s.is_text() && s.can_load(name))
+    }
+
+    /// The system for the file at this path: that of its folder below `games`, if it can load it. A file in a .zip has the path `FILE.zip/NAME`.
     pub fn of_path(path: &str) -> Option<System> {
         if let Some(name) = app_of(path) {
             return System::alone(name);
         }
+        System::of_folder(path).filter(|s| s.can_load(path)).or_else(|| System::of_file(path))
+    }
+
+    /// The system in whose folder below `games` this is, or whose folder it is: on the card (also as `/card`), a stick or a share.
+    pub fn of_folder(path: &str) -> Option<System> {
         let path = path.trim_start_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
         let there = if ["usb", "net"].iter().any(|p| first.eq_ignore_ascii_case(p)) { rest.split_once('/').map_or("", |(_, there)| there) } else if first.eq_ignore_ascii_case("card") { rest } else { path };
         let mut parts = there.split('/');
-        let folder = parts.next().filter(|p| p.eq_ignore_ascii_case("games")).and(parts.next());
-        System::ALL.iter().copied().find(|s| s.can_load(path) && folder.is_some_and(|f| f.eq_ignore_ascii_case(s.folder()))).or_else(|| System::of_file(path))
+        let folder = parts.next().filter(|p| p.eq_ignore_ascii_case("games")).and(parts.next())?;
+        System::ALL.iter().copied().find(|s| folder.eq_ignore_ascii_case(s.folder()))
     }
 }
 
@@ -792,6 +801,9 @@ pub fn app_of(path: &str) -> Option<&str> {
     let (first, name) = path.trim_start_matches('/').split_once('/')?;
     first.eq_ignore_ascii_case("apps").then_some(name)
 }
+
+/// Endings that anything has: a file with one is only a game's in the folder of a system that can load it.
+const OF_ANYTHING: [&str; 2] = ["dat", "bin"];
 
 pub fn is_zip(name: &str) -> bool {
     has_ending(name, "zip")
@@ -816,9 +828,25 @@ mod tests {
 
     #[test]
     fn what_is_known_has_a_system_or_is_packed() {
-        let endings = System::ALL.iter().flat_map(|s| s.endings()).map(|e| e.name).chain(["zip", "ZIP", "dat", "Dat", "txt", "", "d64x"]);
+        let endings = System::ALL.iter().flat_map(|s| s.endings()).map(|e| e.name).chain(["zip", "ZIP", "dat", "Dat", "Bin", "txt", "", "d64x"]);
         for name in endings.flat_map(|e| [format!("a.b.{e}"), format!("A.{}", e.to_uppercase()), e.to_string(), format!("{e}.x")]) {
             assert_eq!(System::is_known(&name), System::of_file(&name).is_some() || is_zip(&name), "{name}");
+        }
+    }
+
+    /// A picture of a disk or a chip is no game, except where those of a system are that has them.
+    #[test]
+    fn endings_of_anything_count_in_their_folder() {
+        let known = |path: &str| {
+            let (folder, name) = path.rsplit_once('/').unwrap();
+            System::is_known_in(System::of_folder(folder), name)
+        };
+        for path in ["/games/vectrex/a.bin", "/card/Games/VECTREX/old/A.BIN", "/usb/STICK/games/vectrex/a.bin", "/net/nas/games/vectrex/a.bin", "/games/c64/a.prg", "/a.zip", "/home/a.vec"] {
+            assert!(known(path), "{path}");
+            assert!(is_zip(path) || System::of_path(path).is_some(), "{path}");
+        }
+        for path in ["/a.bin", "/home/a.bin", "/usb/STICK/a.bin", "/net/nas/a.bin", "/games/a.bin", "/games/c64/a.bin", "/usb/games/vectrex/a.bin", "/games/story/a.dat", "/games/vectrex/a.dat", "/games/vectrex/a.txt"] {
+            assert!(!known(path), "{path}");
         }
     }
 

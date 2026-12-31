@@ -4489,7 +4489,13 @@ def vectrex(turn, qmp_path, wait, port):
 
     probe, seen = "/games/vectrex/Probe.vec", "peek|/vectrex/memory|51329"
     if turn == 0:
-        ask(f"start|{probe}", 'Err(Other("vectrex.app is missing: update Beam again, or copy it into /apps"))')
+        for path in (probe, "/games/vectrex/Plain.bin"):
+            ask(f"start|{path}", 'Err(Other("vectrex.app is missing: update Beam again, or copy it into /apps"))')
+        # Anything has this ending: only in its folder it is a game.
+        ask("list|/games/vectrex", "")
+        listed = wait.log().rsplit("WORLD list|/games/vectrex = ", 1)[1].split("\n")[0]
+        assert "Plain.bin:Game:" in listed and "Probe.vec:Game:" in listed, listed
+        ask("entry|/games/Plain.bin", 'Ok("Entry { name: \\"Plain.bin\\", kind: File')
         return
     if turn == 1:
         ask("start|/apps/vectrex", 'Err(Other("')
@@ -4558,6 +4564,8 @@ def test_vectrex():
         (games := pathlib.Path(tmp, "games/vectrex")).mkdir(parents=True)
         (roms := pathlib.Path(tmp, "roms/vectrex")).mkdir(parents=True)
         shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games / "Probe.vec")
+        shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games / "Plain.bin")
+        shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games.parent / "Plain.bin")
         shutil.copy(ROOT / "crates/vectrex/programs/rom.bin", roms / "vectrex.rom")
         for turn in range(4):
             bring = [[games.parent], None, [roms.parent], []][turn]
