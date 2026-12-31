@@ -106,8 +106,10 @@ impl Port {
     }
 
     fn status(&self) -> u8 {
-        // Ready for a byte, nothing at the line, the sender has run dry.
-        (!self.came.is_empty()) as u8 | (self.was_zero as u8) << 1 | (self.waiting.is_none() as u8) << 2 | 0x40
+        // Ready for a byte, nothing at the line, the sender has run dry. A synchronous receiver still looks for the beginning of a frame: to
+        // LocalTalk that says that nobody else is sending.
+        let looks = (self.w[4] & 0xC == 0) as u8;
+        looks << 4 | (!self.came.is_empty()) as u8 | (self.was_zero as u8) << 1 | (self.waiting.is_none() as u8) << 2 | 0x40
     }
 }
 
