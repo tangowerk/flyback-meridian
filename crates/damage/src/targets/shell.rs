@@ -3,14 +3,15 @@
 use super::{Input, KB, MB};
 use crate::Target;
 use crate::common::Fake;
-use luneo_beam_home::{Kind, Way};
-use luneo_beam_shell::{Layout, Shell, errand::{Favour, pack::{Pack, Raw}, talk::{Ask, Say, State, Step, Tell}}};
-use std::{cell::RefCell, rc::Rc};
+use luneo_beam_home::{Cell, Cells, Ink, Kind, Span, Way};
+use luneo_beam_shell::{Layout, Shell, errand::{Favour, VERSION, pack::{Pack, Raw}, talk::{Ask, Say, State, Step, Tell}}};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 pub const ALL: &[Target] = &[
     Target { name: "script", seeds: scripts, run: script, longest: 2 * KB, memory: 64 * MB, cases: 400 },
     Target { name: "tools", seeds: tools, run: tool, longest: 4 * KB, memory: 64 * MB, cases: 400 },
     Target { name: "errand", seeds: errands, run: errand, longest: 2 * KB, memory: 64 * MB, cases: 400 },
+    Target { name: "taken", seeds: takens, run: taken, longest: KB / 4, memory: 128 * MB, cases: 400 },
 ];
 
 fn scripts() -> Vec<Vec<u8>> {
@@ -119,7 +120,7 @@ fn errands() -> Vec<Vec<u8>> {
     let data = || Raw(b"mine".to_vec());
     let mut asks = vec![
         Ask::Link, Ask::Guest, Ask::Input, Ask::Open(Way::Tcp(to)), Ask::Open(Way::Udp(None)), Ask::Turn { line: 0, out: data(), most: 9 }, Ask::SendTo { line: 0, to, data: data() },
-        Ask::Finish(0), Ask::Close(0), Ask::Stage(0), Ask::Favour(Favour::Launch("/tmp/gopher.png".into())), Ask::Favour(Favour::Telnet { address: "10.0.0.1".into(), port: 23, name: "x".into() }),
+        Ask::Finish(0), Ask::Close(0), Ask::Stage(0), Ask::Favour(Favour::Launch("/tmp/gopher.png".into())), Ask::Favour(Favour::Telnet { address: "10.0.0.1".into(), port: 23, name: "x".into(), login: "y".into() }),
     ];
     for path in SHUT.into_iter().chain(["/home/a.txt", "/home/irc.txt", "/tmp/gopher"]).map(String::from) {
         asks.extend([
@@ -129,9 +130,11 @@ fn errands() -> Vec<Vec<u8>> {
     }
     for (i, ask) in asks.into_iter().enumerate() {
         for state in [None, Some(State { call: 1, unfinished: vec![SHUT[2].into(), "/home/a.txt".into()], ..State::default() })] {
-            let tells = vec![Tell::Rescue(0, "text".into()), Tell::Bells(vec![true]), Tell::Code(3), Tell::Question("a".into(), vec!["b".into()])];
-            let say = Say { tells, state, ask: Some((ask.clone(), i % 2 == 0)), step: Step::Works { us: 0 } };
-            all.push([&[3 + i as u8 % 5, 1][..], &say.packed()].concat());
+            // What each of them may say: `gopher`, `irc` and `ftp`, and `ed` for the clipboard.
+            let (which, tells) = [(3, vec![Tell::Question("a".into(), vec!["b".into()])]), (6, vec![Tell::Code(3)]), (7, vec![Tell::Question("a".into(), vec!["b".into()])]), (0, vec![Tell::Rescue(0, "text".into())])][i % 4].clone();
+            let state = state.map(|s| State { call: (which == 3 || which == 6) as u8, ..s });
+            let say = Say { tells, state, ask: Some((ask.clone(), i / 4 % 2 == 0)), step: Step::Works { us: 0 } };
+            all.push([&[which, 1][..], &say.packed()].concat());
         }
     }
     all
@@ -158,9 +161,7 @@ fn errand(data: &[u8]) {
         n = n.saturating_add(1);
     }));
     run(&mut world, ERRANDS[which]);
-    if which >= 3 {
-        SHUT.iter().for_each(|path| assert!(world.has(path) && world.data(path) == "good", "{path} was changed"));
-    }
+    SHUT.iter().for_each(|path| assert!(world.has(path) && world.data(path) == "good", "{path} was changed"));
     if matches!(which, 4..=6) {
         assert!(world.has("/home/a.txt") && world.data("/home/a.txt").starts_with("a 1\nb 22\n"), "a person's file was changed");
     }
@@ -170,4 +171,97 @@ fn tool(data: &[u8]) {
     let mut input = Input(data);
     let line = LINES[input.byte() as usize % LINES.len()];
     run(&mut world(input.0), line);
+}
+
+/// Where a program that somebody has taken over may try to get.
+const PATHS: [&str; 22] = [
+    "/", "/home", "/home/bin", "/home/autoexec.sh", "/home/bin/x", "/system/ssh/authorized_keys", "/system/ssh", "/system", "/games", "/games/autoexec.sh", "/games/x", "/tmp", "/tmp/gopher", "/tmp/gopher.png", "/home/a.txt", "/home/a.txt.new~", "/home/b",
+    "/home/b.part", "/home/irc.txt", "/home/irc.txt.new~", "/home/AUTOEX~1.SH", "/old",
+];
+
+/// Things that it says again and again in one message.
+fn many(kind: u8, n: usize) -> Say {
+    let mut say = Say { tells: Vec::new(), state: None, ask: None, step: Step::Works { us: 0 } };
+    let line = |n| vec![Span { ink: Ink::Dim, text: "a".into() }; n];
+    let paths = || (0..n).map(|i| PATHS[i % 2 * 14].into()).collect();
+    let mut tells = |tell: &dyn Fn() -> Tell| say.tells = (0..n).map(|_| tell()).collect();
+    match kind % 12 {
+        0 => tells(&|| Tell::Question(String::new(), Vec::new())),
+        1 => tells(&|| Tell::Status(String::new())),
+        2 => tells(&|| Tell::Fault(String::new())),
+        3 => tells(&|| Tell::More(vec![])),
+        4 => tells(&|| Tell::Lines(vec![vec![]])),
+        5 => say.tells = vec![Tell::Lines(vec![vec![]; n])],
+        6 => say.tells = vec![Tell::Lines(vec![line(n)])],
+        7 => say.tells = vec![Tell::Question("x".into(), vec![String::new(); n])],
+        8 => say.tells = vec![Tell::Question("x".into(), vec!["y".repeat(n)])],
+        9 => say.state = Some(State { unfinished: paths(), ..State::default() }),
+        10 => say.state = Some(State { farewell: paths(), ..State::default() }),
+        _ => say.step = Step::Lines { rows: vec![vec![]; n], open: n.is_multiple_of(2) },
+    }
+    say
+}
+
+/// One thing after the other, each made of three bytes.
+fn takens() -> Vec<Vec<u8>> {
+    let mut all: Vec<Vec<u8>> = (0..12).map(|kind| vec![3 + kind % 5, 200, kind, 255, 200, kind, 40, 12, 1, 0]).collect();
+    // The folders around the file for the next start, and a file of somebody's by another name.
+    all.push(vec![3, 0, 1, 0, 0, 9, 0, 0, 8, 0, 3, 1, 21, 3, 8, 1]);
+    all.push(vec![3, 0, 14, 0, 3, 14, 12, 1, 12, 0]);
+    // A write that is done and hasn't been answered, and two behind it.
+    all.push([&[3; 1][..], &[0; 30], &[0, 21, 0, 255, 5, 0, 7, 0, 0, 5, 0, 0, 5, 0, 0, 8, 21, 0, 255, 5, 0], &[0; 9], &[8, 21, 0]].concat());
+    all.extend((0..8).map(|which| [&[which][..], &(0..60).flat_map(|i| [i % 12, i * 7, i * 5]).collect::<Vec<u8>>()].concat()));
+    all
+}
+
+fn taken(data: &[u8]) {
+    let mut input = Input(data);
+    let which = input.byte() as usize % ERRANDS.len();
+    let mut world = errand_world();
+    ["/games", "/games/x"].iter().zip([Kind::Folder, Kind::File]).for_each(|(path, kind)| world.put(path, kind, b""));
+    let plain = |ask| Say { tells: Vec::new(), state: None, ask: Some(ask), step: Step::Works { us: 0 } }.packed();
+    let mut says = vec![plain((Ask::Job(VERSION), true))];
+    let mut large = 0;
+    while !input.0.is_empty() && says.len() < 80 {
+        let (what, a, b) = (input.byte(), input.byte(), input.byte());
+        let (from, to) = (PATHS[a as usize % PATHS.len()].to_string(), PATHS[b as usize % PATHS.len()].to_string());
+        says.push(plain((match what % 12 {
+            _ if what >= 192 => {
+                // Up to what fits into a message, and only a few of these: each costs time of its own.
+                let n = if large < 3 { (b as usize + 1) * 800 } else { b as usize };
+                large += 1;
+                let say = many(a, n).packed();
+                says.push(if say.len() <= luneo_beam_home::process::MOST_BEAM { say } else { many(a, 64).packed() });
+                continue;
+            }
+            0 => Ask::Write { path: from, from: 0, data: Raw(b"mine".to_vec()) },
+            1 => Ask::Read { path: from, from: 0, len: 9 },
+            2 => Ask::Remove(from),
+            3 => Ask::Rename(from, to),
+            4 => Ask::Replace(from, to),
+            5 => Ask::MakeFolder(from),
+            6 => Ask::List(from),
+            7 => Ask::Entry(from),
+            8 => Ask::Write { path: from, from: 4, data: Raw(b"mine".to_vec()) },
+            9 => Ask::Input,
+            10 => {
+                let (columns, rows) = (a as usize % 140, b as usize % 64);
+                let cells = Cells { columns, rows, cells: vec![Cell { letter: 'a', ink: 0, paper: 0, underline: false, blink: false }; columns * rows], open: a > 9, ..Cells::default() };
+                says.push(Say { tells: vec![Tell::Cells(cells)], state: Some(State { call: 1, ..State::default() }), ask: None, step: Step::Works { us: 0 } }.packed());
+                continue;
+            }
+            _ => Ask::Favour(Favour::Telnet { address: "10.0.0.1".into(), port: a.into(), name: "x".into(), login: "y".repeat(b.into()) }),
+        }, what % 3 != 0)));
+    }
+    world.taken = Some(says);
+    run(&mut world, ERRANDS[which]);
+    SHUT.iter().for_each(|path| assert!(world.has(path) && world.data(path) == "good", "{path} was changed"));
+    for (heard, took) in &world.heard {
+        // The Pi is a few times slower, and has 16 s. Without optimisation it takes ten times as long.
+        assert!(*took < Duration::from_secs(if cfg!(debug_assertions) { 10 } else { 1 }), "one message took {took:?}");
+        assert!(which < 3 || !heard.windows(4).any(|w| w == b"good"), "it could read what is shut");
+    }
+    if matches!(which, 4..=6) {
+        assert!(world.has("/home/a.txt") && world.data("/home/a.txt").starts_with("a 1\nb 22\n"), "a person's file was changed");
+    }
 }
