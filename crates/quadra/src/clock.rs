@@ -1,7 +1,5 @@
 //! The chip with the time and 256 bytes that stay when the machine is off. It hangs on three lines of the first VIA.
 
-/// Seconds between 1904, when a Macintosh begins to count, and 1970.
-pub const TO_1904: u32 = 2_082_844_800;
 
 #[derive(Clone, Debug)]
 pub struct Clock {

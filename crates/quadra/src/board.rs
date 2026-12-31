@@ -153,6 +153,8 @@ impl Board {
             self.via2.ifr |= via::CB1;
         }
         // As long as they want something: these two are levels, not pulses.
+        // Neither is kept: the ROM sees by the request for bytes whether a drive has answered, and System 7.5 never takes the interrupt back.
+        self.via2.ifr &= !(via::CA2 | via::CB2);
         self.via2.ifr |= if self.scsi.interrupts() { via::CB2 } else { 0 } | if self.scsi.wants() { via::CA2 } else { 0 };
         self.level = if self.serial.interrupts() { 4 } else if self.via2.interrupts() { 2 } else { self.via1.interrupts() as u8 };
     }
@@ -237,7 +239,7 @@ impl Bus for Board {
             0..0x4000_0000 | VRAM_AT..VIDEO_AT => Some(0),
             IS_AT.. if at < 0x6000_0000 => Some(IS << (8 * (at & 3)) >> shift),
             0x5000_0000..0x6000_0000 => match at & 0x3_FFFF {
-                a @ 0xE000..0xE100 => Some(self.memory[a as usize / 4 & 63] << (8 * (at & 3)) >> shift),
+                a @ 0xE000..0xE100 => Some(self.memory[(a as usize / 4) & 63] << (8 * (at & 3)) >> shift),
                 a @ 0x1_8000..0x1_A000 => Some(self.glue[a as usize >> 8 & 31] << (8 * (at & 3)) >> shift),
                 0x1_0100..0x1_0200 => {
                     // The fast way: nobody answers when there is nothing to fetch.
@@ -267,7 +269,7 @@ impl Bus for Board {
             0..0x5000_0000 | VRAM_AT..VIDEO_AT => Some(()),
             0x5000_0000..0x6000_0000 => match at & 0x3_FFFF {
                 a @ 0xE000..0xE100 => {
-                    self.memory[a as usize / 4 & 63] = value;
+                    self.memory[(a as usize / 4) & 63] = value;
                     Some(())
                 }
                 a @ 0x1_8000..0x1_A000 => {

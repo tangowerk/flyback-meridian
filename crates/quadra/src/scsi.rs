@@ -51,6 +51,12 @@ pub struct Scsi {
     asked: Option<Asked>,
     /// The processor moves bytes the fast way, up to the count.
     is_moving: bool,
+    /// They still belong to the choice of the drive: a message and the command.
+    is_choosing: bool,
+    /// They come from the drive: through the queue, which is as full as it can be. The count says how many the drive has still to send.
+    is_coming: bool,
+    /// What the bus was about when that began.
+    before: u8,
     /// An interrupt comes then, with these bits.
     later: Option<(u64, u8)>,
 }
@@ -84,7 +90,7 @@ impl Scsi {
 
     /// There is something to fetch or room for something, for the fast way.
     pub fn wants(&self) -> bool {
-        self.is_moving && (self.phase != DATA_IN || !self.data.is_empty())
+        self.is_moving && if self.is_coming { !self.fifo.is_empty() } else { self.count > 0 && self.phase & 1 == 0 }
     }
 
     pub fn next(&self) -> u64 {
@@ -181,25 +187,64 @@ impl Scsi {
         self.soon(now, if before == MESSAGE_IN { DONE } else { SERVICE });
     }
 
-    /// Another byte went the fast way.
+    /// While bytes go the fast way to a drive, the queue is emptied as well, and first.
+    fn drain(&mut self, now: u64) {
+        while self.is_moving
+            && self.phase & 1 == 0
+            && let Some(v) = self.fifo.pop_front()
+        {
+            let before = self.phase;
+            self.give(v);
+            self.look_at_end(before, now);
+        }
+    }
+
+    /// Another byte went. Is it the last one?
+    fn look_at_end(&mut self, before: u8, now: u64) {
+        let goes_on = self.phase == before || self.is_choosing && self.phase == COMMAND;
+        if self.count == 0 && self.fifo.is_empty() || !goes_on || self.asked.is_some() {
+            let choosing = core::mem::take(&mut self.is_choosing);
+            self.is_moving = false;
+            if choosing {
+                self.step = if self.phase == COMMAND && self.asked.is_none() { 2 } else { 4 };
+            }
+            self.soon(now, if choosing { DONE | SERVICE } else if before == MESSAGE_IN { DONE } else { SERVICE });
+        }
+    }
+
     fn moved(&mut self, before: u8, now: u64) {
         self.count -= 1;
         if self.count == 0 {
             self.status |= COUNTED;
         }
-        if self.count == 0 || self.phase != before || self.asked.is_some() {
-            self.is_moving = false;
-            self.soon(now, if before == MESSAGE_IN { DONE } else { SERVICE });
+        self.look_at_end(before, now);
+    }
+
+    /// The other way: the queue takes what the drive has. It is over when the processor has fetched the last byte.
+    fn fill(&mut self, now: u64) {
+        while self.count > 0
+            && self.fifo.len() < ROOM
+            && self.phase == self.before
+            && let Some(v) = self.take()
+        {
+            self.fifo.push_back(v);
+            self.count -= 1;
+            if self.count == 0 {
+                self.status |= COUNTED;
+            }
+        }
+        // They are fetched in pairs: a last single one stays in the queue.
+        if self.fifo.len() < 2 {
+            (self.is_moving, self.is_coming) = (false, false);
+            self.soon(now, if self.before == MESSAGE_IN { DONE } else { SERVICE });
         }
     }
 
     pub fn read_fast(&mut self, now: u64) -> Option<u8> {
-        if !self.wants() || self.phase & 1 == 0 {
-            return self.fifo.pop_front();
+        let v = self.fifo.pop_front();
+        if self.is_moving && self.is_coming {
+            self.fill(now);
         }
-        let before = self.phase;
-        let v = self.take();
-        self.moved(before, now);
         v
     }
 
@@ -243,7 +288,10 @@ impl Scsi {
         match reg {
             0 => self.start = self.start & 0xFF00 | v as u16,
             1 => self.start = self.start & 0xFF | (v as u16) << 8,
-            2 if self.fifo.len() < ROOM => self.fifo.push_back(v),
+            2 if self.fifo.len() < ROOM => {
+                self.fifo.push_back(v);
+                self.drain(now);
+            }
             2 => self.status |= GROSS,
             3 => self.command(v, now),
             4 => self.target = v & 7,
@@ -270,7 +318,7 @@ impl Scsi {
             1 => self.fifo.clear(),
             2 => self.restart(),
             3 => {
-                (self.chosen, self.asked, self.is_moving, self.phase) = (None, None, false, 0);
+                (self.chosen, self.asked, self.is_moving, self.is_choosing, self.is_coming, self.phase) = (None, None, false, false, false, 0);
                 self.data.clear();
                 if self.config[0] & 0x40 == 0 {
                     self.soon(now, RESET);
@@ -278,7 +326,12 @@ impl Scsi {
             }
             0x10 if self.chosen.is_some() => {
                 if v & 0x80 != 0 {
-                    self.is_moving = true;
+                    (self.is_moving, self.is_coming, self.before) = (true, self.phase & 1 != 0, self.phase);
+                    if self.is_coming {
+                        self.fill(now);
+                    } else {
+                        self.drain(now);
+                    }
                 } else {
                     self.move_slowly(now);
                 }
@@ -310,7 +363,7 @@ impl Scsi {
                 self.soon(now, SERVICE);
             }
             0x1A | 0x1B => {}
-            0x41..=0x43 | 0x46 => self.choose(v & 0x7F, now),
+            0x41..=0x43 | 0x46 => self.choose(v, now),
             0x44 | 0x45 => {}
             _ => {
                 self.interrupt |= ILLEGAL;
@@ -330,8 +383,12 @@ impl Scsi {
             return;
         }
         self.chosen = Some(self.target);
-        self.phase = if how == 0x41 { COMMAND } else { MESSAGE_OUT };
+        self.phase = if how & 0x7F == 0x41 { COMMAND } else { MESSAGE_OUT };
         self.step = 0;
+        if how & 0x80 != 0 {
+            (self.is_moving, self.is_choosing, self.is_coming) = (true, true, false);
+            return self.drain(now);
+        }
         if how != 0x41 {
             if self.fifo.pop_front().is_some() {
                 self.phase = COMMAND;

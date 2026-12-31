@@ -40,7 +40,7 @@ impl Video {
                 self.step();
                 v as u32
             }
-            _ => self.regs[at as usize / 4 & 255],
+            _ => self.regs[(at as usize / 4) & 255],
         }
     }
 
@@ -52,7 +52,7 @@ impl Video {
     }
 
     pub fn write(&mut self, at: u32, v: u32) {
-        self.regs[at as usize / 4 & 255] = v;
+        self.regs[(at as usize / 4) & 255] = v;
         match at {
             0x10C => self.flags &= !4,
             0x110 => self.flags &= !2,

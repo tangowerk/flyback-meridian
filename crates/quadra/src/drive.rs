@@ -129,7 +129,9 @@ impl Drive {
                 None => self.fail(NO_FIELD),
             },
             0x43 if self.is_cd => {
-                let data = self.contents(c[1] & 2 != 0, c[6]);
+                // Which list: newer drives have it in the third byte, older ones in the last.
+                let kind = if c[2] & 15 != 0 { c[2] & 15 } else { c[9] >> 6 };
+                let data = self.contents(c[1] & 2 != 0, c[6], kind);
                 Self::cut(data, short(7))
             }
             0x42 if self.is_cd => {
@@ -231,7 +233,7 @@ impl Drive {
             one(14, &[4, 0, 0, 0, 0, 75, 1, 255, 2, 255, 0, 0, 0, 0]);
             known = true;
         }
-        if !self.is_cd && (all || page == 0x30) {
+        if all || page == 0x30 {
             one(0x30, b"APPLE COMPUTER, INC   ");
             known = true;
         }
@@ -240,18 +242,25 @@ impl Drive {
     }
 
     /// Of the CD: one track with data.
-    fn contents(&self, msf: bool, first: u8) -> Vec<u8> {
-        let place = |block: u32| {
-            let f = block + 150;
-            if msf { [0, (f / 4500) as u8, (f / 75 % 60) as u8, (f % 75) as u8] } else { block.to_be_bytes() }
-        };
+    fn contents(&self, msf: bool, first: u8, kind: u8) -> Vec<u8> {
+        let time = |block: u32| [0, ((block + 150) / 4500) as u8, ((block + 150) / 75 % 60) as u8, ((block + 150) % 75) as u8];
+        let place = |block: u32| if msf { time(block) } else { block.to_be_bytes() };
+        let end = (self.sectors / 4) as u32;
         let mut data = alloc::vec![0, 0, 1, 1];
-        if first <= 1 {
+        if kind == 2 {
+            // As it stands on the disc: the first track, the last one, the end, and every track.
+            for (point, at) in [(0xA0, [0, 1, 0, 0]), (0xA1, [0, 1, 0, 0]), (0xA2, time(end)), (1, time(0))] {
+                data.extend([1, 0x14, 0, point, 0, 0, 0]);
+                data.extend(at);
+            }
+        } else if kind == 1 || first <= 1 {
             data.extend([0, 0x14, 1, 0]);
             data.extend(place(0));
         }
-        data.extend([0, 0x14, 0xAA, 0]);
-        data.extend(place((self.sectors / 4) as u32));
+        if kind == 0 {
+            data.extend([0, 0x14, 0xAA, 0]);
+            data.extend(place(end));
+        }
         data[1] = data.len() as u8 - 2;
         data
     }
