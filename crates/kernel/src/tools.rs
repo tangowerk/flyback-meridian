@@ -9,7 +9,7 @@
 //!
 //! Memory is given in units of 64 KB, and a byte for each says who has it. So whatever happens to a tool, all of it comes back.
 
-use crate::{cores, heap::TOOLS, gic::Masked, mmu, post, println, record, rng, time};
+use crate::{cores, heap::{self, TOOLS}, gic::Masked, mmu, post, println, record, rng, time};
 use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::cell::UnsafeCell;
 use core::ptr::null_mut;
@@ -25,6 +25,8 @@ const UNITS: usize = (TOOLS.end - TOOLS.start) / UNIT;
 const SLICE_US: u64 = 8_000;
 /// After this long without core 3 a picture is made without that core.
 const WAITS_US: u64 = 100_000;
+/// Of the kernel's memory: what is never kept for them. A large game with all that is read for it needs less.
+const LEFT: usize = 32 << 20;
 /// Their numbers begin here, so that nobody takes them for games.
 const FIRST: u32 = 1000;
 
@@ -172,6 +174,10 @@ impl Host for Room {
 
     fn micros(&self) -> u64 {
         time::micros()
+    }
+
+    fn spare(&self) -> usize {
+        heap::kernel_free().saturating_sub(LEFT)
     }
 }
 

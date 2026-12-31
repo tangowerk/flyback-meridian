@@ -183,7 +183,7 @@ impl Process {
             // FAT knows no links.
             36 | 37 => Err(errno::PERM.into()),
             38 | 276 => self.rename(host, a, b, c, d),
-            46 => self.ftruncate(a, b),
+            46 => self.ftruncate(host, a, b),
             48 | 439 => {
                 let path = self.path(host, a, b)?;
                 self.look(&path, c & 2 != 0).map(|_| 0)
@@ -446,7 +446,7 @@ impl Process {
             let (size, have) = (*size, piece.len() as u64);
             let wants_all = flags & EMPTY == 0 && size <= MOST_KEPT as u64 && size > 0;
             if wants_all {
-                if !self.files.has_room((size - have) as usize) {
+                if self.reply.is_none() && !self.files.has_room((size - have) as usize, host.spare()) {
                     self.files.drop_image(i);
                     return Err(errno::NOMEM.into());
                 }
@@ -687,6 +687,9 @@ impl Process {
         let Kind::Folder { path, entries } = &self.files.open(n)?.kind else { return Err(errno::NOTDIR.into()) };
         if entries.is_none() {
             let path = path.clone();
+            if self.reply.is_none() && !(self.files.may_list() && host.spare() > 0) {
+                return Err(errno::NOMEM.into());
+            }
             let Reply::Entries(mut all) = self.asks(|| Want::List(path))? else { return Err(errno::IO.into()) };
             let own = |name: &str| Entry { name: name.into(), kind: crate::Kind::Folder, size: 0, time: 0 };
             all.splice(0..0, [own("."), own("..")]);
@@ -745,14 +748,14 @@ impl Process {
         Ok(to)
     }
 
-    fn ftruncate(&mut self, n: u64, size: u64) -> Got {
+    fn ftruncate(&mut self, host: &dyn Host, n: u64, size: u64) -> Got {
         let open = self.files.open(n)?;
         let Kind::File(i) = open.kind else { return Err(errno::INVAL.into()) };
         if !open.writes {
             return Err(errno::INVAL.into());
         }
         let size = usize::try_from(size).ok().filter(|s| *s <= MOST_KEPT).ok_or(errno::FBIG)?;
-        if !self.files.has_room(size) {
+        if !self.files.has_room(size, host.spare()) {
             return Err(errno::NOSPC.into());
         }
         let Data::Whole { data, changed } = &mut self.files.image(i)?.data else { return Err(errno::FBIG.into()) };
@@ -828,6 +831,7 @@ impl Process {
         let path = image.path.clone();
         let Reply::Bytes(bytes) = self.asks(|| Want::Read { path, from: start, len: PIECE.min((size - start) as usize) })? else { return Err(errno::IO.into()) };
         let out = cut(&bytes, at - start);
+        self.files.make_way(i);
         if let Data::Far { from, piece, .. } = &mut self.files.image(i)?.data {
             (*from, *piece) = (start, bytes);
         }
@@ -935,7 +939,7 @@ impl Process {
             Kind::File(i) => {
                 let size = self.files.image(i)?.size();
                 let from = if appends { size } else { from };
-                self.make_room(i, from, most)?;
+                self.make_room(host, i, from, most)?;
                 let bytes = self.gather(host, pieces, most)?;
                 let len = bytes.len();
                 let now = self.now(host);
@@ -972,10 +976,10 @@ impl Process {
     }
 
     /// So that these bytes can be written there: a file that gets too large to be kept goes to the card in pieces from then on.
-    fn make_room(&mut self, i: usize, from: u64, len: usize) -> Got<()> {
+    fn make_room(&mut self, host: &dyn Host, i: usize, from: u64, len: usize) -> Got<()> {
         const FLOWS: usize = 256 << 10;
         let answered = self.reply.is_some();
-        let roomy = self.files.has_room(len);
+        let roomy = self.files.has_room(len, host.spare());
         let image = self.files.image(i)?;
         let size = image.size();
         if let Data::Whole { data, .. } = &mut image.data {

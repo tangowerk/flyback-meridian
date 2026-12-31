@@ -7,11 +7,12 @@ struct Memory {
     units: Vec<Option<Vec<u8>>>,
     places: BTreeMap<usize, (u16, Rights)>,
     now: u64,
+    spare: usize,
 }
 
 impl Memory {
     fn new(units: usize) -> Self {
-        Self { units: vec![None; units], places: BTreeMap::new(), now: 5_000_000 }
+        Self { units: vec![None; units], places: BTreeMap::new(), now: 5_000_000, spare: 64 << 20 }
     }
 
     fn at(&mut self, at: u64) -> &mut u8 {
@@ -51,6 +52,9 @@ impl Host for Memory {
     }
     fn micros(&self) -> u64 {
         self.now
+    }
+    fn spare(&self) -> usize {
+        self.spare
     }
 }
 
@@ -340,6 +344,41 @@ fn large_files_go_in_pieces() {
     b.write(n, b"line\n");
     assert_eq!(b.with(57, &[n as u64], [Reply::Done]).1, [Want::More { path: "/home/log".into(), from: 50 << 20, behind: true, data: b"line\n".into(), last: true }]);
     assert_eq!(b.open("log", 2, [file(50 << 20)]), -27);
+}
+
+/// What is kept for it is the kernel's memory, which must never run out.
+#[test]
+fn what_is_kept_for_it_has_an_end() {
+    let folder = || Reply::Entry(Entry { name: "d".into(), kind: Kind::Folder, size: 0, time: 0 });
+    let names = |n: usize| Reply::Entries((0..n).map(|i| Entry { name: format!("{i}"), kind: Kind::File, size: 0, time: 0 }).collect());
+    let list = |b: &mut Bench, n: i64, names: Vec<Reply>| {
+        b.put(SPARE + 0x2000, &[0]);
+        b.with(61, &[n as u64, SPARE + 0x2000, 1000], names).0
+    };
+    // One folder may be large, and several small ones may be open, but not many large ones.
+    let mut b = Bench::new();
+    let all: Vec<i64> = (0..6).map(|_| b.open("d", 0x4000, [folder()])).collect();
+    assert!(list(&mut b, all[0], vec![names(10)]) > 0 && list(&mut b, all[1], vec![names(30_000)]) > 0);
+    assert_eq!(list(&mut b, all[2], vec![]), -12);
+    assert!(list(&mut b, all[1], vec![]) > 0);
+    assert_eq!(b.ask(57, &[all[1] as u64]), 0);
+    assert!(list(&mut b, all[2], vec![names(10)]) > 0);
+    b.m.spare = 0;
+    assert_eq!(list(&mut b, all[3], vec![]), -12);
+    // Of the files that it reads only so many have their last piece here: the others are asked for again.
+    let mut b = Bench::new();
+    let n: Vec<i64> = (0..100).map(|i| b.open(&format!("f{i}"), 0, [file(1 << 20)])).collect();
+    let piece = || [Reply::Bytes(vec![1; 64 << 10])];
+    for n in &n {
+        assert_eq!(b.with(63, &[*n as u64, SPARE, 10], piece()).0, 10);
+    }
+    assert_eq!((b.ask(63, &[n[99] as u64, SPARE, 10]), b.with(63, &[n[0] as u64, SPARE, 10], piece()).0), (10, 10));
+    // No new file grows while the kernel has too little itself.
+    let mut b = Bench::new();
+    let n = b.open("new", 1 | CREATE | EMPTY, [Reply::Done]);
+    assert_eq!(b.write(n, b"some"), 4);
+    b.m.spare = 1000;
+    assert_eq!((b.ask(46, &[n as u64, 2000]), b.ask(46, &[n as u64, 500])), (-28, 0));
 }
 
 #[test]

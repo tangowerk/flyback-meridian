@@ -44,6 +44,8 @@ pub trait Host {
     fn unmap(&mut self, place: usize);
     /// Of a clock that only grows.
     fn micros(&self) -> u64;
+    /// Bytes that may still be kept here for tools: what the kernel can do without.
+    fn spare(&self) -> usize;
 }
 
 /// What the processor has of a tool that doesn't run right now. The kernel's assembler knows where each of them is.
