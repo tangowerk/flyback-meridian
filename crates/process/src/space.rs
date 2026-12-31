@@ -86,10 +86,6 @@ impl Space {
         }
     }
 
-    pub fn rights(&self, place: usize) -> Rights {
-        self.pages[place].rights
-    }
-
     /// Without looking at rights, and not to be seen by the tool until `show`.
     pub fn fill(&mut self, host: &mut dyn Host, mut from: usize, mut bytes: &[u8]) -> Result<(), Wrong> {
         while !bytes.is_empty() {

@@ -1163,6 +1163,7 @@ dependencies = [
  "beam-app",
  "luneo-beam-app",
  "luneo-beam-pictures",
+ "luneo-beam-process",
  "luneo-beam-proto",
  "luneo-beam-systems",
  "luneo-beam-update",

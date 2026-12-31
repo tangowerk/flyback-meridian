@@ -19,6 +19,7 @@ path = "src/beam_app/main.rs"
 beam-app = { path = "../beam-app", default-features = false }
 luneo-beam-app = { path = "../app" }
 luneo-beam-pictures = { path = "../pictures" }
+luneo-beam-process = { path = "../process" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-systems = { path = "../systems" }
 luneo-beam-update = { path = "../update" }

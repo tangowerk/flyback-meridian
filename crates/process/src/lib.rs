@@ -22,7 +22,7 @@ mod files;
 mod noise;
 mod space;
 
-pub use elf::{Error, MOST_FILE, is_program};
+pub use elf::{Error, MOST_FILE, check, is_program};
 pub use space::{BASE, PLACES, Rights, UNIT};
 
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
@@ -181,6 +181,9 @@ pub enum Next {
     /// Somebody has to look at it: `end`, `want` and `news`.
     Stop,
 }
+
+/// Where a program lies that is linked to a fixed address.
+pub const PLACE: u64 = (space::BASE + space::PROGRAM * space::UNIT) as u64;
 
 /// Bytes that it may say before somebody has taken them.
 const MOST_SAID: usize = 64 << 10;

@@ -6,9 +6,14 @@
 //! beam-app link                             prints link.ld
 //! beam-app check FILE [--shots FOLDER N,N]  what Beam thinks of a file. With qemu-aarch64 it runs, too, and these of its pictures are written
 //!
+//! beam-app new --c FOLDER                   the same for a program of the shell, in C (docs/tools.md); --rust: in Rust
+//! beam-app cc ...                           a C compiler for those: make CC="beam-app cc"
+//! beam-app build and check take their folders and files, too.
+//!
 //! build and pack: `--data FILE` puts a file of any size behind the program, which the app reads in pieces (`DATA`).
 
 mod pack;
+mod program;
 mod trial;
 
 use std::error::Error;
@@ -37,6 +42,9 @@ fn main() {
 }
 
 fn run() -> Result<()> {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "cc") {
+        return program::cc(std::env::args_os().skip(2).collect());
+    }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut take = |name: &str, n: usize| -> Result<Option<Vec<String>>> {
         let Some(at) = args.iter().position(|a| a == name) else { return Ok(None) };
@@ -48,6 +56,7 @@ fn run() -> Result<()> {
     let (out, data, shots, local) = (take("--out", 1)?, take("--data", 1)?, take("--shots", 2)?, take("--local", 1)?);
     let path = |of: &Option<Vec<String>>| of.as_ref().map(|v| PathBuf::from(&v[0]));
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["new", how @ ("--c" | "--rust"), folder] => program::new(Path::new(folder), how == "--rust"),
         ["new", folder] => new(Path::new(folder), path(&local)),
         ["build"] => build(Path::new("."), path(&out), path(&data)),
         ["build", folder] => build(Path::new(folder), path(&out), path(&data)),
@@ -57,8 +66,8 @@ fn run() -> Result<()> {
             Ok(())
         }
         ["check", file] => check(Path::new(file), shots),
-        _ => Err("usage: beam-app new FOLDER | build [FOLDER] [--out FILE] [--data FILE] | pack FOLDER PROGRAM [--out FILE] [--data FILE] | link | \
-                  check FILE [--shots FOLDER N,N,...]".into()),
+        _ => Err("usage: beam-app new [--c|--rust] FOLDER | build [FOLDER] [--out FILE] [--data FILE] | pack FOLDER PROGRAM [--out FILE] [--data FILE] | link | \
+                  check FILE [--shots FOLDER N,N,...] | cc ...".into()),
     }
 }
 
@@ -104,8 +113,11 @@ fn cargo(folder: &Path) -> Command {
 }
 
 fn build(folder: &Path, out: Option<PathBuf>, data: Option<PathBuf>) -> Result<()> {
+    if data.is_none() && program::is_one(folder) {
+        return program::build(folder, out);
+    }
     if !folder.join("app.txt").is_file() || !folder.join("Cargo.toml").is_file() {
-        return Err(format!("{}: not the folder of an app: there is no app.txt or no Cargo.toml (beam-app new makes one)", folder.display()).into());
+        return Err(format!("{}: not the folder of an app or a program (beam-app new makes one)", folder.display()).into());
     }
     let libraries = Command::new("rustc").current_dir(folder).args(["--print", "target-libdir", "--target", TARGET]).output().map_err(|_| "Rust isn't installed: https://rustup.rs")?;
     if !Path::new(String::from_utf8_lossy(&libraries.stdout).trim()).is_dir() {
@@ -143,6 +155,9 @@ fn build(folder: &Path, out: Option<PathBuf>, data: Option<PathBuf>) -> Result<(
 
 fn check(file: &Path, shots: Option<Vec<String>>) -> Result<()> {
     let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    if luneo_beam_process::is_program(&bytes) {
+        return program::check(file);
+    }
     let head = Head::read(&bytes)?;
     let App { parts, plan } = App::read(&bytes)?;
     let kb = |n: usize| n.div_ceil(1024);

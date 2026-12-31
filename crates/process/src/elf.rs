@@ -7,7 +7,7 @@ use crate::{
     space::{BASE, PROGRAM, PROGRAM_END, Rights, STACK_TOP, Space, UNIT, Wrong},
 };
 use alloc::{string::String, vec, vec::Vec};
-use core::fmt;
+use core::{fmt, ops::Range};
 
 /// No file is larger: whoever reads one needs to know before.
 pub const MOST_FILE: usize = 16 << 20;
@@ -81,7 +81,26 @@ struct Part {
     rights: Rights,
 }
 
-pub fn load(host: &mut dyn Host, space: &mut Space, file: &[u8]) -> Result<Program, Error> {
+impl Part {
+    fn units(&self) -> Range<usize> {
+        self.at / UNIT..(self.at + self.all).div_ceil(UNIT)
+    }
+}
+
+struct Plan {
+    parts: Vec<Part>,
+    entry: u64,
+    shift: u64,
+    sees_table: u64,
+    count: usize,
+}
+
+/// Whether a file is a program that can run here, before anybody has the memory for it.
+pub fn check(file: &[u8]) -> Result<(), Error> {
+    plan(file).map(drop)
+}
+
+fn plan(file: &[u8]) -> Result<Plan, Error> {
     const AARCH64: u64 = 183;
     const FIXED: u64 = 2;
     const ANYWHERE: u64 = 3;
@@ -138,18 +157,24 @@ pub fn load(host: &mut dyn Host, space: &mut Space, file: &[u8]) -> Result<Progr
         let rights = Rights { read: flags & 4 != 0, write: flags & 2 != 0, run: flags & 1 != 0 };
         parts.push(Part { from: from as usize, bytes: bytes as usize, at: at as usize, all: all as usize, rights });
     }
-    let mut end = 0;
-    for p in &parts {
-        let places = p.at / UNIT..(p.at + p.all).div_ceil(UNIT);
-        end = end.max(places.end);
-        space.reserve(places.clone(), p.rights);
-        if places.into_iter().any(|place| space.rights(place).write && space.rights(place).run) {
-            return Err(Error::Both);
-        }
+    // Rights are for whole units: whoever shares one has those of both.
+    let shares = |a: &Part, b: &Part| a.units().start < b.units().end && b.units().start < a.units().end;
+    if parts.iter().any(|a| a.rights.write && parts.iter().any(|b| b.rights.run && shares(a, b))) {
+        return Err(Error::Both);
     }
     let entry = number::<8>(file, 24)?.wrapping_add(shift);
     if !entry.is_multiple_of(4) || !parts.iter().any(|p| p.rights.run && (p.at..p.at + p.bytes).contains(&(entry as usize).wrapping_sub(BASE))) {
         return Err(Error::Damaged);
+    }
+    Ok(Plan { parts, entry, shift, sees_table, count })
+}
+
+pub fn load(host: &mut dyn Host, space: &mut Space, file: &[u8]) -> Result<Program, Error> {
+    let Plan { parts, entry, shift, sees_table, count } = plan(file)?;
+    let mut end = 0;
+    for p in &parts {
+        end = end.max(p.units().end);
+        space.reserve(p.units(), p.rights);
     }
     for p in &parts {
         space.fill(host, p.at, &file[p.from..p.from + p.bytes])?;
