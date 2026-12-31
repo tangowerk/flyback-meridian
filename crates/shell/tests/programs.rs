@@ -197,6 +197,14 @@ fn some_places_are_shut() {
     d.world.put("/usb/A/system/ssh/host", Kind::File, b"secret");
     d.world.put("/usb/A/x", Kind::File, b"open");
     assert_eq!(d.run("t /usb/A"), "read: 13\nopen");
+    // A FAT card has a second name for it.
+    let mut d = desk(&[("t", "save $1 x\nout end")]);
+    for (short, name) in [("/home/autoex~1.sh", "Autoexec.sh"), ("/home/letter~1.txt", "Letter to Kim.txt")] {
+        d.world.put(short, Kind::File, b"mine");
+        d.world.nodes.get_mut(short).unwrap().name = name.into();
+    }
+    assert!(d.run("allow t yes; t /home/AUTOEX~1.SH").contains("no program may write there\nsave: 13\nend"), "{}", d.last());
+    assert_eq!((d.run("t /home/letter~1.txt"), d.world.data("/home/autoex~1.sh"), d.world.data("/home/letter~1.txt")), ("end".into(), "mine".into(), "x".into()));
 }
 
 #[test]

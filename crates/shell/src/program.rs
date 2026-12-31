@@ -852,10 +852,23 @@ impl Tool {
         }
     }
 
+    /// The same path with the names that people see: a FAT card has short ones beside them, `AUTOEX~1.SH`.
+    async fn real(&self, path: &str) -> Result<String, i32> {
+        let mut real = String::new();
+        for name in path.split('/').filter(|name| !name.is_empty()) {
+            let whole = format!("{real}/{name}");
+            let there = if name.contains('~') { self.entry(&whole).await? } else { None };
+            real = there.map_or(whole, |there| format!("{real}/{}", there.name));
+        }
+        Ok(real)
+    }
+
     /// Whether it may do that; asks a person if nobody has said it yet.
     async fn judge(&mut self, path: &str, write: bool) -> Result<(), i32> {
         let within = |folder: &str| path::inside(path, folder).is_some();
-        if seen_from(path).any(|path| places::is_secret(&path)) || write && is_shut(path) {
+        let real = self.real(path).await?;
+        let either = |is: fn(&str) -> bool| is(path) || is(&real);
+        if either(|path| seen_from(path).any(|path| places::is_secret(&path))) || write && either(is_shut) {
             if write {
                 self.tell(format!("{}: no program may write there", path::shown(path))).await;
             }
@@ -868,7 +881,7 @@ impl Tool {
         if within(places::TMP) && write && self.entry(path).await?.is_none() {
             return Ok(());
         }
-        if is_apart(path) {
+        if either(is_apart) {
             return Err(errno::ACCES);
         }
         if self.may.is_none() {
