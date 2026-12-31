@@ -712,7 +712,10 @@ impl System {
 
     /// Whether a file may be a game or something for an app: by its ending, and any .zip.
     pub fn is_known(name: &str) -> bool {
-        System::of_file(name).is_some() || is_zip(name)
+        // Asked for each of thousands of names in one turn: its ending is looked for once.
+        let Some((_, ending)) = name.rsplit_once('.') else { return false };
+        let is = |e: &str| ending.eq_ignore_ascii_case(e);
+        is("zip") || !is("dat") && System::ALL.iter().any(|s| s.endings().iter().any(|e| is(e.name)))
     }
 
     /// The first system for a file, by its ending. Endings may belong to more than one, and some to anything: with a path ask `of_path`.
@@ -758,6 +761,17 @@ pub fn has_ending(name: &str, ending: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    extern crate std;
+    use std::{format, string::ToString};
+
+    #[test]
+    fn what_is_known_has_a_system_or_is_packed() {
+        let endings = System::ALL.iter().flat_map(|s| s.endings()).map(|e| e.name).chain(["zip", "ZIP", "dat", "Dat", "txt", "", "d64x"]);
+        for name in endings.flat_map(|e| [format!("a.b.{e}"), format!("A.{}", e.to_uppercase()), e.to_string(), format!("{e}.x")]) {
+            assert_eq!(System::is_known(&name), System::of_file(&name).is_some() || is_zip(&name), "{name}");
+        }
+    }
 
     #[test]
     fn names_fit_every_card() {
@@ -841,6 +855,4 @@ mod tests {
         assert_eq!((basic.file(), dos.file(), System::Amiga.roms()[0].file()), ("basic.rom", "dos1541.rom", "kick13.rom"));
         assert!(basic.needed_by("a.prg") && dos.needed_by("a.D64") && !dos.needed_by("a.prg"));
     }
-
-    extern crate std;
 }

@@ -675,6 +675,8 @@ impl Front {
             Button::Back => shell::Back,
             Button::PageUp => shell::PageUp,
             Button::PageDown => shell::PageDown,
+            Button::Mark => shell::Mark,
+            Button::More => shell::More,
             _ => return,
         };
         self.shell.button(button, down);

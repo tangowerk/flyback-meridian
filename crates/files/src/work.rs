@@ -1,6 +1,6 @@
 //! The operations.
 
-use crate::card::{BLOCK, Core, Next, Shape, damaged, pause};
+use crate::card::{BLOCK, Core, Next, Shape, damaged, in_order, pause};
 use crate::folder::{ENTRY, FILE, FOLDER, Folder, Item, LOCKED, Place, Survey, TWIN, entry};
 use crate::name::{self, New};
 use crate::{Device, Done, Error, Found, Request, Result, Run};
@@ -246,7 +246,7 @@ impl<D: Device> Core<D> {
             }
             true
         }).await?;
-        Ok(list.into_values().collect())
+        Ok(in_order(list).await)
     }
 
     /// Finds a file, or knows it already.
