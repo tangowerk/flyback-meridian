@@ -211,9 +211,9 @@ impl Drive {
     }
 
     fn about(&self) -> Vec<u8> {
-        // The systems' own drivers and tools look for drives by these names.
+        // The systems' own drivers and tools look for drives by these names. Of this hard disk they take the size that it says itself.
         let mut data = alloc::vec![if self.is_cd { 5 } else { 0 }, if self.is_cd { 0x80 } else { 0 }, 2, 2, 31, 0, 0, 0];
-        data.extend(if self.is_cd { b"SONY    CD-ROM CDU-8003A1.9a" } else { b" SEAGATE          ST225N1.0 " });
+        data.extend(if self.is_cd { b"SONY    CD-ROM CDU-8003A1.9a" } else { b"SEAGATE ST1480          1.0 " });
         data
     }
 
