@@ -418,7 +418,8 @@ const TONES: [(Tone, &str); 4] =
 const DRIVES_ROW: usize = 1 + TONES.len();
 const EVENTS_ROW: usize = DRIVES_ROW + 1;
 const BAUD_ROW: usize = EVENTS_ROW + 1;
-const OUT_ROW: usize = BAUD_ROW + 1;
+const MODEM_ROW: usize = BAUD_ROW + 1;
+const OUT_ROW: usize = MODEM_ROW + 1;
 
 pub struct Menu {
     pub settings: Settings,
@@ -1336,11 +1337,12 @@ impl Menu {
                     }
                     (Pick::Side(up), 0) => self.volume(up, now),
                     // Last, as each tone keeps its digit.
-                    (Pick::Row(_) | Pick::Side(_), DRIVES_ROW | EVENTS_ROW | BAUD_ROW | OUT_ROW) => {
+                    (Pick::Row(_) | Pick::Side(_), DRIVES_ROW | EVENTS_ROW | BAUD_ROW | MODEM_ROW | OUT_ROW) => {
                         let name = match self.row {
                             DRIVES_ROW => "drive-sound",
                             EVENTS_ROW => "system-sound",
                             BAUD_ROW => "baud",
+                            MODEM_ROW => "modem-sound",
                             _ => "sound-out",
                         };
                         self.turn(name, button != Button::Left, now);
@@ -1826,7 +1828,9 @@ impl Menu {
             Page::Passes => {
                 let mut p = Panel::new(&mut v, Sheet::Passes.title(), facts.passes.apps.len().max(1), "A change  B back");
                 for (i, app) in facts.passes.apps.iter().enumerate() {
-                    let y = p.row(i, i == self.row, title(app));
+                    // Beside its answer.
+                    let (name, dots) = p.fitting(title(app), 5);
+                    let y = p.row(i, i == self.row, &alloc::format!("{name}{dots}"));
                     p.choice(i, y, format_args!("{}", match facts.passes.of(i) { None => "asks", Some(true) => "yes", Some(false) => "no" }));
                 }
                 if facts.passes.apps.is_empty() {
@@ -1836,7 +1840,8 @@ impl Menu {
             Page::May => {
                 let app = title(facts.passes.asks.as_deref().unwrap_or(""));
                 let mut p = Panel::new(&mut v, "Network?", 2 + MAY.len(), "A choose  B not now");
-                p.words(0, app);
+                let (name, dots) = p.fitting(app, 0);
+                p.words(0, &alloc::format!("{name}{dots}"));
                 p.words(1, "wants to go online.");
                 p.y += 2 * p.row;
                 for (i, (name, _)) in MAY.iter().enumerate() {
@@ -2019,6 +2024,7 @@ impl Menu {
                 set(&mut p, DRIVES_ROW, "drive-sound");
                 set(&mut p, EVENTS_ROW, "system-sound");
                 set(&mut p, BAUD_ROW, "baud");
+                set(&mut p, MODEM_ROW, "modem-sound");
                 // A CRT has it from the jack, always.
                 if facts.has(Output::Hdmi) {
                     set(&mut p, OUT_ROW, "sound-out");
@@ -2461,6 +2467,11 @@ impl<'a> Panel<'a> {
     /// Where the text of a row is.
     fn middle(&self, i: usize) -> i32 {
         self.y + i as i32 * self.row + (self.row - LETTER) / 2
+    }
+
+    /// What of a name fits into a row beside so many other letters, and dots if that isn't all.
+    fn fitting<'n>(&self, name: &'n str, others: usize) -> (&'n str, &'static str) {
+        cut(name, self.form.letters().saturating_sub(others))
     }
 
     /// Returns the height of the row's text.
@@ -2917,7 +2928,7 @@ mod tests {
     #[test]
     fn disk_drives_are_set_beside_the_volume() {
         let (mut m, f) = (Menu::new(Settings::default()), facts("480i60"));
-        open(&mut m, S, &f, Sheet::Sound, &[Up, Up, Up, Up]);
+        open(&mut m, S, &f, Sheet::Sound, &[Up, Up, Up, Up, Up]);
         assert_eq!(m.settings.drive_sound, 3);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.drive_sound, 0);
@@ -2934,6 +2945,10 @@ mod tests {
         assert_eq!(m.settings.baud, Some(0));
         press(&mut m, S, &f, &[Left]);
         assert_eq!(m.settings.baud.map(letters_a_second), Some(960));
+        // What a call sounds like.
+        let before = m.settings.modem_sound;
+        press(&mut m, S, &f, &[Down, Left]);
+        assert_eq!((before, m.settings.modem_sound), (1, 0));
         // And where all of it goes.
         press(&mut m, S, &f, &[Down, Left]);
         assert_eq!(m.settings.sound_out, SoundOut::Hdmi);
@@ -3255,6 +3270,14 @@ mod tests {
                 assert_eq!(crate::hit(size, &bar, (size.0 as i32 - 1, 5)), None);
             }
         }
+    }
+
+    #[test]
+    fn a_long_name_stays_in_its_box() {
+        assert_eq!(cut("amiga/calls", 11), ("amiga/calls", ""));
+        assert_eq!(cut("amiga/a terminal", 9), ("amiga/a", ".."));
+        assert_eq!(cut("c64/äöüäöü", 8), ("c64/äö", ".."));
+        assert_eq!(cut("abc", 0), ("", ".."));
     }
 
     #[test]

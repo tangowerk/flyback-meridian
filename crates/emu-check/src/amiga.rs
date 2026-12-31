@@ -335,6 +335,52 @@ fn bootable(code: &[u8]) -> Vec<u8> {
     disk
 }
 
+/// Where [`caller`] puts what it hears, and before that how the lines of the modem are.
+pub const HEARD: u32 = 0x5_0000;
+
+/// A disk whose program dials with a modem at the serial port, 9600 bits, and writes down what comes. What the other side says it says back.
+pub fn caller() -> Vec<u8> {
+    const LINES: u32 = 0xBF_D000;
+    let mut c = Code::new(SECTORS + HEAD as u32);
+    // DTR and RTS are outputs, and on.
+    c.byte(LINES, 0x3F);
+    c.byte(0xBF_D200, 0xC0);
+    c.set(0x032, 368);
+    c.w(&[0x41F9]); // lea text,a0
+    c.of("text", Part::Long);
+    c.lea(1, HEARD);
+    c.mark("send");
+    c.w(&[0x1018]); // move.b (a0)+,d0
+    c.branch(BEQ, "hear");
+    c.mark("busy");
+    c.w(&[0x082D, 5, 0x018]); // btst #5,SERDATR(a5)
+    c.branch(BEQ, "busy");
+    c.w(&[0x0240, 0x00FF, 0x0040, 0x0100, 0x3B40, 0x030]); // andi.w #$FF,d0 ; ori.w #$100,d0 ; move.w d0,SERDAT(a5)
+    c.branch(BRA, "send");
+    c.mark("hear");
+    c.w(&[0x1239]); // move.b LINES,d1
+    c.at(LINES);
+    c.w(&[0x13C1]); // move.b d1,address
+    c.at(HEARD - 1);
+    c.w(&[0x082D, 6, 0x018]); // btst #6,SERDATR(a5)
+    c.branch(BEQ, "hear");
+    c.w(&[0x302D, 0x018]); // move.w SERDATR(a5),d0
+    c.set(0x09C, 0x0800);
+    c.w(&[0x12C0]); // move.b d0,(a1)+
+    // Without a carrier it would end the call.
+    c.test(LINES, 5);
+    c.branch(BNE, "hear");
+    c.mark("busy too");
+    c.w(&[0x082D, 5, 0x018]); // btst #5,SERDATR(a5)
+    c.branch(BEQ, "busy too");
+    c.w(&[0x0240, 0x00FF, 0x0040, 0x0100, 0x3B40, 0x030]); // as above
+    c.branch(BRA, "hear");
+    c.mark("text");
+    let text = b"ATE0DTbbs.example\r\0";
+    c.w(&text.chunks(2).map(|t| u16::from_be_bytes([t[0], t.get(1).copied().unwrap_or(0)])).collect::<Vec<_>>());
+    bootable(&c.bytes())
+}
+
 /// A disk that starts by itself.
 pub fn disk(kind: Kind) -> Vec<u8> {
     let heavy = kind == Kind::Heavy;

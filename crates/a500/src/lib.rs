@@ -9,6 +9,7 @@ extern crate alloc;
 
 mod blitter;
 pub mod board;
+pub mod cable;
 mod cia;
 mod copper;
 pub mod cpu;

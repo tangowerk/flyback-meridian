@@ -26,6 +26,8 @@ pub const KNOWN: &str = "/system/ssh/authorized_keys";
 pub const HOSTS: &str = "/system/ssh/known_hosts";
 /// Storage in the network, with what opens it.
 pub const SHARES: &str = "/system/mounts";
+/// Who can be called by a name: written by people, for `dial` and for the modems of machines.
+pub const DIAL: &str = "/home/dial.txt";
 /// What apps may do: `weather yes`.
 pub const PERMISSIONS: &str = "/system/permissions";
 /// Paired devices, with their keys.

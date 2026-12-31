@@ -134,6 +134,10 @@ pub struct Port {
     pub lessons: usize,
     /// The terminal of another computer that has the screen.
     pub call: Option<crate::call::Call>,
+    /// A call that is heard while it is made.
+    pub phone: Option<crate::phone::Phone>,
+    /// Who works here sits elsewhere, and hears nothing.
+    pub far: bool,
 }
 
 impl Port {

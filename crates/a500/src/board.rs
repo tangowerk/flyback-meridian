@@ -11,6 +11,7 @@ use crate::denise::{Collisions, Event, Log, Look};
 use crate::floppy::{Controller, Drive};
 use crate::harddisk;
 use crate::keyboard::Keyboard;
+use crate::cable::Cable;
 use crate::paula::{Mixer, Serial, Voice};
 use crate::planes::Fetch;
 use crate::state::{Keep, Keeper};
@@ -136,6 +137,8 @@ pub struct Board {
     pub(crate) voices: [Voice; 4],
     pub mixer: Mixer,
     pub(crate) serial: Serial,
+    /// A modem at the serial port.
+    pub cable: Option<Box<Cable>>,
     pub disk: Controller,
     pub drives: [Drive; 2],
     pub cias: [Cia; 2],
@@ -208,6 +211,7 @@ impl Board {
             voices: Default::default(),
             mixer: Mixer::default(),
             serial: Serial::default(),
+            cable: None,
             disk: Controller::default(),
             drives: [Drive::new(true), Drive::new(false)],
             cias: [Cia::new(95), Cia::new(210)],
@@ -243,6 +247,7 @@ impl Board {
         self.copper = Copper::default();
         self.voices = Default::default();
         self.serial = Serial::default();
+        self.cable_hears();
         let fast = self.disk.fast;
         self.disk = Controller::default();
         self.disk.fast = fast;
@@ -351,6 +356,9 @@ impl Board {
         if self.serial.at <= now {
             self.serial_step();
         }
+        if self.cable.as_ref().is_some_and(|cable| cable.at <= now) {
+            self.cable_step();
+        }
         if self.keyboard.at <= now {
             self.keyboard_step();
         }
@@ -372,7 +380,7 @@ impl Board {
         if self.waiting > 0 {
             self.soon(self.changes[0].at);
         }
-        let others = [self.cias[0].at, self.cias[1].at, self.line_at, self.disk.at, self.serial.at, self.keyboard.at];
+        let others = [self.cias[0].at, self.cias[1].at, self.line_at, self.disk.at, self.serial.at, self.keyboard.at, self.cable.as_ref().map_or(NEVER, |cable| cable.at)];
         let all = others.into_iter().chain(self.voices.iter().map(|v| v.at)).chain(self.irq_at);
         self.due = all.fold(self.due, u64::min);
     }
@@ -562,6 +570,10 @@ impl Board {
         self.intreq = set(self.intreq, value);
         self.intreq |= (self.cias[0].pulls as u16) << 3 | (self.cias[1].pulls as u16) << 13;
         self.check_level();
+        // The program has fetched what came: the next one may come.
+        if self.cable.is_some() && value & 0x8800 == 0x800 {
+            self.cable_changed();
+        }
     }
 
     fn check_level(&mut self) {
@@ -683,7 +695,10 @@ impl Board {
                 }
             }
             0x030 => self.later(1, reg, value),
-            0x032 => self.serial.period = value,
+            0x032 => {
+                self.serial.period = value;
+                self.cable_speed();
+            }
             0x034 => {
                 self.potgo = value;
                 if value & 1 != 0 {
@@ -815,6 +830,7 @@ impl Board {
     fn cia_pins(&self, cia: usize, port: usize) -> u8 {
         match (cia, port) {
             (0, 0) => (0xC3 | self.drives_say()) & !((self.fire[0] as u8) << 6 | (self.fire[1] as u8) << 7),
+            (1, 0) => self.cable_says(),
             _ => 0xFF,
         }
     }
@@ -836,6 +852,7 @@ impl Board {
                 self.mixer.set_filter(self.now, pins & 2 == 0);
             }
             (0, 14) if sent && !self.cias[0].sends() => self.keyboard_heard(),
+            (1, 0 | 2) => self.cable_hears(),
             (1, 1 | 3) => self.drives_hear(self.cias[1].pins(1, 0xFF)),
             _ => {}
         }
@@ -1002,7 +1019,7 @@ impl Board {
     /// All that changes while it runs; one that is forgotten doesn't compile.
     pub(crate) fn keep_chips(&mut self, k: &mut Keeper) {
         self.voices_walk();
-        let Self { memory, touched: _, overlay, floating, now, h, v, long, laced, pictures, due, changes, waiting, slots, fixed, fixed_for, taken, taken_before, cpu_waits, dmacon, con0, fetch, plane_pt, plane_mod, sprite_pt, sprite_from, sprite_to, sprite_on, copper, blitter, intreq, intena, irq_at, chain, chained, adkcon, voices, mixer, serial, disk, drives, cias, hard, line_at, keyboard, joy, fire, second, potgo, pots, pot_waits, look, log, collisions, config: _, chip_mask: _, rom: _, shown: _ } = self;
+        let Self { memory, touched: _, overlay, floating, now, h, v, long, laced, pictures, due, changes, waiting, slots, fixed, fixed_for, taken, taken_before, cpu_waits, dmacon, con0, fetch, plane_pt, plane_mod, sprite_pt, sprite_from, sprite_to, sprite_on, copper, blitter, intreq, intena, irq_at, chain, chained, adkcon, voices, mixer, serial, cable: _, disk, drives, cias, hard, line_at, keyboard, joy, fire, second, potgo, pots, pot_waits, look, log, collisions, config: _, chip_mask: _, rom: _, shown: _ } = self;
         if k.has_memory { k.words(memory); } overlay.keep(k); floating.keep(k); now.keep(k); h.keep(k); v.keep(k); long.keep(k); laced.keep(k); pictures.keep(k); due.keep(k); changes.keep(k); waiting.keep(k); slots.keep(k); fixed.keep(k); fixed_for.keep(k); taken.keep(k); taken_before.keep(k); cpu_waits.keep(k); dmacon.keep(k); con0.keep(k); fetch.keep(k); plane_pt.keep(k); plane_mod.keep(k); sprite_pt.keep(k); sprite_from.keep(k); sprite_to.keep(k); sprite_on.keep(k); copper.keep(k); blitter.keep(k); intreq.keep(k); intena.keep(k); irq_at.keep(k); chain.keep(k); chained.keep(k); adkcon.keep(k); voices.keep(k); mixer.keep(k); serial.keep(k); disk.keep(k); drives.keep(k); cias.keep(k); if let Some(hard) = hard { hard.keep(k) } line_at.keep(k); keyboard.keep(k); joy.keep(k); fire.keep(k); second.keep(k); potgo.keep(k); pots.keep(k); pot_waits.keep(k); look.keep(k); log.keep(k); collisions.keep(k);
     }
 

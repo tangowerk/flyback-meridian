@@ -1,8 +1,8 @@
 //! Files, guests and settings, as the shell sees them.
 
-use crate::{Door, Event, Menus, Net, Wish, Zone};
+use crate::{Door, Event, Menus, Net, Voice, Wish, Zone};
 use alloc::format;
-use alloc::{string::String, sync::Arc, vec::Vec};
+use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use core::fmt;
 use core::task::Poll;
 
@@ -487,6 +487,10 @@ pub trait World {
 
     /// Something has happened that can be heard. `trial`: somebody only wants to know what it is like.
     fn sound(&mut self, _event: Event, _trial: bool) {}
+    /// Plays something longer over all others, in place of what was played like this before. False: nobody would hear it.
+    fn play(&mut self, _voice: Box<dyn Voice>) -> bool {
+        false
+    }
     /// Whether there is a picture for a CRT, and whether there is one over HDMI. A device has one of them, until its next start.
     fn outputs(&self) -> (bool, bool) {
         (true, true)

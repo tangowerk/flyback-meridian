@@ -230,3 +230,28 @@ fn with_tls_the_rules_are_the_same() {
         assert!(tos(&net).is_empty() && (to.is_some() || failed(calls.take(&mut net, id, 9, 0).1).contains("at home")), "{host}");
     }
 }
+
+#[test]
+fn only_a_list_leads_home() {
+    let mut door = door(None);
+    door.set_pass("c64/term", Some(true));
+    assert_eq!(door.callers(), ["weather", "c64/term"][1..]);
+    let mut state = |net: &mut Fake, host, port, listed| {
+        let mut calls = Calls::default();
+        calls.poll(net, &mut door, "c64/term", 0);
+        let id = calls.dial(host, port, listed, 0)?;
+        (0..4).for_each(|_| calls.poll(net, &mut door, "c64/term", 1));
+        Ok::<_, String>(calls.take(net, id, 9, 1).1)
+    };
+    let mut net = Fake { names: Some(vec![[192, 168, 7, 9]]), ..Fake::default() };
+    for host in ["192.168.7.9", "bbs.example"] {
+        assert!(failed(state(&mut net, host, 23, false).unwrap()).contains("at home"));
+        assert_eq!(state(&mut net, host, 23, true), Ok(Calling::Open));
+        assert_eq!(state(&mut net, host, 25, true), Ok(Calling::Open));
+        // Nobody's modem sends mail, unless somebody has written it down.
+        assert!(state(&mut net, host, 25, false).unwrap_err().contains("port 25"));
+    }
+    net.names = Some(vec![[93, 184, 216, 34]]);
+    assert_eq!(state(&mut net, "bbs.example", 23, false), Ok(Calling::Open));
+    assert!(tos(&net).contains(&"93.184.216.34:23".to_string()));
+}
