@@ -181,6 +181,10 @@ name = "luneo-beam-jit"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-keep"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-memory"
 version = "0.1.0"
 
@@ -223,6 +227,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "luneo-beam-jit",
+ "luneo-beam-keep",
 ]
 
 [[package]]

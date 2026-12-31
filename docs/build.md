@@ -58,6 +58,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
 | `crates/pc`, `crates/pc486`, `crates/opl3` | the PC: its board, its processor, and the FM sound of its sound card |
+| `crates/keep` | a machine as bytes and back, for its states: every struct names its fields once |
 | `crates/m68040` | the processor of a late 68k Macintosh: a 68040 with its MMU and FPU; `scripts/m68040-qemu.py` compares it with QEMU |
 | `crates/quadra` | a Macintosh Quadra 800 around that processor: VIAs, ADB, SCSI with hard disks and CDs, sound, picture, clock. Apple's ROM isn't here: with one, `--example try` starts System 7.5 and Mac OS 8.1 from their CDs |
 | `crates/jit`, `crates/crew` | what translators of processors have in common, and how several of the Pi's processors share the work of one machine |
