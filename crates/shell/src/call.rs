@@ -67,6 +67,8 @@ pub struct Call {
     pub is_story: bool,
     /// The same, but the commander.
     pub is_files: bool,
+    /// It comes in as slowly as somebody wanted it for this call.
+    pub is_paced: bool,
 }
 
 impl Call {
@@ -705,7 +707,7 @@ impl Line {
     }
 
     async fn run(mut self) -> Res<()> {
-        self.ctx.port.borrow_mut().call = Some(Call::default());
+        self.ctx.port.borrow_mut().call = Some(Call { is_paced: self.target.speed.is_some(), ..Call::default() });
         if self.is_through() {
             self.draw(true);
         } else {

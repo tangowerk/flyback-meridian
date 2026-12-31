@@ -114,10 +114,13 @@ than ten seconds and is done now have a sound, and so have a recording that ends
 - `sound` shows them all, and OK plays one; `sound crash` plays that one, `sound all` one after the other.
 - While a game or music plays only what matters is heard: a crash, a lost disk or share, an empty battery, switching off. Several of the same in a row are one, and what is plugged in when Beam starts says nothing.
 
-**A terminal of the 70s.** What the shell answers comes in at 300 baud, thirty letters a second, and each letter ticks quietly, as does each key.
+**A terminal of the 70s.** Whatever is written on the screen comes in at 300 baud, thirty letters a second, and each letter ticks quietly, as does each key: what the shell answers, and what programs show that fill the screen (a text
+adventure, `less`, `edit`, `vi`, `mc`, `irc`, a call to another computer).
 
-- Any key, button or turn of the wheel shows the rest at once. `baud off` ends it for good, `baud 4800` is faster, and any number up to 115200 will do. The shell says so once on each card.
+- Any key, button or turn of the wheel shows the rest at once, and does what it does besides. A full screen takes about a minute at 300 baud. `baud off` ends it for good, `baud 4800` is faster, and any number up to 115200 will do. The shell says so once on each card.
 - The letters sound as you like them: `tick beep` is a clear tone, `tick click` a relay, `tick tick` the usual one and `tick off` none. `tick-volume 60` is louder (20 is usual, up to 100), `tick-pitch 2000` higher
   (in Hz, 1200 is usual). Each of them plays a few letters at once. All of it is on the page *Terminal* in the menu *View*, too.
-- Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. What fills the screen (`less`, `edit`, `vi`, `top`, a text adventure, a call to another computer) and every question are there at once.
+- Only what is new has to come: a text that moves up is there, but for its new line, and so are colours. What you type is there at once. If a program shows something else before all of it has come, it goes on with that: `top` is never behind.
+- Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. Whoever works over SSH doesn't wait, and then the screen of the device doesn't either. Questions are there at once,
+  and a call with a speed of its own (`telnet -b 2400`) has that one.
 - It is silent while a game or music sounds, and with `system-sound off`.

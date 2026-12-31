@@ -78,6 +78,7 @@ mod table;
 mod tasks;
 mod text;
 mod tools;
+mod tube;
 mod unzip;
 mod vi;
 mod walk;
@@ -104,7 +105,8 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{Entry, Event, Guest, Ink, Kind, Limit, Part, Place, Point, Tick, Transcript, World};
+use luneo_beam_home::{Coming, Entry, Event, Guest, Ink, Kind, Limit, Part, Place, Point, Tick, Transcript, World};
+use tube::{Pace, Pressed};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -607,7 +609,10 @@ impl Shell {
         if !self.is_calling() || self.answers.is_question() || self.answers.transcript.focus != Some(place) {
             return false;
         }
-        self.touched();
+        // The way there doesn't mean that somebody is in a hurry.
+        if !matches!(act, MouseAct::Move(_)) {
+            self.touched();
+        }
         let held = self.held_keys();
         if let Some(call) = &mut self.port.borrow_mut().call {
             if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse && !call.own {
@@ -702,9 +707,25 @@ impl Shell {
     /// The device's own screen is a terminal with a slow line: after each `turn` this says how far it shows the transcript, `None`: all of it.
     /// `speed`: letters in a second, 0: at once, as it also is while nobody sees it. Only the screen waits, nothing else.
     pub fn slowly(&mut self, speed: u32) -> Option<Limit> {
+        let (now, pace) = {
+            let port = self.port.borrow();
+            let pace = match () {
+                // Who sits elsewhere has read it already, and the computer in the cellar writes by itself.
+                _ if speed == 0 || port.far || port.stage.is_some() => Pace::AtOnce,
+                _ if port.call.as_ref().is_some_and(|c| c.is_paced) => Pace::Own,
+                _ => Pace::Letters(speed),
+            };
+            (port.now, pace)
+        };
+        self.answers.program_slowly(self.columns, pace, now);
         let speed = if self.transcript().starting || self.is_writing() { 0 } else { speed };
-        let now = self.port.borrow().now;
         self.answers.slowly(self.columns, speed, now)
+    }
+
+    /// After `slowly`: the program that fills the screen, as far as it is there. `None`: all of it.
+    pub fn coming(&self) -> Option<Coming<'_>> {
+        let place = self.transcript().focus?;
+        self.answers.tube.coming().map(|(part, number)| Coming { place, part, number })
     }
 
     /// What such a terminal ticks for, one at a time: a letter that came, or one that was typed.
@@ -720,7 +741,7 @@ impl Shell {
     }
 
     fn take_letter(&mut self) -> Option<Tick> {
-        let came = self.answers.slow.take_tick().or_else(|| self.port.borrow_mut().stage.as_mut()?.tick.take());
+        let came = self.answers.slow.take_tick().or_else(|| self.answers.tube.take_tick()).or_else(|| self.port.borrow_mut().stage.as_mut()?.tick.take());
         let t = &self.answers.transcript;
         if (&self.ticked.0, self.ticked.1) == (&t.typing, t.cursor) {
             return came;
@@ -1154,6 +1175,12 @@ impl Shell {
 
     fn write(&mut self, key: Key) {
         let held = self.held_keys();
+        let now = self.port.borrow().now;
+        self.answers.tube.pressed(match key {
+            Key::Char(_) | Key::Backspace { .. } | Key::Delete { .. } | Key::Tab { .. } => Pressed::Types,
+            Key::Enter => Pressed::Enter,
+            _ => Pressed::Moves,
+        }, now);
         if self.answers.is_question() {
             // Nothing else goes away or on until it is answered.
             match key {

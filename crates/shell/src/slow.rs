@@ -4,9 +4,9 @@
 use luneo_beam_home::{Block, Item, Limit, Line, Part, Tick, grid_columns};
 
 /// Letters that tick one after the other, in microseconds: more would be one tone.
-const TICK_US: u64 = 25_000;
+pub const TICK_US: u64 = 25_000;
 /// So much is made up for after a turn that took long.
-const LATE_US: u64 = 100_000;
+pub const LATE_US: u64 = 100_000;
 
 /// What is known of a block besides what is drawn.
 #[derive(Clone, Copy)]

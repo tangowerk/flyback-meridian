@@ -5,7 +5,7 @@ use crate::frame::{Element, Frame, Hit, Kind, mix};
 use crate::layout::Pen;
 use crate::{Faces, GROUND, Geometry, Strip, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Bar, BarSpot, Ink, Part, Limit, Place, Touch, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Coming, Ink, Part, Limit, Place, Touch, Transcript};
 use luneo_beam_proto::Mode;
 
 const BLINK_US: u64 = 500_000;
@@ -33,6 +33,8 @@ pub struct Screen {
     /// What had the pointer then.
     hovered: Option<Place>,
     limited: Option<Limit>,
+    /// The number of what came in then.
+    came: Option<u32>,
     /// Lines from the lower margin to the end of the transcript; less than 0 if all of it fits.
     up: i32,
     scrolling: bool,
@@ -66,6 +68,7 @@ impl Screen {
             shown: None,
             hovered: None,
             limited: None,
+            came: None,
             up: 0,
             scrolling: false,
             last: None,
@@ -94,6 +97,11 @@ impl Screen {
     /// Call once per picture, and before `key` and `draw`. Lays out again only what a new `version`, a new picture of the guest
     /// (picture and its number) or scrolling asks for.
     pub fn show(&mut self, t: &Transcript, now_us: u64) {
+        self.show_coming(t, None, now_us);
+    }
+
+    /// The same while the program with the focus comes in letter by letter.
+    pub fn show_coming(&mut self, t: &Transcript, coming: Option<Coming>, now_us: u64) {
         let lit = (now_us / BLINK_US).is_multiple_of(2);
         let is_whole = t.is_whole();
         self.geometry = self.room(t);
@@ -105,9 +113,11 @@ impl Screen {
         let new = Some((t.version, lit));
         // Without anything that blinks the clock changes nothing.
         let same = |was: (u32, bool)| Some((was.0, if self.frame.blinks { was.1 } else { lit })) == new;
-        if !self.shown.is_some_and(same) || self.scrolling || (self.hovered, self.limited) != (self.hover, self.limit) {
-            (self.hovered, self.limited) = (self.hover, self.limit);
-            self.lay_out(t, lit);
+        let came = coming.map(|c| c.number);
+        if !self.shown.is_some_and(same) || self.scrolling || (self.hovered, self.limited, self.came) != (self.hover, self.limit, came) {
+            (self.hovered, self.limited, self.came) = (self.hover, self.limit, came);
+            // The cursor of what writes by itself doesn't blink.
+            self.lay_out(t, coming, lit || came.is_some());
             self.shown = new;
         }
         self.lay_over(t.focus.is_none(), now_us);
@@ -121,19 +131,19 @@ impl Screen {
     /// Lines `back` can go at most: more shows nothing new. Measures everything.
     pub fn most_back(&mut self, t: &Transcript) -> usize {
         let (mut frame, geometry) = (Frame::default(), self.room(t));
-        let mut pen = Pen { g: &geometry, frame: &mut frame, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, limit: self.limit, asks: false, found: None };
+        let mut pen = Pen { g: &geometry, frame: &mut frame, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, limit: self.limit, coming: None, asks: false, found: None };
         let all = t.blocks.iter().enumerate().fold(pen.typing(t, 0), |sum, (n, block)| sum.saturating_add(pen.block(n, block, 0)));
         (all as usize).saturating_sub(geometry.view()).div_ceil(geometry.pitch)
     }
 
-    fn lay_out(&mut self, t: &Transcript, lit: bool) {
+    fn lay_out(&mut self, t: &Transcript, coming: Option<Coming>, lit: bool) {
         let g = self.geometry;
         let (height, view, margin) = (g.height as i32, g.view() as i32, g.top as i32);
         self.frame.clear();
-        let mut pen = Pen { g: &g, frame: &mut self.frame, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, limit: self.limit, asks: false, found: None };
+        let mut pen = Pen { g: &g, frame: &mut self.frame, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, limit: self.limit, coming, asks: false, found: None };
 
         // Another computer's screen, while the keys go there.
-        let open = t.focus.and_then(|f| t.blocks.get(f.block)?.parts.get(f.part).map(|p| (f, p)));
+        let open = t.focus.and_then(|f| t.blocks.get(f.block)?.parts.get(f.part).map(|p| (f, pen.there(f, p))));
         if let Some((place, Part::Cells(cells))) = open
             && cells.open
         {
@@ -143,7 +153,9 @@ impl Screen {
             return self.laid_out();
         }
 
-        if let Some((place, page)) = t.whole_page() {
+        if let Some((place, Part::Page(page))) = open
+            && page.whole
+        {
             pen.sight = 0..height;
             pen.whole_page(place, page);
             (self.scrolling, self.last) = (false, None);
@@ -240,7 +252,7 @@ impl Screen {
         let mut over: Vec<Element> = Vec::new();
         // In the line, and in a text that is written: one of them has the keys.
         // What writes by itself doesn't blink.
-        let writes = self.limit.is_some();
+        let writes = self.limit.is_some() || self.came.is_some();
         for (cursor, active) in [(self.frame.cursor, typing || writes), (self.frame.writing, true)] {
             let Some((x, y, under)) = cursor else { continue };
             let on = active && (writes || (now_us / BLINK_US).is_multiple_of(2));

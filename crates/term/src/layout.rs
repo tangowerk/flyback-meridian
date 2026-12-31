@@ -4,7 +4,7 @@ use crate::frame::{Bar, Element, Frame, Grid, Kind, Run, Spot, Typed};
 use crate::{Faces, GROUND, Geometry, HOVER, colour, font};
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Block, Cells, Ink, Item, Letters, Limit, Line, Page, Part, Place, Point, Stands, Transcript, grid_columns, item_width, typed_place, typed_rows};
+use luneo_beam_home::{Block, Cells, Coming, Ink, Item, Letters, Limit, Line, Page, Part, Place, Point, Stands, Transcript, grid_columns, item_width, typed_place, typed_rows};
 
 /// Columns and rows of a screen that is drawn at all.
 const MOST_CELLS: usize = 500;
@@ -23,6 +23,7 @@ pub struct Pen<'a> {
     pub hover: Option<Place>,
     /// The transcript comes in, and ends here.
     pub limit: Option<Limit>,
+    pub coming: Option<Coming<'a>>,
     /// Drawing on the ground of a question.
     pub asks: bool,
     /// Where the focus is.
@@ -65,7 +66,15 @@ fn is_short(line: &Line, width: usize) -> bool {
     line.iter().map(|span| span.text.len()).sum::<usize>() <= width || line.iter().map(|span| span.text.chars().count()).sum::<usize>() <= width
 }
 
-impl Pen<'_> {
+impl<'a> Pen<'a> {
+    /// The part at this place, as far as it is there.
+    pub fn there<'b>(&self, place: Place, part: &'b Part) -> &'b Part
+    where
+        'a: 'b,
+    {
+        self.coming.filter(|c| c.place == place).map_or(part, |c| c.part)
+    }
+
     fn px(&self, columns: usize) -> i32 {
         (columns * self.g.cell) as i32
     }
@@ -259,7 +268,7 @@ impl Pen<'_> {
                 break;
             }
             let place = Place { block: n, part, choice: 0 };
-            at += match p {
+            at += match self.there(place, p) {
                 Part::Text(lines) => {
                     // A short question and its answers are one thing.
                     let answers = block.parts.get(part + 1).and_then(|next| match (next, &lines[..]) {

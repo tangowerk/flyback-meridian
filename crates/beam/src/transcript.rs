@@ -150,6 +150,16 @@ pub struct Limit {
     pub letters: usize,
 }
 
+/// The same for what fills the screen, or is written in its block: a page or a screen of cells as far as it is there.
+#[derive(Clone, Copy, Debug)]
+pub struct Coming<'a> {
+    pub place: Place,
+    /// Instead of the one at that place.
+    pub part: &'a Part,
+    /// Another one with every change.
+    pub number: u32,
+}
+
 /// Everything there is to draw. The newest block is the last one, and below it the line that is being typed.
 #[derive(Clone, Debug, Default)]
 pub struct Transcript {

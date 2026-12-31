@@ -5,6 +5,7 @@ use crate::{
     slow::{Own, Slow},
     streams::LONGEST,
     text,
+    tube::{Pace, Tube},
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
@@ -88,6 +89,7 @@ pub struct Answers {
     /// The version that `bound` saw last.
     bounded: u32,
     pub slow: Slow,
+    pub tube: Tube,
 }
 
 impl Answers {
@@ -502,8 +504,22 @@ impl Answers {
         self.slow.go(&own, &self.transcript.blocks, self.transcript.version, columns, speed, now)
     }
 
+    /// The same for the program that has the keys.
+    pub fn program_slowly(&mut self, columns: usize, pace: Pace, now: u64) {
+        let t = &self.transcript;
+        let place = t.focus.and_then(|f| Some((self.live.get(f.block)?.id, t.blocks.get(f.block)?.parts.get(f.part)?)));
+        match place {
+            Some((id, part @ Part::Page(_))) => self.tube.go(id, part, t.version, columns, pace, now),
+            Some((id, part @ Part::Cells(cells))) if cells.open => self.tube.go(id, part, t.version, columns, pace, now),
+            // It is there again after the question.
+            _ if self.is_question() => self.tube.hurry(),
+            _ => self.tube.none(),
+        }
+    }
+
     /// Somebody has no time for that.
     pub fn hurry(&mut self) {
+        self.tube.hurry();
         if let Some(last) = self.live.last().filter(|_| self.slow.is_behind()) {
             self.slow.hurry(last.id);
         }
