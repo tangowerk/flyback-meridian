@@ -156,12 +156,19 @@ impl Quadra {
         self.per_tick = per_tick.clamp(8, 999) as u64;
     }
 
-    /// The whole machine but for its ROM and the sectors of its disks, behind what is in `out`.
-    pub fn save(&mut self, out: Vec<u8>) -> Vec<u8> {
-        let mut k = Keeper::writer(out);
+    /// The whole machine but for its ROM and the sectors of its disks, behind what is in `out`. False: that would be more than `most` bytes in all,
+    /// or than there is room for, and `out` is as before.
+    pub fn save(&mut self, out: &mut Vec<u8>, most: usize) -> bool {
+        let before = out.len();
+        let mut k = Keeper::writer_up_to(core::mem::take(out), most);
         self.keep(&mut k);
         self.memory().for_each(|part| k.filled_memory(&mut self.cpu.mem[part]));
-        k.written()
+        let fits = k.is_done();
+        *out = k.written();
+        if !fits {
+            out.truncate(before);
+        }
+        fits
     }
 
     /// All but the memory.

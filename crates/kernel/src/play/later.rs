@@ -14,6 +14,26 @@ const SUMMED: usize = 1 << 20;
 /// What the kernel wants to have left beside it.
 const LEFT: usize = 16 << 20;
 
+/// Whether the file can grow once more. The kernel must never run out of memory.
+fn has_room<S>(packer: &Packer<S>) -> bool
+where
+    S: AsRef<[u8]>,
+{
+    heap::kernel_free() > 2 * packer.room() + LEFT / 2
+}
+
+/// The file at once. Nothing in it: there is no state, as the machine has too much in its memory, or no room for the file.
+pub fn packed(head: &Head, picture: &[u32], width: usize, state: &[u8]) -> Vec<u8> {
+    let mut packer = Packer::new(head, picture, width, state);
+    while !state.is_empty() && has_room(&packer) {
+        if packer.step(SUMMED) {
+            // As it is, if packing was of no use.
+            return if heap::kernel_free() > state.len() + LEFT / 2 { packer.finish() } else { Vec::new() };
+        }
+    }
+    Vec::new()
+}
+
 #[derive(Default)]
 pub struct Later {
     packer: Option<Packer<Vec<u8>>>,
@@ -37,8 +57,10 @@ impl Later {
     pub fn begin(&mut self, head: &Head, picture: &[u32], width: usize, state: &[u8]) {
         // An older one is of no use beside this one.
         (self.packer, self.longest) = (None, 0);
-        // The copy, and a file as large, which moves once when it grows.
-        if heap::kernel_free() > 3 * state.len() + LEFT {
+        // The copy, and what the file is thought to need: about half of it, and that once more when it grows.
+        if state.is_empty() {
+            // Its memory is too full for one.
+        } else if heap::kernel_free() > 2 * state.len() + LEFT {
             (self.packer, self.sealing) = (Some(Packer::new(head, picture, width, state.to_vec())), Some(Sealing::default()));
         } else {
             (self.no_room, self.again) = (true, true);
@@ -55,6 +77,10 @@ impl Later {
             Order::Picture | Order::Run(_) if can => {
                 let start = time::micros();
                 let packer = self.packer.as_mut()?;
+                if !has_room(packer) {
+                    (self.packer, self.no_room, self.again) = (None, true, true);
+                    return None;
+                }
                 let mut file = None;
                 if let Some(sealing) = &mut self.sealing {
                     if sealing.step(packer.state(), SUMMED) {

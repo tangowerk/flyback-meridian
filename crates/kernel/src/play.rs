@@ -30,9 +30,9 @@ use luneo_beam_home::{Answer, Door, Fault, Net};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
-use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, pack, thumb, unpack};
+use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, thumb, unpack, unpacked_size};
 use luneo_beam_usb::Clicks;
-use later::Later;
+use later::{Later, packed};
 pub use rewind::{BACK, FORWARD, KEEP, Say};
 use lace::Fields;
 use rewind::Rush;
@@ -155,8 +155,11 @@ enum Order {
     Restore(Arc<Vec<u8>>),
 }
 
-/// The state in a file, on core 1: a large one takes milliseconds. Nothing if it is damaged.
+/// The state in a file, on core 1: a large one takes milliseconds. Nothing if it is damaged, or if there is no room for it.
 fn unpacked(file: &[u8]) -> Option<Vec<u8>> {
+    if heap::kernel_free() < unpacked_size(file).max(file.len()) + (4 << 20) {
+        return None;
+    }
     unpack(file).map(|(_, state)| state.into_owned())
 }
 
@@ -306,7 +309,7 @@ impl Bench {
                         later.begin(head, picture, width, state);
                         None
                     } else {
-                        Some(pack(head, picture, width, state))
+                        Some(packed(head, picture, width, state))
                     }
                 }
                 _ => None,
@@ -1159,7 +1162,10 @@ impl Memory {
                 return;
             }
         }
-        let Some(head) = head else { return };
+        let Some(head) = head else {
+            println!("no state of {:016x}: its memory is too full, or there is no room for the file", self.game);
+            return;
+        };
         match keep {
             Keep::Auto => {
                 self.auto = 1 - self.auto;
@@ -1428,7 +1434,7 @@ impl Play {
             p.keeping = Some(keep);
             // The next picture that core 1 makes there chooses its side again.
             self.put(User::Play, id, room, WHAT, || tell(&Ask::State), move |mut answer| match bool::get(&mut answer)? {
-                true => answer.slice(MOST_STATE).map(|state| pack(&head, heap::drawn(room, side, video.width * video.height), video.width, state)),
+                true => answer.slice(MOST_STATE).map(|state| packed(&head, heap::drawn(room, side, video.width * video.height), video.width, state)),
                 false => Some(Vec::new()),
             });
         }

@@ -89,7 +89,7 @@ fn starts_from(cd: File) {
     let at = |q: &Quadra| [0x82A, 0x828].map(|i| u16::from_be_bytes([q.cpu.mem[i], q.cpu.mem[i + 1]]));
     until(&mut q, &cd, 10, |q| at(q)[0] < 40);
     // From a state another one goes on exactly as this one.
-    let state = q.save(Vec::new());
+    let state = saved(&mut q);
     println!("a state has {} KB", state.len() >> 10);
     let mut other = Quadra::new(&rom, 32 << 20, 40).unwrap();
     assert!(!other.restore(&state, &[None; 7]), "without its disk");
@@ -100,7 +100,7 @@ fn starts_from(cd: File) {
         q.cpu.bus.adb.mouse(5, 5, false);
         run(q, &cd, 2, |_| false);
     }
-    assert!(q.save(Vec::new()) == other.save(Vec::new()));
+    assert!(saved(&mut q) == saved(&mut other));
     let before = at(&q);
     q.cpu.bus.adb.mouse(20, 0, false);
     until(&mut q, &cd, 5, |q| at(q)[0] > before[0] + 10);
@@ -119,4 +119,10 @@ fn starts_mac_os_8_1() {
     if let Some(cd) = private("QUADRA_CD_81", "cd/macos-8.1.iso") {
         starts_from(cd);
     }
+}
+
+fn saved(q: &mut Quadra) -> Vec<u8> {
+    let mut out = Vec::new();
+    assert!(q.save(&mut out, usize::MAX));
+    out
 }

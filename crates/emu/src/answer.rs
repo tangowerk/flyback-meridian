@@ -16,8 +16,8 @@ pub const MOST_NAME: usize = 255;
 pub const MOST_ENTRIES: usize = 4096;
 /// Samples for one answer: a fifth of a second. More than a picture has, also a slow one.
 pub const MOST_SOUND: usize = 48_000 / 5;
-/// Bytes of a state before it is packed: a PC's has 16 MB of memory and what is around it.
-pub const MOST_STATE: usize = 20 << 20;
+/// Bytes of a state before it is packed: that of a Macintosh has 32 MB of memory and what is around it.
+pub const MOST_STATE: usize = 40 << 20;
 /// Pixels: as `Machine::video` says.
 pub const LARGEST_PICTURE: (usize, usize) = (768, 576);
 /// No file is that long.

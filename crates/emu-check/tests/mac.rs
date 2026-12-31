@@ -3,7 +3,9 @@
 
 use std::fs::File;
 use std::os::unix::fs::FileExt;
+use std::task::Poll;
 
+use luneo_beam_emu::answer::MOST_STATE;
 use luneo_beam_emu::{Core, Emulator, Error, Game, Input, JOURNAL, Mouse, Progress, Roms, System, Told, Wish};
 use luneo_beam_emu_check::mac::{COUNTER, FROM_CDS, FROM_DISK, cd, disk, rom};
 
@@ -170,6 +172,32 @@ fn goes_on_from_a_state() {
         assert!(e.load_state(damaged).is_err());
     }
     assert!(e.save_state() == state);
+}
+
+/// Of 64 MB that are full there is no state: neither the machine nor the kernel has room for one. It says so, and nothing else happens to it.
+#[test]
+fn a_full_memory() {
+    for (option, megabytes, fits) in [(1, 32, true), (2, 64, false)] {
+        let mut e = load(NAME, &[option, 2, 0], &rom()).unwrap();
+        run(&mut e, &mut Card::new(0, true), 30);
+        let piece: Vec<u8> = (0..1 << 20).map(|i: u32| (i.wrapping_mul(0x9E37_79B1) >> 24) as u8 | 1).collect();
+        for n in 1..megabytes {
+            assert!(matches!(e.inside().write("memory", n << 20, &piece), Poll::Ready(Ok(()))));
+        }
+        let state = e.save_state();
+        assert_eq!(!state.is_empty(), fits);
+        assert!(!fits || state.len() > (megabytes as usize - 1) << 20 && state.len() <= MOST_STATE);
+        let mut out = b"before".to_vec();
+        e.add_state(&mut out);
+        assert!(out.starts_with(b"before") && (out.len() > 6) == fits);
+        if fits {
+            e.load_state(&state).unwrap();
+            assert!(e.save_state() == state);
+        } else {
+            assert!(e.load_state(&state).is_err());
+        }
+        run(&mut e, &mut Card::new(0, true), 5);
+    }
 }
 
 #[test]

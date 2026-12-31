@@ -13,6 +13,7 @@ use alloc::{format, string::{String, ToString}, vec::Vec, boxed::Box};
 use luneo_beam_proto::Mode;
 use luneo_beam_quadra::{Asked, DRIVES, HEIGHT, Quadra, RATE, TICKS, WIDTH};
 
+use crate::answer::MOST_STATE;
 use crate::hard::{self, Image, SECTOR};
 use crate::input::Keys;
 use crate::state::{self, Reader};
@@ -443,10 +444,12 @@ impl Machine for Mac {
     fn save_state(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         self.add_state(&mut out);
-        state::finish(out)
+        if out.is_empty() { out } else { state::finish(out) }
     }
 
+    /// Nothing, if the memory of a large one is so full that nobody would take it.
     fn add_state(&mut self, out: &mut Vec<u8>) {
+        let before = out.len();
         out.extend(state::begin(STATE, sum(self.file.to_ascii_lowercase().as_bytes())));
         out.extend([self.memory, self.on as u8, self.is_caps as u8, self.disk.is_some() as u8]);
         [self.started, self.way[0] as u32, self.way[1] as u32, self.at].iter().for_each(|n| out.extend(n.to_le_bytes()));
@@ -464,8 +467,8 @@ impl Machine for Mac {
         let waits = &self.core.cpu.bus.sound.out;
         out.extend((waits.len() as u32).to_le_bytes());
         waits.iter().flatten().for_each(|v| out.extend(v.to_le_bytes()));
-        if self.on {
-            *out = self.core.save(take(out));
+        if self.on && !self.core.save(out, before + MOST_STATE) {
+            out.truncate(before);
         }
     }
 

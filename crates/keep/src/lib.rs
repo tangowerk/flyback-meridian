@@ -34,16 +34,23 @@ pub struct Keeper<'a> {
     way: Way<'a>,
     /// There was too little, or something that can't be.
     bad: bool,
+    /// So many bytes a writer may make.
+    most: usize,
 }
 
 impl<'a> Keeper<'a> {
     /// Goes on behind what is in it.
     pub fn writer(out: Vec<u8>) -> Keeper<'static> {
-        Keeper { way: Way::Out(out), bad: false }
+        Self::writer_up_to(out, usize::MAX)
+    }
+
+    /// The same, but memory that would make it longer than `most`, or for which there is no room, is left out: then it isn't done.
+    pub fn writer_up_to(out: Vec<u8>, most: usize) -> Keeper<'static> {
+        Keeper { way: Way::Out(out), bad: false, most }
     }
 
     pub fn reader(bytes: &'a [u8]) -> Self {
-        Self { way: Way::In(bytes), bad: false }
+        Self { way: Way::In(bytes), bad: false, most: 0 }
     }
 
     pub fn written(self) -> Vec<u8> {
@@ -126,7 +133,11 @@ impl<'a> Keeper<'a> {
                 })
             }));
             let of = |which: usize| kinds.iter().map(|k| k[which].count_ones() as usize).sum::<usize>();
-            out.reserve_exact(FRONT + 2 * kinds.len() + of(0) * PAGE + of(1) * PATTERN);
+            let all = FRONT + 2 * kinds.len() + of(0) * PAGE + of(1) * PATTERN;
+            if out.len() + all > self.most || out.try_reserve_exact(all).is_err() {
+                self.bad = true;
+                return;
+            }
         }
         let mut kinds = kinds.into_iter();
         for pages in memory.chunks_mut(8 * PAGE) {

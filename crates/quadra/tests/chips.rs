@@ -385,12 +385,12 @@ fn anything(part: u64) {
 fn states(mut d: Desk, random: &mut impl FnMut(u32) -> u32) {
     // The registers were asked without the processor, whose count is behind.
     d.q.cpu.count = d.count;
-    let state = d.q.save(vec![1, 2, 3]).split_off(3);
+    let state = saved(&mut d.q);
     let kinds = d.q.cpu.bus.scsi.drives.each_ref().map(|d| d.as_ref().map(|d| d.kind()));
     let mut other = Desk::new();
     assert!(kinds == [None; 7] || !other.q.restore(&state, &[None; 7]));
     assert!(other.q.restore(&state, &kinds));
-    assert!(other.q.save(vec![]) == state);
+    assert!(saved(&mut other.q) == state);
     for _ in 0..std::env::var("QUADRA_DAMAGED").map_or(10, |n| n.parse().unwrap()) {
         let mut damaged = state.clone();
         // What isn't memory is at the beginning.
@@ -408,10 +408,10 @@ fn states(mut d: Desk, random: &mut impl FnMut(u32) -> u32) {
             }
             other.q.run(TICKS / 100);
             other.q.picture();
-            other.q.save(vec![]);
+            saved(&mut other.q);
             assert!(other.q.restore(&state, &kinds));
         } else {
-            assert!(other.q.save(vec![]) == state, "changed, though refused");
+            assert!(saved(&mut other.q) == state, "changed, though refused");
         }
     }
 }
@@ -434,4 +434,11 @@ fn anything_3() {
 #[test]
 fn anything_4() {
     anything(4);
+}
+
+fn saved(q: &mut Quadra) -> Vec<u8> {
+    let mut out = vec![1, 2, 3];
+    assert!(!q.save(&mut out, 40) && out == [1, 2, 3], "too much for this");
+    assert!(q.save(&mut out, usize::MAX));
+    out.split_off(3)
 }

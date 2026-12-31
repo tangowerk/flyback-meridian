@@ -134,6 +134,11 @@ impl<S: AsRef<[u8]>> Packer<S> {
         &mut self.state
     }
 
+    /// Bytes of memory that the file has so far.
+    pub fn room(&self) -> usize {
+        self.out.capacity()
+    }
+
     /// Packs so many bytes more. True: that was all.
     pub fn step(&mut self, bytes: usize) -> bool {
         let state = self.state.as_ref();
@@ -263,6 +268,11 @@ pub fn thumb(data: &[u8]) -> Option<Thumb> {
         let (r, g, b) = (p >> 11, p >> 5 & 63, p & 31);
         (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | b << 3 | b >> 2
     }))
+}
+
+/// Bytes that `unpack` makes; 0: it takes them as they are.
+pub fn unpacked_size(data: &[u8]) -> usize {
+    head(data).filter(|_| data[..8] == *PACKED).map_or(0, |_| u32::from_le_bytes(number(data, UNPACKED)) as usize)
 }
 
 /// The state, if it is whole.
