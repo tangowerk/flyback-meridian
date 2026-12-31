@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
-"""The way of somebody who writes an app for Beam (docs/apps.md), from `beam-app new` to a file: scripts/app_test.py [--keep] [--offline]
+"""The way of somebody who writes an app for Beam (docs/apps.md), from `beam-app new` to a file, and of somebody who writes a program for the shell (docs/tools.md):
+scripts/app_test.py [--keep] [--offline] [--programs]: only those
 
 The app is built for the PC and for the Pi, and what both show has to be the same, dot by dot. Then some that do what an app shouldn't, and what is said to
-that. Needs qemu-aarch64 (package qemu-user) and the target aarch64-unknown-none of Rust.
+that. Needs qemu-aarch64 (package qemu-user), zig, and the targets aarch64-unknown-none and aarch64-unknown-linux-musl of Rust.
 """
+import contextlib
+import fcntl
 import os
 import pathlib
+import pty
+import re
+import select
 import shutil
+import struct
 import subprocess
 import sys
+import termios
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOL = ROOT / "target/release/beam-app"
@@ -55,6 +64,9 @@ def main():
     if "--offline" in sys.argv:
         # Only with what cargo has fetched before.
         os.environ["CARGO_NET_OFFLINE"] = "true"
+    if "--programs" in sys.argv:
+        programs()
+        return print("app_test: the programs are good")
 
     for name in ("Hello", "9lives", "player", "p1ayer", "home", "con", "waytoolong"):
         run(TOOL, "new", name, good=False)
@@ -114,9 +126,79 @@ def main():
               (main_rs, "beam_app::app!(Hello);", "static DATA: &[u8] = include_bytes!(\"../data.bin\");\nbeam_app::app!(Hello, stack = 16);"))
     (big / "data.bin").write_bytes(bytes(12 << 20))
     said("made 50 pictures", run(TOOL, "build", "big"))
+    programs()
     if "--keep" not in sys.argv:
         shutil.rmtree(WORK)
     print("app_test: all good")
+
+
+def programs():
+    """For the shell, as docs/tools.md says."""
+    qemu = "qemu-aarch64"
+    for kind in ("--c", "--rust"):
+        name = "greet" + kind[2:]
+        run(TOOL, "new", kind, name)
+        said("a program for Beam's shell", run(TOOL, "build", name))
+        for words, data, answer in ((["Kim", "Jo"], "", "Hello, Kim!\nHello, Jo!\n"), (["-"], "a\nb\n", "   1  a\n   2  b\n")):
+            r = subprocess.run([qemu, WORK / name / name, *words], input=data, capture_output=True, text=True)
+            assert (r.stdout, r.returncode) == (answer, 0), r
+        run(TOOL, "new", kind, name, good=False)
+    whole = (WORK / "greetc/greetc").read_bytes()
+    for name, data, words in (("half", whole[:3000], "the file is damaged"), ("pc", pathlib.Path("/bin/true").resolve().read_bytes(), "a program for another processor"), ("text", b"#!/bin/sh\n", "not an app")):
+        (WORK / name).write_bytes(data)
+        said(words, run(TOOL, "check", name, good=False))
+    run(TOOL, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", "trial")
+    assert subprocess.run([qemu, WORK / "trial", "exit", "7"]).returncode == 7
+    # The screen as a terminal has it: pyte isn't there everywhere, so only what came last at each place is looked at.
+    run(TOOL, "cc", ROOT / "crates/tool/tests/screen.c", "-lcurses", "-o", "screen")
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.environ["TERM"] = "xterm-256color"
+        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 25, 80, 0, 0))
+        os.execvp(qemu, [qemu, WORK / "screen"])
+    cells, at, raw = [[" "] * 80 for _ in range(25)], [0, 0], ""
+
+    def until(row, text):
+        nonlocal raw
+        end = time.monotonic() + 20
+        while text not in "".join(cells[row]):
+            assert time.monotonic() < end, (row, text, ["".join(c).rstrip() for c in cells])
+            if select.select([fd], [], [], 0.2)[0]:
+                raw += os.read(fd, 65536).decode()
+            while m := re.match(r"\x1b\[([?>]?[0-9;]*)([A-Za-z])|\x1b[()].|\x1b[=>78]|[^\x1b]", raw):
+                raw = raw[m.end():]
+                if m[2] == "H":
+                    y, x = ([int(n or 1) for n in m[1].split(";")] + [1, 1])[:2]
+                    at[:] = y - 1, x - 1
+                elif m[2] == "J":
+                    for row_ in cells:
+                        row_[:] = [" "] * 80
+                elif m[2] == "K":
+                    cells[at[0]][at[1]:] = [" "] * (80 - at[1])
+                elif m[2] is None and m[0] == "\r":
+                    at[1] = 0
+                elif m[2] is None and m[0] == "\n":
+                    at[0] += 1
+                elif m[2] is None and m[0] >= " ":
+                    cells[at[0]][at[1]] = m[0]
+                    at[1] += 1
+
+    until(0, "80x25")
+    until(2, "a window")
+    assert "under" not in "".join(cells[2]), "a window lies over what is below it"
+    os.write(fd, b"\x1b[A")
+    until(7, "up")
+    until(2, "    under the window")
+    until(8, "Name?")
+    os.write(fd, b"Kimm\x7f\r")
+    until(9, "<Kim> 3")
+    until(10, "nothing")
+    os.write(fd, b"x")
+    left = b""
+    with contextlib.suppress(OSError):
+        while some := os.read(fd, 4096):
+            left += some
+    assert b"bye" in left and os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 3, left
 
 
 DIG = """#[inline(never)]
