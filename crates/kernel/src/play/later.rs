@@ -19,7 +19,7 @@ fn has_room<S>(packer: &Packer<S>) -> bool
 where
     S: AsRef<[u8]>,
 {
-    heap::kernel_free() > 2 * packer.room() + LEFT / 2
+    heap::kernel_free() > packer.grows_to(SUMMED) + LEFT / 2
 }
 
 /// The file at once. Nothing in it: there is no state, as the machine has too much in its memory, or no room for the file.
@@ -27,8 +27,8 @@ pub fn packed(head: &Head, picture: &[u32], width: usize, state: &[u8]) -> Vec<u
     let mut packer = Packer::new(head, picture, width, state);
     while !state.is_empty() && has_room(&packer) {
         if packer.step(SUMMED) {
-            // As it is, if packing was of no use.
-            return if heap::kernel_free() > state.len() + LEFT / 2 { packer.finish() } else { Vec::new() };
+            // As it is, if packing was of no use: then what is packed goes first.
+            return if heap::kernel_free() + packer.room() > state.len() + LEFT / 2 { packer.finish() } else { Vec::new() };
         }
     }
     Vec::new()

@@ -12,7 +12,7 @@ mod rewind;
 use crate::v3d::{Gpu, Progress as Drawn};
 use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, record, roms, sweep::{self, Sweep}, time, zipped::Packed};
 use crate::bench::{Part, timed};
-use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
+use alloc::{borrow::Cow, boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
@@ -156,11 +156,11 @@ enum Order {
 }
 
 /// The state in a file, on core 1: a large one takes milliseconds. Nothing if it is damaged, or if there is no room for it.
-fn unpacked(file: &[u8]) -> Option<Vec<u8>> {
-    if heap::kernel_free() < unpacked_size(file).max(file.len()) + (4 << 20) {
+fn unpacked(file: &[u8]) -> Option<Cow<'_, [u8]>> {
+    if heap::kernel_free() < unpacked_size(file) + (4 << 20) {
         return None;
     }
-    unpack(file).map(|(_, state)| state.into_owned())
+    unpack(file).map(|(_, state)| state)
 }
 
 struct Start {
