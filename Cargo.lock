@@ -68,6 +68,7 @@ name = "badline-core"
 version = "0.0.13"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "lz4_flex 0.14.2",
 ]
 

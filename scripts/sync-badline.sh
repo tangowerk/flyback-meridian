@@ -21,6 +21,7 @@ others=$(sed -n '/^\[dependencies\]/,/^\[/s/^\([a-z0-9_-]*\) *=.*/\1/p' "$tmp/cr
 [ -z "$others" ] || { echo "new dependencies in badline-core: $others" >&2; exit 1; }
 
 src=$tmp/crates/badline-core/src
+modem="3413651041 34279"
 find "$src" -name '*.rs' -print0 | xargs -0 sed -i -E \
     -e 's/\bstd::(borrow|boxed|collections|format|rc|string|sync::Arc|vec)\b/alloc::\1/g' \
     -e 's/\bstd::/core::/g' \
@@ -186,6 +187,10 @@ impl C64 {
 }
 RUST
 
+# The modem that all machines share, with badline's own way to it from the user port and from a cartridge. Whatever changes there has to be looked at by hand.
+[ "$(cksum < "$src/c64/modem.rs")" = "$modem" ] || { echo "c64/modem.rs has changed, look at scripts/badline/modem.rs" >&2; exit 1; }
+cp "$root/scripts/badline/modem.rs" "$src/c64/modem.rs"
+
 cat > "$tmp/Cargo.toml" <<TOML
 # Made by scripts/sync-badline.sh, don't edit.
 [package]
@@ -199,13 +204,14 @@ publish = false
 
 [dependencies]
 libm = "0.2"
+luneo-beam-modem = { path = "../modem" }
 lz4_flex = { version = "$lz4", default-features = false, features = ["alloc", "safe-encode", "safe-decode"] }
 TOML
 cat > "$tmp/ORIGIN" <<TEXT
 crates/badline-core of badline, https://github.com/tangowerk/badline
 commit $commit
 version $version
-Changed only by scripts/sync-badline.sh, which makes this directory again: no standard library, and plain states.
+Changed only by scripts/sync-badline.sh, which makes this directory again: no standard library, plain states, and the modem of crates/modem.
 MIT OR Apache-2.0, see LICENSE-MIT and LICENSE-APACHE.
 TEXT
 

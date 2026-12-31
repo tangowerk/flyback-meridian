@@ -1,19 +1,21 @@
 //! Modem (#77): on the user port (RS-232 at TTL levels as behind a VIC-1011A style
 //! interface: TXD = CIA2 PA2, RXD = PB0 + FLAG) or as a SwiftLink cartridge (6551
-//! ACIA at $DE00 or $DF00, IRQ wired to NMI, double-speed crystal), with a Hayes
-//! command set. The network is the host's business: the modem only queues
+//! ACIA at $DE00 or $DF00, IRQ wired to NMI, double-speed crystal). Its commands and
+//! the pace of its line are those of the modem that all machines of luneo-beam share
+//! (crates/modem); here is how a C64 reaches it. In place of badline's own one, see
+//! scripts/sync-badline.sh. The network is the host's business: the modem only queues
 //! [`ModemEvent`]s (dial, data, hang up) and takes the host's answers through
 //! [`Modem::connected`], [`Modem::receive`] and [`Modem::carrier_lost`] – the core
 //! stays deterministic.
 //!
-//! Sources: 6551 datasheet (registers, status bits, baud table), Hayes AT command
-//! reference, C64 Programmer's Reference Guide (user port RS-232 lines). Signal
+//! Sources: 6551 datasheet (registers, status bits, baud table), C64 Programmer's Reference Guide (user port RS-232 lines). Signal
 //! polarities of the control lines follow RS-232 behind inverting line drivers
 //! (asserted = low at the user port) – (verify) against a real interface.
 #[allow(unused_imports)]
 use crate::prelude::*;
 
-use alloc::collections::VecDeque;
+pub use luneo_beam_modem::{Event as ModemEvent, Fail as DialFail};
+use luneo_beam_modem::Modem as Hayes;
 
 /// Where the modem is attached.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,34 +56,6 @@ impl Interface {
     }
 }
 
-/// What the modem wants from the host.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ModemEvent {
-    /// Connect to this target (what followed ATD, lower case, e.g. "bbs.example.org:6400"
-    /// or a phone book number); answer with [`Modem::connected`].
-    Dial(String),
-    /// Close the connection.
-    Hangup,
-    /// Bytes for the remote side.
-    Data(Vec<u8>),
-}
-
-/// Why a dial failed (the result code the program sees).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DialFail {
-    NoCarrier,
-    Busy,
-    NoAnswer,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Line {
-    /// Command mode (also "online command mode" while `carrier`).
-    Command,
-    Dialing,
-    Online,
-}
-
 /// Standard DTE rates for the user port autobaud.
 const RATES: [u32; 8] = [300, 600, 1200, 2400, 4800, 9600, 19200, 38400];
 
@@ -108,26 +82,10 @@ pub struct Modem {
     /// DTE rate: user port = autobaud on "AT" (starts at 1200), SwiftLink = the ACIA's
     /// control register.
     pub baud: u32,
-    line: Line,
-    /// A connection is up (carrier).
-    carrier: bool,
-    echo: bool,
-    verbose: bool,
-    quiet: bool,
-    /// S registers 0-15 (S2 escape char, S12 guard time in 1/50 s).
-    sreg: [u8; 16],
-    /// Command line being typed (after a leading "AT").
-    cmd: Vec<u8>,
-    /// "+++" escape: pluses seen, time of the last one, time of the last other byte.
-    plus: u8,
-    plus_at: u64,
-    last_tx: u64,
-    /// Host side: target to dial, hang-up request, data for the remote side.
-    dial: Option<String>,
-    hangup: bool,
-    out: Vec<u8>,
-    /// Bytes toward the C64 (remote data, echo, result codes).
-    rx: VecDeque<u8>,
+    /// Commands, registers, and the bytes of both sides.
+    pub hayes: Hayes,
+    /// The carrier as the ACIA has shown it.
+    dcd: bool,
     /// Next cycle that needs [`Modem::service`] (`u64::MAX` = nothing due).
     pub next: u64,
     // User port receive shifter: frame bits (LSB next), bits left, RXD level, time
@@ -162,20 +120,8 @@ impl Modem {
             iface,
             clock_hz,
             baud: 1200,
-            line: Line::Command,
-            carrier: false,
-            echo: true,
-            verbose: true,
-            quiet: false,
-            sreg: [0; 16],
-            cmd: Vec::new(),
-            plus: 0,
-            plus_at: 0,
-            last_tx: 0,
-            dial: None,
-            hangup: false,
-            out: Vec::new(),
-            rx: VecDeque::new(),
+            hayes: Hayes::new(clock_hz, 1200),
+            dcd: false,
             next: u64::MAX,
             rx_frame: 0,
             rx_bits: 0,
@@ -195,31 +141,26 @@ impl Modem {
             a_rx_at: 0,
             nmi: false,
         };
-        m.reset_settings();
         if m.acia() {
-            m.baud = m.acia_rate();
+            m.set_baud(m.acia_rate());
+            // Until its command register says so the computer isn't ready.
+            m.hayes.set_dtr(false, 0);
         }
         m
     }
 
     pub fn set_clock(&mut self, hz: u32) {
         self.clock_hz = hz;
+        self.hayes.set_clock(hz);
+    }
+
+    fn set_baud(&mut self, baud: u32) {
+        self.baud = baud;
+        self.hayes.set_port(baud);
     }
 
     fn acia(&self) -> bool {
         self.iface != Interface::Userport
-    }
-
-    fn reset_settings(&mut self) {
-        self.echo = true;
-        self.verbose = true;
-        self.quiet = false;
-        self.sreg = [0; 16];
-        self.sreg[2] = b'+';
-        self.sreg[3] = 13;
-        self.sreg[4] = 10;
-        self.sreg[5] = 8;
-        self.sreg[12] = 50;
     }
 
     /// One bit in 1/256 cycles.
@@ -233,330 +174,62 @@ impl Modem {
     }
 
     pub fn carrier(&self) -> bool {
-        self.carrier
+        self.hayes.carrier()
     }
 
     pub fn dialing(&self) -> bool {
-        self.line == Line::Dialing
+        self.hayes.is_dialing()
     }
 
     /// Bytes waiting for the C64.
     pub fn backlog(&self) -> usize {
-        self.rx.len()
+        self.hayes.waiting()
     }
 
     // ---------------------------------------------------------------- host side
 
-    /// Everything for the host since the last call (dial first, then data, hang-up).
+    /// Everything for the host since the last call.
     pub fn take_events(&mut self) -> Vec<ModemEvent> {
-        let mut e = Vec::new();
-        if let Some(d) = self.dial.take() {
-            e.push(ModemEvent::Dial(d));
-        }
-        if !self.out.is_empty() {
-            e.push(ModemEvent::Data(core::mem::take(&mut self.out)));
-        }
-        if core::mem::take(&mut self.hangup) {
-            e.push(ModemEvent::Hangup);
-        }
-        e
+        self.hayes.events()
     }
 
     /// The host's answer to a [`ModemEvent::Dial`].
     pub fn connected(&mut self, result: Result<(), DialFail>, now: u64) {
-        if self.line != Line::Dialing {
-            // Aborted meanwhile: the host must drop the connection again.
-            if result.is_ok() {
-                self.hangup = true;
-            }
-            return;
-        }
-        match result {
-            Ok(()) => {
-                self.carrier = true;
-                self.line = Line::Online;
-                self.last_tx = now;
-                self.plus = 0;
-                let rate = self.baud;
-                self.result_connect(rate, now);
-                self.dcd_changed();
-            }
-            Err(f) => {
-                self.line = Line::Command;
-                let (code, text) = match f {
-                    DialFail::NoCarrier => (3, "NO CARRIER"),
-                    DialFail::Busy => (7, "BUSY"),
-                    DialFail::NoAnswer => (8, "NO ANSWER"),
-                };
-                self.result(code, text, now);
-            }
-        }
-        self.reschedule(now);
+        self.hayes.connected(result, now);
+        self.after(now);
     }
 
     /// Data from the remote side.
     pub fn receive(&mut self, data: &[u8], now: u64) {
-        if self.carrier && self.line == Line::Online {
-            self.rx.extend(data);
-            self.reschedule(now);
-        }
+        self.hayes.receive(data, now);
+        self.after(now);
     }
 
     /// The remote side closed the connection.
     pub fn carrier_lost(&mut self, now: u64) {
-        if !self.carrier {
-            return;
+        self.hayes.carrier_lost(now);
+        self.after(now);
+    }
+
+    /// The machine goes on from a state: a call of that time is over.
+    pub fn forget_call(&mut self, now: u64) {
+        self.hayes.forget_call(now);
+        self.after(now);
+    }
+
+    /// The modem may have done something.
+    fn after(&mut self, now: u64) {
+        if self.dcd != self.hayes.carrier() {
+            self.dcd = self.hayes.carrier();
+            self.dcd_changed();
         }
-        self.carrier = false;
-        self.line = Line::Command;
-        self.result(3, "NO CARRIER", now);
-        self.dcd_changed();
         self.reschedule(now);
-    }
-
-    // ---------------------------------------------------------------- Hayes
-
-    fn send_text(&mut self, s: &str) {
-        self.rx.extend(s.bytes());
-    }
-
-    fn result(&mut self, code: u8, text: &str, _now: u64) {
-        if self.quiet {
-            return;
-        }
-        if self.verbose {
-            self.send_text(&format!("\r\n{text}\r\n"));
-        } else {
-            self.send_text(&format!("{code}\r"));
-        }
-    }
-
-    fn result_connect(&mut self, rate: u32, now: u64) {
-        let code = match rate {
-            0..=300 => 1,
-            1200 => 5,
-            2400 => 10,
-            4800 => 11,
-            9600 => 12,
-            19200 => 14,
-            _ => 1,
-        };
-        let text = if rate <= 300 {
-            "CONNECT".to_string()
-        } else {
-            format!("CONNECT {rate}")
-        };
-        self.result(code, &text, now);
     }
 
     /// A byte from the C64.
     fn tx_byte(&mut self, b: u8, now: u64) {
-        match self.line {
-            Line::Online => {
-                let esc = self.sreg[2];
-                let guard = self.guard();
-                if b == esc && esc < 128 {
-                    let quiet_before = now.saturating_sub(self.last_tx) >= guard;
-                    if (self.plus == 0 && quiet_before)
-                        || (self.plus > 0 && self.plus < 3 && now - self.plus_at < guard)
-                    {
-                        self.plus += 1;
-                        self.plus_at = now;
-                    } else {
-                        self.plus = 0;
-                    }
-                } else {
-                    self.plus = 0;
-                }
-                self.last_tx = now;
-                self.out.push(b);
-            }
-            Line::Dialing => {
-                // Any key aborts the call.
-                self.line = Line::Command;
-                self.hangup = true;
-                self.result(3, "NO CARRIER", now);
-            }
-            Line::Command => self.command_char(b, now),
-        }
-        self.reschedule(now);
-    }
-
-    /// Guard time for the escape sequence (S12, 1/50 s).
-    fn guard(&self) -> u64 {
-        self.clock_hz as u64 * self.sreg[12].max(1) as u64 / 50
-    }
-
-    fn command_char(&mut self, b: u8, now: u64) {
-        let c = b & 0x7F;
-        if self.echo {
-            self.rx.push_back(b);
-        }
-        match c {
-            13 => {
-                let line = core::mem::take(&mut self.cmd);
-                self.execute(&line, now);
-            }
-            // Backspace / DEL / PETSCII DEL ($14).
-            8 | 0x14 | 0x7F => {
-                self.cmd.pop();
-            }
-            _ if self.cmd.len() < 80 => self.cmd.push(b),
-            _ => {}
-        }
-    }
-
-    /// Upper-case ASCII of a typed byte: PETSCII shifted letters ($C1-$DA) and
-    /// ASCII lower case both count as letters.
-    fn upper(b: u8) -> u8 {
-        match b {
-            0xC1..=0xDA => b - 0x80,
-            b'a'..=b'z' => b - 0x20,
-            _ => b & 0x7F,
-        }
-    }
-
-    /// The dial string as the host gets it: ASCII, lower case.
-    fn lower(b: u8) -> u8 {
-        match b {
-            0xC1..=0xDA => b - 0x80 + 0x20,
-            b'A'..=b'Z' => b + 0x20,
-            _ => b & 0x7F,
-        }
-    }
-
-    fn execute(&mut self, line: &[u8], now: u64) {
-        let up: Vec<u8> = line.iter().map(|&b| Self::upper(b)).collect();
-        let Some(at) = up.windows(2).position(|w| w == b"AT") else {
-            // Not a command (noise, a lone CR): ignored like a real modem.
-            return;
-        };
-        let raw = &line[at + 2..];
-        let cmd = &up[at + 2..];
-        let mut i = 0;
-        let num = |i: &mut usize| -> u32 {
-            let mut v = 0u32;
-            while *i < cmd.len() && cmd[*i].is_ascii_digit() {
-                v = v.saturating_mul(10) + (cmd[*i] - b'0') as u32;
-                *i += 1;
-            }
-            v
-        };
-        while i < cmd.len() {
-            let c = cmd[i];
-            i += 1;
-            match c {
-                b' ' => {}
-                b'Z' => {
-                    num(&mut i);
-                    self.reset_settings();
-                    if self.carrier {
-                        self.hang_up();
-                    }
-                }
-                b'E' => self.echo = num(&mut i) != 0,
-                b'V' => self.verbose = num(&mut i) != 0,
-                b'Q' => self.quiet = num(&mut i) != 0,
-                b'H' => {
-                    num(&mut i);
-                    if self.carrier {
-                        self.hang_up();
-                    }
-                }
-                b'O' => {
-                    num(&mut i);
-                    if self.carrier {
-                        self.line = Line::Online;
-                        self.last_tx = now;
-                        self.plus = 0;
-                        let rate = self.baud;
-                        self.result_connect(rate, now);
-                    } else {
-                        self.result(4, "ERROR", now);
-                    }
-                    return;
-                }
-                b'I' => {
-                    let n = num(&mut i);
-                    let text = match n {
-                        0 => "badline modem".to_string(),
-                        3 => format!("{} at {} baud", self.iface.name(), self.baud),
-                        _ => "OK".to_string(),
-                    };
-                    if n != 0 && n != 3 {
-                        // ATI1/2…: nothing to show.
-                    } else {
-                        self.send_text(&format!("\r\n{text}"));
-                    }
-                }
-                b'D' => {
-                    let target: String = raw[i..]
-                        .iter()
-                        .map(|&b| Self::lower(b) as char)
-                        .filter(|c| !matches!(c, '"' | ';'))
-                        .collect::<String>()
-                        .trim()
-                        .to_string();
-                    let target = target
-                        .strip_prefix('t')
-                        .or_else(|| target.strip_prefix('p'))
-                        .unwrap_or(&target)
-                        .trim()
-                        .to_string();
-                    if target.is_empty() || self.carrier {
-                        self.result(4, "ERROR", now);
-                    } else {
-                        self.line = Line::Dialing;
-                        self.dial = Some(target);
-                    }
-                    return;
-                }
-                b'A' => {
-                    // No incoming calls on a network modem.
-                    self.result(3, "NO CARRIER", now);
-                    return;
-                }
-                b'S' => {
-                    let r = num(&mut i) as usize;
-                    if i < cmd.len() && cmd[i] == b'=' {
-                        i += 1;
-                        let v = num(&mut i);
-                        if r < self.sreg.len() {
-                            self.sreg[r] = v.min(255) as u8;
-                        }
-                    } else if i < cmd.len() && cmd[i] == b'?' {
-                        i += 1;
-                        let v = self.sreg.get(r).copied().unwrap_or(0);
-                        self.send_text(&format!("\r\n{v:03}"));
-                    }
-                }
-                b'&' => {
-                    let f = cmd.get(i).copied();
-                    i += 1;
-                    num(&mut i);
-                    if f == Some(b'F') {
-                        self.reset_settings();
-                    }
-                }
-                // Speaker, dial mode, result sets, … – accepted, nothing to do.
-                b'B' | b'C' | b'L' | b'M' | b'N' | b'P' | b'T' | b'W' | b'X' | b'Y' => {
-                    num(&mut i);
-                }
-                _ => {
-                    self.result(4, "ERROR", now);
-                    return;
-                }
-            }
-        }
-        self.result(0, "OK", now);
-    }
-
-    fn hang_up(&mut self) {
-        self.carrier = false;
-        self.line = Line::Command;
-        self.hangup = true;
-        self.rx.clear();
-        self.dcd_changed();
+        self.hayes.put(b, now);
+        self.after(now);
     }
 
     // ---------------------------------------------------------------- user port
@@ -568,7 +241,7 @@ impl Modem {
         if !self.rx_level {
             p &= !0x01;
         }
-        if self.carrier {
+        if self.hayes.lines().carrier {
             p &= !0x10;
         }
         p
@@ -589,7 +262,7 @@ impl Modem {
         } else {
             self.tx_edges.push(now);
             // Autobaud on the "A" of "AT": its start bit is the first low bit.
-            if self.line == Line::Command && self.cmd.is_empty() && self.tx_edges.len() == 1 {
+            if self.hayes.is_fresh() && self.tx_edges.len() == 1 {
                 let low = (now - self.tx_start).max(1);
                 let rate = self.clock_hz as u64 / low;
                 let best = RATES
@@ -599,7 +272,7 @@ impl Modem {
                     .unwrap();
                 self.tx_prev_baud = self.baud;
                 if best != self.baud {
-                    self.baud = best;
+                    self.set_baud(best);
                     self.tx_done = self.tx_start + ((self.bit256() * 19 / 2) >> 8);
                 }
             }
@@ -629,10 +302,10 @@ impl Modem {
         // error: dropped.
         self.tx_start = u64::MAX;
         self.tx_done = u64::MAX;
-        let first = self.line == Line::Command && self.cmd.is_empty();
+        let first = self.hayes.is_fresh();
         if !stop {
             if first {
-                self.baud = self.tx_prev_baud;
+                self.set_baud(self.tx_prev_baud);
             }
             // The line is still low: a new start bit is already running.
             if !self.tx_level {
@@ -642,8 +315,8 @@ impl Modem {
             }
             return;
         }
-        if first && !matches!(Self::upper(b), b'A') {
-            self.baud = self.tx_prev_baud;
+        if first && !matches!(b & 0x5F, b'A') {
+            self.set_baud(self.tx_prev_baud);
         }
         self.tx_byte(b, now);
     }
@@ -651,7 +324,7 @@ impl Modem {
     /// Next RXD bit (user port); returns true on a falling edge (start bit → FLAG).
     fn rx_step(&mut self, now: u64) -> bool {
         if self.rx_bits == 0 {
-            let Some(b) = self.rx.pop_front() else {
+            let Some(b) = self.hayes.take(now) else {
                 return false;
             };
             // 8N1 plus one idle bit: the KERNAL re-arms FLAG too late after a
@@ -689,7 +362,7 @@ impl Modem {
     fn dcd_changed(&mut self) {
         if self.acia() {
             // DCD and DSR are reported low-active in the status; a change interrupts.
-            self.a_status = (self.a_status & !ST_DCD) | if self.carrier { 0 } else { ST_DCD };
+            self.a_status = (self.a_status & !ST_DCD) | if self.dcd { 0 } else { ST_DCD };
             let on = self.a_cmd & 1 != 0;
             self.acia_irq(on);
         }
@@ -742,21 +415,19 @@ impl Modem {
                 self.acia_irq(false);
             }
             2 => {
-                let dtr_was = self.a_cmd & 1 != 0;
                 self.a_cmd = value;
                 if value & 1 == 0 {
                     // DTR off: no interrupts, no receiver.
                     self.a_status &= !ST_IRQ;
                     self.nmi = false;
-                    // &D2 (the usual default): dropping DTR hangs up.
-                    if dtr_was && (self.carrier || self.line == Line::Dialing) {
-                        self.hang_up();
-                    }
                 }
+                // It hangs up without (&D2).
+                self.hayes.set_dtr(value & 1 != 0, now);
+                self.after(now);
             }
             _ => {
                 self.a_ctrl = value;
-                self.baud = self.acia_rate();
+                self.set_baud(self.acia_rate());
             }
         }
         self.reschedule(now);
@@ -772,12 +443,12 @@ impl Modem {
             self.acia_irq(irq);
         }
         // RTS/CTS flow control (&K3): RTS off (command bits 2-3 = 00) holds the data.
-        if !self.rx.is_empty()
+        if self.hayes.waiting() > 0
             && now >= self.a_rx_at
             && self.a_cmd & 1 != 0
             && self.a_cmd & 0x0C != 0
         {
-            let b = self.rx.pop_front().unwrap();
+            let b = self.hayes.take(now).unwrap_or_default();
             if self.a_status & ST_RDRF != 0 {
                 self.a_status |= ST_OVERRUN;
             } else {
@@ -798,17 +469,12 @@ impl Modem {
         if now >= self.tx_done {
             self.decode_tx(now);
         }
-        if self.plus == 3 && now >= self.plus_at + self.guard() {
-            self.plus = 0;
-            if self.line == Line::Online && self.last_tx == self.plus_at {
-                self.line = Line::Command;
-                self.result(0, "OK", now);
-            }
-        }
+        self.hayes.poll(now);
+        self.after(now);
         if self.acia() {
             self.acia_service(now);
         } else {
-            while (self.rx_bits > 0 || !self.rx.is_empty()) && now >= (self.rx_at >> 8) {
+            while (self.rx_bits > 0 || self.hayes.waiting() > 0) && now >= (self.rx_at >> 8) {
                 flag |= self.rx_step(now);
                 if self.rx_bits == 0 {
                     break;
@@ -820,18 +486,15 @@ impl Modem {
     }
 
     fn reschedule(&mut self, now: u64) {
-        let mut n = self.tx_done;
-        if self.plus == 3 {
-            n = n.min(self.plus_at + self.guard());
-        }
+        let mut n = self.tx_done.min(self.hayes.next().max(now));
         if self.acia() {
             if self.a_tdr.is_some() {
                 n = n.min(self.a_tx_end);
             }
-            if !self.rx.is_empty() && self.a_cmd & 1 != 0 && self.a_cmd & 0x0C != 0 {
+            if self.hayes.waiting() > 0 && self.a_cmd & 1 != 0 && self.a_cmd & 0x0C != 0 {
                 n = n.min(self.a_rx_at.max(now));
             }
-        } else if self.rx_bits > 0 || !self.rx.is_empty() {
+        } else if self.rx_bits > 0 || self.hayes.waiting() > 0 {
             n = n.min((self.rx_at >> 8).max(now));
         }
         self.next = n;
@@ -843,32 +506,14 @@ crate::unit_enum!(Interface {
     SwiftLinkDe,
     SwiftLinkDf
 });
-crate::unit_enum!(Line {
-    Command,
-    Dialing,
-    Online
-});
-
 impl crate::state::Field for Modem {
     fn field(&mut self, s: &mut crate::state::Snap) {
         let Modem {
             iface,
             clock_hz: _,
             baud,
-            line,
-            carrier,
-            echo,
-            verbose,
-            quiet,
-            sreg,
-            cmd,
-            plus,
-            plus_at,
-            last_tx,
-            dial,
-            hangup,
-            out,
-            rx,
+            hayes,
+            dcd,
             next,
             rx_frame,
             rx_bits,
@@ -890,20 +535,12 @@ impl crate::state::Field for Modem {
         } = self;
         iface.field(s);
         baud.field(s);
-        line.field(s);
-        carrier.field(s);
-        echo.field(s);
-        verbose.field(s);
-        quiet.field(s);
-        sreg.field(s);
-        cmd.field(s);
-        plus.field(s);
-        plus_at.field(s);
-        last_tx.field(s);
-        dial.field(s);
-        hangup.field(s);
-        out.field(s);
-        rx.field(s);
+        let mut kept = hayes.save();
+        kept.field(s);
+        if s.loading() && !hayes.load(&kept) {
+            s.fail("modem");
+        }
+        dcd.field(s);
         next.field(s);
         rx_frame.field(s);
         rx_bits.field(s);
