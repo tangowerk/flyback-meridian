@@ -59,6 +59,33 @@ fn servers_are_remembered() {
     }
 }
 
+/// A news server that hears of http in the greeting may hang up: it only hears of it if it is one of the web.
+#[test]
+fn http_only_for_the_web() {
+    let mut strict = rustls::ServerConfig::clone(&server("good", "leaf", BOTH));
+    strict.alpn_protocols = vec![b"nntp".to_vec()];
+    let (mut engine, strict) = (engine(), std::sync::Arc::new(strict));
+    for (what, good) in [(What::Open("a.example"), false), (What::Call("a.example"), true)] {
+        let mut server = rustls::ServerConnection::new(strict.clone()).unwrap();
+        let mut said = ask(&mut engine, NOW, 1, what);
+        let mut wrong = None;
+        for _ in 0..6 {
+            let mut rest = &said.send[..];
+            while !rest.is_empty() && wrong.is_none() {
+                server.read_tls(&mut rest).unwrap();
+                wrong = server.process_new_packets().err();
+            }
+            let mut out = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut out).unwrap();
+            }
+            said = ask(&mut engine, NOW, 1, What::Go { heard: &out, say: &[], finish: false });
+        }
+        assert_eq!(wrong, (!good).then_some(rustls::Error::NoApplicationProtocol), "{what:?}");
+        assert_eq!(said.stage == Stage::Open, good, "{what:?}: {:?}", said.stage);
+    }
+}
+
 #[test]
 fn some_at_a_time() {
     let (mut engine, config) = (engine(), server("good", "leaf", BOTH));

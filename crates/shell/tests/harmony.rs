@@ -30,7 +30,7 @@ const TELLS: At = At::Typed("only tells something, for who wants to know more");
 fn at(command: &str) -> At {
     use At::*;
     match command {
-        "about" | "help" | "ls" | "cd" | "dial" | "receive" | "go" | "mc" => Line,
+        "about" | "help" | "ls" | "cd" | "dial" | "gopher" | "news" | "receive" | "go" | "mc" => Line,
         "columns" => Line,
         "stop" => Page(Sheet::Open),
         "kill" | "open" | "ps" => Page(Sheet::Open),
@@ -63,7 +63,8 @@ fn at(command: &str) -> At {
         "du" | "df" | "tree" | "stat" | "file" | "free" | "hostname" | "cal" | "date" | "history" | "man" | "which" | "type" => TELLS,
         "intro" => Typed("a toy"),
         "sound" => Typed("plays each of them by its name; the page plays one when it is set"),
-        "key" | "scp" | "telnet" | "ping" | "traceroute" | "nslookup" | "dig" | "curl" | "wget" | "nc" | "weather" | "radio" => AWAY,
+        "key" | "scp" | "telnet" | "ping" | "traceroute" | "nslookup" | "dig" | "curl" | "wget" | "nc" | "weather" | "radio" | "ftp" | "tftp" | "finger" | "whois" => AWAY,
+        "irc" => Typed("one talks there, and talking wants a keyboard"),
         "echo" | "grep" | "sed" | "awk" | "head" | "tail" | "from" | "sort" | "uniq" | "cut" | "paste" | "fold" | "tr" | "tac" | "rev" | "nl" | "wc" | "tee" | "comm" | "cmp" | "diff" | "hex" | "xxd" | "od" | "strings"
         | "md5sum" | "sha256sum" | "base64" | "join" | "split" => TEXT,
         "printf" | "seq" | "expr" | "basename" | "dirname" | "test" | "read" | "sleep" | "watch" | "bc" | "yes" | "time" | "xargs" | "sh" | "." | "command" | "alias" | "unalias" | "export" | "readonly" | "local" | "declare"

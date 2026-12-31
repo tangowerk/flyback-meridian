@@ -28,6 +28,12 @@ pub const HOSTS: &str = "/system/ssh/known_hosts";
 pub const SHARES: &str = "/system/mounts";
 /// Who can be called by a name: written by people, for `dial` and for the modems of machines.
 pub const DIAL: &str = "/home/dial.txt";
+/// The gopher places that somebody keeps, the news server and what is read there, a text that isn't sent yet, and the server for IRC.
+pub const GOPHER: &str = "/home/gopher.txt";
+pub const NEWS: &str = "/home/news.txt";
+pub const NEWS_READ: &str = "/home/.newsrc";
+pub const NEWS_DRAFT: &str = "/home/article.txt";
+pub const IRC: &str = "/home/irc.txt";
 /// What apps may do: `weather yes`.
 pub const PERMISSIONS: &str = "/system/permissions";
 /// Paired devices, with their keys.

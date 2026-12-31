@@ -536,6 +536,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-classic"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-control"
 version = "0.1.0"
 
@@ -805,6 +809,7 @@ version = "0.1.0"
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-classic",
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-home",

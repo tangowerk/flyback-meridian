@@ -10,8 +10,10 @@ mod awk;
 mod bar;
 mod bc;
 mod bluetooth;
+mod board;
 mod bootdisk;
 mod bytes;
+mod cable;
 mod calc;
 mod call;
 mod commander;
@@ -25,23 +27,29 @@ mod expand;
 mod fetch;
 mod filters;
 mod format;
+mod ftp;
+mod gopher;
 mod grep;
 mod hdimage;
 mod help;
 mod history;
 mod info;
+mod irc;
 mod keys;
 mod less;
 mod marks;
 mod menus;
 mod more;
 mod net;
+mod news;
+mod notes;
 mod pack;
 mod page;
 mod parse;
 mod path;
 mod phone;
 mod purse;
+mod query;
 mod regex;
 mod sed;
 mod texts;
@@ -593,7 +601,7 @@ impl Shell {
         self.touched();
         let held = self.held_keys();
         if let Some(call) = &mut self.port.borrow_mut().call {
-            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse && !call.is_story {
+            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse && !call.own {
                 call.menu();
             }
             call.mouse(Some(at), act, held);
@@ -749,7 +757,7 @@ impl Shell {
         let still = {
             let mut port = self.port.borrow_mut();
             port.asleep = !self.apart && world.guest().is_some_and(|g| !g.frozen);
-            port.asleep && !port.leaving
+            port.asleep && !port.leaving && !port.awake
         };
         // Waiting for a person isn't work, nor is a program that somebody looks at.
         if still || self.job.is_none() || self.is_writing() || self.is_reading() || self.answers.is_question() {

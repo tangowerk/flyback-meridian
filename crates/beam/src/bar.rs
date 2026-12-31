@@ -204,6 +204,8 @@ pub enum Sign {
     Pull,
     App,
     Call,
+    Gopher,
+    News,
     Receive,
     Folder,
     Line,

@@ -67,7 +67,7 @@ impl Wire {
     }
 
     /// Waits for news until this time. An error if none can come any more.
-    async fn news(&self, until: u64) -> Res<Vec<News>> {
+    pub async fn news(&self, until: u64) -> Res<Vec<News>> {
         loop {
             let (_, news, stage) = self.turn(Vec::new()).await;
             match stage {
@@ -93,7 +93,7 @@ impl Wire {
         }
     }
 
-    async fn send_to(&self, to: SocketAddrV4, data: Vec<u8>) -> Res<u64> {
+    pub async fn send_to(&self, to: SocketAddrV4, data: Vec<u8>) -> Res<u64> {
         self.sent(move |net, id| net.send_to(id, to, &data, None)).await
     }
 
@@ -129,7 +129,7 @@ impl Wire {
         self.ctx.now(move |w| w.net().resize(id, size)).await;
     }
 
-    async fn finish(&self) {
+    pub async fn finish(&self) {
         let id = self.held.0;
         self.ctx.now(move |w| w.net().finish(id)).await;
     }

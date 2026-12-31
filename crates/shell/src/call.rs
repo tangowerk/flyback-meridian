@@ -59,15 +59,21 @@ pub struct Call {
     within: bool,
     /// `~` at the beginning of a line: it depends on the next key.
     tilde: bool,
-    /// It is no other computer, but a text adventure: no key has a meaning of its own.
+    /// No other computer but a command here has the screen: all keys are for it, none has a meaning of its own.
+    pub own: bool,
+    /// And that is a text adventure.
     pub is_story: bool,
     /// The same, but the commander.
     pub is_files: bool,
 }
 
 impl Call {
+    pub fn own() -> Self {
+        Self { own: true, wants_mouse: true, ..Self::default() }
+    }
+
     pub fn of_story() -> Self {
-        Self { is_story: true, ..Self::default() }
+        Self { own: true, is_story: true, ..Self::default() }
     }
 
     pub fn of_files() -> Self {
@@ -92,6 +98,11 @@ impl Call {
         self.menu = true;
     }
 
+    /// What was done first; `None` within: a remote's button for going back.
+    pub fn take(&mut self) -> Option<Option<Did>> {
+        self.did.pop_front().map(Some).or_else(|| self.takes_menu().then_some(None))
+    }
+
     /// Whether that was asked for since the last time.
     pub fn takes_menu(&mut self) -> bool {
         core::mem::take(&mut self.menu)
@@ -103,7 +114,7 @@ impl Call {
 
     pub fn key(&mut self, key: keys::Key, held: Held) {
         let (key, held) = match key {
-            keys::Key::F(9) if !self.is_story => return self.menu(),
+            keys::Key::F(9) if !self.own => return self.menu(),
             keys::Key::Char(c) => (Key::Char(c), Held::default()),
             keys::Key::Ctrl(c) => (Key::Char(c), Held { ctrl: true, ..held }),
             keys::Key::Alt(c) => (Key::Char(c), Held { alt: true, ..Held::default() }),
@@ -124,6 +135,9 @@ impl Call {
             keys::Key::F(n) => (Key::F(n), held),
         };
         const TILDE: Key = Key::Char('~');
+        if self.own {
+            return self.push(key, held);
+        }
         if core::mem::take(&mut self.tilde) {
             if key == Key::Char('.') {
                 self.hangs_up = true;
@@ -133,7 +147,7 @@ impl Call {
             if key == TILDE {
                 return;
             }
-        } else if key == TILDE && !self.within && !self.is_story {
+        } else if key == TILDE && !self.within {
             self.tilde = true;
             return;
         }
