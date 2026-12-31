@@ -10,6 +10,8 @@ use luneo_beam_storage::home::Home;
 
 /// The shell has to fetch a refusal by then.
 const REFUSED_US: u64 = 3_000_000;
+/// So long the states of the games get when all else is stored.
+const STATES_US: u64 = 10_000_000;
 /// Connections say goodbye.
 const GOODBYE_US: u64 = 1_500_000;
 const CLOSING_US: u64 = 300_000;
@@ -26,8 +28,8 @@ pub enum Off {
     Idle,
     /// `anyway`: also if something is lost by it. The shell asked, or else the menu.
     Wanted { anyway: bool, by_shell: bool },
-    /// What runs has ended, or not yet.
-    Storing { anyway: bool, by_shell: bool, over: bool },
+    /// `over`: since when what runs has ended, or had its time as before a restart.
+    Storing { anyway: bool, by_shell: bool, over: Option<u64> },
     /// For the shell, since when.
     Refused(String, u64),
     /// Nothing is left to be stored, or nobody wants it: since when, and whether something is lost. What says goodbye does.
@@ -75,12 +77,16 @@ impl Osd {
                     self.menu.tell(format_args!("Storing everything ..."), now);
                     let _ = shelf.take_lost();
                     self.unwritten = None;
-                    Off::Storing { anyway, by_shell, over: false }
+                    Off::Storing { anyway, by_shell, over: None }
                 }
             },
-            Off::Storing { anyway, by_shell, over: false } => Off::Storing { anyway, by_shell, over: self.leave(shelf, false) },
-            Off::Storing { anyway, by_shell, over: true } => match shelf.nets.store() {
-                Poll::Pending => Off::Storing { anyway, by_shell, over: true },
+            Off::Storing { anyway, by_shell, over: None } => Off::Storing { anyway, by_shell, over: self.leave(shelf, false).then_some(now) },
+            // Nobody is in a hurry here, unlike before a restart: the last states may still be on their way to the card.
+            Off::Storing { anyway, by_shell, over: Some(since) } if now < since + STATES_US && (shelf.is_writing() || !self.play.is_done()) => {
+                Off::Storing { anyway, by_shell, over: Some(since) }
+            }
+            Off::Storing { anyway, by_shell, over: Some(since) } => match shelf.nets.store() {
+                Poll::Pending => Off::Storing { anyway, by_shell, over: Some(since) },
                 Poll::Ready(stored) => match stored.err().or_else(|| self.has_lost(shelf)) {
                     Some(why) if !anyway => self.refuse(why, by_shell),
                     why => {
