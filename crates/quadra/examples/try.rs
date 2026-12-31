@@ -14,7 +14,8 @@ fn main() {
     let rom = std::fs::read(std::env::var("QUADRA_ROM").unwrap_or_else(|_| std::env::var("HOME").unwrap() + "/.local/share/luneo-beam/mac/roms/quadra800-F1ACAD13.rom")).unwrap();
     let args: Vec<String> = std::env::args().collect();
     let ms: u64 = args.get(1).map_or(1000, |s| s.parse().unwrap());
-    let mut q = Quadra::new(&rom, 32 << 20, 40).unwrap();
+    // SPEED=N: instructions in a tick.
+    let mut q = Quadra::new(&rom, 32 << 20, std::env::var("SPEED").map_or(40, |s| s.parse().unwrap())).unwrap();
     // INTERPRET=1: without. On other computers: qemu-aarch64, as scripts/arm-test.sh does.
     #[cfg(all(target_arch = "aarch64", target_os = "linux"))]
     if std::env::var("INTERPRET").is_err() {
@@ -62,7 +63,7 @@ fn main() {
         }
     };
     let mut sound = std::env::var("SOUND").ok().map(|f| std::io::BufWriter::new(std::fs::File::create(f).unwrap()));
-    // DO="AT:WHAT;...", in order, AT in ms: go X Y, push X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, insert, shot FILE.
+    // DO="AT:WHAT;...", in order, AT in ms: go X Y, push X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, insert, speed N, shot FILE.
     let todo = std::env::var("DO").unwrap_or_default();
     let mut todo: std::collections::VecDeque<(u64, &str)> = todo.split(';').filter_map(|s| s.trim().split_once(':')).map(|(at, what)| (at.parse().unwrap(), what)).collect();
     // STEP=COUNT: one by one from there on, for SPAN instructions. Shows every jump, or with BREAK=PC,PC... the last JUMPS before each.
@@ -119,6 +120,7 @@ fn main() {
                     let sectors = std::fs::metadata(std::env::var("CD2").unwrap()).unwrap().len() / 512;
                     q.insert(4, sectors);
                 }
+                "speed" => q.set_speed(n(1) as u32),
                 "shot" => shot(&q, words[1]),
                 _ => panic!("{words:?}"),
             }

@@ -132,7 +132,7 @@ folder. To put a system on an empty image (`mkdisk /games/mac/disk.img 500M` mak
 with a PC.
 
 The key with the window is Command, as is the right Ctrl, and Alt is Option. Ctrl+Alt+Del is the switch at the back of the machine: choose *Shut Down* or *Restart* under *Special* instead whenever you can. *Settings*: `memory`, `speed`
-(for programs that are as fast as the processor), `start`, and `picture` (`soft`: lines that are one point high flicker less on a TV set).
+(`full` is about that of a Quadra 800, `double` the usual one; `half` and `quarter` for programs that are as fast as the processor), `start`, and `picture` (`soft`: lines that are one point high flicker less on a TV set).
 
 ## The Neo Geo
 

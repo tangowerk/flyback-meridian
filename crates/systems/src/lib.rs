@@ -583,7 +583,8 @@ systems! {
         shared: &[],
         options: &[
             Choice { name: "memory", values: &["16m", "32m", "64m"], standard: 1 },
-            Choice { name: "speed", values: &["quarter", "half", "full", "double"], standard: 2 },
+            // Faster than double isn't possible: its system counts how often a loop runs in a millisecond, and stops if that doesn't fit into 16 bits.
+            Choice { name: "speed", values: &["quarter", "half", "full", "double"], standard: 3 },
             // From the CD beside the hard disk: to put a system on it, or to repair one.
             Choice { name: "start", values: &["disk", "cd"], standard: 0 },
             // Soft: lines that are one point high flicker less on a TV set.
