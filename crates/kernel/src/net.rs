@@ -421,7 +421,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
             let (lost, given_up) = (eth.discarded().wrapping_sub(discarded), picture.dropped() - dropped);
             (discarded, dropped) = (eth.discarded(), picture.dropped());
-            if s.packets > 0 || lost > 0 {
+            // A PC that only asks each second who is there would fill the log, and nobody could read the start any more.
+            let is_greeting = s.packets == 1 && s.frames + s.torn + s.skipped + s.foreign + s.bad == 0;
+            if s.packets > 0 && !is_greeting || lost > 0 {
                 println!(
                     "picture: {} frames, {} torn, {} skipped, {repeated} repeated, ready {} us before vsync, period {period_ns} ns; \
                      {} packets, {} kbit; blocks incomplete {given_up}, discarded {lost}, longest turn {longest} us, foreign {}, bad {}",
