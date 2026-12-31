@@ -1071,6 +1071,13 @@ name = "luneo-beam-sftp"
 version = "0.2.0"
 
 [[package]]
+name = "luneo-beam-shadow"
+version = "0.2.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "luneo-beam-shell"
 version = "0.2.0"
 dependencies = [
