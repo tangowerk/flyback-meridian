@@ -97,6 +97,9 @@ opt-level = "s"
 [profile.release.package.luneo-beam-shell]
 opt-level = "z"
 
+[profile.release.package.luneo-beam-classic]
+opt-level = "z"
+
 # Text adventures wait for people: what a line sets off takes milliseconds.
 [profile.release.package.luneo-beam-story]
 opt-level = "z"

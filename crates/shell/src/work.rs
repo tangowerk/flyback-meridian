@@ -101,6 +101,8 @@ pub struct Port {
     pub now: u64,
     /// A game is in front.
     pub asleep: bool,
+    /// The command goes on even then: a line that somebody talks on would be cut.
+    pub awake: bool,
     /// Letters in a line and lines of the terminal that shows the shell, too, if somebody has come in from elsewhere.
     pub terminal: Option<(usize, usize)>,
     /// Letters in a line of the device's own screen.

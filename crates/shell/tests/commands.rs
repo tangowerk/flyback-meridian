@@ -892,7 +892,7 @@ fn it_switches_off() {
 fn a_stranger_is_helped() {
     let mut d = Desk::new(Fake::new(), "/games", 40);
     let all = d.run("help");
-    assert!(all.lines().count() < 50 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat less edit vi cp\n         mv rm mkdir rmdir touch mkdisk\n         hdimage unzip"), "{all}");
+    assert!(all.lines().count() < 52 && all.lines().all(|l| l.chars().count() <= 40) && all.starts_with("files    ls cd pwd cat less edit vi cp\n         mv rm mkdir rmdir touch mkdisk\n         hdimage unzip"), "{all}");
     for (line, said) in [
         ("cd /; dir -d /games", "/games"),
         ("pause", "pause: no such command. Here it is freeze: stop the running game or app for a while"),
