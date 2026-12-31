@@ -1,11 +1,12 @@
-# luneo-beam
+# Flyback Meridian
 
-**A high-performance, CRT-native, AI-enabled bare-metal OS with a progressive UX.**\
+**An operating system for the tube.**\
 One user, one app, every cycle.
 
-![The start screen: LUNEO BEAM over a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
+![The start screen: a picture tube with its three rays and the name FLYBACK MERIDIAN before a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
 
-**Beam** is an operating system of its own for a Raspberry Pi 4 and a tube. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files and the shell. The emulators are files beside it, each shut in its own memory.
+**Flyback Meridian**, short Flyback, is an operating system of its own for a Raspberry Pi 4 and a tube. Its name is the moment in which the tube's ray runs back to begin the next picture. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files and the shell. The emulators are files beside it, each shut in its own memory.
+Up to version 0.2.0 it was called Beam, or luneo-beam.
 It plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex, a Macintosh and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
 
 It is for people who still have a CRT TV set, or like a small computer that does one thing at a time: only what is in front runs, and it gets the whole machine. A display with HDMI works as well.
@@ -82,7 +83,7 @@ Every game and app runs in a room of its own, guarded by the processor. One that
 
 ## How far it is
 
-**Early: version 0.1.** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. What to know before you begin:
+**Early: version 0.3.** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. What to know before you begin:
 
 - No Wi-Fi.
 - https works, for `curl`, `wget`, the weather, the radio and other apps, with rustls and ring. [What it doesn't promise](docs/https.md#what-it-doesnt-promise).
