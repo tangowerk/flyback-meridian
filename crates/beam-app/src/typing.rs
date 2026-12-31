@@ -22,6 +22,9 @@ pub enum Button {
     Back,
     PageUp,
     PageDown,
+    /// X and Y of a controller, for the commander.
+    Mark,
+    More,
 }
 
 /// `word`: with Ctrl.

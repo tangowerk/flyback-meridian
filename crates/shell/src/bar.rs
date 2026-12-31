@@ -572,7 +572,7 @@ impl Shell {
         } else if let Some(page) = &mut port.page {
             page.leave();
         } else if let Some(call) = &mut port.call {
-            call.menu();
+            call.leave();
         }
     }
 
@@ -669,6 +669,7 @@ impl Shell {
             Menu::Apps => {
                 let menus = world.menus();
                 l.sheet(Sheet::Games);
+                l.line(Sign::Folder, "Files", "mc".into());
                 l.rule();
                 for app in &menus.apps {
                     let start = format!("/apps/{}", app.folder);
@@ -775,6 +776,7 @@ impl Shell {
         }
         if let Some(call) = &port.call {
             let (name, note) = match () {
+                _ if call.is_files => ("Leave the files", "F10"),
                 _ if call.is_story => ("Leave the story", "Esc"),
                 _ if call.own => ("What it can do...", "F1"),
                 _ if call.is_plain => ("End it", ""),
@@ -837,6 +839,7 @@ impl Shell {
                 l.key("Find", "/", Key::Char('/'));
                 l.key("Find next", "n", Key::Char('n'));
             }
+            None if port.call.as_ref().is_some_and(|c| c.is_files) => l.caption("The keys are the commander's"),
             None if port.call.as_ref().is_some_and(|c| c.is_story) => l.caption("The keys are the story's"),
             None if port.call.as_ref().is_some_and(|c| c.is_plain) => l.caption("The keys are the program's"),
             None if port.call.as_ref().is_some_and(|c| c.own) => l.caption("It has the keys"),

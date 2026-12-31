@@ -65,6 +65,8 @@ pub struct Call {
     pub own: bool,
     /// And that is a text adventure.
     pub is_story: bool,
+    /// The same, but the commander.
+    pub is_files: bool,
 }
 
 impl Call {
@@ -78,6 +80,24 @@ impl Call {
 
     pub fn of_story() -> Self {
         Self { own: true, is_story: true, ..Self::default() }
+    }
+
+    pub fn of_files() -> Self {
+        Self { own: true, is_files: true, wants_mouse: true, ..Self::default() }
+    }
+
+    /// From the bar at the top.
+    pub fn leave(&mut self) {
+        if self.is_files { self.push(Key::F(10), Held::default()) } else { self.menu() }
+    }
+
+    /// Whether somebody wants to go back, whatever was pressed before that.
+    pub fn wants_out(&mut self) -> bool {
+        let out = self.takes_menu() || self.did.iter().any(|d| matches!(d, Did::Key(Key::Escape | Key::F(10), _)));
+        if out {
+            self.did.clear();
+        }
+        out
     }
 
     pub fn menu(&mut self) {
