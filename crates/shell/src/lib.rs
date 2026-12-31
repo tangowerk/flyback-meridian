@@ -41,6 +41,7 @@ mod irc;
 /// Apps have the same.
 use beam_app::typing as keys;
 mod less;
+mod joshua;
 mod marks;
 mod menus;
 mod more;
@@ -67,7 +68,6 @@ mod script;
 mod share;
 mod sheet;
 mod slow;
-mod orrery;
 mod ssh;
 mod story;
 mod streams;
@@ -315,7 +315,7 @@ impl Shell {
     /// A command is at work, or waits for an answer. A text that is only open doesn't count, nor waiting for a picture.
     pub fn is_busy(&self) -> bool {
         let port = self.port.borrow();
-        let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle) || port.stage.as_ref().is_some_and(orrery::Stage::is_idle);
+        let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle) || port.stage.as_ref().is_some_and(joshua::Stage::is_idle);
         self.job.is_some() && !waits || self.tidy.is_some() || !self.waiting.is_empty()
     }
 

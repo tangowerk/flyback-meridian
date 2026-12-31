@@ -191,9 +191,8 @@ pub struct Port {
     /// Bells of a story that nobody has heard yet, `true`: a high one, and when the next one may be heard.
     pub bells: alloc::collections::VecDeque<bool>,
     pub bell_at: u64,
-    /// Somebody sits at the night desk, and how often that one has lost there since the start.
-    pub stage: Option<crate::orrery::Stage>,
-    pub lessons: usize,
+    /// Somebody talks to the computer in the cellar.
+    pub stage: Option<crate::joshua::Stage>,
     /// The terminal of another computer, or of a program, that has the screen.
     pub call: Option<crate::call::Call>,
     /// Programs that ran last.
