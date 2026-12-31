@@ -130,7 +130,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut names = Vec::new();
     let mut parts = crate::world::Parts::default();
     let mut https = crate::https::Https::default();
-    rest::start();
+    rest::start(boot.bootloader.is_some());
     loop {
         parts.turn();
         let turn = time::micros();

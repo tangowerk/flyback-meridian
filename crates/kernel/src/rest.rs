@@ -27,9 +27,11 @@ static WOKEN: AtomicBool = AtomicBool::new(false);
 /// Microseconds since the start.
 static ASLEEP: AtomicU64 = AtomicU64::new(0);
 
-/// Before the main loop.
-pub fn start() {
-    set(BIT);
+/// Before the main loop. Not in QEMU: 11.2 loses the timer's events now and then, and a sleep lasts up to half a second there, although the timer is on.
+pub fn start(is_pi: bool) {
+    if is_pi && !cfg!(feature = "qemu-card") {
+        set(BIT);
+    }
 }
 
 /// `bit`: 0 to 15.
