@@ -63,7 +63,7 @@ fn main() {
         }
     };
     let mut sound = std::env::var("SOUND").ok().map(|f| std::io::BufWriter::new(std::fs::File::create(f).unwrap()));
-    // DO="AT:WHAT;...", in order, AT in ms: go X Y, push X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, insert, speed N, shot FILE.
+    // DO="AT:WHAT;...", in order, AT in ms: go X Y, push X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, insert, speed N, peek HEX COUNT, shot FILE.
     let todo = std::env::var("DO").unwrap_or_default();
     let mut todo: std::collections::VecDeque<(u64, &str)> = todo.split(';').filter_map(|s| s.trim().split_once(':')).map(|(at, what)| (at.parse().unwrap(), what)).collect();
     // STEP=COUNT: one by one from there on, for SPAN instructions. Shows every jump, or with BREAK=PC,PC... the last JUMPS before each.
@@ -120,6 +120,7 @@ fn main() {
                     let sectors = std::fs::metadata(std::env::var("CD2").unwrap()).unwrap().len() / 512;
                     q.insert(4, sectors);
                 }
+                "peek" => println!("{} is {:02x?}", words[1], &q.cpu.mem[u32::from_str_radix(words[1], 16).unwrap() as usize..][..n(2) as usize]),
                 "speed" => q.set_speed(n(1) as u32),
                 "shot" => shot(&q, words[1]),
                 _ => panic!("{words:?}"),
