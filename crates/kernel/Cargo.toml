@@ -34,6 +34,7 @@ luneo-beam-shell = { path = "../shell" }
 luneo-beam-signal = { path = "../signal" }
 luneo-beam-smb = { path = "../smb" }
 luneo-beam-storage = { path = "../storage" }
+luneo-beam-synth = { path = "../synth" }
 luneo-beam-term = { path = "../term" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }

@@ -5,7 +5,7 @@ mod sockets;
 
 use common::{Desk, Fake};
 use sockets::Sockets;
-use luneo_beam_home::{Kind, Part};
+use luneo_beam_home::{Event, Kind, Part};
 use luneo_beam_shell::Key;
 use std::{io::{BufRead, BufReader, Write}, net::TcpListener};
 
@@ -27,6 +27,16 @@ fn run(does: &str, line: &str) -> String {
 }
 
 /// Also until half a line is shown.
+#[test]
+fn a_crash_is_heard() {
+    let mut d = desk(&[("t", "crash"), ("u", "exit 3")]);
+    for (line, heard) in [("t", vec![Event::Crash]), ("u", vec![]), ("cat nothing", vec![Event::Error])] {
+        d.run(line);
+        d.turn();
+        assert_eq!(std::mem::take(&mut d.world.sounds).into_iter().map(|(event, _)| event).collect::<Vec<_>>(), heard, "{line}");
+    }
+}
+
 fn settle(d: &mut Desk) {
     for _ in 0..300 {
         d.turn();

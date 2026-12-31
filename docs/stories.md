@@ -42,4 +42,4 @@ It works the same in a terminal over [SSH](network.md#from-a-pc), and beside a g
 
 ## What isn't there
 
-Transcripts, sounds other than bleeps (and those are silent for now), and the font with graphics that a few stories of version 5 ask for: they are told so, and most do without.
+Transcripts, sounds other than bleeps, and the font with graphics that a few stories of version 5 ask for: they are told so, and most do without.

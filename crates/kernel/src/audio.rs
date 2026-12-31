@@ -5,10 +5,12 @@
 
 use crate::{PERIPHERALS, clock, display::{self, Display}, global::Global, hdmi::{self, Hdmi}, mmu, println, time};
 use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use luneo_beam_emu::pace::{Reserve, joint};
 use luneo_beam_intro::{Music, Sound, Spectrum};
 use luneo_beam_menu::{Player, SoundOut, Tone};
 use luneo_beam_record::Sum;
+use luneo_beam_synth::{Desk, Event};
 use luneo_beam_proto::{self as proto, AudioBuffer, AudioReport, Modulator, Sample, OVERSAMPLING, PWM_RANGE};
 
 const GPIO_FUNCTION_4: usize = PERIPHERALS + 0x20_0010;
@@ -70,6 +72,25 @@ static SPECTRUM: Global<Spectrum> = Global::new(Spectrum::new());
 const TAP: usize = 2048;
 static TAPPED: Global<[Sample; TAP]> = Global::new([[0; 2]; TAP]);
 
+/// Events that nobody has heard yet, a bit each.
+static TOLD: AtomicU32 = AtomicU32::new(0);
+/// When this kernel began, in seconds: the timer goes on from one kernel to the next.
+static BEGAN: AtomicU32 = AtomicU32::new(0);
+/// What is plugged in when Beam starts, or comes soon after that, is nothing new.
+const SETTLED_S: u32 = 12;
+
+fn seconds() -> u32 {
+    (time::micros() / 1_000_000) as u32
+}
+
+/// Something has happened that can be heard, soon: for all parts of the kernel. The same twice in one turn is one.
+pub fn tell(event: Event) {
+    let is_there_already = matches!(event, Event::DiskIn | Event::DiskOut | Event::ControllerIn | Event::ControllerOut) && seconds().wrapping_sub(BEGAN.load(Relaxed)) < SETTLED_S;
+    if !is_there_already {
+        TOLD.fetch_or(1 << event as u8, Relaxed);
+    }
+}
+
 /// Everything that goes to the jack, once more for a recording.
 struct Tap {
     on: bool,
@@ -123,6 +144,8 @@ pub struct Audio {
     gain: i32,
     gain_to: i32,
     player: Player,
+    /// What Beam itself has to say, over all others.
+    pub desk: Desk,
     /// False in QEMU, which has no PWM: time passes, nothing is heard.
     hardware: bool,
     /// Samples since the start: played, and written to the ring.
@@ -165,6 +188,7 @@ impl Audio {
             gain: FULL,
             gain_to: FULL,
             player: Player::new(),
+            desk: { BEGAN.store(seconds(), Relaxed); Desk::new() },
             hardware,
             played: 0,
             written: RING as u64,
@@ -265,6 +289,12 @@ impl Audio {
     }
 
     fn mix(&mut self) -> Sample {
+        let own = self.desk.sample();
+        let others = self.others();
+        if own == 0 { others } else { others.map(|s| s.saturating_add(own)) }
+    }
+
+    fn others(&mut self) -> Sample {
         let received = self.buffer.pop();
         self.volume = if self.music { (self.volume + FADE_IN).min(FULL) } else { (self.volume - FADE_OUT).max(0) };
         if !self.player.is_silent() {
@@ -289,6 +319,12 @@ impl Audio {
     /// Follows the output and fills the ring. Call often.
     pub fn poll(&mut self) {
         self.follow();
+        let told = TOLD.swap(0, Relaxed);
+        self.desk.set_others(self.buffer.position().is_some() || self.music || !self.player.is_silent());
+        for event in Event::ALL.into_iter().filter(|e| told >> *e as u8 & 1 != 0) {
+            let is_heard = self.desk.tell(event);
+            println!("sound: {}{}", event.name(), if is_heard { "" } else { ", not now" });
+        }
         if self.written < self.played + RESTART {
             // Away for too long. The stream goes on where it would be by now.
             self.away = self.away.wrapping_add(1);

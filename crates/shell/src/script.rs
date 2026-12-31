@@ -485,7 +485,10 @@ impl Env {
                 lines.iter().for_each(|line| self.port.borrow_mut().heard.errors.extend((text::flat(line) + "\n").bytes()));
                 ctx.out(Out::Lines(lines));
             }
-            _ => ctx.out(Out::Lines(lines)),
+            _ => {
+                self.port.borrow_mut().complained = true;
+                ctx.out(Out::Lines(lines));
+            }
         }
     }
 

@@ -95,6 +95,7 @@ version = "0.1.0"
 dependencies = [
  "beam-app",
  "luneo-beam-process",
+ "luneo-beam-synth",
 ]
 
 [[package]]
@@ -175,6 +176,10 @@ dependencies = [
  "libm",
  "miniz_oxide",
 ]
+
+[[package]]
+name = "luneo-beam-synth"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-systems"

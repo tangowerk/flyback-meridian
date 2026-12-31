@@ -314,6 +314,7 @@ impl Tool {
         }
         self.flush_errors().await;
         if let Some(why) = end.why {
+            self.ctx.port.borrow_mut().crashed = true;
             self.env.complain(format!("{}: {why}", self.name)).await;
         }
         Ok(end.code)

@@ -20,7 +20,7 @@ mod swap;
 mod typed;
 mod xbox;
 
-pub use battery::{Battery, percent};
+pub use battery::{Battery, is_low, percent};
 pub use bulk::{Bulk, STORAGE, bulk, milliamperes};
 pub use described::{BOOT_MOUSE, Moved, is_mouse};
 pub use name::{full_name, link, text};

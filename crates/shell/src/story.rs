@@ -245,8 +245,9 @@ impl Table {
             {
                 return Some(ended);
             }
-            // The sounds of a story are only bleeps, and nobody here makes any yet.
-            self.player.bleeps();
+            // The sounds of a story are only bleeps.
+            let bells = self.player.bleeps();
+            self.ctx.port.borrow_mut().bells.extend(bells);
             if self.now() >= self.drawn + FRAME {
                 self.draw(true);
             }

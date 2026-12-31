@@ -197,3 +197,25 @@ fn zork() {
     says(&mut d, "inventory");
     assert!(text(&d).ends_with("You are carrying:\n  A leaflet\n\n>"), "{}", text(&d));
 }
+
+/// Both bells one after the other, however slow the shell's own screen is, and nothing of them stays for the shell.
+#[test]
+fn bells_are_heard() {
+    let [high, low] = stories::FREE.to_be_bytes();
+    // storeb: the length of a line; sound_effect 1 and 2; read.
+    let code = [0xE2, 0x17, high, low, 0, 40, 0xF5, 0x7F, 1, 0xF5, 0x7F, 2, 0xE4, 0x0F, high, low, high, low + 0x80];
+    let mut world = Fake::new();
+    world.put("/games/story", Kind::Folder, b"");
+    world.put("/games/story/Bells.z3", Kind::Game, &stories::story(3, &code, &[]));
+    let mut d = Desk::new(world, "/home", 80);
+    d.shell.set_screen(80);
+    d.shell.text("run bells\n");
+    let mut heard = Vec::new();
+    for ms in 0..2000 {
+        d.turn();
+        heard.extend(d.shell.take_tick().filter(|t| matches!(t, Tick::Bell(_))).map(|t| (ms, t)));
+    }
+    assert!(matches!(heard[..], [(a, Tick::Bell(true)), (b, Tick::Bell(false))] if b >= a + 200), "{heard:?}");
+    key(&mut d, ESCAPE);
+    is_over(&mut d);
+}

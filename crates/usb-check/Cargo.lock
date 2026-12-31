@@ -133,7 +133,13 @@ name = "luneo-beam-home"
 version = "0.1.0"
 dependencies = [
  "beam-app",
+ "luneo-beam-process",
+ "luneo-beam-synth",
 ]
+
+[[package]]
+name = "luneo-beam-process"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-storage"
@@ -143,6 +149,10 @@ dependencies = [
  "luneo-beam-files",
  "luneo-beam-home",
 ]
+
+[[package]]
+name = "luneo-beam-synth"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-usb"

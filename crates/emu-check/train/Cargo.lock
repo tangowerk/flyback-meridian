@@ -163,6 +163,8 @@ name = "luneo-beam-home"
 version = "0.1.0"
 dependencies = [
  "beam-app",
+ "luneo-beam-process",
+ "luneo-beam-synth",
 ]
 
 [[package]]
@@ -222,6 +224,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-process"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
 dependencies = [
@@ -239,6 +245,10 @@ dependencies = [
  "libm",
  "miniz_oxide",
 ]
+
+[[package]]
+name = "luneo-beam-synth"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-systems"

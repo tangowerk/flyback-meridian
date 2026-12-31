@@ -199,6 +199,7 @@ impl Running {
         audio.tap(false);
         self.log(time::micros());
         let end = self.recorder.end(samples, sum);
+        crate::audio::tell(luneo_beam_synth::Event::Saved);
         println!("record: ends, {} pictures, {} of them dropped, {} samples, sum {:#018x}", end.shown, end.dropped, end.samples, end.sum);
     }
 

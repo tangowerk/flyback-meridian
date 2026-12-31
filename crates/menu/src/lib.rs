@@ -25,7 +25,7 @@ pub use change::words as mode_words;
 pub use files::{Folder, Item};
 pub use image::Image;
 pub use menu::{Action, Clock, Facts, Menu, Running, Sign, Usb};
-pub use settings::{FILE_LEN, PART, SOUND_OUTS, Settings, SoundOut, laced, made_for};
+pub use settings::{BAUD_STANDARD, BAUDS, FILE_LEN, letters_a_second, PART, SOUND_OUTS, Settings, SoundOut, laced, made_for};
 pub use states::{Age, Saved, States};
 pub use tone::{Player, Tone};
 pub use pace::{Along, Pace, Push};

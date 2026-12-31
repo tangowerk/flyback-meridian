@@ -114,6 +114,12 @@ pub struct Port {
     pub complaints: usize,
     /// Scripts that run, the innermost last: they may want something to be done when they are stopped.
     pub scripts: Vec<crate::script::Env>,
+    /// Something went wrong, and the screen says so.
+    pub complained: bool,
+    /// A program of the job did what it may not, and was ended.
+    pub crashed: bool,
+    /// Since when the command has been at work without anybody doing anything, 0: not at all.
+    pub since: u64,
     /// What a command still has to say if it is stopped now.
     pub farewell: Vec<String>,
     /// Lines into the network that are to be closed.
@@ -124,6 +130,12 @@ pub struct Port {
     pub page: Option<crate::page::Page>,
     /// The text that is only looked at, on the whole screen.
     pub pager: Option<crate::less::Pager>,
+    /// Bells of a story that nobody has heard yet, `true`: a high one, and when the next one may be heard.
+    pub bells: alloc::collections::VecDeque<bool>,
+    pub bell_at: u64,
+    /// Somebody sits at the night desk, and how often that one has lost there since the start.
+    pub stage: Option<crate::orrery::Stage>,
+    pub lessons: usize,
     /// The terminal of another computer, or of a program, that has the screen.
     pub call: Option<crate::call::Call>,
     /// Programs that ran last.

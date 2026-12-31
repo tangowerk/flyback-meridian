@@ -99,6 +99,8 @@ pub struct Fake {
     pub garbles: bool,
     /// Files with this in their name are different once the disk was doubted.
     pub loses: Option<&'static str>,
+    /// What was heard, and whether that was only to try it.
+    pub sounds: Vec<(Event, bool)>,
     /// Path and end of the last writing.
     written: Option<(String, u64)>,
     /// Programs that run.
@@ -304,6 +306,7 @@ impl Fake {
             opened: Vec::new(),
             garbles: false,
             loses: None,
+            sounds: Vec::new(),
             written: None,
             tools: Vec::new(),
             begun: Vec::new(),
@@ -941,6 +944,10 @@ impl World for Fake {
         assert!((s.min..=s.max).contains(&value));
         s.value = value;
         Ok(())
+    }
+
+    fn sound(&mut self, event: Event, trial: bool) {
+        self.sounds.push((event, trial));
     }
 
     fn settings(&self) -> &'static [&'static str] {
