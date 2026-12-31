@@ -13,6 +13,8 @@ use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 
 /// Bytes of `struct termios` as the kernel has it.
 pub const TERMIOS: usize = 36;
+/// Of the line to the terminal, for whoever asks: there is none.
+const SPEED: u32 = 38400;
 const MOST_PATH: usize = 4095;
 /// Of one question. More is asked for once more.
 const MOST_BYTES: usize = 1 << 20;
@@ -1028,11 +1030,17 @@ impl Process {
                 let terminal = self.terminal;
                 self.space.write(host, at, &terminal)?;
             }
-            set @ 0x5402..=0x5404 => {
+            // The same with the speeds as numbers behind it: a newer glibc knows only these.
+            0x802C_542A => {
+                let mut all = self.terminal.to_vec();
+                all.extend([SPEED, SPEED].iter().flat_map(|n| n.to_le_bytes()));
+                self.space.write(host, at, &all)?;
+            }
+            set @ (0x5402..=0x5404 | 0x402C_542B..=0x402C_542D) => {
                 let mut terminal = [0; TERMIOS];
                 self.space.read(host, at, &mut terminal)?;
                 self.terminal = terminal;
-                if set == 0x5404 {
+                if matches!(set, 0x5404 | 0x402C_542D) {
                     self.input.clear();
                 }
                 let mode = mode(&terminal);

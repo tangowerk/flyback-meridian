@@ -8099,15 +8099,20 @@ def tools(me, wait, port):
     # With the whole screen, in a terminal of ssh.
     t = ssh_test.Terminal(me)
     t.until("Beam|/")
-    t.type("life\r")
-    t.until(r"[0-9]+ steps, [0-9]+ cells")
-    t.type("q")
-    # What is typed before it has ended is still its own.
-    end = time.monotonic() + 8
-    while "steps" in t.read():
-        assert time.monotonic() < end, t.screen()
-    t.type("echo $?\r")
-    t.until(r"^0$")
+    for name in ("life", "lifegnu")[: 1 + GNU]:
+        t.type(f"{name}\r")
+        t.until(r"[0-9]+ steps, [0-9]+ cells")
+        t.type("q")
+        # What is typed before it has ended is still its own.
+        end = time.monotonic() + 8
+        while "steps" in t.read():
+            assert time.monotonic() < end, t.screen()
+        t.type(f"echo {name}=$?\r")
+        t.until(f"^{name}=0$")
+
+
+# On CI and on an ARM PC; elsewhere it may be missing.
+GNU = shutil.which("aarch64-linux-gnu-gcc") is not None
 
 
 def tools_sum(text):
@@ -8134,11 +8139,14 @@ def test_tools():
     subprocess.run([tool, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", folder / "trial"], check=True)
     for name, source in (("life", "life"), ("hello", "hello-rust")):
         subprocess.run([tool, "build", ROOT / "examples" / source, "--out", folder / name], env={**os.environ, "CARGO_TARGET_DIR": str(folder / "rust")}, check=True, stdout=subprocess.DEVNULL)
+    if GNU:
+        # Another C library asks for other things.
+        subprocess.run([tool, "cc", ROOT / "examples/life/life.c", "-lcurses", "-o", folder / "lifegnu"], env={**os.environ, "BEAM_CC": "aarch64-linux-gnu-gcc"}, check=True)
     (folder / "short").write_bytes((folder / "trial").read_bytes()[:5000])
     make_card(TOOLS_CARD)
     files = f"{TOOLS_CARD}@@1048576"
     subprocess.run(["mmd", "-i", files, "::games", "::home", "::home/bin", "::system", "::system/ssh"], check=True)
-    subprocess.run(["mcopy", "-i", files, *(folder / name for name in ("trial", "life", "hello", "short")), "::home/bin"], check=True)
+    subprocess.run(["mcopy", "-i", files, *(folder / name for name in ("trial", "life", "hello", "short", "lifegnu")[: 4 + GNU]), "::home/bin"], check=True)
     with tempfile.TemporaryDirectory() as tmp:
         me = ssh_test.Pc(tmp, "me", 0)
         subprocess.run(["mcopy", "-i", files, me.key + ".pub", "::system/ssh/authorized_keys"], check=True)

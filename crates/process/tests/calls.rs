@@ -416,6 +416,13 @@ fn a_terminal() {
     assert_eq!(b.ask(29, &[0, 0x5402, SPARE]), 0);
     assert_eq!(b.p.news(), Some(News::Mode(Mode { raw: true, echo: false, ..Mode::default() })));
     assert_eq!((b.with(63, &[0, SPARE + 100, 50], [Reply::Input { data: b"\r".into(), end: false }]).0, b.m.see(SPARE + 100, 1)), (1, b"\n".to_vec()));
+    // The newer calls, as glibc has them: the same, and speeds behind it.
+    b.put(SPARE, &[0xFF; 48]);
+    assert_eq!((b.ask(29, &[0, 0x802C_542A, SPARE]), b.m.see(SPARE + 36, 12)), (0, [&38400u32.to_le_bytes()[..], &38400u32.to_le_bytes(), &[0xFF; 4]].concat()));
+    for (call, raw) in [(0x402C_542B, false), (0x402C_542C, true), (0x402C_542D, false), (0x402C_542B, true)] {
+        b.put(local, &[if raw { before & !(2 | 8) } else { before }]);
+        assert_eq!((b.ask(29, &[0, call, SPARE]), b.p.news()), (0, Some(News::Mode(Mode { raw, echo: !raw, ..Mode::default() }))));
+    }
     // `poll` for a tenth of a second.
     b.put(SPARE + 200, &[0, 0, 0, 0, 1, 0, 0, 0]);
     b.put(SPARE + 208, &[0u64.to_le_bytes(), 100_000_000u64.to_le_bytes()].concat());
