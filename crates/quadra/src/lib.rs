@@ -101,6 +101,13 @@ impl Quadra {
         }
     }
 
+    /// Another disk into that drive, or none: 0 sectors.
+    pub fn insert(&mut self, number: usize, sectors: u64) {
+        if let Some(Some(drive)) = self.cpu.bus.scsi.drives.get_mut(number) {
+            drive.insert(sectors);
+        }
+    }
+
     /// What the owner of the machine has to read or write, and for which drive. The machine goes on meanwhile.
     pub fn asked(&self) -> Option<(u8, &Asked)> {
         self.cpu.bus.scsi.asked()

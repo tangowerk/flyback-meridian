@@ -16,13 +16,13 @@ fn main() {
     let ms: u64 = args.get(1).map_or(1000, |s| s.parse().unwrap());
     let mut q = Quadra::new(&rom, 32 << 20, 40).unwrap();
     println!("begins at {:08x} after {}", q.cpu.pc(), q.cpu.count);
-    // CD=FILE, CD2=FILE, DISK=FILE: drives 3, 4 and 0. A disk is only changed in memory.
+    // CD=FILE, CD2=FILE, DISK=FILE: drives 3, 4 and 0. The second CD isn't in its drive before "insert". A disk is only changed in memory.
     let mut files: [Option<std::fs::File>; 7] = Default::default();
     let mut changed = std::collections::HashMap::<(u8, u64), Vec<u8>>::new();
     for (name, number) in [("DISK", 0), ("CD", 3), ("CD2", 4)] {
         if let Ok(f) = std::env::var(name) {
             let file = std::fs::File::open(f).unwrap();
-            q.attach(number, number > 2, file.metadata().unwrap().len() / 512);
+            q.attach(number, number > 2, if number == 4 { 0 } else { file.metadata().unwrap().len() / 512 });
             files[number] = Some(file);
         }
     }
@@ -48,7 +48,7 @@ fn main() {
             q.answer(Some(data));
         }
     };
-    // DO="AT:WHAT;...", in order, AT in ms: go X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, shot FILE.
+    // DO="AT:WHAT;...", in order, AT in ms: go X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, insert, shot FILE.
     let todo = std::env::var("DO").unwrap_or_default();
     let mut todo: std::collections::VecDeque<(u64, &str)> = todo.split(';').filter_map(|s| s.trim().split_once(':')).map(|(at, what)| (at.parse().unwrap(), what)).collect();
     // STEP=COUNT: one by one from there on, for SPAN instructions. Shows every jump, or with BREAK=PC,PC... the last JUMPS before each.
@@ -99,6 +99,10 @@ fn main() {
                     q.cpu.bus.adb.key(n(1) as u8, true);
                     wait(&mut q, 50);
                     q.cpu.bus.adb.key(n(1) as u8, false);
+                }
+                "insert" => {
+                    let sectors = std::fs::metadata(std::env::var("CD2").unwrap()).unwrap().len() / 512;
+                    q.insert(4, sectors);
                 }
                 "shot" => shot(&q, words[1]),
                 _ => panic!("{words:?}"),
