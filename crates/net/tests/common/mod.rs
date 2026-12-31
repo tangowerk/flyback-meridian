@@ -14,11 +14,11 @@ pub const HERE: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 17);
 pub const THERE: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 pub const FAR: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 9);
 
-type Queue = Rc<RefCell<VecDeque<Vec<u8>>>>;
+pub type Queue = Rc<RefCell<VecDeque<Vec<u8>>>>;
 
 pub struct Card {
-    from: Queue,
-    to: Queue,
+    pub from: Queue,
+    pub to: Queue,
 }
 
 pub struct Taken(Vec<u8>);

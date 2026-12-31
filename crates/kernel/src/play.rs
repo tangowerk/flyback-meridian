@@ -721,14 +721,18 @@ enum NotesFolder {
 const LAST: &str = "/saves/last.txt";
 
 /// Finds the path of a game: the list knows only where it lies.
-struct Finder {
+pub struct Finder {
     folders: Vec<String>,
     stored: Stored,
 }
 
 impl Finder {
+    pub fn new(system: System, stored: Stored, shelf: &Shelf) -> Self {
+        Self { folders: vec![format!("{}/games/{}", shelf.root(stored.volume).unwrap_or_default(), system.folder())], stored }
+    }
+
     /// `None`: it isn't there.
-    fn poll(&mut self, shelf: &mut Shelf) -> Poll<Option<String>> {
+    pub fn poll(&mut self, shelf: &mut Shelf) -> Poll<Option<String>> {
         let Some(folder) = self.folders.last() else { return Poll::Ready(None) };
         let list = core::task::ready!(shelf.list(User::Play, folder));
         let folder = self.folders.pop().unwrap_or_default();
@@ -3216,6 +3220,9 @@ impl Play {
         if !cores::works() {
             return Err("the second core doesn't work".to_string());
         }
+        if system.is_text() {
+            return Err("text adventures are played in the shell: run and its name".to_string());
+        }
         if name.is_empty() {
             return Ok(Box::new(Files { system, stored, ..Files::nothing() }));
         }
@@ -3234,7 +3241,7 @@ impl Play {
         if system.endings().iter().any(|e| !e.whole && emu::has_ending(&name, e.name)) {
             let hard = match &self.game {
                 Some(Choice::File(path)) => Hard { finder: None, path: path.clone() },
-                _ => Hard { finder: Some(Finder { folders: vec![format!("{}/games/{}", shelf.root(stored.volume).unwrap_or_default(), system.folder())], stored }), path: String::new() },
+                _ => Hard { finder: Some(Finder::new(system, stored, shelf)), path: String::new() },
             };
             return Ok(Box::new(Files { system, name, stored, finder, hard: Some(hard), ..Files::nothing() }));
         }

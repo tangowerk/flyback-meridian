@@ -3,7 +3,7 @@
 
 use crate::{audio::{self, Audio}, autoexec::Autoexec, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{About, Facts, Post}, println, pull::{self, Behind, Pull, Source}, restart::Origin, status::Status, time};
 use alloc::boxed::Box;
-use luneo_beam_home::{BarSpot, Event};
+use luneo_beam_home::{BarSpot, Event, Tick};
 use luneo_beam_menu::{Along, Button, Pace, Push};
 use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_usb::{Key, Way};
@@ -197,7 +197,7 @@ impl Front {
         // Nobody is held up from afar by what the TV set looks like.
         let speed = if shown && self.remote.controls().is_none() { osd.letters_a_second() } else { 0 };
         self.home.limit = self.shell.slowly(speed);
-        if let Some(tick) = self.shell.take_tick().filter(|_| speed > 0) {
+        if let Some(tick) = self.shell.take_tick().filter(|t| speed > 0 || shown && matches!(t, Tick::Bell(_))) {
             audio.desk.tick(tick);
         }
         let has_bar = self.shell.is_bar_here();

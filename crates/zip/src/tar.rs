@@ -268,8 +268,9 @@ impl<'a> Iterator for Records<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let space = self.0.iter().position(|b| *b == b' ')?;
         let len = usize::try_from(decimal(&self.0[..space])?).ok()?;
-        let (key, value) = self.0.get(space + 1..len.checked_sub(1)?).and_then(|r| r.split_at_checked(r.iter().position(|b| *b == b'=')?))?;
-        self.0 = &self.0[len..];
+        let (record, rest) = self.0.split_at_checked(len)?;
+        let (key, value) = record.get(space + 1..len.checked_sub(1)?).and_then(|r| r.split_at_checked(r.iter().position(|b| *b == b'=')?))?;
+        self.0 = rest;
         Some((key, &value[1..]))
     }
 }

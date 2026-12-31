@@ -198,6 +198,25 @@ fn what_is_free_is_noted_later_and_only_after_a_change() {
 }
 
 #[test]
+fn nothing_is_left_to_be_noted_when_a_disk_has_stopped() {
+    let a = image("tidy-stop", "TIDY", "1");
+    let mut table = Table::new(&[&a]);
+    let data = Random(3).bytes(200_000);
+    table.ask("TIDY", |f| f.write("/a.bin", 0, &data)).unwrap();
+    table.until(|t| t.stock.is_quiet().then_some(()));
+    let since = table.now;
+    table.until(|t| (t.stock.is_tidy() && t.stock.park()).then_some(()));
+    // Not only after a while of calm.
+    assert!(table.now < since + 1_000_000);
+    let unit = |table: &mut Table| std::mem::take(&mut table.rigs[0].as_mut().unwrap().device.units[0].stopped);
+    assert!(unit(&mut table));
+    let before = a.0.borrow().clone();
+    (0..100_000).for_each(|_| table.turn());
+    assert!(!unit(&mut table) && *a.0.borrow() == before && table.stock.park());
+    assert_eq!(fsck("tidy-stop-look", &a.0.borrow()), "");
+}
+
+#[test]
 fn says_when_the_sockets_deliver_too_little() {
     let stock = Stock::<Part>::default();
     let plug = |slot, milliamperes| stock.plug(Plugged { slot, milliamperes, ..Plugged::default() });

@@ -50,6 +50,7 @@ mod sheet;
 mod slow;
 mod orrery;
 mod ssh;
+mod story;
 mod streams;
 mod sums;
 mod syntax;
@@ -146,12 +147,19 @@ enum Past {
 
 const MOST_WAITING: usize = 8;
 const ASK_KEYBOARD: &str = "keyboard ask";
+/// The line that starts the file at this path.
+pub fn line_to_run(path: &str) -> String {
+    alloc::format!("run {}", parse::quote(path, false))
+}
+
 /// How a line went that somebody ended, as elsewhere with Ctrl+C.
 const STOPPED: i32 = 130;
 /// A long press, in microseconds.
 const LONG: u64 = 500_000;
 /// Lines for a step of the wheel.
 pub const NOTCH: u32 = 3;
+/// From one bell of a story to the next.
+const BELL_US: u64 = 200_000;
 /// A command that was at work for so long, in microseconds, tells that it is over: somebody may have gone to the kitchen meanwhile.
 const LENGTHY: u64 = 10_000_000;
 /// Lines for a key.
@@ -572,7 +580,7 @@ impl Shell {
         self.touched();
         let held = self.held_keys();
         if let Some(call) = &mut self.port.borrow_mut().call {
-            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse {
+            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse && !call.is_story {
                 call.menu();
             }
             call.mouse(Some(at), act, held);
@@ -671,6 +679,17 @@ impl Shell {
 
     /// What such a terminal ticks for, one at a time: a letter that came, or one that was typed.
     pub fn take_tick(&mut self) -> Option<Tick> {
+        let bell = {
+            let port = &mut *self.port.borrow_mut();
+            port.bells.truncate(4);
+            let bell = if port.now >= port.bell_at { port.bells.pop_front() } else { None };
+            port.bell_at = if bell.is_some() { port.now + BELL_US } else { port.bell_at };
+            bell
+        };
+        bell.map(Tick::Bell).or_else(|| self.take_letter())
+    }
+
+    fn take_letter(&mut self) -> Option<Tick> {
         let came = self.answers.slow.take_tick().or_else(|| self.port.borrow_mut().stage.as_mut()?.tick.take());
         let t = &self.answers.transcript;
         if (&self.ticked.0, self.ticked.1) == (&t.typing, t.cursor) {
@@ -930,6 +949,7 @@ impl Shell {
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
         port.stage = None;
+        port.bells.clear();
         (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
         port.scripts.clear();
         port.farewell.clear();

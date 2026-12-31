@@ -154,7 +154,12 @@ impl Channels {
 
     /// Send EOF and Close if required.
     pub fn close(&mut self, num: ChanNum, s: &mut TrafSend) -> Result<()> {
-        self.get_mut(num)?.send_close(s)
+        let ch = self.get_mut(num)?;
+        // Nothing to close: the other side has refused to open it.
+        if matches!(ch.state, ChanState::PendingDone) {
+            return Ok(());
+        }
+        ch.send_close(s)
     }
 
     /// Send EOF if not sent yet. The channel stays open for reading.
@@ -1133,7 +1138,8 @@ impl Channel {
     }
 
     fn is_closed(&self) -> bool {
-        matches!(self.state, ChanState::RecvClose)
+        // `PendingDone`: the other side has refused to open it.
+        matches!(self.state, ChanState::RecvClose | ChanState::PendingDone)
     }
 
     // None after EOF or close was sent
