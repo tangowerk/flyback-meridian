@@ -40,7 +40,7 @@ OK switches a station on and off, left and right change the volume. The bar show
 ## Meridian comes home
 
 `run meridian`. A film of three minutes, drawn by the graphics chip while you see it, with thanks to the makers of Frontier: Elite II. The image has it. Updates don't bring it, as it is
-too large for them: `showcase.zip` beside the release has `meridian.app` (38 MB) for a card that is there already. It goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more; any key ends it.
+too large for them: `showcase.zip` beside the release has `meridian.app` (38 MB) for a card that is there already. It goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more. Any key ends it; Alt+Tab, F11 and F12 only leave it for a while.
 
 ## Ringlet
 

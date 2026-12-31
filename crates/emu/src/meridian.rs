@@ -14,7 +14,7 @@ use crate::crew::Chip;
 use crate::inside::{Value, Values};
 use crate::state::{self, Reader};
 use crate::wish::DATA;
-use crate::{Crew, Draw, Error, Field, Input, Inside, Machine, Pad, Progress, Told, Video, Wish};
+use crate::{Crew, Draw, Error, Field, Input, Inside, Keys, Machine, Pad, Progress, Told, Video, Wish};
 
 const STATE: &[u8; 4] = b"MER1";
 const WIDTH: usize = 720;
@@ -398,10 +398,12 @@ impl Work {
     }
 }
 
-/// Anything that a person presses.
+/// Anything that a person presses. Not Ctrl, Shift, Alt and their like by themselves: they begin Alt+Tab, which only leaves the film for a while.
 fn is_held(input: &Input) -> bool {
     let mouse = &input.mouse;
-    input.keys != Default::default() || input.pads.iter().any(|p| *p != Pad::default()) || mouse.left || mouse.right || mouse.middle
+    let mut keys = input.keys;
+    (0xE0..=0xE7).for_each(|k| keys.set(k, false));
+    keys != Keys::default() || input.pads.iter().any(|p| *p != Pad::default()) || mouse.left || mouse.right || mouse.middle
 }
 
 impl Meridian {
@@ -618,6 +620,17 @@ mod tests {
     }
 
     /// Whoever listens may be a little faster or slower: then there are more samples or fewer, and it sounds the same.
+    #[test]
+    fn alt_alone_is_no_key() {
+        let held = |keys: &[u8]| {
+            let mut input = Input::default();
+            keys.iter().for_each(|k| input.keys.set(*k, true));
+            is_held(&input)
+        };
+        assert!(!held(&[]) && !held(&[0xE2]) && !held(&[0xE0, 0xE1, 0xE7]));
+        assert!(held(&[0x2C]) && held(&[0xE2, 0x04]) && held(&[0xDF]) && held(&[0xE8]));
+    }
+
     #[test]
     fn music_at_other_rates() {
         for rate in [47_900u32, 48_000, 48_120] {
