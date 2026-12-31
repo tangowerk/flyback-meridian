@@ -404,6 +404,35 @@ fn deepest() {
     assert!(desk().run("export g='sh -c \"$g\"'; sh -c \"$g\"").contains("too many"));
 }
 
+/// How much stack a pipe of so many stages needs, for each kind of stage: `cargo test --release ... -- --ignored --exact widths --nocapture`.
+#[test]
+#[ignore]
+fn widths() {
+    for stage in ["cat", "xargs echo", "while read x; do echo $x; done", "sh -c cat", "( cat )", "f", "tee x"] {
+        for count in [10, 30, 100] {
+            let line = format!("f() {{ xargs echo; }}; echo a{}", format!(" | {stage}").repeat(count));
+            for size in [64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768] {
+                let me = std::env::current_exe().unwrap();
+                let run = std::process::Command::new(me).args(["--ignored", "--exact", "width", "--test-threads", "1"]).env("RUST_MIN_STACK", (size * 1024).to_string()).env("LINE", &line).output().unwrap();
+                if run.status.success() {
+                    println!("{count} times {stage}: {size} KB");
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn width() {
+    let mut d = desk();
+    if let Ok(file) = std::env::var("FILE") {
+        d.world.put("/home/a.sh", Kind::File, &std::fs::read(file).unwrap());
+    }
+    println!("{}", d.run(&std::env::var("LINE").unwrap()));
+}
+
 /// Names of scripts and apps are looked for in the folders of `$PATH`, behind the commands.
 #[test]
 fn the_path() {
