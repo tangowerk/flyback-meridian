@@ -156,6 +156,24 @@ fn files_by_name() {
     assert_eq!(run("mkdir d\nmkdir d", "t d"), "mkdir: 17");
 }
 
+/// As for apps: Beam has something to write, too.
+#[test]
+fn the_last_of_the_card_is_not_for_programs() {
+    let mut d = desk(&[("t", "save $1 12\nmore $2 34\nlast $2 5\nmkdir $3"), ("u", "more $1 1\nmore $1 23456789012345678")]);
+    d.world.room = (16 << 20) + 1;
+    assert_eq!(d.run("t a b c"), "t: ~/a: the card is full\nsave: 28\nt: ~/b: the card is full\nmore: 28");
+    assert!(d.world.has("/home/c") && !d.world.has("/home/a"));
+    d.world.room -= 2;
+    assert!(d.run("t a b d").ends_with("mkdir: 28"));
+    d.world.room = (16 << 20) + 20;
+    assert_eq!(d.run("t a b d"), "");
+    assert_eq!((d.world.data("/home/a"), d.world.data("/home/b")), ("12".into(), "345".into()));
+    // In the middle: what was there stays, and nothing is left over.
+    let before = d.run("ls");
+    assert_eq!(d.run("u a"), "u: ~/a: the card is full\nmore: 28");
+    assert_eq!((d.world.data("/home/a"), d.run("ls")), ("12".into(), before));
+}
+
 #[test]
 fn everything_else_is_asked() {
     let mut d = desk(&[("t", "read notes.txt\nread /home/Ein%20Brief.txt")]);

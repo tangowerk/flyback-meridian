@@ -10,9 +10,6 @@ use luneo_beam_emu::{self as emu, System, Told, Wish};
 use luneo_beam_home::{Answer, Caller, Door, Fault, Kind, May, Use, places};
 use luneo_beam_storage::home;
 
-/// So much stays free on the card for what Beam itself has to write, states above all.
-const LEFT_FREE: u64 = 16 << 20;
-
 /// Whether it may have files that nobody gave it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pass {
@@ -121,12 +118,9 @@ impl Steps {
         Poll::Ready(Ok(self.done == data.len()))
     }
 
-    /// Whoever writes and writes gets no further than this: Beam has something to write, too. A disk that isn't counted yet takes too long to ask.
     fn has_room(&mut self, path: &str, len: usize, shelf: &mut Shelf) -> Answer<()> {
         if self.step == 0 {
-            if shelf.volume(path) == 0 && ready!(shelf.free(User::Guest))?.free < LEFT_FREE + len as u64 {
-                return Poll::Ready(Err(Fault::Full));
-            }
+            ready!(shelf.leaves_room(User::Guest, path, len))?;
             self.step = 1;
         }
         Poll::Ready(Ok(()))

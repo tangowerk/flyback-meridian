@@ -474,6 +474,8 @@ const STICK_US: u64 = 250;
 const TRIES: u32 = 3;
 /// What somebody has begun with the card's folders is given up when nobody asks for it any more.
 const LEFT_US: u64 = 200_000;
+/// So much stays free on the card for what Beam itself has to write, states above all.
+const LEFT_FREE: u64 = 16 << 20;
 /// So long after the last change of the folders what follows from it is done.
 const SETTLED_US: u64 = 1_000_000;
 /// The same for a file that has grown by large pieces.
@@ -1099,6 +1101,15 @@ impl Shelf {
         let room = ready!(self.tree(user, |t| t.room_noted()))?;
         self.counts |= room.about;
         Poll::Ready(Ok(room))
+    }
+
+    /// Whether an app or a program may write so many bytes there. Whoever writes and writes gets no further than this: Beam has something to
+    /// write, too. A disk that isn't counted yet takes too long to ask.
+    pub fn leaves_room(&mut self, user: User, path: &str, len: usize) -> Answer<()> {
+        if self.volume(path) == 0 && ready!(self.free(user))?.free < LEFT_FREE + len as u64 {
+            return Poll::Ready(Err(Fault::Full));
+        }
+        Poll::Ready(Ok(()))
     }
 
     /// The card's file system, once something was read there.

@@ -713,6 +713,11 @@ impl World for Fake {
         Poll::Ready(self.folder(path).map(|()| Room { free: self.room as u64, all: 30 << 30, about: self.room_is_noted }))
     }
 
+    fn leaves_room(&mut self, path: &str, len: usize) -> Answer<()> {
+        slowly!(self, "leaves room {path} {len}");
+        Poll::Ready(if path.starts_with("/usb/") || self.room >= (16 << 20) + len { Ok(()) } else { Err(Fault::Full) })
+    }
+
     fn home(&self) -> Where {
         self.home.clone()
     }

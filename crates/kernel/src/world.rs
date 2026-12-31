@@ -858,6 +858,10 @@ impl World for Turn<'_> {
         self.shelf.nets.unmount(name)
     }
 
+    fn leaves_room(&mut self, path: &str, len: usize) -> Answer<()> {
+        self.shelf.leaves_room(self.user, path, len)
+    }
+
     fn home(&self) -> Where {
         let name = |m: &Mark| m.name.clone();
         match self.shelf.home() {

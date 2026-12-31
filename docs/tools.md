@@ -57,6 +57,7 @@ A call that Beam doesn't know fails with `ENOSYS`.
 - **Memory.** All programs that run at one time share 80 MB, at most eight of them. On a Pi with 1 GB they and a [recording](record.md) can't be at once.
 - **Files** are kept in memory while they are open, up to 16 MB of them, and come to the card with `fclose` or at the end: either all of the new file or the old one, also if somebody pulls the plug.
   Larger ones are read and written in pieces, in order.
+- The last 16 MB of the card stay free for Beam: before that writing fails with `ENOSPC`, "the card is full".
 - **Time.** It runs when nobody else needs the fourth processor, in slices of a few milliseconds. So it may compute as long as it likes, a game beside it still has its sound, and the
   start of a small one takes about a millisecond. While a game has the screen the shell stands still, and its programs with it; those of somebody who came over SSH go on.
 - **The end.** Ctrl+C ends it, `kill` too (`ps` shows it), and whatever is open then isn't stored. Codes as elsewhere: 126 it can't start, 130 Ctrl+C, 132 an instruction that there isn't, 134 `abort`, 137 no memory,

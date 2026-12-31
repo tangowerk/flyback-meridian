@@ -706,6 +706,7 @@ impl Tool {
             }
             Want::Save { path, data } => {
                 self.judge(&path, true).await?;
+                self.leaves_room(&path, data.len()).await?;
                 self.make_way(&path).await?;
                 let there = self.entry(&path).await?.is_some();
                 let mut writer = Writer::on(&self.ctx, &path, there).await;
@@ -731,6 +732,7 @@ impl Tool {
                 if self.entry(&path).await?.is_some() {
                     return Err(errno::EXIST);
                 }
+                self.leaves_room(&path, 0).await?;
                 self.make_way(&path).await?;
                 self.ctx.make_folder(&path).await.map_err(number)?;
                 self.note(&path);
@@ -822,8 +824,26 @@ impl Tool {
         }
     }
 
+    /// The last of the card is Beam's own.
+    async fn leaves_room(&self, path: &str, len: usize) -> Result<(), i32> {
+        let p = String::from(path);
+        match self.ctx.world(move |w| w.leaves_room(&p, len)).await {
+            Ok(()) => Ok(()),
+            Err(fault) => Err(self.failed(path, fault).await),
+        }
+    }
+
     async fn more(&mut self, path: String, from: u64, behind: bool, data: Vec<u8>, last: bool) -> Result<Reply, i32> {
         self.judge(&path, true).await?;
+        if !data.is_empty() && let Err(why) = self.leaves_room(&path, data.len()).await {
+            // Nothing of it stays.
+            if let Some(i) = self.writers.iter().position(|w| w.path == path)
+                && let Some(mut writer) = self.writers.remove(i).writer
+            {
+                writer.give_up().await;
+            }
+            return Err(why);
+        }
         self.make_way(&path).await?;
         let i = match self.writers.iter().position(|w| w.path == path) {
             Some(i) => i,
