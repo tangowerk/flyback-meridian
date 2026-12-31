@@ -39,6 +39,11 @@ const GONE: Duration = Duration::from_secs(90);
 const GOODBYE_US: u64 = 10_000_000;
 /// Calls of `poll` until a socket had its turn to send.
 const SENT: u8 = 3;
+/// Longer than smoltcp keeps an acknowledgement back.
+const LAST_WORD_US: u64 = 20_000;
+/// So many ports of our own aren't taken again: the other side may still be busy with the line that had one, and then answers a call from there with
+/// that line's end.
+const USED_PORTS: usize = 256;
 /// Ports of our own choice begin here.
 const OWN_PORTS: u16 = 49152;
 const HOPS: u8 = 64;
@@ -237,6 +242,8 @@ pub struct Lines {
     clock: fn() -> u64,
     /// Ports of the device itself.
     taken: &'static [u16],
+    /// Our own ports of the last lines.
+    used: VecDeque<u16>,
     link: Option<Link>,
     cables: Vec<Cable>,
     /// Those that were closed, and until when they may bring to an end what they have.
@@ -254,7 +261,7 @@ pub struct Lines {
 impl Lines {
     /// `clock`: microseconds. `taken`: ports nobody gets.
     pub fn new(clock: fn() -> u64, taken: &'static [u16]) -> Self {
-        Self { clock, taken, link: None, cables: Vec::new(), leaving: Vec::new(), ears: None, last: 0, login: None, wants_login: false, desk: secure::Desk::default() }
+        Self { clock, taken, used: VecDeque::new(), link: None, cables: Vec::new(), leaving: Vec::new(), ears: None, last: 0, login: None, wants_login: false, desk: secure::Desk::default() }
     }
 
     /// Another address, or none: what is open can't go on.
@@ -308,7 +315,14 @@ impl Lines {
                         socket.abort();
                         c.polls = 0;
                     }
-                    socket.is_open() || c.polls < SENT
+                    // Its goodbye still has to be acknowledged, or the other side goes on waiting for that.
+                    if socket.state() == tcp::State::TimeWait {
+                        *until = (*until).min(now + LAST_WORD_US);
+                    }
+                    if socket.is_open() || socket.state() == tcp::State::TimeWait && now < *until {
+                        c.polls = 0;
+                    }
+                    c.polls < SENT
                 }
                 _ if !c.packets.is_empty() && now < *until => {
                     c.polls = 0;
@@ -361,10 +375,14 @@ impl Lines {
         u16::from_le_bytes(bytes)
     }
 
-    fn own_port(&self, tcp: bool) -> u16 {
+    fn own_port(&mut self, tcp: bool) -> u16 {
         loop {
             let port = OWN_PORTS | self.random();
-            if self.is_free(port, tcp) {
+            if self.is_free(port, tcp) && !self.used.contains(&port) {
+                if self.used.len() == USED_PORTS {
+                    self.used.pop_front();
+                }
+                self.used.push_back(port);
                 return port;
             }
         }

@@ -272,3 +272,48 @@ fn nothing_strange_right_after_the_greeting() {
     assert_eq!(ip[24..28], first.to_be_bytes());
     assert_eq!(b.lines.stage(line), Stage::Open(Some(SocketAddrV4::new(THERE, 23))));
 }
+
+/// Without an answer to its goodbye the other side waits on, and a call from the same port hangs until it has given up.
+#[test]
+fn the_other_side_hears_the_last_word() {
+    // Its goodbye comes at once, or when ours has been out for a while.
+    for wait in [0, 1, 5, 30, 300] {
+        let mut b = Both::new();
+        let spy = b.there.sockets.add(raw_socket(IpProtocol::Tcp));
+        let (line, other) = b.connected();
+        b.lines.send(line, b"bye");
+        b.lines.finish(line);
+        b.lines.close(line);
+        b.turns(wait);
+        while b.there.sockets.get_mut::<raw::Socket>(spy).recv().is_ok() {}
+        b.tcp(other).close();
+        b.turns(60);
+        // Whoever has forgotten the line says so with a reset when the goodbye comes again.
+        while let Ok(ip) = b.there.sockets.get_mut::<raw::Socket>(spy).recv() {
+            assert_eq!(ip[20 + 13] & 4, 0, "a reset after {wait} ms");
+        }
+        assert!(matches!(b.tcp(other).state(), tcp::State::Closed | tcp::State::TimeWait), "after {wait} ms: {}", b.tcp(other).state());
+        assert_eq!(b.here.sockets.iter().count(), 1, "only the ears stay");
+    }
+}
+
+#[test]
+fn no_port_comes_again_soon() {
+    let mut b = Both::new();
+    let spy = b.there.sockets.add(raw_socket(IpProtocol::Tcp));
+    let mut ports = std::collections::VecDeque::new();
+    // By chance alone one of the last 256 would come again after 64 or so, of the 16384 there are.
+    for _ in 0..2000 {
+        while b.there.sockets.get_mut::<raw::Socket>(spy).recv().is_ok() {}
+        let line = b.lines.open(Way::Tcp(SocketAddrV4::new(THERE, 9))).unwrap();
+        b.turns(3);
+        let port = u16::from_be_bytes(b.there.sockets.get_mut::<raw::Socket>(spy).recv().unwrap()[20..22].try_into().unwrap());
+        b.lines.close(line);
+        b.turns(3);
+        assert!(!ports.contains(&port), "{port}");
+        ports.push_back(port);
+        if ports.len() > 256 {
+            ports.pop_front();
+        }
+    }
+}
