@@ -6232,7 +6232,9 @@ def test_crashes():
     check_card(CRASH_CARD)
     log = run("killed", "systems", "ready", killed, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1, "not only the games"
-    assert log.count(" was killed") == 3 and log.count("it doesn't answer any more") == 1, "not killed as it should be"
+    # The good one may be in the middle of a picture: then it is stopped there like the one that hangs.
+    stopped = re.findall(r"game: (\w+) crashed: it doesn't answer any more", log)
+    assert log.count(" was killed") == 3 and stopped.count("crash2") == 1 and set(stopped) <= {"crash2", "good"}, f"not killed as it should be: {stopped}"
     check_card(CRASH_CARD)
     log = run("leaves", "systems", "ready", leaves, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
     # Only then it was still hanging.

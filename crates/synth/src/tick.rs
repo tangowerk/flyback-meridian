@@ -10,6 +10,8 @@ pub enum Tick {
     Letter(char),
     /// A new line.
     Line,
+    /// A text adventure rings, with the high bell or the low one.
+    Bell(bool),
 }
 
 /// Only one at a time: the next letter cuts off the one before.
@@ -38,6 +40,7 @@ impl Ticking {
         let (hz, level, seconds, rough) = match tick {
             Tick::Key => (620.0, 0.07, 0.014, 0.8),
             Tick::Line => (196.0, 0.09, 0.050, 0.35),
+            Tick::Bell(high) => (if high { 1760.0 } else { 440.0 }, 0.2, 0.160, 0.0),
             Tick::Letter(c) if c.is_whitespace() => return,
             Tick::Letter(c) => {
                 // Each one has its own pitch, near the others: a word isn't one tone.
@@ -71,6 +74,16 @@ impl Ticking {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bell_is_louder_than_a_letter_and_over_soon() {
+        for high in [true, false] {
+            let mut t = Ticking::new();
+            t.start(Tick::Bell(high));
+            let peak = (0..2 * 48_000).map(|_| t.next().abs()).fold(0.0, f32::max);
+            assert!(t.is_silent() && (0.12..0.25).contains(&peak), "{peak}");
+        }
+    }
 
     #[test]
     fn a_letter_is_over_before_the_next_one_and_a_space_is_silent() {

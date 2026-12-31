@@ -126,6 +126,9 @@ pub struct Port {
     pub page: Option<crate::page::Page>,
     /// The text that is only looked at, on the whole screen.
     pub pager: Option<crate::less::Pager>,
+    /// Bells of a story that nobody has heard yet, `true`: a high one, and when the next one may be heard.
+    pub bells: alloc::collections::VecDeque<bool>,
+    pub bell_at: u64,
     /// Somebody sits at the night desk, and how often that one has lost there since the start.
     pub stage: Option<crate::orrery::Stage>,
     pub lessons: usize,

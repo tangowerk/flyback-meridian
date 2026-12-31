@@ -72,5 +72,5 @@ than ten seconds and is done now have a sound, and so have a recording that ends
 **A terminal of the 70s.** What the shell answers comes in at 300 baud, thirty letters a second, and each letter ticks quietly, as does each key.
 
 - Any key, button or turn of the wheel shows the rest at once. `baud off` ends it for good, as does *Terminal* on the page *Sound*; `baud 1200`, `2400` and `9600` are faster. The shell says so once on each card.
-- Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. What fills the screen (`less`, `edit`, `vi`, `top`, a call to another computer) and every question are there at once.
+- Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. What fills the screen (`less`, `edit`, `vi`, `top`, a text adventure, a call to another computer) and every question are there at once.
 - It is silent while a game or music sounds, and with `system-sound off`.

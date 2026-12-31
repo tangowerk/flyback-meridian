@@ -159,6 +159,8 @@ const STOPPED: i32 = 130;
 const LONG: u64 = 500_000;
 /// Lines for a step of the wheel.
 pub const NOTCH: u32 = 3;
+/// From one bell of a story to the next.
+const BELL_US: u64 = 200_000;
 /// A command that was at work for so long, in microseconds, tells that it is over: somebody may have gone to the kitchen meanwhile.
 const LENGTHY: u64 = 10_000_000;
 /// Lines for a key.
@@ -678,6 +680,17 @@ impl Shell {
 
     /// What such a terminal ticks for, one at a time: a letter that came, or one that was typed.
     pub fn take_tick(&mut self) -> Option<Tick> {
+        let bell = {
+            let port = &mut *self.port.borrow_mut();
+            port.bells.truncate(4);
+            let bell = if port.now >= port.bell_at { port.bells.pop_front() } else { None };
+            port.bell_at = if bell.is_some() { port.now + BELL_US } else { port.bell_at };
+            bell
+        };
+        bell.map(Tick::Bell).or_else(|| self.take_letter())
+    }
+
+    fn take_letter(&mut self) -> Option<Tick> {
         let came = self.answers.slow.take_tick().or_else(|| self.port.borrow_mut().stage.as_mut()?.tick.take());
         let t = &self.answers.transcript;
         if (&self.ticked.0, self.ticked.1) == (&t.typing, t.cursor) {
@@ -939,6 +952,7 @@ impl Shell {
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
         port.stage = None;
+        port.bells.clear();
         (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
         port.phone = port.phone.take().filter(phone::Phone::rings_on);
         port.scripts.clear();
