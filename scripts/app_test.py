@@ -21,7 +21,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOL = ROOT / "target/release/beam-app"
-# Made on the first day of contract 2, and never again as long as that is the number: whatever people have made must run in every later Beam.
+# Made on the first day of contract 3, and never again as long as that is the number: whatever people have made must run in every later Beam.
 FIRST = ROOT / "crates/beam-app/tests/files/first.app"
 WORK = ROOT / "target/app-test"
 HOME = str(pathlib.Path.home())
