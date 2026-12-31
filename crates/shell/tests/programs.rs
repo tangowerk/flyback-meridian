@@ -44,6 +44,17 @@ fn settle(d: &mut Desk) {
     d.settle();
 }
 
+/// Until this line is on the screen. A server of this computer answers when it gets the processor, and that may take longer than the quiet turns of `settle`.
+fn until(d: &mut Desk, line: &str) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        settle(d);
+        if screen(d).is_some_and(|s| s.iter().any(|l| l == line)) || std::time::Instant::now() > end {
+            return;
+        }
+    }
+}
+
 /// As long as a question is deaf.
 fn wait(d: &mut Desk) {
     settle(d);
@@ -360,11 +371,11 @@ fn it_hears_keys_and_a_line() {
     let mut d = online(&format!("raw\ncall 8.8.8.8 {port}\nsend one\\n\nkeys\nkeys\nkeys 50000\nsend two\\n\nkeys\nout end\nkey"));
     d.run("allow t yes");
     d.shell.text("t\n");
-    settle(&mut d);
+    until(&mut d, "(1 ONE)");
     let s = screen(&d).unwrap();
     assert_eq!(s[..2], ["line 1", "(1 ONE)"], "{s:?}");
     d.shell.press_key(Key::Char('q'), false, false, false);
-    settle(&mut d);
+    until(&mut d, "end");
     let s = screen(&d).unwrap();
     assert_eq!(s[2..6], ["<q>", "<>", "(1 TWO)", "end"], "{s:?}");
     d.shell.press_key(Key::Ctrl('c'), false, true, false);
