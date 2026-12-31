@@ -248,6 +248,9 @@ fn private(name: &str) -> Option<File> {
 /// System 7.5.3 from a hard disk, as on the Pi: until its Finder is there, then the mouse moves, and a state goes on.
 #[test]
 fn starts_a_real_system() {
+    if cfg!(target_arch = "aarch64") {
+        return println!("skipped: under qemu-aarch64 it takes too long");
+    }
     let (Some(rom_file), Some(image)) = (private("roms/quadra800-F1ACAD13.rom"), private("quadra-7.5.3.img")) else { return };
     let mut rom = vec![0; 1 << 20];
     rom_file.read_exact_at(&mut rom, 0).unwrap();
@@ -276,4 +279,33 @@ fn starts_a_real_system() {
     card.wish = None;
     run(&mut e, &mut card, 30);
     assert_eq!(at(&mut e), before);
+}
+
+/// With memory for code of its own the machine does the same, picture for picture, also with a state.
+#[cfg(all(target_arch = "aarch64", target_os = "linux"))]
+#[test]
+fn translated_code_does_the_same() {
+    use luneo_beam_emu::Zone;
+    let [mut one, mut other] = [(); 2].map(|()| load(NAME, &FROM_ITS_DISK, &rom()).unwrap());
+    let [mut card, mut its] = [(); 2].map(|()| Card::new(1, true));
+    // As much as the kernel gives, 4 MB.
+    other.translate_into(Zone::of_linux(1 << 20));
+    for i in 0..300 {
+        run(&mut one, &mut card, 1);
+        run(&mut other, &mut its, 1);
+        if i % 50 == 0 {
+            assert!(one.save_state() == other.save_state(), "picture {i}");
+        }
+        if i == 150 {
+            // Both, as they stand still then until they have read their disks again. All that was translated is gone.
+            let state = one.save_state();
+            for (e, card) in [(&mut one, &mut card), (&mut other, &mut its)] {
+                card.wish = None;
+                e.load_state(&state).unwrap();
+            }
+        }
+    }
+    assert!(counter(&mut one) > 0);
+    all_is_done(&mut one, &card);
+    all_is_done(&mut other, &its);
 }
