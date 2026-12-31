@@ -9,10 +9,10 @@ use luneo_beam_app::{self as app, choice::Step};
 use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
-use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Volume, Where, Wish, World, Zone, bar::App};
-use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
+use luneo_beam_menu::{Age, KNOB_NAMES, Knob, Menu};
 use luneo_beam_net::Lines;
+use luneo_beam_proto::Mode;
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
@@ -21,8 +21,6 @@ use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
 const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
-/// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
-const SETTINGS: [&str; 9] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out", "bluetooth", "autoexec", "show-mode"];
 
 /// What stays from one turn to the next.
 pub struct Beam {
@@ -46,6 +44,8 @@ pub struct Beam {
     /// Which disk is just made the home, its mark, and how far that is.
     homing: Option<(String, Mark, u8)>,
     pub door: Door,
+    /// Of the picture, since the last turn.
+    pub mode: Option<Mode>,
     /// Connections of the shell to others.
     pub lines: Lines,
     /// What is wanted of the radio, and what it has found.
@@ -55,7 +55,7 @@ pub struct Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken), radio: Rc::default() }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, mode: None, lines: Lines::new(time::micros, taken), radio: Rc::default() }
     }
 }
 
@@ -1130,9 +1130,9 @@ impl World for Turn<'_> {
         i.is_some_and(|i| self.play.set_option(i, value)).then_some(()).ok_or(Fault::NotFound)
     }
 
-    fn reset(&mut self) -> Result<(), Fault> {
+    fn reset(&mut self, new_disk: bool) -> Result<(), Fault> {
         self.play.guest().ok_or(Fault::NoGuest)?;
-        self.play.reset(false);
+        self.play.reset(new_disk);
         Ok(())
     }
 
@@ -1191,23 +1191,9 @@ impl World for Turn<'_> {
     }
 
     fn setting(&self, name: &str) -> Option<Setting> {
-        let settings = &self.menu.settings;
-        if matches!(name, "effect" | "sound-out") && !self.outputs().1 {
-            return None;
-        }
-        match name {
-            "volume" => Some(Setting { value: if self.menu.muted { 0 } else { settings.volume.into() }, min: 0, max: 100, words: &[] }),
-            "letters" => Some(Setting { value: 1 + settings.large as i32, min: 1, max: 2, words: &[] }),
-            "keyboard" => Some(Setting { value: 1 + settings.us as i32, min: 1, max: 2, words: &[] }),
-            // Over HDMI: how the picture is drawn.
-            "effect" => Some(Setting { value: Effect::ALL.iter().position(|e| *e == settings.effect)? as i32, min: 0, max: Effect::ALL.len() as i32 - 1, words: &[] }),
-            "drive-sound" => Some(Setting { value: settings.drive_sound as i32, min: 0, max: luneo_beam_emu::DRIVE_SOUNDS.len() as i32 - 1, words: &luneo_beam_emu::DRIVE_SOUNDS }),
-            "bluetooth" => Some(Setting { value: settings.bluetooth as i32, min: 0, max: 1, words: &["off", "on"] }),
-            "autoexec" => Some(Setting { value: settings.autoexec as i32, min: 0, max: 1, words: &["off", "on"] }),
-            "show-mode" => Some(Setting { value: settings.show_mode as i32, min: 0, max: 1, words: &["off", "on"] }),
-            "sound-out" => Some(Setting { value: settings.sound_out as i32, min: 0, max: SOUND_OUTS.len() as i32 - 1, words: &SOUND_OUTS }),
-            _ => None,
-        }
+        let knob = Knob::of(name).filter(|k| !k.hdmi || self.outputs().1)?;
+        let value = if name == "volume" && self.menu.muted { 0 } else { (knob.get)(&self.menu.settings) };
+        Some(Setting { value, min: knob.min, max: knob.max, words: knob.words })
     }
 
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault> {
@@ -1215,27 +1201,23 @@ impl World for Turn<'_> {
         if !(min..=max).contains(&value) {
             return Err(Fault::Other(format!("{name} takes a number from {min} to {max}")));
         }
-        let now = time::micros();
-        match name {
-            "volume" => {
-                self.menu.change(now, |s| s.volume = value as u8);
-                self.menu.muted = false;
-                self.audio.set_volume(value as u8);
-            }
-            "letters" => self.menu.change(now, |s| s.large = value == 2),
-            "keyboard" => self.menu.change(now, |s| (s.us, s.is_new) = (value == 2, false)),
-            "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
-            "bluetooth" => self.menu.change(now, |s| s.bluetooth = value == 1),
-            "autoexec" => self.menu.change(now, |s| s.autoexec = value == 1),
-            "show-mode" => self.menu.change(now, |s| s.show_mode = value == 1),
-            "sound-out" => self.menu.change(now, |s| s.sound_out = SoundOut::ALL[value as usize]),
-            _ => self.menu.change(now, |s| s.effect = Effect::ALL[value as usize]),
+        let knob = Knob::of(name).ok_or(Fault::NotFound)?;
+        self.menu.change(time::micros(), |s| (knob.set)(s, value));
+        if name == "volume" {
+            self.menu.muted = false;
+            self.audio.set_volume(value as u8);
         }
         Ok(())
     }
 
     fn settings(&self) -> &'static [&'static str] {
-        &SETTINGS
+        &KNOB_NAMES
+    }
+
+    fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
+        let all = self.menu.list_modes(self.outputs().0);
+        let now = all.iter().position(|(_, m)| Some(*m) == self.beam.mode);
+        (all.into_iter().map(|(name, m)| (name, (100_000_000_000 / m.period_ns().max(1)) as u32)).collect(), now)
     }
 
     fn outputs(&self) -> (bool, bool) {
@@ -1579,7 +1561,7 @@ impl Test {
             "insert" => Poll::Ready(small(w.insert_disk(from as usize, path.parse().ok()))),
             "options" => Poll::Ready(Ok(w.options().iter().map(|o| format!("{} {}", o.name, o.said(o.now))).collect::<Vec<_>>().join(" | "))),
             "option" => Poll::Ready(small(w.set_option(path, from as usize))),
-            "reset" => Poll::Ready(small(w.reset())),
+            "reset" => Poll::Ready(small(w.reset(false))),
             "go on" => Poll::Ready(small(w.go_on())),
             "end" => Poll::Ready(small(w.end())),
             "off" => w.power_off(false).map(small),

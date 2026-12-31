@@ -91,9 +91,14 @@ fn entry_height(kind: Is, dot: usize) -> usize {
     if kind == Is::Rule { 5 * dot } else { 10 * dot }
 }
 
+/// The menu, if it hangs here. As a column it is drawn elsewhere.
+fn hanging(bar: &Bar) -> Option<&Hanging> {
+    bar.open.as_ref().filter(|_| !bar.column)
+}
+
 /// Lines of the picture down to the end of the menu that hangs from the bar, if all of it is to be seen; without a menu those of the bar.
 pub fn depth(bar: &Bar, g: &Geometry) -> usize {
-    let menu = bar.open.as_ref().map_or(0, |o| o.entries.iter().map(|e| entry_height(e.kind, g.dot)).sum::<usize>() + g.rule());
+    let menu = hanging(bar).map_or(0, |o| o.entries.iter().map(|e| entry_height(e.kind, g.dot)).sum::<usize>() + g.rule());
     // Lower down a tube may hide it.
     (g.bar() + menu + g.top).min(g.height)
 }
@@ -115,7 +120,7 @@ fn title_at(row: &Row, title: usize, g: &Geometry) -> i32 {
 
 /// Where the menu is that hangs from the bar: left, top, width and height in pixels. No more than that, if not all of it fits.
 pub fn menu_place(bar: &Bar, g: &Geometry) -> Option<(i32, i32, i32, i32)> {
-    let open = bar.open.as_ref()?;
+    let open = hanging(bar)?;
     let (x, whole, _) = hangs(open, title_at(&arrange(bar, g.columns), open.title, g), g);
     Some((x, g.bar() as i32, whole, depth(bar, g).saturating_sub(g.bar()) as i32))
 }
@@ -131,7 +136,7 @@ impl Strip {
         if self.bar.as_ref() == bar {
             return;
         }
-        let hangs = |b: Option<&Bar>| b.and_then(|b| b.open.as_ref()).map(|o| (o.title, o.entries.len()));
+        let hangs = |b: Option<&Bar>| b.and_then(hanging).map(|o| (o.title, o.entries.len()));
         if hangs(self.bar.as_ref()) != hangs(bar) {
             self.first = 0;
         }
@@ -185,7 +190,7 @@ impl Strip {
         let row = arrange(bar, g.columns);
         // Half of what is between two titles is part of either, but for that what is chosen never touches its neighbour.
         let beside = if row.gap > 1 { px(1) } else { px(1) / 2 };
-        let open = bar.open.as_ref();
+        let open = hanging(bar);
         for (i, (title, &(at, long))) in bar.titles.iter().zip(&row.titles).enumerate().skip(row.skip) {
             let (x, wide) = (g.left as i32 + px(at), px(long));
             if x + wide > width {

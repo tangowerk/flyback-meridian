@@ -100,7 +100,7 @@ fn label(button: usize) -> &'static str {
 pub(crate) fn view(v: &mut View, system: System, layout: &Layout, all: bool, row: usize) {
     // Two letters more for the rate, where there is room.
     let is_wide = v.size().0 >= 312;
-    let mut p = Panel::wide(v, "CONTROLLER", LINES + 2, "Press a button  Back", if is_wide { 34 } else { 27 });
+    let mut p = Panel::wide(v, luneo_beam_home::Sheet::Buttons.title(), LINES + 2, "A choose  B back", if is_wide { 34 } else { 27 });
     for button in 0..BUTTONS.len() {
         let Bind { does, auto } = layout.get(system, all, button);
         let is_marked = row == button;
@@ -117,8 +117,8 @@ pub(crate) fn view(v: &mut View, system: System, layout: &Layout, all: bool, row
     // What the numbers and lines are.
     if let Some(auto) = (0..BUTTONS.len()).map(|b| layout.get(system, all, b).auto).find(|a| *a > 0) {
         match is_wide {
-            true => p.note(ACCENT, format_args!("{auto} = autofire")),
-            false => p.note(ACCENT, format_args!("_ = autofire")),
+            true => p.note("Or press a button", format_args!("{auto} = autofire")),
+            false => p.note("", format_args!("_ = autofire")),
         }
     }
     // Rows behind them, although only half as many lines are above.
@@ -134,9 +134,10 @@ pub(crate) fn view(v: &mut View, system: System, layout: &Layout, all: bool, row
 pub(crate) fn view_one(v: &mut View, system: System, layout: &Layout, (all, button): (bool, usize), row: usize) {
     let mut title = crate::Text::<40>::new();
     // Never fails: what doesn't fit is cut off.
-    let _ = core::fmt::write(&mut title, format_args!("BUTTON {}, {}", BUTTONS[button].1, if all { "ALL GAMES" } else { "THIS GAME" }));
+    let _ = core::fmt::write(&mut title, format_args!("Button {}", BUTTONS[button].1));
     let Bind { does, auto } = layout.get(system, all, button);
-    let mut p = Panel::wide(v, core::str::from_utf8(title.bytes()).unwrap_or(""), DEEP + 1, "OK choose     Back", 27);
+    let mut p = Panel::wide(v, core::str::from_utf8(title.bytes()).unwrap_or(""), DEEP + 1, "A choose  B back", 27);
+    p.note(if all { "In all games" } else { "In this game" }, format_args!(""));
     let y = p.row(0, row == 0, "Autofire");
     match auto {
         0 => p.choice(0, y, format_args!("off")),

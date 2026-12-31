@@ -1,6 +1,6 @@
 //! The page that shows live what the controllers send: one of them as large as the screen, two beside each other.
 
-use crate::view::{ACCENT, DIM, LETTER, LIGHT, LINE, MARKED, PANEL, View, WHITE};
+use crate::view::{ACCENT, DIM, EDGE, INK, LETTER, LIGHT, LINE, MARKED, PANEL, View, WHITE};
 use luneo_beam_usb::{Buttons, DEAD_ZONE, Link, PLAYERS, PULLED, Seat, Stick, TILTED};
 
 /// By their bits: short, and in full.
@@ -30,8 +30,10 @@ pub(crate) fn view(v: &mut View, seats: &[Option<Seat>; PLAYERS], now: u64) {
     let large = seats.iter().flatten().count() == 1;
     let (width, height) = ((w - 16).min(328), if large { (h * 7 / 8).min(240) } else { 210 });
     let (x, y) = ((w - width) / 2, (h - height) / 2);
-    v.fill(x, y, width, height, PANEL);
-    v.text(x + 6, y + 5, ACCENT, format_args!("CONTROLLERS"));
+    v.fill(x - 3, y - 3, width + 6, height + 6, PANEL);
+    v.fill(x - 3, y - 3, 2, height + 6, ACCENT);
+    v.fill(x + width + 1, y - 3, 2, height + 6, EDGE);
+    v.text(x + 6, y + 5, ACCENT, format_args!("{}", luneo_beam_home::Sheet::Pads.title()));
     v.fill(x + 6, y + 15, width - 12, 1, LINE);
     let bottom = y + height - 12;
     let column = (width - 12 - GAP) / 2;
@@ -45,10 +47,10 @@ pub(crate) fn view(v: &mut View, seats: &[Option<Seat>; PLAYERS], now: u64) {
         }
     }
     if seats.iter().all(Option::is_none) {
-        for (i, words) in ["None is there.", "", "By cable: plug one in", "Without: bluetooth pair"].into_iter().enumerate() {
+        for (i, words) in ["None is there.", "", "By cable: plug one in", "Without: Beam > Bluetooth"].into_iter().enumerate() {
             v.text(x + 8, y + 24 + i as i32 * 12, LIGHT, format_args!("{words}"));
         }
-        v.text(x + 8, bottom, DIM, format_args!("Back"));
+        v.hints(x + 8, bottom - 3, "B back");
         return;
     }
     // The hand of whoever tests is on the controller.
@@ -125,7 +127,7 @@ fn one(v: &mut View, seat: &Seat, (x, y, width): (i32, i32, i32), radius: i32, l
         if held {
             v.fill(x - 1, y - 1, cell - 1, ROW, ACCENT);
         }
-        let colour = if held { WHITE } else if presses > 0 { LIGHT } else { DIM };
+        let colour = if held { INK } else if presses > 0 { LIGHT } else { DIM };
         let (short, full) = NAMES[bit as usize];
         v.text(x, y, colour, format_args!("{}", if large { full } else { short }));
         if presses > 0 {

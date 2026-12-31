@@ -1,7 +1,7 @@
 //! A folder of the card with what an app can open in it: songs, pictures. The kernel reads it, the page shows it like the games.
 
 use crate::games::{Row, Rows};
-use crate::view::{ACCENT, DIM, LETTER, Text, View, WHITE};
+use crate::view::{ACCENT, LETTER, Text, View, WHITE};
 use alloc::{borrow::{Cow, ToOwned}, string::String, vec::Vec};
 use luneo_beam_games::{Name, State, System};
 
@@ -117,7 +117,7 @@ impl Rows for Folder {
             true => core::fmt::write(&mut value, format_args!("folder")),
             false => ending.chars().try_for_each(|c| core::fmt::write(&mut value, format_args!("{}", c.to_ascii_uppercase()))),
         };
-        Some(Row { title: plain(stem), value, strong: item.is_folder, folder: plain(&self.path) })
+        Some(Row { title: plain(stem), value, strong: item.is_folder, folder: plain(&self.path), system: "" })
     }
 
     fn head(&self, _: usize) -> (&'static str, &'static str) {
@@ -147,12 +147,12 @@ impl Rows for Folder {
         }
     }
 
-    fn hint(&self) -> (u32, &'static str) {
+    fn hint(&self) -> (bool, &'static str) {
         match self.state {
-            State::Reading => (ACCENT, "Reading the card..."),
-            _ if self.items.is_empty() => (DIM, "0 read again  Back"),
-            _ if self.is_top() => (DIM, "OK open  0 read again"),
-            _ => (DIM, "OK open  Back folder up"),
+            State::Reading => (true, "Reading the card..."),
+            _ if self.items.is_empty() => (false, "0 again  B back"),
+            _ if self.is_top() => (false, "A open  B back  0 new"),
+            _ => (false, "A open  B folder up"),
         }
     }
 }

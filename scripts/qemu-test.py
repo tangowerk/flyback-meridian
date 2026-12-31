@@ -709,7 +709,7 @@ def menu(qmp_path, wait, port):
     press("d")
     at = seen(lambda at: at(40, 78) == marked)
     assert at(40, 58) != marked and at(40, 78) == marked
-    # A click on Diagnostics, and the right button back: then the mark is there.
+    # A click on Bluetooth, and the right button back: then the mark is there.
     clicker(wait, port)(100, 148)
     press("~0,0,2", "~0,0")
     at = seen(lambda at: at(40, 148) == marked)
@@ -872,19 +872,25 @@ def fill_games(card):
 
 
 def page_text(name):
-    """The lines of the page with the games: the title, the list, and those below it. Letters are in any of four colours."""
+    """What the page with a list has: what is below its title (of whom, and the place in the list), the rows, the lines beside them, and those of the
+    buttons at the end. Letters are in any of three colours."""
     _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
     assert size == b"720 480", size
-    colours = {b"\xff\xff\xff", b"\xc8\xc3\xb9", b"\x8c\x82\x73", b"\xe6\x8e\x0d"}
+    colours = {b"\xff\xff\xff", b"\xc4\xcc\xe6", b"\x74\x84\xb4", b"\xff\xa8\x20"}
     glyphs = {FONT[i * 8:i * 8 + 8]: chr(32 + i) for i in range(95)}
     lit = lambda x, y: dot(data, y * 2 * 720 + x * 2) in colours
 
-    def line(y, right=0):
-        cells = (bytes(sum(lit(x + i, y + row) << i for i in range(8)) for row in range(8)) for x in range(36 + right, 324, 8))
-        return "".join(glyphs.get(c, "?") for c in cells).strip()
+    def read(x, y, letters):
+        cells = (bytes(sum(lit(x + at * 8 + i, y + row) << i for i in range(8)) for row in range(8)) for at in range(letters))
+        return "".join(glyphs.get(c, "?") for c in cells)
 
-    # As in games.rs, on a screen of 360 by 240: the panel begins at 24, 20.
-    return line(27), [line(46 + i * 12) for i in range(11)], [line(181), line(191), line(206)]
+    def line(y):
+        """What begins at the left, and what ends at the right, two dots beside the other's columns."""
+        return " ".join(part for part in (read(60, y, 20).split("?")[0].strip(), read(62, y, 20).rsplit("?")[-1].strip()) if part)
+
+    # As in column.rs, on a screen of 360 by 240.
+    beside = [text for y in range(50, 200) if (text := read(240, y, 12).strip()) and "?" not in text]
+    return line(33), [line(52 + i * 15) for i in range(10)], beside, line(206)
 
 
 def games(big, qmp_path, wait, port):
@@ -896,28 +902,28 @@ def games(big, qmp_path, wait, port):
         end = time.monotonic() + 15
         while True:
             screenshot(qmp_path, "qemu-games")
-            title, rows, foot = page_text("qemu-games")
-            if title.endswith(want) and foot[2] and "Reading" not in foot[2]:
-                print("--- games\n" + "\n".join([title, *rows, *foot]))
-                return title, rows, foot
+            title, rows, beside, foot = page_text("qemu-games")
+            if title.endswith(want) and foot and "Reading" not in foot:
+                print("--- games\n" + "\n".join([title, *rows, *beside, foot]))
+                return title, rows, beside
             if time.monotonic() > end:
                 # Seen once, not understood: does the kernel have the right page, and only the screen an old one? Its points get into the log.
                 press("p", "@1")
-                raise AssertionError(f"no {want}: {title!r} {rows} {foot}")
+                raise AssertionError(f"no {want}: {title!r} {rows} {beside} {foot}")
             time.sleep(0.1)
 
     count = GAMES + 2
     press("m0")
     assert wait(f"{count} games and 4 ROMs read in", timeout=20), "list not read"
-    title, rows, foot = page(f"1/{count}")
-    assert title.startswith("GAMES C64") and rows[0].startswith("Amber Amber 0000") and rows[0].endswith("PRG"), (title, rows)
+    title, rows, beside = page(f"1/{count}")
+    assert title.startswith("C64 ") and rows[0] == "Amber Amber 0000" and beside == ["Amber Amber", "0000", "PRG", "C64"], (title, rows, beside)
     press("dd>")
-    _, rows, foot = page(f"14/{count}")
-    assert foot[0].startswith("Amber ") and any(r.startswith(foot[0]) for r in rows), (rows, foot)
+    _, rows, beside = page(f"13/{count}")
+    assert beside[0].startswith("Amber ") and any(r.startswith(beside[0]) for r in rows), (rows, beside)
     press("M")
     # After seven of the ten words
-    _, rows, foot = page(f"{GAMES // 10 * 7 + 1}/{count}")
-    assert foot[0] == "Muede Baeren" and any(r.startswith("Muede Baeren") and r.endswith("2 disks") for r in rows), (rows, foot)
+    _, rows, beside = page(f"{GAMES // 10 * 7 + 1}/{count}")
+    assert beside[:2] == ["Muede Baeren", "2 disks"] and "Muede Baeren 2 disks" in rows, (rows, beside)
     press("o")
     names = list(big)
     assert wait('play "Muede Baeren" (C64, 2 files, 349696 bytes)'), "not played"
@@ -930,8 +936,8 @@ def games(big, qmp_path, wait, port):
     assert wait("mode 480p60", timeout=20), "the mode before isn't back"
     assert wait("KB written", timeout=20), "no state is kept"
     press("@0.5", "m0", "A", "u", "@0.5")
-    _, rows, foot = page(f"{count}/{count}")
-    assert foot[:2] == ["Zebra Crossing", "in Carts"] and rows[-1].endswith("CRT"), (rows, foot)
+    _, rows, beside = page(f"{count}/{count}")
+    assert beside == ["Zebra", "Crossing", "CRT", "C64", "Carts"] and rows[-1] == "Zebra Crossing", (rows, beside)
     _, ask = asker(wait, port)
 
     def commands():
@@ -953,7 +959,7 @@ def games(big, qmp_path, wait, port):
     for _ in range(10):
         time.sleep(0.5)
         screenshot(qmp_path, "qemu-games")
-        if not page_text("qemu-games")[0].startswith("GAMES"):
+        if not page_text("qemu-games")[0].startswith("C64 "):
             break
     else:
         raise AssertionError("still open")
@@ -1033,7 +1039,7 @@ def off(how, qmp_path, wait, port):
     time.sleep(1)
     if how == "menu":
         # The last entry of the first menu, and not before a second look.
-        press("m", "@0.3", "r", "@0.3", "u", "@0.3", "o", "@0.5", "o", "@1")
+        press("m", "@0.3", ">", "@0.3", "u", "@0.3", "o", "@0.5", "o", "@1")
         assert "switching off" not in wait.log(), "it doesn't ask"
         # That leads back to where it was in the menu.
         press("o", "@0.5", "d", "o")
@@ -3483,7 +3489,7 @@ def tells_mode(again, qmp_path, wait, port):
     assert wait.log().count("One wants ") == modes + 3, "it didn't change three times"
     assert now in ([wide], [wide] * 2), now
     # The last entry of the menu View.
-    press("m", "@1", "l", "@0.5", "l", "@1", "u", "@0.5", "o", "@1")
+    press("m", "@1", "<", "@0.5", "<", "@1", "u", "@0.5", "o", "@1")
     ask("setting|show-mode", 'Ok("Some(Setting { value: 0')
     before = len(lines())
     change(0)
@@ -3789,7 +3795,7 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("with changes on its disk", changed + 1, timeout=30), "what it wrote is lost"
         # Another whole machine by the menu, and anew as that after the question.
         ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory 512k | ')
-        press("m", "@0.5", "M", "@0.3", "o", "@0.5", "r", "@0.3")
+        press("m", "@0.5", "SS", "@0.3", "o", "@0.5", "r", "@0.3")
         ask("options|", 'Ok("chips ocs | chip-memory 512k | slow-memory none | ')
         press("r", "@0.3")
         ask("options|", 'Ok("chips ecs | chip-memory 1m | slow-memory 512k | ')
@@ -4785,7 +4791,7 @@ def pads(qmp_path, wait, port):
         """The width and height of what is orange as the buttons that are held, in parts of the screen."""
         screenshot(qmp_path, name)
         _, size, _, data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)
-        return sum(p[0] > 0xD0 and 0x70 < p[1] < 0xA0 and p[2] < 0x30 for p in (dot(data, i) for i in range(len(data) // 3))) / (len(data) // 3)
+        return sum(p[0] > 0xD0 and 0xA0 < p[1] < 0xB0 and p[2] < 0x30 for p in (dot(data, i) for i in range(len(data) // 3))) / (len(data) // 3)
 
     press("=2c")
     assert wait("post: over"), "the start was never told to its end"
@@ -4822,7 +4828,7 @@ def pads(qmp_path, wait, port):
     # Over a game: it stands, and goes on from there.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     assert wait("it has begun "), "no game"
-    press("m", "@0.4", "r", "@0.3", "C", "@0.2", "o")
+    press("m", "@0.4", ">", "@0.3", "C", "@0.2", "o")
     says("over a game", ", watched")
     press("^a", "^", "^guide")
     says("Guide held", "not watched")
@@ -5449,23 +5455,23 @@ def apps(qmp_path, wait, port):
         end = time.monotonic() + 15
         while True:
             screenshot(qmp_path, "qemu-apps")
-            title, rows, foot = page_text("qemu-apps")
+            title, rows, beside, foot = page_text("qemu-apps")
             # The last line is drawn last.
-            if title.endswith(want) and foot[2]:
-                return title, rows, foot
-            assert time.monotonic() < end, f"no {want}: {title!r} {rows} {foot}"
+            if title.endswith(want) and foot:
+                return rows, beside
+            assert time.monotonic() < end, f"no {want}: {title!r} {rows} {beside} {foot}"
             time.sleep(0.1)
 
     # The last menu of the bar has the apps.
     press("m", "@0.3", "l", "@0.3", "M", "o")
     assert wait("folder /music: 4 for "), "the songs aren't read"
-    title, rows, foot = page("1/4")
-    assert title.startswith("Music player") and [r.split()[0] for r in rows[:4]] == ["Old", "Amber", "Birch", "Cedar"], (title, rows)
+    rows, _ = page("1/4")
+    assert [r.split()[0] for r in rows[:4]] == ["Old", "Amber", "Birch", "Cedar"], rows
     # Up to the first folder, where the mark is on the one that was left, and what is the device's own isn't shown.
     press("b")
     assert wait("folder /: "), "not one up"
-    _, rows, foot = page("1/2")
-    assert foot[0] == "music" and [r.split()[0] for r in rows[:2]] == ["music", "pictures"], (rows, foot)
+    rows, beside = page("1/2")
+    assert beside[0] == "music" and [r.split()[0] for r in rows[:2]] == ["music", "pictures"], (rows, beside)
     press("o", "@0.5", "o")
     assert wait("folder /music/Old: 1 for "), "not into the folder"
     press("@0.3", "o")
@@ -5478,21 +5484,21 @@ def apps(qmp_path, wait, port):
     press("@0.3", "d", "o")
     comes("Amber")
     assert wait("Deep makes way"), "two players"
-    # An app without a file beside it: its menu is right of theirs.
-    press("m", "@0.4", "l", "@0.3", "R", "o")
+    # An app without a file beside it: its menu is the one after theirs.
+    press("m", "@0.4", "<", "@0.3", "R", "o")
     comes("Ringlet")
     # Its first picture comes a moment later.
     end = time.monotonic() + 20
     while not answered("opened|", 'Ok("3 /open/Ringlet front picture | 2 /open/Amber picture")', 1):
         assert time.monotonic() < end, "not both are open"
     # The song that is on goes on, at its place; the page of the player knows where it is.
-    press("m", "@0.4", "l", "@0.3", "M", "o")
+    press("m", "@0.4", "<", "@0.3", "M", "o")
     assert wait("folder /music: 4 for ", 4), "not where the song is"
     press("@0.3", "o")
     comes("Amber")
     assert wait("Amber goes on"), "from the beginning"
     # Pictures.
-    press("m", "@0.4", "l", "@0.3", "P", "o")
+    press("m", "@0.4", "<", "@0.3", "P", "o")
     assert wait("folder /pictures: 2 for "), "the pictures aren't read"
     press("@0.3", "d", "o")
     comes("sea")
@@ -5851,10 +5857,10 @@ def game_modes(again, qmp_path, wait, port):
     # In the game: its picture moves, that of the others doesn't.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     until("the game's own mode", lambda *a: a[:2] == (384, 272))
-    press("m", "@0.3", "ll", "@0.3", "G", "o", "@0.3", "rr", "d", "@0.3", "b", "@0.3", "m")
+    press("m", "@0.3", "<<", "@0.3", "G", "o", "@0.3", "rr", "d", "@0.3", "b", "@0.3", "m")
     assert wait("settings 1 saved", timeout=20), "not saved while a game runs"
     # Any other mode for a moment, with whole lines.
-    press("m", "@0.3", "ll", "@0.3", "M", "o", "@0.3", "8", "@0.5", "o", "@0.3", "m")
+    press("m", "@0.3", "<<", "@0.3", "M", "o", "@0.3", "8", "@0.5", "o", "@0.3", "m")
     until("cut at the border", cut)
     quiet(asker(wait, port)[0])
 
@@ -5990,7 +5996,7 @@ def interlace(qmp_path, wait, port):
     until("both fields a third time", (720, 570), both)
     # The same for all games in the menu: the last row before "Reset to apply".
     for n, (word, said) in enumerate((("off", "Laced makes whole pictures now"), ("auto", "Laced makes two fields of a picture now"))):
-        press("m", "@0.3", "M", "o", "@0.3", "uuo", "@0.3")
+        press("m", "@0.3", "SS", "o", "@0.3", "uuo", "@0.3")
         screenshot(qmp_path, "qemu-interlace-all")
         press("m")
         assert wait(said, 3 + n, timeout=30), f"{word} for all games does nothing"
