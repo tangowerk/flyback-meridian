@@ -12,10 +12,12 @@ mod caller;
 mod common;
 mod control;
 mod files;
-mod keys;
+#[doc(hidden)]
+pub mod keys;
 mod line;
 mod queue;
-mod shares;
+#[doc(hidden)]
+pub mod shares;
 mod store;
 mod terminal;
 mod view;
