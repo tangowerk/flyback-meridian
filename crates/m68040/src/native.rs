@@ -64,9 +64,9 @@ impl Native {
         self.age = self.age.wrapping_add(1);
         let places = translate::frame::<B>(&mut self.translator, self.code);
         let at = self.zone.put(self.translator.asm()).expect("a zone is larger than this");
-        let [enter, out, whole, beside] = places.map(|p| at + 4 * p);
-        let jumps = self.zone.data(2 * JUMPS).expect("and than this");
-        self.at = Places { enter, out, whole, beside, jumps };
+        let [enter, out, whole, beside, second] = places.map(|p| at + 4 * p);
+        let jumps = self.zone.data(4 * JUMPS).expect("and than this");
+        self.at = Places { enter, out, whole, beside, second, jumps };
     }
 
     pub fn into_zone(self) -> Zone {
@@ -109,9 +109,12 @@ impl Native {
         if site != 0 {
             return self.zone.jump(site, entry);
         }
-        let place = self.at.jumps + 16 * translate::jump_slot(pc);
-        self.zone.set(place + 8, entry as u64);
-        self.zone.set(place, stamp | pc as u64);
+        // The one that was found last is the first of two.
+        let place = self.at.jumps + 32 * translate::jump_slot(pc);
+        let first = [0, 8].map(|n| self.zone.get(place + n));
+        for (n, v) in [first[0], first[1], stamp | pc as u64, entry as u64].into_iter().enumerate() {
+            self.zone.set(place + (16 + 8 * n) % 32, v);
+        }
     }
 }
 

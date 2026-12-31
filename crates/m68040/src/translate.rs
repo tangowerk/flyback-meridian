@@ -308,8 +308,8 @@ struct Seek {
 /// A way out: a jump that `native.rs` changes when it knows where to.
 struct Exit {
     from: Label,
-    /// Where in the code. `None`: one that looks for its goal each time.
-    site: Option<usize>,
+    /// Where in the code.
+    site: usize,
 }
 
 pub(crate) struct Made {
@@ -326,7 +326,9 @@ pub(crate) struct Places {
     pub whole: usize,
     /// [`Seek`]'s part.
     pub beside: usize,
-    /// Of [`JUMPS`]: for each an address with a stamp, and where its code is.
+    /// Where one of [`JUMPS`] is looked at for the second time.
+    pub second: usize,
+    /// Of [`JUMPS`]: two each, an address with a stamp, and where its code is.
     pub jumps: usize,
 }
 
@@ -336,7 +338,7 @@ const JUMP_BITS: u8 = 11;
 
 /// Where this address has its place in there.
 pub(crate) fn jump_slot(pc: u32) -> usize {
-    (pc >> 1 ^ pc >> 12) as usize & (JUMPS - 1)
+    (pc >> 1 ^ pc >> (JUMP_BITS + 1)) as usize & (JUMPS - 1)
 }
 
 #[derive(Default)]
@@ -344,8 +346,8 @@ pub(crate) struct Translator {
     a: Asm,
 }
 
-/// Everything that code of all blocks has in common, as places in it: the first four of [`Places`]. `code`: the bits of `Code`, which stay where they are.
-pub(crate) fn frame<B: Bus>(t: &mut Translator, code: usize) -> [usize; 4] {
+/// Everything that code of all blocks has in common, as places in it: the first five of [`Places`]. `code`: the bits of `Code`, which stay where they are.
+pub(crate) fn frame<B: Bus>(t: &mut Translator, code: usize) -> [usize; 5] {
     t.a.clear();
     let a = &mut t.a;
     let saved = |i: u8| (Reg(19 + 2 * i), Reg(20 + 2 * i), 16 * i as isize);
@@ -383,7 +385,17 @@ pub(crate) fn frame<B: Bus>(t: &mut Translator, code: usize) -> [usize; 4] {
     a.ret();
     let beside = a.len();
     beside_code(a, code);
-    [enter, out, whole, beside]
+    let second = a.len();
+    let (x1, x2, x3, no) = (Reg(1), Reg(2), Reg(3), a.label());
+    a.ldp(X, x2, x3, x1, 16);
+    a.cmp(X, x2, Reg(4));
+    a.b_if(Cond::Ne, no);
+    a.br(x3);
+    a.place(no);
+    a.mov_num(X, Reg(0), FOLLOW);
+    a.mov_num(X, x1, 0);
+    a.b_far(0, 4 * out);
+    [enter, out, whole, beside, second]
 }
 
 /// Register 3: an address, 2: how many bytes will be written there. Register 6 is 0 afterwards if nothing was decoded from them, and PLACE is where
@@ -500,7 +512,7 @@ impl Translator {
     /// `ops`: all of the block, which lies at `place` in `Cpu::mem` and has `len` bytes. `here`: where the code will be.
     pub fn block<B: Bus>(&mut self, ops: &[Op<B>], place: u32, len: u32, places: Places, here: usize) -> Made {
         self.a.clear();
-        let mut one = One { a: &mut self.a, state: State::Held, fresh: Fresh::No, used: None, cold: Vec::new(), seeks: Vec::new(), exits: Vec::new(), places, here, place };
+        let mut one = One { a: &mut self.a, state: State::Held, fresh: Fresh::No, used: None, cold: Vec::new(), seeks: Vec::new(), exits: Vec::new(), elsewhere: Vec::new(), places, here, place };
         one.block(ops, len)
     }
 }
@@ -515,6 +527,8 @@ struct One<'a, B: Bus> {
     cold: Vec<Cold<B>>,
     seeks: Vec<Seek>,
     exits: Vec<Exit>,
+    /// The same for goals that aren't known here, and aren't the first in their place of [`JUMPS`].
+    elsewhere: Vec<Label>,
     places: Places,
     here: usize,
     place: u32,
@@ -595,7 +609,11 @@ impl<B: Bus> One<'_, B> {
         }
         for exit in core::mem::take(&mut self.exits) {
             self.a.place(exit.from);
-            self.leave(FOLLOW, exit.site.map_or(0, |site| self.here + 4 * site));
+            self.leave(FOLLOW, self.here + 4 * exit.site);
+        }
+        for from in core::mem::take(&mut self.elsewhere) {
+            self.a.place(from);
+            self.a.b_far(self.here, self.places.second);
         }
     }
 
@@ -952,21 +970,22 @@ impl<B: Bus> One<'_, B> {
         if place.is_some_and(|p| (p ^ self.place) >> 12 == 0) {
             let site = self.a.len();
             self.a.b(from);
-            self.exits.push(Exit { from, site: Some(site) });
+            self.exits.push(Exit { from, site });
             return;
         }
         let x = |n| Reg(n);
-        self.a.eor_by(W, x(1), PCR, PCR, Shift::Lsr(11));
+        self.a.eor_by(W, x(1), PCR, PCR, Shift::Lsr(JUMP_BITS));
         self.a.ubfx(W, x(1), x(1), 1, JUMP_BITS);
         self.a.mov_num(X, x(2), self.places.jumps as u64);
-        self.a.add_by(X, x(1), x(2), x(1), Shift::Lsl(4));
+        self.a.add_by(X, x(1), x(2), x(1), Shift::Lsl(5));
         self.a.ldp(X, x(2), x(3), x(1), 0);
+        // `second` goes on with these.
         self.a.ldr(3, x(4), CPU, field!(stamp));
         self.a.orr(X, x(4), x(4), PCR);
         self.a.cmp(X, x(2), x(4));
         self.a.b_if(Cond::Ne, from);
         self.a.br(x(3));
-        self.exits.push(Exit { from, site: None });
+        self.elsewhere.push(from);
     }
 
     // Instructions.
