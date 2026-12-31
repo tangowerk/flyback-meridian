@@ -558,9 +558,13 @@ const TEXTS: &[Command] = &[
     row("cmp", "cmp [-s] file file", "whether two files are the same").how(ANSWERS)
         .options("-s  says nothing, $? is 0 if they are")
         .examples("cmp a.d64 b.d64\ncmp -s a b && echo same"),
-    row("diff", "diff [-u] [-q] file file", "the lines that differ").how(FILTER | ANSWERS)
-        .options("-u  with lines around them, as for patch\n-q  only whether they do\n-s  taken")
-        .examples("diff old.txt new.txt\ndiff -u old.txt new.txt"),
+    row("diff", "diff [-u | -c | -e] [-r] [-N] [-q] [-b] [-i] file|folder file|folder", "the lines that differ").how(FILTER | ANSWERS)
+        .options("-u  with lines around them, as patch takes it\n-U n  with so many, else 3\n-c  the same as it was before, for patch, too\n-C n  with so many\n-e  what ed has to do\n-r  folders with all in them\n-N  a file that isn't there is an empty one\n-q  only whether they do\n-s  says so if they are the same\n-b  how many blanks there are is the same\n-w  blanks don't count at all\n-i  large and small letters are the same\n!-a")
+        .examples("diff old.txt new.txt\ndiff -ruN old new > new.diff"),
+    row("patch", "patch [-p 1] [-R] [-C] [-i a.diff] [file [a.diff]]", "do what diff found").how(FILTER | ANSWERS)
+        .options("-p n  leaves out so many folders in front of the names\n-R  takes it back\n-C  only says what would happen, as --dry-run\n-i file  the diff, instead of the pipe\n-d folder  in there\n-o file  the new text goes there\n-b  always keeps the old file as a.txt.orig\n-F n  so many lines around may differ, else 2\n-l  how many blanks there are is the same\n-E  a file with nothing left goes away\n-s  only what goes wrong\n!-f -t -N -u -c -n")
+        .examples("patch < new.diff\npatch -p1 -i ../new.diff")
+        .more(&["Takes what diff, diff -u, diff -c and git diff say. Where the text has moved it looks for the place.", "What finds no place goes into a.txt.rej, and the old file stays as a.txt.orig.", "Without -p only the name itself counts, without its folders."]),
     row("hex", "hex file", "show the bytes of a file").how(FILTER).examples("hex a.prg\nhex /c64/memory | head 5"),
     row("xxd", "xxd [-p] [-r] [-u] [-c n] [-g n] [-s n] [-l n] [file]", "bytes as text, and back").how(FILTER)
         .options("-r  makes the bytes of such a text again\n-p  only the digits\n-u  large letters\n-c n  so many in a line, else 16\n-g n  so many beside each other, else 2\n-s n  from this byte on\n-l n  so many bytes")

@@ -179,6 +179,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             words.insert(i + 1, Word { text: format!("-I{copy}"), quoted: false });
         }
     }
+    if command == "patch" {
+        crate::patch::long(&mut words);
+    }
     let (flags, mut words) = row.take(words)?;
     // The pipe by its name.
     if input.is_some() && !matches!(command, "tr" | "ssh" | "awk") && !row.is_shell() {
@@ -448,33 +451,28 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let (Some(a), Some(b)) = (both.next(), both.next()) else { return Err(format!("comm: which two files? {}", args.usage())) };
             Ok(more::comm(a, b, without))
         }
-        "cmp" | "diff" => {
+        "diff" => {
             args.at_most(2)?;
-            if command == "diff" && !args.has('q') {
-                let names = match &args.words[..] {
-                    [a, b] if args.has('u') => Some((a.text.clone(), b.text.clone())),
-                    _ => None,
-                };
-                let mut both = each(ctx, &args, input, 2).await?.into_iter();
-                let (Some(a), Some(b)) = (both.next(), both.next()) else { return Err(format!("diff: which two files? {}", args.usage())) };
-                return Ok(more::diff(ctx, a, b, names));
-            }
+            diff(ctx, args, input).await
+        }
+        "patch" => crate::patch::patch(ctx, args.flags, args.words, input).await,
+        "cmp" => {
+            args.at_most(2)?;
             let mut named = Vec::new();
             for w in &args.words {
                 named.extend(one(ctx, w).await?);
             }
-            let [a, b] = &named[..] else { return Err(format!("{command}: which two files? {}", args.usage())) };
+            let [a, b] = &named[..] else { return Err(format!("cmp: which two files? {}", args.usage())) };
             if let Some(f) = [a, b].iter().find(|f| f.is_folder()) {
                 return Err(says(&f.path, &Fault::IsAFolder));
             }
             let Some((byte, line, end)) = more::cmp(ctx, &a.path, &b.path).await? else { return Ok(none()) };
             ctx.code(1);
             let (a, b) = (&args.words[0].text, &args.words[1].text);
-            Ok(match (command, end) {
-                ("cmp", _) if args.has('s') => none(),
-                ("diff", _) => say(format!("Files {a} and {b} differ")),
-                (_, true) => say(format!("{} ends after byte {byte}", if named[0].entry.size < named[1].entry.size { a } else { b })),
-                _ => say(format!("{a} {b} differ: byte {byte}, line {line}")),
+            Ok(match end {
+                _ if args.has('s') => none(),
+                true => say(format!("{} ends after byte {byte}", if named[0].entry.size < named[1].entry.size { a } else { b })),
+                false => say(format!("{a} {b} differ: byte {byte}, line {line}")),
             })
         }
         "expr" => {
@@ -1009,6 +1007,40 @@ async fn piped(command: &str, input: Option<Input>) -> Res<Vec<Found>> {
         few(all.len())?;
     }
     Ok(all)
+}
+
+async fn diff(ctx: &Ctx, args: Args, mut input: Option<Input>) -> Res<Input> {
+    use crate::diff::{Form, How, Loose, Side, What};
+    const AROUND: usize = 3;
+    let mut sides = Vec::new();
+    for w in &args.words {
+        let what = if w.text == "-" && !w.quoted {
+            What::Pipe(input.take().ok_or("diff: - is the pipe, and there is none")?)
+        } else {
+            let mut found = one(ctx, w).await?;
+            found.pop().filter(|_| found.is_empty()).map(What::There).ok_or_else(|| format!("diff: {}: more than one file", w.text))?
+        };
+        sides.push(Side { name: w.text.clone(), what });
+    }
+    let mut sides = sides.into_iter();
+    let (Some(a), Some(b)) = (sides.next(), sides.next()) else { return Err(format!("diff: which two files? {}", args.usage())) };
+    let mut form = Form::Normal;
+    let mut typed = String::new();
+    for (option, value) in &args.flags {
+        let around = || value.parse().map_err(|_| format!("diff: -{option} how many lines?"));
+        form = match option {
+            'u' => Form::Unified(AROUND),
+            'U' => Form::Unified(around()?),
+            'c' => Form::Context(AROUND),
+            'C' => Form::Context(around()?),
+            'e' => Form::Ed,
+            _ => form,
+        };
+        typed += &format!(" -{option}{value}");
+    }
+    let has = |c| args.has(c);
+    let loose = Loose { blanks: has('b'), all: has('w'), fold: has('i') };
+    Ok(crate::diff::diff(ctx, a, b, How { form, loose, quick: has('q'), same: has('s'), deep: has('r'), new: has('N'), typed }))
 }
 
 async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {

@@ -541,3 +541,42 @@ fn joined_and_split() {
         "seq 5 > n; split -l 2 -d n q; ls q*; split -a 3 -l 4 n r; ls r*; split -b 1k n t; ls t*",
     ]);
 }
+
+/// What `patch` says and makes, and `diff` for it.
+#[test]
+fn diff_and_patch() {
+    const CHANGED: &str = "sed -e 's/apple 3/apple 4/' -e '/date/d' -e '$a\\\nfig 2 blue' fruit.txt > new.txt; seq 40 > n; sed -e '5s/$/ five/' -e '20d' -e '33i\\\nmore' n > m; ";
+    let all: Vec<&'static str> = [
+        // Without the lines that have the time in them.
+        "diff -u n m | tail -n +3; diff -U 1 n m | tail -n +3; diff -c n m | tail -n +3; diff -C 1 n m | tail -n +3; diff -e n m; diff n m",
+        "diff -u n m > d; patch n d; cmp n m && echo same; ls | sort",
+        "diff -c n m > d; patch n d; cmp n m && echo same",
+        "diff n m > d; patch n d; cmp n m && echo same",
+        "diff -u n m | patch n; diff -u n m; cp n o; diff -u fruit.txt new.txt | patch -R new.txt; cmp fruit.txt new.txt",
+        "cp n o; diff -u o m > d; sed '1,3d' o > n; patch n d; echo $?; cat n; ls | sort",
+        "cp n o; diff -u o m > d; (seq 100 109; cat o) > n; patch n d; echo $?; cat n",
+        "cp n o; diff -u o m > d; sed -e 's/^3$/drei/' -e 's/^22$/zz/' o > n; patch n d; echo $?; cat n",
+        "cp n o; diff -u o m > d; sed -e 's/^3$/drei/' -e 's/^19$/zz/' -e 's/^20$/yy/' o > n; patch n d; echo $?; cat n; tail -n +3 n.rej; ls | sort",
+        "cp n o; diff -u o m > d; sed 's/^/x/' o > n; patch n d; echo $?; cat n.rej | tail -n +3; rm -f n.orig; ls | sort",
+        "diff -u n m > d; patch --dry-run n d; echo $?; ls | sort; head -5 n",
+        "diff -u n m > d; patch -o there n d; cmp there m; head -5 n; patch -b n d; ls | sort",
+        "printf 'a\nb' > x; printf 'a\nb\n' > y; diff -u x y | tail -n +3; diff x y; diff -u x y | patch x; cmp x y; diff -c y mixed.txt | patch y; cmp y mixed.txt",
+        "printf 'a\nb' > x; printf 'a\nc' > y; diff -u x y | tail -n +3; diff -c x y | tail -n +3; diff x y > d; patch x d; cmp x y; diff -u y x",
+        "mkdir a b a/s b/s; echo 1 > a/one; echo 2 > b/one; echo x > a/s/gone; echo y > b/s/came; cp n a/s/n; cp m b/s/n; diff -r a b; echo $?; diff -rq a b; diff -r a a; echo $?",
+        "mkdir a b a/s b/s; echo 1 > a/one; echo 2 > b/one; echo x > a/s/gone; echo y > b/s/came; cp n a/s/n; cp m b/s/n; diff -ruN a b > d; cd a; patch -p1 < ../d; echo $?; cd ..; diff -r a b && find a | sort",
+        "mkdir a b a/s b/s; echo 1 > a/one; echo 2 > b/one; echo x > a/s/gone; echo y > b/s/came; cp n a/s/n; cp m b/s/n; diff -rcN a b > d; cd b; patch -R -p1 -i ../d; echo $?; cd ..; diff -r a b && find b | sort",
+        "echo 'a  b' > x; echo 'a b ' > y; diff -b x y; echo $?; diff -w x y; echo $?; echo 'A b' > z; diff -i z x > /dev/null; echo $?; diff -s x x; diff -q x y; diff x x; echo $?",
+        "echo a > x; echo b > y; diff x sub; echo $?; cp y sub/x; diff x sub; diff sub x; echo c | diff - x; echo c | diff x -",
+        "printf 'one\ntwo\n' > x; printf 'one\r\nzwei\r\n' > y; diff -u x y | patch x; cmp x y",
+        "printf '%s\n' '--- a/new/file.txt' '+++ b/new/file.txt' '@@ -0,0 +1,2 @@' '+hello' '+there' > d; patch -p1 < d; echo $?; cat new/file.txt",
+        "printf '%s\n' 'From: me' '' 'diff --git a/n b/n' 'index 1..2 100644' '--- a/n' '+++ b/n' '@@ -4,3 +4,4 @@ some words' ' 4' ' 5' '+5b' ' 6' '-- ' '2.1' > d; patch -p1 < d; echo $?; head -8 n",
+        "printf '%s\n' '@@ -4,3 +4,4 @@' ' 4' '*5' '+5b' > d; patch n d > no 2>&1; echo $?; cat n | wc -l; echo nothing | patch n 2>/dev/null; echo $?",
+        "echo a > 'my file'; echo b > other; diff -u 'my file' other > d; rm other; patch < d; echo $?; cat 'my file'",
+        "diff -U0 n m > d; patch n d; echo $?; cmp n m; seq 3 > x; (echo 0; seq 3) > y; diff -U0 x y | patch x; cat x; diff y /dev/null | patch y; wc -c < y",
+        "diff -u n m > d; sed 's/^ 4$/  4/' d > e; patch -l n e; cmp n m; cp n o; seq 5 > p; diff -u p /dev/null | patch -E p; ls | sort",
+    ]
+    .into_iter()
+    .map(|s| &*String::leak(CHANGED.replace("\\\\", "\\") + s))
+    .collect();
+    same(all.leak());
+}

@@ -84,6 +84,22 @@ fn bytes() {
 }
 
 #[test]
+fn patches() {
+    all(&[
+        ("printf '%s\\n' '--- a/../../../x' '+++ b/../../../x' '@@ -0,0 +1 @@' '+evil' > d; patch -p1 < d; echo $?; ls -d /x /home/x", "Can't find the file for a/../../../x\n1\nls: /x: not found\nls: ~/x: not found"),
+        ("printf '%s\\n' '--- /home/w/a.txt' '+++ /home/w/a.txt' '@@ -1 +1 @@' '-apple 3 red' '+x' > d; patch -p0 < d; echo $?", "Can't find the file for /home/w/a.txt. It is there with -p3\n1"),
+        ("printf '%s\\n' '--- one/sub/c.sh' '+++ two/sub/c.sh' '@@ -2 +2 @@' '-echo a' '+echo b' > d; patch < d", "Can't find the file for one/sub/c.sh. It is there with -p1"),
+        ("patch -p1 < d; sh sub/c.sh; patch -p1 < d; patch -R -p1 < d; sh sub/c.sh; patch -Rp1 < d", "patching file sub/c.sh\nb\npatching file sub/c.sh\nThat is in there already. patch -R takes it back.\n1 out of 1 hunk ignored -- saving rejects to file sub/c.sh.rej\npatching file sub/c.sh\na\npatching file sub/c.sh\nThat isn't in there: nothing to take back.\n1 out of 1 hunk ignored -- saving rejects to file sub/c.sh.rej"),
+        // Not UTF-8: each byte stays.
+        ("echo 6772fc6e0a626c61750a | xxd -r -p > old; echo 6772fc6e0a726f7420e40a | xxd -r -p > new; diff -u old new > d; patch old d; cmp old new && od -An -tx1 old", "patching file old\n 67 72 fc 6e 0a 72 6f 74 20 e4 0a"),
+        ("diff bin pic", "Binary files bin and pic differ"),
+        ("printf '%s\\n' '--- /dev/null' '+++ a.txt' '@@ -0,0 +1 @@' '+x' > d; patch < d; head -n 1 a.txt", "patching file a.txt\na.txt is there already, and the diff would make it. Left as it is.\n1 out of 1 hunk ignored -- saving rejects to file a.txt.rej\napple 3 red"),
+        ("echo '@@ -1 +1 @@' | patch", "patch: the diff ends too early"),
+        ("printf '%s\\n' '@@ -4000000000 +4000000000 @@' '-no' '+x' | patch a.txt; echo $?", "patching file a.txt\nHunk #1 FAILED at 4000000000.\n1 out of 1 hunk FAILED -- saving rejects to file a.txt.rej\n1"),
+    ]);
+}
+
+#[test]
 fn calculator() {
     all(&[
         ("echo '2^100; -7/2; -7%3; scale=5; 10/3; 2^-3; 1.5*1.25; .5; -0.50; sqrt(2)' | bc", "1267650600228229401496703205376\n-3\n-1\n3.33333\n.12500\n1.875\n.5\n-.50\n1.41421"),
