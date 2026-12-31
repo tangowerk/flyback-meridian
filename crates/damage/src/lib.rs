@@ -14,6 +14,8 @@ pub mod memory;
 pub mod random;
 pub mod seen;
 mod ssh;
+#[path = "../../story/tests/common/mod.rs"]
+mod table;
 pub mod targets;
 
 use std::cell::{Cell, RefCell};

@@ -75,5 +75,5 @@ Options are the usual ones, not all: `help sort` tells which.
 
 ## Limits
 
-Everything has one, because there is no disk that memory could go to: 256 KB for a value, 4 MB for all, 100 functions or scripts inside each other. `awk` has 3.5 MB for its values, 20000 fields
+Everything has one, because there is no disk that memory could go to: 256 KB for a value, 4 MB for all, 100 functions or scripts inside each other, fewer if they call each other in long pipes. `awk` has 3.5 MB for its values, 20000 fields
 in a line and 200 functions inside each other. `sort`, `tac` and `diff` take 10000 lines. Lines of more than 1000 letters are split by all but `sed`, `awk`, `diff` and the like.

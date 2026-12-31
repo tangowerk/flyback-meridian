@@ -2981,6 +2981,12 @@ def net(qmp_path, wait, port):
     assert "2: 56 bytes from 10.0.2.2, ttl " in said and "2 sent, 2 came back, 0 % lost" in said, said
     said = says("seq 9000")
     assert said == "".join(f"{i}\n" for i in range(1, 9001)), (len(said), said[-40:])
+    # A function that calls itself in a pipe, where the kernel's stack would be over long before the hundredth time.
+    for stage in ("xargs echo", "while read x; do echo $x; done"):
+        said = says("sh -c 'f() { f" + f" | {stage}" * 12 + "; }; f' 2>&1; echo", 60)
+        assert "too many things inside each other" in said, said
+    said = says("echo still here")
+    assert said == "still here\n", said
 
 
 NET_CARD = ROOT / "target/test-net-card.img"

@@ -696,6 +696,7 @@ dependencies = [
  "luneo-beam-shell",
  "luneo-beam-smb",
  "luneo-beam-storage",
+ "luneo-beam-story",
  "luneo-beam-term",
  "luneo-beam-tty",
  "luneo-beam-tune",
