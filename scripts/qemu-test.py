@@ -6342,7 +6342,7 @@ def crashes(qmp_path, wait, port):
 
 
 # Far too much sound, and a wrong byte in every answer: nobody can say what comes of that, but the kernel goes on.
-ODD = (28, 29, 53)
+ODD = (28, 29, 53, 68, 69)
 
 
 def odd(_, wait, port):
@@ -6354,6 +6354,12 @@ def odd(_, wait, port):
     # Only left out: the game goes on.
     ask("read|/probe/video/red", 'Ok("2 \\"64')
     ask("end|", 'Ok("done")')
+    # What one has left far down on its stack the next one doesn't find.
+    for kind in (68, 69):
+        ask(f"start|/crash{kind}.prb", 'Ok("done")')
+        press("=40", "@0.5", "=40")
+        ask("read|/probe/video/red", 'Ok("2 \\"64')
+        ask("end|", 'Ok("done")')
     # It runs what it has written into its memory for code, and goes on.
     ask("start|/crash53.prb", 'Ok("done")')
     press("=40", "@0.5", "=40")

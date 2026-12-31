@@ -13,7 +13,7 @@ use core::ptr::addr_of;
 use crate::heap;
 use luneo_beam_app::{BASE, Behind, HELPER_ASKED, HELPER_ROOM, Plan, ROOM};
 
-const BLOCK: usize = 2 << 20;
+pub const BLOCK: usize = 2 << 20;
 /// Everything from here to 4 GiB is peripherals (GENET, PCIe, GIC, the BCM2835 block).
 const DEVICES: usize = 0xFC00_0000;
 const LINE: usize = 64;
@@ -85,6 +85,50 @@ static APPS: Apps = Apps { low: UnsafeCell::new([0; 512]), room: UnsafeCell::new
 const _: () = assert!(BASE.is_multiple_of(1 << 30) && BASE >> 30 < 64 && BASE >> 30 != PCIE >> 30 && ROOM <= 1 << 30 && luneo_beam_app::BLOCK == BLOCK);
 
 static ROOMS: Rooms = Rooms { level3: UnsafeCell::new([[0; 512]; FINE]), level2: UnsafeCell::new([[0; 512]; heap::GUESTS]), level1: UnsafeCell::new([[0; 512]; heap::GUESTS]) };
+
+/// The stacks for guests, in all of their maps: shut at first, page by page. Who comes to one that is shut has 16 of them opened (boot.s
+/// `opens_stack`), so that it is known how far each was used, whatever a guest does there.
+#[repr(C, align(4096))]
+struct Stacks {
+    level3: UnsafeCell<[[u64; 512]; 3]>,
+}
+// SAFETY: core 0 writes it before the others start. Then a core only opens pages, and core 1 shuts them while nobody is with a guest.
+unsafe impl Sync for Stacks {}
+#[unsafe(export_name = "guest_stack_pages")]
+static STACKS: Stacks = Stacks { level3: UnsafeCell::new([[0; 512]; 3]) };
+/// So much of a stack is opened at once.
+const OPENED: usize = 16;
+
+/// Shuts what guests have used of their stacks, and says what that was. On core 1, while nobody is with a guest.
+pub fn shut_stacks(mut used: impl FnMut(core::ops::Range<usize>)) {
+    let mut any = false;
+    for core in 1..4 {
+        for first in (0..512).step_by(OPENED) {
+            // SAFETY: inside the array. The first one is opened first.
+            let entry = |i: usize| unsafe { (STACKS.level3.get() as *mut u64).add((core - 1) * 512 + i) };
+            // SAFETY: as above, nobody else is there.
+            if unsafe { entry(first).read_volatile() } & VALID == 0 {
+                continue;
+            }
+            for i in first..first + OPENED {
+                // SAFETY: as above.
+                unsafe { entry(i).write_volatile(entry(i).read_volatile() & !VALID) };
+            }
+            let start = guest_stack(core).start + first * PAGE;
+            used(start..start + OPENED * PAGE);
+            any = true;
+        }
+    }
+    if any {
+        // SAFETY: forgets what the maps had there, on all cores: these pages are in each of them.
+        unsafe { asm!("dsb ishst", "tlbi vmalle1is", "dsb ish", "isb", options(nostack)) };
+    }
+}
+
+/// The entry of a guest's map for a stack.
+fn stack_table(address: usize) -> Option<u64> {
+    (1..4).find(|core| guest_stack(*core).contains(&address)).map(|core| STACKS.level3.get() as u64 + (core as u64 - 1) * PAGE as u64 | TABLE)
+}
 
 /// The map for the kernel's helper: like that of an app, but below `BASE` there is nothing at all for it.
 #[repr(C, align(4096))]
@@ -168,6 +212,9 @@ pub fn make_rooms() {
         let together = (0..16).all(|n| rights(first + n * PAGE) == rights(first));
         set(level3, i, page(address) | rights(address) | if together { TOGETHER } else { 0 });
     }
+    for i in 0..3 * 512 {
+        set(STACKS.level3.get() as *mut u64, i, (page(guest_stack(1 + i / 512).start + i % 512 * PAGE) | FOR_ALL | NEVER_EXECUTE) & !VALID);
+    }
     let kernel = TABLES.level2.get() as *mut u64;
     for room in 0..heap::GUESTS {
         // SAFETY: inside the arrays.
@@ -181,7 +228,8 @@ pub fn make_rooms() {
                 a if a < constants => (level3 as usize + i * PAGE) as u64 | TABLE,
                 // A guard.
                 _ if before & VALID == 0 => before,
-                a if own.contains(&a) || pictures.contains(&a) || (1..4).any(|core| guest_stack(core).contains(&a)) => before | FOR_ALL | NEVER_EXECUTE,
+                a if let Some(table) = stack_table(a) => table,
+                a if own.contains(&a) || pictures.contains(&a) => before | FOR_ALL | NEVER_EXECUTE,
                 a if heap::TRAY.contains(&a) => before | FOR_ALL | READ_ONLY | NEVER_EXECUTE,
                 // Cores that were stopped with this map may be sent there.
                 crate::cores::PARKING_BLOCK => before,
@@ -230,14 +278,14 @@ fn make_apps(kernel: *mut u64) {
     unsafe {
         for i in 0..512 {
             let (address, before) = (i * BLOCK, kernel.add(i).read_volatile());
-            let rights = match address {
+            let entry = match address {
                 // A guard. All else is the kernel's, as it was.
-                _ if before & VALID == 0 => 0,
-                a if (1..4).any(|core| guest_stack(core).contains(&a)) => FOR_ALL | NEVER_EXECUTE,
-                a if heap::TRAY.contains(&a) => FOR_ALL | READ_ONLY | NEVER_EXECUTE,
-                _ => 0,
+                _ if before & VALID == 0 => before,
+                a if let Some(table) = stack_table(a) => table,
+                a if heap::TRAY.contains(&a) => before | FOR_ALL | READ_ONLY | NEVER_EXECUTE,
+                _ => before,
             };
-            low.add(i).write_volatile(before | rights);
+            low.add(i).write_volatile(entry);
         }
         for app in 0..heap::ROOMS {
             let level1 = level1.add(app * 512);
