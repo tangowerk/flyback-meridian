@@ -7,7 +7,7 @@ fn app(name: &str, build: u64) -> Vec<u8> {
 }
 
 fn app_with(name: &str, build: u64, needs: u32) -> Vec<u8> {
-    write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs, own: 0 }).unwrap()
+    write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", about: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs, own: 0 }).unwrap()
 }
 
 fn file(name: &str, place: Place, data: &[u8]) -> File {
@@ -128,7 +128,7 @@ fn a_file_with_data_of_its_own() {
     let head = Head::read(&program).unwrap();
     let seen = |size| File::new("neogeo.app", Place::Card, size, &program[..HEAD], Some("NEOGEO"));
     let file = seen(head.whole());
-    assert_eq!((file.fits, file.parts), (Ok(5), choice::Parts { program: program.len(), own: (head.own_at(), 80 << 20) }));
+    assert_eq!((file.fits, file.parts), (Ok(5), choice::Parts { program: program.len(), own: (head.own_at(), 80 << 20), about: head.about }));
     // Still being copied, or its data is missing.
     for size in [0, program.len() as u64, head.whole() - 1, head.whole() + 1] {
         assert_eq!((seen(size).fits, seen(size).parts), (Err(Error::Damaged), choice::Parts::default()), "{size}");
@@ -194,4 +194,41 @@ fn a_pi_with_small_rooms() {
     assert_eq!(choice.chore(true), None);
     let choice = of(&[made("neogeo.next", Place::Card, 9)], true);
     assert_eq!(choice.chore(true), Some(Chore::Replace("neogeo.next".into(), "neogeo.app".into())));
+}
+
+fn others(name: &str, place: Place, build: u64, about: &str) -> File {
+    let stem = Step::of(name).unwrap().0.to_uppercase();
+    let title = about.lines().find_map(|l| l.strip_prefix("title: ")).unwrap_or("Test");
+    let data = write(&Parts { name: &stem, title, version: "1", build, picture: &[], picture_size: (0, 0), licence: "", about, code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs: 0, own: 0 }).unwrap();
+    let file = File::new(name, place, data.len() as u64, &data[..HEAD], Some(&stem));
+    let (at, len) = file.parts.about;
+    File { about: String::from_utf8(data[at..at + len].to_vec()).unwrap(), ..file }
+}
+
+#[test]
+fn those_of_others_are_made_known() {
+    use Place::{Card, Home};
+    let about = |name: &str, title: &str| format!("name: {name}\ntitle: {title}\nversion: 1\nauthor: A\nlicence: MIT\n");
+    let files = vec![
+        others("notes.app", Card, 5, &about("notes", "Old")), others("notes.app", Home, 7, &about("notes", "New")), others("ball.app", Card, 5, &about("ball", "Bad")), others("ball.app", Home, 4, &about("ball", "Good")),
+        others("quiet.app", Card, 5, ""), others("neogeo.app", Card, 9, &about("neogeo", "Fast")), made("neogeo.app", Home, 5), others("many.app", Card, 1, &about("many", "Many")),
+    ];
+    let mut all = Choice { files, ..Choice::default() };
+    let mut known = Vec::new();
+    all.introduce(|app| app == "neogeo", |text| match text.lines().nth(1).unwrap() {
+        "title: Bad" => Err(Error::Damaged),
+        "title: Many" => Err(Error::Many),
+        title => {
+            known.push(title.to_string());
+            Ok(())
+        }
+    });
+    // Only what the file says that counts; if it can't be known the other one counts.
+    assert_eq!(known, ["title: Good", "title: New"]);
+    let of = |app: &str| all.of(app).map(|f| (f.place, f.fits));
+    assert_eq!((of("notes"), of("ball"), of("neogeo")), (Some((Home, Ok(7))), Some((Home, Ok(4))), Some((Home, Ok(5)))));
+    assert_eq!((of("quiet"), of("many")), (Some((Card, Err(Error::Silent))), Some((Card, Err(Error::Many)))));
+    assert!(all.remark("quiet", false).unwrap().contains("beam-app") && all.remark("notes", false).is_none());
+    all.files.retain(|f| f.place == Card);
+    assert!(all.remark("neogeo", false).unwrap().contains("a name of Beam's"));
 }

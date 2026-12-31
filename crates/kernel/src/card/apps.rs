@@ -2,16 +2,18 @@
 
 use super::{SETTLED_US, Shelf, User};
 use crate::{heap, println, sd, sticks, time};
-use alloc::{format, string::{String, ToString}, vec::Vec};
+use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_app::{ENDING, Error, HEAD, HELPERS, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
-use luneo_beam_emu::System;
-use luneo_beam_home::{Answer, Entry, Kind};
+use luneo_beam_app::{ABOUT, ENDING, Error, HEAD, HELPERS, about, trust::{self, Noted, Sum}, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
+use luneo_beam_emu::{System, others::{self, Why}};
+use luneo_beam_home::{Answer, Entry, Kind, places::{PROGRAMS, SYSTEM}};
 use luneo_beam_storage::home::Home;
 
 pub const FOLDER: &str = "/apps";
 /// What the last update left out for lack of room.
 pub const LEFT_OUT: &str = "/apps/left-out.txt";
+/// Those that were built with this kernel.
+static BUILT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/programs.bin"));
 /// More files of a folder aren't looked at.
 const MOST: usize = 64;
 
@@ -36,12 +38,18 @@ pub struct Apps {
     /// No update has brought anything since the start.
     first: bool,
     told: bool,
+    /// How often it was read what there is.
+    pub times: u32,
+    /// `PROGRAMS`, if it was read.
+    noted: Option<Noted>,
 }
 
 enum Reads {
     Folder(Place),
     /// The beginnings of these files, the last one first.
     Heads(Place, Vec<Entry>),
+    /// What the last file says about itself.
+    Says(Place, Vec<Entry>),
     LeftOut,
 }
 
@@ -54,7 +62,7 @@ pub struct AppFile {
 
 impl Default for Apps {
     fn default() -> Self {
-        Self { choice: Choice::default(), entries: Vec::new(), known: false, changed: 0, asked: false, card: 0, step: Reads::Folder(Place::Card), new: Choice::default(), new_entries: Vec::new(), stays: false, first: true, told: false }
+        Self { choice: Choice::default(), entries: Vec::new(), known: false, changed: 0, asked: false, card: 0, step: Reads::Folder(Place::Card), new: Choice::default(), new_entries: Vec::new(), stays: false, first: true, told: false, times: 0, noted: None }
     }
 }
 
@@ -67,19 +75,30 @@ impl Apps {
     pub(super) fn forget(&mut self) {
         (self.known, self.step, self.new) = (false, Reads::Folder(Place::Card), Choice::default());
         self.new_entries.clear();
+        self.noted = None;
         self.changed = time::micros();
     }
 }
 
-/// The name in the head of the file, if this Beam knows what belongs into it.
+/// The name in the head of the file, if it is one of Beam's own.
 fn name(app: &str) -> Option<String> {
     let helper = || HELPERS.iter().find(|h| h.eq_ignore_ascii_case(app)).map(|h| h.to_uppercase());
-    system(app).map(|s| s.about().name.to_string()).or_else(helper)
+    system(app).filter(|s| !s.is_other()).map(|s| s.about().name.to_string()).or_else(helper)
+}
+
+/// What an app of others says about itself, for the lists.
+fn learn(text: &str) -> Result<(), Error> {
+    others::learn(text).map(|_| ()).map_err(|why| match why {
+        Why::Unclear => Error::Damaged,
+        Why::Newer => Error::Needs(ABOUT),
+        Why::Taken => Error::Taken,
+        Why::Full => Error::Many,
+    })
 }
 
 /// The system that a file of this name in `FOLDER` is for.
 pub(super) fn system(app: &str) -> Option<System> {
-    System::ALL.iter().copied().find(|s| s.folder().eq_ignore_ascii_case(app))
+    System::of_folder(app)
 }
 
 impl Shelf {
@@ -122,6 +141,8 @@ impl Shelf {
                 Some(next) => self.apps.step = next,
                 None => {
                     self.apps.choice = Choice { only_small, ..core::mem::take(&mut self.apps.new) };
+                    self.apps.choice.introduce(|app| name(app).is_some(), learn);
+                    self.apps.times += 1;
                     self.apps.entries = core::mem::take(&mut self.apps.new_entries);
                     (self.apps.known, self.apps.asked, self.apps.step) = (true, false, Reads::Folder(Place::Card));
                     if !core::mem::replace(&mut self.apps.told, true) {
@@ -158,11 +179,11 @@ impl Shelf {
         Poll::Ready(Ok(self.apps.choice.left_out.clone()))
     }
 
-    /// The apps that have a file on the card.
+    /// Beam's own apps that have a file on the card.
     pub fn card_apps(&mut self) -> Answer<Vec<String>> {
         ready!(self.app(""))?;
         let on_card = |f: &&File| f.place == Place::Card;
-        Poll::Ready(Ok(self.apps.choice.files.iter().filter(on_card).filter_map(|f| Step::of(&f.name)).filter(|(_, step)| *step == Step::Now).map(|(app, _)| app.to_ascii_lowercase()).collect()))
+        Poll::Ready(Ok(self.apps.choice.files.iter().filter(on_card).filter_map(|f| Step::of(&f.name)).filter(|(_, step)| *step == Step::Now).map(|(app, _)| app.to_ascii_lowercase()).filter(|app| name(app).is_some()).collect()))
     }
 
     /// The next step; `None`: that was all. While it is pending the step is back in its place.
@@ -196,9 +217,30 @@ impl Shelf {
                     }
                     Poll::Ready(read) => read.unwrap_or(0),
                 };
-                let app = Step::of(name).and_then(|(app, _)| self::name(app));
-                self.apps.new.files.push(File::new(name, place, entry.size, &head[..read], app.as_deref()));
+                let app = Step::of(name).map(|(app, _)| self::name(app).unwrap_or(app.to_string()));
+                let file = File::new(name, place, entry.size, &head[..read], app.as_deref());
+                let says = file.parts.about.1 > 0;
+                self.apps.new.files.push(file);
                 self.apps.new_entries.push(entry);
+                if says { Reads::Says(place, files) } else { Reads::Heads(place, files) }
+            }
+            Reads::Says(place, files) => {
+                let Some(file) = self.apps.new.files.last() else { return Poll::Ready(Some(Reads::Heads(place, files))) };
+                let (path, (at, len)) = (format!("{}/{}", self.apps_folder(place).unwrap_or_default(), file.name), file.parts.about);
+                let mut text = vec![0; len.min(about::MOST)];
+                let read = match self.at(User::Apps, &path, |t, p| t.read(p, at as u64, &mut text)) {
+                    Poll::Pending => {
+                        self.apps.step = Reads::Says(place, files);
+                        return Poll::Pending;
+                    }
+                    Poll::Ready(read) => read.unwrap_or(0),
+                };
+                if let Some(file) = self.apps.new.files.last_mut() {
+                    match String::from_utf8(text) {
+                        Ok(text) if read == len => file.about = text,
+                        _ => file.fits = Err(Error::Damaged),
+                    }
+                }
                 Reads::Heads(place, files)
             }
             Reads::LeftOut => {
@@ -235,12 +277,56 @@ impl Shelf {
 
     /// What people should know of the app's files.
     pub fn remark(&self, app: &str) -> Option<String> {
-        name(app)?;
+        if name(app).is_none() {
+            // An update can't bring it.
+            self.apps.choice.of(app)?;
+            return self.apps.choice.remark(app, false);
+        }
         let system = system(app);
         if system.is_some_and(|s| s.is_extra()) && self.apps.choice.of(app).is_none() {
             return Some(format!("{app}.{ENDING} is missing: it is in a .zip beside the release. Copy it into /apps"));
         }
         self.apps.choice.remark(app, system.is_some_and(|s| s.is_built_in()))
+    }
+
+    /// Whether this program is Beam's own: one that was built with this kernel, or that a signed update has brought.
+    pub fn is_ours(&mut self, name: &str, sum: &Sum) -> Poll<bool> {
+        Poll::Ready(trust::knows(BUILT, name, sum) || ready!(self.noted()).has(name, sum))
+    }
+
+    fn noted(&mut self) -> Poll<Noted> {
+        if self.apps.noted.is_none() {
+            let mut text = vec![0; trust::MOST_TEXT];
+            let read = ready!(self.tree(User::Apps, |t| t.read(PROGRAMS, 0, &mut text)));
+            self.apps.noted = Some(Noted::read(&text[..read.unwrap_or(0)]));
+        }
+        Poll::Ready(self.apps.noted.clone().unwrap_or_default())
+    }
+
+    /// Notes one that a signed update brings, before it gets its place. In every turn, with a step that begins as 0; whoever is interrupted begins anew.
+    pub(super) fn note_ours(&mut self, step: &mut u8, name: &str, sum: &Sum) -> Answer<()> {
+        let mut noted = ready!(self.noted());
+        let new = format!("{PROGRAMS}.new");
+        match step {
+            _ if *step < 2 && (noted.has(name, sum) || trust::knows(BUILT, name, sum)) => return Poll::Ready(Ok(())),
+            0 => match ready!(self.tree(User::Update, |t| t.make_folder(SYSTEM))) {
+                Ok(()) | Err(luneo_beam_home::Fault::Exists) => {}
+                Err(why) => return Poll::Ready(Err(why)),
+            },
+            1 => {
+                noted.add(name, sum);
+                let text = noted.text();
+                ready!(self.tree(User::Update, |t| t.write(&new, 0, text.as_bytes())))?;
+            }
+            2 => ready!(self.settled(User::Update, &new))?,
+            _ => {
+                ready!(self.tree(User::Update, |t| t.replace(&new, PROGRAMS)))?;
+                self.apps.noted = None;
+                return Poll::Ready(Ok(()));
+            }
+        }
+        *step += 1;
+        Poll::Pending
     }
 
     /// The apps that run only from a file and have none.

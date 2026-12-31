@@ -49,8 +49,8 @@ fn wishes() -> Vec<Wish> {
 fn report(wish: Option<Wish>, done: Result<bool, Error>) -> Report {
     let mut options = [None; WITHIN];
     options[1] = Some(3);
-    let facts = Facts { starting: true, failed: Some("no".into()), drives: 2, inside: Default::default(), has_disk: true, screen: Some("288p50"), over: false, stuck: true, file: Some("b".into()), options };
-    Report { done, video: Some(Video { width: 768, height: 576, clock: 50, ticks: 1 }), count: 1, sound: (0..960).map(|n| [n, -n]).collect(), wish, content: true, facts, used: 9 }
+    let facts = Facts { starting: true, failed: Some("no".into()), drives: 2, inside: Default::default(), has_disk: true, screen: Some("288p50".into()), over: false, stuck: true, file: Some("b".into()), options };
+    Report { done: done.map_err(Into::into), video: Some(Video { width: 768, height: 576, clock: 50, ticks: 1 }), count: 1, sound: (0..960).map(|n| [n, -n]).collect(), wish, content: true, facts, used: 9 }
 }
 
 #[test]
@@ -62,8 +62,12 @@ fn all_that_is_put_comes_out() {
     faults().into_iter().for_each(|f| there_and_back::<Asked<Entry>>(Some(Poll::Ready(Err(f)))));
     wishes().into_iter().filter(|w| !matches!(w, Wish::Write { .. })).for_each(|w| there_and_back(report(Some(w), Ok(true))));
     there_and_back(Wishes::from(wishes()));
-    let roms = System::ALL.iter().flat_map(|s| s.roms()).collect();
-    [Error::Ending, Error::Roms(roms), Error::Game("why".into()), Error::Changes, Error::State, Error::OlderState, Error::NewerState].into_iter().for_each(|e| there_and_back(Err::<bool, _>(e)));
+    let roms: Vec<_> = System::ALL.iter().flat_map(|s| s.roms()).collect();
+    [Error::Ending, Error::Roms(roms), Error::Game("why".into()), Error::Changes, Error::State, Error::OlderState, Error::NewerState].into_iter().for_each(|e| {
+        let report = report(None, Err(e.clone()));
+        there_and_back(report.clone());
+        assert_eq!(report.done.map_err(Error::from), Err(e));
+    });
 }
 
 /// Only for this test: more than one of them.
@@ -125,9 +129,13 @@ fn numbers_of_nothing_are_refused() {
     assert_eq!(Bytes::new(&[90]).whole::<Kind>(), None);
     // Any byte is a yes, but 0.
     assert_eq!(Bytes::new(&[90]).whole::<bool>(), Some(true));
-    let mut roms = vec![0, 1];
-    [1, usize::MAX].put(&mut roms);
-    assert_eq!(Bytes::new(&roms).whole::<Result<bool, Error>>(), None);
+    // A guest says which ROMs are missing by their places in a list: one that isn't there is none.
+    let mut strange = report(None, Err(Error::Roms(vec![])));
+    let Err(why) = &mut strange.done else { panic!() };
+    let mut bytes = vec![1];
+    [1, usize::MAX].put(&mut bytes);
+    *why = Bytes::new(&bytes).whole().unwrap();
+    assert_eq!(strange.done.map_err(Error::from), Err(Error::Roms(vec![])));
 }
 
 #[test]

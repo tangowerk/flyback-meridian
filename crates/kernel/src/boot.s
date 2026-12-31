@@ -198,38 +198,130 @@ draws:
     ldp     x29, x30, [sp], #48
     eret
 
-// None of them returns, except for a guest that is done or draws: an exception is reported, and the only interrupt is core 0 stopping another core
-// (gic.rs).
+// cores.rs `run_tool`: goes to EL0 with all the registers that x0 has (luneo_beam_process::Registers), x1: who it is then. Returns when the tool stops for any
+// reason, with its registers where they were: x0 is ESR_EL1, x1 FAR_EL1; x0 is all ones after `gic::pause`. Interrupts are masked before and after.
+.global enter_tool
+enter_tool:
+    stp     x29, x30, [sp, #-176]!
+    stp     x19, x20, [sp, #16]
+    stp     x21, x22, [sp, #32]
+    stp     x23, x24, [sp, #48]
+    stp     x25, x26, [sp, #64]
+    stp     x27, x28, [sp, #80]
+    stp     d8, d9, [sp, #96]
+    stp     d10, d11, [sp, #112]
+    stp     d12, d13, [sp, #128]
+    stp     d14, d15, [sp, #144]
+    mrs     x9, fpcr
+    stp     x9, x0, [sp, #160]
+    msr     tpidrro_el0, x1
+    ldp     x9, x10, [x0, #248]
+    msr     sp_el0, x9
+    msr     elr_el1, x10
+    ldp     x9, x10, [x0, #264]
+    and     x9, x9, #0xf0000000         // the conditions are the only flags that are the tool's own
+    mov     x11, #0x340                 // EL0, only core 0's interrupt is open
+    orr     x9, x9, x11
+    msr     spsr_el1, x9
+    msr     tpidr_el0, x10
+    ldp     x9, x10, [x0, #280]
+    msr     fpcr, x9
+    msr     fpsr, x10
+    .irp n, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30
+    ldr     q\n, [x0, #(304 + 16 * \n)]
+    .endr
+    .irp n, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31
+    ldr     q\n, [x0, #(304 + 16 * \n)]
+    .endr
+    .irp n, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+    ldr     x\n, [x0, #(8 * \n)]
+    .endr
+    ldp     x0, x1, [x0]
+    eret
+
+// A tool has stopped. Its x0 and x1 are on the stack, x0 says why.
+tool_paused:
+    mov     x0, #-1
+    b       tool_stops
+from_tool:
+    mrs     x0, esr_el1
+tool_stops:
+    str     x0, [sp, #-16]!
+    ldr     x0, [sp, #(32 + 168)]
+    .irp n, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+    str     x\n, [x0, #(8 * \n)]
+    .endr
+    .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+    str     q\n, [x0, #(304 + 16 * \n)]
+    .endr
+    ldr     x4, [sp], #16
+    ldp     x2, x3, [sp], #16
+    stp     x2, x3, [x0]
+    mrs     x2, sp_el0
+    mrs     x3, elr_el1
+    stp     x2, x3, [x0, #248]
+    mrs     x2, spsr_el1
+    mrs     x3, tpidr_el0
+    stp     x2, x3, [x0, #264]
+    mrs     x2, fpcr
+    mrs     x3, fpsr
+    stp     x2, x3, [x0, #280]
+    mov     x0, x4
+    mrs     x1, far_el1
+    mrs     x9, tpidrro_el0
+    and     x9, x9, #3
+    msr     tpidrro_el0, x9
+    ldr     x9, [sp, #160]
+    msr     fpcr, x9
+    ldp     d14, d15, [sp, #144]
+    ldp     d12, d13, [sp, #128]
+    ldp     d10, d11, [sp, #112]
+    ldp     d8, d9, [sp, #96]
+    ldp     x27, x28, [sp, #80]
+    ldp     x25, x26, [sp, #64]
+    ldp     x23, x24, [sp, #48]
+    ldp     x21, x22, [sp, #32]
+    ldp     x19, x20, [sp, #16]
+    ldp     x29, x30, [sp], #176
+    ret
+
+// None of them returns, except for a guest that is done or draws, and a tool: an exception is reported, and an interrupt is core 0 stopping another core
+// (gic.rs), or only a tool that is there.
 .macro vector kind
     .balign 0x80
     mov     x0, #\kind
     b       fatal
 .endm
 
-// In kernels that measure (bench.rs) core 0 may only want to know where the other core is.
+// `gic::pause` only means a tool: whoever else is there goes on. In kernels that measure (bench.rs) core 0 may only want to know where the other core is.
 .macro interrupt kind
     .balign 0x80
-.if samples
-    stp     x0, x1, [sp, #-32]!
-    str     x2, [sp, #16]
+    stp     x0, x1, [sp, #-16]!
     ldr     x0, =0xff842000             // gic.rs
     ldr     w1, [x0, #0xc]
     str     w1, [x0, #0x10]
     and     w1, w1, #0x3ff
-    cmp     w1, #1
+    cmp     w1, #2
     b.ne    1f
+    mrs     x0, tpidrro_el0
+    tbnz    x0, #9, tool_paused         // cores.rs `TOOL`
+    b       2f
+1:
+.if samples
+    cmp     w1, #1
+    b.ne    3f
     ldr     x0, =sampled
     mrs     x1, elr_el1
     str     x1, [x0]
     dsb     sy
-    ldr     x2, [sp, #16]
-    ldp     x0, x1, [sp], #32
-    eret
-1:  ldr     x2, [sp, #16]
-    ldp     x0, x1, [sp], #32
+    b       2f
+3:
 .endif
+    ldp     x0, x1, [sp], #16
     mov     x0, #\kind
     b       fatal
+2:  ldp     x0, x1, [sp], #16
+    eret
 .endm
 
 .section .text.vectors, "ax"
@@ -242,7 +334,11 @@ vectors:
     .irp kind, 6, 7
     vector \kind
     .endr
-    .balign 0x80                        // 8: from a guest
+    .balign 0x80                        // 8: from a tool or a guest
+    stp     x0, x1, [sp, #-16]!
+    mrs     x0, tpidrro_el0
+    tbnz    x0, #9, from_tool
+    ldp     x0, x1, [sp], #16
     mrs     x9, esr_el1
     mov     w10, #0x56000000            // svc #0
     cmp     x9, x10

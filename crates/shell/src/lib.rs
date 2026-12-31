@@ -38,7 +38,8 @@ mod help;
 mod history;
 mod info;
 mod irc;
-mod keys;
+/// Apps have the same.
+use beam_app::typing as keys;
 mod less;
 mod marks;
 mod menus;
@@ -53,6 +54,7 @@ mod outlet;
 mod patch;
 mod path;
 mod phone;
+mod program;
 mod purse;
 mod query;
 mod rare;
@@ -797,6 +799,8 @@ impl Shell {
         }
         let hung = self.port.borrow().hung.take();
         hung.into_iter().for_each(|line| world.net().close(line));
+        let ended = core::mem::take(&mut self.port.borrow_mut().ended);
+        ended.into_iter().for_each(|tool| world.end_tool(tool));
         self.keep(context);
         self.look(context);
         self.answers.refresh(world);
@@ -959,7 +963,7 @@ impl Shell {
             let is_lengthy = port.since > 0 && port.now >= port.since + LENGTHY;
             // A busy tone says enough.
             let is_told = port.phone.as_ref().is_some_and(phone::Phone::rings_on);
-            self.event = if is_told { None } else if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
+            self.event = if is_told { None } else if port.crashed { Some(Event::Crash) } else if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
         }
         if let Err(why) = result {
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
@@ -980,7 +984,7 @@ impl Shell {
         port.reads.clear();
         port.faults.clear();
         port.failure = None;
-        (port.complained, port.since) = (false, 0);
+        (port.complained, port.crashed, port.since) = (false, false, 0);
         port.answer = None;
         port.deserted = false;
         port.optional = false;
@@ -988,7 +992,7 @@ impl Shell {
         (port.reading, port.leaving, port.open) = (false, false, false);
         port.stage = None;
         port.bells.clear();
-        (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
+        (port.page, port.pager, port.call, port.secret, port.enough, port.over) = (None, None, None, false, None, None);
         port.phone = port.phone.take().filter(phone::Phone::rings_on);
         port.scripts.clear();
         port.farewell.clear();
@@ -1244,6 +1248,7 @@ impl Shell {
             Key::Enter => self.enter(false),
             Key::Escape if self.answers.transcript.focus.is_some() && !self.answers.is_question() => self.leave(),
             Key::Escape => self.back(),
+            Key::Ctrl('d') if self.editor.is_empty() && self.port.borrow().over.is_some() => self.port.borrow_mut().over = Some(true),
             Key::Ctrl('c') if self.job.is_some() => self.stop(),
             Key::Ctrl('c') => {
                 self.leave();

@@ -18,6 +18,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "beam-app"
+version = "2.0.0"
+
+[[package]]
 name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -56,21 +60,18 @@ version = "0.1.0"
 name = "luneo-beam-apps"
 version = "0.1.0"
 dependencies = [
+ "beam-app",
  "linked_list_allocator",
  "luneo-beam-app",
- "luneo-beam-crew",
  "luneo-beam-emu",
 ]
-
-[[package]]
-name = "luneo-beam-crew"
-version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
  "badline-core",
+ "beam-app",
  "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
@@ -99,6 +100,8 @@ dependencies = [
 name = "luneo-beam-home"
 version = "0.1.0"
 dependencies = [
+ "beam-app",
+ "luneo-beam-process",
  "luneo-beam-synth",
 ]
 
@@ -180,6 +183,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-process"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-proto"
 version = "0.1.0"
 dependencies = [
@@ -213,6 +220,9 @@ version = "0.1.0"
 [[package]]
 name = "luneo-beam-systems"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-app",
+]
 
 [[package]]
 name = "luneo-beam-term"

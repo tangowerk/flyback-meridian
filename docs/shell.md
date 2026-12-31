@@ -171,8 +171,8 @@ More about pairing, BBS systems and safety: [network.md](network.md).
 - **The old services**: `gopher` for menus and texts from before the web, `gemini` for its younger brother, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
-- **Apps in the network**: an app that wants to go there asks once, at the TV set, and Beam keeps the answer. `allow` shows who may, `allow weather yes`, `no` or `ask`
-  changes it. Apps never reach the devices at home, only the world outside.
+- **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Beam keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`
+  changes it. Apps never reach the devices at home, only the world outside. An app by others asks again when there is a new version of it.
 - `receive` shows the [picture of a PC](from-a-pc.md) that sends one.
 
 ## Scripts
@@ -191,6 +191,9 @@ and `/programs`; `./name` always means the one here. `type name` says what it is
 It is the language of every Unix shell, so what you find in books mostly works. `x=5` keeps a value and `$x` is it, `$1` is the first word behind the script's name. `help script` has
 the rest on a few lines.
 `sh file` runs a script whose name doesn't end in `.sh`, too.
+
+Programs of your own work the same way: one in C or Rust in `/home/bin` is a command, in pipes and scripts, too. [tools.md](tools.md) says how to make one in five minutes. It sees the files that you
+name, for others and for the internet it asks once, and `allow` shows the answers.
 
 All commands follow the same rules:
 

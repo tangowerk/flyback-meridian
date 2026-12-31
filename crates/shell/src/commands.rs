@@ -9,8 +9,7 @@ use crate::{
     bytes, history, info, less, marks, more,
     pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
-    path,
-    rare,
+    path, program, rare,
     regex::Regex,
     safe::Writer,
     sed::Sed,
@@ -27,7 +26,7 @@ use crate::{
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, string::String, vec, vec::Vec};
 use core::{future::{Future, poll_fn}, iter::Peekable, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_games::OneOf;
-use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Where, Zone};
+use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Unsaid, Use, Where, Zone};
 use luneo_beam_systems::{System, is_zip};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
@@ -1423,41 +1422,59 @@ async fn eject(ctx: &Ctx, name: Option<String>) -> Res<Input> {
     Ok(say(format!("{} can be pulled out", names.join(" and "))))
 }
 
-/// Which apps may use the network. The first time each of them asks by itself.
+/// What apps may do. The first time each of them asks by itself.
 async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
-    match words {
-        [] => (),
-        [app, said @ ("yes" | "no" | "ask")] => {
-            let (app, may) = (String::from(*app), if *said == "ask" { None } else { Some(*said == "yes") });
-            let known = ctx.now(move |w| {
-                let door = w.door();
-                let known = door.callers().iter().any(|a| path::same(a, &app));
-                if known {
-                    door.set_pass(&app, may);
-                }
-                known
-            });
-            if !known.await {
-                return Err(format!("allow: there is no app {} that wants to use the network. allow shows them", words[0]));
+    let usage = || Err(format!("allow: which app, and may it? {}", table::how_to("allow")));
+    let (app, what, said) = match *words {
+        [] => ("", None, ""),
+        [app, said] => (app, None, said),
+        [app, what, said] => match Use::ALL.into_iter().find(|u| u.word() == what) {
+            Some(what) => (app, Some(what), said),
+            None => return usage(),
+        },
+        _ => return usage(),
+    };
+    if !words.is_empty() {
+        let may = match said {
+            "yes" => Some(true),
+            "no" => Some(false),
+            "ask" => None,
+            _ => return usage(),
+        };
+        let name = String::from(app);
+        let n = name.clone();
+        let is_tool = move |w: &mut dyn luneo_beam_home::World| !w.door().passes.apps.iter().any(|a| path::same(&a.app, &n));
+        let done = if ctx.now(is_tool).await && program::allow(ctx, app, what, may).await? { Ok(()) } else { ctx.now(move |w| {
+            let passes = &mut w.door().passes;
+            if passes.say_of_old_tool(&name, what, may) {
+                return Ok(());
             }
+            // Without a word all that it wants.
+            let all: Vec<Use> = passes.rows().filter(|(a, u, _)| path::same(a, &name) && what.is_none_or(|w| w == *u)).map(|r| r.1).collect();
+            if all.is_empty() { Err(Unsaid::Nobody) } else { all.into_iter().try_for_each(|u| passes.say(&name, u, may)) }
+        }).await };
+        match done {
+            Ok(()) => {}
+            Err(Unsaid::Nobody) => return Err(format!("allow: there is no app or program {app} that wants to do {}. allow shows them", what.map_or("anything", |_| "this"))),
+            Err(Unsaid::Unseen) => return Err(format!("allow: {app} is by others and hasn't run yet: start it, then it asks")),
         }
-        _ => return Err(format!("allow: which app, and may it? {}", table::how_to("allow"))),
     }
     let all = ctx.now(|w| {
-        let door = &*w.door();
-        door.callers().into_iter().map(|a| (door.may_call(&a), a)).map(|(may, a)| (a, may)).collect::<Vec<_>>()
+        let passes = &w.door().passes;
+        passes.rows().map(|(a, what, may)| (String::from(a), what, may)).chain(passes.tools().map(|p| (p.app.clone(), p.what, Some(p.may)))).collect::<Vec<_>>()
     });
     let all = all.await;
     if all.is_empty() {
-        return Ok(say("No app wants to use the network."));
+        return Ok(say("No app wants the internet or your files."));
     }
-    Ok(Fixed::of(all.into_iter().map(|(app, may)| {
+    let width = all.iter().map(|a| a.0.chars().count() + 2).max().unwrap_or(0).max(10);
+    Ok(Fixed::of(all.into_iter().map(|(app, what, may)| {
         let may = match may {
             Some(true) => "yes",
             Some(false) => "no",
             None => "it asks the first time",
         };
-        Thing::Row([text::span(Ink::Normal, format!("{app:<10}")), text::span(Ink::Dim, may)].into(), None)
+        Thing::Row([text::span(Ink::Normal, format!("{app:<width$}{:<10}", what.word())), text::span(Ink::Dim, may)].into(), None)
     })))
 }
 

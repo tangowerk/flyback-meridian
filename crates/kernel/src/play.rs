@@ -3,6 +3,7 @@
 //! The display sets the pace. For every vsync core 1 gets what is held and computes the next picture, so late that it is just ready in time
 //! (`luneo_beam_emu::pace`). The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
+mod files;
 mod lace;
 #[cfg(feature = "test-keys")]
 mod lag;
@@ -16,7 +17,7 @@ use alloc::{borrow::Cow, boxed::Box, format, string::{String, ToString}, sync::A
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::task::{Poll, ready};
-use luneo_beam_app::{App, choice::Parts};
+use luneo_beam_app::{App, choice::Parts, trust::{self, Sum}};
 use luneo_beam_emu::ahead::{Ahead, Off};
 use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
 use luneo_beam_emu::ask::{self, Ask, Ran, Run};
@@ -26,14 +27,16 @@ use luneo_beam_emu::pace::{Clock, Drawn as Came, Pace, Passed};
 use luneo_beam_emu::{self as emu, Book, DRIVES, Dialled, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
 use luneo_beam_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Fit, Look};
-use luneo_beam_home::{Answer, Door, Fault, Net, places};
+use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Net, places};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, thumb, unpack, unpacked_size};
 use luneo_beam_usb::Clicks;
+use sha2::{Digest, Sha256};
 use later::{Later, packed};
 pub use rewind::{BACK, FORWARD, KEEP, Say};
+use files::{Pass, Steps};
 use lace::Fields;
 use rewind::Rush;
 
@@ -53,6 +56,10 @@ const JOURNAL_BLOCKS: usize = (8 << 20) / BLOCK + 1;
 const BESIDE: usize = 8;
 /// What a hard disk has still to write gets so much time at the end.
 const SETTLE_US: u64 = 8_000_000;
+/// An app hears of what it has asked for at once, if its next picture is at least so far away. What it does then may take a while.
+const SERVES_US: u64 = 1_000;
+/// So many times between two pictures it hears that nothing has come. Whoever asks again and again would keep core 1 busy with that.
+const MOST_IDLE: u32 = 24;
 /// How much of a game a power cut may cost.
 const KEEP_US: u64 = 60_000_000;
 /// A picture that was begun when somebody wants to get away gets so much time more. QEMU has a computer of its own to wait for.
@@ -186,6 +193,10 @@ impl Start {
         let app = App::read(file).map_err(|e| e.to_string())?;
         if !app.parts.name.eq_ignore_ascii_case(self.system.about().name) {
             return Err(format!("the file has another app: {}", app.parts.title));
+        }
+        // Its options and endings are those that were read before.
+        if self.system.other().is_some_and(|o| o.text != app.parts.about) {
+            return Err("the file has just changed: start it again".to_string());
         }
         let begin = time::micros();
         // SAFETY: the caller's word.
@@ -360,12 +371,14 @@ impl Bench {
         }
         match (&self.order, done) {
             (Order::Load(..), Ok(resumed)) => (self.whole, self.resumed) = (true, resumed),
-            (_, Err(e)) => self.error = Some(e),
+            (_, Err(e)) => self.error = Some(e.into()),
             _ => {}
         }
         let Facts { starting, failed, drives, inside, has_disk, screen, over, stuck, file, options } = facts;
         let set = self.now.options.iter().zip(&options).enumerate().fold(self.now.set, |set, (i, (old, new))| set | ((old.is_some() && old != new) as u8) << i);
         let disks = self.now.drives.disks;
+        // One of our own names, or none.
+        let screen = screen.and_then(|name| Mode::PRESETS.into_iter().find(|(n, _)| *n == name)).map(|(name, _)| name);
         self.now = Now { starting, failed, drives: Drives { disks, count: drives, inside: known(inside, disks) }, has_disk, screen, over, stuck, file, options, set };
     }
 }
@@ -522,10 +535,20 @@ enum Program {
     New,
     /// It is here. How much memory it needs is still to be asked.
     Found(String, Parts),
-    /// So many bytes, and what is read of them.
-    Reads(OwnData, usize, Vec<u8>),
+    /// So many bytes, what is read of them, and the sum of that.
+    Reads(OwnData, usize, Vec<u8>, Sha256),
+    /// Whose is it?
+    Asks(OwnData, Vec<u8>, Sum),
     /// `None`: it is built in.
-    There(Option<(Vec<u8>, OwnData)>),
+    There(Option<Loaded>),
+}
+
+/// A program from a file.
+struct Loaded {
+    program: Vec<u8>,
+    own: OwnData,
+    /// `None`: it is Beam's own.
+    by: Option<Author>,
 }
 
 /// The data that an app has in its file.
@@ -572,12 +595,12 @@ impl Program {
                             return Poll::Ready(Err("too little memory is free".to_string()));
                         }
                         let (volume, whose) = (shelf.volume(path), shelf.whose(&found, path));
-                        Program::Reads(OwnData { path: core::mem::take(path), volume, whose, at, len: own }, len, Vec::with_capacity(len))
+                        Program::Reads(OwnData { path: core::mem::take(path), volume, whose, at, len: own }, len, Vec::with_capacity(len), Sha256::new())
                     }
                     Err(why) => return Poll::Ready(Err(format!("{path}: {why}"))),
                 };
             }
-            Program::Reads(own, len, data) => {
+            Program::Reads(own, len, data, sum) => {
                 let path = &own.path;
                 let mut piece = [0; PIECE];
                 let n = PIECE.min(*len - data.len());
@@ -586,11 +609,21 @@ impl Program {
                     Err(why) => return Poll::Ready(Err(format!("{path}: {why}"))),
                 };
                 data.extend_from_slice(&piece[..got]);
+                sum.update(&piece[..got]);
                 if got == 0 || data.len() == *len {
                     println!("{path} read");
-                    let Program::Reads(own, _, data) = core::mem::replace(self, Program::New) else { return Poll::Pending };
-                    *self = Program::There(Some((data, own)));
+                    let Program::Reads(own, _, data, sum) = core::mem::replace(self, Program::New) else { return Poll::Pending };
+                    *self = Program::Asks(own, data, sum.finalize().into());
                 }
+            }
+            Program::Asks(_, _, sum) => {
+                let is_ours = !system.is_other() && ready!(shelf.is_ours(system.name(), sum));
+                let Program::Asks(own, program, sum) = core::mem::replace(self, Program::New) else { return Poll::Pending };
+                let by = (!is_ours).then(|| Author { name: system.other().map_or("unknown", |o| o.author).to_string(), sum });
+                if let Some(by) = &by {
+                    println!("{}: by others ({:?}), {}", own.path, by.name, trust::hex(&sum));
+                }
+                *self = Program::There(Some(Loaded { program, own, by }));
             }
         }
         Poll::Pending
@@ -994,6 +1027,10 @@ pub struct Play {
     ending: Option<u64>,
     /// Those of the app in front.
     pub calls: Calls,
+    /// What is printed on the person's keys.
+    pub keyboard: beam_app::Layout,
+    /// So often it has heard since its last picture that nothing has come.
+    idle: u32,
 }
 
 /// A wish on its way through the card.
@@ -1011,6 +1048,8 @@ struct Asking {
     sweep: Option<(Sweep, Vec<String>)>,
     /// Its part of the journal is on its way.
     ticket: Option<u32>,
+    pass: Pass,
+    steps: Steps,
 }
 
 /// A state that a command wants in one of the places.
@@ -1040,6 +1079,8 @@ struct Memory {
     own: Option<Own>,
     /// `None`: its program is built in.
     data: Option<OwnData>,
+    /// For questions about what it may do.
+    caller: Caller,
     /// Blocks for a state that it goes on from: the largest there are.
     room: usize,
     folder: &'static str,
@@ -1197,7 +1238,7 @@ impl Play {
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(),
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0,
         }
     }
 
@@ -2219,12 +2260,12 @@ impl Play {
         if !self.runs() || self.frozen {
             return self.calls.end(net, door);
         }
-        let caller = caller(self.system, &self.title);
-        self.calls.poll(net, door, &caller, now);
+        self.calls.poll(net, door, &self.memory.caller, now);
+        Pass::poll(self.asking.as_mut().map(|a| &mut a.pass), door, now);
         let Some(bench) = self.bench.as_mut().filter(|b| b.told.is_none()) else { return };
         let Some(wish) = bench.wish.take_if(|w| w.is_call()) else { return };
         let calls = &mut self.calls;
-        bench.told = Some(match wish {
+        let told = match wish {
             _ if !self.system.may_call() && !self.system.has_modem() => Told::Failed("it has no use for the network".to_string()),
             Wish::Call { .. } | Wish::Secure { .. } if !self.system.may_call() => Told::Failed("it has no use for the network".to_string()),
             Wish::Call { host, port } => calls.call(&host, port, false, now).map_or_else(Told::Failed, Told::Call),
@@ -2239,12 +2280,14 @@ impl Play {
                 Told::HungUp
             }
             _ => return,
-        });
+        };
+        self.idle += (matches!(&told, Told::Said(0)) || matches!(&told, Told::Taken(data, _) if data.is_empty())) as u32;
+        bench.told = Some(told);
     }
 
     /// What an app has noted.
     fn own_notes(&self, shelf: &mut Shelf) -> Poll<Told> {
-        let path = notes_file(self.system);
+        let path = notes_file(self.system, &self.memory.caller);
         // The last ones may still be on their way.
         if let Some((_, text)) = self.notes.iter().find(|(p, _)| *p == path) {
             return Poll::Ready(Told::Notes(text.clone()));
@@ -2283,10 +2326,12 @@ impl Play {
             && let Some(wish) = bench.wish.take_if(|w| !w.is_call())
         {
             let sweep = (wish == Wish::Journal).then(|| (Sweep::default(), self.parked.iter().filter_map(|p| Some(p.memory.own.as_ref()?.journal.clone())).collect()));
-            self.asking = Some(Asking { wish, data: Vec::new(), done: 0, answer: None, same: false, sweep, ticket: None });
+            let pass = Pass::of(&wish, self.system, &self.memory.caller);
+            self.asking = Some(Asking { wish, data: Vec::new(), done: 0, answer: None, same: false, sweep, ticket: None, pass, steps: Steps::default() });
         }
         let of_app = match self.asking.as_mut().filter(|a| a.answer.is_none()).map(|a| &mut a.wish) {
             Some(Wish::Time) => Some(Poll::Ready(Told::Time { now: date::now(), zone: date::zone().offset(date::now()) as i32 })),
+            Some(Wish::Layout) => Some(Poll::Ready(Told::Layout(self.keyboard))),
             Some(Wish::Noise) => {
                 let mut noise = [0; emu::NOISE];
                 Some(Poll::Ready(if crate::rng::fill(&mut noise) { Told::Noise(noise) } else { Told::Failed("the chip gives no random numbers".to_string()) }))
@@ -2303,7 +2348,7 @@ impl Play {
                 Some(answer)
             }
             Some(Wish::Note(text)) => {
-                let (path, text) = (notes_file(self.system), core::mem::take(text));
+                let (path, text) = (notes_file(self.system, &self.memory.caller), core::mem::take(text));
                 self.notes.retain(|(p, _)| *p != path);
                 self.notes.push((path, text));
                 Some(Poll::Ready(Told::Written))
@@ -2315,9 +2360,13 @@ impl Play {
             _ if asking.answer.is_some() => Poll::Pending,
             _ if let Some(answer) = of_app => answer,
             _ if matches!(&asking.wish, Wish::Read { file, .. } if file == emu::DATA) => asking.own_data(self.memory.data.as_ref(), shelf),
-            Some(Choice::File(path)) => asking.poll(path.rsplit_once('/').map_or("", |(folder, _)| folder), self.system, &self.memory, shelf),
             // Its place on the card is being looked for.
             Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
+            Some(choice) if self.system.about().app => {
+                let given = if let Choice::File(path) = choice { path.rsplit_once('/') } else { None };
+                asking.app_file(given, self.system, &self.memory.caller, shelf)
+            }
+            Some(Choice::File(path)) => asking.poll(path.rsplit_once('/').unwrap_or(("", path)).0, self.system, &self.memory, shelf),
             _ => Poll::Ready(Told::Failed("it has no folder".to_string())),
         };
         if let Poll::Ready(told) = answer {
@@ -2337,7 +2386,7 @@ impl Play {
 
     /// Without pictures: what it wants of the card goes on until it wants nothing. True: there is more to do.
     fn settle(&mut self, shelf: &mut Shelf) -> bool {
-        if self.memory.own.is_none() || cores::has_failed() {
+        if cores::has_failed() {
             return false;
         }
         self.serve(shelf);
@@ -2571,8 +2620,19 @@ impl Play {
                     }
                     let Stage::Files(files) = core::mem::replace(&mut self.stage, Stage::Building) else { return None };
                     let Files { system, name, disks, first, roms, program, .. } = *files;
-                    let (program, own_data) = if let Program::There(Some((file, own))) = program { (Some(file), Some(own)) } else { (None, None) };
-                    self.memory.data = own_data;
+                    let mut caller = Caller { app: caller_name(system, &self.title), title: system.about().title.to_string(), by: None };
+                    let (program, own_data) = if let Program::There(Some(there)) = program {
+                        caller.by = there.by;
+                        (Some(there.program), Some(there.own))
+                    } else {
+                        (None, None)
+                    };
+                    if caller.by.is_some() && !system.is_other() {
+                        let why = format!("{}.app came neither with this Beam nor with an update: it counts as by others", system.folder());
+                        println!("{why}");
+                        self.told = Some(why);
+                    }
+                    (self.memory.data, self.memory.caller) = (own_data, caller);
                     // One that is reset keeps its disk, or not, and doesn't go on from a state.
                     let changes = self.memory.reset.take().flatten().filter(|_| state.is_none());
                     let data = disks.get(first).map_or(&[][..], |d| &d[..]);
@@ -2691,8 +2751,11 @@ impl Play {
                 let passed = self.pace.follow(clock(display), paused);
                 self.stats.late += passed.is_late as u32;
                 self.watch(passed, paused);
-                // A hard disk needn't wait for the next picture, nor for somebody who comes back from the menu.
-                if self.memory.is_content() && (paused || !self.pace.begins_within(0, time::micros()) && self.bench.as_ref().is_some_and(|b| b.told.is_some())) {
+                // A hard disk needn't wait for the next picture, nor for somebody who comes back from the menu. An app hears of its calls and files as
+                // often as there is time, or a page out of the network would take a picture for each piece; only not right before its next one.
+                let has_time = |us| !self.pace.begins_within(us, time::micros()) && self.bench.as_ref().is_some_and(|b| b.told.is_some());
+                let settles = if self.memory.own.is_some() { paused || has_time(0) } else { self.system.about().app && !paused && self.idle < MOST_IDLE && has_time(SERVES_US) };
+                if self.memory.is_content() && settles {
                     self.settle(shelf);
                 }
                 // One that draws with the graphics chip has to have it before its next picture.
@@ -2719,6 +2782,7 @@ impl Play {
                     && let Some(mut bench) = self.bench.take()
                 {
                     self.pace.begin(self.is_even());
+                    self.idle = 0;
                     let binds = self.buttons().now(self.system);
                     let (input, turbo, together) = self.hands.input(self.system, &binds);
                     (bench.input, bench.rate) = (input, self.pace.rate(SAMPLE_RATE));
@@ -2794,7 +2858,7 @@ impl Play {
                 if !self.memory.last {
                     self.take_done(shelf);
                 }
-                if time::micros() < *self.ending.get_or_insert(time::micros() + SETTLE_US) && self.settle(shelf) {
+                if time::micros() < *self.ending.get_or_insert(time::micros() + SETTLE_US) && self.memory.own.is_some() && self.settle(shelf) {
                     return None;
                 }
                 if !self.memory.last && self.memory.own.is_some() && self.bench.as_ref().is_some_and(|b| !b.content) {
@@ -3542,7 +3606,7 @@ fn without(strange: &str, layer: &Layer) -> String {
 }
 
 /// Whoever wants to use the network, as it is asked about and noted: an app, or a game for whose machine the modem dials. In one word.
-fn caller(system: System, title: &str) -> String {
+fn caller_name(system: System, title: &str) -> String {
     if !system.has_modem() {
         return system.folder().to_string();
     }
@@ -3562,8 +3626,10 @@ fn caller(system: System, title: &str) -> String {
 }
 
 /// What an app notes for itself: a text that people may look at.
-fn notes_file(system: System) -> String {
-    format!("/saves/{0}/{0}.TXT", system.name())
+fn notes_file(system: System, who: &Caller) -> String {
+    // Whoever is only called like one of Beam's gets to see nothing of what that one has noted.
+    let is_strange = who.by.is_some() && !system.is_other();
+    format!("/saves/{0}/{1}.TXT", system.name(), if is_strange { "OTHERS" } else { system.name() })
 }
 
 impl Own {
@@ -3573,6 +3639,7 @@ impl Own {
 }
 
 impl Asking {
+    /// Of an emulator, with the folder of its file. Apps have `app_file`.
     fn poll(&mut self, folder: &str, system: System, memory: &Memory, shelf: &mut Shelf) -> Poll<Told> {
         if let Some(own) = &memory.own {
             if shelf.volume(&own.path) != own.volume {
@@ -3593,15 +3660,21 @@ impl Asking {
             }
         }
         // Only names, no ways to other folders, and nothing that isn't its business.
-        let path = |file: &str| if system.about().shared.contains(&file) && matches!(self.wish, Wish::Read { .. }) { Some(file.to_string()) } else { (!file.contains('/') && system.can_load(file)).then(|| format!("{folder}/{file}")) };
+        let is_seen = |file: &str| system.can_load(file);
+        let path = |file: &str| match () {
+            _ if system.about().shared.contains(&file) && matches!(self.wish, Wish::Read { .. }) => Some(file.to_string()),
+            _ => (!file.contains('/') && is_seen(file)).then(|| format!("{folder}/{file}")),
+        };
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
-            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) => bad(),
+            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
+            // Only apps have a folder of their own.
+            Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),
             Wish::Names => match core::task::ready!(shelf.list(User::Guest, if folder.is_empty() { "/" } else { folder })) {
                 Ok(list) => {
-                    let ours = list.into_iter().filter(|f| f.entry.kind == luneo_beam_home::Kind::File && system.can_load(&f.entry.name));
+                    let ours = list.into_iter().filter(|f| f.entry.kind == luneo_beam_home::Kind::File && is_seen(&f.entry.name));
                     Poll::Ready(Told::Names(ours.map(|f| (f.entry.name, f.entry.size)).collect()))
                 }
                 Err(why) => failed(why),
@@ -3878,6 +3951,7 @@ impl Hands {
     fn input(&mut self, system: System, binds: &[Bind; BUTTONS.len()]) -> (Input, u32, u32) {
         // Slow near the middle, to hit something, and fast at the end.
         let (way, clicked) = self.clicks.picture();
+        let wheel = way.wheel;
         self.mouse = (self.mouse.0.saturating_add(way.x.saturating_mul(256)), self.mouse.1.saturating_add(way.y.saturating_mul(256)));
         let speed = |v: i16| (v as i64 * v.unsigned_abs() as i64 * STICK >> 30) as i32;
         for stick in self.tilt {
@@ -3896,7 +3970,8 @@ impl Hands {
         (0..=u8::MAX).filter(|&u| self.tapped.has(u)).for_each(|u| keys.set(u, true));
         self.tapped = emu::Keys::default();
         let way = [whole(&mut self.mouse.0), whole(&mut self.mouse.1)];
-        let input = self.seen(system, &seen, keys, clicked, way);
+        let mut input = self.seen(system, &seen, keys, clicked, way);
+        input.mouse.wheel = wheel.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
         (input, seen[0].turbo | seen[1].turbo, seen[0].together | seen[1].together)
     }
 
@@ -3921,7 +3996,7 @@ impl Hands {
 
     fn seen(&self, system: System, seen: &[Seen; 2], keys: emu::Keys, clicked: u8, [x, y]: [i16; 2]) -> Input {
         let buttons = clicked | seen[0].mouse | seen[1].mouse;
-        let mouse = emu::Mouse { x, y, left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
+        let mouse = emu::Mouse { x, y, wheel: 0, left: buttons & 1 != 0, right: buttons & 2 != 0, middle: buttons & 4 != 0 };
         let mut input = Input { pads: seen.map(|s| emu::Pad(s.pad)), keys, mouse };
         if self.alt {
             ALT.iter().for_each(|&k| input.keys.set(k, false));

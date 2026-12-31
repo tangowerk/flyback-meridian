@@ -13,7 +13,7 @@ pub enum Sheet {
     Open,
     /// The place in the network, who may come in, and storage of others.
     Network,
-    /// Which apps may use the network.
+    /// What apps may do: use the network, see the files.
     Passes,
     Mode,
     Position,
@@ -81,7 +81,7 @@ impl Sheet {
         (Self::Images, "images", "Test images", Section::View),
         (Self::Games, "games", "Games", Section::Apps),
         (Self::Open, "open", "Open", Section::Apps),
-        (Self::Passes, "apps", "Apps in the network", Section::Apps),
+        (Self::Passes, "apps", "What apps may do", Section::Apps),
         (Self::SaveState, "save", "Save state", Section::Program),
         (Self::LoadState, "load", "Load state", Section::Program),
         (Self::Disks, "disks", "Disks", Section::Program),

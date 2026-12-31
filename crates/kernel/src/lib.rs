@@ -58,6 +58,7 @@ mod status;
 mod sticks;
 mod sweep;
 mod time;
+mod tools;
 mod uart;
 mod usb;
 #[cfg(feature = "usb-sim")]

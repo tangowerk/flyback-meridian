@@ -59,6 +59,8 @@ pub struct Call {
     within: bool,
     /// `~` at the beginning of a line: it depends on the next key.
     tilde: bool,
+    /// A program of this device has it: `~` is a letter like others.
+    pub is_plain: bool,
     /// No other computer but a command here has the screen: all keys are for it, none has a meaning of its own.
     pub own: bool,
     /// And that is a text adventure.
@@ -68,6 +70,10 @@ pub struct Call {
 }
 
 impl Call {
+    pub fn plain() -> Self {
+        Self { is_plain: true, ..Self::default() }
+    }
+
     pub fn own() -> Self {
         Self { own: true, wants_mouse: true, ..Self::default() }
     }
@@ -147,7 +153,7 @@ impl Call {
             if key == TILDE {
                 return;
             }
-        } else if key == TILDE && !self.within {
+        } else if key == TILDE && !self.within && !self.is_plain {
             self.tilde = true;
             return;
         }
@@ -519,6 +525,26 @@ async fn meet(ctx: &Ctx, wire: &Wire, who: &str, sound: &mut Sound) -> Res<Vec<u
     }
 }
 
+/// The screen of a terminal for ours, with this line below it, if there is one. `open`: it has the keys.
+pub fn cells(terminal: &Terminal, words: String, open: bool) -> Cells {
+    let s = terminal.screen();
+    Cells {
+        columns: s.columns(),
+        rows: s.rows(),
+        cells: s.cells().iter().map(|c| Cell { letter: c.letter, ink: c.ink, paper: c.paper, underline: c.underline, blink: c.blink }).collect(),
+        colours: terminal.colours(),
+        border: 0,
+        letters: match terminal.kind() {
+            Kind::Petscii => Letters::Petscii,
+            Kind::Amiga => Letters::Topaz,
+            Kind::Ansi | Kind::Xterm => Letters::Ansi,
+        },
+        cursor: s.cursor(),
+        status: if words.is_empty() { Vec::new() } else { vec![text::line(Ink::Dim, words)] },
+        open,
+    }
+}
+
 struct Line {
     ctx: Ctx,
     wire: Wire,
@@ -574,25 +600,8 @@ impl Line {
             return;
         }
         (self.changed, self.drawn) = (false, self.now());
-        let s = self.terminal.screen();
-        let kind = self.terminal.kind();
         let words = if self.note.is_empty() { format!("{}  F9: files, hang up", self.target.name) } else { self.note.clone() };
-        let cells = Cells {
-            columns: s.columns(),
-            rows: s.rows(),
-            cells: s.cells().iter().map(|c| Cell { letter: c.letter, ink: c.ink, paper: c.paper, underline: c.underline, blink: c.blink }).collect(),
-            colours: self.terminal.colours(),
-            border: 0,
-            letters: match kind {
-                Kind::Petscii => Letters::Petscii,
-                Kind::Amiga => Letters::Topaz,
-                Kind::Ansi | Kind::Xterm => Letters::Ansi,
-            },
-            cursor: s.cursor(),
-            status: vec![text::line(Ink::Dim, words)],
-            open,
-        };
-        self.ctx.out(Out::Cells(Arc::new(cells)));
+        self.ctx.out(Out::Cells(Arc::new(cells(&self.terminal, words, open))));
     }
 
     fn draw_now_and_then(&mut self) {

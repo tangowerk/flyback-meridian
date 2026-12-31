@@ -1,0 +1,10 @@
+[package]
+name = "luneo-beam-process"
+description = "Commands of the shell that somebody has brought as a program: their memory, and what they ask of the system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
