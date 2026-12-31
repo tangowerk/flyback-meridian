@@ -6,7 +6,7 @@ mod pack;
 use common::{Desk, Fake, flat};
 use pack::zip;
 use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Make, Divide, Part, Paired, Setting, Stands, Where, World, places};
-use luneo_beam_shell::Button;
+use luneo_beam_shell::{Button, Seat};
 
 fn desk() -> Desk {
     Desk::new(Fake::new(), "/", 80)
@@ -416,6 +416,49 @@ fn cards_of_games_that_somebody_else_starts() {
     assert_eq!(cards(&d)[0], card("Galaga", true, ""));
     d.run("stop");
     assert!(cards(&d).iter().all(|c| c.1), "{:?}", cards(&d));
+}
+
+/// Super+Tab goes round all that is open, and one line for each program is enough.
+#[test]
+fn going_round_leaves_one_line_each() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    let names = |d: &Desk| cards(d).into_iter().map(|c| c.0).collect::<Vec<_>>();
+    d.world.put("/home/notes.txt", Kind::File, b"one\n");
+    d.run("run galaga");
+    d.world.freeze();
+    d.settle();
+    d.run("run krakout");
+    d.world.freeze();
+    d.settle();
+    // As the first command left it, and below what was typed after it.
+    assert_eq!(names(&d), ["Galaga", "Krakout"]);
+    d.shell.text("less ~/notes.txt\n");
+    d.settle();
+    let program = d.shell.programs()[0];
+    for round in 0..5 {
+        for game in ["Galaga", "Krakout"] {
+            if d.world.guest().is_some_and(|g| g.title == game) { d.world.guest.as_mut().unwrap().frozen = false } else { d.world.bring_now(game) }
+            d.settle();
+            assert_eq!(cards(&d).iter().filter(|c| !c.1).map(|c| &c.0[..]).collect::<Vec<_>>(), [game], "{round}");
+        }
+        d.world.freeze();
+        d.settle();
+        for to in [Seat::Program(program), Seat::Prompt] {
+            d.shell.go_to(to);
+            d.settle();
+        }
+        let all = names(&d);
+        assert!(all.iter().filter(|n| *n == "Galaga").count() <= 2 && all.iter().filter(|n| *n == "Krakout").count() == 1, "{round}: {all:?}");
+    }
+    // Enter still leads to the one in the line, and what is written between stays where it is.
+    let before = names(&d);
+    d.run("echo between");
+    d.world.bring_now("Galaga");
+    d.settle();
+    assert_eq!(names(&d), [&before[..], &["Galaga".to_string()]].concat());
+    d.world.freeze();
+    d.settle();
+    assert_eq!(d.focus().as_deref(), Some("Galaga"));
 }
 
 #[test]
