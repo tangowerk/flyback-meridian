@@ -12,5 +12,4 @@ pub mod play;
 pub mod props;
 pub mod scenery;
 pub mod score;
-pub mod tryout;
 mod scenes;
