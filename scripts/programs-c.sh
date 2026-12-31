@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the programs in C that are on the card image: Rogue (vendor/rogue) and the C compiler TinyCC (scripts/tcc). They go into target/programs/home, as
-# they are on the card, and as target/programs.zip beside a release, for cards that are there already: an update only brings the kernel and the apps.
+# they are on the card. With them and the free games for the Vectrex target/programs.zip is made beside a release, for cards that are there already: an update only
+# brings the kernel and the apps. The games have a folder of their own, so that nobody's files are replaced.
 set -eu
 cd "$(dirname "$0")/.."
 BEAM_CC=${BEAM_CC:-$(scripts/zig.sh)}
@@ -12,6 +13,8 @@ mkdir -p target/programs/home/tools/rogue
 cp -r target/tcc/card/home target/programs/
 target/release/beam-app build vendor/rogue --out target/programs/home/bin/rogue > /dev/null
 cp vendor/rogue/LICENSE.TXT target/programs/home/tools/rogue/licence.txt
+mkdir -p target/programs/games/vectrex
+cp -r boot/card/games/vectrex/Homebrew target/programs/games/vectrex/
 for program in rogue tcc; do target/release/beam-app check "target/programs/home/bin/$program" > /dev/null; done
 # Who has built it is nobody's business.
 if grep -rlF "$HOME/" target/programs; then echo "a path of this PC is in there" >&2; exit 1; fi

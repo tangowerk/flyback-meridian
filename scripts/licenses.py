@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Writes the licenses of all that is in the kernel to a file: licenses.py FILE [NOTICE], or of what is in the programs for a PC: licenses.py --pc FILE. Fails if a crate has none that fits the GPL, or brings no text."""
+import hashlib
 import json
 import pathlib
 import re
@@ -77,6 +78,23 @@ def texts(package):
     return "\n\n".join(f.read_text(encoding="utf-8", errors="replace").strip() for f in files)
 
 
+def vectrex():
+    """Whose the free games for the Vectrex are. Each needs its credit with the text of its licence, and a line with its sum in vendor/vectrex."""
+    folder = ROOT / "boot/card/games/vectrex/Homebrew"
+    credits, sources = (folder / "CREDITS.txt").read_text(), (ROOT / "vendor/vectrex/README.md").read_text()
+    said = {part.partition("\n")[0]: part for part in credits.split("\n\n")[1:]}
+    games = {str(f.relative_to(folder)): f for f in folder.rglob("*") if f.is_file() and f.suffix != ".txt"}
+    if set(said) != set(games):
+        sys.exit(f"CREDITS.txt and the games differ: {', '.join(sorted(set(said) ^ set(games)))}")
+    for name, file in games.items():
+        named = re.findall(r"\(([\w.-]+\.txt)\)", said[name])
+        if not (named or "Public domain" in said[name]) or not all((folder / "Licences" / n).is_file() for n in named) or "https://" not in said[name]:
+            sys.exit(f"{name}: no licence, its text is missing, or nobody says where it is from")
+        if f"| `{name}`<br>`{hashlib.sha256(file.read_bytes()).hexdigest()}` |" not in sources:
+            sys.exit(f"{name}: vendor/vectrex/README.md has another file, or none")
+    return credits.strip()
+
+
 def main():
     pc = sys.argv[1] == "--pc"
     rust = {"name": "core, alloc, compiler_builtins", "version": "of the Rust compiler", "license": "MIT OR Apache-2.0", "repository": "https://github.com/rust-lang/rust"}
@@ -97,6 +115,7 @@ def main():
         out += ["", RULE, "Rogue 5.4.4 (BSD-3-Clause), /home/bin/rogue", RULE, "", (ROOT / "vendor/rogue/LICENSE.TXT").read_text(errors="replace").strip()]
         out += ["", RULE, "TinyCC (LGPL-2.1-or-later) https://repo.or.cz/tinycc.git, /home/bin/tcc", RULE, "", "The text of its license is on the card in /home/tools/tcc/licences and with its source, tinycc-source.tar.gz, beside each release."]
         out += ["", RULE, "musl (MIT) https://musl.libc.org, in /home/bin/tcc, /home/bin/rogue and /home/tools/tcc", RULE, "", (ROOT / "tools/pc/musl-COPYRIGHT.txt").read_text().strip("\n")]
+        out += ["", RULE, "Free games for the Vectrex, /games/vectrex/Homebrew", RULE, "", vectrex()]
     # The film's data has a part by somebody else, and that one's text comes with it (scripts/film-data.sh).
     if not pc and len(sys.argv) > 2:
         out += ["", RULE, "In the music of apps/meridian.app", RULE, "", pathlib.Path(sys.argv[2]).read_text().strip()]
