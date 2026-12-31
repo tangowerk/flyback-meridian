@@ -270,6 +270,14 @@ impl Commander {
                     Some(did) => self.did(did).await,
                 }
             }
+            if self.ctx.port.borrow().deserted && !self.stops {
+                // What is at work goes on to its end, but nobody is there to answer.
+                let waits = self.jobs.question.is_some() || self.jobs.all.front().is_some_and(|j| j.paused);
+                if waits {
+                    self.jobs.stop_all(&self.ctx);
+                }
+                self.stops = waits || !self.jobs.is_busy();
+            }
             if self.ends || self.stops && !self.jobs.is_busy() {
                 return;
             }
@@ -853,9 +861,7 @@ impl Commander {
             },
             Then::Leave => {
                 if at == 1 {
-                    while !self.jobs.all.is_empty() {
-                        self.jobs.stop(&self.ctx, 0);
-                    }
+                    self.jobs.stop_all(&self.ctx);
                     self.stops = true;
                 }
             }

@@ -376,7 +376,11 @@ impl Shell {
     /// Letters in a line and lines of the terminal of somebody elsewhere who sees the same. Without one nobody is left whom a line from
     /// there could ask: that ends as with Ctrl+C.
     pub fn set_terminal(&mut self, size: Option<(usize, usize)>) {
-        self.port.borrow_mut().terminal = size;
+        {
+            let port = &mut *self.port.borrow_mut();
+            port.terminal = size;
+            port.deserted &= size.is_none();
+        }
         if size.is_some() || !self.job.as_ref().is_some_and(|j| j.far) {
             return;
         }
@@ -389,6 +393,7 @@ impl Shell {
             self.waiting = others;
         } else {
             let mut port = self.port.borrow_mut();
+            port.deserted = true;
             if let Some(pager) = &mut port.pager {
                 pager.leave();
             }
@@ -951,6 +956,7 @@ impl Shell {
         port.failure = None;
         (port.complained, port.since) = (false, 0);
         port.answer = None;
+        port.deserted = false;
         port.optional = false;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);

@@ -357,6 +357,12 @@ impl Jobs {
         self.ended.push(job.ended(Err(ENDED.into())));
     }
 
+    pub fn stop_all(&mut self, main: &Ctx) {
+        while !self.all.is_empty() {
+            self.stop(main, 0);
+        }
+    }
+
     pub fn is_busy(&self) -> bool {
         !self.all.is_empty() || self.tidy.is_some()
     }

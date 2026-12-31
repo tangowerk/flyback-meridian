@@ -149,6 +149,8 @@ pub struct Port {
     pub progress: Progress,
     /// To be heard, though the command goes on.
     pub event: Option<Event>,
+    /// Whoever began the command from elsewhere is gone.
+    pub deserted: bool,
     /// Lines to run when the command has ended, before all others.
     pub follow: Vec<String>,
     /// Where the commander was when somebody left it.

@@ -22,7 +22,7 @@ use core::{
 use luneo_beam_home::{Entry, Fault, Kind, Room};
 
 /// Names that are looked at in one turn.
-const AT_ONCE: usize = 600;
+const AT_ONCE: usize = 400;
 /// Names that are forgotten in one turn.
 const FORGOTTEN: usize = 2000;
 /// The row that leads to the folder above.

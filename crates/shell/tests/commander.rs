@@ -4,7 +4,7 @@ mod common;
 
 use common::{Desk, Fake, NOW};
 use luneo_beam_home::*;
-use luneo_beam_shell::{Button, MouseAct, MouseButton};
+use luneo_beam_shell::{Button, Key, MouseAct, MouseButton};
 use std::sync::Arc;
 
 const ENTER: u8 = 0x28;
@@ -519,6 +519,40 @@ fn a_copy_that_is_left_ends_cleanly() {
     is_over(&mut d);
     let there = names(&d, "/usb/stick/saves/");
     assert!(!there.is_empty() && there.iter().all(|n| d.world.data(&format!("/usb/STICK/saves/{n}")) == d.world.data(&format!("/home/saves/{n}"))), "{there:?}");
+}
+
+/// Whoever began it from elsewhere is gone: what is copied is copied to its end, and then the shell is free. A question ends it at once.
+#[test]
+fn a_terminal_that_is_gone() {
+    for asks in [false, true] {
+        let mut world = many(6, 200_000);
+        if asks {
+            world.put("/usb/STICK/saves", Kind::Folder, b"");
+            world.put("/usb/STICK/saves/03.bin", Kind::File, b"old");
+        }
+        let mut d = desk(world, 80);
+        d.shell.set_terminal(Some((80, 24)));
+        for c in "mc /home /usb/STICK".chars() {
+            d.shell.press_key(Key::Char(c), false, false, false);
+        }
+        d.shell.press_key(Key::Enter, false, false, false);
+        rest(&mut d);
+        for key in [Key::F(5), Key::Enter] {
+            d.shell.press_key(key, false, false, false);
+            turns(&mut d, 200);
+        }
+        until(&mut d, 2);
+        d.shell.set_terminal(None);
+        for _ in 0..200_000 {
+            if !d.shell.is_calling() {
+                break;
+            }
+            d.turn();
+        }
+        assert!(!d.shell.is_calling(), "{}", text(&d));
+        assert_eq!(names(&d, "/usb/stick/saves/").len(), if asks { 4 } else { 6 });
+        assert!(d.run("pwd").starts_with('/'));
+    }
 }
 
 /// The stick goes, and with it all that it hadn't stored yet. Returns what it still has.
