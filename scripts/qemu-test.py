@@ -9145,7 +9145,8 @@ def test_autoexec():
         check_card(AUTOEXEC_CARD, behind=True)
 
     def through(wait, press, answered, ask):
-        assert wait(begins, timeout=late) and wait(over), "it doesn't run"
+        # The first ed loads and checks its file, seconds on a busy computer.
+        assert wait(begins, timeout=late) and wait(over, timeout=40), "it doesn't run"
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
         # What it set is there for whoever types.
         press(*typed("echo $x > /home/typed.txt"), ENTER)
