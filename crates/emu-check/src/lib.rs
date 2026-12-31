@@ -9,6 +9,7 @@ extern crate alloc;
 
 pub mod amiga;
 pub mod ipf;
+pub mod mac;
 pub mod neogeo;
 pub mod songs;
 
@@ -123,6 +124,8 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         System::Viewer => vec![("screen.bmp", bitmap(320, 200)), ("small.jpg", JPEG.to_vec()), ("photo.bmp", bitmap(1500, 1000))],
         // Its games come in pieces, and its program is a file: tests/neogeo.rs.
         System::NeoGeo => Vec::new(),
+        // The same, and it needs a ROM: tests/mac.rs.
+        System::Mac => Vec::new(),
         // Nothing without its data and the graphics chip: crates/emu/src/meridian.rs.
         System::Meridian => Vec::new(),
         System::Story => Vec::new(),

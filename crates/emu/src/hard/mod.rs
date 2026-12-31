@@ -136,6 +136,8 @@ pub struct Image {
     waits: Option<Step>,
     /// The card didn't do it: why. Nothing is written any more then.
     pub broken: Option<Progress>,
+    /// Nothing can be written to it.
+    fixed: bool,
 }
 
 impl Image {
@@ -143,8 +145,27 @@ impl Image {
         let file = file.rsplit('/').next().unwrap_or(file).to_string();
         Self {
             file, check, whole: None, size: None, pieces: Vec::new(), room: ROOM, count: 0, needed: Some(0), next: None, dirty: Sectors::default(), job: None, journal: Journal::Unknown, back: None, goal: None, lost: false,
-            waits: None, broken: None,
+            waits: None, broken: None, fixed: false,
         }
+    }
+
+    /// The image of a CD with so many bytes: only read, and nothing of it is in a state but its name.
+    pub fn of_cd(file: &str, size: u64) -> Self {
+        Self { size: Some(size), journal: Journal::None, needed: None, fixed: true, ..Self::new(file, |_| None) }
+    }
+
+    /// In bytes, as a state wants it.
+    pub fn wanted_size(&self) -> u64 {
+        self.goal.as_ref().map(|g| g.size).or(self.size).unwrap_or(0)
+    }
+
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    /// Whoever was asked for something won't answer any more.
+    pub fn ask_again(&mut self) {
+        self.waits = None;
     }
 
     /// One that is here already.
@@ -249,7 +270,7 @@ impl Image {
                 Some(Ok(out))
             }
             Asked::Write { data, .. } => {
-                if self.broken.is_some() {
+                if self.broken.is_some() || self.fixed {
                     return Some(Err(()));
                 }
                 let keep = matches!(self.journal, Journal::Open(_));

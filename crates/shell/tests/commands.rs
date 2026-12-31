@@ -974,8 +974,8 @@ fn empty_disks() {
     assert!(d.world.data("/home/a.d64").starts_with("Mine"));
     assert_eq!(d.run("mkdisk -f a.d64"), "a.d64, 39k");
     assert!(d.world.data("/home/a.d64").starts_with("raw"));
-    d.world.room = 3 << 20;
-    for (line, says) in [("mkdisk Work.HDF 2M", "Work.HDF, 2.0M"), ("mkdisk b.hdf 300000", "b.hdf, 292k"), ("mkdisk c.hdf 4M", "mkdisk: ~/c.hdf: needs 4.0M, there is room for 731k")] {
+    d.world.room = (3 << 20) + (256 << 10);
+    for (line, says) in [("mkdisk Work.HDF 2M", "Work.HDF, 2.0M"), ("mkdisk b.hdf 300000", "b.hdf, 292k"), ("mkdisk mac.img 256k", "mac.img, 256k"), ("mkdisk c.hdf 4M", "mkdisk: ~/c.hdf: needs 4.0M, there is room for 731k")] {
         assert_eq!(d.run(line), says);
     }
     assert!(d.world.data("/home/Work.HDF") == "\0".repeat(2 << 20) && d.world.data("/home/b.hdf").len() == 585 * 512);

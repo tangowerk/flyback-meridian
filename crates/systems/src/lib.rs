@@ -570,6 +570,50 @@ systems! {
         functions: &[],
         layout: &[],
     };
+    // Its program is a file, `/apps/mac.app`: it needs the room of one. Started from the image of a hard disk or of a CD.
+    Mac: About {
+        name: "MAC",
+        title: "Macintosh Quadra 800",
+        folder: "mac",
+        app: false,
+        alone: false,
+        makes_code: true,
+        draws: false,
+        home: "",
+        shared: &[],
+        options: &[
+            Choice { name: "memory", values: &["16m", "32m", "64m"], standard: 1 },
+            Choice { name: "speed", values: &["quarter", "half", "full", "double"], standard: 2 },
+            // From the CD beside the hard disk: to put a system on it, or to repair one.
+            Choice { name: "start", values: &["disk", "cd"], standard: 0 },
+            // Soft: lines that are one point high flicker less on a TV set.
+            Choice { name: "picture", values: &["sharp", "soft"], standard: 0 },
+        ],
+        // The PC has files of the first kind, too: the folder tells.
+        endings: &[Ending { name: "IMG", disk: false, whole: false }, Ending { name: "HDA", disk: false, whole: false }, Ending { name: "ISO", disk: false, whole: false }, Ending { name: "TOAST", disk: false, whole: false }, Ending { name: "CDR", disk: false, whole: false }],
+        roms: &[Rom {
+            name: "ROM of a Quadra 800",
+            files: &["quadra800.rom", "f1acad13.rom", "f1acad13 - quadra 610,650,maybe 800.rom", "quadra 800.rom", "quadra650.rom", "mac.rom"],
+            size: 1 << 20,
+            sum: 0xa27e_9a3c_cc08_b235,
+            changed: true,
+            only: &[],
+        }],
+        // What of its memory has been used, packed.
+        state_kb: 8192,
+        zip_kb: 0,
+        // The PC's mode for all that is fine.
+        pictures: &[],
+        functions: &[
+            key("up", "Up", 0x52), key("down", "Down", 0x51), key("left", "Left", 0x50), key("right", "Right", 0x4F),
+            mouse("mouse", "Mouse", 0), key("command", "Command", 0xE3), key("option", "Option", 0xE2), key("ctrl", "Ctrl", 0xE0), key("shift", "Shift", 0xE1), key("space", "Space", 0x2C), key("return", "Return", 0x28),
+            key("esc", "Esc", 0x29), key("tab", "Tab", 0x2B), key("y", "Key Y", 0x1C), key("n", "Key N", 0x11), key("p", "Key P", 0x13), key("1", "Key 1", 0x1E), key("2", "Key 2", 0x1F),
+        ],
+        layout: &[
+            ("up", "up"), ("down", "down"), ("left", "left"), ("right", "right"), ("a", "command"), ("b", "option"), ("x", "space"), ("y", "return"), ("lb", "shift"), ("rb", "tab"),
+            ("rt", "mouse"), ("select", "esc"), ("start", "return"),
+        ],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, draws: false, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
@@ -654,7 +698,7 @@ impl System {
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian)
+        !matches!(self, System::NeoGeo | System::Pc | System::Mac | System::Radio | System::Weather | System::Meridian)
     }
 
     /// One that isn't built in and too large to come with every card and update: whoever wants it gets it as a package of its own.

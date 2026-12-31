@@ -309,10 +309,10 @@ const FILES: &[Command] = &[
     row("touch", "touch [-c] file ...", "make an empty file, if there is none")
         .options("-c  makes none")
         .examples("touch new.txt\ntouch a b c"),
-    row("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf")
+    row("mkdisk", "mkdisk [-f] file [name|size]", "an empty disk: d64, adf, hdf, img")
         .options("-f  replaces without asking")
-        .examples("mkdisk save.adf Games\nmkdisk work.hdf 20M")
-        .more(&["With a name it is formatted. Without one it is as out of the box: programs format it.", "hdf: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it, once: format drive dh0: name Work"]),
+        .examples("mkdisk save.adf Games\nmkdisk mac.img 500M")
+        .more(&["With a name it is formatted. Without one it is as out of the box: programs format it.", "hdf: a hard disk for the Amiga, 256k to 2000M. The Amiga formats it, once: format drive dh0: name Work", "img: the same for the Macintosh, in /games/mac beside the image of its system's CD. It starts from the CD, whose Drive Setup or HD SC Setup prepares the disk."]),
     row("hdimage", "hdimage [-f] [-s size] [-d dos.img] [-r program] folder|file.zip [file.img]", "a hard disk for the PC, from the folder of a DOS game")
         .options("-f  replaces without asking\n-s size  how large, as 100M; else as needed\n-d dos.img  where DOS comes from\n-r program  what starts the game")
         .examples("hdimage cave.zip\nhdimage -r play -s 100M cave my.img")

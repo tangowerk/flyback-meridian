@@ -92,9 +92,10 @@ fn starts_from(cd: File) {
     let state = q.save(Vec::new());
     println!("a state has {} KB", state.len() >> 10);
     let mut other = Quadra::new(&rom, 32 << 20, 40).unwrap();
-    assert!(!other.restore(&state), "without its disk");
-    other.attach(3, true, cd.metadata().unwrap().len() / 512);
-    assert!(other.restore(&state));
+    assert!(!other.restore(&state, &[None; 7]), "without its disk");
+    let mut drives = [None; 7];
+    drives[3] = Some((true, cd.metadata().unwrap().len() / 512));
+    assert!(other.restore(&state, &drives));
     for q in [&mut q, &mut other] {
         q.cpu.bus.adb.mouse(5, 5, false);
         run(q, &cd, 2, |_| false);

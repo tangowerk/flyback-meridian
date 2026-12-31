@@ -10,6 +10,7 @@ Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC. Game
 | `games/amiga` | ADF (also extended ones), SCP, IPF, HDF | `roms/amiga`: Kickstart 1.3, for example as `kick13.rom` |
 | `games/nes` | NES | none |
 | `games/neogeo` | a .zip for each game, as MAME has them | `roms/neogeo/neogeo.zip` |
+| `games/mac` | IMG or HDA, the image of a hard disk; ISO, TOAST or CDR, that of a CD | `roms/mac`: that of a Quadra 800, for example as `quadra800.rom` |
 | `games/pc` | IMG, the image of a hard disk | `roms/pc`: the image of a hard disk with DOS, for `hdimage` |
 
 Copy them to the card in a PC, or with [`scp`](network.md#from-a-pc). Folders in these folders are fine, and in each of them a `README.txt` says what it takes. A [USB disk](storage.md#usb-disks-and-sticks) or a
@@ -119,6 +120,19 @@ because of more than eight figures in a line), `sound` (`famicom` has deeper bas
 The PC has a 486, 16 MB, VGA, a Sound Blaster 16 and one hard disk, the image of which (`.img`) is the game: it goes into `games/pc`. `hdimage game.zip` makes one from a DOS game. For that the
 image of a hard disk with DOS has to be in `roms/pc`, 32 to 500 MB with FAT16: DOS isn't included, [FreeDOS](https://www.freedos.org) is free. *Settings*: `speed` (`286`, `386`, `486`, `full`) for games
 that are as fast as the processor, and `refresh`. It has no joystick: a controller presses the keys that most games use.
+
+## The Macintosh
+
+A Quadra 800, the fastest Macintosh with a processor of the 68k family: 68040 with FPU, 16, 32 or 64 MB, 640 by 480 points with up to 256 colours and more, stereo sound, a hard disk and CDs. It is a file of its own,
+`apps/mac.app`, and needs a Pi with 2 GB or more. Its ROM (1 MB, the one that begins with `F1ACAD13`) goes into `roms/mac`; neither that nor a system is included. System 7.1 to Mac OS 8.1 run on this machine.
+
+What is started is the image of its hard disk in `games/mac`: one of a whole disk, not of a single volume. The images of CDs beside it, up to four, are on the desktop as soon as that is there; so a game's CD goes into the same
+folder. To put a system on an empty image (`mkdisk /games/mac/disk.img 500M` makes one), have the system's CD as the first by its name beside it: as long as nothing is on the disk it starts from the CD. There *Drive Setup* or
+*HD SC Setup* prepares the disk. With the setting `start` at `cd` it does so later, too. The image of a CD can also be started by itself. What the machine writes is written to the image, and states bring back the disk of their time as
+with a PC.
+
+The key with the window is Command, as is the right Ctrl, and Alt is Option. Ctrl+Alt+Del is the switch at the back of the machine: choose *Shut Down* or *Restart* under *Special* instead whenever you can. *Settings*: `memory`, `speed`
+(for programs that are as fast as the processor), `start`, and `picture` (`soft`: lines that are one point high flicker less on a TV set).
 
 ## The Neo Geo
 

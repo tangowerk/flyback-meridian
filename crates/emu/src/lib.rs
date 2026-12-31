@@ -58,6 +58,7 @@ mod input;
 mod inside;
 pub mod lace;
 mod late;
+mod mac;
 mod meridian;
 mod neogeo;
 mod nes;
@@ -368,6 +369,7 @@ impl Core {
     /// As an app from a file: with more memory, if there is a large room for it.
     pub const PC: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY_OF_APP)?)), changes_in: |_| None, blank: |_| None };
     pub const PC_SMALL: Core = Core { load: |game, _, _| Ok(Box::new(pc::Pc::load(game, pc::MEMORY)?)), changes_in: |_| None, blank: |_| None };
+    pub const MAC: Core = Core { load: |game, roms, _| Ok(Box::new(mac::Mac::load(game, roms)?)), changes_in: |_| None, blank: |_| None };
     pub const RADIO: Core = Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None };
     pub const WEATHER: Core = Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None };
     pub const MERIDIAN: Core = Core { load: |_, _, _| Ok(Box::new(meridian::Meridian::load())), changes_in: |_| None, blank: |_| None };
@@ -389,7 +391,7 @@ pub fn built_in(system: System) -> Option<Core> {
         System::Viewer => Core::VIEWER,
         #[cfg(feature = "probe")]
         System::Probe => Core::PROBE,
-        System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian | System::Story => return None,
+        System::NeoGeo | System::Pc | System::Mac | System::Radio | System::Weather | System::Meridian | System::Story => return None,
     })
 }
 
@@ -397,7 +399,7 @@ pub fn built_in(system: System) -> Option<Core> {
 pub fn all(system: System) -> Option<Core> {
     match system {
         // They need more room, or the graphics chip.
-        System::NeoGeo | System::Meridian => None,
+        System::NeoGeo | System::Meridian | System::Mac => None,
         System::Pc => Some(Core::PC_SMALL),
         System::Radio => Some(Core::RADIO),
         System::Weather => Some(Core::WEATHER),

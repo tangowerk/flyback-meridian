@@ -377,12 +377,8 @@ fn states(mut d: Desk, random: &mut impl FnMut(u32) -> u32) {
     let state = d.q.save(vec![1, 2, 3]).split_off(3);
     let kinds = d.q.cpu.bus.scsi.drives.each_ref().map(|d| d.as_ref().map(|d| d.kind()));
     let mut other = Desk::new();
-    for (i, kind) in kinds.into_iter().enumerate() {
-        if let Some((is_cd, sectors)) = kind {
-            other.q.attach(i, is_cd, sectors);
-        }
-    }
-    assert!(other.q.restore(&state));
+    assert!(kinds == [None; 7] || !other.q.restore(&state, &[None; 7]));
+    assert!(other.q.restore(&state, &kinds));
     assert!(other.q.save(vec![]) == state);
     for _ in 0..std::env::var("QUADRA_DAMAGED").map_or(10, |n| n.parse().unwrap()) {
         let mut damaged = state.clone();
@@ -394,7 +390,7 @@ fn states(mut d: Desk, random: &mut impl FnMut(u32) -> u32) {
         if random(20) == 0 {
             damaged.truncate(random(state.len() as u32) as usize);
         }
-        if other.q.restore(&damaged) {
+        if other.q.restore(&damaged, &kinds) {
             other.q.run(TICKS / 100);
             if other.q.asked().is_some() {
                 other.q.answer(Some(vec![7; 512]));
@@ -402,7 +398,7 @@ fn states(mut d: Desk, random: &mut impl FnMut(u32) -> u32) {
             other.q.run(TICKS / 100);
             other.q.picture();
             other.q.save(vec![]);
-            assert!(other.q.restore(&state));
+            assert!(other.q.restore(&state, &kinds));
         } else {
             assert!(other.q.save(vec![]) == state, "changed, though refused");
         }

@@ -724,6 +724,7 @@ dependencies = [
  "luneo-beam-pc486",
  "luneo-beam-pictures",
  "luneo-beam-proto",
+ "luneo-beam-quadra",
  "luneo-beam-ringlet",
  "luneo-beam-scene",
  "luneo-beam-systems",

@@ -27,6 +27,7 @@ const IS_TOO: u8 = 0x12;
 /// Ticks between two pulses of the 60.15 Hz that everything in a Macintosh follows.
 const PULSE: u64 = 13_024;
 
+#[derive(Clone)]
 pub struct Board {
     /// How much of `mem` is RAM; then come the ROM and the picture's memory.
     ram: u32,
@@ -170,7 +171,7 @@ impl Board {
     }
 
     fn strange(&mut self, at: u32, size: u8, value: Option<u32>) {
-        if self.strange.len() < 100_000 {
+        if self.strange.len() < 1000 {
             self.strange.push((at, size, value));
         }
     }
