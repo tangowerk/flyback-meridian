@@ -223,6 +223,17 @@ fn a_cd_goes_out_and_comes_back() {
     assert_eq!(d.end(), 0);
 }
 
+/// Apple's driver only comes back to a drive that has said who has made it, also while it is empty.
+#[test]
+fn an_empty_drive_says_who_has_made_it() {
+    let mut d = Desk::new();
+    d.q.attach(3, true, 0);
+    assert_eq!((d.command(3, &[0; 6]).0, d.end()), (3, 2));
+    d.command(3, &[0x1A, 0, 0x30, 0, 36, 0]);
+    assert_eq!(d.fetch(36)[14..36], *b"APPLE COMPUTER, INC   ");
+    assert_eq!(d.end(), 0);
+}
+
 #[test]
 fn what_is_kept_comes_back() {
     let mut d = Desk::new();

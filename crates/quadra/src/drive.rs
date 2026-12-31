@@ -124,6 +124,12 @@ impl Drive {
                 }
                 Next::Done(GOOD)
             }
+            // Apple's driver asks an empty drive, too, who has made it, and never comes back to one that doesn't say so.
+            0x15 => if c[4] == 0 { Next::Done(GOOD) } else { Next::Take(c[4] as usize) },
+            0x1A => match self.pages(c[2] & 0x3F) {
+                Some(data) => Self::cut(data, c[4] as usize),
+                None => self.fail(NO_FIELD),
+            },
             _ if is_empty => self.fail(NOT_READY),
             0x00 | 0x2F | 0x04 | 0x07 => Next::Done(GOOD),
             0x25 => {
@@ -140,11 +146,6 @@ impl Drive {
                 Some((_, 0)) => Next::Done(GOOD),
                 Some((_, n)) => Next::Take(n as usize * SECTOR),
                 None => self.fail(NO_PLACE),
-            },
-            0x15 => if c[4] == 0 { Next::Done(GOOD) } else { Next::Take(c[4] as usize) },
-            0x1A => match self.pages(c[2] & 0x3F) {
-                Some(data) => Self::cut(data, c[4] as usize),
-                None => self.fail(NO_FIELD),
             },
             0x43 if self.is_cd => {
                 // Which list: newer drives have it in the third byte, older ones in the last.
