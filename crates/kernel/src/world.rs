@@ -164,12 +164,9 @@ const OPEN: &str = "open";
 /// The apps that start without a file, as if they were files.
 const APPS: &str = "apps";
 
-fn is_game(name: &str) -> bool {
-    System::is_known(name)
-}
-
-fn with_kind(mut entry: Entry) -> Entry {
-    if entry.kind == Kind::File && is_game(&entry.name) {
+/// `of`: the system in whose folder it is.
+fn with_kind(mut entry: Entry, of: Option<System>) -> Entry {
+    if entry.kind == Kind::File && System::is_known_in(of, &entry.name) {
         entry.kind = Kind::Game;
     }
     entry
@@ -527,7 +524,8 @@ impl World for Turn<'_> {
                     None => Vec::new(),
                 };
                 list.map(|list| {
-                    let mut list: Vec<Entry> = list.into_iter().map(|f| with_kind(f.entry)).collect();
+                    let of = System::of_place(path);
+                    let mut list: Vec<Entry> = list.into_iter().map(|f| with_kind(f.entry, of)).collect();
                     if path.split('/').find(|f| !f.is_empty()).is_some_and(|f| f.eq_ignore_ascii_case("saves")) {
                         // Beam makes them with short names only, which are in capitals on a card.
                         list.iter_mut().filter(|e| !e.name.contains(char::is_lowercase)).for_each(|e| e.name.make_ascii_lowercase());
@@ -614,7 +612,7 @@ impl World for Turn<'_> {
                     let all = ready!(self.in_zip(file))?;
                     return Poll::Ready(member(&all, file, name).map(zipped::entry).ok_or(Fault::NotFound));
                 }
-                found.map(|f| with_kind(f.entry))
+                found.map(|f| with_kind(f.entry, System::of_place(path)))
             }
             Place::Open => Ok(folder(OPEN)),
             Place::Apps => Ok(folder(APPS)),
@@ -1166,7 +1164,7 @@ impl World for Turn<'_> {
 
     fn menus(&self) -> Menus {
         let app = |s: &System| App { folder: s.folder(), title: s.about().title, for_files: s.is_for_files() };
-        let mut menus = Menus { apps: System::every().filter(|s| s.about().app && self.shelf.has_app(*s)).map(|s| app(&s)).collect(), ..Menus::default() };
+        let mut menus = Menus { apps: System::every().filter(|s| (s.about().app || s.about().alone) && self.shelf.has_app(*s)).map(|s| app(&s)).collect(), ..Menus::default() };
         if let Some(system) = self.play.system() {
             let is_app = system.about().app;
             menus.app = is_app.then(|| app(&system));

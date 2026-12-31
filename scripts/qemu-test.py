@@ -103,6 +103,9 @@ def run(name, kernel, until, after=None, extra=(), network=True):
                 end = time.monotonic() + timeout
                 while log.count(text.encode()) < count and qemu.poll() is None and time.monotonic() < end:
                     time.sleep(0.02)
+                if qemu.poll() is not None:
+                    # Its last words may still be on their way.
+                    reader.join(5)
                 return log.count(text.encode()) >= count
 
             wait.log = lambda: log.decode(errors="replace")
@@ -607,7 +610,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("https", "neogeo", "pc", "radio", "weather", "ringlet")}
+        all_of_it = {f"{name}.app" for name in ("https", "neogeo", "pc", "radio", "vectrex", "weather", "ringlet")}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -4463,6 +4466,131 @@ def test_neogeo():
             check_card(NEOGEO_CARD)
 
 
+VECTREX_CARD = ROOT / "target/test-vectrex-card.img"
+
+
+def vectrex(turn, qmp_path, wait, port):
+    """A machine that comes as a file and has a game in its ROM: that starts without a file. A stick counts as far as it is pushed. The second time all goes on."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    _, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def sees(what, line, good, timeout=30):
+        end = time.monotonic() + timeout
+        while True:
+            before = wait.log().count(f"WORLD {line} = ")
+            ask(line, "")
+            answers = re.findall(re.escape(f"WORLD {line} = ") + r'Ok\("(.*?)\\?"\)', wait.log())
+            if len(answers) > before and good(answers[-1]):
+                return answers[-1]
+            assert time.monotonic() < end, f"{what}: {answers[-1:]}"
+            time.sleep(0.3)
+
+    def shows(what):
+        """Lines on black, in a picture of the TV set."""
+        end = time.monotonic() + 30
+        while True:
+            screenshot(qmp_path, "qemu-vectrex")
+            _, size, _, data = (ROOT / "target/qemu-vectrex.ppm").read_bytes().split(b"\n", 3)
+            lit = sum(p[1] > 0x80 for p in (dot(data, i) for i in range(len(data) // 3))) * 3 / len(data)
+            dark = sum(max(dot(data, i)) < 0x18 for i in range(len(data) // 3)) * 3 / len(data)
+            if size == b"720 576" and 0.0005 < lit < 0.05 and dark > 0.9:
+                return
+            assert time.monotonic() < end, f"{what}: {size}, {lit}, {dark}"
+            time.sleep(0.2)
+
+    probe, seen = "/games/vectrex/Probe.vec", "peek|/vectrex/memory|51329"
+    if turn == 0:
+        for path in (probe, "/games/vectrex/Plain.bin"):
+            ask(f"start|{path}", 'Err(Other("vectrex.app is missing: update Beam again, or copy it into /apps"))')
+        # Anything has this ending: only in its folder it is a game.
+        ask("list|/games/vectrex", "")
+        listed = wait.log().rsplit("WORLD list|/games/vectrex = ", 1)[1].split("\n")[0]
+        assert "Plain.bin:Game:" in listed and "Probe.vec:Game:" in listed, listed
+        ask("entry|/games/Plain.bin", 'Ok("Entry { name: \\"Plain.bin\\", kind: File')
+        return
+    if turn == 1:
+        ask("start|/apps/vectrex", 'Err(Other("')
+        assert wait("Vectrex ROM"), "nothing said"
+        return
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    ask("start|/apps/vectrex", 'Ok("done")')
+    counter = lambda: int(sees("the game in the ROM", "peek|/vectrex/memory|51328", lambda text: True)[:2], 16)
+    first = counter()
+    sees("the game in the ROM", "peek|/vectrex/memory|51328", lambda text: int(text[:2], 16) != first)
+    shows("the game in the ROM")
+    ask(f"start|{probe}", 'Ok("done")')
+    # Buttons, whose lines are low, and the way of the stick: to the right, up.
+    sees("nothing held", seen, lambda text: text[:6] == "ff0000", 60)
+    shows("a cartridge")
+    press("^x")
+    sees("the first button", seen, lambda text: text[:6] == "fe0000")
+    press("^", "^2:b")
+    sees("the last one of the second player", seen, lambda text: text[:6] == "7f0000")
+    press("^2:", "^right")
+    sees("the cross", seen, lambda text: text[:6] == "ff0100")
+    press("^up+left")
+    sees("the cross", seen, lambda text: text[:6] == "ffff01")
+    press("^,20000,-30000,0,0,0,0")
+    sees("the stick", seen, lambda text: text[:6] == "ff0101")
+    # A little: no direction for others.
+    press("^,0,9000,0,0,0,0")
+    sees("the stick, pushed a little", seen, lambda text: text[:6] == "ff0000")
+    press("^", "_07")
+    sees("a key", seen, lambda text: text[:6] == "fb0000")
+    press("_-07")
+    if turn == 2:
+        # Going back. A picture of later needs more time than there is here: it is only asked for.
+        time.sleep(3)
+        press("[e2+4b", "@1", "]4b+e2")
+        assert wait("back: "), "it doesn't go back"
+
+        def option(name, place, value):
+            """By its place in the list; whether that is the value meant is asked for."""
+            ask(f"option|{name}|{place}", 'Ok("done")')
+            sees(name, "options|", lambda text: f"{name} {value}" in text.split(" | "))
+
+        option("run-ahead", 2, "1")
+        option("run-ahead", 1, "off")
+        for name, place, value, size in (("mode", 2, "288p50", b"720 288"), ("mode", 0, "576i50", b"720 576"), ("top", 1, "left", b"720 576"), ("foil", 2, "green", b"720 576")):
+            option(name, place, value)
+            begun = wait.log().count("it has begun ")
+            ask("reset|", 'Ok("done")')
+            assert wait("it has begun ", begun + 1, 60), f"no start with {name} {value}"
+            end = time.monotonic() + 30
+            while True:
+                screenshot(qmp_path, "qemu-vectrex")
+                _, is_size, _, data = (ROOT / "target/qemu-vectrex.ppm").read_bytes().split(b"\n", 3)
+                red, green = (max(data[i::3]) for i in (0, 1))
+                # The picture from before the reset is white.
+                if is_size == size and green > 0xC0 and (name != "foil" or 2 * red < green):
+                    break
+                assert time.monotonic() < end, f"{name} {value}: {is_size}, red {red}, green {green}"
+                time.sleep(0.2)
+
+
+def test_vectrex():
+    make_card(VECTREX_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (games := pathlib.Path(tmp, "games/vectrex")).mkdir(parents=True)
+        (roms := pathlib.Path(tmp, "roms/vectrex")).mkdir(parents=True)
+        shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games / "Probe.vec")
+        shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games / "Plain.bin")
+        shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games.parent / "Plain.bin")
+        shutil.copy(ROOT / "crates/vectrex/programs/rom.bin", roms / "vectrex.rom")
+        for turn in range(4):
+            bring = [[games.parent], None, [roms.parent], []][turn]
+            if bring is None:
+                bring_app(VECTREX_CARD, "vectrex")
+            elif bring:
+                subprocess.run(["mcopy", "-s", "-i", f"{VECTREX_CARD}@@1048576", *bring, "::"], check=True)
+            log = run(f"vectrex {turn}", "systems", "ready", functools.partial(vectrex, turn), ("-drive", f"if=sd,format=raw,file={VECTREX_CARD}"))
+            assert "PANIC" not in log and "EXCEPTION" not in log
+            assert (", goes on\n" in log) == (turn == 3), "it began anew"
+            check_card(VECTREX_CARD)
+
+
 ZIPS_CARD = ROOT / "target/test-zips-card.img"
 HARD_ZIPPED = 3 << 20
 
@@ -6439,7 +6567,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | https.app is missing: ')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | https.app, vectrex.app are missing: ')
     ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
@@ -6588,7 +6716,7 @@ def other_beams(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | strange.app has another app in it | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | https.app, neogeo.app, pc.app are missing: update Beam again, or copy them into /apps")')
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | https.app, neogeo.app, pc.app, vectrex.app are missing: update Beam again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
@@ -6615,8 +6743,8 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: https.app, neogeo.app, pc.app, radio.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("https.app, neogeo.app, pc.app, radio.app, weather.app are missing: ')
+    assert wait("apps: https.app, neogeo.app, pc.app, radio.app, vectrex.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("https.app, neogeo.app, pc.app, radio.app, vectrex.app, weather.app are missing: ')
     for path, name in (("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Beam again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')
@@ -9288,7 +9416,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -9306,7 +9434,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}

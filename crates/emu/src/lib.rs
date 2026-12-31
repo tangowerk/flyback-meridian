@@ -71,6 +71,7 @@ pub mod rewind;
 mod ringlet;
 mod rom;
 pub mod state;
+mod vectrex;
 mod viewer;
 mod weather;
 
@@ -382,6 +383,7 @@ impl Core {
     pub const RADIO: Core = Core { load: |game, _, _| Ok(Box::new(radio::Radio::load(game)?)), changes_in: |_| None, blank: |_| None };
     pub const WEATHER: Core = Core { load: |_, _, _| Ok(Box::new(weather::Weather::load())), changes_in: |_| None, blank: |_| None };
     pub const MERIDIAN: Core = Core { load: |_, _, _| Ok(Box::new(meridian::Meridian::load())), changes_in: |_| None, blank: |_| None };
+    pub const VECTREX: Core = Core { load: |game, roms, _| Ok(Box::new(vectrex::Vectrex::load(game, roms)?)), changes_in: |_| None, blank: |_| None };
     #[cfg(feature = "probe")]
     pub const PROBE: Core = Core { load: |game, _, _| Ok(Box::new(probe::Probe::load(game)?)), changes_in: |_| None, blank: |_| None };
 }
@@ -413,6 +415,7 @@ pub fn all(system: System) -> Option<Core> {
         System::Pc => Some(Core::PC_SMALL),
         System::Radio => Some(Core::RADIO),
         System::Weather => Some(Core::WEATHER),
+        System::Vectrex => Some(Core::VECTREX),
         system => built_in(system),
     }
 }

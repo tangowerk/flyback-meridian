@@ -1,6 +1,6 @@
 # Games
 
-Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC. Games, system ROMs and DOS are not included. For text adventures, Zork among them, see [stories.md](stories.md).
+Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex and a DOS PC. Games, system ROMs and DOS are not included. For text adventures, Zork among them, see [stories.md](stories.md).
 
 ## Where they go
 
@@ -10,12 +10,13 @@ Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo and a DOS PC. Game
 | `games/amiga` | ADF (also extended ones), SCP, IPF, HDF | `roms/amiga`: Kickstart 1.3, for example as `kick13.rom` |
 | `games/nes` | NES | none |
 | `games/neogeo` | a .zip for each game, as MAME has them | `roms/neogeo/neogeo.zip` |
+| `games/vectrex` | VEC, BIN, GAM | `roms/vectrex`: `exec_rom.bin` or `vectrex.rom` |
 | `games/pc` | IMG, the image of a hard disk | `roms/pc`: the image of a hard disk with DOS, for `hdimage` |
 
 Copy them to the card in a PC, or with [`scp`](network.md#from-a-pc). Folders in these folders are fine, and in each of them a `README.txt` says what it takes. A [USB disk](storage.md#usb-disks-and-sticks) or a
 [share in the network](storage.md#storage-in-the-network) with such folders is in the list, too.
 
-The ROMs are known by their contents, so any name will do; changed ones for the C64 need the names in the table. What is missing or wrong is said when a game starts.
+The ROMs are known by their contents, so any name will do; changed ones for the C64 and the Vectrex need the names in the table. What is missing or wrong is said when a game starts.
 
 *Games* in the menu *Apps* shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 
@@ -55,7 +56,7 @@ beginning. There are eight more places for states of your own (in the menu, or w
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
 Alt+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
-where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
+where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute, a Vectrex 40 seconds or more; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 If an emulator crashes or hangs (it has five seconds to answer), Beam ends it and tells why in the shell; Enter starts the game again from its last state.
@@ -76,7 +77,7 @@ one field later (20 ms). With fast forward and back only one half is shown, each
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
 last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [lag.md](lag.md) has the numbers, and how to measure them.
 
-*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES or the Neo Geo answer sooner: the picture shown is the one that will be there one or two
+*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES, the Neo Geo or the Vectrex answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
 disks are those of the game itself, which doesn't notice. It is off until somebody wants it, for this game or, one row below, for all games of the system, and it holds at once. It is work: if a
 game leaves no time for it, the screen says so, and it stays off until the next start. While a PC records there is none.
@@ -149,3 +150,24 @@ that are as fast as the processor, and `refresh`. It has no joystick: a controll
 It is a file of its own, `apps/neogeo.app` on the card: the image has it, and updates bring it. Put the board's BIOS as `roms/neogeo/neogeo.zip` (the set that MAME uses; it isn't included, and a message says what is missing)
 on the card, and the games into `games/neogeo`, each in its .zip with one file for each chip. It needs a Pi with 2 GB or more. The whole cartridge is unpacked at the start, a large one takes some seconds. The buttons of the
 controller are A to D, Start is start, Select puts in a coin; on a keyboard Z, X, C and V, Enter and 5. The setting *board* chooses the country. Cartridges whose chips are encrypted don't run yet and say so.
+
+## The Vectrex
+
+A Vectrex has no lines and no dots: its beam draws the figures themselves. Beam computes that beam, with the voltages of its two integrators, what they drift and how late the switches open, and lays the light of it over the lines of
+the TV set. Where it was slow or came twice it is brighter; it glows, and fades as phosphor does. It is a file of its own, `apps/vectrex.app` on the card: the image has it, and updates bring it.
+
+The machine's ROM has to be in `roms/vectrex`, 8192 bytes; it isn't included. A game is in it, which runs without a file: *Vectrex* in the menu *Apps*, or `vectrex` in the shell. Cartridges go into `games/vectrex`, also those of
+64 KB with two banks. Games for the 3D glasses don't run: they wait for them, and the screen stays dark.
+
+The left stick of a controller counts as far as it is pushed, the cross is a stick pushed to its end. The four buttons are, from the left: X, Y, A and B. On a keyboard the arrows are the stick, and A, S, D and F, or 1 to 4, the buttons. Two can play.
+
+| *Settings* | |
+|---|---|
+| `mode` | `576i50` has the finest lines, but what lies flat flickers a little, as everything does with 50 half pictures; `480i60` flickers less. `288p50` and `240p60` stand still and are coarser |
+| `top` | for a TV set that lies on its side: `left` or `right` is where the top of the picture is then. All of the picture is larger by a quarter |
+| `beam` | `fine`, `normal`, `wide` |
+| `glow`, `afterglow` | how much light is around the lines, and how long it stays |
+| `foil` | the colour of a foil in front of the glass, as each game had one: `blue`, `green`, `yellow`, `orange`, `red`, `violet` |
+| `light-pen` | `on`: a pen that is moved with the mouse. A small cross shows where it is; it takes the place of the fourth button of player 2 |
+
+Over HDMI all 576 lines are shown at once.

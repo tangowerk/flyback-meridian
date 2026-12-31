@@ -44,6 +44,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "vectrex"
+test = false
+bench = false
+
+[[bin]]
 name = "viewer"
 test = false
 bench = false
@@ -79,6 +84,10 @@ panic = "abort"
 
 # The chips of the Neo Geo, on a Pi: 2.8 ms a picture instead of 3.1, for 24 KB.
 [profile.release.package.luneo-beam-neogeo]
+opt-level = 3
+
+# Every cycle of a beam.
+[profile.release.package.luneo-beam-vectrex]
 opt-level = 3
 
 # As in the kernel, or the profile wouldn't fit (scripts/apps.sh, which builds crates/emu at this level, too, for the apps that have one).

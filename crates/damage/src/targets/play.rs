@@ -19,6 +19,7 @@ pub const ALL: &[Target] = &[
     Target { name: "amiga", seeds: || seeds(&AMIGA), run: |d| play(&AMIGA, d), longest: 9 * KB, memory: GUEST, cases: 20 },
     Target { name: "pc", seeds: || seeds(&PC), run: |d| play(&PC, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "neogeo", seeds: || seeds(&NEOGEO), run: |d| play(&NEOGEO, d), longest: 4 * KB, memory: LARGE, cases: 20 },
+    Target { name: "vectrex", seeds: || seeds(&VECTREX), run: |d| play(&VECTREX, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "player", seeds: || seeds(&PLAYER), run: |d| play(&PLAYER, d), longest: 14 * KB, memory: GUEST, cases: 40 },
 ];
 
@@ -68,6 +69,7 @@ static NEOGEO: LazyLock<Vec<Sample>> = LazyLock::new(|| {
     let (a, b) = (end(&game), end(&board));
     vec![sample(System::NeoGeo, "a.zip", game, &[a, 0..400]), sample(System::NeoGeo, "neogeo.zip", board, &[b, 0..400])]
 });
+static VECTREX: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Vectrex, &[0..KB]));
 static PLAYER: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Player, &[ALL_OF_IT]));
 
 /// Which one, what else happens to it, and its parts.
@@ -175,7 +177,7 @@ mod tests {
 
     #[test]
     fn the_examples_start() {
-        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &PLAYER] {
+        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &VECTREX, &PLAYER] {
             for (s, seed) in all.iter().zip(seeds(all)) {
                 let begin = std::time::Instant::now();
                 assert!(crate::memory::most(|| play(all, &seed)).1 < GUEST, "{}", s.name);

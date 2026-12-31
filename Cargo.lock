@@ -898,6 +898,7 @@ dependencies = [
  "luneo-beam-term",
  "luneo-beam-tty",
  "luneo-beam-tune",
+ "luneo-beam-vectrex",
  "luneo-beam-web",
  "luneo-beam-ym2610",
  "luneo-beam-zip",
@@ -919,6 +920,7 @@ dependencies = [
  "luneo-beam-proto",
  "luneo-beam-systems",
  "luneo-beam-tune",
+ "luneo-beam-zip",
  "lz4_flex 0.14.2",
  "sunset-chacha",
 ]
@@ -1272,6 +1274,13 @@ dependencies = [
 [[package]]
 name = "luneo-beam-usb"
 version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-vectrex"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "luneo-beam-video"
