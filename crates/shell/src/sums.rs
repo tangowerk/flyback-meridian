@@ -19,7 +19,7 @@ const PIECE: usize = 32 << 10;
 const AT_ONCE: usize = 4096;
 
 /// By an old recipe: good to see whether a file came over whole, and for nothing where somebody means harm.
-struct Md5 {
+pub struct Md5 {
     state: [u32; 4],
     rest: Vec<u8>,
     len: u64,
@@ -34,7 +34,7 @@ const SINES: [u32; 64] = [
 ];
 
 impl Md5 {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self { state: [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476], rest: Vec::new(), len: 0 }
     }
 
@@ -55,7 +55,7 @@ impl Md5 {
         state.iter_mut().zip([a, b, c, d]).for_each(|(s, n)| *s = s.wrapping_add(n));
     }
 
-    fn update(&mut self, mut data: &[u8]) {
+    pub fn update(&mut self, mut data: &[u8]) {
         self.len += data.len() as u64;
         if !self.rest.is_empty() {
             let (first, rest) = data.split_at(data.len().min(64 - self.rest.len()));
@@ -71,7 +71,7 @@ impl Md5 {
         self.rest.extend(rest);
     }
 
-    fn finish(mut self) -> Vec<u8> {
+    pub fn finish(mut self) -> Vec<u8> {
         let bits = self.len * 8;
         self.rest.push(0x80);
         self.rest.resize((self.rest.len() + 8).next_multiple_of(64) - 8, 0);
@@ -153,8 +153,12 @@ impl Sum {
             }
             Self::Old(sum, len) => return format!("{sum:05} {:5}", len.div_ceil(1024)),
         };
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
+        hex(&bytes)
     }
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 async fn of_file(ctx: &Ctx, kind: Kind, file: &Found) -> Res<String> {

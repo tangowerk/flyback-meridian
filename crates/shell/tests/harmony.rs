@@ -30,7 +30,7 @@ const TELLS: At = At::Typed("only tells something, for who wants to know more");
 fn at(command: &str) -> At {
     use At::*;
     match command {
-        "about" | "help" | "ls" | "cd" | "dial" | "gopher" | "news" | "receive" | "go" | "mc" => Line,
+        "about" | "help" | "ls" | "cd" | "dial" | "get" | "gopher" | "news" | "receive" | "go" | "mc" => Line,
         "columns" => Line,
         "stop" => Page(Sheet::Open),
         "kill" | "open" | "ps" => Page(Sheet::Open),

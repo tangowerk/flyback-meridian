@@ -2,11 +2,12 @@
 //! there would speak with the shell in its place. With whom it may speak is in `ways`.
 
 use super::{Favour, STORY, talk::{Job, State, Tell}};
-use crate::{gopher::PICTURE, parse, path, program::{is_state, seen_from}, safe, work::Port};
+use crate::{get::{FOLDERS, SCRATCH}, gopher::PICTURE, parse, path, program::{is_state, seen_from}, safe, work::Port};
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use beam_app::reach;
 use luneo_beam_classic::ftp::{Address, known};
 use luneo_beam_home::{Entry, Fault, Kind as Sort, Way, places};
+use luneo_beam_systems::System;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deed {
@@ -72,6 +73,7 @@ impl Leave {
             "cpio" => (Kind::Packs, &[]),
             "gopher" | "gemini" => (Kind::Saves, &[places::GOPHER, places::GEMINI]),
             "news" => (Kind::Saves, &[places::NEWS, places::NEWS_READ, places::NEWS_DRAFT]),
+            "get" => (Kind::Saves, &[places::SOURCES]),
             "ftp" => (Kind::Carries, &[]),
             "irc" => (Kind::Own, &[places::IRC]),
             STORY => (Kind::Own, &[crate::story::FOLDER]),
@@ -215,7 +217,11 @@ impl Leave {
     /// Not all it has written: that may have been there before.
     fn is_scratch(&self, path: &str) -> bool {
         let is_picture = || path::behind(path, PICTURE).is_some_and(|rest| rest.is_empty() || rest.strip_prefix('.').is_some_and(|ending| crate::gopher::PICTURES.iter().any(|p| p.1 == ending)));
-        matches!(self.command, "gopher" | "gemini") && (is_picture() || is_beside(path, PICTURE))
+        match self.command {
+            "gopher" | "gemini" => is_picture() || is_beside(path, PICTURE),
+            "get" => path::same(path, SCRATCH) || is_beside(path, SCRATCH),
+            _ => false,
+        }
     }
 
     /// Whether something may be written there.
@@ -231,6 +237,11 @@ impl Leave {
             Kind::Asks | Kind::Own => false,
             Kind::Saves | Kind::Carries => !is_beams(path) && !reach::is_short(path) && !leads(path) && self.may_touch(path),
         }
+    }
+
+    /// Where `get` puts what it loads, and may make folders.
+    fn is_for_games(&self, path: &str) -> bool {
+        self.command == "get" && FOLDERS.iter().any(|f| path::inside(path, f).is_some()) && !is_kept(path) && !reach::is_short(path)
     }
 
     fn is_below(&self, path: &str) -> bool {
@@ -284,6 +295,7 @@ impl Leave {
             (Kind::Own | Kind::Saves, Deed::Look | Deed::Folder) if on_the_way() => true,
             // Somebody has started it with this file.
             (Kind::Own, Deed::Look | Deed::Read) => self.command == STORY && self.named.first().is_some_and(|n| path::same(n, path)),
+            (Kind::Saves, Deed::Folder) => self.is_for_games(path) || self.command == "get" && path::same(path, path::parent(SCRATCH)),
             (Kind::Own, _) | (_, Deed::Folder) => false,
             (Kind::Saves | Kind::Carries, Deed::Look) => !is_beams(path),
             (Kind::Saves, Deed::Read) => self.is_scratch(path),
@@ -313,7 +325,7 @@ impl Leave {
             Way::Udp(None) | Way::Tcp(_) => true,
             Way::Trust { .. } => matches!(self.command, "gopher" | "gemini"),
             Way::Private { .. } => matches!(self.command, "news" | "irc" | "ftp"),
-            Way::Tls { .. } => self.command == "art",
+            Way::Tls { .. } => matches!(self.command, "art" | "get"),
             _ => false,
         }
     }
@@ -326,6 +338,9 @@ impl Leave {
     pub fn favour(&self, what: &Favour) -> bool {
         match (self.command, what) {
             ("news", Favour::Edit(path)) => path == places::NEWS_DRAFT,
+            ("get", Favour::Edit(path)) => path == places::SOURCES,
+            // The shell asks before it does that.
+            ("get", Favour::Launch(path)) => self.is_for_games(path) && path::whole("/", path) == *path && System::of_path(path).is_some_and(|s| !s.is_text()),
             // A picture, and never what else is there.
             ("gopher" | "gemini", Favour::Launch(path)) => path.starts_with(PICTURE) && path != PICTURE && !path.ends_with('~') && self.is_scratch(path),
             ("gopher" | "gemini", Favour::Telnet { .. }) => true,
@@ -335,7 +350,7 @@ impl Leave {
 
     /// With the whole screen, and the keys.
     fn has_screen(&self) -> bool {
-        matches!(self.command, "gopher" | "gemini" | "news" | "irc" | STORY)
+        matches!(self.command, "gopher" | "gemini" | "news" | "irc" | "get" | STORY)
     }
 
     pub fn tell(&self, tell: &Tell) -> bool {

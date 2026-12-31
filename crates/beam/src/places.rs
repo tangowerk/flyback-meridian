@@ -38,6 +38,8 @@ pub const NEWS: &str = "/home/news.txt";
 pub const NEWS_READ: &str = "/home/.newsrc";
 pub const NEWS_DRAFT: &str = "/home/article.txt";
 pub const IRC: &str = "/home/irc.txt";
+/// Where else programs are looked for.
+pub const SOURCES: &str = "/home/sources.txt";
 /// An address in the network that somebody has set, and a name. Without it both are as config.txt and the network say.
 pub const NETWORK: &str = "/system/network";
 /// What apps may do: `weather yes`.

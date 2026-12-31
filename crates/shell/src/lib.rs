@@ -32,6 +32,7 @@ mod edit;
 pub mod errand;
 mod expand;
 mod fetch;
+mod get;
 mod filters;
 mod format;
 mod ftp;

@@ -71,7 +71,7 @@ scp game.nes ADDRESS:/games/nes/
 | [Menu bar and screen](docs/screen.md) | for a mouse, a keyboard, a controller or a remote. Place and size of the picture, test images, effects over HDMI |
 | [Apps](docs/programs.md) | music (XM, MOD, SID), web radio, pictures, clock and weather, Ringlet, and the film from above. [Write one yourself](docs/apps.md) |
 | [Storage](docs/storage.md) | USB disks and sticks with FAT and exFAT, shares of a NAS or PC as folders, a start without an SD card |
-| [Network](docs/network.md) | SSH and SFTP from a PC and to others, BBS systems with the letters of a C64, an Amiga or a PC |
+| [Network](docs/network.md) | SSH and SFTP from a PC and to others, BBS systems with the letters of a C64, an Amiga or a PC, [programs](docs/get.md) from the Internet Archive and other places |
 | [Controllers](docs/controller.md) | two players, each button as you like it, autofire; some without a cable |
 | [An AI at the keys](docs/mcp.md) | `beam-mcp`, an MCP server for your PC: Claude Code or another client sees the picture, presses keys and uses the shell. Any key at the TV set goes first |
 | [Videos](docs/record.md) | `beam-record` records on a PC what is on the screen, pixel by pixel and without a camera |

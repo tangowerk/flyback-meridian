@@ -513,6 +513,19 @@ static PULL: [u16; 10] = drawn([
     "...####...",
     "....##....",
 ]);
+/// A glass to look for something.
+static FIND: [u16; 10] = drawn([
+    "..####....",
+    ".#....#...",
+    "#......#..",
+    "#......#..",
+    "#......#..",
+    "#......#..",
+    ".#....##..",
+    "..####.##.",
+    "........##",
+    ".........#",
+]);
 static CALL: [u16; 10] = drawn([
     ".##.......",
     "####......",
@@ -856,6 +869,7 @@ pub(crate) fn of_sign(sign: Sign) -> Option<Icon> {
         Sign::Port => &PORT,
         Sign::Pull => &PULL,
         Sign::App => &APP,
+        Sign::Find => &FIND,
         Sign::Call => &CALL,
         Sign::Gopher => &GOPHER,
         Sign::News => &NEWS,

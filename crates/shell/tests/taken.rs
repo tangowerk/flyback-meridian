@@ -10,7 +10,7 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 const WORKS: Step = Step::Works { us: 0 };
 /// With a server in the network at home, and with one out there.
-const HOME: [&str; 7] = ["gopher 192.168.7.9", "gemini 192.168.7.9", "news 192.168.7.9", "ftp 192.168.7.9", "irc 192.168.7.9", "finger x@192.168.7.9", "art http://192.168.7.9/x"];
+const HOME: [&str; 8] = ["gopher 192.168.7.9", "gemini 192.168.7.9", "news 192.168.7.9", "ftp 192.168.7.9", "irc 192.168.7.9", "finger x@192.168.7.9", "art http://192.168.7.9/x", "get -l http://192.168.7.9/x.prg"];
 
 /// Whoever is called picks up and says nothing. The server for names knows `nas.example` at home and `far.example` out there.
 #[derive(Default)]
@@ -382,6 +382,32 @@ fn telnet_is_asked_for() {
     d.world.net = Box::new(Quiet { called: called.clone(), ..Quiet::default() });
     taken(&mut d, "gopher 192.168.7.9", telnet());
     assert!(d.last().contains("8.8.8.8") && called.borrow().is_empty(), "{}", d.last());
+}
+
+/// What `get` has loaded is only started once somebody has said yes to the shell itself, and only a game where games are. Folders it makes there, and nowhere else.
+#[test]
+fn what_get_may_do() {
+    let launch = |path: &str| asks(vec![Ask::Favour(Favour::Launch(path.into()))]);
+    let line = HOME[7];
+    for path in ["/home/x.prg", "/games/../home/x.prg", "/games/x", "/games/x.z5", "/games/autoexec.sh", "/games/PROGRA~1.PRG", "/home/bin/x.prg", "/apps/player"] {
+        assert!(taken(&mut desk(), line, launch(path)).0.contains("says what it shouldn't"), "{path}");
+    }
+    let mut d = desk();
+    d.world.put("/games/x.prg", Kind::Game, b"");
+    taken(&mut d, line, launch("/games/x.prg"));
+    assert!(d.last().contains("Start x.prg now?") && d.world.started.is_empty(), "{}", d.last());
+    d.run("n");
+    assert!(d.world.started.is_empty());
+    taken(&mut d, line, launch("/games/x.prg"));
+    d.run("s");
+    assert_eq!(d.world.started, ["/games/x.prg"]);
+    let mut d = desk();
+    let folders = ["/games/new", "/games/new/x", "/music", "/home/x", "/home/bin/x", "/saves/x", "/x", "/games/AB~1", "/system/x"];
+    let (_, heard) = taken(&mut d, line, asks(folders.iter().map(|f| Ask::MakeFolder(String::from(*f))).collect()));
+    assert_eq!(heard.iter().map(is_done).collect::<Vec<_>>(), [true, true, true, false, false, false, false, false, false], "{heard:?}");
+    for line in &HOME[..7] {
+        assert!(!taken(&mut desk(), line, asks(vec![Ask::MakeFolder("/games/new".into())])).1.iter().any(is_done), "{line}");
+    }
 }
 
 /// The letters of the screen that a command has, if it has one.

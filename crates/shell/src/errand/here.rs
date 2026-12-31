@@ -442,6 +442,11 @@ impl Errand {
             }
             Ask::Favour(what) if !self.leave.favour(&what) => return Err(self.nonsense()),
             Ask::Favour(Favour::Telnet { address, port, name, login }) => Reply::Favour(Box::pin(self.telnet(&address, port, &name, &login)).await),
+            Ask::Favour(Favour::Launch(path)) if self.name == "get" => {
+                let words = format!("Start {} now?", crate::path::name(&path));
+                let yes = self.asks("Loaded", &words, &["Start", "Not now"]).await == Some(0);
+                Reply::Favour(if yes { Box::pin(favour(&ctx, Favour::Launch(path))).await } else { Ok(()) })
+            }
             Ask::Favour(what) => Reply::Favour(Box::pin(favour(&ctx, what)).await),
             other => {
                 // Ours has one of these at a time. Two at once would find what the other one is changing.
@@ -511,7 +516,7 @@ impl Errand {
             Ask::Input => Looks::Pipe,
             Ask::Entry(path) => Looks::Entry(path.clone()),
             // Not what somebody out there may have changed since.
-            Ask::Read { path, .. } if !self.ways.is_out() && [places::GOPHER, places::NEWS, places::IRC].contains(&&**path) => Looks::Notes,
+            Ask::Read { path, .. } if !self.ways.is_out() && [places::GOPHER, places::NEWS, places::IRC, places::SOURCES].contains(&&**path) => Looks::Notes,
             _ => Looks::Else,
         };
         Ok(match ask {

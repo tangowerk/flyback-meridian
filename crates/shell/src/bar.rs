@@ -693,6 +693,7 @@ impl Shell {
                     };
                 }
                 l.rule();
+                l.line(Sign::Find, "Find programs", "get".into());
                 l.line(Sign::Call, "Call a BBS", "dial".into());
                 l.line(Sign::Gopher, "Gopher", "gopher".into());
                 l.line(Sign::News, "News", "news".into());

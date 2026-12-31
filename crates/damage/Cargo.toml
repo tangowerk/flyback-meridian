@@ -15,6 +15,7 @@ ed25519-dalek = { version = "3", default-features = false }
 embedded-sdmmc = { version = "0.10.0", default-features = false }
 luneo-beam-app = { path = "../app" }
 luneo-beam-bluetooth = { path = "../bluetooth" }
+luneo-beam-catalog = { path = "../catalog" }
 luneo-beam-classic = { path = "../classic" }
 luneo-beam-control = { path = "../control" }
 luneo-beam-emu = { path = "../emu" }

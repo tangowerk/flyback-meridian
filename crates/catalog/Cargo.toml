@@ -1,0 +1,11 @@
+[package]
+name = "luneo-beam-catalog"
+description = "Where programs are to be had in the network: what the search of archive.org, CSDb and sources of one's own answer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+luneo-beam-classic = { path = "../classic" }
+luneo-beam-web = { path = "../web" }

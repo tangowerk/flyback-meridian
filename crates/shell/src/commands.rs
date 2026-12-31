@@ -569,7 +569,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let input = streams::Files::large(ctx, &file)?;
             return outside(ctx, args, Some(input)).await;
         }
-        "art" | "patch" | "cpio" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
+        "art" | "get" | "patch" | "cpio" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
         "cmp" => {
             args.at_most(2)?;
             let mut named = Vec::new();

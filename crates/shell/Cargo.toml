@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 beam-app = { path = "../beam-app", default-features = false }
 luneo-beam-app = { path = "../app" }
+luneo-beam-catalog = { path = "../catalog" }
 luneo-beam-classic = { path = "../classic" }
 luneo-beam-files = { path = "../files" }
 luneo-beam-games = { path = "../games" }

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""A small web for tests: the weather, places and radio stations, all of it made up. `scripts/fake_web.py [PORT]`
+"""A small web for tests: the weather, places, radio stations and a list of programs, all of it made up. `scripts/fake_web.py [PORT]`
 
 Apps are led here whatever they call (the test world's `detour|IP:PORT`, `SERVER` of the example `online`).
 """
 import http.server
+import io
 import json
 import pathlib
 import random
@@ -11,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import zipfile
 
 # A chord of our own: ffmpeg -f lavfi -i "aevalsrc=0.3*sin(2*PI*441*t)|0.3*sin(2*PI*661.5*t):s=44100:d=6" -b:a 64k -reservoir 0 -write_xing 0 -id3v2_version 0 tone.mp3,
 # and of that 150 frames from the middle, where it isn't faded.
@@ -52,6 +54,20 @@ def stations(query):
 
 
 PLACES = [("Berlin", "Berlin", "Germany", 52.52, 13.41), ("Berlin", "New Hampshire", "United States", 44.47, -71.19), ("Berlin", "Wisconsin", "United States", 43.97, -88.94), ("Berlín", "", "El Salvador", 13.5, -88.53)]
+
+
+def two_disks():
+    """Bytes that no packer makes smaller, so that it takes a while."""
+    with zipfile.ZipFile(data := io.BytesIO(), "w", zipfile.ZIP_DEFLATED) as pack:
+        for n in (1, 2):
+            pack.writestr(zipfile.ZipInfo(f"Two/disk {n}.d64"), random.Random(n).randbytes(174_848))
+        pack.writestr(zipfile.ZipInfo("Two/read?me.txt"), "Two disks.\n")
+    return data.getvalue()
+
+
+# For `get`, as a source of one's own: a line for each program, and the files.
+PROGRAMS = {"two.zip": two_disks(), "small.prg": b"\x01\x08\0\0"}
+LIST = "# made up\nTwo disks | programs/two.zip | Kim Example | 1990 | 350000 | CC0\nSmall | programs/small.prg | Pat | 1991 | 4 | https://creativecommons.org/licenses/by/4.0/\nMissing | programs/none.prg\n"
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -121,6 +137,12 @@ class Web(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(text)))
             self.end_headers()
             self.wfile.write(text.encode())
+        elif url.path == "/programs.txt" or url.path.removeprefix("/programs/") in PROGRAMS:
+            data = LIST.encode() if url.path.endswith(".txt") else PROGRAMS[url.path.removeprefix("/programs/")]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
         elif url.path == "/moved":
             self.send_response(302)
             self.send_header("Location", "/good")

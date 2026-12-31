@@ -540,6 +540,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-catalog"
+version = "0.2.0"
+dependencies = [
+ "luneo-beam-classic",
+ "luneo-beam-web",
+]
+
+[[package]]
 name = "luneo-beam-classic"
 version = "0.2.0"
 
@@ -849,6 +857,7 @@ version = "0.2.0"
 dependencies = [
  "beam-app",
  "luneo-beam-app",
+ "luneo-beam-catalog",
  "luneo-beam-classic",
  "luneo-beam-files",
  "luneo-beam-games",
