@@ -9,7 +9,7 @@ use core::{
     future::poll_fn,
     task::Poll::{self, Pending, Ready},
 };
-use luneo_beam_home::{Answer, Cells, Entry, Fault, Item, Kind, Line, World};
+use luneo_beam_home::{Answer, Cells, Entry, Event, Fault, Item, Kind, Line, World};
 
 /// What is told to a person when something fails.
 pub type Res<T> = Result<T, String>;
@@ -124,6 +124,10 @@ pub struct Port {
     pub complaints: usize,
     /// Scripts that run, the innermost last: they may want something to be done when they are stopped.
     pub scripts: Vec<crate::script::Env>,
+    /// Something went wrong, and the screen says so.
+    pub complained: bool,
+    /// Since when the command has been at work without anybody doing anything, 0: not at all.
+    pub since: u64,
     /// What a command still has to say if it is stopped now.
     pub farewell: Vec<String>,
     /// Lines into the network that are to be closed.
@@ -134,9 +138,17 @@ pub struct Port {
     pub page: Option<crate::page::Page>,
     /// The text that is only looked at, on the whole screen.
     pub pager: Option<crate::less::Pager>,
+    /// Bells of a story that nobody has heard yet, `true`: a high one, and when the next one may be heard.
+    pub bells: alloc::collections::VecDeque<bool>,
+    pub bell_at: u64,
+    /// Somebody sits at the night desk, and how often that one has lost there since the start.
+    pub stage: Option<crate::orrery::Stage>,
+    pub lessons: usize,
     /// The terminal of another computer that has the screen.
     pub call: Option<crate::call::Call>,
     pub progress: Progress,
+    /// To be heard, though the command goes on.
+    pub event: Option<Event>,
     /// Lines to run when the command has ended, before all others.
     pub follow: Vec<String>,
     /// Where the commander was when somebody left it.

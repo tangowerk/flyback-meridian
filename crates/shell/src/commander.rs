@@ -37,7 +37,7 @@ use dialog::{Choice, Dialog, Said, Then};
 use draw::{Hit, Plan, draw, job_words};
 use jobs::{Job, Jobs, Packed, Side, Sum, What, count, is_archive, title};
 use luneo_beam_files::is_name;
-use luneo_beam_home::{Entry, Kind, Zone};
+use luneo_beam_home::{Entry, Event, Kind, Zone};
 use luneo_beam_tty::{Held, Key, Mouse, MouseAct, MouseButton};
 use pane::{Pane, Sort, Spot, UP};
 
@@ -330,6 +330,9 @@ impl Commander {
             self.sums.retain(|p, _| !changed.iter().any(|c| !c.is_empty() && (path::inside(c, p).is_some() || path::inside(p, c).is_some())));
             // Else a copy that was begun would count.
             self.counting = None;
+            if ended.wrong || self.now() >= ended.job.begun + crate::LENGTHY {
+                self.ctx.port.borrow_mut().event = Some(if ended.wrong { Event::Error } else { Event::Done });
+            }
             if ended.wrong {
                 self.dialog = Some(Dialog { since: Some(self.used), ..Dialog::new(what.name(), ended.words, &["Good"], Then::Nothing) });
             } else {

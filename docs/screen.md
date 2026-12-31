@@ -61,3 +61,16 @@ Over HDMI the Pi's graphics chip can make a game look as on a tube: *View*, *Eff
 The sound comes out of the Pi's jack. With a picture over HDMI the sound comes out of the display and of the jack at the same time. `set sound-out jack` or `hdmi` (or *Goes to* on the page *Sound*) leaves one of them, `both` is as usual. With
 `hdmi` the jack is only silent while the sound really goes there: with a display that takes none, it comes out of the jack as before. With a CRT it is always the jack, and there is no such setting. A display that says nothing about itself gets sound only
 with `hdmi`. [hdmi-sound.md](hdmi-sound.md) tells how to try it.
+
+**What Beam itself sounds like.** Something that happens can be heard: a game or an app that crashes explodes, a USB disk and a controller say that they come and go, a command that fails and one that was at work for more
+than ten seconds and is done now have a sound, and so have a recording that ends, a lost disk or share, a controller's battery that is nearly empty, the start and switching off. All of it is computed, there are no recordings.
+
+- *Beam itself* on the page *Sound*, or `set system-sound off`, `quiet` or `normal`, says how loud they are. The volume and mute hold for them, too.
+- `sound` shows them all, and OK plays one; `sound crash` plays that one, `sound all` one after the other.
+- While a game or music plays only what matters is heard: a crash, a lost disk or share, an empty battery, switching off. Several of the same in a row are one, and what is plugged in when Beam starts says nothing.
+
+**A terminal of the 70s.** What the shell answers comes in at 300 baud, thirty letters a second, and each letter ticks quietly, as does each key.
+
+- Any key, button or turn of the wheel shows the rest at once. `baud off` ends it for good, as does *Terminal* on the page *Sound*; `baud 1200`, `2400` and `9600` are faster. The shell says so once on each card.
+- Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. What fills the screen (`less`, `edit`, `vi`, `top`, a text adventure, a call to another computer) and every question are there at once.
+- It is silent while a game or music sounds, and with `system-sound off`.

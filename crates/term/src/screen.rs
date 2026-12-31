@@ -5,7 +5,7 @@ use crate::frame::{Element, Frame, Hit, Kind, mix};
 use crate::layout::Pen;
 use crate::{Faces, GROUND, Geometry, Strip, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Bar, BarSpot, Ink, Part, Place, Touch, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Ink, Part, Limit, Place, Touch, Transcript};
 use luneo_beam_proto::Mode;
 
 const BLINK_US: u64 = 500_000;
@@ -32,6 +32,7 @@ pub struct Screen {
     shown: Option<(u32, bool)>,
     /// What had the pointer then.
     hovered: Option<Place>,
+    limited: Option<Limit>,
     /// Lines from the lower margin to the end of the transcript; less than 0 if all of it fits.
     up: i32,
     scrolling: bool,
@@ -43,6 +44,8 @@ pub struct Screen {
     pub pointer: Option<(i32, i32)>,
     /// What is under it, if a click does something with it.
     pub hover: Option<Place>,
+    /// The transcript comes in letter by letter, and this is where it ends just now.
+    pub limit: Option<Limit>,
     /// The bar is there above a text on the whole screen, too.
     pub has_bar: bool,
     /// It only stands behind something else: no menu is open.
@@ -62,12 +65,14 @@ impl Screen {
             letters: 0,
             shown: None,
             hovered: None,
+            limited: None,
             up: 0,
             scrolling: false,
             last: None,
             smooth: true,
             pointer: None,
             hover: None,
+            limit: None,
             has_bar: false,
             is_still: false,
             geometry,
@@ -100,8 +105,8 @@ impl Screen {
         let new = Some((t.version, lit));
         // Without anything that blinks the clock changes nothing.
         let same = |was: (u32, bool)| Some((was.0, if self.frame.blinks { was.1 } else { lit })) == new;
-        if !self.shown.is_some_and(same) || self.scrolling || self.hovered != self.hover {
-            self.hovered = self.hover;
+        if !self.shown.is_some_and(same) || self.scrolling || (self.hovered, self.limited) != (self.hover, self.limit) {
+            (self.hovered, self.limited) = (self.hover, self.limit);
             self.lay_out(t, lit);
             self.shown = new;
         }
@@ -116,7 +121,7 @@ impl Screen {
     /// Lines `back` can go at most: more shows nothing new. Measures everything.
     pub fn most_back(&mut self, t: &Transcript) -> usize {
         let (mut frame, geometry) = (Frame::default(), self.room(t));
-        let mut pen = Pen { g: &geometry, frame: &mut frame, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, asks: false, found: None };
+        let mut pen = Pen { g: &geometry, frame: &mut frame, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, limit: self.limit, asks: false, found: None };
         let all = t.blocks.iter().enumerate().fold(pen.typing(t, 0), |sum, (n, block)| sum.saturating_add(pen.block(n, block, 0)));
         (all as usize).saturating_sub(geometry.view()).div_ceil(geometry.pitch)
     }
@@ -125,7 +130,7 @@ impl Screen {
         let g = self.geometry;
         let (height, view, margin) = (g.height as i32, g.view() as i32, g.top as i32);
         self.frame.clear();
-        let mut pen = Pen { g: &g, frame: &mut self.frame, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, asks: false, found: None };
+        let mut pen = Pen { g: &g, frame: &mut self.frame, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, limit: self.limit, asks: false, found: None };
 
         // Another computer's screen, while the keys go there.
         let open = t.focus.and_then(|f| t.blocks.get(f.block)?.parts.get(f.part).map(|p| (f, p)));
@@ -203,8 +208,10 @@ impl Screen {
             }
         }
         // Measuring left its place, not that on the screen.
-        (pen.frame.cursor, pen.frame.line) = (None, None);
-        pen.typing(t, end - typing);
+        if self.limit.is_none() {
+            (pen.frame.cursor, pen.frame.line) = (None, None);
+            pen.typing(t, end - typing);
+        }
         self.laid_out();
     }
 
@@ -232,9 +239,11 @@ impl Screen {
         self.frame.letters.truncate(self.letters);
         let mut over: Vec<Element> = Vec::new();
         // In the line, and in a text that is written: one of them has the keys.
-        for (cursor, active) in [(self.frame.cursor, typing), (self.frame.writing, true)] {
+        // What writes by itself doesn't blink.
+        let writes = self.limit.is_some();
+        for (cursor, active) in [(self.frame.cursor, typing || writes), (self.frame.writing, true)] {
             let Some((x, y, under)) = cursor else { continue };
-            let on = active && (now_us / BLINK_US).is_multiple_of(2);
+            let on = active && (writes || (now_us / BLINK_US).is_multiple_of(2));
             if on || !active {
                 over.push(Element { x, y, width: cell, height: letter, colour: colour(if active { Ink::Normal } else { Ink::Shade }), kind: Kind::Fill });
             }

@@ -126,6 +126,7 @@ impl What {
 
 pub struct Job {
     pub what: What,
+    pub begun: u64,
     /// The folder that all of it is in.
     pub origin: String,
     /// Until it begins.
@@ -156,7 +157,7 @@ pub struct Ended {
 impl Job {
     pub fn new(what: What, title: String, from: Vec<Found>, to: String, is_folder: bool) -> Self {
         let origin = from.first().map_or("/", |f| path::parent(&f.path)).into();
-        Self { what, origin, from, to, is_folder, title, side: None, paused: false, sum: Rc::default(), counted: Rc::default(), measured: (0, 0), speed: 0 }
+        Self { what, begun: 0, origin, from, to, is_folder, title, side: None, paused: false, sum: Rc::default(), counted: Rc::default(), measured: (0, 0), speed: 0 }
     }
 
     /// What is done of the file that has its turn, and of all.
@@ -311,6 +312,7 @@ impl Jobs {
         }
         let Some(job) = self.all.front_mut().filter(|j| !j.paused) else { return };
         if job.side.is_none() {
+            job.begun = main.port.borrow().now;
             job.begin(main);
         }
         job.measure(main.port.borrow().now);

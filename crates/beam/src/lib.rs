@@ -20,6 +20,7 @@ pub use air::*;
 pub use bar::{Bar, BarSpot, Menus, Sheet, Wish};
 pub use cells::*;
 pub use door::*;
+pub use luneo_beam_synth::{Event, Tick};
 pub use marked::*;
 pub use net::*;
 pub use transcript::*;

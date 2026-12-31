@@ -1,9 +1,9 @@
 //! The shell on the screen and at the keys, whenever neither a game nor a sender has them. Before it comes the start screen, until
 //! somebody presses a key, and after a long time without one again: a tube doesn't like the same letters for hours.
 
-use crate::{audio::Audio, autoexec::Autoexec, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{About, Facts, Post}, println, pull::{self, Behind, Pull, Source}, restart::Origin, status::Status, time};
+use crate::{audio::{self, Audio}, autoexec::Autoexec, card::{Shelf, User}, display::Display, far::Eye, home::{Home, OwnLetters}, osd::{Did, Keys, Osd}, over::POINTER_US, picture::Picture, post::{About, Facts, Post}, println, pull::{self, Behind, Pull, Source}, restart::Origin, status::Status, time};
 use alloc::boxed::Box;
-use luneo_beam_home::BarSpot;
+use luneo_beam_home::{BarSpot, Event, Tick};
 use luneo_beam_menu::{Along, Button, Pace, Push};
 use luneo_beam_remote::{Remote, Scene, Stage};
 use luneo_beam_usb::{Key, Way};
@@ -11,6 +11,8 @@ use luneo_beam_shell::{Button as shell, Key as Typed, Layout, MouseAct, MouseBut
 
 /// So long without a key, and the start screen comes back.
 const IDLE_US: u64 = 600_000_000;
+/// Once on each card, as text that comes in slowly isn't for everybody.
+const SLOW: &str = "Text comes in at 300 baud, as on a terminal of the 70s. Any key shows the rest at once, baud off ends it for good.";
 /// How far the pointer is pushed on at the upper edge until the bar comes, in pictures: over a game, whose own pointer often goes there, and
 /// elsewhere.
 const FAR: i32 = 3;
@@ -28,6 +30,8 @@ pub struct Front {
     awake: bool,
     /// It was there once.
     started: bool,
+    /// That has been heard.
+    greeted: bool,
     /// The start screen was asked for: only a key that goes down ends it, as the one that asked is still held.
     intro: bool,
     /// Pictures from the network are on.
@@ -76,7 +80,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, greeted: false, intro: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
             pull: Pull::new(),
             there: None,
             remote: Remote::default(), longest: 0, logged: time::micros(),
@@ -181,9 +185,21 @@ impl Front {
             if shown {
                 audio.music(false);
                 status.stop();
+                if !core::mem::replace(&mut self.greeted, true) {
+                    audio::tell(Event::Start);
+                }
             }
         }
         self.shown = shown;
+        if shown && self.post.is_over() && osd.take_slow_news(now) {
+            self.shell.tell(SLOW);
+        }
+        // Nobody is held up from afar by what the TV set looks like.
+        let speed = if shown && self.remote.controls().is_none() { osd.letters_a_second() } else { 0 };
+        self.home.limit = self.shell.slowly(speed);
+        if let Some(tick) = self.shell.take_tick().filter(|t| speed > 0 || shown && matches!(t, Tick::Bell(_))) {
+            audio.desk.tick(tick);
+        }
         let has_bar = self.shell.is_bar_here();
         self.pull(free, shown, osd, display, now);
         let is_pulled = self.pull.is_there();

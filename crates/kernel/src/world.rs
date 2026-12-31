@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, zipped};
+use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, zipped};
 use alloc::{borrow::Cow, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
@@ -10,11 +10,12 @@ use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Volume, Where, Wish, World, Zone, bar::App};
-use luneo_beam_menu::{Age, Menu, SOUND_OUTS, SoundOut};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_menu::{Age, BAUD_STANDARD, BAUDS, Menu, SOUND_OUTS, Settings, SoundOut};
 use luneo_beam_net::Lines;
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
 use luneo_beam_signal::output::{Chosen, Output};
+use luneo_beam_synth::{LEVELS, Level};
 use luneo_beam_storage::{format, home::{self, Home, Mark, Moved}};
 
 /// Reading in the machine: more takes too long for one turn.
@@ -22,7 +23,7 @@ const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
 /// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
-const SETTINGS: [&str; 9] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out", "bluetooth", "autoexec", "show-mode"];
+const SETTINGS: [&str; 11] = ["volume", "letters", "keyboard", "effect", "drive-sound", "system-sound", "baud", "sound-out", "bluetooth", "autoexec", "show-mode"];
 
 /// What stays from one turn to the next.
 pub struct Beam {
@@ -50,12 +51,21 @@ pub struct Beam {
     pub lines: Lines,
     /// What is wanted of the radio, and what it has found.
     pub radio: Rc<RefCell<Desk>>,
+    /// A kernel for tests, or QEMU: text is there at once until somebody sets a speed, as no test has time to wait for it.
+    pub tested: bool,
+}
+
+impl Beam {
+    /// The speed of the shell's screen that holds now, one of `BAUDS`.
+    pub fn baud(&self, settings: &Settings) -> usize {
+        if self.tested { 0 } else { settings.baud.unwrap_or(BAUD_STANDARD) }
+    }
 }
 
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken), radio: Rc::default() }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, lines: Lines::new(time::micros, taken), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -1203,6 +1213,8 @@ impl World for Turn<'_> {
             // Over HDMI: how the picture is drawn.
             "effect" => Some(Setting { value: Effect::ALL.iter().position(|e| *e == settings.effect)? as i32, min: 0, max: Effect::ALL.len() as i32 - 1, words: &[] }),
             "drive-sound" => Some(Setting { value: settings.drive_sound as i32, min: 0, max: luneo_beam_emu::DRIVE_SOUNDS.len() as i32 - 1, words: &luneo_beam_emu::DRIVE_SOUNDS }),
+            "system-sound" => Some(Setting { value: settings.system_sound as i32, min: 0, max: LEVELS.len() as i32 - 1, words: &LEVELS }),
+            "baud" => Some(Setting { value: self.beam.baud(settings) as i32, min: 0, max: BAUDS.len() as i32 - 1, words: &BAUDS }),
             "bluetooth" => Some(Setting { value: settings.bluetooth as i32, min: 0, max: 1, words: &["off", "on"] }),
             "autoexec" => Some(Setting { value: settings.autoexec as i32, min: 0, max: 1, words: &["off", "on"] }),
             "show-mode" => Some(Setting { value: settings.show_mode as i32, min: 0, max: 1, words: &["off", "on"] }),
@@ -1226,6 +1238,11 @@ impl World for Turn<'_> {
             "letters" => self.menu.change(now, |s| s.large = value == 2),
             "keyboard" => self.menu.change(now, |s| (s.us, s.is_new) = (value == 2, false)),
             "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
+            "system-sound" => self.menu.change(now, |s| s.system_sound = Level::ALL[value as usize]),
+            "baud" => {
+                self.beam.tested = false;
+                self.menu.change(now, |s| s.baud = Some(value as usize));
+            }
             "bluetooth" => self.menu.change(now, |s| s.bluetooth = value == 1),
             "autoexec" => self.menu.change(now, |s| s.autoexec = value == 1),
             "show-mode" => self.menu.change(now, |s| s.show_mode = value == 1),
@@ -1233,6 +1250,10 @@ impl World for Turn<'_> {
             _ => self.menu.change(now, |s| s.effect = Effect::ALL[value as usize]),
         }
         Ok(())
+    }
+
+    fn sound(&mut self, event: Event, trial: bool) {
+        if trial { self.audio.desk.try_out(event) } else { audio::tell(event) }
     }
 
     fn settings(&self) -> &'static [&'static str] {

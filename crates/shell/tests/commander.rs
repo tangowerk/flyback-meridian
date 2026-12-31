@@ -370,7 +370,7 @@ fn moves_and_names() {
     types(&mut d, "New folder/x");
     press(&mut d, ENTER);
     works(&mut d);
-    assert!(text(&d).contains("can't go into itself"), "{}", text(&d));
+    assert!(text(&d).contains("can't go into itself") && d.world.sounds == [(Event::Error, false)], "{}", text(&d));
     turns(&mut d, 1000);
     press(&mut d, ESCAPE);
     press(&mut d, f(5));
@@ -411,6 +411,26 @@ fn asks_twice_before_a_full_folder_goes() {
     types(&mut d, "k");
     works(&mut d);
     assert!(d.world.has("/home/notes.txt"));
+}
+
+#[test]
+fn long_work_is_heard() {
+    let mut d = desk(many(3, 1000), 80);
+    begin(&mut d, "mc /home /usb/STICK");
+    press(&mut d, f(5));
+    press(&mut d, ENTER);
+    works(&mut d);
+    assert!(d.world.sounds.is_empty() && note(&d) == "3 files copied", "{}", text(&d));
+    press(&mut d, TAB);
+    press(&mut d, END);
+    press(&mut d, f(8));
+    press(&mut d, ENTER);
+    d.world.slow = 9000;
+    types(&mut d, "d");
+    works(&mut d);
+    turns(&mut d, 30_000);
+    works(&mut d);
+    assert_eq!((names(&d, "/usb/stick/saves/").len(), &d.world.sounds[..]), (0, &[(Event::Done, false)][..]), "{}", text(&d));
 }
 
 fn many(files: usize, size: usize) -> Fake {
