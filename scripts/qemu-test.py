@@ -2983,7 +2983,7 @@ def net(qmp_path, wait, port):
     assert said == "".join(f"{i}\n" for i in range(1, 9001)), (len(said), said[-40:])
     # A function that calls itself in a pipe, where the kernel's stack would be over long before the hundredth time.
     for stage in ("xargs echo", "while read x; do echo $x; done"):
-        said = says("sh -c 'f() { f" + f" | {stage}" * 12 + "; }; f' 2>&1; echo", 60)
+        said = says("sh -c 'f() { f" + f" | {stage}" * 12 + "; }; f' 2>&1", 60)
         assert "too many things inside each other" in said, said
     said = says("echo still here")
     assert said == "still here\n", said
