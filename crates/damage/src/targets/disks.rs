@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock};
 use std::task::Poll;
 
@@ -40,7 +41,8 @@ fn run(command: &mut Command) {
 
 /// A volume with folders in folders, long names, a file in pieces. `size` in blocks.
 fn volume(program: &[&str], size: u64) -> Vec<u8> {
-    let path = std::env::temp_dir().join(format!("damage-{}-{}-{size}", std::process::id(), program[0]));
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let path = std::env::temp_dir().join(format!("damage-{}-{}", std::process::id(), MADE.fetch_add(1, Relaxed)));
     std::fs::File::create(&path).unwrap().set_len(size * 512).unwrap();
     run(Command::new(program[0]).args(&program[1..]).arg(&path));
     let image = Memory { base: Arc::new(std::fs::read(&path).unwrap()), changed: Rc::default() };
@@ -66,7 +68,7 @@ fn volume(program: &[&str], size: u64) -> Vec<u8> {
 
 fn base(data: Vec<u8>) -> Base {
     // What only has the text above in it says nothing.
-    let is_text = |b: &[u8]| b.windows(2).filter(|w| w[1] == w[0] + 1).count() > 400;
+    let is_text = |b: &[u8]| b.windows(2).filter(|w| w[1] == w[0].wrapping_add(1)).count() > 400;
     let blocks = data.as_chunks::<512>().0.iter().enumerate().filter(|(_, b)| **b != [0; 512] && !is_text(&b[..])).map(|(i, _)| i as u32).take(MOST).collect();
     Base { data: Arc::new(data), blocks }
 }

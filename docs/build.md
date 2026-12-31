@@ -12,6 +12,7 @@ scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, 
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/usb-qemu-test.py    # the USB driver with sticks, disks, controllers and keyboards that QEMU makes up
 scripts/ssh_test.py         # the shell over SSH with the real ssh, scp and sftp, without a Pi
+scripts/damage-all.py 600 8  # looks 10 minutes on 8 processors for damaged input that does harm (crates/damage); cargo test tries some thousand cases
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
 scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
