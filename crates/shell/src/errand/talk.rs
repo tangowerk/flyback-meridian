@@ -8,6 +8,9 @@ use luneo_beam_tty::{Held, Key, Mouse, MouseAct, MouseButton};
 /// Of a file, or for the network, at a time.
 pub const PIECE: usize = 512 << 10;
 
+/// So much of a text to be rescued goes with something else.
+pub const RESCUED: usize = 64 << 10;
+
 /// What a command has to do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Job {
@@ -53,8 +56,8 @@ pub enum Tell {
     Fault(String),
     Code(i32),
     Bells(Vec<bool>),
-    /// For the clipboard, if it is stopped now or crashes.
-    Rescue(String),
+    /// For the clipboard, if it is stopped now or crashes: from this byte on it goes on so, for now to its end.
+    Rescue(usize, String),
 }
 
 /// Something of the world, or of the shell. Paths are whole ones.
@@ -177,7 +180,7 @@ structs! {
     Mouse { row, column, act, held }
 }
 enums! {
-    Tell { 0 More(a); 1 Lines(a); 2 Status(a); 3 Question(a, b); 4 Cells(a); 5 Fault(a); 6 Code(a); 7 Bells(a); 8 Rescue(a); }
+    Tell { 0 More(a); 1 Lines(a); 2 Status(a); 3 Question(a, b); 4 Cells(a); 5 Fault(a); 6 Code(a); 7 Bells(a); 8 Rescue(a, b); }
     Ask {
         0 Job(a); 1 List(a); 2 Entry(a); 3 Read { path, from, len }; 4 Write { path, from, data }; 5 MakeFolder(a); 6 Remove(a); 7 Rename(a, b); 8 Replace(a, b); 9 Settle(a); 10 Guest;
         11 Link; 12 Open(a); 13 Stage(a); 14 Turn { line, out, most }; 15 SendTo { line, to, data }; 16 Finish(a); 17 Close(a); 18 Favour(a); 19 Input;

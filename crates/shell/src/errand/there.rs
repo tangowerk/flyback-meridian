@@ -466,7 +466,7 @@ impl Desk<'_> {
                 continue;
             }
             let us = match self.world.open {
-                _ if works => 0,
+                _ if works || self.ctx.port.borrow().rescue.is_some() => 0,
                 Some(_) => LONGEST_US,
                 None => (self.idle.saturating_sub(QUICK).saturating_mul(500)).min(LONGEST_US),
             };
@@ -512,7 +512,13 @@ impl Desk<'_> {
         }
         tells.extend(port.faults.drain(..).map(Tell::Fault));
         tells.extend(port.code.take().map(Tell::Code));
-        tells.extend(port.rescue.take().map(Tell::Rescue));
+        if let Some((from, mut text)) = port.rescue.take() {
+            if text.len() > talk::RESCUED {
+                let rest = text.split_off(text.floor_char_boundary(talk::RESCUED));
+                port.rescue = Some((from + text.len(), rest));
+            }
+            tells.push(Tell::Rescue(from, text));
+        }
         if !port.bells.is_empty() {
             tells.push(Tell::Bells(port.bells.drain(..).collect()));
         }

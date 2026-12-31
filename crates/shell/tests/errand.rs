@@ -4,8 +4,8 @@
 mod common;
 
 use common::*;
-use luneo_beam_home::{Cell, Cells, Kind};
-use luneo_beam_shell::errand::{pack::{Pack, Raw}, talk::{Ask, Say, Step, Tell}};
+use luneo_beam_home::{Cell, Cells, Kind, Way};
+use luneo_beam_shell::errand::{Favour, pack::{Pack, Raw}, talk::{Ask, Say, State, Step, Tell}};
 
 fn desk() -> Desk {
     let mut w = Fake::new();
@@ -100,8 +100,41 @@ fn not_its_business() {
         let (_, d) = ask("finger kim@192.168.7.9", write(path));
         assert!(!d.world.has("/ssh/authorized_keys") && !d.world.has("/system/ssh/authorized_keys"), "{path}");
     }
-    let (_, d) = ask("finger kim@192.168.7.9", write("/home/new"));
-    assert!(d.world.has("/home/new"));
+    // Each command may do what its own code does.
+    let (asks, saves, keeps, near) = ("finger kim@192.168.7.9", "gopher 192.168.7.9", "irc 192.168.7.9", "printf p | ed -s a.txt");
+    for (command, path, may) in [
+        (asks, "/home/new", false), (saves, "/home/new", true), (keeps, "/home/new", false), (near, "/home/new", true), (keeps, "/home/irc.txt", true), (keeps, "/home/irc.txt.new~", true),
+        (keeps, "/home/gopher.txt", false), (saves, "/home/autoexec.sh", false), (saves, "/home/AUTOEXEC.sh.", false), (saves, "/home/bin/ls", false), (saves, "/config.txt", false),
+        (saves, "/apps/commands.app", false), (saves, "/kernel8.img", false), (saves, "/home/AUTOEX~1.SH", false), (saves, "/usb/1/kernel8.img", false), ("ftp 192.168.7.9", "/home/autoexec.sh", false),
+    ] {
+        let (_, d) = ask(command, write(path));
+        assert_eq!(d.world.has(path), may, "{command}: {path}");
+    }
+    // Who is there already may name it, and stands for it.
+    let (_, d) = ask("mkdir -p bin; cd bin; gopher 192.168.7.9", write("/home/bin/new"));
+    assert!(d.world.has("/home/bin/new"));
+    let gone = |command: &str, ask_for: Ask| !ask(command, ask_for).1.world.has("/home/a.txt");
+    let away = || Ask::Remove("/home/a.txt".into());
+    assert!(!gone(asks, away()) && !gone(saves, away()) && !gone(keeps, away()) && gone(near, away()));
+    assert!(!gone(saves, Ask::Rename("/home/a.txt".into(), "/home/x".into())));
+    let strange = |command: &str, ask_for: Ask| ask(command, ask_for).0.contains("says what it shouldn't");
+    let to = "192.168.7.9:70".parse().unwrap();
+    assert!(strange(near, Ask::Open(Way::Tcp(to))) && strange(saves, Ask::Open(Way::Listen(70))) && strange(saves, Ask::Open(Way::Private { to, host: "x".into() })) && strange(asks, Ask::Open(Way::Trust { to, host: "x".into() })));
+    for path in ["/home/a.txt", "/tmp/gopher", "/tmp/gopher.sh", "/tmp/gopher/x.png", "/tmp/gopher.png/../../home/x.png"] {
+        assert!(strange(saves, Ask::Favour(Favour::Launch(path.into()))) && strange(saves, Ask::Favour(Favour::Edit(path.into()))), "{path}");
+    }
+    // What it calls unfinished the shell removes if the line is stopped.
+    let mut d = desk();
+    let mut first = true;
+    d.world.meddles = Some(Box::new(move |bytes| {
+        let mut say = Say::whole(bytes).unwrap();
+        if !matches!(say.ask, Some((Ask::Job(_), _))) && core::mem::take(&mut first) {
+            (say.state, say.step) = (Some(State { unfinished: vec!["/home/a.txt".into()], ..State::default() }), Step::Ends(Err("over".into())));
+            *bytes = say.packed();
+        }
+    }));
+    d.run("printf p | ed -s a.txt");
+    assert!(d.world.has("/home/a.txt"));
     // The line itself writes there.
     let mut d = desk();
     d.run("printf '1p\\nw out\\n2p\\n' | ed -s a.txt > out");
@@ -137,4 +170,34 @@ fn stopped() {
     d.settle();
     assert!(d.world.tools.is_empty());
     assert_eq!(d.run("echo ok"), "ok");
+}
+
+/// As large as `ed` takes them: more than goes over the border at once.
+#[test]
+fn large_ones() {
+    let mut d = desk();
+    let all: String = (0..19_000).map(|i| format!("{i:05} {}\n", "x".repeat(94))).collect();
+    d.world.put("/home/big", Kind::File, all.as_bytes());
+    let settled = |d: &mut Desk, line: &str| {
+        d.run(line);
+        (0..400).for_each(|_| d.settle());
+        d.last()
+    };
+    let len = all.len().to_string();
+    assert_eq!(settled(&mut d, "printf ',p\\n' | ed -s big | wc -c").trim(), len);
+    d.world.put("/home/d", Kind::File, format!("--- big\n+++ big\n@@ -19000 +19000 @@\n-{}\n+last\n", all.lines().last().unwrap()).as_bytes());
+    settled(&mut d, "patch big d; tail -n 1 big; wc -l big");
+    assert!(d.last().contains("last") && d.last().contains("19000"), "{}", d.last());
+    d.world.put("/home/big", Kind::File, all.as_bytes());
+    settled(&mut d, "ed big");
+    for line in ["$s/.*/last/", "1s/.*/first/", "2d"] {
+        settled(&mut d, line);
+    }
+    for (key, down) in [(0xE0, true), (6, true), (6, false), (0xE0, false)] {
+        d.shell.key(key, down);
+    }
+    settled(&mut d, "clip > saved; wc -c saved; head -n 2 saved; tail -n 1 saved");
+    let saved = d.world.data("/home/saved");
+    assert_eq!((saved.len(), saved.lines().next(), saved.lines().last()), (all.len() - 101 - 95 - 96, Some("first"), Some("last")));
+    assert!(saved.lines().nth(1).unwrap().starts_with("00002 "));
 }

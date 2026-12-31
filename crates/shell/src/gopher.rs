@@ -25,6 +25,9 @@ use luneo_beam_tty::Key;
 
 /// Places to begin with, until somebody changes the list.
 const FILE: &str = places::GOPHER;
+/// Where one is while it is looked at, and how each kind begins and is called.
+pub(crate) const PICTURE: &str = "/tmp/gopher";
+pub(crate) const PICTURES: [(&[u8], &str); 5] = [(b"GIF8", "gif"), (b"\x89PNG", "png"), (b"\xFF\xD8", "jpg"), (b"BM", "bmp"), (b"FORM", "iff")];
 const PLACES: &str = "# Places for gopher, a line for each. Name: gopher://address\n\
     Floodgap, a good start: gopher://gopher.floodgap.com/\n\
     Search with Veronica-2: gopher://gopher.floodgap.com/7/v2/vs\n\
@@ -317,16 +320,14 @@ impl App {
 
     /// Beam's own app shows it, and this here waits behind it.
     async fn look(&mut self, a: &Address, from: Option<bool>) -> Res<()> {
-        const PLACE: &str = "/tmp/gopher";
-        let mut pen = Pen::on(&self.ctx, PLACE, self.ctx.look(PLACE).await?.is_some(), piece(PLACE)).await;
+        let mut pen = Pen::on(&self.ctx, PICTURE, self.ctx.look(PICTURE).await?.is_some(), piece(PICTURE)).await;
         if !self.fill(a, from, &mut pen).await? {
             return Ok(());
         }
-        let head = self.ctx.read(PLACE, 0, 12).await?;
-        let kinds: [(&[u8], &str); 5] = [(b"GIF8", "gif"), (b"\x89PNG", "png"), (b"\xFF\xD8", "jpg"), (b"BM", "bmp"), (b"FORM", "iff")];
-        let ending = kinds.iter().find(|k| head.starts_with(k.0)).ok_or("that is no picture that can be shown. S saves it")?.1;
-        let to = format!("{PLACE}.{ending}");
-        self.ctx.replace(PLACE, &to).await?;
+        let head = self.ctx.read(PICTURE, 0, 12).await?;
+        let ending = PICTURES.iter().find(|k| head.starts_with(k.0)).ok_or("that is no picture that can be shown. S saves it")?.1;
+        let to = format!("{PICTURE}.{ending}");
+        self.ctx.replace(PICTURE, &to).await?;
         self.board.leave();
         let shown = favour(&self.ctx, Favour::Launch(to)).await;
         self.board.take();

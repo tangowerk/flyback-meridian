@@ -8,6 +8,7 @@
 //! others never get to say a word here. And as it still reads what strangers send, nothing that it says is believed: `here` checks sizes and numbers.
 
 pub(crate) mod here;
+mod leave;
 pub mod pack;
 pub mod talk;
 pub mod there;

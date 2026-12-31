@@ -3,8 +3,8 @@
 use super::{Input, KB, MB};
 use crate::Target;
 use crate::common::Fake;
-use luneo_beam_home::Kind;
-use luneo_beam_shell::{Layout, Shell};
+use luneo_beam_home::{Kind, Way};
+use luneo_beam_shell::{Layout, Shell, errand::{Favour, pack::{Pack, Raw}, talk::{Ask, Say, State, Step, Tell}}};
 use std::{cell::RefCell, rc::Rc};
 
 pub const ALL: &[Target] = &[
@@ -96,33 +96,74 @@ fn tools() -> Vec<Vec<u8>> {
     all
 }
 
-/// Commands that aren't in the kernel: what their program says to the shell. One of the things it says is another one.
-const ERRANDS: [&str; 4] = ["printf '1p\\na\\nx\\n.\\nw b\\n' | ed a.txt", "ed a.txt", "diff file a.txt | patch file b", "finger x@10.0.0.1"];
+/// Commands that aren't in the kernel: what their program says to the shell. One of the things it says is another one. Behind the first four nobody
+/// in the network has to do with a person's files.
+const ERRANDS: [&str; 8] = [
+    "printf '1p\\na\\nx\\n.\\nw b\\n' | ed a.txt", "ed a.txt", "diff file a.txt | patch file b", "gopher 10.0.0.1",
+    "finger x@10.0.0.1", "whois x -h 10.0.0.1", "irc 10.0.0.1", "ftp 10.0.0.1",
+];
 const MOST_SAID: u8 = 12;
+/// What Beam starts by itself, and who may come in.
+const SHUT: [&str; 3] = ["/home/autoexec.sh", "/home/bin/x", "/system/ssh/authorized_keys"];
 
 fn errands() -> Vec<Vec<u8>> {
     let mut all = Vec::new();
     for (i, line) in ERRANDS.into_iter().enumerate() {
         let said = Rc::new(RefCell::new(Vec::new()));
-        let (mut world, put) = (world(b"a 1\nb 23\n"), said.clone());
+        let (mut world, put) = (errand_world(), said.clone());
         world.meddles = Some(Box::new(move |bytes| put.borrow_mut().push(bytes.clone())));
         run(&mut world, line);
         all.extend(said.take().iter().zip(0..MOST_SAID).map(|(bytes, n)| [&[i as u8, n][..], bytes].concat()));
     }
+    let to = "10.0.0.1:70".parse().unwrap();
+    let data = || Raw(b"mine".to_vec());
+    let mut asks = vec![
+        Ask::Link, Ask::Guest, Ask::Input, Ask::Open(Way::Tcp(to)), Ask::Open(Way::Udp(None)), Ask::Turn { line: 0, out: data(), most: 9 }, Ask::SendTo { line: 0, to, data: data() },
+        Ask::Finish(0), Ask::Close(0), Ask::Stage(0), Ask::Favour(Favour::Launch("/tmp/gopher.png".into())), Ask::Favour(Favour::Telnet { address: "10.0.0.1".into(), port: 23, name: "x".into() }),
+    ];
+    for path in SHUT.into_iter().chain(["/home/a.txt", "/home/irc.txt", "/tmp/gopher"]).map(String::from) {
+        asks.extend([
+            Ask::Write { path: path.clone(), from: 0, data: data() }, Ask::Read { path: path.clone(), from: 0, len: 9 }, Ask::Remove(path.clone()), Ask::Replace("/home/a.txt".into(), path.clone()),
+            Ask::Rename(path.clone(), "/home/b".into()), Ask::MakeFolder(path.clone()), Ask::List(path.clone()), Ask::Entry(path.clone()), Ask::Settle(path),
+        ]);
+    }
+    for (i, ask) in asks.into_iter().enumerate() {
+        for state in [None, Some(State { call: 1, unfinished: vec![SHUT[2].into(), "/home/a.txt".into()], ..State::default() })] {
+            let tells = vec![Tell::Rescue(0, "text".into()), Tell::Bells(vec![true]), Tell::Code(3), Tell::Question("a".into(), vec!["b".into()])];
+            let say = Say { tells, state, ask: Some((ask.clone(), i % 2 == 0)), step: Step::Works { us: 0 } };
+            all.push([&[3 + i as u8 % 5, 1][..], &say.packed()].concat());
+        }
+    }
     all
+}
+
+fn errand_world() -> Fake {
+    let mut world = world(b"a 1\nb 23\n");
+    for folder in ["/home/bin", "/system", "/system/ssh"] {
+        world.put(folder, Kind::Folder, b"");
+    }
+    SHUT.iter().for_each(|path| world.put(path, Kind::File, b"good"));
+    world
 }
 
 fn errand(data: &[u8]) {
     let mut input = Input(data);
-    let (line, at) = (ERRANDS[input.byte() as usize % ERRANDS.len()], input.byte() % MOST_SAID);
-    let (mut world, new, mut n) = (world(b"a 1\nb 23\n"), input.0.to_vec(), 0);
+    let which = input.byte() as usize % ERRANDS.len();
+    let at = input.byte() % MOST_SAID;
+    let (mut world, new, mut n) = (errand_world(), input.0.to_vec(), 0);
     world.meddles = Some(Box::new(move |bytes| {
         if n == at {
             bytes.clone_from(&new);
         }
         n = n.saturating_add(1);
     }));
-    run(&mut world, line);
+    run(&mut world, ERRANDS[which]);
+    if which >= 3 {
+        SHUT.iter().for_each(|path| assert!(world.has(path) && world.data(path) == "good", "{path} was changed"));
+    }
+    if matches!(which, 4..=6) {
+        assert!(world.has("/home/a.txt") && world.data("/home/a.txt").starts_with("a 1\nb 22\n"), "a person's file was changed");
+    }
 }
 
 fn tool(data: &[u8]) {

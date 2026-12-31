@@ -1023,7 +1023,7 @@ pub async fn allow(ctx: &Ctx, name: &str, what: Option<Use>, may: Option<bool>) 
 }
 
 /// The path, and the same from the root of its disk on: each may be somebody's system. `/card` is there while the home is another disk.
-fn seen_from(path: &str) -> impl Iterator<Item = String> {
+pub(crate) fn seen_from(path: &str) -> impl Iterator<Item = String> {
     let path = places::plain(path);
     let mut names = path.splitn(4, '/').skip(1);
     let rest = match names.next().map(str::to_ascii_lowercase).as_deref() {

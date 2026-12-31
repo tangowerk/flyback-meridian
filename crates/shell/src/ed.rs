@@ -246,8 +246,14 @@ impl Ed {
                 // Whoever stops it doesn't lose the text.
                 let text: String = self.rows.iter().flat_map(|r| [r.as_ref(), "\n"]).collect();
                 if self.kept != text {
-                    self.kept.clone_from(&text);
-                    port.rescue = Some(text);
+                    // From the first letter on that is another one.
+                    let mut same = self.kept.bytes().zip(text.bytes()).take_while(|(a, b)| a == b).count();
+                    while !text.is_char_boundary(same) {
+                        same -= 1;
+                    }
+                    let from = port.rescue.take().map_or(same, |waits| waits.0.min(same));
+                    port.rescue = Some((from, text[from..].into()));
+                    self.kept = text;
                 }
             }
         }

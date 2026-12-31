@@ -216,6 +216,12 @@ fn beside(ctx: &Ctx, to: &str) -> String {
     new
 }
 
+/// Whether somebody writes `to` in a file of this name, until it is whole.
+pub(crate) fn is_beside(name: &str, to: &str) -> bool {
+    let rest = path::behind(name, to).and_then(|n| n.strip_prefix(".new")).and_then(|n| n.strip_suffix('~'));
+    rest.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// A [`Writer`] that puts small pieces together, so that a card gets large ones.
 pub struct Pen {
     writer: Writer,

@@ -18,7 +18,7 @@ use luneo_beam_story::{Fault, Key, LARGEST, Player, THEMES, Want, story_of};
 use luneo_beam_systems::System;
 use luneo_beam_tty::{Key as Pressed, MouseAct};
 
-const FOLDER: &str = "/saves/STORY";
+pub(crate) const FOLDER: &str = "/saves/STORY";
 const COLOURS: &str = "/saves/STORY/colours.txt";
 /// The state that is kept by itself, and the ending of the others.
 const LAST: &str = "last.auto";

@@ -219,7 +219,7 @@ pub struct Port {
     pub favour: Option<crate::errand::Favour>,
     pub favoured: Option<Res<()>>,
     /// What the clipboard gets if such a command is stopped now.
-    pub rescue: Option<String>,
+    pub rescue: Option<(usize, String)>,
 }
 
 impl Port {

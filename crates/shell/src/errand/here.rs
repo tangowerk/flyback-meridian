@@ -2,6 +2,7 @@
 
 use super::{
     FILE, Favour, STORY, VERSION,
+    leave::{Deed, Leave},
     pack::{Pack, Raw},
     talk::{Ask, Did, Hear, Job, PIECE, Reply, Say, State, Step, Tell},
 };
@@ -10,7 +11,6 @@ use crate::{
     commands,
     net::Wire,
     parse::Word,
-    path,
     program::{self, Running},
     streams::{Batch, Input, Step as Stepping, Stream},
     text,
@@ -19,7 +19,7 @@ use crate::{
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, mem::take, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_app::App;
-use luneo_beam_home::{Answer, Cells, Fault, LineId, Look, World, places, process::{self, Begin, End, News, Want, errno}};
+use luneo_beam_home::{Answer, Cells, Fault, LineId, Look, World, process::{self, Begin, End, News, Want, errno}};
 
 /// So long nothing is said if nothing happens: whatever the other side wants.
 const LONGEST_US: u32 = 100_000;
@@ -29,6 +29,8 @@ const MOST_LINES: usize = 6;
 /// Cells of a screen.
 const COLUMNS: usize = 200;
 const ROWS: usize = 100;
+/// `ed` has no larger text, and a line feed for each line.
+const MOST_RESCUED: usize = 3 << 20;
 const MOST_WORDS: usize = 1000;
 
 /// Runs a command that isn't in the kernel, as if it were.
@@ -54,7 +56,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
     let id = ctx.world(move |w| w.start_tool(&file, &begin)).await.map_err(|why| format!("{name}: {why}"))?;
     let state = State { reads: job.reads.clone(), ..State::default() };
     let mut errand = Errand {
-        held: Running(id, ctx.clone()), ctx: ctx.clone(), name, command, job: Some(job), state, lines: Vec::new(), input: Rc::new(RefCell::new(input)), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now,
+        held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), job: Some(job), state, lines: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now,
     };
     match errand.step().await? {
         Step::Began(begun) => begun?,
@@ -94,15 +96,17 @@ type Going = Pin<Box<dyn Future<Output = Reply>>>;
 struct Errand {
     held: Running,
     ctx: Ctx,
-    command: &'static str,
     /// What people hear it is.
     name: &'static str,
     /// Until it was fetched.
     job: Option<Job>,
+    leave: Leave,
     state: State,
     /// Into the network. They are closed with it.
     lines: Vec<Wire>,
     input: Rc<RefCell<Option<Input>>>,
+    /// Of what came through the pipe at once and was too much.
+    rest: Rc<RefCell<Option<Vec<u8>>>>,
     /// What it has asked and can wait for, and the answer.
     going: Option<Going>,
     came: Option<Reply>,
@@ -244,7 +248,8 @@ impl Errand {
             }));
         hear.answer = port.answer.take();
         hear.line = port.line.take();
-        if hear.line.is_some() {
+        if let Some(line) = &hear.line {
+            self.leave.typed(&self.ctx.folder, line);
             (port.reading, self.state.reading, self.state.open) = (false, false, false);
         }
         hear
@@ -272,7 +277,7 @@ impl Errand {
                 port.reads = new.reads.clone();
             }
             port.unfinished.retain(|p| !old.unfinished.contains(p));
-            port.unfinished.extend(new.unfinished.iter().cloned());
+            port.unfinished.extend(new.unfinished.iter().filter(|p| self.leave.unfinished(p)).cloned());
             port.farewell = new.farewell.clone();
         }
         for tell in tells {
@@ -294,8 +299,12 @@ impl Errand {
                     ctx.code(code);
                     continue;
                 }
-                Tell::Rescue(text) => {
-                    self.rescue = text;
+                Tell::Rescue(from, text) => {
+                    if !self.rescue.is_char_boundary(from) || from + text.len() > MOST_RESCUED {
+                        return Err(self.nonsense());
+                    }
+                    self.rescue.truncate(from);
+                    self.rescue.push_str(&text);
                     continue;
                 }
                 Tell::Bells(bells) => {
@@ -327,6 +336,7 @@ impl Errand {
             Ask::Guest => Reply::Guest(ctx.now(|w| w.guest_at()).await),
             Ask::Link => Reply::Link(ctx.now(|w| w.net().link()).await),
             Ask::Open(_) if self.lines.len() >= MOST_LINES => Reply::Line(Err(Fault::Other("too many lines".into()))),
+            Ask::Open(way) if !self.leave.way(&way) => return Err(self.nonsense()),
             Ask::Open(way) => Reply::Line(match Wire::open(&ctx, way).await {
                 Ok(line) => {
                     let id = line.id().0;
@@ -358,6 +368,7 @@ impl Errand {
                 self.lines.retain(|l| l.id() != line);
                 Reply::Done(Ok(()))
             }
+            Ask::Favour(what) if !self.leave.favour(&what) => return Err(self.nonsense()),
             Ask::Favour(what) => Reply::Favour(Box::pin(favour(&ctx, what)).await),
             other => self.some_time(other)?.await,
         })
@@ -365,46 +376,43 @@ impl Errand {
 
     /// Files and the pipe, beside everything else.
     fn some_time(&mut self, ask: Ask) -> Res<Going> {
-        // Commands that speak with strangers have no business in Beam's own folder.
-        let is_near = matches!(self.command, "ed" | "patch" | "ftp");
-        let no = |path: &str| match () {
-            _ if path::whole("/", path) != path => Some(Fault::NotFound),
-            _ if !is_near && places::is_ours(path) => Some(Fault::ReadOnly),
-            _ => None,
-        };
+        let (ctx, leave) = (&self.ctx.clone(), &mut self.leave);
         Ok(match ask {
-            Ask::List(path) => self.asks(no(&path), Reply::Entries, move |w| w.list(&path)),
-            Ask::Entry(path) => self.asks(no(&path), Reply::Entry, move |w| w.entry(&path)),
+            Ask::List(path) => asks(ctx, leave.file(&path, Deed::Read), Reply::Entries, move |w| w.list(&path)),
+            Ask::Entry(path) => asks(ctx, leave.file(&path, Deed::Look), Reply::Entry, move |w| w.entry(&path)),
             Ask::Read { path, from, len } => {
                 let mut buffer = alloc::vec![0; len.min(PIECE)];
-                self.asks(no(&path), Reply::Bytes, move |w| w.read(&path, from, &mut buffer).map_ok(|n| {
+                asks(ctx, leave.file(&path, Deed::Read), Reply::Bytes, move |w| w.read(&path, from, &mut buffer).map_ok(|n| {
                     let mut data = take(&mut buffer);
                     data.truncate(n);
                     Raw(data)
                 }))
             }
             Ask::Write { path, from, data } => {
-                let no = no(&path).or_else(|| self.is_written(&path));
-                self.asks(no, Reply::Done, move |w| w.write(&path, from, &data.0))
+                let may = leave.file(&path, Deed::Write).and_then(|()| is_free(ctx, &path));
+                asks(ctx, may, Reply::Done, move |w| w.write(&path, from, &data.0))
             }
-            Ask::MakeFolder(path) => self.asks(no(&path), Reply::Done, move |w| w.make_folder(&path)),
-            Ask::Remove(path) => self.asks(no(&path), Reply::Done, move |w| w.remove(&path)),
-            Ask::Rename(from, to) => self.asks(no(&from).or(no(&to)), Reply::Done, move |w| w.rename(&from, &to)),
+            Ask::MakeFolder(path) => asks(ctx, leave.file(&path, Deed::Folder), Reply::Done, move |w| w.make_folder(&path)),
+            Ask::Remove(path) => asks(ctx, leave.file(&path, Deed::Remove), Reply::Done, move |w| w.remove(&path)),
+            Ask::Rename(from, to) => asks(ctx, leave.file(&from, Deed::Remove).and_then(|()| leave.file(&to, Deed::Write)), Reply::Done, move |w| w.rename(&from, &to)),
             Ask::Replace(from, to) => {
-                let no = no(&from).or(no(&to)).or_else(|| self.is_written(&to));
-                self.asks(no, Reply::Done, move |w| w.replace(&from, &to))
+                let may = leave.file(&from, Deed::Remove).and_then(|()| leave.file(&to, Deed::Write)).and_then(|()| is_free(ctx, &to));
+                asks(ctx, may, Reply::Done, move |w| w.replace(&from, &to))
             }
-            Ask::Settle(path) => self.asks(no(&path), Reply::Done, move |w| w.settle(&path)),
+            Ask::Settle(path) => asks(ctx, leave.file(&path, Deed::Look), Reply::Done, move |w| w.settle(&path)),
             Ask::Input => {
-                let input = self.input.clone();
+                let (input, rest) = (self.input.clone(), self.rest.clone());
                 Box::pin(async move {
+                    if let Some(some) = rest.borrow_mut().take() {
+                        return Reply::Input(Ok(Some(piece(some, &rest))));
+                    }
                     let Some(mut from) = input.take() else { return Reply::Input(Ok(None)) };
                     let some = loop {
                         match from.next().await {
                             Ok(Some(batch)) => {
                                 let bytes = batch.bytes();
                                 if !bytes.is_empty() {
-                                    break Ok(Some(Raw(bytes)));
+                                    break Ok(Some(piece(bytes, &rest)));
                                 }
                             }
                             Ok(None) => break Ok(None),
@@ -420,21 +428,28 @@ impl Errand {
             _ => return Err(self.nonsense()),
         })
     }
+}
 
-    fn asks<T: 'static>(&self, no: Option<Fault>, reply: fn(Result<T, Fault>) -> Reply, what: impl FnMut(&mut dyn World) -> Answer<T> + 'static) -> Going {
-        let ctx = self.ctx.clone();
-        Box::pin(async move {
-            reply(match no {
-                Some(why) => Err(why),
-                None => ctx.world(what).await,
-            })
+fn piece(mut bytes: Vec<u8>, rest: &RefCell<Option<Vec<u8>>>) -> Raw {
+    if bytes.len() > PIECE {
+        rest.replace(Some(bytes.split_off(PIECE)));
+    }
+    Raw(bytes)
+}
+
+fn asks<T: 'static>(ctx: &Ctx, may: Result<(), Fault>, reply: fn(Result<T, Fault>) -> Reply, what: impl FnMut(&mut dyn World) -> Answer<T> + 'static) -> Going {
+    let ctx = ctx.clone();
+    Box::pin(async move {
+        reply(match may {
+            Err(why) => Err(why),
+            Ok(()) => ctx.world(what).await,
         })
-    }
+    })
+}
 
-    /// The same line leads its words there.
-    fn is_written(&self, path: &str) -> Option<Fault> {
-        crate::safe::is_written(&self.ctx, path).then(|| Fault::Other("is being written by the same line".into()))
-    }
+/// Whether nothing else of the same line leads its words there.
+fn is_free(ctx: &Ctx, path: &str) -> Result<(), Fault> {
+    if crate::safe::is_written(ctx, path) { Err(Fault::Other("is being written by the same line".into())) } else { Ok(()) }
 }
 
 fn fits(cells: &Cells) -> bool {
