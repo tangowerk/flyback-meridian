@@ -451,7 +451,7 @@ SD = ("-drive", f"if=sd,format=raw,file={CARD}")
 
 
 # Systems that kernels up to 0.2.0 had in themselves (`System::has_left`), so every card has them.
-LEFT = ("nes",)
+LEFT = ("c64", "nes")
 
 
 def make_card(card=CARD, mb=64, apps=LEFT):
@@ -1024,7 +1024,7 @@ def games(big, qmp_path, wait, port):
     names = list(big)
     assert wait('play "Muede Baeren" (C64, 2 files, 349696 bytes)'), "not played"
     assert wait(f"174848 bytes from the card, sum {zlib.adler32(big[names[0]]):08x}", timeout=15), "the disk arrived wrong"
-    assert wait("game in 384x272"), "no game"
+    assert wait("game in 384x272", timeout=30), "no game"
     # Its ROMs are noise. From the first game up to the last one, which is in a folder.
     # One that still loads has no state to keep.
     assert wait("it has begun", timeout=150), "it never began"
@@ -1098,7 +1098,7 @@ def play(qmp_path, wait, port):
     press("m0")
     assert wait("3 games and 4 ROMs read in"), "list not read"
     press("Po")
-    assert wait("game in 384x272"), "no game"
+    assert wait("game in 384x272", timeout=30), "no game"
     # The border is white, with the fire button black: right control on the keyboard.
     until("the game", lambda size, data: border(size, data) not in (None, b"\0\0\0") and len({data[i:i + 3] for i in range(0, len(data), 3)}) > 2)
     before = (ROOT / "target/qemu-play.ppm").read_bytes()
@@ -1217,7 +1217,7 @@ def states(again, qmp_path, wait, port):
     press("m0")
     assert wait("2 games and 4 ROMs read in"), "list not read"
     press("P", "o")
-    assert wait("game in 384x272"), "no game"
+    assert wait("game in 384x272", timeout=30), "no game"
     if again:
         assert wait("goes on"), "didn't go on"
         until("after the power cut", lambda at: at == again[0])
@@ -1240,7 +1240,7 @@ def states(again, qmp_path, wait, port):
     press("m3", "@0.3", "4", "@0.2", "bb")
     until("as it was", lambda at: at == second)
     press("m5", "2")
-    assert wait("game in 384x272", 2), "no reset"
+    assert wait("game in 384x272", 2, timeout=30), "no reset"
     until("reset", lambda at: at == start)
     press("m3", "@0.3", "9")
     until("reset undone", lambda at: at == second)
@@ -1248,7 +1248,7 @@ def states(again, qmp_path, wait, port):
     press("m6")
     assert wait("mode 480p60"), "not ended"
     press("@0.5", "m0", "@0.2", "P", "o")
-    assert wait("game in 384x272", 3) and wait("goes on"), "didn't go on"
+    assert wait("game in 384x272", 3, timeout=30) and wait("goes on"), "didn't go on"
     until("goes on", lambda at: at == third)
     # The menu's opening makes a state; when it is on the card the power goes.
     fourth = move()
@@ -1265,7 +1265,7 @@ def disk_states(qmp_path, wait, port):
     press("m0")
     assert wait("2 games and 4 ROMs read in"), "list not read"
     press("D", "o")
-    assert wait("game in 384x272"), "no game"
+    assert wait("game in 384x272", timeout=30), "no game"
     # Minutes of the machine's time on one of the slow computers of GitHub.
     end = time.monotonic() + 150
     while sprite(qmp_path) != (168, 145):
@@ -1420,7 +1420,7 @@ def through_time(what, qmp_path, wait, port):
     press("m0")
     assert wait("2 games and 4 ROMs read in"), "list not read"
     press("P", "o")
-    assert wait("game in 384x272"), "no game"
+    assert wait("game in 384x272", timeout=30), "no game"
     start = until("the game", lambda at: at == (168, 145))
     if what == "forward":
         line = r"forward: (\d+) pictures in (\d+) ms, (\d+) of them shown"
@@ -1445,7 +1445,7 @@ def through_time(what, qmp_path, wait, port):
         press("=4d+e3", "@1", "m6")
         counted(line, 4)
         asker(wait, port)[1]("start|/games/c64/Probe.prg", 'Ok("done")')
-        assert wait("game in 384x272", 2) and wait("it has begun ", 2), "no second game"
+        assert wait("game in 384x272", 2, timeout=30) and wait("it has begun ", 2, timeout=30), "no second game"
         time.sleep(2)
         # So this switches it on. Were it on, it would end it.
         press("=4d+e3", "@1")
@@ -1501,7 +1501,7 @@ def through_time(what, qmp_path, wait, port):
     until("ten seconds back", lambda at: at != fifth)
     # Another machine has nothing to go back to: at most the last moments.
     press("m5", "2")
-    assert wait("game in 384x272", 2), "no reset"
+    assert wait("game in 384x272", 2, timeout=30), "no reset"
     until("reset", lambda at: at == start)
     press("[e3+4b", "@2", "]4b+e3")
     assert still() == start
@@ -1548,7 +1548,7 @@ def ahead(_qmp_path, wait, port):
         return most
 
     ask("start|/games/c64/Lag.prg", 'Ok("done")')
-    assert wait("game in 384x272") and wait("it has begun "), "no game"
+    assert wait("game in 384x272", timeout=30) and wait("it has begun ", timeout=30), "no game"
     ask("options|", 'Ok("drive-sound as set (loud) | run-ahead as set (off) | modem off")')
     assert lag() == 2 and "run-ahead:" not in wait.log(), "it isn't off by default"
     for value, pictures in ((2, 1), (3, 0)):
@@ -1574,7 +1574,7 @@ def ahead(_qmp_path, wait, port):
     ask("read|/saves/C64/C64.CFG|0", r'Ok("12 \"run-ahead 1')
     press("m6")
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
-    assert wait("game in 384x272", 2), "no other game"
+    assert wait("game in 384x272", 2, timeout=30), "no other game"
     end = time.monotonic() + 30
     while "run-ahead: 1 pictures" not in wait.log().rsplit("game in 384x272", 1)[1]:
         assert time.monotonic() < end, "not in another game"
@@ -3817,7 +3817,7 @@ def beside_pictures(again, _, wait, port):
 
     files = lambda: wait.log().count("state Auto: ")
     ask(two, 'Ok("done")')
-    assert wait("it has begun"), "no game"
+    assert wait("it has begun", timeout=30), "no game"
     if not again:
         # Others have left it a state.
         ask("reset|", 'Ok("done")')
@@ -5004,7 +5004,7 @@ def buttons(again, qmp_path, wait, port):
         press("m", "@0.4", "C", "@0.2", "o", "@0.6")
 
     ask("start|/games/probe/One.prb", 'Ok("done")')
-    assert wait("game in ")
+    assert wait("game in ", timeout=30)
     time.sleep(1)
     if again:
         # The game's own, that of the system, and with its autofire.
@@ -5093,13 +5093,13 @@ def joysticks(qmp_path, wait, port):
     # It stays so in this game, whatever happens to it.
     begun = wait.log().count("it has begun ")
     press("m5", "@0.3", "2")
-    assert wait("it has begun ", begun + 1), "no reset"
+    assert wait("it has begun ", begun + 1, timeout=30), "no reset"
     sees("swapped after a reset", "peek|/c64/memory|1536", both(1, 4 | 16))
     # By Ctrl+Alt+Del, too: once, however long it is held and Del is pressed, and only this machine. It can be undone.
     ask("write|/c64/memory|49152|here", 'Ok("done")')
     begun = wait.log().count("it has begun ")
     press("[e0+e2+4c", "@0.3", "]4c", "[4c", "@1", "]4c", "[4c")
-    assert wait(": reset by Ctrl+Alt+Del") and wait("it has begun ", begun + 1), "no reset by Ctrl+Alt+Del"
+    assert wait(": reset by Ctrl+Alt+Del") and wait("it has begun ", begun + 1, timeout=30), "no reset by Ctrl+Alt+Del"
     sees("another memory", "peek|/c64/memory|49152", lambda text: text[:8] != b"here".hex(), 60)
     press("]4c+e2+e0", "@1")
     assert wait.log().count("it has begun ") == begun + 1 and "restart by" not in wait.log(), "more than one reset"
@@ -5259,7 +5259,7 @@ def pads(qmp_path, wait, port):
     assert (seen := edge("qemu-guide")) < 0.1, f"the column is still there: {seen}"
     # Over a game: it stands, and goes on from there.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
-    assert wait("it has begun "), "no game"
+    assert wait("it has begun ", timeout=30), "no game"
     press("m", "@0.4", ">", "@0.3", "C", "@0.2", "o")
     says("over a game", ", watched")
     press("^a", "^", "^guide")
@@ -5466,7 +5466,7 @@ def pull(qmp_path, wait, port):
     press("~0,0")
     seen(lambda at, _: len(at) == 1 and at[0] < 60, "the shell was pulled")
     ask("start|/apps/ringlet", 'Ok("done")')
-    assert wait("game in ")
+    assert wait("game in ", timeout=30)
     time.sleep(1)
     seen(lambda at, _: not at, "a bar over the game")
     corner()
@@ -5617,7 +5617,7 @@ def pull(qmp_path, wait, port):
     seen(lambda now, _: now == at, "the shell doesn't come back")
     # Two programs: behind the second one is the first, and behind that then the shell, as the second one was pulled away.
     ask("start|/apps/weather", 'Ok("done")')
-    assert wait("game in ", 2)
+    assert wait("game in ", 2, timeout=30)
     time.sleep(1)
     drawn = lambda who: wait.log().count(f"pull: {who} is behind")
     first, shell = drawn("Program(1)"), drawn("Shell")
@@ -6006,7 +6006,7 @@ def mcp(me, other, qmp_path, wait, port):
 
     # A game: what it shows is what comes, and its pads and its mouse are ours.
     ai.call("run", command="run one")
-    assert wait("game in 240p60-256 of 256x240"), "no game"
+    assert wait("game in 240p60-256 of 256x240", timeout=30), "no game"
     value = lambda name: int(ai.call("run", command=f"cat /probe/video/{name}"))
     start = value("x")
     ai.call("pad", buttons=["right"], ms=300)
@@ -6060,7 +6060,7 @@ def mcp(me, other, qmp_path, wait, port):
     assert value("x") == 90
     begun = wait.log().count("game in 240p60-256")
     ai.call("press", keys=["ctrl+alt+delete"], hold_ms=1000)
-    assert wait("One: reset by Ctrl+Alt+Del") and wait("game in 240p60-256", begun + 1), "no reset"
+    assert wait("One: reset by Ctrl+Alt+Del") and wait("game in 240p60-256", begun + 1, timeout=30), "no reset"
     assert value("x") == start and "restart by" not in wait.log(), "not from the beginning"
     ai.call("open", name="shell")
     said = ai.call("run", command="run '/games/probe/Two (Disk 1 of 2).prb'")
@@ -8016,7 +8016,7 @@ def shell(again, qmp_path, wait, port):
     line("volume")
     look("work")
     line("run probe; echo zurück > /home/danach.txt".replace("ü", "ue"))
-    assert wait("game in 384x272"), "no game"
+    assert wait("game in 384x272", timeout=30), "no game"
     until("the game", lambda at: at == (168, 145))
     press(TO_SHELL)
     assert wait("mode 480p60"), "not frozen"
@@ -8528,7 +8528,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     r = me.run("run probe")
     assert r.returncode != 0 and b"the KERNAL isn't included with Beam: copy it to /roms/c64/kernal.rom (8192 bytes)" in r.stdout + r.stderr, r
     me.says("mv /home/kernal.rom /roms/c64; run probe")
-    assert wait("game in 384x272"), "no game"
+    assert wait("game in 384x272", timeout=30), "no game"
     terminal = ssh_test.Terminal(me)
     terminal.until(r"^/$")
     terminal.type("echo beside it\r")
@@ -9412,7 +9412,7 @@ def test_autoexec():
             assert time.monotonic() < end, "nobody can type"
 
     def plays(wait, press, answered, ask):
-        assert wait(begins, timeout=late) and wait("it has begun"), "no game"
+        assert wait(begins, timeout=late) and wait("it has begun", timeout=30), "no game"
         time.sleep(1)
         assert over not in wait.log()
 
@@ -9512,7 +9512,7 @@ def test_newest():
             n = wait.log().count("it has begun ")
             ask("start|/games/c64/Probe.prg", 'Ok("done")')
             # Whoever leaves while it still loads leaves no state.
-            assert wait("it has begun ", n + 1), "it doesn't begin"
+            assert wait("it has begun ", n + 1, timeout=30), "it doesn't begin"
             ask(f"write|/c64/memory|{place}|{text}", 'Ok("done")')
         ends(ask, wait, port)
 

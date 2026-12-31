@@ -820,12 +820,12 @@ impl System {
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !self.is_other() && !matches!(self, System::Nes | System::NeoGeo | System::Pc | System::Mac | System::Radio | System::Weather | System::Meridian | System::Vectrex)
+        !self.is_other() && !matches!(self, System::C64 | System::Nes | System::NeoGeo | System::Pc | System::Mac | System::Radio | System::Weather | System::Meridian | System::Vectrex)
     }
 
     /// One that was built in up to 0.2.0: whoever comes from there has never needed a file for it, so nobody may lose it with an update.
     pub const fn has_left(self) -> bool {
-        matches!(self, System::Nes)
+        matches!(self, System::C64 | System::Nes)
     }
 
     /// One that has enough in a small room, on every Pi: eight can be open then, and it is there sooner than in a large one, which has to be emptied first.

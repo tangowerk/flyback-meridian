@@ -29,7 +29,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 IMAGE, STICK = ROOT / "target/bench.img", ROOT / "target/bench-stick.bin"
 TOOL = ROOT / "target/release/beam-update"
 # Those of them that are apps, see `System::has_left`.
-LEFT = ("nes",)
+LEFT = ("c64", "nes")
 GAMES = {"c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img", "pc32": "/games/pc/heavy32.img", "nes": "/games/nes/heavy.nes"}
 # Red as long as the fire button of the first controller is down, two pictures later for the C64 and the Amiga, one for the NES.
 LAGS = {"c64": "/games/c64/lag.prg", "amiga": "/games/amiga/lag.adf", "nes": "/games/nes/lag.nes"}

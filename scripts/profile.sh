@@ -7,8 +7,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 # Systems that are apps with a profile (`busy` in scripts/apps.sh), as `train` names them: only these, and all without them.
-apps="PC/ NEOGEO/ NES/"
-others="-PC/ -NEOGEO/ -NES/"
+apps="PC/ NEOGEO/ NES/ C64/"
+others="-PC/ -NEOGEO/ -NES/ -C64/"
 raw=$PWD/target/profile
 build=target/profile-build
 bin=$(rustc --print sysroot)/lib/rustlib/$(rustc --print host-tuple)/bin
@@ -77,5 +77,5 @@ PY
     printf '%s\n0\n' "$version" > "crates/$of/profile/made-by.txt"
 done
 LUNEO_BEAM_SONG= LUNEO_BEAM_PROFILE_NOTE=note scripts/build.sh
-LUNEO_BEAM_PROFILE_NOTE=note scripts/apps.sh neogeo nes pc
+LUNEO_BEAM_PROFILE_NOTE=note scripts/apps.sh c64 neogeo nes pc
 ls -l crates/kernel/profile/kernel.profdata crates/apps/profile/apps.profdata
