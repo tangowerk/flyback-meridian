@@ -721,10 +721,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(none())
         }
         "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
-        "telnet" => crate::call::telnet(ctx, args.flags, args.words, false).await.map(|()| none()),
+        "telnet" => crate::call::telnet(ctx, args.flags, args.words, None).await.map(|()| none()),
         "allow" => allow(ctx, &args.texts()).await,
         "bluetooth" => Ok(say_all(crate::bluetooth::bluetooth(ctx, &args.texts()).await?)),
-        "ssh" => match crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, false).await? {
+        "ssh" => match crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, None).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
         },

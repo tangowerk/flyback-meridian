@@ -393,7 +393,7 @@ const GAMES: &[Command] = &[
     row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option\noption floppy fast"),
 ];
 
-const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one";
+const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one\n-b speed  as slow as a modem with 300 to 115200 bits a second, and sounds like it";
 
 const NETWORK: &[Command] = &[
     row("ssh", "ssh [-p port] user@name [command] | pair|on|off|remove n|hosts|key", "go to a computer, or let PCs in").how(FRONT).words("pair on off remove hosts key")
@@ -404,10 +404,10 @@ const NETWORK: &[Command] = &[
         .options("-r  folders with all that is in them\n-P port  if it isn't 22\n-q  says nothing")
         .examples("scp kim@pc:music/song.mod /home\nscp -r /home/pictures kim@pc:")
         .more(&["name:path is there, name: alone the home there; * and ? work there, too. Keys and known computers are those of ssh."]),
-    row("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-e] name [port]", "call a BBS or another computer").how(FRONT | NO_FILES)
+    row("telnet", "telnet [-t ansi|petscii|amiga|xterm] [-c columns] [-b speed] [-e] name [port]", "call a BBS or another computer").how(FRONT | NO_FILES)
         .options(CALLS)
         .examples("telnet bbs.example 6400\ntelnet -t petscii bbs.example")
-        .more(&["A terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in."]),
+        .more(&["A terminal for BBS systems, 80x25 with the letters of a PC; -t petscii: a C64 with 40 columns.", "F9, Back on a remote: files (ZMODEM, YMODEM, XMODEM, Punter) and hang up. Enter ~ . hangs up at once.", "A file that is sent with ZMODEM comes by itself, into the folder one was in.", "The telephone and the modems are heard while it calls, any key ends that. set modem-sound off is for good, all is for ssh, too."]),
     row("dial", "dial [name] | add [name telnet|ssh ...] | remove name", "a list of BBS systems to call").how(FRONT).words("add remove")
         .examples("dial hub\ndial add \"My BBS\" telnet -t petscii bbs.example 6400")
         .more(&["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough. dial add alone asks.", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),

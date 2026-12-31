@@ -10,6 +10,7 @@ repository.workspace = true
 luneo-beam-files = { path = "../files" }
 luneo-beam-games = { path = "../games" }
 luneo-beam-home = { path = "../beam" }
+luneo-beam-modem = { path = "../modem" }
 luneo-beam-sftp = { path = "../sftp" }
 luneo-beam-systems = { path = "../systems" }
 luneo-beam-tty = { path = "../tty" }

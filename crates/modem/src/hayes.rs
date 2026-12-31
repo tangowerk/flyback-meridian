@@ -316,8 +316,10 @@ impl Modem {
             return None;
         }
         let loud = [0.35, 0.35, 0.6, 1.0][(self.set.loud & 3) as usize];
-        let is_on = self.course.is_some() || self.set.speaker == 2 && self.carrier;
-        is_on.then(|| Sounding { course: self.course, speed: self.speed, is_shy: self.set.speaker == 3, now: self.micros(now.saturating_sub(self.began)), loud })
+        let now = self.micros(now.saturating_sub(self.began));
+        let course = self.course.filter(|c| c.ends_at().is_none_or(|end| now < end));
+        let is_on = course.is_some() || self.set.speaker == 2 && self.carrier;
+        is_on.then_some(Sounding { course, speed: self.speed, is_shy: self.set.speaker == 3, now, loud })
     }
 
     // ---- The side of the computer.

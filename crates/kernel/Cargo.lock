@@ -804,6 +804,7 @@ dependencies = [
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-home",
+ "luneo-beam-modem",
  "luneo-beam-sftp",
  "luneo-beam-systems",
  "luneo-beam-tty",

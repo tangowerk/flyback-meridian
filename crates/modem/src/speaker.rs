@@ -214,8 +214,10 @@ impl Playing {
     pub fn changed(&mut self) {
         self.heard.until = 0;
     }
+}
 
-    pub fn next(&mut self) -> Option<f32> {
+impl luneo_beam_synth::Voice for Playing {
+    fn next(&mut self) -> Option<f32> {
         let now = self.now();
         let ends = self.course.ends_at();
         if ends.is_some_and(|e| now >= e + 40_000) {
@@ -233,6 +235,7 @@ impl Playing {
 mod tests {
     use super::*;
     use crate::{Course, Met};
+    use luneo_beam_synth::Voice;
     use std::vec::Vec;
 
     fn sound(signal: Signal, seconds: f32) -> Vec<f32> {

@@ -111,7 +111,7 @@ pub async fn dial(ctx: &Ctx, words: Vec<String>, last: bool) -> Res<Input> {
             let words: Vec<String> = words.collect();
             call::check(&command, words.clone()).map_err(|why| format!("dial: {name}: {why}"))?;
             let (flags, words) = call::taken(&command, words)?;
-            if command == "ssh" { Ok(call::ssh(ctx, flags, words, None, last, true).await?.unwrap_or_else(|| Fixed::of([]))) } else { call::telnet(ctx, flags, words, true).await.map(|()| Fixed::of([])) }
+            if command == "ssh" { Ok(call::ssh(ctx, flags, words, None, last, Some(&name)).await?.unwrap_or_else(|| Fixed::of([]))) } else { call::telnet(ctx, flags, words, Some(&name)).await.map(|()| Fixed::of([])) }
         }
     }
 }

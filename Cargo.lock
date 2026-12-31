@@ -939,6 +939,7 @@ dependencies = [
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-home",
+ "luneo-beam-modem",
  "luneo-beam-pc",
  "luneo-beam-sftp",
  "luneo-beam-systems",

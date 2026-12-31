@@ -1,6 +1,7 @@
 //! Writes what a call sounds like: `cargo run --release -p luneo-beam-modem --example wav OUT.wav [NUMBER [SPEED [up|busy|nobody|wrong [pulse]]]]`.
 
 use luneo_beam_modem::{Course, Met, Playing};
+use luneo_beam_synth::Voice;
 
 fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
