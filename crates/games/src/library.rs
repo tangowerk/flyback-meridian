@@ -427,7 +427,7 @@ impl Library {
             let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
             let known = (0..self.folder_count).find(|&f| self.text(self.folders[f].name) == folder);
             let folder = known.unwrap_or_else(|| {
-                self.add_folder(&Name::new(folder), i as u32 + 1, Role::Games, SYSTEM);
+                self.add_folder(&Name::new(folder), i as u32 + 1, Role::Games, System::of_file(name).unwrap_or(SYSTEM));
                 self.folder_count - 1
             });
             self.add_game(folder, &Name::new(name), Stored::new(i as u32 + 2, 1));

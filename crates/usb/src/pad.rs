@@ -166,7 +166,7 @@ impl Pad {
     }
 
     /// What it means in the menu. `stick`: the stick's direction, see `Stick::arrow`.
-    fn menu_keys(&self, stick: Buttons) -> u8 {
+    fn menu_keys(&self, stick: Buttons) -> u16 {
         let held = self.buttons | stick;
         PadKey::ALL.into_iter().filter(|&key| match key {
             PadKey::Up => held.has(Buttons::UP),
@@ -177,6 +177,8 @@ impl Pad {
             PadKey::Back => held.has(Buttons::B),
             PadKey::Main => held.has(Buttons::GUIDE) || held.has(Buttons::START | Buttons::BACK),
             PadKey::Next => held.has(Buttons::BACK | Buttons::RIGHT_SHOULDER),
+            PadKey::PageUp => held.has(Buttons::LEFT_SHOULDER) && !held.has(Buttons::BACK),
+            PadKey::PageDown => held.has(Buttons::RIGHT_SHOULDER) && !held.has(Buttons::BACK),
         })
         .fold(0, |keys, key| keys | 1 << key as u8)
     }
@@ -196,7 +198,7 @@ struct Player {
     pad: Pad,
     pressed: Buttons,
     stick: Buttons,
-    menu: u8,
+    menu: u16,
 }
 
 /// How many can play at once.
@@ -273,7 +275,7 @@ impl Players {
 }
 
 /// First what is let go: a menu that repeats the last key must not lose it by that.
-fn changes(old: u8, new: u8, mut change: impl FnMut(Key, bool)) {
+fn changes(old: u16, new: u16, mut change: impl FnMut(Key, bool)) {
     for (keys, down) in [(old & !new, false), (new & !old, true)] {
         for key in PadKey::ALL.into_iter().filter(|&k| keys >> k as u8 & 1 != 0) {
             change(Key::Pad(key), down);
@@ -362,9 +364,13 @@ mod tests {
     fn everything_else_does_nothing_in_the_menu() {
         let mut p = Players::default();
         p.plug(Who::default(), 0);
-        let others = Buttons::X | Buttons::Y | Buttons::LEFT_SHOULDER | Buttons::RIGHT_SHOULDER | Buttons::LEFT_TRIGGER
+        let others = Buttons::X | Buttons::Y | Buttons::LEFT_TRIGGER
             | Buttons::RIGHT_TRIGGER | Buttons::START | Buttons::LEFT_STICK | Buttons::RIGHT_STICK;
         assert_eq!(feed(&mut p, Pad::new(others, Stick::default(), Stick { x: 32767, y: 0 }, [255; 2])), []);
+        // The shoulders go from menu to menu, but with Back one of them is for the next game.
+        assert_eq!(feed(&mut p, holding(Buttons::RIGHT_SHOULDER)), [(PadKey::PageDown, true)]);
+        assert_eq!(feed(&mut p, holding(Buttons::LEFT_SHOULDER)), [(PadKey::PageDown, false), (PadKey::PageUp, true)]);
+        assert_eq!(feed(&mut p, holding(Buttons::BACK | Buttons::RIGHT_SHOULDER)), [(PadKey::PageUp, false), (PadKey::Next, true)]);
     }
 
     #[test]

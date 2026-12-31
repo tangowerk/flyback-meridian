@@ -447,7 +447,7 @@ mod tests {
         t.bar.titles = ["Beam", "File"].map(String::from).into();
         let before = text(&t, (40, 12));
         assert!(!before[0].contains("Beam"));
-        let entry = |name: &str, note: &str, kind| Entry { name: name.into(), note: note.into(), kind, is_on: false };
+        let entry = |name: &str, note: &str, kind| Entry { name: name.into(), note: note.into(), kind, is_on: false, ..Entry::default() };
         t.bar.open = Some(Hanging { title: 1, entries: vec![entry("Open", "Enter", Kind::Choice), entry("", "", Kind::Rule), entry("Delete", "", Kind::Choice)], mark: Some(2) });
         let (rows, cursor) = all(&t, 40, 12, 40);
         assert!(cursor.is_none() && rows[3][8].1.1 && !rows[1][8].1.1 && rows[0][7].1.1 && !rows[0][1].1.1);

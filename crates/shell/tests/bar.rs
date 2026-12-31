@@ -13,6 +13,7 @@ const LEFT: u8 = 0x50;
 const END: u8 = 0x4D;
 const DOWN: u8 = 0x51;
 const UP: u8 = 0x52;
+const TAB: u8 = 0x2B;
 
 fn typing(d: &Desk) -> &str {
     &d.shell.transcript().typing
@@ -131,13 +132,14 @@ fn games() {
     d.settle();
     // The picture of the one in front stands for it.
     right(&mut d, "Galaga");
-    assert_eq!((d.marked().0, d.menu()), ("Galaga", vec!["Go on", "Save state...", "Load state...", "Joystick in port 2", "Reset...", "End game", "Fast forward", "Back 10 seconds", "List states"]));
+    assert_eq!((d.marked().0, d.menu()), ("Galaga", vec!["Go on", "Save state...", "Load state...", "Back 10 seconds", "Fast forward", "Joystick in port 2", "List states", "Reset...", "End game"]));
     act(&mut d, "Reset...");
     assert_eq!((d.world.wishes.as_slice(), d.menu().len()), (&[Wish::Show(Sheet::Reset)][..], 0));
     // Back from there one is where one was, and the joystick keeps it open.
     d.shell.reopen_bar();
     d.settle();
     assert_eq!(d.marked(), ("Galaga", "Reset..."));
+    d.press(UP);
     d.press(UP);
     d.press(ENTER);
     assert_eq!((d.world.wishes.last(), d.marked()), (Some(&Wish::SwapPorts), ("Galaga", "Joystick in port 2")));
@@ -182,18 +184,18 @@ fn over_a_game() {
     assert!(d.shell.is_bar_here() && d.menu().is_empty());
     d.shell.leave_bar();
     assert!(!d.shell.is_bar_open());
-    d.shell.menu_key();
+    d.shell.menu_key(false);
     // Keys that come before the menu is made aren't lost.
     d.shell.button(Button::Down, true);
     d.shell.button(Button::Down, false);
     d.settle();
-    assert_eq!((d.marked(), d.menu().len()), (("Galaga", "Save state..."), 10));
+    assert_eq!((d.marked(), d.menu().len()), (("Galaga", "To the shell"), 10));
     d.press(UP);
     d.press(ENTER);
     assert!(!d.shell.is_bar_open() && d.world.wishes == [Wish::GoOn] && d.world.on_screen);
     for (digit, wish) in [('4', Wish::SwapPorts), ('2', Wish::Show(Sheet::SaveState)), ('6', Wish::End)] {
         d.shell.close_bar();
-        d.shell.menu_key();
+        d.shell.menu_key(false);
         d.shell.press_key(Key::Char(digit), false, false, false);
         d.settle();
         assert_eq!(d.world.wishes.last(), Some(&wish));
@@ -202,38 +204,38 @@ fn over_a_game() {
     d.shell.reopen_bar();
     d.shell.button(Button::Back, true);
     d.shell.button(Button::Back, false);
-    d.shell.menu_key();
+    d.shell.menu_key(false);
     d.shell.press_key(Key::Char('4'), false, false, false);
     d.settle();
     assert_eq!((d.world.wishes.last(), d.shell.is_bar_open()), (Some(&Wish::Show(Sheet::Images)), false));
     // Through the time of the game, from the menu or with the keys that stand beside it.
     d.run("run galaga");
     for (letter, wish) in [("f", Wish::Hurry), ("b", Wish::Rewind)] {
-        d.shell.menu_key();
+        d.shell.menu_key(false);
         d.shell.text(letter);
         d.press(ENTER);
         assert!(d.world.wishes.last() == Some(&wish) && !d.shell.is_bar_open() && d.world.on_screen);
     }
     d.world.wishes.clear();
-    d.shell.menu_key();
-    d.press(RIGHT);
+    d.shell.menu_key(false);
+    d.press(TAB);
     d.shell.text("h");
     d.press(ENTER);
     assert_eq!((d.world.wishes.as_slice(), typed(&d), d.world.on_screen), (&[Wish::ToShell][..], "help", false));
     assert!(d.shell.take_ran() && !d.shell.take_ran());
     // An app starts without the shell between.
-    d.shell.menu_key();
-    d.press(LEFT);
+    d.shell.menu_key(false);
+    d.push(Button::PageUp);
     d.shell.text("r");
     assert_eq!(d.marked(), ("Apps", "Ringlet"));
     d.press(ENTER);
     assert_eq!(d.world.wishes.last(), Some(&Wish::Start("/apps/ringlet".into())));
-    d.shell.menu_key();
-    d.press(LEFT);
+    d.shell.menu_key(false);
+    d.push(Button::PageUp);
     act(&mut d, "Krakout");
     assert_eq!(typed(&d), "go Krakout");
     // What is over the shell is closed when that has the screen again.
-    d.shell.menu_key();
+    d.shell.menu_key(false);
     d.shell.set_over(false);
     d.settle();
     assert!(!d.shell.is_bar_open());
@@ -300,7 +302,7 @@ fn the_mouse_in_the_bar() {
     d.settle();
     d.shell.bar_move(Some(title(&d, "Edit")));
     d.settle();
-    assert_eq!(d.menu(), ["Clear line", "Clear screen"]);
+    assert_eq!(d.menu(), ["Clear line", "Clear screen", "Letters..."]);
     d.shell.bar_move(Some(title(&d, "Beam")));
     d.settle();
     let help = Some(entry(&d, "Help"));
@@ -399,7 +401,7 @@ fn pulls_down() {
     click(&mut d, "View", "Pull down");
     assert_eq!(d.world.wishes, [Wish::Pull]);
     // The pages that have a digit are still where Back leads to.
-    d.shell.menu_key();
+    d.shell.menu_key(false);
     d.settle();
     d.shell.press_key(Key::Char('1'), false, false, false);
     d.shell.reopen_bar();
@@ -409,10 +411,10 @@ fn pulls_down() {
 
     d.run("run galaga");
     d.shell.set_over(true);
-    d.shell.menu_key();
+    d.shell.menu_key(false);
     d.settle();
     let menu = d.menu();
-    assert_eq!((menu[menu.len() - 2..].to_vec(), is_dim(&d)), (vec!["Pull down", "To the shell"], Some(false)));
+    assert_eq!((menu[menu.len() - 3..].to_vec(), is_dim(&d)), (vec!["Pull down", "Reset...", "End game"], Some(false)));
     act(&mut d, "Pull down");
     assert_eq!((d.world.wishes.last(), d.shell.is_bar_open(), d.world.on_screen), (Some(&Wish::Pull), false, true));
     d.shell.bar_down(Some(title(&d, "View")));
@@ -456,7 +458,7 @@ fn from_afar() {
 fn while_the_start_is_told() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     d.shell.wait();
-    d.shell.menu_key();
+    d.shell.menu_key(false);
     d.settle();
     assert_eq!(d.marked(), ("Beam", "Sound..."));
     assert!(!d.menu().contains(&"Help"));
@@ -507,7 +509,7 @@ fn what_a_click_does() {
 fn keys_wait_for_a_page() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     // All in one turn: the menu isn't even made.
-    d.shell.menu_key();
+    d.shell.menu_key(false);
     d.shell.text("822");
     d.shell.button(Button::Ok, true);
     d.shell.button(Button::Ok, false);
@@ -515,7 +517,7 @@ fn keys_wait_for_a_page() {
     assert_eq!(d.world.wishes, [Wish::Show(Sheet::System)]);
     assert_eq!((d.shell.take_page_keys(), typing(&d)), (Some(vec![Key::Char('2'), Key::Char('2'), Key::Enter]), ""));
     // The menu is there, the rest comes with the choice. A terminal goes on with the line.
-    d.shell.menu_key();
+    d.shell.menu_key(false);
     d.settle();
     d.shell.text("8");
     assert!(d.shell.waits_for_page() && !d.shell.is_bar_open());
@@ -529,4 +531,88 @@ fn keys_wait_for_a_page() {
     d.shell.text("y");
     d.shell.turn(&mut d.world, 80);
     assert_eq!((d.shell.take_page_keys(), typing(&d)), (None, "xy"));
+}
+
+/// With a controller the menu stands at the left edge, and there the arrows go up and down through the menus. Over a game it does so for everybody.
+#[test]
+fn as_a_column() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    let is_column = |d: &Desk| { let b = &d.shell.transcript().bar; (b.column && b.open.is_some(), b.on_edge) };
+    d.shell.menu_key(false);
+    d.settle();
+    assert_eq!(is_column(&d), (false, false));
+    d.shell.menu_key(true);
+    d.settle();
+    assert!(!d.shell.is_bar_open(), "either of them closes it");
+    // That was the controller's key, and this is the keyboard's.
+    d.press(F2);
+    d.settle();
+    assert_eq!((is_column(&d), d.shell.is_bar_open()), ((false, false), true));
+    d.press(F2);
+    d.settle();
+    d.shell.menu_key(true);
+    d.settle();
+    assert_eq!((is_column(&d), d.marked()), ((true, false), ("Beam", "About Beam")));
+    for (button, on_edge, marked) in [
+        (Button::Right, false, ("Beam", "About Beam")), (Button::Down, false, ("Beam", "Help")), (Button::Left, true, ("Beam", "")), (Button::Left, true, ("Beam", "")), (Button::Down, true, ("File", "")),
+        (Button::Up, true, ("Beam", "")), (Button::Up, true, ("Apps", "")), (Button::Right, false, ("Apps", "Games...")), (Button::PageDown, false, ("Beam", "About Beam")), (Button::PageUp, false, ("Apps", "Games...")),
+        (Button::Left, true, ("Apps", "")), (Button::PageUp, true, ("View", "")), (Button::Ok, false, ("View", "40 columns")),
+    ] {
+        d.push(button);
+        assert_eq!((is_column(&d), d.marked()), ((true, on_edge), marked), "{button:?}");
+    }
+    // Letters and digits as in the bar, also from the edge.
+    d.push(Button::Left);
+    d.shell.text("g");
+    d.settle();
+    assert_eq!((is_column(&d), d.marked()), ((true, false), ("View", "Geometry...")));
+    d.press(ENTER);
+    assert_eq!(d.world.wishes, [Wish::Show(Sheet::Position)]);
+    // After the page it is there again, where it was.
+    d.shell.reopen_bar();
+    d.settle();
+    assert_eq!((is_column(&d), d.marked()), ((true, false), ("View", "Geometry...")));
+    // With a mouse: what the pointer goes to on the edge opens, and a click there leaves it open.
+    d.shell.bar_move(Some(title(&d, "Edit")));
+    d.settle();
+    let edit = Some(title(&d, "Edit"));
+    d.shell.bar_down(edit);
+    d.shell.bar_up(edit);
+    d.settle();
+    assert_eq!((is_column(&d).0, d.marked()), (true, ("Edit", "")));
+    d.push(Button::Back);
+    assert_eq!((is_column(&d), d.shell.is_bar_open()), ((false, false), false));
+    // The next one who wants it has a keyboard.
+    d.press(F2);
+    assert_eq!((is_column(&d), d.marked()), ((false, false), ("Beam", "About Beam")));
+    d.press(ESCAPE);
+
+    d.run("run /games/c64/Galaga.d64");
+    d.shell.set_over(true);
+    d.shell.menu_key(false);
+    d.settle();
+    assert_eq!((is_column(&d), d.marked()), ((true, false), ("Galaga", "Go on")));
+    // Pushed on at the upper edge it is the bar: there the picture is pulled down.
+    d.shell.close_bar();
+    d.shell.call_bar();
+    d.shell.bar_down(Some(title(&d, "Galaga")));
+    d.settle();
+    assert_eq!((is_column(&d), d.marked()), ((false, false), ("Galaga", "")));
+}
+
+/// The digits stay with what they did, whatever is missing in the menu.
+#[test]
+fn digits_in_the_menu_of_a_program() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    d.run("run galaga");
+    d.shell.set_over(true);
+    for (digit, wish) in [("1", Some(Wish::GoOn)), ("2", Some(Wish::Show(Sheet::SaveState))), ("3", Some(Wish::Show(Sheet::LoadState))), ("4", Some(Wish::SwapPorts)), ("5", Some(Wish::Show(Sheet::Reset))), ("7", Some(Wish::Hurry)), ("8", Some(Wish::Rewind)), ("9", None), ("0", None), ("6", Some(Wish::End))] {
+        d.world.wishes.clear();
+        d.shell.menu_key(true);
+        d.settle();
+        d.shell.text(digit);
+        d.settle();
+        assert_eq!(d.world.wishes.last(), wish.as_ref(), "{digit}");
+        d.shell.close_bar();
+    }
 }

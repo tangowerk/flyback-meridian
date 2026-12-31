@@ -1,11 +1,12 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_menu::{Button, Clock, Facts, Folder, Item, Menu, Passes, Running, Saved, Settings, States, Usb};
+use luneo_beam_menu::{Around, Button, Device, Opened, Share, Clock, Facts, Folder, Item, Menu, Passes, Running, Saved, Settings, States, Usb};
 use luneo_beam_proto::{Mode, SceneNames};
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output, Why};
-use luneo_beam_home::Sheet;
+use luneo_beam_home::bar::{Bar, Entry, Hanging, Kind, Sign};
+use luneo_beam_home::{Section, Sheet};
 use luneo_beam_games::buttons::{Bind, Does, Layout};
 use luneo_beam_games::{Drives, Library, System};
 use luneo_beam_usb::{Buttons, Link, Pad, Seats, Stick};
@@ -39,6 +40,22 @@ fn seats(page: &str) -> Seats {
     s
 }
 
+/// As the shell makes it: over a game, or without one.
+fn bar(page: &str) -> Bar {
+    let entry = |name: &str, note: &str, sign, is_on| Entry { name: name.into(), note: note.into(), kind: if name.is_empty() { Kind::Rule } else { Kind::Choice }, is_on, sign };
+    let page_of = |sheet: Sheet, note: &str| entry(&format!("{}...", sheet.title()), note, Sign::Page(sheet), false);
+    let rule = || entry("", "", Sign::None, false);
+    let is_game = page.starts_with("game-");
+    let (title, entries, mark) = match page {
+        "column-beam" => (0, vec![entry("About Beam", "", Sign::About, false), entry("Help", "", Sign::Help, false), rule(), page_of(Sheet::Sound, ""), page_of(Sheet::Pads, ""), page_of(Sheet::Bluetooth, ""), page_of(Sheet::Usb, ""), page_of(Sheet::Network, ""), page_of(Sheet::System, ""), page_of(Sheet::Details, ""), page_of(Sheet::Lag, ""), entry("Run autoexec.sh", "at the start", Sign::None, true), rule(), page_of(Sheet::Restart, ""), page_of(Sheet::PowerOff, "")], 13),
+        "game-column-view" => (3, vec![entry("40 columns", "", Sign::None, false), entry("80 columns", "", Sign::None, true), rule(), page_of(Sheet::Mode, ""), page_of(Sheet::Position, ""), page_of(Sheet::Shape, ""), page_of(Sheet::Images, "")], 1),
+        _ => (5, vec![entry("Go on", "", Sign::GoOn, false), entry("To the shell", "", Sign::ToShell, false), rule(), page_of(Sheet::SaveState, ""), page_of(Sheet::LoadState, ""), entry("Back 10 seconds", "Alt+PgUp", Sign::Rewind, false), entry("Fast forward", "Alt+End", Sign::Hurry, false), rule(), page_of(Sheet::Disks, "1 of 3"), page_of(Sheet::Options, ""), page_of(Sheet::Buttons, ""), entry("Joystick in port 2", "", Sign::Port, false), rule(), page_of(Sheet::Reset, ""), entry("End game", "", Sign::End, false)], 3),
+    };
+    let titles = Section::ALL.iter().map(|s| s.1).chain(is_game.then_some("Lanterns")).map(String::from).collect();
+    let on_edge = page.ends_with("view");
+    Bar { titles, program: is_game, clock: "Thu 18:52".into(), open: Some(Hanging { title, entries, mark: (!on_edge).then_some(mark) }), called: true, column: true, on_edge }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let dir = args.next().expect("a directory");
@@ -53,7 +70,7 @@ fn main() {
     let words = ["Amber", "Borrowed", "Copper", "Distant", "Electric", "Frozen", "Gravel", "Hollow", "Iron", "Lunar", "Narrow", "Orbit", "Paper", "Quiet", "Silver", "Tidal", "Violet"];
     let things = ["Harbour", "Lantern", "Maze", "Tower", "Runner", "Garden"];
     let made: Vec<String> = words.iter().flat_map(|w| things.iter().enumerate().map(move |(i, t)| format!("{w}_{t}.{}", ["prg", "crt", "d64"][i % 3]))).collect();
-    let more = ["Boxes (Disk 1 of 3).d64", "Boxes (Disk 2 of 3).d64", "Boxes (Disk 3 of 3).d64", "Amber Alley_s1.d64", "Amber Alley_s2.d64", "Müllers Mühle.prg", "Demos/Moving Lines.prg",
+    let more = ["Boxes (Disk 1 of 3).d64", "Boxes (Disk 2 of 3).d64", "Boxes (Disk 3 of 3).d64", "Amber Alley_s1.d64", "Amber Alley_s2.d64", "Müllers Mühle.prg", "Demos/Moving Lines.prg", "Stories/Amber Cellar.z5",
         "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 1 of 2).d64",
         "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 2 of 2).d64"];
     games.fill(made.iter().map(String::as_str).chain(more));
@@ -71,7 +88,11 @@ fn main() {
         Output::Crt => Chosen { output: Output::Crt, why: Why::Pins, found: Found::Adapter { tv: true } },
         Output::Hdmi => Chosen { output: Output::Hdmi, why: Why::Line, found: Found::Nothing },
     };
-    let facts = Facts { passes: &passes, games: &games, files: &files, usb: &usb, pads: &[None, None], clock: Some(Clock { over: true, fast: false, trial: false }), mode, output: Some(output), sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None };
+    let share = |name: &str, kept| Share { name: name.into(), kept };
+    let opened = |id, title: &str, state| Opened { id, title: title.into(), name: title.into(), state };
+    let device = |name: &str, here, battery: Option<&str>| Device { name: name.into(), here, battery: battery.map(String::from) };
+    let around = Around { open: vec![opened(1, "Lanterns", "in front"), opened(2, "Amber Harbour", "frozen"), opened(3, "The Extraordinarily Long Journey", "frozen")], devices: vec![device("Wireless Controller", true, Some("80 %")), device("Small Keyboard", false, None)], name: "beam".into(), address: "192.0.2.7".into(), lets_in: true, shares: vec![share("music", true), share("films", false)], home: "HOLIDAY".into() };
+    let facts = Facts { passes: &passes, games: &games, files: &files, usb: &usb, pads: &[None, None], clock: Some(Clock { over: true, fast: false, trial: false }), mode, output: Some(output), sender: true, status: "576i50 50.00 Hz, 50/s, 0 lost", details, scenes: SceneNames::new(["Games", "", "", "", "", "", "", "", ""]), locked: false, game: None, around: &around, bar: None };
     // Pictures of nothing, and times.
     let now = 1_798_471_502;
     let states: States = std::array::from_fn(|i| {
@@ -88,7 +109,7 @@ fn main() {
         ("shape", Some(Sheet::Shape), &[Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", None, &[Digit(1)]), ("card", Some(Sheet::Images), &[]), ("bars", Some(Sheet::Images), &[Ok]), ("grid", Some(Sheet::Images), &[Digit(3)]), ("greys", Some(Sheet::Images), &[Digit(4)]),
         ("lines", Some(Sheet::Images), &[Digit(5)]), ("motion", Some(Sheet::Images), &[Left, Left]), ("size", Some(Sheet::Position), &[Ok, Left, Down]), ("edges", Some(Sheet::Images), &[Left]), ("sound", Some(Sheet::Sound), &[Digit(4)]), ("lag", Some(Sheet::Lag), &[Ok]),
         ("details", None, &[Home]), ("effects", Some(Sheet::Effects), &[Right, Down]), ("system", Some(Sheet::System), &[]), ("clock", Some(Sheet::System), &[Digit(5), Down]), ("clock-trial", Some(Sheet::System), &[Digit(5)]), ("faster", Some(Sheet::System), &[Digit(5), Down, Ok]), ("output", Some(Sheet::System), &[Digit(4), Down]), ("other", Some(Sheet::System), &[Digit(4), Down, Ok, Down]), ("sure", Some(Sheet::System), &[Digit(3)]), ("off", Some(Sheet::PowerOff), &[Down]), ("off-lose", None, &[]), ("mouse", Some(Sheet::Sound), &[]), ("told", None, &[]), ("volume", None, &[VolumeDown, VolumeDown]), ("status", None, &[Status]),
-        ("games", None, &[Ok, Down, Down]), ("games-long", None, &[Ok, Letter(b'T')]), ("games-end", None, &[Ok, Up]), ("games-play", None, &[Ok, Letter(b'M'), Ok]), ("network", Some(Sheet::Network), &[]), ("game-may", None, &[]), ("files", Some(Sheet::Files("player")), &[Down, Down]), ("files-none", Some(Sheet::Files("viewer")), &[]), ("usb", Some(Sheet::Usb), &[Down]), ("usb-one", Some(Sheet::Usb), &[Down, Ok, Down]), ("pads-none", Some(Sheet::Pads), &[]), ("pads-one", Some(Sheet::Pads), &[]), ("pads", Some(Sheet::Pads), &[]), ("pads-gone", Some(Sheet::Pads), &[]), ("game-save", Some(Sheet::SaveState), &[]), ("game-load", Some(Sheet::LoadState), &[]), ("game-settings", Some(Sheet::Options), &[]), ("game-disks", Some(Sheet::Disks), &[]), ("game-buttons", Some(Sheet::Buttons), &[]), ("game-buttons-all", Some(Sheet::Buttons), &[Down, Down, Down, Down, Right]), ("game-button", Some(Sheet::Buttons), &[Ok]), ("game-button-key", Some(Sheet::Buttons), &[Right, Down, Ok, Left, Down, Down, Ok]), ("game-reset", Some(Sheet::Reset), &[Down]), ("games-none", None, &[Ok]), ("games-new", None, &[Ok]), ("games-failed", None, &[Ok]),
+        ("games", None, &[Ok, Down, Down]), ("games-long", None, &[Ok, Letter(b'T')]), ("games-end", None, &[Ok, Up]), ("games-play", None, &[Ok, Letter(b'M'), Ok]), ("passes", Some(Sheet::Passes), &[]), ("network", Some(Sheet::Network), &[Down]), ("share", Some(Sheet::Network), &[Digit(4)]), ("open", Some(Sheet::Open), &[Down]), ("open-one", Some(Sheet::Open), &[Digit(2), Down]), ("bluetooth", Some(Sheet::Bluetooth), &[Down]), ("forget", Some(Sheet::Bluetooth), &[Digit(3)]), ("letters", Some(Sheet::Letters), &[]), ("letters-large", Some(Sheet::Letters), &[Up, Up, Up, Ok]), ("column-beam", None, &[]), ("game-column", None, &[]), ("game-column-view", None, &[]), ("game-may", None, &[]), ("files", Some(Sheet::Files("player")), &[Down, Down]), ("files-none", Some(Sheet::Files("viewer")), &[]), ("usb", Some(Sheet::Usb), &[Down]), ("usb-one", Some(Sheet::Usb), &[Down, Ok, Down]), ("pads-none", Some(Sheet::Pads), &[]), ("pads-one", Some(Sheet::Pads), &[]), ("pads", Some(Sheet::Pads), &[]), ("pads-gone", Some(Sheet::Pads), &[]), ("game-save", Some(Sheet::SaveState), &[]), ("game-load", Some(Sheet::LoadState), &[]), ("game-settings", Some(Sheet::Options), &[]), ("game-disks", Some(Sheet::Disks), &[]), ("game-buttons", Some(Sheet::Buttons), &[]), ("game-buttons-all", Some(Sheet::Buttons), &[Down, Down, Down, Down, Right]), ("game-button", Some(Sheet::Buttons), &[Ok]), ("game-button-key", Some(Sheet::Buttons), &[Right, Down, Ok, Left, Down, Down, Ok]), ("game-reset", Some(Sheet::Reset), &[Down]), ("games-none", None, &[Ok]), ("games-new", None, &[Ok]), ("games-failed", None, &[Ok]),
     ];
     let mut layout = Layout::default();
     for (button, does, auto) in [(4, Does::Pad(16), 3), (5, Does::Pad(1), 0), (6, Does::Key(0x2C), 0), (9, Does::Pad(16), 10), (12, Does::Key(0x29), 10), (13, Does::Key(0x4E), 2)] {
@@ -107,7 +128,8 @@ fn main() {
         let files = if *name == "files-none" { &empty } else { &files };
         let clock = Some(Clock { over: *name != "clock-trial", fast: *name == "clock-trial", trial: *name == "clock-trial" });
         let seats = seats(name);
-        let facts = Facts { pads: seats.all(), clock, passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, for_all: if *name == "game-settings" { [Some(1), None] } else { [None; 2] }, layout: Some(layout), states: &states, now }), ..facts };
+        let bar = bar(name);
+        let facts = Facts { pads: seats.all(), clock, bar: name.contains("column").then_some(&bar), passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, for_all: if *name == "game-settings" { [Some(1), None] } else { [None; 2] }, layout: Some(layout), states: &states, now }), ..facts };
         let mut menu = Menu::new(Settings::default());
         menu.tick(1_000_000, &facts);
         if let Some(sheet) = sheet {

@@ -30,10 +30,13 @@ pub enum PadKey {
     Main,
     /// The next one that is open.
     Next,
+    /// A page or a menu further on, or back.
+    PageUp,
+    PageDown,
 }
 
 impl PadKey {
-    pub(crate) const ALL: [Self; 8] = [Self::Up, Self::Down, Self::Left, Self::Right, Self::Ok, Self::Back, Self::Main, Self::Next];
+    pub(crate) const ALL: [Self; 10] = [Self::Up, Self::Down, Self::Left, Self::Right, Self::Ok, Self::Back, Self::Main, Self::Next, Self::PageUp, Self::PageDown];
 }
 
 /// In place of keys, when more are down than the report can hold.

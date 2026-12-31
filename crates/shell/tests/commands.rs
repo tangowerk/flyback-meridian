@@ -1097,7 +1097,9 @@ fn a_setting_may_have_words() {
     for (line, value) in [("set drive-sound off", 0), ("drive-sound LOUD", 3), ("set drive-sound = soft", 1)] {
         assert_eq!((d.run(line).as_str(), d.world.values["drive-sound"].value), ("", value), "{line}");
     }
-    assert_eq!(d.run("set drive-sound 2"), "set: drive-sound is off or soft or normal or loud");
+    // Its number does, too: some had only numbers before.
+    assert_eq!((d.run("set drive-sound 2").as_str(), d.world.values["drive-sound"].value), ("", 2));
+    assert_eq!(d.run("set drive-sound 4"), "set: drive-sound is off or soft or normal or loud");
     assert_eq!(d.run("help drive-sound"), "drive-sound [off, soft, normal, loud]\na setting. drive-sound alone says what it is; drive-sound off and drive-sound = off are the same");
 }
 
@@ -1746,7 +1748,7 @@ fn asks_for_the_keyboard() {
     let mut d = desk();
     d.push(Button::Ok);
     d.settle();
-    assert_eq!((d.world.values["keyboard"].value, d.last().contains("keyboard 2 makes it a US one")), (1, true), "{}", d.last());
+    assert_eq!((d.world.values["keyboard"].value, d.last().contains("keyboard US makes it a US one")), (1, true), "{}", d.last());
     // To the right, then OK.
     let mut d = desk();
     d.push(Button::Right);
