@@ -102,6 +102,12 @@ pub enum Redirect {
     OutToError,
     /// `>&1`
     Same,
+    /// `3> file`, `3< file`
+    On(u8, Box<Redirect>),
+    /// `3>&1`: the first one is what the other one is now.
+    Copy(u8, u8),
+    /// `3>&-`
+    Close(u8),
 }
 
 pub type Word = Vec<Piece>;
@@ -727,64 +733,69 @@ impl Parser {
     }
 
     fn redirect(&mut self) -> Result<Option<Redirect>, String> {
-        let number = self.peek().filter(|c| c.is_ascii_digit() && matches!(self.ahead(1), Some('<' | '>')));
+        let number = self.peek().filter(|_| matches!(self.ahead(1), Some('<' | '>'))).and_then(|c| c.to_digit(10)).map(|n| n as u8);
         self.at += number.is_some() as usize;
-        let error = number == Some('2');
         if self.eat("&>") {
             let append = self.eat(">");
             self.blanks();
             return Ok(Some(Redirect::Both(self.file("&>")?, append)));
         }
-        if number.is_some_and(|n| n != if self.peek() == Some('<') { '0' } else if error { '2' } else { '1' }) {
-            return Err(self.says("there are only <, > and 2>, no other numbers"));
-        }
-        if self.eat("<") {
-            if self.eat("<<") {
-                self.blanks();
-                let mut word = self.file("<<<")?;
-                push(&mut word, '\n', true);
-                return Ok(Some(Redirect::Here(word)));
-            }
-            if self.eat("<") {
-                return self.here().map(Some);
-            }
-            if self.eat("&-") {
-                return Ok(Some(Redirect::In(vec![Piece::Text { text: "/dev/null".into(), quoted: true }])));
-            }
-            if self.peek() == Some('>') || self.peek() == Some('&') {
-                return Err(self.says("only < file is known"));
-            }
-            self.blanks();
-            return Ok(Some(Redirect::In(self.file("<")?)));
-        }
-        if !self.eat(">") {
+        let reads = self.eat("<");
+        if !reads && !self.eat(">") {
             return Ok(None);
         }
+        let n = number.unwrap_or(!reads as u8);
         if self.eat("&") {
             let to = self.plain();
             // `>& file`, as csh and bash have it.
-            if number.is_none() && !to.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
+            if number.is_none() && !reads && !to.starts_with(|c: char| c == '-' || c.is_ascii_digit()) {
                 self.blanks();
                 return Ok(Some(Redirect::Both(self.file(">&")?, false)));
             }
             self.at += to.chars().count();
-            return match (error, to.as_str()) {
-                (true, "1") => Ok(Some(Redirect::ErrorToOut)),
-                (false, "2") => Ok(Some(Redirect::OutToError)),
-                (true, "2") | (false, "1") => Ok(Some(Redirect::Same)),
-                (true, "-") => Ok(Some(Redirect::NoErrors)),
-                (false, "-") => Ok(Some(Redirect::NoOut)),
-                _ => Err(self.says("only 2>&1 and >&2 are known")),
-            };
+            let from = to.parse::<u8>().ok().filter(|n| *n < 10);
+            return Ok(Some(match (n, from) {
+                (0, None) if to == "-" => Redirect::In(vec![Piece::Text { text: "/dev/null".into(), quoted: true }]),
+                (1, None) if to == "-" => Redirect::NoOut,
+                (2, None) if to == "-" => Redirect::NoErrors,
+                (n, None) if to == "-" => Redirect::Close(n),
+                (2, Some(1)) => Redirect::ErrorToOut,
+                (1, Some(2)) => Redirect::OutToError,
+                (n, Some(from)) if n == from => Redirect::Same,
+                (n, Some(from)) if n > 2 || from > 2 => Redirect::Copy(n, from),
+                _ => return Err(self.says("like 2>&1, >&2 or 3>&1")),
+            }));
         }
-        // `>|`: nothing is protected from >, so it is the same.
-        let append = self.eat(">");
-        if !append {
-            self.eat("|");
+        let what = if reads {
+            if self.eat("<<") {
+                self.blanks();
+                let mut word = self.file("<<<")?;
+                push(&mut word, '\n', true);
+                Redirect::Here(word)
+            } else if self.eat("<") {
+                self.here()?
+            } else {
+                if self.peek() == Some('>') {
+                    return Err(self.says("a file is there for < or for >, not for both"));
+                }
+                self.blanks();
+                Redirect::In(self.file("<")?)
+            }
+        } else {
+            // `>|`: nothing is protected from >, so it is the same.
+            let append = self.eat(">");
+            if !append {
+                self.eat("|");
+            }
+            self.blanks();
+            let file = self.file(">")?;
+            if n == 2 { Redirect::Error(file, append) } else { Redirect::Out(file, append) }
+        };
+        match (n, reads) {
+            (0, true) | (1 | 2, false) => Ok(Some(what)),
+            (0..3, _) => Err(self.says("0 is for <, 1 and 2 are for >")),
+            _ => Ok(Some(Redirect::On(n, Box::new(what)))),
         }
-        self.blanks();
-        let file = self.file(">")?;
-        Ok(Some(if error { Redirect::Error(file, append) } else { Redirect::Out(file, append) }))
     }
 
     /// Behind `<<`: the text begins in the next line, or behind that of the `<<` before.
@@ -934,8 +945,8 @@ impl Parser {
                 '\'' => {
                     let rest = &self.chars[self.at + 1..];
                     let end = rest.iter().position(|c| *c == '\'');
-                    // In the middle of a word, and alone on its line, it is an apostrophe.
-                    if self.at > start && !rest.iter().take_while(|c| **c != '\n').any(|c| *c == '\'') {
+                    // In the middle of a typed word, and alone on its line, it is an apostrophe: `run Pirate's`.
+                    if self.typed && self.at > start && self.chars[self.at - 1].is_alphanumeric() && !rest.iter().take_while(|c| **c != '\n').any(|c| *c == '\'') {
                         push(&mut word, '\'', true);
                         self.at += 1;
                         continue;
@@ -969,7 +980,7 @@ impl Parser {
                             c => text.push(c),
                         }
                     }
-                    word.push(Piece::Text { text, quoted: true });
+                    word.push(Piece::Text { text: crate::tools::joined(text), quoted: true });
                     self.thing()?;
                 }
                 '$' => self.dollar(&mut word, false)?,

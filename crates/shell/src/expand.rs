@@ -466,15 +466,24 @@ async fn glob(env: &Env, pattern: &[Letter]) -> Res<Vec<String>> {
 fn class(p: &[Letter], c: char, fold: bool) -> Option<(bool, usize)> {
     let not = matches!(p.get(1), Some(('!' | '^', false)));
     let first = 1 + not as usize;
-    let end = first + 1 + p.get(first + 1..)?.iter().position(|l| *l == (']', false))?;
     let low = |c| if fold { path::low(c) } else { c };
     let (mut i, mut found) = (first, false);
-    while i < end {
-        let (from, to) = if i + 2 < end && p[i + 1] == ('-', false) { (p[i].0, p[i + 2].0) } else { (p[i].0, p[i].0) };
-        found |= (low(from)..=low(to)).contains(&low(c));
-        i += if from == to && !(i + 2 < end && p[i + 1] == ('-', false)) { 1 } else { 3 };
+    loop {
+        let at = *p.get(i)?;
+        if at == (']', false) && i > first {
+            return Some((found != not, i + 1));
+        }
+        // `[:digit:]`
+        if at == ('[', false) && p.get(i + 1) == Some(&(':', false)) && let Some(len) = p[i + 2..].iter().position(|l| l.0 == ':').filter(|n| p.get(i + 3 + n) == Some(&(']', false))) {
+            let name: String = p[i + 2..i + 2 + len].iter().map(|l| l.0).collect();
+            found |= crate::regex::class(&name)?.iter().any(|(from, to)| (*from..=*to).contains(&c));
+            i += len + 4;
+            continue;
+        }
+        let to = p.get(i + 2).filter(|l| p[i + 1] == ('-', false) && **l != (']', false));
+        found |= (low(at.0)..=low(to.unwrap_or(&at).0)).contains(&low(c));
+        i += if to.is_some() { 3 } else { 1 };
     }
-    Some((found != not, end + 1))
 }
 
 /// `*`: anything, `?`: one letter, `[a-z]`: one of these. `fold`: upper and lower case are the same.

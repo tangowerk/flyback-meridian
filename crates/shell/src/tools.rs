@@ -88,6 +88,9 @@ pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
     }
 }
 
+/// `\374` is a byte, not a letter: until the text is whole it stands among those that nobody uses.
+const BYTES: u32 = 0x10_FF00;
+
 /// Up to `most` digits behind the first one.
 fn code(rest: &mut core::iter::Peekable<impl Iterator<Item = char>>, first: u32, base: u32, most: usize) -> char {
     let mut n = first;
@@ -96,7 +99,28 @@ fn code(rest: &mut core::iter::Peekable<impl Iterator<Item = char>>, first: u32,
         rest.next();
         n = n * base + d;
     }
-    char::from_u32(n).unwrap_or('?')
+    let is_byte = base == 8 || most == 2;
+    char::from_u32(if is_byte && n & 0xFF > 127 { BYTES + (n & 0xFF) } else { n }).unwrap_or('?')
+}
+
+/// A text with its bytes.
+fn bytes(text: String) -> Vec<u8> {
+    if !text.contains(|c| u32::from(c) >= BYTES) {
+        return text.into_bytes();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        match u32::from(c).checked_sub(BYTES) {
+            Some(n) => out.push(n as u8),
+            None => out.extend(c.encode_utf8(&mut [0; 4]).bytes()),
+        }
+    }
+    out
+}
+
+/// What its bytes are together, for whoever goes on with the text.
+pub fn joined(text: String) -> String {
+    if text.contains(|c| u32::from(c) >= BYTES) { crate::text::decode(&bytes(text)) } else { text }
 }
 
 /// What a `\` makes of the letters behind it.
@@ -203,7 +227,7 @@ impl Stream for Raw {
 }
 
 pub fn raw(text: String) -> Input {
-    Box::new(Raw(Some(text.into_bytes()), false))
+    Box::new(Raw(Some(bytes(text)), false))
 }
 
 struct Seq {

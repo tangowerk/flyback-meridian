@@ -2366,6 +2366,10 @@ async fn awk(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         program = rest.remove(0).text;
     }
     let program = crate::awk::parse(&program)?;
+    let words = rest.iter().map(|w| w.text.clone()).collect();
+    if program.only_begins() {
+        rest.clear();
+    }
     let mut sources = Vec::new();
     let mut input = input;
     for w in &rest {
@@ -2392,7 +2396,7 @@ async fn awk(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         sources.push(Source::File(String::new(), input));
     }
     let ctx = ctx.clone();
-    Ok(more::made(|mouth| crate::awk::run(ctx, program, sources, values, mouth)))
+    Ok(more::made(|mouth| crate::awk::run(ctx, program, sources, values, words, mouth)))
 }
 
 /// A script for `sed` or `awk` out of a file.

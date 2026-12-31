@@ -161,6 +161,8 @@ pub struct Ctx {
     pub before: bool,
     /// The folder it went to.
     pub moved: Rc<RefCell<Option<String>>>,
+    /// For commands that run others.
+    pub inner: Option<crate::outlet::Inner>,
 }
 
 /// What scripts expect everywhere: it takes all and has nothing, or has zeros without end.

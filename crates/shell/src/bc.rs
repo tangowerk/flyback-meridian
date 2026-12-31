@@ -596,7 +596,7 @@ impl<'a> Parser<'a> {
             "print" => loop {
                 self.step()?;
                 if let Token::Text(text) = &self.now {
-                    let text = crate::tools::unescape(text);
+                    let text = crate::tools::joined(crate::tools::unescape(text));
                     self.step()?;
                     self.push(Op::Say(text))?;
                 } else {

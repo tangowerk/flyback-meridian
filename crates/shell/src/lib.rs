@@ -39,6 +39,7 @@ mod net;
 mod pack;
 mod page;
 mod parse;
+mod outlet;
 mod patch;
 mod path;
 mod purse;
