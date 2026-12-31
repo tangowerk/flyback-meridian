@@ -3223,8 +3223,10 @@ impl Play {
         if system.is_text() {
             return Err("text adventures are played in the shell: run and its name".to_string());
         }
+        let finder = |name: &str| Some(roms::Finder::new(system, system.roms().iter().filter(|r| r.needed_by(name))));
         if name.is_empty() {
-            return Ok(Box::new(Files { system, stored, ..Files::nothing() }));
+            // A machine starts with what is in its ROM.
+            return Ok(Box::new(Files { system, stored, finder: finder(&name), ..Files::nothing() }));
         }
         if let Some((path, wanted)) = zip {
             if !set.contains(&stored) {
@@ -3237,13 +3239,12 @@ impl Play {
             let packed = Packed::new(path, wanted, &set, set.iter().position(|d| *d == stored).unwrap_or(0));
             return Ok(Box::new(Files { system, name, stored, packed: Some(packed), ..Files::nothing() }));
         }
-        let finder = Some(roms::Finder::new(system, system.roms().iter().filter(|r| r.needed_by(&name))));
         if system.endings().iter().any(|e| !e.whole && emu::has_ending(&name, e.name)) {
             let hard = match &self.game {
                 Some(Choice::File(path)) => Hard { finder: None, path: path.clone() },
                 _ => Hard { finder: Some(Finder::new(system, stored, shelf)), path: String::new() },
             };
-            return Ok(Box::new(Files { system, name, stored, finder, hard: Some(hard), ..Files::nothing() }));
+            return Ok(Box::new(Files { system, finder: finder(&name), name, stored, hard: Some(hard), ..Files::nothing() }));
         }
         if !set.contains(&stored) {
             set = vec![stored];
@@ -3255,7 +3256,7 @@ impl Play {
         if size > most {
             return Err(format!("{} MB are too much, at most {} MB: all disks of a game count", size.div_ceil(1 << 20), most >> 20));
         }
-        Ok(Box::new(Files { system, name, stored, finder, loads, data: Vec::new(), disks: Vec::new(), first, ..Files::nothing() }))
+        Ok(Box::new(Files { system, finder: finder(&name), name, stored, loads, data: Vec::new(), disks: Vec::new(), first, ..Files::nothing() }))
     }
 
     /// What core 1 has done.
