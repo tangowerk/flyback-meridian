@@ -9115,8 +9115,8 @@ SYSTEM_CARD = ROOT / "target/test-system-card.img"
 
 
 def test_system():
-    """A card of an older kernel: Beam's own files come to /system, and the copies for that kernel follow what is changed. The power cut at every
-    step is in crates/files/tests."""
+    """A card of an older kernel: Beam's own files come to /system, and nothing is left for that kernel (since 0.2.0). The power cut at every
+    step, and the copies of 0.1.0, are in crates/files/tests."""
     fill_states(SYSTEM_CARD)
     card = f"{SYSTEM_CARD}@@1048576"
     do = lambda *words, **more: subprocess.run([words[0], "-i", card, *words[1:]], check=True, stdout=subprocess.PIPE, **more).stdout
@@ -9149,9 +9149,10 @@ def test_system():
         # They come to the new place on their own.
         assert wait("settings 2 saved", timeout=20), "the settings stay where they were"
         volume(wait, ask, 50, 60, 3)
+        assert wait("system: the copies for older kernels are gone", timeout=20), "there are still two of each"
+        time.sleep(1)
 
     def again(wait, ask):
-        assert wait("system: /ssh/authorized_keys is as /system/ssh/authorized_keys again", timeout=20), "the older kernel lets another one in"
         ask("setting|volume", 'Ok("Some(Setting { value: 60,')
         time.sleep(1)
 
@@ -9167,14 +9168,15 @@ def test_system():
             (tmp / path).write_bytes(data)
         do("mcopy", "-s", tmp / "ssh", tmp / name, "::")
         start("an older kernel's card", moves)
-        assert all(has(path) == data == has(new[path]) for path, data in old.items())
-        for names in (("system/BEAM-A.CFG", "system/BEAM-B.CFG"), ("BEAM-A.CFG", "BEAM-B.CFG")):
-            assert any(b"volume 60" in has(n) and b"number 3" in has(n) for n in names), names
+        assert all(has(new[path]) == data and not has(path) for path, data in old.items())
+        settings = ("BEAM-A.CFG", "BEAM-B.CFG")
+        assert any(b"volume 60" in has(f"system/{n}") and b"number 3" in has(f"system/{n}") for n in settings) and not any(has(n) for n in settings)
         # The older kernel once more, which has let somebody in.
         (tmp / "ssh/authorized_keys").write_bytes(b"# somebody\n")
+        do("mmd", "::ssh")
         do("mcopy", "-o", tmp / "ssh/authorized_keys", "::ssh/")
         start("the older kernel was there again", again)
-        assert has("ssh/authorized_keys") == has("system/ssh/authorized_keys") == old["ssh/authorized_keys"]
+        assert has("system/ssh/authorized_keys") == old["ssh/authorized_keys"], "it lets another one in"
 
 
 TIDY_CARD = ROOT / "target/test-tidy-card.img"
