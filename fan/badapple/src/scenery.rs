@@ -100,3 +100,26 @@ pub fn half(sheet: &mut Sheet, frame: &Frame, at: P2, angle: f32) {
     let (way, side) = (p2(cos(angle), sin(angle)) * 9.0, p2(-sin(angle), cos(angle)) * 9.0);
     frame.add(sheet, [at - way, at + way, at + way + side, at - way + side]);
 }
+
+/// A ring in which everything is the other way round.
+pub fn band(sheet: &mut Sheet, frame: &Frame, at: P2, r: f32, wide: f32) {
+    for r in [r + wide, r] {
+        if r > 0.0 {
+            frame.add(sheet, disc(at, r));
+            sheet.ink(Ink::Flip);
+        }
+    }
+}
+
+/// Whoever falls sees this: lines that go up, those that are nearer longer and faster. `way`: how far it was until now, in heights of the picture.
+pub fn falling(sheet: &mut Sheet, frame: &Frame, way: f32, count: usize, long: f32) {
+    for i in 0..count {
+        let mut dice = Dice::new(i as u32 * 23 + 9);
+        let near = dice.range(0.3, 1.0);
+        let y = dice.one() + way * near;
+        let at = p2(dice.range(-1.0, 1.0) * EDGE.x, (y - floor(y) - 0.5) * (2.0 * EDGE.y + long));
+        let (w, h) = (0.004 + 0.012 * near * near, long * near * 0.5);
+        frame.add(sheet, [at + p2(0.0, h), at + p2(w, 0.0), at - p2(0.0, h), at - p2(w, 0.0)]);
+    }
+    sheet.ink(Ink::Flip);
+}

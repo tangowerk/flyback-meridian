@@ -81,8 +81,11 @@ fn act_on_hill(seconds: f32, i: usize) -> (Place, Pose) {
     let take = smooth(part(mine - 0.3, mine - 0.05, b)) * (1.0 - smooth(part(mine + 0.15, mine + 0.5, b)));
     let end = smooth(part(14.0, 14.5, b));
     let mut pose = own.mix(&if i < 3 { dance::CALM } else { dance::CALM.mirror() }, smooth(part(11.2, 11.8, b))).mix(&TAKE, take).mix(&[dance::LIFT, dance::UP, dance::UP, dance::RING, dance::UP.mirror(), dance::UP.mirror(), dance::LIFT.mirror()][i], end);
-    pose.hip.y += 0.012 * sin(b * TAU * 2.0 + i as f32);
-    let turn = (3.0 - i as f32) * 0.08 + TAU * smooth(part(13.9, 14.8, b)) * if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+    pose.hip.y += 0.020 * sin(b * TAU * 2.0 + i as f32);
+    // They sway with the tune, each a little later than the one beside her.
+    pose.lean += 0.10 * sin(b * TAU + i as f32 * 0.7);
+    pose.twist += 0.25 * sin(b * TAU + i as f32 * 0.7 + 1.0);
+    let turn = 0.30 * sin(b * TAU * 0.5 + i as f32 * 0.9) + (3.0 - i as f32) * 0.08 + TAU * smooth(part(13.9, 14.8, b)) * if i.is_multiple_of(2) { 1.0 } else { -1.0 };
     (Place::at(spot(i)).yaw(turn), pose)
 }
 
@@ -96,7 +99,7 @@ impl Scene for Run {
             }
             self.all[i].go(from.seconds, to.seconds, &Air { wind: v3(-SPEED * 0.9, 0.0, 0.0), thick: 3.2, pull: 5.0 }, &act);
         }
-        let wind = v3(1.0 + 0.7 * drift(to.seconds * 0.4), 0.1, 0.1);
+        let wind = v3(1.8 + 1.3 * drift(to.seconds * 0.6), 0.1, 0.2);
         let air = Air { wind, ..Air::default() };
         // One after the other gets ready while the last ones run.
         let i = self.hill.len();
@@ -151,17 +154,24 @@ impl Scene for Run {
         // Night on the hill, and a moon that rises behind all of them.
         let c = part(HILL, 16.0, b);
         let far = mix(8.4, 12.6, smooth(part(0.0, 0.55, c)));
-        let camera = Camera::new(frame, v3(mix(-2.2, 0.4, smooth(c)), 0.6, far), v3(mix(-0.9, 0.0, smooth(part(0.0, 0.5, c))), 0.98, 0.0), 8.6, 0.0);
-        stars(sheet, &frame, Ink::Tone(0.8), 2.0, 80, 0.0);
+        let camera = Camera::new(frame, v3(mix(-3.4, 2.2, smooth(c)), 0.6, far - 0.25 * beat), v3(mix(-0.9, 0.0, smooth(part(0.0, 0.5, c))), 0.98, 0.0), 8.6, 0.0);
+        stars(sheet, &frame, Ink::Tone(0.8), now.seconds * 1.2, 80, 0.10);
         let foot = camera.see(v3(0.0, 0.0, 0.0)).map_or(p2(0.0, -1.0), |f| f.0);
         moon(sheet, &frame, p2(foot.x * 0.5, mix(-0.55, 0.06, arrive(part(0.0, 0.45, c)))), 1.80 + 0.015 * beat, Ink::WHITE);
+        for i in 0..3 {
+            let x = (now.seconds * (0.16 + 0.05 * i as f32) + i as f32 * 0.4) % 1.0 * 6.0 - 3.0;
+            cloud(sheet, &frame, p2(x, 1.0 - 0.38 * i as f32), 1.7, i + 60);
+            sheet.ink(Ink::Veil(0.0, 0.45));
+        }
         let scale = 8.6 / far;
         let hill = |x: f32| foot.y - 0.005 - 0.050 * (x - foot.x) * (x - foot.x) / 0.46 / scale;
+        // Behind them: before them they would make holes.
+        petals(sheet, &camera, now.seconds, 110, v3(2.6, -0.5, 0.3), 0.060);
         for f in &self.hill {
             f.draw(sheet, &camera, 0.0, 1.0);
         }
         ground(sheet, &frame, Ink::BLACK, hill);
-        grass(sheet, &frame, Ink::BLACK, now.seconds, 0.0, 0.10, hill);
+        grass(sheet, &frame, Ink::BLACK, now.seconds, 0.0, 0.17, hill);
         // The apple goes from hand to hand, and then up.
         if b >= PASS - 0.5 {
             let n = (b - PASS) * 4.0;
@@ -178,7 +188,6 @@ impl Scene for Run {
             props::apple(sheet, &camera, &Place::at(at).roll(b * 5.0).pitch(0.2), 0.17);
             sheet.ink(Ink::BLACK);
         }
-        petals(sheet, &camera, now.seconds, 46, v3(1.2, -0.3, 0.2), 0.034);
         let flash = hit(b - HILL, 6.0);
         if flash > 0.02 {
             sheet.flood(Ink::Veil(1.0, flash * 0.9));

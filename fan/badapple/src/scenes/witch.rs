@@ -11,7 +11,7 @@ use luneo_beam_shadow::solid::{Camera, Frame};
 use crate::figure::{Figure, Who};
 use crate::play::{Now, Paper, Scene};
 use crate::props;
-use crate::scenery::{EDGE, cloud, moon, stars};
+use crate::scenery::{EDGE, band, cloud, moon, stars};
 use crate::score::BAR;
 
 pub struct Witch {
@@ -86,20 +86,20 @@ impl Scene for Witch {
         let b = now.bars;
         let beat = hit(now.beat(), 6.0);
         let along = now.seconds;
-        let come = leave(part(6.2, 8.0, b));
+        let come = leave(part(6.0, 7.55, b));
         let shown = frame.seen(p2(0.0, 0.0), 1.0, 0.07 * drift(b * 0.5) + 0.10 * smooth(part(3.4, 4.4, b)));
-        stars(sheet, &shown, Ink::WHITE, along * 1.6, 90, 0.10 + 0.5 * smooth(part(5.8, 7.0, b)));
+        stars(sheet, &shown, Ink::WHITE, along * 3.0, 110, 0.22 + 0.5 * smooth(part(5.8, 7.0, b)));
         // The moon stays where it is, so we see how fast she is.
         moon(sheet, &shown, p2(1.05, 0.78), 0.36, Ink::WHITE);
         moon(sheet, &shown, p2(1.20, 0.86), 0.33, Ink::BLACK);
-        let low = -1.02 - 0.5 * smooth(part(2.0, 4.0, b)) + 0.55 * smooth(part(4.6, 6.0, b)) - 2.0 * come;
-        skyline(sheet, &shown, Ink::Tone(0.14), along * 0.35, low + 0.25, 0.42, 5);
-        skyline(sheet, &shown, Ink::Tone(0.28), along * 0.8, low, 0.72, 2);
         for i in 0..4 {
-            let x = 2.8 - (along * (0.9 + 0.25 * i as f32) + i as f32 * 1.7) % 6.0;
+            let x = 2.8 - (along * (1.5 + 0.4 * i as f32) + i as f32 * 1.7) % 6.0;
             cloud(sheet, &shown, p2(x, 0.55 - 0.45 * i as f32), 0.9 + 0.2 * i as f32, i + 9);
-            sheet.ink(Ink::Tone(0.10 + 0.05 * i as f32));
+            sheet.ink(Ink::Tone(0.22 + 0.12 * i as f32));
         }
+        let low = -1.02 - 0.5 * smooth(part(2.0, 4.0, b)) + 0.55 * smooth(part(4.6, 6.0, b)) - 2.0 * come;
+        skyline(sheet, &shown, Ink::Tone(0.30), along * 0.5, low + 0.25, 0.42, 5);
+        skyline(sheet, &shown, Ink::Tone(0.58), along * 1.3, low, 0.72, 2);
         // From the side, a little from below, then from in front of her, until she is over us.
         let round = smooth(part(4.4, 7.0, b));
         let angle = mix(-0.25, 1.32, round) + 0.12 * drift(b * 0.4);
@@ -116,9 +116,15 @@ impl Scene for Witch {
         props::broom(sheet, &camera, &broom, 1.0);
         sheet.ink(Ink::WHITE);
         self.she.draw(sheet, &camera, 1.0, 0.0);
-        let white = leave(part(7.6, 8.0, b));
+        // White with the last stroke; and rings for the two notes that lead on.
+        let white = part(7.40, 7.5, b);
         if white > 0.0 {
             sheet.flood(Ink::Veil(1.0, white));
+        }
+        for from in [7.5, 7.75, 7.875] {
+            if b >= from {
+                band(sheet, &frame, p2(0.0, 0.05), 2.9 * arrive(part(0.0, 0.42, b - from)), 0.22);
+            }
         }
     }
 }

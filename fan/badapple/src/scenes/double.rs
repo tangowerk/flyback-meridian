@@ -5,14 +5,14 @@ use alloc::vec::Vec;
 use luneo_beam_shadow::body::Pose;
 use luneo_beam_shadow::cloth::Air;
 use luneo_beam_shadow::curve::disc;
-use luneo_beam_shadow::math::{Place, TAU, V3, arrive, cos, floor, hit, leave, mix, p2, part, sin, smooth, swing, v3};
+use luneo_beam_shadow::math::{Place, TAU, V3, arrive, cos, floor, hit, mix, p2, part, sin, smooth, swing, v3};
 use luneo_beam_shadow::sheet::Ink;
 use luneo_beam_shadow::solid::Camera;
 
 use crate::dance;
 use crate::figure::{Figure, Who};
 use crate::play::{Now, Paper, Scene};
-use crate::scenery::half;
+use crate::scenery::{band, half};
 use crate::score::BAR;
 
 /// Two bars each: who dances with whom.
@@ -41,6 +41,9 @@ fn dancer(pair: usize, i: usize) -> Figure {
     she.ready(pair as f32 * 2.0 * BAR, &AIR, &|t| act(t, i))
 }
 
+/// Half as wide as the strip: arms have room in it.
+const STRIP: f32 = 0.66;
+
 /// Which part of the scene it is: the two, the kaleidoscope, the many.
 const TURNS: f32 = 8.0;
 const MANY: f32 = 12.0;
@@ -57,6 +60,17 @@ fn step(b: f32) -> Pose {
 }
 
 /// Of dancer `i`: she turns about herself, and both about their middle.
+/// When they change places, and how long that takes.
+const SWAPS: [f32; 5] = [2.5, 4.5, 5.0, 6.5, 7.0];
+const SWAP: f32 = 0.46;
+
+/// Who is before the other while they change, and only then.
+fn before(b: f32) -> Option<usize> {
+    let n = SWAPS.iter().position(|at| (*at..at + SWAP).contains(&b))?;
+    // Half a turn each time: once it is the one, and then the other.
+    Some(n % 2)
+}
+
 fn act(seconds: f32, i: usize) -> (Place, Pose) {
     let b = seconds / BAR;
     if b >= TURNS {
@@ -64,8 +78,7 @@ fn act(seconds: f32, i: usize) -> (Place, Pose) {
         return (Place::HOME.yaw(turn), step(b));
     }
     let side = if i == 0 { 1.0f32 } else { -1.0 };
-    // They change places, each time quickly: while one is before the other they are one shadow, and nobody can read that.
-    let swaps: f32 = [2.5, 4.5, 5.0, 6.5, 7.0].into_iter().map(|at| smooth(part(at, at + 0.46, b))).sum();
+    let swaps: f32 = SWAPS.into_iter().map(|at| smooth(part(at, at + SWAP, b))).sum();
     let a = 0.16 * sin(b * 1.2) + TAU / 2.0 * swaps;
     let r = 0.70;
     let at = v3(cos(a) * side * r, 0.0, sin(a) * side * r);
@@ -103,14 +116,23 @@ impl Scene for Double {
         sheet.flood(Ink::WHITE);
         if b < TURNS {
             let camera = Camera::new(frame, v3(0.0, 0.95, mix(8.4, 7.4, smooth(part(0.0, 4.0, b)))), v3(0.0, 0.95, 0.0), 8.6 + 0.08 * beat, 0.0);
-            for f in &self.all {
-                f.draw(sheet, &camera, 0.0, 1.0);
+            if let Some(i) = before(b) {
+                // Two shadows in one place are one that nobody can read. So the nearer one takes a strip of night with her, and is light in it.
+                self.all[1 - i].draw(sheet, &camera, 0.0, 1.0);
+                let x = camera.see(self.all[i].joints.hips.at).map_or(0.0, |p| p.0.x);
+                frame.add(sheet, [p2(x - STRIP, -2.0), p2(x + STRIP, -2.0), p2(x + STRIP, 2.0), p2(x - STRIP, 2.0)]);
+                sheet.ink(Ink::BLACK);
+                self.all[i].draw(sheet, &camera, 1.0, 0.0);
+            } else {
+                for f in &self.all {
+                    f.draw(sheet, &camera, 0.0, 1.0);
+                }
             }
             // The border: first it steps from side to side with the beat, then it turns.
             let beats = now.beats();
             let to = |n: f32| [0.0, 0.62, 0.0, -0.62][(n as i32).rem_euclid(4) as usize];
             let n = floor(beats);
-            let x = if b < 1.0 { 0.0 } else { mix(to(n - 1.0), to(n), swing(part(0.0, 0.5, beats - n))) } * (1.0 - smooth(part(3.6, 4.0, b)));
+            let x = mix(to(n - 1.0), to(n), swing(part(0.0, 0.5, beats - n))) * (1.0 - smooth(part(3.6, 4.0, b)));
             let angle = TAU / 4.0 + 0.12 * sin(b * 1.6) + TAU * 1.5 * smooth(part(4.0, 6.0, b)) + TAU * 2.0 * smooth(part(6.0, 8.0, b));
             half(sheet, &frame, p2(x, 0.0), angle);
             sheet.ink(Ink::Flip);
@@ -188,9 +210,14 @@ impl Scene for Double {
         if flash > 0.02 {
             sheet.flood(Ink::Veil(1.0, flash * 0.8));
         }
-        let out = leave(part(15.5, 16.0, b));
-        if out > 0.0 {
-            sheet.flood(Ink::Veil(0.0, out));
+        // The last stroke, and what is left of it runs away.
+        if b >= 15.5 {
+            sheet.flood(Ink::BLACK);
+            for from in [15.5, 15.625, 15.75, 15.875] {
+                if b >= from {
+                    band(sheet, &frame, p2(0.0, 0.0), 2.9 * arrive(part(0.0, 0.5, b - from)), 0.16);
+                }
+            }
         }
     }
 }

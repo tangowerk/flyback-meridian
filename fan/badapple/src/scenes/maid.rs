@@ -38,7 +38,7 @@ const THROWN: Pose =
 fn act(seconds: f32) -> (Place, Pose) {
     let b = seconds / BAR;
     const KEYS: [(f32, Pose); 12] = [
-        (0.0, dance::CALM), (0.45, dance::CALM), (0.85, READY), (1.05, THROWN), (1.40, READY), (1.55, THROWN), (1.85, READY), (2.05, THROWN), (2.6, dance::RING), (3.2, READY), (3.55, THROWN), (4.6, dance::CURTSY),
+        (0.0, dance::CURTSY), (0.45, dance::CALM), (0.85, READY), (1.05, THROWN), (1.40, READY), (1.55, THROWN), (1.85, READY), (2.05, THROWN), (2.6, dance::RING), (3.2, READY), (3.55, THROWN), (4.6, dance::CURTSY),
     ];
     let turn = 0.35 + TAU * smooth(part(2.2, 2.9, b)) - 0.35 * smooth(part(3.8, 4.5, b));
     (Place::HOME.yaw(turn), Pose::along(&KEYS, b))
@@ -112,12 +112,12 @@ impl Scene for Maid {
         let (b, own) = (now.bars, hers(now.bars));
         // Which of the two times it is that stands still, and how much of it is over.
         let is_still = STILL.iter().any(|(from, to)| (*from..*to).contains(&b));
-        let angle = -0.25 + 0.15 * part(0.0, 2.0, b) + 2.6 * smooth(part(2.05, 4.0, b)) - TAU * smooth(part(6.0, 7.0, b)) + 3.783 * smooth(part(4.0, 5.6, b));
-        let near = 1.0 - 0.30 * smooth(part(2.0, 2.6, b)) + 0.30 * smooth(part(3.6, 4.4, b)) - 0.25 * smooth(part(6.0, 6.3, b)) + 0.15 * smooth(part(6.8, 7.4, b));
+        let angle = -1.15 + 1.05 * smooth(part(0.0, 2.0, b)) + 2.6 * smooth(part(2.05, 4.0, b)) - TAU * smooth(part(6.0, 7.0, b)) + 3.783 * smooth(part(4.0, 5.6, b)) + 0.5 * smooth(part(7.0, 8.0, b));
+        let near = 1.0 + 0.35 * (1.0 - smooth(part(0.0, 1.0, b))) - 0.30 * smooth(part(2.0, 2.6, b)) + 0.30 * smooth(part(3.6, 4.4, b)) - 0.25 * smooth(part(6.0, 6.3, b)) + 0.15 * smooth(part(6.8, 7.4, b));
         let (far, high) = (7.6 * near, mix(0.9, 1.9, smooth(part(2.0, 3.0, b)) * (1.0 - smooth(part(3.4, 4.2, b)))) + 0.9 * smooth(part(6.0, 6.5, b)) * (1.0 - smooth(part(6.6, 7.2, b))));
         let camera = Camera::new(frame, v3(sin(angle) * far, high, cos(angle) * far), v3(0.0, 0.98, 0.0), 8.2 + 0.05 * hit(now.beat(), 6.0), 0.0);
         sheet.flood(Ink::WHITE);
-        clock(sheet, &camera, own, 0.62);
+        clock(sheet, &camera, own, 0.50);
         self.she.draw(sheet, &camera, 0.0, 1.0);
         knives(sheet, &camera, own);
         // Time stands still: everything is the other way round, as on a negative.

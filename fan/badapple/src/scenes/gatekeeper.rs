@@ -77,17 +77,17 @@ impl Scene for Gatekeeper {
         let frame = paper.frame.seen(p2(0.0, 0.0), 1.0 + 0.05 * push.abs(), 0.05 * push);
         let c = part(0.0, 8.0, b);
         let far = mix(8.6, 6.6, smooth(part(0.0, 4.0, b))) + 1.6 * smooth(part(4.0, 5.0, b)) * (1.0 - smooth(part(5.6, 6.8, b)));
-        let camera = Camera::new(frame, v3(mix(-1.3, 1.3, c), 0.60, far), v3(0.0, 0.98, 0.0), 8.0, 0.0);
+        let camera = Camera::new(frame, v3(mix(-2.6, 2.6, c), 0.60, far), v3(0.0, 0.98, 0.0), 8.0, 0.0);
         sheet.flood(Ink::WHITE);
         let foot = camera.see(V3::ZERO).map_or(p2(0.0, 0.0), |f| f.0);
-        let along = c * 0.8;
+        let along = c * 2.4;
         ground(sheet, &frame, Ink::Tone(0.80), |x| foot.y + 0.42 + 0.20 * hills(x * 0.8 + along, 1.0));
         ground(sheet, &frame, Ink::Tone(0.58), |x| foot.y + 0.18 + 0.14 * hills(x + along * 1.8, 4.0));
         let field = |x: f32| foot.y - 0.01 + 0.03 * sin(x * 1.7 + along * 3.0);
         ground(sheet, &frame, Ink::BLACK, field);
         grass(sheet, &frame, Ink::BLACK, now.seconds, along * 3.0, 0.34, field);
         self.she.draw(sheet, &camera, 0.0, 1.0);
-        petals(sheet, &camera, now.seconds + 40.0, 34, v3(1.1, -0.25, 0.2), 0.026);
+        petals(sheet, &camera, now.seconds + 40.0, 70, v3(2.0, -0.35, 0.3), 0.036);
         let frame = paper.frame;
         if let Some((i, _)) = last {
             // The last three of them hold.
