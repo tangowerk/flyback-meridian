@@ -875,6 +875,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-quadra"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-m68040",
+]
+
+[[package]]
 name = "luneo-beam-record"
 version = "0.1.0"
 dependencies = [

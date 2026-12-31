@@ -94,6 +94,24 @@ impl Quadra {
         self.look();
     }
 
+    /// A hard disk or a CD-ROM drive with this number, 0 to 6, and so many sectors of 512 bytes. 0: a drive without a disk.
+    pub fn attach(&mut self, number: usize, is_cd: bool, sectors: u64) {
+        if let Some(place) = self.cpu.bus.scsi.drives.get_mut(number) {
+            *place = Some(Drive::new(is_cd, sectors));
+        }
+    }
+
+    /// What the owner of the machine has to read or write, and for which drive. The machine goes on meanwhile.
+    pub fn asked(&self) -> Option<(u8, &Asked)> {
+        self.cpu.bus.scsi.asked()
+    }
+
+    /// What was read, or nothing for something written. `None`: it didn't work.
+    pub fn answer(&mut self, data: Option<Vec<u8>>) {
+        let now = self.cpu.bus.now(self.cpu.count);
+        self.cpu.bus.scsi.answer(data, now);
+    }
+
     /// Width, height and the colours of all points, as 0x00RRGGBB. Black where there is no picture.
     pub fn picture(&self) -> (usize, usize, Vec<u32>) {
         let bus = &self.cpu.bus;

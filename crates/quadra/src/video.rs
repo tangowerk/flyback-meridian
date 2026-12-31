@@ -30,7 +30,8 @@ impl Video {
         match at {
             0x1C => {
                 // The machine pulls some of the lines down, and sees which others go with them. This monitor only has fixed ones.
-                MONITOR & !(self.regs[0x1C / 4] ^ 7) & 7 | (self.regs[0x1C / 4] & 0)
+                // It reads as the opposite.
+                !MONITOR & 7
             }
             0x108 => self.flags as u32,
             0x200 => self.index as u32,
@@ -53,8 +54,8 @@ impl Video {
     pub fn write(&mut self, at: u32, v: u32) {
         self.regs[at as usize / 4 & 255] = v;
         match at {
-            0x10C => self.flags &= !2,
-            0x110 => self.flags &= !4,
+            0x10C => self.flags &= !4,
+            0x110 => self.flags &= !2,
             0x114 => self.flags &= !1,
             0x200 => (self.index, self.part) = (v as u8, 0),
             0x210 => {
@@ -69,7 +70,8 @@ impl Video {
     pub fn look(&mut self, now: u64) {
         if now >= self.next {
             self.next += ((now - self.next) / PICTURE + 1) * PICTURE;
-            self.flags |= 1;
+            // The end of the picture, and the two lines that programs may choose: all at the same time here.
+            self.flags |= 7;
         }
     }
 
