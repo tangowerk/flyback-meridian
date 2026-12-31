@@ -20,7 +20,6 @@ struct Device {
     handler: u8,
     /// It may ask to be asked.
     asks: bool,
-    /// It was moved by a command that only one without a collision obeys.
     events: VecDeque<u8>,
     /// Register 2 of the keyboard: keys that are held, and lamps.
     second: [u8; 2],
@@ -43,8 +42,6 @@ pub struct Adb {
     /// When the byte that is on its way is there. 0: none is.
     busy: u64,
     poll: u64,
-    /// The bytes come from a question that nobody but the small processor asked.
-    by_itself: bool,
     /// The line to the VIA, low: nobody answered, or somebody else wants to be asked.
     pub low: bool,
 }
@@ -69,7 +66,6 @@ impl Default for Adb {
             taken: Vec::new(),
             busy: 0,
             poll: POLL,
-            by_itself: false,
             low: false,
         }
     }
@@ -78,7 +74,7 @@ impl Default for Adb {
 impl Adb {
     /// A key by its number on the Macintosh, 0 to 127.
     pub fn key(&mut self, code: u8, down: bool) {
-        if self.keyboard.events.len() < 32 {
+        if self.keyboard.events.len() < 32 && code < 0x80 {
             self.keyboard.events.push_back(code & 0x7F | if down { 0 } else { 0x80 });
         }
     }
@@ -145,7 +141,7 @@ impl Adb {
     }
 
     fn begin(&mut self, command: u8) {
-        (self.command, self.at, self.by_itself) = (command, 0, false);
+        (self.command, self.at) = (command, 0);
         self.out.clear();
         self.taken.clear();
         let address = command >> 4;
@@ -207,17 +203,13 @@ impl Adb {
             if sr.is_some() {
                 return None;
             }
-            // Nobody talks: the last one is asked again, and whoever else wants something is found that way.
-            let others = [&self.keyboard, &self.mouse].map(|d| d.address);
-            let all = core::iter::once(self.talk >> 4).chain(others);
-            for address in all.collect::<Vec<_>>() {
-                let out = self.talk(address, 0);
-                if !out.is_empty() {
-                    self.talk = address << 4 | 0xC;
-                    (self.command, self.out, self.at, self.by_itself) = (self.talk, out, 0, true);
-                    self.low = false;
-                    return Some(Shifted(Some(self.talk)));
-                }
+            // Nobody talks: the last one is asked again. If it is another one that wants something, there is no answer, and the system goes and
+            // looks for it.
+            if self.wanted(16) {
+                let out = self.talk(self.talk >> 4, 0);
+                (self.command, self.out, self.at) = (self.talk, out, 0);
+                self.low = true;
+                return Some(Shifted(Some(self.talk)));
             }
             return None;
         }
@@ -227,17 +219,18 @@ impl Adb {
         self.busy = 0;
         if self.state == COMMAND {
             self.begin(sr.unwrap_or(0));
-            self.low = self.wanted(self.command >> 4);
+            self.low = false;
             return Some(Shifted(None));
         }
         if let Some(v) = sr {
             self.taken.push(v);
-            self.low = false;
+            self.low = self.taken.len() == 2 && self.wanted(self.command >> 4);
             return Some(Shifted(None));
         }
         let byte = self.out.get(self.at).copied();
         self.at += 1;
-        self.low = byte.is_none();
+        // Low with the first one: nobody has answered. With the second one: somebody else wants to be asked. Later: that was all.
+        self.low = if self.at == 2 { self.wanted(self.command >> 4) } else { byte.is_none() };
         Some(Shifted(Some(byte.unwrap_or(0xFF))))
     }
 }

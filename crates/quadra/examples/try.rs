@@ -1,19 +1,28 @@
 //! Runs a Quadra with a ROM from QUADRA_ROM or its usual place: try [MILLISECONDS] [PICTURE.ppm]
 use luneo_beam_quadra::*;
 use std::os::unix::fs::FileExt;
+fn shot(q: &Quadra, file: &str) {
+    let (w, h, p) = q.picture();
+    let mut d = format!("P6 {w} {h} 255\n").into_bytes();
+    for c in p {
+        d.extend([(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+    }
+    std::fs::write(file, d).unwrap();
+}
+
 fn main() {
     let rom = std::fs::read(std::env::var("QUADRA_ROM").unwrap_or_else(|_| std::env::var("HOME").unwrap() + "/.local/share/luneo-beam/mac/roms/quadra800-F1ACAD13.rom")).unwrap();
     let args: Vec<String> = std::env::args().collect();
     let ms: u64 = args.get(1).map_or(1000, |s| s.parse().unwrap());
     let mut q = Quadra::new(&rom, 32 << 20, 40).unwrap();
     println!("begins at {:08x} after {}", q.cpu.pc(), q.cpu.count);
-    // CD=FILE, DISK=FILE: drives 3 and 0. A disk is only changed in memory.
+    // CD=FILE, CD2=FILE, DISK=FILE: drives 3, 4 and 0. A disk is only changed in memory.
     let mut files: [Option<std::fs::File>; 7] = Default::default();
     let mut changed = std::collections::HashMap::<(u8, u64), Vec<u8>>::new();
-    for (name, number) in [("DISK", 0), ("CD", 3)] {
+    for (name, number) in [("DISK", 0), ("CD", 3), ("CD2", 4)] {
         if let Ok(f) = std::env::var(name) {
             let file = std::fs::File::open(f).unwrap();
-            q.attach(number, number == 3, file.metadata().unwrap().len() / 512);
+            q.attach(number, number > 2, file.metadata().unwrap().len() / 512);
             files[number] = Some(file);
         }
     }
@@ -39,6 +48,9 @@ fn main() {
             q.answer(Some(data));
         }
     };
+    // DO="AT:WHAT;...", in order, AT in ms: go X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, shot FILE.
+    let todo = std::env::var("DO").unwrap_or_default();
+    let mut todo: std::collections::VecDeque<(u64, &str)> = todo.split(';').filter_map(|s| s.trim().split_once(':')).map(|(at, what)| (at.parse().unwrap(), what)).collect();
     // STEP=COUNT: one by one from there on, for SPAN instructions. Shows every jump, or with BREAK=PC,PC... the last JUMPS before each.
     let number = |name: &str, or: u64| std::env::var(name).map_or(or, |s| s.parse().unwrap());
     let breaks: Vec<u32> = std::env::var("BREAK").map_or(vec![], |s| s.split(',').map(|p| u32::from_str_radix(p, 16).unwrap()).collect());
@@ -52,6 +64,45 @@ fn main() {
     for i in 0..ms {
         if q.cpu.count >= step {
             break;
+        }
+        while todo.front().is_some_and(|t| t.0 <= i) {
+            let words: Vec<&str> = todo.pop_front().unwrap().1.split(' ').collect();
+            let n = |i: usize| words[i].parse::<i32>().unwrap();
+            let mut wait = |q: &mut Quadra, ms: u64| {
+                for _ in 0..ms {
+                    q.run(TICKS / 1000);
+                    serve(q);
+                }
+            };
+            match words[0] {
+                "go" => {
+                    // Where the system has the pointer: it goes further the faster it is moved.
+                    for _ in 0..300 {
+                        let at = |i: usize| i16::from_be_bytes([q.cpu.mem[i], q.cpu.mem[i + 1]]) as i32;
+                        let (x, y) = (n(1) - at(0x82A), n(2) - at(0x828));
+                        if x == 0 && y == 0 {
+                            break;
+                        }
+                        q.cpu.bus.adb.mouse(x.signum() * (x.abs() + 3) / 4, y.signum() * (y.abs() + 3) / 4, words.len() > 3);
+                        wait(&mut q, 30);
+                    }
+                }
+                "click" | "double" => {
+                    for down in [true, false, true, false].into_iter().take(if words[0] == "click" { 2 } else { 4 }) {
+                        q.cpu.bus.adb.mouse(0, 0, down);
+                        wait(&mut q, 60);
+                    }
+                }
+                "down" | "up" => q.cpu.bus.adb.mouse(0, 0, words[0] == "down"),
+                "press" | "release" => q.cpu.bus.adb.key(n(1) as u8, words[0] == "press"),
+                "key" => {
+                    q.cpu.bus.adb.key(n(1) as u8, true);
+                    wait(&mut q, 50);
+                    q.cpu.bus.adb.key(n(1) as u8, false);
+                }
+                "shot" => shot(&q, words[1]),
+                _ => panic!("{words:?}"),
+            }
         }
         for _ in 0..4 {
             q.run(TICKS / 4000);
@@ -101,9 +152,6 @@ fn main() {
         std::fs::write(f, &q.cpu.mem).unwrap();
     }
     if let Some(f) = args.get(2) {
-        let (w, h, p) = q.picture();
-        let mut d = format!("P6 {w} {h} 255\n").into_bytes();
-        for c in p { d.extend([(c >> 16) as u8, (c >> 8) as u8, c as u8]); }
-        std::fs::write(f, d).unwrap();
+        shot(&q, f);
     }
 }
