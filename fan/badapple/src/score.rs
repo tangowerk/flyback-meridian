@@ -9,7 +9,7 @@ use luneo_beam_shadow::synth::{Drum, Patch, Synth, Wave};
 
 /// Beats a minute, bars in all, and sixteenths in a bar.
 pub const TEMPO: f32 = 138.0;
-pub const BARS: usize = 124;
+pub const BARS: usize = 126;
 pub const STEPS: usize = 16;
 /// Seconds of a bar.
 pub const BAR: f32 = 240.0 / TEMPO;
@@ -196,8 +196,8 @@ impl Writer {
     }
 
     fn pad(&mut self, bar: usize, bars: usize, chord: &Chord, up: f32, loud: f32, open: f32) {
-        for i in 0..3 {
-            self.note(PAD + i, &PAD_PATCH, bar, 0, (bars * STEPS) as f32 - 0.5, &[chord[i] + 12.0 * (i == 0) as i32 as f32 + up], loud);
+        for (i, key) in chord.iter().take(3).enumerate() {
+            self.note(PAD + i, &PAD_PATCH, bar, 0, (bars * STEPS) as f32 - 0.5, &[key + 12.0 * (i == 0) as i32 as f32 + up], loud);
             self.open(open);
         }
     }
@@ -304,12 +304,12 @@ impl Writer {
                 let chord = &ON_BRIDGE[n / 2];
                 if n % 2 == 0 {
                     // The verse at half its speed, from a music box, and what it leaves out answers below.
-                    self.line(BELL, &BELL_PATCH, bar, VERSE[n / 2], 12.0, 0.95, 2, 1.6);
-                    self.line(BELL + 1, &BELL_PATCH, bar, [".:6 bb4:6 gb4:4", ".:6 ab4:6 f4:4"][n / 2 % 2], 0.0, 0.5, 2, 1.6);
-                    self.pad(bar, 2, chord, 0.0, 1.25, mix(0.7, 1.8, part_from(n, 6, 16)));
+                    self.line(BELL, &BELL_PATCH, bar, VERSE[n / 2], 12.0, 1.3, 2, 1.6);
+                    self.line(BELL + 1, &BELL_PATCH, bar, [".:6 bb4:6 gb4:4", ".:6 ab4:6 f4:4"][n / 2 % 2], 0.0, 0.7, 2, 1.6);
+                    self.pad(bar, 2, chord, 0.0, 1.7, mix(0.7, 1.8, part_from(n, 6, 16)));
                     self.note(SUB, &SUB_PATCH, bar, 0, 31.0, &[chord[3] + if chord[3] < 36.0 { 12.0 } else { 0.0 }], 0.75);
                 }
-                self.picks(bar, chord, 0.0, mix(0.35, 0.9, part_from(n, 4, 16)), mix(0.4, 1.5, part_from(n, 4, 16)));
+                self.picks(bar, chord, 0.0, mix(0.5, 1.2, part_from(n, 4, 16)), mix(0.4, 1.5, part_from(n, 4, 16)));
                 if n >= 8 {
                     (0..4).for_each(|b| self.beat(bar, b * 4 + 2, Drum::Hat, 0.35));
                     self.beat(bar, 0, Drum::Kick, 0.6);
@@ -334,6 +334,10 @@ impl Writer {
                     }
                     1 => self.line(BELL, &BELL_PATCH, bar, "c6:8 c5:8", 0.0, 0.8, 1, 2.0),
                     2 => self.line(BELL, &BELL_PATCH, bar, "f5:16", 0.0, 0.7, 1, 2.0),
+                    3 => {
+                        self.line(BELL, &BELL_PATCH, bar, ".:8 bb4:8", 0.0, 0.55, 1, 2.0);
+                        self.pad(bar, 2, &EBM, 2.0, 0.7, 0.8);
+                    }
                     _ => {}
                 }
             }

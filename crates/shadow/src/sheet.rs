@@ -105,16 +105,19 @@ impl Sheet {
         self.shapes.push(Shape { polygons, ink, top, bottom });
     }
 
-    /// The shape that is being made once more for each number below `times`, but every corner goes somewhere else.
-    pub fn again(&mut self, times: usize, to: impl Fn(usize, P2) -> P2) {
-        let (from, until) = (self.done, self.polygons.len());
+    /// Instead of the shape that is being made as many copies of it, each corner where `to` puts it for the number of the copy.
+    pub fn copies(&mut self, times: usize, to: impl Fn(usize, P2) -> P2) {
+        let begin = if self.done == 0 { 0 } else { self.polygons[self.done - 1] };
+        let points = self.points.split_off(begin);
+        let ends: Vec<usize> = self.polygons.split_off(self.done).into_iter().map(|e| e - begin).collect();
         let mut work = Vec::new();
         for n in 0..times {
-            for i in from..until {
-                let begin = if i == 0 { 0 } else { self.polygons[i - 1] };
+            let mut from = 0;
+            for end in &ends {
                 work.clear();
-                work.extend(self.points[begin..self.polygons[i]].iter().map(|p| to(n, *p)));
+                work.extend(points[from..*end].iter().map(|p| to(n, *p)));
                 self.polygon(work.iter().copied());
+                from = *end;
             }
         }
     }
@@ -355,16 +358,20 @@ mod tests {
     }
 
     #[test]
-    fn again_and_again() {
+    fn copies_take_its_place() {
         let mut s = Sheet::default();
         s.polygon(circle(20.0, 20.0, 5.0));
         s.ink(Ink::WHITE);
         s.polygon(circle(20.0, 40.0, 5.0));
         // One of them mirrored: it is still filled.
-        s.again(2, |n, p| if n == 0 { p + p2(30.0, 0.0) } else { p2(100.0 - p.x, p.y) });
+        s.copies(2, |n, p| if n == 0 { p + p2(30.0, 0.0) } else { p2(100.0 - p.x, p.y - 20.0) });
         s.ink(Ink::WHITE);
-        assert_eq!(s.counts()[..2], [2, 4]);
-        assert!((sum(&print(&s)) - 4.0 * 78.4).abs() < 1.5);
+        assert_eq!(s.counts()[..2], [2, 3]);
+        assert!((sum(&print(&s)) - 3.0 * 78.4).abs() < 1.5);
+        s.polygon(circle(20.0, 40.0, 5.0));
+        s.copies(0, |_, p| p);
+        s.ink(Ink::WHITE);
+        assert_eq!(s.counts()[1], 3);
     }
 
     #[test]
@@ -383,8 +390,7 @@ mod tests {
     #[test]
     fn inks() {
         let square = [p2(10.0, 10.0), p2(90.0, 10.0), p2(90.0, 50.0), p2(10.0, 50.0)];
-        let mut s = Sheet::default();
-        s.ground = 0.25;
+        let mut s = Sheet { ground: 0.25, ..Sheet::default() };
         s.polygon(square);
         s.ink(Ink::Veil(1.0, 0.5));
         s.polygon(square.map(|p| p + p2(40.0, 0.0)));

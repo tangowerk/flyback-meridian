@@ -363,6 +363,11 @@ pub fn sunflower(sheet: &mut Sheet, camera: &Camera, foot: V3, head: &Place, s: 
         camera.flat(sheet, &[from, from.mix(tip, 0.45) + v3(0.0, 0.07 * s, 0.0), tip, from.mix(tip, 0.55) - v3(0.0, 0.05 * s, 0.0)]);
     }
     hull(sheet, camera, &[Blob::egg(head, V3::ZERO, v3(0.105, 0.105, 0.03) * s)], 0.0);
+    rays(sheet, camera, head, s);
+}
+
+/// The petals of a sunflower.
+pub fn rays(sheet: &mut Sheet, camera: &Camera, head: &Place, s: f32) {
     const PETALS: usize = 17;
     for i in 0..PETALS {
         let a = i as f32 / PETALS as f32 * TAU;

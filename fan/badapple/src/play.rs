@@ -132,3 +132,70 @@ pub fn scenes() -> Vec<(f32, f32)> {
     let ends = scenes::ALL.iter().skip(1).map(|s| s.0).chain([BARS as f32]);
     scenes::ALL.iter().zip(ends).map(|(s, e)| (s.0 * BAR, e * BAR)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use luneo_beam_shadow::press::One;
+
+    fn grey(out: &[u32]) -> f32 {
+        out.iter().map(|p| (p & 255) as f32).sum::<f32>() / out.len() as f32 / 255.0
+    }
+
+    #[test]
+    fn scenes_follow_one_another() {
+        let all = scenes();
+        assert_eq!(all[0].0, 0.0);
+        assert!(all.windows(2).all(|w| w[0].1 == w[1].0 && w[0].0 < w[0].1));
+        assert_eq!(all.last().unwrap().1, LENGTH);
+        assert!((180.0..220.0).contains(&LENGTH));
+    }
+
+    #[test]
+    fn every_scene_shows_something_in_both_sizes() {
+        for (width, height) in [(720, 576), (720, 480)] {
+            let mut play = Play::new(width, height);
+            let mut out = vec![0; width * height];
+            for (n, (from, to)) in scenes().into_iter().enumerate() {
+                // Neither black nor white in its middle, whatever one jumps in from.
+                play.go(from + (to - from) * 0.45);
+                assert_eq!(play.number_of_scene(), n);
+                play.draw(&mut out, &One);
+                let grey = grey(&out);
+                assert!((0.02..0.98).contains(&grey), "scene {n}: {grey}");
+                assert!(out.iter().any(|p| *p != out[0]));
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_time_gives_the_same_picture() {
+        // Whoever comes by the same way sees the same: nothing depends on the clock or on what was there before.
+        let picture = |first: f32| {
+            let mut play = Play::new(720, 576);
+            let mut out = vec![0; 720 * 576];
+            play.go(first);
+            play.go(40.0);
+            for i in 1..=10 {
+                play.go(40.0 + i as f32 * 0.02);
+            }
+            play.draw(&mut out, &One);
+            out
+        };
+        assert!(picture(3.0) == picture(150.0));
+    }
+
+    #[test]
+    fn any_time_can_be_asked_for() {
+        let mut play = Play::new(720, 480);
+        let mut out = vec![0; 720 * 480];
+        let mut dice = luneo_beam_shadow::math::Dice::new(9);
+        for _ in 0..60 {
+            play.go(dice.range(0.0, LENGTH));
+            play.draw(&mut out, &One);
+        }
+        play.go(LENGTH);
+        play.draw(&mut out, &One);
+    }
+}

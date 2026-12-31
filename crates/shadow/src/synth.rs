@@ -386,8 +386,8 @@ impl Synth {
         }
         // Loud places are rounded off, not cut.
         out.map(|x| {
-            let x = (x * self.level * 1.15).clamp(-2.99, 2.99);
-            x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
+            let x = (x * self.level * 1.15).clamp(-3.0, 3.0);
+            (x * (27.0 + x * x) / (27.0 + 9.0 * x * x)).clamp(-1.0, 1.0)
         })
     }
 }

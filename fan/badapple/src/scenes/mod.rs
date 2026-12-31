@@ -5,14 +5,22 @@ use alloc::boxed::Box;
 use crate::play::Scene;
 
 mod apple;
+mod double;
+mod end;
+mod flower;
+mod gatekeeper;
 mod maid;
 mod maiden;
+mod quiet;
+mod run;
 mod spin;
+mod vampire;
 mod witch;
 
 type Make = fn() -> Box<dyn Scene>;
 
 pub const ALL: &[(f32, Make)] = &[
     (0.0, || Box::new(apple::Fall)), (8.0, || Box::new(apple::Throw)), (16.0, || Box::new(maiden::Maiden::new())), (24.0, || Box::new(witch::Witch::new())), (32.0, || Box::new(spin::Spin::new())),
-    (40.0, || Box::new(maid::Maid::new())),
+    (40.0, || Box::new(maid::Maid::new())), (48.0, || Box::new(vampire::Vampire::new())), (56.0, || Box::new(gatekeeper::Gatekeeper::new())), (64.0, || Box::new(flower::Flower::new())),
+    (72.0, || Box::new(double::Double::new())), (88.0, || Box::new(quiet::Quiet::new())), (104.0, || Box::new(run::Run::new())), (120.0, || Box::new(end::End)),
 ];

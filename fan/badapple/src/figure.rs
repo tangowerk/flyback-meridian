@@ -1,11 +1,11 @@
 //! Who plays: a body with hair, a dress and what she holds. Drawn by us, as solids and cloth; the characters they are after belong to Touhou Project
 //! (Team Shanghai Alice), see README.md.
 
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 use luneo_beam_shadow::body::{Joints, Pose};
 use luneo_beam_shadow::cloth::{Air, Skirt, Strand};
-use luneo_beam_shadow::math::{Dice, Place, TAU, V3, cos, mix, sin, v3};
+use luneo_beam_shadow::math::{Dice, Place, TAU, V3, cos, mix, sin, sqrt, v3};
 use luneo_beam_shadow::sheet::{Ink, Sheet};
 use luneo_beam_shadow::solid::{Blob, Camera, cloth, hull, limb};
 
@@ -353,7 +353,6 @@ impl Figure {
         cloth(sheet, camera, &self.skirt.points, self.skirt.columns, true);
         self.locks(sheet, camera, &|l| !l.is_front);
         self.head(sheet, camera);
-        sheet.ink(ink);
     }
 
     fn prop(&self, sheet: &mut Sheet, camera: &Camera, more: f32) {
@@ -426,7 +425,7 @@ impl Figure {
         hull(sheet, camera, &[egg(v3(0.0, 0.01, -0.03), v3(0.108, 0.09, 0.100)), egg(v3(0.0, -0.075, -0.055), v3(0.070, 0.03, 0.045))], 0.0);
         // Over the forehead, in points.
         for (i, (x, long)) in [(-0.075, 0.10), (-0.045, 0.085), (-0.012, 0.095), (0.022, 0.08), (0.05, 0.09), (0.08, 0.105)].into_iter().enumerate() {
-            let z = libm_sqrt(0.0125 - x * x) + 0.012;
+            let z = sqrt(0.0125 - x * x) + 0.012;
             let lean = if i % 2 == 0 { 0.012 } else { -0.006 };
             hull(sheet, camera, &[egg(v3(x, 0.075, z - 0.028), v3(0.020, 0.02, 0.016)), egg(v3(x + lean, 0.08 - long, z + 0.004), v3(0.002, 0.002, 0.002))], 0.0);
         }
@@ -463,8 +462,4 @@ impl Figure {
             _ => {}
         }
     }
-}
-
-fn libm_sqrt(x: f32) -> f32 {
-    luneo_beam_shadow::math::sqrt(x.max(0.0))
 }

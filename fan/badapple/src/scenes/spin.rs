@@ -47,7 +47,7 @@ fn act(seconds: f32) -> (Place, Pose) {
     // The pose is there when the turn is through.
     let to = pose(n);
     let mut pose = pose(n - 1.0).mix(&to, smooth(part(0.0, 0.42, t)));
-    let hop = if to == dance::LEAP { 0.42 } else { 0.05 };
+    let hop = if to == dance::LEAP { 0.20 } else { 0.05 };
     pose.hip.y += 0.012 * sin(seconds * 12.0);
     let up = part(0.0, 0.85, t);
     (Place::at(v3(0.0, hop * 4.0 * up * (1.0 - up), 0.0)).yaw(turn), pose)
@@ -89,7 +89,7 @@ impl Scene for Spin {
         sheet.ink(Ink::Tone(0.35));
         self.all[Self::index(half)].draw(sheet, &camera, 0.0, 1.0);
         // With every turn the picture is the other way round, from her out to the borders.
-        if half % 2 == 0 && half > 0 {
+        if half.is_multiple_of(2) && half > 0 {
             // It was dark until now: what isn't reached yet still is.
             sheet.flood(Ink::Flip);
         }

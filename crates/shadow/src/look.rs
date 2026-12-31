@@ -11,7 +11,7 @@ use crate::sheet::WIDEST;
 pub fn colour(a: u32, b: u32, share: f32) -> u32 {
     [16, 8, 0].iter().fold(0, |sum, shift| {
         let one = |c: u32| (c >> shift & 255) as f32;
-        sum | (mix(one(a), one(b), share.clamp(0.0, 1.0)) + 0.5) as u32 % 256 << shift
+        sum | ((mix(one(a), one(b), share.clamp(0.0, 1.0)) + 0.5) as u32 % 256) << shift
     })
 }
 
@@ -88,10 +88,13 @@ static BLOCKS: &str = include_str!("../../term/src/petscii.txt");
 /// What a figure is filled with.
 const FILL: &[u8] = b"RUN LIST LOAD GOTO 10 READY POKE 53280,0 ";
 
+/// Two colours, and what each grey value is between them.
+type Table = ((u32, u32), [u32; 256]);
+
 /// What the looks keep between their two steps.
 #[derive(Default)]
 pub(crate) struct Room {
-    table: Option<Box<((u32, u32), [u32; 256])>>,
+    table: Option<Box<Table>>,
     /// A quarter as wide and as high: how much light is around there.
     light: Vec<u8>,
     columns: usize,
@@ -120,7 +123,7 @@ impl Room {
                             (*low, *high) = ((*low).min(*v), (*high).max(*v));
                         }
                     }
-                    for ((light, low), high) in light.iter_mut().zip(low.chunks_exact(COARSE)).zip(high.chunks_exact(COARSE)) {
+                    for ((light, low), high) in light.iter_mut().zip(low.as_chunks::<COARSE>().0).zip(high.as_chunks::<COARSE>().0) {
                         *light = high.iter().fold(0, |a, b| a.max(*b)) - low.iter().fold(255, |a, b| a.min(*b));
                     }
                 }
@@ -216,7 +219,7 @@ impl Room {
 fn blocks() -> Vec<u64> {
     let mut all = alloc::vec![0, !0];
     let lines: Vec<&str> = BLOCKS.lines().filter(|l| l.starts_with(['.', '#'])).collect();
-    for row in lines.chunks_exact(8) {
+    for row in lines.as_chunks::<8>().0 {
         for n in 0..row[0].split_whitespace().count() {
             let mut dots = 0u64;
             for (y, line) in row.iter().enumerate() {

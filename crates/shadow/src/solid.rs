@@ -31,6 +31,11 @@ impl Frame {
         p2((p.x / 4.0 + 0.5) * self.width as f32, (0.5 - p.y / 3.0) * self.height as f32)
     }
 
+    /// Of the picture, in pixels.
+    pub fn rows(&self) -> usize {
+        self.height
+    }
+
     /// Where a pixel is: `point` the other way.
     pub fn back(&self, pixel: P2) -> P2 {
         let p = p2((pixel.x / self.width as f32 - 0.5) * 4.0, (0.5 - pixel.y / self.height as f32) * 3.0);

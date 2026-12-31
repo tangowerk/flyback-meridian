@@ -16,8 +16,8 @@ pub struct Fall;
 const CATCH: f32 = 7.0;
 
 /// The wrist of the hand that takes it, and how large that is.
-const PALM: V3 = v3(0.52, -0.92, 0.0);
-const APPLE_Y: f32 = -0.44;
+pub(super) const PALM: V3 = v3(0.52, -0.92, 0.0);
+pub(super) const APPLE_Y: f32 = -0.44;
 const LARGE: f32 = 6.2;
 
 /// With a line of light around it, where dark lies on dark.
@@ -29,26 +29,31 @@ fn lit_apple(sheet: &mut Sheet, camera: &Camera, place: &Place, rim: f32) {
     props::apple(sheet, camera, place, SIZE);
     sheet.ink(Ink::BLACK);
 }
-const SIZE: f32 = 0.66;
+pub(super) const SIZE: f32 = 0.66;
+
+/// Its fingers point to the left and a little up, its palm up.
+fn wrist(at: V3) -> Place {
+    Place { x: v3(0.0, 0.0, -1.0), y: v3(-1.0, 0.0, 0.0), z: v3(0.0, 1.0, 0.0), at }.pitch(0.10).yaw(0.12)
+}
+
+/// The thumb of an open hand, which lies before what is in it.
+pub(super) fn thumb(sheet: &mut Sheet, camera: &Camera, at: V3, shut: f32, more: f32) {
+    props::thumb(sheet, camera, &wrist(at), mix(0.05, 0.42, shut), 1.0, -1.0, LARGE, more);
+}
 
 /// An open hand, seen from its thumb's side, with an apple in it: fingers behind that, the thumb in front.
-pub(super) fn palm(sheet: &mut Sheet, camera: &Camera, wrist: V3, shut: f32, apple: Option<(&Place, f32)>) {
-    // Its fingers point to the left and a little up, its palm up.
-    let hand = Place { x: v3(0.0, 0.0, -1.0), y: v3(-1.0, 0.0, 0.0), z: v3(0.0, 1.0, 0.0), at: wrist }.roll(-0.0).pitch(0.10).yaw(0.12);
+pub(super) fn palm(sheet: &mut Sheet, camera: &Camera, at: V3, shut: f32, apple: Option<(&Place, f32)>) {
     let finger = mix(0.16, 0.50, shut);
-    props::hand(sheet, camera, &hand, [finger, finger * 0.98, finger * 0.94, finger * 0.90], mix(1.2, 0.7, shut), -1.0, LARGE, 0.0);
+    props::hand(sheet, camera, &wrist(at), [finger, finger * 0.98, finger * 0.94, finger * 0.90], mix(1.2, 0.7, shut), -1.0, LARGE, 0.0);
     sheet.ink(Ink::BLACK);
     let mut rim = 0.42;
     if let Some((place, r)) = apple {
         lit_apple(sheet, camera, place, r);
         rim = r;
     }
-    let curl = mix(0.05, 0.42, shut);
-    if rim > 0.0 {
-        props::thumb(sheet, camera, &hand, curl, 1.0, -1.0, LARGE, 0.016);
-        sheet.ink(Ink::Tone(rim));
-    }
-    props::thumb(sheet, camera, &hand, curl, 1.0, -1.0, LARGE, 0.0);
+    thumb(sheet, camera, at, shut, 0.016);
+    sheet.ink(Ink::Tone(rim));
+    thumb(sheet, camera, at, shut, 0.0);
     sheet.ink(Ink::BLACK);
 }
 
