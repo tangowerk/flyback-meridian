@@ -1333,7 +1333,8 @@ def through_time(what, qmp_path, wait, port):
         return [int(v) for v in found[n - 1]]
 
     name = what
-    right = ["=4f"] * 10
+    # Faster than time each press lasts for several pictures, more of them on a slow computer, and the sprite shall stay where it is seen.
+    right = ["=4f"] * (3 if what == "forward" else 10)
     press("m0")
     assert wait("2 games and 4 ROMs read in"), "list not read"
     press("P", "o")
