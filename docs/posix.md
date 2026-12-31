@@ -30,7 +30,7 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 
 | | |
 |---|---|
-| there | `awk` `basename` `bc` `cat` `cksum` `cmp` `comm` `cp` `cut` `date` `dd` `df` `diff` `dirname` `du` `echo` `ed` `expand` `expr` `find` `fold` `getconf` `grep` `head` `iconv` `join` `less` `ls` `mkdir` `mktemp` `mv` `nl` `od` `paste` `patch` `pathchk` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `split` `strings` `tail` `tar` `tee` `touch` `tr` `unexpand` `uniq` `uudecode` `uuencode` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` `man` `tree` `stat` `file` `watch` `free` `uptime` `uname` `hostname` `cal` `md5sum` `sha256sum` `sum` `base64` `xxd` `ts` `yes` |
+| there | `awk` `basename` `bc` `cat` `cksum` `cmp` `comm` `cp` `cpio` `cut` `date` `dd` `df` `diff` `dirname` `du` `echo` `ed` `expand` `expr` `find` `fold` `getconf` `grep` `head` `iconv` `join` `less` `ls` `mkdir` `mktemp` `mv` `nl` `od` `paste` `patch` `pathchk` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `split` `strings` `tail` `tar` `tee` `touch` `tr` `unexpand` `uniq` `uudecode` `uuencode` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` `man` `tree` `stat` `file` `watch` `free` `uptime` `uname` `hostname` `cal` `md5sum` `sha256sum` `sum` `base64` `xxd` `ts` `yes` |
 | no users | `chmod` `chown` `chgrp` `umask` `id` `su` `who` `logname`: everything belongs to whoever sits in front of it, and the card (FAT) couldn't remember more. In a script `chmod`, `chown`, `chgrp`, `umask`, `ulimit` and `sync` do nothing and are content; who types them is told why |
 | no processes | `nice` `nohup`; `$$` is always 1. Ctrl+C stops what runs. `ps` and `top` show the games and apps that are open and the parts of Beam (options like `aux` and `-ef` change nothing), `kill` ends a game or an app by its number or name; signals (`-9`) make no difference |
 | no links | `ln`: FAT has none, so `readlink -f` only tells the whole name |
@@ -47,6 +47,8 @@ Options are the usual ones, not all: `help sort` tells which.
 - `curl` and `wget` know http, https and ftp, and the options that scripts use most (not `-k`: a wrong certificate is always a no); `curl` ends with the codes it has elsewhere.
 - `gzip` `gunzip` `zcat` `zip` `unzip` are there, too. `tar` reads what GNU, POSIX and old systems write, but no files with holes. It asks before it replaces something (`-U` doesn't, `-k` keeps
   what is there), except in scripts, and `zip` always makes a new file.
+- `cpio` writes `newc` and `odc` and reads both, with sums, too, but not the oldest one with numbers of one kind of computer (`bin`). Links and devices are left out and told, a file with
+  several names is written for each of them, and a name that leads out of the folder isn't taken. There is no `-a`, `-r` or `-A`.
 - `sed` has all commands, and `-n -e -f -E -i`, `-i.bak` too.
 - `awk` has the whole language, also `print > file`, `print | "sort"`, `"date" | getline x` and `system()`, with 20 files and commands open at once. What reads its lines may end early
   (`print | "head -n 1"`): `awk` goes on all the same, since nothing here dies of a broken pipe.

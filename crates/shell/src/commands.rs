@@ -184,7 +184,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
     }
     if command == "patch" {
-        crate::patch::long(&mut words);
+        crate::patch::long(&mut words, crate::patch::LONG);
+    }
+    if command == "cpio" {
+        crate::patch::long(&mut words, crate::cpio::LONG);
     }
     let (flags, mut words) = row.take(words)?;
     // The pipe by its name.
@@ -546,7 +549,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             return outside(ctx, args, input).await;
         }
-        "patch" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
+        "patch" | "cpio" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
         "cmp" => {
             args.at_most(2)?;
             let mut named = Vec::new();

@@ -351,6 +351,7 @@ fn begin(ctx: Ctx, job: Job) -> Going {
         match command.unwrap_or(&job.command) {
             "ed" => crate::ed::ed(ctx, flags, words.into_iter().next().map(|w| w.text), input, commands::is_seen(ctx)).await,
             "patch" => crate::patch::patch(ctx, flags, words, input).await,
+            "cpio" => crate::cpio::cpio(ctx, flags, words, input).await,
             "finger" => crate::query::finger(ctx, &flags, words),
             "whois" => crate::query::whois(ctx, &flags, words),
             "irc" => crate::irc::irc(ctx, flags, words).await,

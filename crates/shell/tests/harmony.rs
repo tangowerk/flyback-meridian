@@ -60,7 +60,7 @@ fn at(command: &str) -> At {
         "clear" => Entry("Clear screen"),
         "clip" => Entry("Paste"),
         "edit" | "rm" | "less" => Thing,
-        "cat" | "cp" | "mv" | "mkdir" | "rmdir" | "touch" | "mkdisk" | "hdimage" | "unzip" | "zip" | "gzip" | "gunzip" | "zcat" | "tar" | "find" | "vi" | "pwd" => FILES,
+        "cat" | "cp" | "mv" | "mkdir" | "rmdir" | "touch" | "mkdisk" | "hdimage" | "unzip" | "zip" | "gzip" | "gunzip" | "zcat" | "tar" | "cpio" | "find" | "vi" | "pwd" => FILES,
         "du" | "df" | "tree" | "stat" | "file" | "free" | "hostname" | "cal" | "date" | "history" | "man" | "which" | "type" => TELLS,
         "intro" => Typed("a toy"),
         "sound" => Typed("plays each of them by its name; the page plays one when it is set"),

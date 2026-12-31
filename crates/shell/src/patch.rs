@@ -413,10 +413,12 @@ struct Work {
 }
 
 /// `--dry-run` and others that have a letter, too.
-pub fn long(words: &mut [Word]) {
-    const LONG: [(&str, &str); 5] = [("--dry-run", "-C"), ("--check", "-C"), ("--reverse", "-R"), ("--strip=", "-p"), ("--input=", "-i")];
+pub const LONG: &[(&str, &str)] = &[("--dry-run", "-C"), ("--check", "-C"), ("--reverse", "-R"), ("--strip=", "-p"), ("--input=", "-i")];
+
+/// Words that others have for options with one letter.
+pub fn long(words: &mut [Word], known: &[(&str, &str)]) {
     for w in words.iter_mut().filter(|w| !w.quoted) {
-        if let Some((name, rest)) = LONG.iter().find_map(|(long, short)| w.text.strip_prefix(long).map(|rest| (*short, rest))) {
+        if let Some((name, rest)) = known.iter().find_map(|(long, short)| w.text.strip_prefix(long).map(|rest| (*short, rest))) {
             w.text = format!("{name}{rest}");
         }
     }

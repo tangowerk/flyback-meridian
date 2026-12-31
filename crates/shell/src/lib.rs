@@ -20,6 +20,7 @@ mod call;
 mod commander;
 mod commands;
 mod complete;
+mod cpio;
 mod dial;
 mod diff;
 mod disks;

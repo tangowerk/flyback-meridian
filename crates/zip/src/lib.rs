@@ -1,7 +1,7 @@
 //! Files out of a .zip, in small steps of a few thousand bytes: of one that is in memory with `Unpack`, of a larger one that is read in pieces
 //! with `Stream`. `Look` reads only the list at its end.
 //!
-//! `gzip` and `tar` read and write what others have for the same, `deflate` packs.
+//! `gzip`, `tar` and `cpio` read and write what others have for the same, `deflate` packs.
 //!
 //! Nothing that such a file says is believed: sizes are looked at before there is memory for them, what comes out has to have exactly the size and the
 //! sum that were promised, no two files may share bytes, and a name can't lead out of its folder. What isn't understood is said: [`Fault`].
@@ -10,6 +10,7 @@
 
 extern crate alloc;
 
+pub mod cpio;
 pub mod deflate;
 pub mod gzip;
 pub mod inflate;
