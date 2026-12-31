@@ -245,7 +245,7 @@ impl core::fmt::Display for Address {
     /// Without a password.
     fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
         let user = self.user.as_ref().map_or(String::new(), |u| escaped(u.as_bytes()).replace('@', "%40").replace(':', "%3A") + "@");
-        write!(f, "ftp://{user}{}/{}", self.place(), escaped(self.path.as_bytes()))
+        write!(f, "ftp://{user}{}/{}", self.place(), escaped(self.path.as_bytes()).replace(";type=", "%3Btype="))
     }
 }
 
@@ -403,6 +403,8 @@ mod tests {
         let a = Address::parse("ftp://kim%40home:a%2Fb@FTP.example:2121/pub/a%20b.txt;type=i").unwrap();
         assert_eq!((a.user.as_deref(), a.password.as_deref(), a.host.as_str(), a.port, a.path.as_str()), (Some("kim@home"), Some("a/b"), "ftp.example", 2121, "pub/a b.txt"));
         assert_eq!(a.to_string(), "ftp://kim%40home@ftp.example:2121/pub/a%20b.txt");
+        let a = Address::parse("ftp://a/b%3Btype=i").unwrap();
+        assert!(a.path == "b;type=i" && Address::parse(&a.to_string()).unwrap() == a);
         assert!(Address::parse("ftp.example").unwrap().is_folder() && Address::parse("ftp://a/%2Fetc/").unwrap().path == "/etc/");
         for bad in ["ftp://", "ftp://a b/", "ftp://a:0/", "ftp://a/x%0D%0ADELE%20y", "ftp://a%0A@b/", "ftp://[::1]/", "ftp://a:x/"] {
             assert!(Address::parse(bad).is_err(), "{bad}");
