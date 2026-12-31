@@ -1171,8 +1171,8 @@ impl World for Turn<'_> {
             // Nobody goes back in a song or a picture by its state: it is chosen again.
             menus.states = !system.is_for_files();
             menus.players = !system.has_ports();
-            // Both press the same keys of a PC.
-            menus.port = (!is_app && system != System::Pc).then(|| 1 + (self.play.swapped() == menus.players) as u8);
+            // Both press the same keys of a PC, and a Macintosh has none.
+            menus.port = (!is_app && !matches!(system, System::Pc | System::Mac)).then(|| 1 + (self.play.swapped() == menus.players) as u8);
             (menus.disks, menus.options, menus.machines) = (self.play.drives().is_some(), self.play.options().next().is_some(), !system.machines().is_empty());
             menus.buttons = self.play.layout().is_some();
             menus.hurry = self.play.hurries();
