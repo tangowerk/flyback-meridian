@@ -538,6 +538,20 @@ static LINE: [u16; 10] = drawn([
     "..........",
 ]);
 
+/// A text adventure in the list of games: it is read.
+pub(crate) static BOOK: [u16; 10] = drawn([
+    "..........",
+    ".###..###.",
+    "#...##...#",
+    "#.#.##.#.#",
+    "#...##...#",
+    "#.#.##.#.#",
+    "#...##...#",
+    "####..####",
+    "....##....",
+    "..........",
+]);
+
 pub(crate) fn of_section(section: Section) -> Icon {
     match section {
         Section::Beam => &MENU_BEAM,

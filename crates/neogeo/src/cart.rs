@@ -95,6 +95,8 @@ pub struct Target {
 /// Room for a megabyte of the program.
 const BANK: usize = 1 << 20;
 const HALVES: usize = 4 << 20;
+/// More doesn't fit beside the rest of the machine.
+const MOST: usize = 124 << 20;
 
 impl Cart {
     /// Makes room for these files (name and size) and says where each belongs; `None`: it isn't part of the game. `Err`: what is missing.
@@ -183,6 +185,10 @@ impl Cart {
             if size == 0 {
                 return Err(what);
             }
+        }
+        // Of a pair one chip may be missing, and its place is there all the same.
+        if at.iter().sum::<usize>() > MOST {
+            return Err("room for chips that lie so far apart");
         }
         self.program = vec![0xFFFF; at[0].div_ceil(2)];
         for (memory, size) in [(&mut self.fix, at[1]), (&mut self.sound, at[2]), (&mut self.samples, at[3]), (&mut self.long, at[4]), (&mut self.sprites, at[5].next_multiple_of(128))] {
@@ -356,6 +362,8 @@ mod tests {
         cart.put(targets[8].unwrap(), 0, &[7]);
         assert_eq!((&cart.sprites[..6], cart.sprites[257], cart.program[BANK / 2 + 1], cart.long[1]), (&[1, 0, 3, 2, 5, 4][..], 7, 0x1234, 9));
         assert_eq!(cart.plan(&files[2..4]), Err("the sound's program (m1)"));
+        // Half of a pair takes the room of both.
+        assert!(cart.plan(&[("a-p1.p1", 4), ("a-m1.m1", 2), ("a-c1.c1", 100 << 20)]).is_err_and(|what| what.starts_with("room")));
         // A small chip has the new beginning of a large one, wherever it is in the .zip.
         let files = [("a-ep1.ep1", 4), ("a-p1.p1", BANK), ("a-m1.m1", 2), ("52-c1.c1", 128), ("52-c2.c2", 128)];
         let targets: Vec<Target> = cart.plan(&files).unwrap().into_iter().flatten().collect();

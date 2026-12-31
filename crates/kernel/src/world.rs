@@ -1020,6 +1020,7 @@ impl World for Turn<'_> {
                     return Poll::Pending;
                 }
                 match entry.kind {
+                    Kind::Game if System::of_path(path).is_some_and(System::is_text) => return Poll::Ready(Err(Fault::Other("a text adventure is played in the shell: run and its name".to_string()))),
                     Kind::Game => self.play.start_file(path, None),
                     Kind::Folder => return Poll::Ready(Err(Fault::IsAFolder)),
                     _ => return Poll::Ready(Err(Fault::NoGuest)),

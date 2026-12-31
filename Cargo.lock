@@ -667,6 +667,50 @@ name = "luneo-beam-crew"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-damage"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "badline-core",
+ "digest",
+ "ed25519-dalek",
+ "embedded-sdmmc",
+ "luneo-beam-app",
+ "luneo-beam-bluetooth",
+ "luneo-beam-control",
+ "luneo-beam-emu",
+ "luneo-beam-emu-check",
+ "luneo-beam-files",
+ "luneo-beam-games",
+ "luneo-beam-grow",
+ "luneo-beam-home",
+ "luneo-beam-menu",
+ "luneo-beam-net",
+ "luneo-beam-pictures",
+ "luneo-beam-proto",
+ "luneo-beam-record",
+ "luneo-beam-remote",
+ "luneo-beam-saves",
+ "luneo-beam-secure",
+ "luneo-beam-sftp",
+ "luneo-beam-shell",
+ "luneo-beam-smb",
+ "luneo-beam-storage",
+ "luneo-beam-term",
+ "luneo-beam-tty",
+ "luneo-beam-tune",
+ "luneo-beam-update",
+ "luneo-beam-usb",
+ "luneo-beam-web",
+ "luneo-beam-zip",
+ "poly1305",
+ "sha2",
+ "smoltcp",
+ "sunset-chacha",
+ "x25519-dalek",
+]
+
+[[package]]
 name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
@@ -927,6 +971,7 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-pc",
  "luneo-beam-sftp",
+ "luneo-beam-story",
  "luneo-beam-systems",
  "luneo-beam-tty",
  "luneo-beam-web",
@@ -962,6 +1007,15 @@ dependencies = [
  "embedded-sdmmc",
  "luneo-beam-files",
  "luneo-beam-home",
+]
+
+[[package]]
+name = "luneo-beam-story"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-home",
+ "luneo-beam-proto",
+ "luneo-beam-term",
 ]
 
 [[package]]

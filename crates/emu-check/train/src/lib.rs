@@ -246,7 +246,7 @@ unsafe extern "C" fn main(count: i32, words: *const *const core::ffi::c_char) ->
         !not.iter().any(|w| name == w[1..]) && (only.iter().any(|w| !w.ends_with('/') || name == *w) || only.is_empty())
     };
     // Those that need the network wait for it nearly all the time.
-    for system in System::ALL.iter().copied().filter(|s| !matches!(s, System::Probe | System::Weather | System::Radio) && is_made(*s)) {
+    for system in System::ALL.iter().copied().filter(|s| !matches!(s, System::Probe | System::Weather | System::Radio | System::Story) && is_made(*s)) {
         let mut programs: Vec<(String, Vec<u8>)> = samples(system).into_iter().map(|(name, data)| (name.to_string(), data)).collect();
         if system == System::Pc {
             programs.extend([("heavy.img".into(), hard_disk(include_bytes!("../../pc/heavy.bin"))), ("heavy32.img".into(), hard_disk(include_bytes!("../../../pc/tests/heavy.bin")))]);

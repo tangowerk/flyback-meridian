@@ -459,6 +459,22 @@ fn the_power_goes_after_every_block_of_a_card_in_use() {
     std::thread::scope(|s| (0..4).for_each(|part| _ = s.spawn(move || cut_everywhere(part, 4, true))));
 }
 
+/// Then the card isn't even asked: `read` ends the test for a block that it doesn't have.
+#[test]
+fn a_partition_that_ends_behind_the_card() {
+    for (from, len) in [(5 << 20, 4000), (START, 3 << 20), (u32::MAX - 5, 5)] {
+        let mut card = Card { blocks: GB, stored: HashMap::new(), cache: Vec::new(), cached: HashMap::new(), kind: Kind::Good, bad: HashSet::new(), left: None, log: Vec::new(), reads: 0 };
+        let mut first = [0; BLOCK];
+        first[256..288].copy_from_slice(FRESH);
+        first[450] = 0x0C;
+        first[454..462].copy_from_slice(&[from, len].map(u32::to_le_bytes).concat());
+        first[510..].copy_from_slice(&[0x55, 0xAA]);
+        card.put(0, first);
+        assert_eq!(start(&mut card, GB, Some(1), &mut |_| ()), Ok(Start::Nothing(None)));
+        assert!(card.reads == 1 && card.log.is_empty() && plan(&mut card, GB).is_err() && ask(&mut card, GB).is_err());
+    }
+}
+
 /// Cards that say they have 64 GB.
 #[test]
 fn cards_that_lie() {

@@ -1989,6 +1989,11 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
             }
         }
     };
+    if crate::story::is_one(&found) {
+        // Not in this one: a command within a command would take its room on the stack as well.
+        alloc::boxed::Box::pin(crate::story::play(ctx, &found)).await?;
+        return Ok(none());
+    }
     // The file of an app: the system knows whether it is one that it can start.
     let is_app = found.entry.kind == Kind::File && found.path.to_ascii_lowercase().ends_with(".app");
     if !is_game(found.entry.kind) && !is_app {

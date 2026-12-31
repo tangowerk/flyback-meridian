@@ -117,7 +117,7 @@ impl Rows for Folder {
             true => core::fmt::write(&mut value, format_args!("folder")),
             false => ending.chars().try_for_each(|c| core::fmt::write(&mut value, format_args!("{}", c.to_ascii_uppercase()))),
         };
-        Some(Row { title: plain(stem), value, strong: item.is_folder, folder: plain(&self.path), system: "" })
+        Some(Row { title: plain(stem), value, strong: item.is_folder, folder: plain(&self.path), system: "", is_text: false })
     }
 
     fn head(&self, _: usize) -> (&'static str, &'static str) {

@@ -70,7 +70,7 @@ fn main() {
     let words = ["Amber", "Borrowed", "Copper", "Distant", "Electric", "Frozen", "Gravel", "Hollow", "Iron", "Lunar", "Narrow", "Orbit", "Paper", "Quiet", "Silver", "Tidal", "Violet"];
     let things = ["Harbour", "Lantern", "Maze", "Tower", "Runner", "Garden"];
     let made: Vec<String> = words.iter().flat_map(|w| things.iter().enumerate().map(move |(i, t)| format!("{w}_{t}.{}", ["prg", "crt", "d64"][i % 3]))).collect();
-    let more = ["Boxes (Disk 1 of 3).d64", "Boxes (Disk 2 of 3).d64", "Boxes (Disk 3 of 3).d64", "Amber Alley_s1.d64", "Amber Alley_s2.d64", "Müllers Mühle.prg", "Demos/Moving Lines.prg",
+    let more = ["Boxes (Disk 1 of 3).d64", "Boxes (Disk 2 of 3).d64", "Boxes (Disk 3 of 3).d64", "Amber Alley_s1.d64", "Amber Alley_s2.d64", "Müllers Mühle.prg", "Demos/Moving Lines.prg", "Stories/Amber Cellar.z5",
         "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 1 of 2).d64",
         "The Extraordinarily Long Journey of the Lighthouse Keeper and the Seven Seas (1987)(Example Software) (Disk 2 of 2).d64"];
     games.fill(made.iter().map(String::as_str).chain(more));

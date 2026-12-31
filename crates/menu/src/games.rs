@@ -2,6 +2,7 @@
 //! are shown by it, too: `Rows`.
 
 use crate::Button;
+use crate::icons;
 use crate::menu::lines;
 use crate::column::{ASIDE, Form, ROWS, Rail};
 use crate::view::{ACCENT, DARK, DIM, LETTER, LIGHT, Spot, Text, View, WHITE};
@@ -45,6 +46,8 @@ pub(crate) struct Row<'a> {
     pub folder: Cow<'a, str>,
     /// What it is for.
     pub system: &'static str,
+    /// It is read, not played: a book stands for that.
+    pub is_text: bool,
 }
 
 /// Which one is marked. The list can grow while the page is open, so it is remembered by the game and not by its place.
@@ -127,9 +130,14 @@ impl<Id: Copy> List<Id> {
             let value = row.value.as_str();
             // What it is is told at the side, where there is room; only what has to be known here is in the list, too.
             let value = if f.aside.is_none() || row.strong && row.title.len() + value.len() < f.letters() { value } else { "" };
-            let (title, dots) = cut(&row.title, f.letters() - if value.is_empty() { 0 } else { value.len() + 1 });
+            let taken = if row.is_text { 2 } else if value.is_empty() { 0 } else { value.len() + 1 };
+            let (title, dots) = cut(&row.title, f.letters() - taken);
             v.text(f.text(), y, if is_marked { WHITE } else { LIGHT }, format_args!("{title}{dots}"));
-            v.text_right(f.right(), y, if row.strong { ACCENT } else { DIM }, format_args!("{value}"));
+            if row.is_text {
+                v.icon(f.right() - 10, y - 1, if is_marked { ACCENT } else { DIM }, &icons::BOOK);
+            } else {
+                v.text_right(f.right(), y, if row.strong { ACCENT } else { DIM }, format_args!("{value}"));
+            }
         }
         f.track(v, top, ROWS, games.len());
         let Some(x) = f.aside else { return };
@@ -177,7 +185,7 @@ impl Rows for Library {
             1 => core::fmt::write(&mut value, format_args!("{}", game.kind.name())),
             n => core::fmt::write(&mut value, format_args!("{n} disks")),
         };
-        Some(Row { title: game.title.into(), value, strong: game.disks > 1, folder: game.folder.into(), system: game.system.name() })
+        Some(Row { title: game.title.into(), value, strong: game.disks > 1, folder: game.folder.into(), system: game.system.name(), is_text: game.system.is_text() })
     }
 
     fn head(&self, i: usize) -> (&'static str, &'static str) {
@@ -199,7 +207,8 @@ impl Rows for Library {
                 for system in System::ALL.iter().filter(|s| !s.about().app) {
                     v.text(x, y, ACCENT, format_args!("  games/{}", system.folder()));
                     let mut end = x + 15 * LETTER;
-                    for ending in system.endings() {
+                    // The usual ones: more have no room on a small screen, and the README there has them all.
+                    for ending in system.endings().iter().take(3) {
                         end = v.text(end, y, DIM, format_args!("{}", ending.name)) + LETTER;
                     }
                     y += TEXT;
