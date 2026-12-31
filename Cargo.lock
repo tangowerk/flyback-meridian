@@ -1048,6 +1048,10 @@ name = "luneo-beam-ringlet"
 version = "0.2.0"
 
 [[package]]
+name = "luneo-beam-saver"
+version = "0.2.0"
+
+[[package]]
 name = "luneo-beam-saves"
 version = "0.2.0"
 dependencies = [
