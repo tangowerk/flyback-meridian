@@ -1,7 +1,7 @@
 //! Random numbers out of those that come with each question. What was given out can't be found again from what is here later, and what comes in
 //! never makes it worse, not even if it can be guessed.
 
-use sha2::{Digest, Sha256};
+use ring::digest::{Context, SHA256};
 
 use crate::lock::Lock;
 
@@ -10,7 +10,11 @@ struct Noise(Lock<Option<[u8; 32]>>);
 static NOISE: Noise = Noise(Lock::new(None));
 
 fn hash(parts: &[&[u8]]) -> [u8; 32] {
-    parts.iter().fold(Sha256::new(), |h, p| h.chain_update(p)).finalize().into()
+    let mut context = Context::new(&SHA256);
+    parts.iter().for_each(|p| context.update(p));
+    let mut out = [0; 32];
+    out.copy_from_slice(context.finish().as_ref());
+    out
 }
 
 impl Noise {

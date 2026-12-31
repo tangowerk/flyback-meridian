@@ -107,7 +107,8 @@ fn in_record(bytes: &[u8], at: usize) -> Option<(u8, usize)> {
 fn damaged_on_the_way() {
     for version in BOTH {
         let config = server("good", "leaf", &[version]);
-        for at in (0..2600usize).step_by(7) {
+        // With a made-up processor each takes a tenth of a second.
+        for at in (0..2600usize).step_by(if cfg!(feature = "as-on-the-pi") { 61 } else { 7 }) {
             let mut engine = engine();
             let mut server = rustls::ServerConnection::new(config.clone()).unwrap();
             let mut said = ask(&mut engine, NOW, 1, What::Open("a.example"));

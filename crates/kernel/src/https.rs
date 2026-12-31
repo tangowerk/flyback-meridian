@@ -16,8 +16,9 @@ const NOISE_US: u64 = 1_000_000;
 pub struct Https {
     state: State,
     noise: Noise,
-    /// Greatest time that core 3 took for a question, and how many there were, for the log.
+    /// Greatest time that core 3 took for a question, that for all, and how many there were, for the log.
     slowest: u64,
+    spent: u64,
     asked: u64,
     since: u64,
 }
@@ -121,7 +122,9 @@ impl Https {
             State::Works => match cores::clerk_answer() {
                 None => self.state = State::Works,
                 Some(answer) => {
-                    self.slowest = self.slowest.max(time::micros() - self.since);
+                    let took = time::micros() - self.since;
+                    self.slowest = self.slowest.max(took);
+                    self.spent += took;
                     self.asked += 1;
                     self.state = State::Ready;
                     if let Err(why) = lines.answered(answer) {
@@ -130,7 +133,7 @@ impl Https {
                         self.lose(lines, why, false);
                     }
                     if !lines.wants_helper() {
-                        println!("https: {} questions, {} us for the longest", core::mem::take(&mut self.asked), core::mem::take(&mut self.slowest));
+                        println!("https: {} questions in {} us, {} us for the longest", core::mem::take(&mut self.asked), core::mem::take(&mut self.spent), core::mem::take(&mut self.slowest));
                     }
                 }
             },

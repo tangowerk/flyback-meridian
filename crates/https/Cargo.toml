@@ -9,11 +9,14 @@ repository = "https://github.com/tangowerk/luneo-beam"
 publish = false
 
 [dependencies]
-getrandom = "0.4"
+# The one that ring asks for random numbers.
+getrandom = { version = "0.2", features = ["custom"] }
 linked_list_allocator = "0.10.6"
 luneo-beam-app = { path = "../app" }
 luneo-beam-secure = { path = "../secure" }
 luneo-beam-tls = { path = "../tls" }
+# Without an operating system it only takes random numbers from getrandom if it is told so: `noise` in main.rs, or there are none.
+ring = { version = "=0.17.14", default-features = false, features = ["less-safe-getrandom-custom-or-rdrand"] }
 
 [features]
 # Believes only the made-up root of crates/tls/tests/chains, whose keys everybody has: for tests, never for people.
@@ -29,8 +32,15 @@ bench = false
 
 [workspace]
 
+[patch.crates-io]
+ring = { path = "../../vendor/ring" }
+
 [profile.release]
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+
+[profile.release.package.ring]
+opt-level = 3

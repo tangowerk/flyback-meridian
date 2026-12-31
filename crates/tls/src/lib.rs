@@ -14,6 +14,8 @@ mod known;
 mod lock;
 pub mod noise;
 mod provider;
+#[cfg(test)]
+mod vectors;
 
 use alloc::{string::ToString, sync::Arc, vec, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};

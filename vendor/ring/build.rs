@@ -242,6 +242,8 @@ impl AsmTarget {
 /// Operating systems that have the same ABI as Linux on every architecture
 /// mentioned in `ASM_TARGETS`.
 const LINUX_ABI: &[&str] = &[
+    // luneo-beam: the assembler code asks nothing of an operating system.
+    "none",
     "android",
     "dragonfly",
     "freebsd",
@@ -600,6 +602,16 @@ fn configure_cc(c: &mut cc::Build, target: &Target, c_root_dir: &Path, include_d
             let _ = c.flag("-nostdlibinc");
             let _ = c.define("RING_CORE_NOSTDLIBINC", "1");
         }
+    }
+
+    // luneo-beam: no C library, only the headers that belong to the compiler, and nothing that a distribution switches on for its programs.
+    if target.os == "none" {
+        if compiler.is_like_clang() {
+            let _ = c.flag("-nostdlibinc");
+        }
+        let _ = c.flag("-ffreestanding");
+        let _ = c.flag("-fno-stack-protector");
+        let _ = c.define("RING_CORE_NOSTDLIBINC", "1");
     }
 
     if target.force_warnings_into_errors {
