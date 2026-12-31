@@ -15,7 +15,7 @@ Only a mouse pushed on at the upper edge calls the bar over a game: there the pi
 | *Beam* | about, help, sound with test tones, what the controllers send, Bluetooth, USB disks, the network with its shares, the system (mode at the start, output, processor, keyboard, time zone, the kernel before), diagnostics, a lag test, whether `autoexec.sh` runs, restart, switch off |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line, and *Letters* to type with a controller |
-| *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images, the [overlay](#the-overlay), whether a new mode is told |
+| *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images, the [overlay](#the-overlay), whether a new mode is told, the [screen saver](#screen-savers) |
 | *Apps* | games, files in [two panes](shell.md#in-two-panes), apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what is open: to go on with it or to end it |
 | the program in front | go on, to the shell, states, back and fast forward, disks, its settings, its controller, joystick port, reset, end |
 
@@ -125,3 +125,27 @@ adventure, `less`, `edit`, `vi`, `mc`, `irc`, a call to another computer).
 - Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. Whoever works over SSH doesn't wait, and then the screen of the device doesn't either. Questions are there at once,
   and a call with a speed of its own (`telnet -b 2400`) has that one.
 - It is silent while a game or music sounds, and with `system-sound off`.
+
+## Screen savers
+
+When nobody has pressed a key for ten minutes, the start screen comes back with its music. Something else can come instead, all of it silent and computed for each picture:
+
+| | |
+|---|---|
+| `intro` | the start screen, the usual one |
+| `black` | nothing, which spares a tube most |
+| `stars` | a flight between stars |
+| `plasma` | colours that flow into each other |
+| `bars` | bars of copper that swing over the whole picture |
+| `name` | Beam's name, which bounces off the edges |
+| `lines` | bodies of glowing lines, as on a vector screen |
+| `clock` | the time, slowly on its way; without a time set it is one with nothing to say |
+| `random` | one of those that move, and another one every five minutes |
+| `off` | none, the shell stays |
+
+- *Screen saver* in the menu *View* chooses it and says after how many minutes it comes; *Show it now* shows it at once. In the shell that is `set saver plasma`, `set saver-after 20` (1 to 600 minutes) and `saver`; `saver clock` shows that one without choosing it. Both settings stay, and scripts may
+  set them, too.
+- The first key, button or move of the mouse only ends it and does nothing else.
+- It never comes over a game, a film, music or another app that has the screen, over an open menu, a command that is at work, a question that waits for its answer, or a recording, and not while somebody looks at the screen from elsewhere ([MCP](mcp.md)). A connection
+  over SSH in which nobody types doesn't keep it away.
+- Nothing stays at one place for long, and each of them comes out of black and goes back there.

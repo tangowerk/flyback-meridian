@@ -9051,6 +9051,72 @@ def test_slow_text():
     SLOW_CARD.unlink()
 
 
+SAVER_CARD = ROOT / "target/qemu-saver.img"
+
+
+def test_saver():
+    """What comes when nobody presses a key: chosen in the shell, kept over a restart, and the key that ends it does nothing else."""
+    make_card(SAVER_CARD)
+
+    def light(qmp_path):
+        screenshot(qmp_path, "qemu-saver")
+        data = (ROOT / "target/qemu-saver.ppm").read_bytes().split(b"\n", 3)[3]
+        return sum(data[::97]) / len(data[::97]), len({data[i:i + 3] for i in range(0, len(data), 3)})
+
+    def first(qmp_path, wait, port):
+        press, (_, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
+
+        def until(what, good, timeout=20):
+            end = time.monotonic() + timeout
+            while not good(*(now := light(qmp_path))):
+                assert time.monotonic() < end, f"{what}: {now}"
+                time.sleep(0.3)
+
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        ask("setting|saver", 'Ok("Some(Setting { value: 1, min: 0, max: 9')
+        ask("setting|saver-after", 'Ok("Some(Setting { value: 10, min: 1, max: 600')
+        press("=2c")
+        assert wait("post: over"), "the start was never told to its end"
+        press(*typed("clear"), ENTER, "@1")
+        _, few = light(qmp_path)
+        press(*typed("saver plasma"), ENTER)
+        assert wait("saver: plasma"), "saver doesn't show it"
+        until("no plasma", lambda mean, colours: colours > 4 * few)
+        ask("setting|saver", 'Ok("Some(Setting { value: 1,')
+        # An e, which would stand before the next line, and that would be no command.
+        press("=08")
+        until("no shell after it", lambda mean, colours: colours <= few)
+        press(*typed("mkdir /home/one"), ENTER, "@1")
+        ask("entry|/home/one", 'Ok("Entry')
+        press(*typed("saver black"), ENTER)
+        assert wait("saver: black"), "no black"
+        until("not black", lambda mean, colours: colours == 1 and mean == 0)
+        # The menu opens nothing here, it is a key as all others.
+        press("m", "@1")
+        until("the menu is open", lambda mean, colours: 1 < colours <= few)
+        press(*typed("set saver bars; set saver-after 1"), ENTER)
+        ask("setting|saver-after", 'Ok("Some(Setting { value: 1,')
+        assert wait("settings 1 saved"), "not saved"
+        # A command at work keeps it away for longer than the minute.
+        press(*typed("sleep 75; mkdir /home/two"), ENTER)
+        assert not wait("saver: bars", timeout=70), "it comes over a command"
+        ask("setting|saver", 'Ok("Some(Setting { value: 5,')
+        assert wait("saver: bars", timeout=90), "it never comes by itself"
+        ask("entry|/home/two", 'Ok("Entry')
+        press("=08", "@1")
+
+    def second(_, wait, port):
+        _, ask = asker(wait, port)
+        assert wait("address 10.0.2.15/24"), "no address from DHCP"
+        ask("setting|saver", 'Ok("Some(Setting { value: 5,')
+        ask("setting|saver-after", 'Ok("Some(Setting { value: 1,')
+
+    for name, after in (("screen savers", first), ("screen savers kept", second)):
+        log = run(name, "keys", "ready", after, ("-drive", f"if=sd,format=raw,file={SAVER_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+    SAVER_CARD.unlink()
+
+
 def test_late_card():
     """A card that doesn't start any more: why an update is refused is said, and once it starts it is taken, with the key on it."""
     make_card(LATE_CARD)
@@ -9716,7 +9782,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -9732,7 +9798,7 @@ make_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
