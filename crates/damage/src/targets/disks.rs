@@ -7,6 +7,7 @@ use luneo_beam_files::{Answer as Ask, Device, Error as Trouble, Files, Found, ex
 use luneo_beam_storage::{Answer, Broken, Data, Disk, Drive, Error, Job, Look, Outcome, Part, STATUS, Stage, What, Why};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
@@ -18,6 +19,8 @@ pub const ALL: &[Target] = &[
     Target { name: "fat16", seeds: || seeds(&FAT16), run: |d| files(&FAT16, d), longest: LONGEST, memory: 16 * MB, cases: 600 },
     Target { name: "fat32", seeds: || seeds(&FAT32), run: |d| files(&FAT32, d), longest: LONGEST, memory: 16 * MB, cases: 600 },
     Target { name: "exfat", seeds: || seeds(&EXFAT), run: |d| files(&EXFAT, d), longest: LONGEST, memory: 16 * MB, cases: 600 },
+    Target { name: "library", seeds: || seeds(&FAT32), run: library, longest: LONGEST, memory: 16 * MB, cases: 300 },
+    Target { name: "grow", seeds: || seeds(&CARD), run: grow, longest: LONGEST, memory: 64 * MB, cases: 40 },
 ];
 
 const LONGEST: usize = MOST * 512 + 8;
@@ -413,6 +416,109 @@ fn serve(memory: &Memory, job: Job) -> Answer {
     }
 }
 
+/// The games on a damaged card, and what is loaded of them.
+fn library(data: &[u8]) {
+    use luneo_beam_games::{Files, Library, Load, State};
+    let (memory, _) = image(&FAT32, data);
+    let mut list = Library::new();
+    let Ok(mut files) = Files::new(memory) else { return };
+    for _ in 0..2 {
+        list.read();
+        for step in 0.. {
+            if list.state() != State::Reading {
+                break;
+            }
+            assert!(step < TURNS, "it doesn't end");
+            BLOCKS.set(0);
+            _ = list.step(&mut files);
+            // It looks for the first folders in one go.
+            assert!(BLOCKS.get() <= if step == 0 { 2100 } else { STEP + 2 }, "{} blocks in one step", BLOCKS.get());
+        }
+    }
+    let mut buffer = vec![0; 100_000];
+    for i in 0..list.len().min(20) {
+        let game = list.get(i).unwrap();
+        assert_eq!(list.place(game.id), Some(i));
+        for disk in list.disks(game.id) {
+            let mut load = Load::new(disk.stored);
+            for step in 0.. {
+                assert!(step < TURNS, "it doesn't end");
+                if load.step(&mut files, &mut buffer).unwrap_or(true) {
+                    break;
+                }
+            }
+            assert!(load.got() <= buffer.len());
+        }
+    }
+}
+
+/// A card of 1 GB as the image has left it.
+static CARD: LazyLock<Base> = LazyLock::new(|| {
+    let volume = volume(&["mkfs.fat", "-F32", "-s1", "-n", "LUNEO-BEAM", "-i", "1234ABCD"], 67_000);
+    let mut d = vec![0; 2048 * 512];
+    d[256..288].copy_from_slice(luneo_beam_grow::FRESH);
+    d[450] = 0x0C;
+    d[454..458].copy_from_slice(&2048u32.to_le_bytes());
+    d[458..462].copy_from_slice(&(volume.len() as u32 / 512).to_le_bytes());
+    d[510..512].copy_from_slice(&[0x55, 0xAA]);
+    d.extend(volume);
+    base(d)
+});
+const CARD_BLOCKS: u64 = 1 << 21;
+
+struct Card {
+    memory: Memory,
+    moved: usize,
+}
+
+impl Card {
+    fn blocks(&mut self, at: u32, len: usize) -> Range<u64> {
+        assert!(len > 0 && len.is_multiple_of(512) && len <= luneo_beam_grow::MOST * 512 && at as u64 + len as u64 / 512 <= CARD_BLOCKS, "{len} bytes at {at}");
+        self.moved += len / 512;
+        // Everything a few times.
+        assert!(self.moved < 1 << 20, "it doesn't end");
+        at as u64..at as u64 + len as u64 / 512
+    }
+}
+
+impl luneo_beam_grow::Disk for Card {
+    type Error = ();
+
+    fn read(&mut self, at: u32, data: &mut [u8]) -> Result<(), ()> {
+        let blocks = self.blocks(at, data.len());
+        for (block, at) in data.as_chunks_mut::<512>().0.iter_mut().zip(blocks) {
+            *block = self.memory.changed.borrow().get(&at).copied().or_else(|| self.memory.get(at)).unwrap_or([0; 512]);
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, at: u32, data: &[u8]) -> Result<(), ()> {
+        let blocks = self.blocks(at, data.len());
+        self.memory.changed.borrow_mut().extend(blocks.zip(data.as_chunks::<512>().0.iter().copied()));
+        Ok(())
+    }
+
+    fn settle(&mut self) -> Result<(), ()> {
+        Ok(())
+    }
+}
+
+fn grow(data: &[u8]) {
+    use luneo_beam_grow::{Start, ask, plan, start};
+    let (memory, how) = image(&CARD, data);
+    let mut card = Card { memory, moved: 0 };
+    _ = plan(&mut card, CARD_BLOCKS);
+    if how & 1 == 0 {
+        _ = ask(&mut card, CARD_BLOCKS);
+    }
+    let done = start(&mut card, CARD_BLOCKS, Some(1), &mut |_| ());
+    if done == Ok(Start::Restart) {
+        assert_eq!(start(&mut card, CARD_BLOCKS, Some(2), &mut |_| ()), Ok(Start::Grown));
+        // It goes on as any other card.
+        assert_eq!(start(&mut card, CARD_BLOCKS, Some(1), &mut |_| ()), Ok(Start::Nothing(None)));
+    }
+}
+
 fn talks() -> Vec<Vec<u8>> {
     // Good answers all the way, with a size, and blocks of a table.
     let mut good = vec![0, 0, 31, 0, 0x80, 0, 0, 31];
@@ -476,5 +582,16 @@ fn talk(data: &[u8]) {
                 Answer::Outcome(Outcome { data, got, status })
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_example_grows() {
+        let mut card = Card { memory: image(&CARD, &seeds(&CARD)[0]).0, moved: 0 };
+        assert_eq!(luneo_beam_grow::start(&mut card, CARD_BLOCKS, Some(1), &mut |_| ()), Ok(luneo_beam_grow::Start::Restart));
     }
 }

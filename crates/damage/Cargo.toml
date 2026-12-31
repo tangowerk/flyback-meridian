@@ -20,6 +20,7 @@ luneo-beam-emu = { path = "../emu" }
 luneo-beam-emu-check = { path = "../emu-check" }
 luneo-beam-files = { path = "../files" }
 luneo-beam-games = { path = "../games" }
+luneo-beam-grow = { path = "../grow" }
 luneo-beam-home = { path = "../beam" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-net = { path = "../net" }

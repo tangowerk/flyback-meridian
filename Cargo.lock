@@ -682,6 +682,7 @@ dependencies = [
  "luneo-beam-emu-check",
  "luneo-beam-files",
  "luneo-beam-games",
+ "luneo-beam-grow",
  "luneo-beam-home",
  "luneo-beam-menu",
  "luneo-beam-net",
