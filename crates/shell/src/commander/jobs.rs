@@ -41,7 +41,7 @@ impl<T> Side<T> {
     pub fn new<F: Future<Output = T> + 'static>(main: &Ctx, make: impl FnOnce(Ctx) -> F) -> Self {
         let mut port = Port::default();
         port.now = main.port.borrow().now;
-        let ctx = Ctx { port: Rc::new(RefCell::new(port)), folder: main.folder.clone(), columns: main.columns, screen: true, ..Ctx::default() };
+        let ctx = Ctx { port: Rc::new(RefCell::new(port)), folder: main.folder.clone(), columns: main.columns, screen: true, shown: true, ..Ctx::default() };
         Self { flow: Box::pin(make(ctx.clone())), ctx, unfinished: Vec::new() }
     }
 

@@ -29,6 +29,7 @@ pub struct Job {
     pub words: Vec<(String, bool)>,
     pub folder: String,
     pub columns: usize,
+    /// `Ctx::shown`: with `sure` nobody is there to be asked.
     pub screen: bool,
     pub elsewhere: bool,
     pub sure: bool,

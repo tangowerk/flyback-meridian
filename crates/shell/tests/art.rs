@@ -133,12 +133,12 @@ fn shown(d: &Desk) -> (Arc<Cells>, Vec<String>) {
 #[test]
 fn of_the_day() {
     let (mut d, asked) = museum(922, "CC0");
-    let first = run(&mut d, "art");
+    let first = run(&mut d, "art -d");
     assert!(first.contains("Number ") && first.contains("Kim Example (nowhere, 1850–1900), 1889") && first.contains("The Cleveland Museum of Art, CC0: clevelandart.org/art/1."), "{first}");
     let (cells, lines) = shown(&d);
     assert!((cells.columns, cells.rows, cells.open) == (80, 18, false) && lines[5].contains("##") && cells.colours.len() > 2, "{lines:?}");
     // The same one all day, and in a pipe its letters.
-    let piped = run(&mut d, "art | cat");
+    let piped = run(&mut d, "art -d | cat");
     assert!(piped.contains("####") && piped.ends_with(first.lines().last().unwrap()), "{piped}");
     let said = std::mem::take(&mut *asked.lock().unwrap());
     let places: Vec<&str> = said.iter().map(|s| s.lines().next().unwrap()).collect();
@@ -150,7 +150,7 @@ fn of_the_day() {
         assert!(s.contains("User-Agent: luneo-beam/"));
     }
     // Another one by chance.
-    run(&mut d, "art -r");
+    run(&mut d, "art");
     assert_ne!(asked.lock().unwrap()[0].lines().next(), Some(places[0]));
 }
 
@@ -173,6 +173,23 @@ fn a_museum_with_nothing_for_us() {
     assert!(said.contains("Drawn for Beam") && said.ends_with("\n0"), "{said}");
     assert!(shown(&d).0.columns == 40);
     assert!(!d.run("art -o").contains("museum"));
+}
+
+#[test]
+fn in_a_script() {
+    // Nobody may be there to be asked, but the colours can be seen: with the start, and later.
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.world.put("/home/autoexec.sh", Kind::File, b"art -o\n");
+    d.shell.startup("/home/autoexec.sh");
+    for _ in 0..10_000 {
+        d.turn();
+    }
+    assert!(!d.shell.is_in_startup() && shown(&d).0.colours.len() > 2);
+    d.run("sh autoexec.sh");
+    assert!(shown(&d).0.colours.len() > 2);
+    let is_plain = |d: &Desk| d.shell.transcript().blocks.last().unwrap().parts.iter().all(|p| !matches!(p, Part::Cells(_)));
+    d.world.put("/home/more.sh", Kind::File, b"x=$(art -o); echo \"$x\"; art -o | cat\n");
+    assert!(d.run("sh more.sh").contains("Drawn for Beam") && is_plain(&d));
 }
 
 #[test]
@@ -214,7 +231,7 @@ fn files() {
         d.world.put(&format!("/home/{name}"), Kind::File, data);
         assert!(d.run(&format!("art {name}")).starts_with("art: "), "{name}: {}", d.last());
     }
-    assert!(d.run("art a b").contains("Use: art") && d.run("art -r x.bmp").contains("Use: art"), "{}", d.last());
+    assert!(d.run("art a b").contains("Use: art") && d.run("art -d x.bmp").contains("Use: art"), "{}", d.last());
 }
 
 /// To look at: PICTURES=folder ART=folder with some.jpg cargo test --test art -- --ignored
@@ -231,7 +248,7 @@ fn look_at_it() {
         for n in 0..7 {
             let mut d = Desk::new(Fake::new(), "/home", columns);
             (0..n * 7).for_each(|_| d.turn());
-            d.run("art -or");
+            d.run("art -o");
             picture(&d, &format!("own{n}"));
         }
     }

@@ -1,9 +1,9 @@
-//! `art`: the picture of the day, made of letters. It is a painting of the Cleveland Museum of Art, whose Open Access gives away the pictures of works that
+//! `art`: a picture made of letters, another one each time. It is a painting of the Cleveland Museum of Art, whose Open Access gives away the pictures of works that
 //! nobody has rights to (CC0), and a way for programs to ask for them: <https://www.clevelandart.org/open-access-api>. Nothing about whoever asks goes there.
 //! Without a network one of our own is there. Files of others work, too: pictures, and drawings for a terminal.
 
 use crate::{
-    commands::{is_seen, say_all},
+    commands::say_all,
     fetch,
     parse::Word,
     streams::Input,
@@ -66,11 +66,11 @@ struct Drawn {
 
 pub async fn art(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Input>) -> Res<Input> {
     let has = |c| flags.iter().any(|f| f.0 == c);
-    // Without a clock it is the same one until there is a clock.
-    let (day, by_chance) = (ctx.now(|w| w.now()).await / DAY, mixed(ctx.port.borrow().now));
-    let pick = if has('r') { by_chance } else { mixed(day) };
+    // The time since the start alone would be much the same after each start, and there may be no clock.
+    let (clock, since) = (ctx.now(|w| w.now()).await, ctx.port.borrow().now);
+    let pick = mixed(if has('d') { clock / DAY } else { mixed(clock) ^ since });
     let drawn = match (words.first(), input) {
-        (word, input) if words.len() > 1 || (word.is_some() || input.is_some()) && (has('r') || has('o')) => return Err(format!("art: {}", how_to("art"))),
+        (word, input) if words.len() > 1 || (word.is_some() || input.is_some()) && (has('d') || has('o')) => return Err(format!("art: {}", how_to("art"))),
         (Some(word), _) => {
             let data = fetch::bring(ctx, &word.text, MOST_FILE).await.map_err(|why| format!("art: {why}"))?;
             of_file(ctx, data).await?
@@ -95,7 +95,7 @@ pub async fn art(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Input>
             }
         },
     };
-    let coloured = is_seen(ctx) && !has('p');
+    let coloured = ctx.shown && !ctx.elsewhere && !has('p');
     let mut lines = if coloured { Vec::new() } else { drawn.lines() };
     if coloured {
         ctx.out(Out::Cells(Arc::new(drawn.on_screen(ctx))));

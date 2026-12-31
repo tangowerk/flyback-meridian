@@ -198,7 +198,7 @@ More about pairing, BBS systems and safety: [network.md](network.md).
 - **The old services**: `gopher` for menus and texts from before the web, `gemini` for its younger brother, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
 - **Programs**: `get tetris` looks for them in the Internet Archive, CSDb and places of your own, and loads them to where their system looks: see [get.md](get.md).
-- **A picture each day**: `art` shows a painting made of letters, with who has painted it: see [classics.md](classics.md#art).
+- **A picture each time**: `art` shows a painting made of letters, with who has painted it: see [classics.md](classics.md#art).
 - **The own address**: `ip` shows it, `ip set` gives a fixed one, on trial at first: see [network.md](network.md#the-address).
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
 - **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Beam keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`

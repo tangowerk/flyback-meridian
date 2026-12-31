@@ -48,7 +48,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
         words: words.into_iter().map(|w| (w.text, w.quoted)).collect(),
         folder: ctx.folder.clone(),
         columns: ctx.columns,
-        screen: ctx.screen,
+        screen: ctx.shown,
         elsewhere: ctx.elsewhere,
         sure: ctx.sure,
         before: ctx.before,
