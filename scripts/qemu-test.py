@@ -1791,7 +1791,10 @@ def asker(wait, port):
 
     def ask(line, want):
         # On a busy computer the card alone may take ten times as long as usual.
-        assert answered(line, want, 60), f"{line}: not {want}"
+        begin = len(wait.log())
+        if not answered(line, want, 60):
+            others = [l.partition(" = ")[2].strip() for l in wait.log()[begin:].splitlines() if l.startswith(f"WORLD {line} = ")]
+            raise AssertionError(f"{line}: not {want}, but {others or 'no answer'}")
 
     return answered, ask
 
