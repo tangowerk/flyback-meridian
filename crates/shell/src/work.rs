@@ -58,6 +58,18 @@ pub struct Heard {
 /// So many of them are kept until they are said.
 const MOST_FAULTS: usize = 100;
 
+/// How far a command that copies or removes has come, for whoever shows more of it than a line.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    /// The file that has its turn, and how much of it is done.
+    pub name: String,
+    pub at: u64,
+    pub size: u64,
+    /// Of all of them.
+    pub files: usize,
+    pub bytes: u64,
+}
+
 #[derive(Default)]
 pub struct Port {
     /// Microseconds that only grow.
@@ -124,6 +136,11 @@ pub struct Port {
     pub pager: Option<crate::less::Pager>,
     /// The terminal of another computer that has the screen.
     pub call: Option<crate::call::Call>,
+    pub progress: Progress,
+    /// Lines to run when the command has ended, before all others.
+    pub follow: Vec<String>,
+    /// Where the commander was when somebody left it.
+    pub files: Option<crate::commander::Kept>,
 }
 
 impl Port {
@@ -132,6 +149,13 @@ impl Port {
         let Some(mut ask) = port.borrow_mut().ask.take() else { return };
         if !ask(world) {
             port.borrow_mut().ask = Some(ask);
+        }
+    }
+
+    /// Something that goes on beside a command has a port of its own: what it asks goes on from here when nobody else asks.
+    pub fn lend(&mut self, main: &mut Self) {
+        if main.ask.is_none() {
+            main.ask = self.ask.take();
         }
     }
 }

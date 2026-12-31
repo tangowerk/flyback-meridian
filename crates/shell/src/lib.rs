@@ -14,6 +14,7 @@ mod bootdisk;
 mod bytes;
 mod calc;
 mod call;
+mod commander;
 mod commands;
 mod complete;
 mod dial;
@@ -861,6 +862,9 @@ impl Shell {
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
         }
         self.answers.finish(job.id, job.lead, self.editor.is_empty());
+        for line in core::mem::take(&mut self.port.borrow_mut().follow).into_iter().rev() {
+            self.waiting.push_front(Waiting { line, origin: None, lead: false, elsewhere: false, far: job.far, startup: false });
+        }
         self.clean_up();
         self.look_again = true;
         self.listing = None;
