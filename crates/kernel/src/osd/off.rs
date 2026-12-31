@@ -2,7 +2,7 @@
 //! anything has ended, as far as that can be known, and else before the power goes: then somebody has to decide.
 
 use super::{Osd, SAID_US, STICKS_US};
-use crate::{audio::Audio, bluetooth, card::Shelf, display::{self, Display, Pulled}, grow, led, println, restart, scart, sd, seat, time, uart};
+use crate::{audio::Audio, bluetooth, card::Shelf, display::{self, Display, Pulled}, grow, led, println, restart, scart, sd, seat, time, uart, usb};
 use alloc::{format, string::String};
 use core::task::Poll;
 use luneo_beam_menu::View;
@@ -12,6 +12,8 @@ use luneo_beam_storage::home::Home;
 const REFUSED_US: u64 = 3_000_000;
 /// So long the states of the games get when all else is stored.
 const STATES_US: u64 = 10_000_000;
+/// How much is free on each disk is noted by then.
+const TIDY_US: u64 = 2_000_000;
 /// Connections say goodbye.
 const GOODBYE_US: u64 = 1_500_000;
 const CLOSING_US: u64 = 300_000;
@@ -96,7 +98,8 @@ impl Osd {
                 },
             },
             Off::Stored { since, lost, parked, left } => {
-                let parked = parked || shelf.sticks.park() || now > since + STICKS_US;
+                // Whatever is written after a disk has stopped makes it start and stop once more, a second each time for some.
+                let parked = parked || (shelf.is_tidy() || now > since + TIDY_US) && shelf.sticks.park() || now > since + STICKS_US;
                 let left = left || now > since + SAID_US && (shelf.nets.leave() || now > since + SAID_US + GOODBYE_US);
                 if parked && left { Off::Closing { until: now + CLOSING_US, lost } } else { Off::Stored { since, lost, parked, left } }
             }
@@ -145,6 +148,12 @@ impl Osd {
 fn off(display: &mut Display, audio: &mut Audio, shelf: &mut Shelf, lost: bool) -> ! {
     audio.silence();
     shelf.sync();
+    // At once, if nothing was written since they have stopped.
+    let end = time::micros() + STICKS_US;
+    while !shelf.sticks.park() && time::micros() < end {
+        restart::watchdog();
+        usb::turn();
+    }
     bluetooth::stop();
     println!("off: the plug may be pulled");
     uart::flush();

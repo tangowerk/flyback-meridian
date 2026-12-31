@@ -635,6 +635,14 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.find(name).map_or(Err(Error::Gone), |i| self.mounts.borrow()[i].disk.is_stored())
     }
 
+    /// Notes at once how much is free, not only when it has been calm for a while: before `park`, or that would have to be done again. False
+    /// while a volume isn't ready with it.
+    pub fn is_tidy(&self) -> bool {
+        let mut mounts = self.mounts.borrow_mut();
+        let due = |m: &&mut Mount<D>| !m.leaves && m.disk.why_dead().is_none() && (m.files.is_tidying() || m.files.is_untidy() && !m.files.is_in_use());
+        mounts.iter_mut().filter(due).filter_map(|m| m.files.tidy().is_pending().then_some(())).count() == 0
+    }
+
     /// Whether nothing is being written anywhere: a restart should wait for that.
     pub fn is_quiet(&self) -> bool {
         self.making.borrow().as_ref().is_none_or(|m| matches!(m.stage, Stage::Done(..))) &&

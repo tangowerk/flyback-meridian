@@ -1019,7 +1019,7 @@ impl Osd {
         });
         // Sticks get a little longer: one that stores 120 KB at a time may be slow.
         let quiet = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing()) && (cfg!(feature = "bench") || self.saving.is_none() && !self.menu.is_unsaved() && shelf.system_rests());
-        let done = quiet && (!cut || shelf.sticks.park()) || now > end + if shelf.sticks.is_quiet() && !cut { 0 } else { STICKS_US };
+        let done = quiet && (!cut || shelf.is_tidy() && shelf.sticks.park()) || now > end + if shelf.sticks.is_quiet() && !cut { 0 } else { STICKS_US };
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;

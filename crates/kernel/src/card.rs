@@ -848,6 +848,13 @@ impl Shelf {
         !self.saves.is_empty()
     }
 
+    /// What follows from what was written is done now, on the card and on all disks: before those are told to stop. False while something is left.
+    pub fn is_tidy(&mut self) -> bool {
+        let sticks = self.sticks.is_tidy();
+        let is_left = self.tree.as_ref().is_some_and(|t| t.is_untidy() || t.is_tidying());
+        (!is_left || self.tree(User::Tidy, |t| t.tidy()).is_ready()) && sticks
+    }
+
     /// Nothing is on its way to the card, and nothing follows from what was written.
     #[cfg(feature = "test-keys")]
     pub fn is_quiet(&self) -> bool {
