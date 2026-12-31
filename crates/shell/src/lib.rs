@@ -48,6 +48,7 @@ mod script;
 mod share;
 mod sheet;
 mod slow;
+mod orrery;
 mod ssh;
 mod streams;
 mod sums;
@@ -287,7 +288,7 @@ impl Shell {
     /// A command is at work, or waits for an answer. A text that is only open doesn't count, nor waiting for a picture.
     pub fn is_busy(&self) -> bool {
         let port = self.port.borrow();
-        let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle);
+        let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle) || port.stage.as_ref().is_some_and(orrery::Stage::is_idle);
         self.job.is_some() && !waits || self.tidy.is_some() || !self.waiting.is_empty()
     }
 
@@ -376,8 +377,14 @@ impl Shell {
             let others = core::mem::take(&mut self.waiting).into_iter().filter(|w| !w.far).collect();
             self.stop();
             self.waiting = others;
-        } else if let Some(pager) = self.port.borrow_mut().pager.as_mut() {
-            pager.leave();
+        } else {
+            let mut port = self.port.borrow_mut();
+            if let Some(pager) = &mut port.pager {
+                pager.leave();
+            }
+            if let Some(stage) = &mut port.stage {
+                stage.leave();
+            }
         }
     }
 
@@ -664,7 +671,7 @@ impl Shell {
 
     /// What such a terminal ticks for, one at a time: a letter that came, or one that was typed.
     pub fn take_tick(&mut self) -> Option<Tick> {
-        let came = self.answers.slow.take_tick();
+        let came = self.answers.slow.take_tick().or_else(|| self.port.borrow_mut().stage.as_mut()?.tick.take());
         let t = &self.answers.transcript;
         if (&self.ticked.0, self.ticked.1) == (&t.typing, t.cursor) {
             return came;
@@ -868,6 +875,12 @@ impl Shell {
                 self.answers.page(id, sight);
             }
         }
+        if let Some(stage) = &mut port.stage {
+            let (columns, rows) = theirs.unwrap_or((self.columns, self.rows.1));
+            if let Some(sight) = stage.look(columns, rows) {
+                self.answers.page(id, sight);
+            }
+        }
         if let Some(page) = &mut port.page
             && let (columns, rows) = theirs.filter(|_| page.is_whole()).unwrap_or((self.columns, if page.is_whole() { self.rows.1 } else { self.rows.0 }))
             && let Some(sight) = page.look(columns, rows)
@@ -916,6 +929,7 @@ impl Shell {
         port.optional = false;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
+        port.stage = None;
         (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
         port.scripts.clear();
         port.farewell.clear();
@@ -1052,7 +1066,8 @@ impl Shell {
 
     /// The same for one that is only looked at.
     fn is_paging(&self) -> bool {
-        self.port.borrow().pager.is_some()
+        let port = self.port.borrow();
+        port.pager.is_some() || port.stage.is_some()
     }
 
     /// The same for the terminal of another computer. It wants a line now and then, too: then the line has them.
@@ -1088,7 +1103,9 @@ impl Shell {
         } else {
             let mut port = self.port.borrow_mut();
             let port = &mut *port;
-            if let Some(pager) = &mut port.pager {
+            if let Some(stage) = &mut port.stage {
+                stage.key(key);
+            } else if let Some(pager) = &mut port.pager {
                 pager.key(key);
             } else if let Some(page) = &mut port.page {
                 page.key(key, self.keyboard.is_shift(), self.keyboard.is_ctrl(), &mut port.clipboard);
@@ -1111,6 +1128,9 @@ impl Shell {
             (Some(q), Some(p)) if (q.block, q.part) == (p.block, p.part) && self.answers.choose(p) => self.ok(p),
             (Some(_), _) => (),
             (None, place) if self.is_paging() => {
+                if let Some(stage) = self.port.borrow_mut().stage.as_mut().filter(|_| place.is_none() || place != self.answers.transcript.focus) {
+                    stage.leave();
+                }
                 if let Some(pager) = self.port.borrow_mut().pager.as_mut().filter(|_| place.is_none() || place != self.answers.transcript.focus) {
                     pager.leave();
                 }
