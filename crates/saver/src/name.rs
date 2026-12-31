@@ -4,7 +4,7 @@
 
 use crate::{Colour, Pen, WIDE, HIGH, dice, round, wave};
 
-const TEXT: &[u8] = b"BEAM";
+const TEXT: &[u8] = b"FLYBACK";
 /// 8x8 dots per letter from the space to the tilde, the left dot in the lowest bit. Public domain: github.com/dhepper/font8x8.
 static FONT: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
 /// So deep it stands out of the screen, in dots of its letters.

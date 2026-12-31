@@ -9,27 +9,107 @@ use crate::{BARS, Bar, VOICES, sine};
 /// github.com/dhepper/font8x8.
 static FONT: &[u8; 95 * 8] = include_bytes!("font8x8.bin");
 
-const LETTERS: usize = 10;
-/// LUNEO BEAM, 5x7 each, the left pixel in the highest bit.
-static LOGO: [[u8; 7]; LETTERS] = [
+/// The tube from the side, and its three rays, the left dot in the highest bit.
+#[rustfmt::skip]
+static TUBE: [[u32; 22]; 2] = [[
+    0b00000000000000000000001111100000,
+    0b00000000000000000011111111110000,
+    0b00000000000000001111110000111000,
+    0b00000000000000011100000000011000,
+    0b00000000000001111000000000011000,
+    0b00000000000011100000000000001100,
+    0b00000000001111000000000000001100,
+    0b11111111111100000000000000001100,
+    0b11111111111000000000000000001100,
+    0b11000000000000000000000000001100,
+    0b11000000000000000000000000001100,
+    0b11000000000000000000000000001100,
+    0b11000000000000000000000000001100,
+    0b11111111110000000000000000001100,
+    0b11111111111100000000000000001100,
+    0b00000000001111000000000000001100,
+    0b00000000000011100000000000001100,
+    0b00000000000001111000000000011000,
+    0b00000000000000011100000000011000,
+    0b00000000000000001111110000111000,
+    0b00000000000000000011111111110000,
+    0b00000000000000000000001111100000,
+], [
+    0b00000000000000000000000000000000,
+    0b00000000000000000000000000000000,
+    0b00000000000000000000000000000000,
+    0b00000000000000000000000000000000,
+    0b00000000000000000000000000000000,
+    0b00000000000000000000001100000000,
+    0b00000000000000000000111000000000,
+    0b00000000000000000011100000000000,
+    0b00000000000000001110000000000000,
+    0b00000000000001111000000000000000,
+    0b00001111111111111111111111000000,
+    0b00001111111111111111111111000000,
+    0b00000000000001111000000000000000,
+    0b00000000000000001110000000000000,
+    0b00000000000000000011100000000000,
+    0b00000000000000000000111000000000,
+    0b00000000000000000000001100000000,
+    0b00000000000000000000000000000000,
+    0b00000000000000000000000000000000,
+    0b00000000000000000000000000000000,
+    0b00000000000000000000000000000000,
+    0b00000000000000000000000000000000,
+]];
+/// Dots of it.
+const MARK: (i32, i32) = (31, 22);
+
+/// 5x7 each, the left pixel in the highest bit; the I has 3.
+static FLYBACK: [[u8; 7]; 7] = [
+    [0b11111, 0b11111, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
     [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111, 0b11111],
-    [0b10001, 0b10001, 0b10001, 0b10001, 0b11011, 0b11111, 0b01110],
-    [0b10001, 0b11001, 0b11101, 0b11111, 0b10111, 0b10011, 0b10001],
-    [0b11111, 0b11111, 0b10000, 0b11110, 0b10000, 0b11111, 0b11111],
-    [0b01110, 0b11111, 0b10001, 0b10001, 0b10001, 0b11111, 0b01110],
-    [0; 7],
+    [0b10001, 0b10001, 0b11011, 0b01110, 0b00100, 0b00100, 0b00100],
     [0b11110, 0b10011, 0b10011, 0b11110, 0b10011, 0b11111, 0b11110],
-    [0b11111, 0b11111, 0b10000, 0b11110, 0b10000, 0b11111, 0b11111],
     [0b01110, 0b11111, 0b10001, 0b10001, 0b11111, 0b11111, 0b10001],
-    [0b10001, 0b11011, 0b11111, 0b11111, 0b10101, 0b10001, 0b10001],
+    [0b01111, 0b11111, 0b10000, 0b10000, 0b10000, 0b11111, 0b01111],
+    [0b10001, 0b10011, 0b10110, 0b11100, 0b10110, 0b10011, 0b10001],
 ];
-/// The space is narrower than the letters.
-const SPACE: i32 = 3;
-const LOGO_WIDTH: i32 = (LETTERS as i32 - 1) * 6 + SPACE - 1;
+static MERIDIAN: [[u8; 7]; 8] = [
+    [0b10001, 0b11011, 0b11111, 0b11111, 0b10101, 0b10001, 0b10001],
+    [0b11111, 0b11111, 0b10000, 0b11110, 0b10000, 0b11111, 0b11111],
+    [0b11110, 0b11111, 0b10001, 0b11110, 0b10110, 0b10011, 0b10001],
+    [0b111, 0b111, 0b010, 0b010, 0b010, 0b111, 0b111],
+    [0b11110, 0b11111, 0b10001, 0b10001, 0b10001, 0b11111, 0b11110],
+    [0b111, 0b111, 0b010, 0b010, 0b010, 0b111, 0b111],
+    [0b01110, 0b11111, 0b10001, 0b10001, 0b11111, 0b11111, 0b10001],
+    [0b10001, 0b11001, 0b11101, 0b11111, 0b10111, 0b10011, 0b10001],
+];
+/// Between two letters, in dots: the small ones stand wide apart.
+const GAPS: [i32; 2] = [3, 1];
+
+const fn letter_width(letter: &[u8; 7]) -> i32 {
+    if letter[2] == 0b010 { 3 } else { 5 }
+}
+
+/// The large word, in dots.
+const LARGE_WIDTH: i32 = {
+    let (mut i, mut wide) = (0, -GAPS[1]);
+    while i < MERIDIAN.len() {
+        wide += letter_width(&MERIDIAN[i]) + GAPS[1];
+        i += 1;
+    }
+    wide
+};
+
+/// Large pixels in a dot of the small word and of the large one, and the size of both words with the tube.
+fn logo_size(width: i32) -> (i32, i32, i32, i32) {
+    let all = |large: i32| {
+        let small = (large + 1) / 2;
+        (small, large, (MARK.0 + 5) * small + LARGE_WIDTH * large, MARK.1 * small)
+    };
+    (1..5).rev().map(all).find(|a| a.2 <= width * 7 / 8).unwrap_or(all(1))
+}
 
 const SCROLLER: &[u8] = concat!(
-    "HELLO!   THIS IS LUNEO BEAM, A SMALL COMPUTER OF ITS OWN FOR A REAL TUBE.   PRESS ANY KEY AND TELL IT WHAT TO DO",
-    "   ***   NO LINUX INSIDE: BEAM IS AN OPERATING SYSTEM OF ITS OWN, BARE METAL RUST ON A RASPBERRY PI   ***   PICTURE: EVERY LINE DRAWN FRESH FOR ",
+    "HELLO!   THIS IS FLYBACK MERIDIAN, AN OPERATING SYSTEM FOR THE TUBE.   ONE USER, ONE APP, EVERY CYCLE.   PRESS ANY KEY AND TELL IT WHAT TO DO",
+    "   ***   YOU MAY HAVE KNOWN IT AS LUNEO BEAM   ***   NO LINUX INSIDE: BARE METAL RUST ON A RASPBERRY PI   ***   PICTURE: EVERY LINE DRAWN FRESH FOR ",
     "EVERY FRAME   ***   MUSIC: ",
     env!("MUSIC_CREDIT"),
     "   ***   GREETINGS TO EVERYONE WHO STILL OWNS A REAL TUBE   ***   STAY A WHILE, THE MOON IS NICE TONIGHT ...            ",
@@ -327,45 +407,75 @@ impl Scene {
     }
 
     fn logo(&self, y: i32, line: &mut [u32]) {
-        let size = (self.width * 7 / 8 / LOGO_WIDTH).clamp(1, 4);
+        let (small, large, width, height) = logo_size(self.width);
         // The whole name floats, and the drum makes it hop.
-        let y0 = 28 + sine(self.frame, 4) - self.levels[3] as i32 / 80;
-        let x0 = (self.width - LOGO_WIDTH * size) / 2 + sine(self.frame * 2 / 3, 6);
+        let drum = self.levels[3] as i32;
+        let y = y - 24 - sine(self.frame, 4) + drum / 80;
+        if !(-40..height + 4).contains(&y) {
+            return;
+        }
+        let x0 = (self.width - width) / 2 + sine(self.frame * 2 / 3, 6);
         // Now and then a wave runs through it.
         let wave = sine((self.frame % 900).min(128), 9);
         let x0 = x0 + sine((y + 1000) as u32 * 5 + self.frame * 4, wave);
         // And a light over it.
         let shine = (self.frame % 260) as i32 * 5 - 40;
+        // One after the other falls into its place and bounces.
+        let fallen = |i: usize| {
+            let t = self.age - 18 - i as i32 * 3;
+            let up = match t {
+                ..0 => return None,
+                0..16 => (16 - t) * (16 - t) / 2,
+                16..64 => sine((t as u32 - 16) * 8 % 128, (64 - t) / 5),
+                _ => 0,
+            };
+            Some((up, (40 - t).clamp(0, 24)))
+        };
+        let words = x0 + (MARK.0 + 5) * small;
+        // Both words together are as high as the tube.
+        let below = height + 1 - 7 * large;
         // It stands out of the screen: the sides first, then the front.
-        for depth in [3, 2, 1, 0] {
-            let mut x = x0 + depth;
-            for (i, letter) in LOGO.iter().enumerate() {
-                let columns = if letter == &[0; 7] { SPACE } else { 6 };
-                let left = x;
-                x += columns * size;
-                // One after the other falls into its place and bounces.
-                let t = self.age - 18 - i as i32 * 5;
-                let up = match t {
-                    ..0 => continue,
-                    0..16 => (16 - t) * (16 - t) / 2,
-                    16..64 => sine((t as u32 - 16) * 8 % 128, (64 - t) / 5),
-                    _ => 0,
-                };
-                let row = y - y0 - depth + up;
-                if !(0..7 * size).contains(&row) {
-                    continue;
-                }
-                let color = match depth {
-                    0 => mix(sunset(row * 256 / (7 * size) - self.frame as i32 * 2), 0xFF_FFFF, (40 - t).clamp(0, 24), 24),
-                    d => mix(0x70_1880, 0x20_0830, d - 1, 2),
-                };
-                let bits = letter[(row / size) as usize];
-                for column in (0..columns.min(5)).filter(|c| bits >> (4 - c) & 1 == 1) {
-                    for i in 0..size {
-                        let x = left + column * size + i;
+        for depth in (0..4).rev() {
+            let side = |deep: i32| mix(0x70_1880, 0x20_0830, depth - 1, deep);
+            let mut dots = |bits: u32, count: i32, size: i32, left: i32, row: i32, color: u32| {
+                for column in (0..count).filter(|c| bits >> (count - 1 - c) & 1 == 1) {
+                    for x in left + column * size..left + (column + 1) * size {
                         let away = (x - x0 + row - shine).abs();
                         put(line, x, if depth == 0 && away < 12 { mix(0xFF_FFFF, color, away, 12) } else { color });
                     }
+                }
+            };
+            if depth < 3 && let Some((up, new)) = fallen(0) {
+                let row = y - depth + up;
+                if (0..height).contains(&row) {
+                    // The rays answer to the drum.
+                    let ray = mix(0xF0_8020, 0xFF_E0A0, drum, 255);
+                    for (part, color) in TUBE.iter().zip([0xE8_E8FF, ray]) {
+                        let color = if depth == 0 { mix(color, 0xFF_FFFF, new, 24) } else { side(1) };
+                        dots(part[(row / small) as usize], 32, small, x0 + depth, row, color);
+                    }
+                }
+            }
+            for (word, size, top, first) in [(&FLYBACK[..], small, -2, 1), (&MERIDIAN[..], large, below, 1 + FLYBACK.len())] {
+                let is_large = size == large && top > 0;
+                if !is_large && depth == 3 {
+                    continue;
+                }
+                let mut left = words + depth;
+                for (i, letter) in word.iter().enumerate() {
+                    let (x, count) = (left, letter_width(letter));
+                    left += (count + GAPS[is_large as usize]) * size;
+                    let Some((up, new)) = fallen(first + i) else { continue };
+                    let row = y - top - depth + up;
+                    if !(0..7 * size).contains(&row) {
+                        continue;
+                    }
+                    let color = match depth {
+                        0 if is_large => mix(sunset(row * 256 / (7 * size) - self.frame as i32 * 2), 0xFF_FFFF, new, 24),
+                        0 => mix(0xE8_E8FF, 0xFF_FFFF, new, 24),
+                        _ => side(if is_large { 2 } else { 1 }),
+                    };
+                    dots(letter[(row / size) as usize].into(), count, size, x, row, color);
                 }
             }
         }
