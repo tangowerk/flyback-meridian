@@ -592,7 +592,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
         "finger" => crate::query::finger(ctx, &args.flags, args.words),
         "whois" => crate::query::whois(ctx, &args.flags, args.words),
-        "tftp" | "irc" | "news" | "gopher" | "ftp" => return classic(ctx, args, input).await,
+        "tftp" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return classic(ctx, args, input).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
@@ -2045,7 +2045,7 @@ fn classic(ctx: &Ctx, args: Args, input: Option<Input>) -> Pin<Box<dyn Future<Ou
         "tftp" => Box::pin(crate::query::tftp(ctx, args.words)),
         "irc" => Box::pin(crate::irc::irc(ctx, args.flags, args.words)),
         "news" => Box::pin(crate::news::news(ctx, args.flags, args.words)),
-        "gopher" => Box::pin(crate::gopher::gopher(ctx, args.flags, args.words)),
+        "gopher" | "gemini" => Box::pin(crate::gopher::gopher(ctx, args.command, args.flags, args.words)),
         _ => Box::pin(crate::ftp::ftp(ctx, args.flags, args.words, input)),
     }
 }

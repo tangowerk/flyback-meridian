@@ -30,6 +30,8 @@ pub const SHARES: &str = "/system/mounts";
 pub const DIAL: &str = "/home/dial.txt";
 /// The gopher places that somebody keeps, the news server and what is read there, a text that isn't sent yet, and the server for IRC.
 pub const GOPHER: &str = "/home/gopher.txt";
+/// The certificates of its servers in Gemini.
+pub const GEMINI: &str = "/home/.gemini";
 pub const NEWS: &str = "/home/news.txt";
 pub const NEWS_READ: &str = "/home/.newsrc";
 pub const NEWS_DRAFT: &str = "/home/article.txt";

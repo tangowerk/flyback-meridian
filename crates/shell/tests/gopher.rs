@@ -181,6 +181,102 @@ fn in_a_pipe() {
     assert!(run(&mut d, "gopher -p").contains("which address?"));
 }
 
+fn gemini(d: &mut Desk, port: u16) {
+    d.shell.text(&format!("gemini 192.168.7.9:{port}\n"));
+    shows(d, "Welcome to a place");
+}
+
+#[test]
+fn a_capsule() {
+    let (servers, mut d) = (Servers::start(), desk(80));
+    let port = servers.port("gemini");
+    gemini(&mut d, port);
+    let s = screen(&d);
+    assert!(s[0].starts_with(" A capsule ") && s[1].starts_with(&format!(" gemini://192.168.7.9:{port}/")) && s[24].contains("Never seen before"), "{s:?}");
+    // Paragraphs aren't joined, what is drawn stays as it is, and no line has anything that a screen obeys.
+    assert!(s.iter().any(|l| l.starts_with("This one stays apart.")) && !s.concat().contains(['\x1b', '`']), "{s:?}");
+    d.press(0x4D);
+    shows(&mut d, "  /\\_/\\   ( drawn )");
+    d.press(0x4A);
+    // One that has moved, and back over a link that is only a point.
+    click(&mut d, "It has moved");
+    shows(&mut d, "Back to the beginning");
+    assert!(screen(&d)[1].contains("/about.gmi"));
+    d.press(ENTER);
+    shows(&mut d, "Welcome to a place");
+    click(&mut d, "Asks for a word");
+    shows(&mut d, "Which word?");
+    d.shell.text("a b&c\n");
+    shows(&mut d, "You said a%20b%26c");
+    d.press(LEFT);
+    click(&mut d, "Asks for a secret");
+    shows(&mut d, "Which number?");
+    d.shell.text("77");
+    d.turn();
+    assert!(!screen(&d).concat().contains("77"));
+    d.press(ENTER);
+    shows(&mut d, "You said 77");
+    d.press(LEFT);
+    for (row, says) in [
+        ("Leads in circles", "it leads in circles"), ("The web", "https://www.example.org/"), ("Leads into the web", "it leads to "), ("Nothing", "51 Not here"), ("Wants to know who you are", "Beam has none"),
+    ] {
+        click(&mut d, row);
+        shows(&mut d, says);
+        d.press(ESCAPE);
+        shows(&mut d, "F1 more");
+    }
+    click(&mut d, "A file");
+    shows(&mut d, "Save as: all.zip");
+    d.press(ENTER);
+    shows(&mut d, "saved: ~/all.zip, 0.9M");
+    // An address without a protocol is one of Gemini here.
+    d.shell.text(&format!("g192.168.7.9:{port}/about.gmi\n"));
+    shows(&mut d, "Back to the beginning");
+    d.shell.text("q");
+    until(&mut d, "over", |d| !d.shell.is_busy());
+}
+
+/// A server out there may not lead to one at home, and one that shows another certificate gets nothing before somebody agrees.
+#[test]
+fn who_is_trusted() {
+    let (servers, mut d) = (Servers::start(), desk(80));
+    let sockets = sockets::Sockets::default();
+    let print = sockets.print.clone();
+    d.world.net = Box::new(sockets);
+    let at = format!("9.9.9.9:{}", servers.port("gemini"));
+    d.shell.text(&format!("gemini {at}\n"));
+    shows(&mut d, "Welcome to a place");
+    click(&mut d, "Leads to a printer");
+    shows(&mut d, "into the network at home");
+    d.press(ENTER);
+    let line = |n: u8| format!("{at} {}\n", format!("{n:02x}").repeat(32));
+    assert_eq!(d.world.data("/home/.gemini"), line(0));
+    *print.lock().unwrap() = 0xAB;
+    click(&mut d, "About this place");
+    shows(&mut d, "another certificate");
+    // Whoever only presses Enter agrees to nothing.
+    d.press(ENTER);
+    shows(&mut d, "F1 more");
+    assert!(screen(&d)[0].contains("A capsule") && d.world.data("/home/.gemini") == line(0));
+    click(&mut d, "About this place");
+    shows(&mut d, "another certificate");
+    d.shell.text("t");
+    shows(&mut d, "Back to the beginning");
+    assert_eq!(d.world.data("/home/.gemini"), line(0xAB));
+    d.shell.text("q");
+    until(&mut d, "over", |d| !d.shell.is_busy());
+    // Nobody can be asked in a pipe.
+    assert_eq!(run(&mut d, &format!("gemini -p {at}/about.gmi | head 1")), "# About");
+    *print.lock().unwrap() = 1;
+    let said = run(&mut d, &format!("gemini -p {at}/about.gmi"));
+    assert!(said.starts_with("gemini: 9.9.9.9:") && said.contains("another certificate") && d.world.data("/home/.gemini") == line(0xAB), "{said}");
+    d.world.put("/home/.gemini", luneo_beam_home::Kind::File, b"");
+    assert_eq!(run(&mut d, &format!("gemini -p '{at}/ask?x' | tr -d '\\r'")), "You said x");
+    assert!(run(&mut d, &format!("gemini -p {at}/ask")).contains("it asks: Which word?"));
+    assert!(run(&mut d, &format!("gemini -p {at}/rubbish")).contains("it doesn't speak Gemini"));
+    assert_eq!(run(&mut d, &format!("gemini -o x.zip {at}/all.zip; wc -c < x.zip")).lines().last(), Some("1000003"));
+}
+
 /// `PICTURES=folder cargo test -p luneo-beam-shell --test gopher pictures` writes how it looks.
 #[test]
 fn pictures() {
@@ -203,5 +299,12 @@ fn pictures() {
         d.press(F1);
         shows(&mut d, "Leave");
         picture(&d, "gopher-more");
+        d.press(ESCAPE);
+        d.shell.text(&format!("ggemini://192.168.7.9:{}/\n", servers.port("gemini")));
+        shows(&mut d, "Welcome to a place");
+        d.press(DOWN);
+        d.turn();
+        d.turn();
+        picture(&d, "gemini");
     }
 }
