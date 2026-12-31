@@ -75,7 +75,8 @@ pub fn width(text: &str) -> f32 {
 /// A line with round ends, as one polygon.
 fn capsule(frame: &Frame, sheet: &mut Sheet, a: P2, b: P2, r: f32) {
     // Of a quarter of a circle: along the line, and to its side.
-    const ROUND: [(f32, f32); 5] = [(0.0, 1.0), (0.3827, 0.9239), (0.7071, 0.7071), (0.9239, 0.3827), (1.0, 0.0)];
+    const HALF: f32 = core::f32::consts::FRAC_1_SQRT_2;
+    const ROUND: [(f32, f32); 5] = [(0.0, 1.0), (0.3827, 0.9239), (HALF, HALF), (0.9239, 0.3827), (1.0, 0.0)];
     let way = if a == b { p2(r, 0.0) } else { (b - a).unit() * r };
     let side = p2(-way.y, way.x);
     // Small ones do with fewer corners.
