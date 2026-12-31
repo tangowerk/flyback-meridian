@@ -181,7 +181,6 @@ fn web(columns: usize) -> (Desk, Asked) {
         }
     });
     let mut world = Fake::new();
-    world.put("/tmp", Kind::Folder, b"");
     world.net = Box::new(Out { sockets: sockets::Sockets::default(), port, names: VecDeque::new() });
     (Desk::new(world, "/home", columns), asked)
 }

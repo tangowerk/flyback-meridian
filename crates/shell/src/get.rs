@@ -325,6 +325,8 @@ impl Loader<'_, '_> {
         }
         let name = safe(path::name(&file.name));
         if is_zip(&name) && self.told.to.is_none() {
+            // Somebody may have taken its folder away.
+            unzip::way(self.ctx, path::parent(SCRATCH), &mut String::new()).await?;
             let there = self.ctx.look(SCRATCH).await?.is_some();
             let done = match self.fetch(file, SCRATCH, there).await {
                 Ok(true) => match self.ctx.settle(SCRATCH).await {

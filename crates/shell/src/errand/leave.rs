@@ -295,7 +295,7 @@ impl Leave {
             (Kind::Own | Kind::Saves, Deed::Look | Deed::Folder) if on_the_way() => true,
             // Somebody has started it with this file.
             (Kind::Own, Deed::Look | Deed::Read) => self.command == STORY && self.named.first().is_some_and(|n| path::same(n, path)),
-            (Kind::Saves, Deed::Folder) => self.is_for_games(path),
+            (Kind::Saves, Deed::Folder) => self.is_for_games(path) || self.command == "get" && path::same(path, path::parent(SCRATCH)),
             (Kind::Own, _) | (_, Deed::Folder) => false,
             (Kind::Saves | Kind::Carries, Deed::Look) => !is_beams(path),
             (Kind::Saves, Deed::Read) => self.is_scratch(path),
