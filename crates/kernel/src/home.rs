@@ -7,7 +7,7 @@ use alloc::{sync::Arc, vec::Vec};
 use crate::{card::{Shelf, User}, println, roms::Finder};
 use core::task::Poll;
 use luneo_beam_games::System;
-use luneo_beam_home::{Bar, BarSpot, Letters, Limit, Part, Place, Touch, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Coming, Letters, Limit, Part, Place, Touch, Transcript};
 use luneo_beam_proto::{Mode, dither};
 use luneo_beam_term::{Faces, Hit, Screen, depth, menu_place};
 
@@ -51,11 +51,11 @@ impl Home {
     }
 
     /// How it looks behind something else in this mode.
-    pub fn still(&self, mode: Mode, t: &Transcript, now: u64) -> Screen {
+    pub fn still(&self, mode: Mode, t: &Transcript, coming: Option<Coming>, now: u64) -> Screen {
         let mut screen = Screen::new(mode, self.large, self.faces.clone());
         screen.is_still = true;
         screen.limit = self.limit;
-        screen.show(t, now);
+        screen.show_coming(t, coming, now);
         screen
     }
 
@@ -142,7 +142,7 @@ impl Home {
     }
 
     /// Call in every turn of the main loop while the shell has the screen. True: a new page was finished.
-    pub fn poll(&mut self, t: &Transcript, now: u64, display: &mut Display, picture: &mut Picture) -> bool {
+    pub fn poll(&mut self, t: &Transcript, coming: Option<Coming>, now: u64, display: &mut Display, picture: &mut Picture) -> bool {
         if display.mode() != self.mode {
             self.start(display.mode(), self.large);
         }
@@ -158,7 +158,7 @@ impl Home {
                 self.seq = Some(display.count());
                 self.screen.limit = self.limit;
                 (self.screen.pointer, self.screen.hover, self.screen.has_bar) = (self.pointer.filter(|_| !self.pulled), self.hover, self.pulled);
-                self.screen.show(t, now);
+                self.screen.show_coming(t, coming, now);
                 // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time, and one more once that is gone.
                 let over = !display.has_hardware() && (display.overlay().is_some() || self.pulled);
                 if core::mem::replace(&mut self.blended, over) || over {
@@ -267,7 +267,7 @@ pub fn test(mut display: Display) -> ! {
         loop {
             display.vsync();
             let (before, lines) = (time::micros(), home.lines);
-            let done = home.poll(t, 0, display, &mut picture);
+            let done = home.poll(t, None, 0, display, &mut picture);
             let took = time::micros() - before;
             longest = longest.max(took);
             // Not those that only waited for the next picture.

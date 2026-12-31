@@ -8941,6 +8941,18 @@ def test_slow_text():
         time.sleep(1)
         assert first * 1.2 < second < third * 0.9, (first, second, third)
         assert abs(lit(qmp_path) - third) < third * 0.1, "something still comes"
+        # A program that fills the screen, too; and a key there shows the rest and does what it does.
+        press("=2a", *typed("seq 100000 100200 | less"), ENTER, "@1.5")
+        first = lit(qmp_path)
+        time.sleep(2)
+        second = lit(qmp_path)
+        shutil.copy(ROOT / "target/qemu-slow.ppm", ROOT / "target/qemu-slow-less.ppm")
+        press("=51", "@1.5")
+        third = lit(qmp_path)
+        assert first * 1.2 < second < third * 0.7, ("less", first, second, third)
+        time.sleep(1)
+        assert abs(lit(qmp_path) - third) < third * 0.1, "something of less still comes"
+        press("=14", "@0.3", "=04")
         press("=2a", *typed("baud off"), ENTER)
         assert wait("settings 2 saved"), "not saved"
         # The letters as one likes them, kept too.

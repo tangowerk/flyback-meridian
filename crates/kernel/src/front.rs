@@ -241,7 +241,7 @@ impl Front {
             let under = self.home.pointer.and_then(|(x, y)| self.home.hit(x, y));
             self.home.hover = under.map(|h| h.place).filter(|p| self.shell.does(*p));
             self.letters.poll(self.shell.transcript(), shelf, &mut self.home);
-            self.home.poll(self.shell.transcript(), now, display, picture);
+            self.home.poll(self.shell.transcript(), self.shell.coming(), now, display, picture);
             let back = self.shell.transcript().back;
             if core::mem::replace(&mut self.back, back) < back {
                 let most = self.home.most_back(self.shell.transcript());
@@ -291,7 +291,7 @@ impl Front {
         let (home, shell, at) = (&self.home, &self.shell, self.pull.at());
         let mode = display.mode();
         let source = |behind| match behind {
-            Behind::Shell => Some(Source::Shell(Box::new(home.still(mode, shell.transcript(), now)))),
+            Behind::Shell => Some(Source::Shell(Box::new(home.still(mode, shell.transcript(), shell.coming(), now)))),
             Behind::Program(id) => osd.picture_of(id).map(Source::Program),
         };
         let up = self.pull.poll(&state, source, display);
