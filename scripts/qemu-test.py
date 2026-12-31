@@ -7728,8 +7728,7 @@ def test_late_card():
         ask("write|/a.txt|0|here", 'Ok("done")')
         ask("refuse|1000", 'Ok("Err(')
         assert wait("card: not started with two tries"), "not tried again"
-        # Until something asks the card itself again, what was read before still answers.
-        # In the middle of something it is that which has failed.
+        # Until something asks the card itself again, what was read before still answers. Whatever was on its way to it tells another error.
         assert wait("card: Card("), "nobody noticed"
         ask("read|/a.txt|0|9", "Err(NoCard)")
         assert "the card can't be read, nor the key on it" in update(port, "run", ROOT / "target/other.key", "keys"), "not told why"
