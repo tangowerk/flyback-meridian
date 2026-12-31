@@ -5869,8 +5869,8 @@ def record(folder, me, qmp_path, wait, port):
                 seen[size].add(hashlib.sha256(picture).digest())
     results = [(size, digest in seen[size]) for size, digest in shots]
     # What the device had to drop can't be there; with a calm computer that is nearly nothing. It drops them in runs, and the more of them, the slower the
-    # computer is when somebody looks: so the worst stretch counts.
-    stretches = [int(lost) / int(all) for all, lost in re.findall(r"record: (\d+) pictures, \d+ packed in .*?, (\d+) dropped", wait.log())]
+    # computer is when somebody looks: so the worst stretch counts. The last one may be over before its first picture.
+    stretches = [int(lost) / int(all) for all, lost in re.findall(r"record: (\d+) pictures, \d+ packed in .*?, (\d+) dropped", wait.log()) if int(all)]
     missing = sum(not good for _, good in results)
     assert missing / len(results) <= max(stretches) + 0.1, f"{missing} of {len(results)} pictures differ from the screen, but at most {max(stretches):.0%} of a stretch were dropped"
     print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
