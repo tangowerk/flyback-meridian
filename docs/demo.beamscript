@@ -29,7 +29,7 @@ pad fire 0.2
 sleep 4
 
 # Back to the shell while the game stands still, and the next one.
-press f11
+press super+escape
 until shell
 sleep 1.5
 enter run "pac man"
@@ -41,10 +41,10 @@ pad up 0.8
 sleep 3
 
 # From one to the other.
-press alt+tab
+press super+tab
 until game galaga
 sleep 4
-press f11
+press super+escape
 until shell
 sleep 1
 enter open

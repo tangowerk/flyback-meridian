@@ -862,7 +862,7 @@ impl Shell {
         if port.receiver || now == port.receiving {
             return;
         }
-        let words = now.as_ref().map_or("No pictures from the network any more.".into(), |words| format!("{words} F10 ends it."));
+        let words = now.as_ref().map_or("No pictures from the network any more.".into(), |words| format!("{words} Super+F10 ends it."));
         port.receiving = now;
         self.answers.say(text::line(Ink::Normal, words));
     }

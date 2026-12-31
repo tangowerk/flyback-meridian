@@ -45,7 +45,7 @@ After the start screen Beam tells what it found in the device, and then there is
 
 ```sh
 help                # all commands on one page; help cp tells how one is used
-run ringlet         # a game. F11 goes to the shell and back, F12 opens its menu
+run ringlet         # a game. Super+Escape goes to the shell and back, Super+space opens its menu
 volume              # a slider: left and right move it, Enter goes back to the line
 zone cet            # the clock, with summer time; zone uk, or zone +5:30 for any other zone
 ls /games           # a folder for each machine; go up with Tab, and Enter opens one
@@ -75,7 +75,7 @@ scp game.nes ADDRESS:/games/nes/
 | [Controllers](docs/controller.md) | two players, each button as you like it, autofire; some without a cable |
 | [An AI at the keys](docs/mcp.md) | `beam-mcp`, an MCP server for your PC: Claude Code or another client sees the picture, presses keys and uses the shell. Any key at the TV set goes first |
 | [Videos](docs/record.md) | `beam-record` records on a PC what is on the screen, pixel by pixel and without a camera |
-| [Pictures from a PC](docs/from-a-pc.md) | the TV set as one more monitor of [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux. Off until F10 |
+| [Pictures from a PC](docs/from-a-pc.md) | the TV set as one more monitor of [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux. Off until Super+F10 |
 | [Updates](docs/updates.md) | over the network, signed. A new kernel starts on trial; if it doesn't work, the old one comes back |
 
 Every game and app runs in a room of its own, guarded by the processor. One that crashes takes only itself along: the shell says why, and everything else goes on.

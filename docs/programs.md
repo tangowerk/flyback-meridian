@@ -3,7 +3,7 @@
 *Apps* in the menu bar starts them, also with a remote or a controller: for music and pictures it goes through the folders of the card, `music` and `pictures` first. In the shell `run`
 finds what is in these two and in `apps` from any folder, and Tab finishes the name.
 
-They are open like games: Alt+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
+They are open like games: Super+Tab goes through all of them, and one that is left goes on where it was. There is one music player and one picture viewer: another song
 or picture takes the place of the one before, and begins at its beginning. The one that is on already just goes on.
 
 ## Music
@@ -40,7 +40,7 @@ OK switches a station on and off, left and right change the volume. The bar show
 ## Meridian comes home
 
 `run meridian`. A film of three minutes, drawn by the graphics chip while you see it, with thanks to the makers of Frontier: Elite II. The image has it. Updates don't bring it, as it is
-too large for them: `showcase.zip` beside the release has `meridian.app` (38 MB) for a card that is there already. It goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more. Any key ends it; Alt+Tab, F11 and F12 only leave it for a while.
+too large for them: `showcase.zip` beside the release has `meridian.app` (38 MB) for a card that is there already. It goes into `apps` on the card or on the disk with Beam's home. It needs a Pi with 2 GB or more. Any key ends it; Beam's own hotkeys only leave it for a while.
 
 ## Ringlet
 

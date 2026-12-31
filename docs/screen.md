@@ -4,9 +4,9 @@
 
 One menu, drawn in two ways:
 
-- **The bar** is at the top of the shell, for a keyboard and a mouse: F12, F1 or F2, or a click.
+- **The bar** is at the top of the shell, for a keyboard and a mouse: Super+space, F1 or F2, or a click.
 - **The column** is at the left edge, over whatever is on the screen, for a controller and for games: Guide, or Start and Select together, or the menu key of a remote. It opens in the shell and on the start screen, too, and over a game or an app
-  F12 opens it for everybody. The menus are the symbols at its edge. To the right one sees the game, which stands still, with the picture of its last state; where the picture is narrow there is only the column.
+  Super+space opens it for everybody. The menus are the symbols at its edge. To the right one sees the game, which stands still, with the picture of its last state; where the picture is narrow there is only the column.
 
 Only a mouse pushed on at the upper edge calls the bar over a game: there the picture can be pulled down.
 
@@ -61,7 +61,7 @@ When the mode has changed, two lines in the upper right corner say for three sec
 ```
 
 That is the picture's size, how often it (interlaced: each half of it) comes in a second, how many lines the TV set draws in a second, and which standard that is; signals of arcade boards are neither PAL nor NTSC. Over HDMI it is
-the size and the rate. The time begins a second after the picture is there, as a tube needs a moment. A program that changes fast is told of once, when it has come to rest for four seconds. The menu, the volume and questions go first. *Tell a new mode* in the menu
+the size and the rate. The time begins a second after the picture is there, as a tube needs a moment. Whoever goes from one open program to another is told each time, also if both have the same mode. A program that changes on and on by itself is told of once more when it has come to rest for four seconds. The menu, the volume and questions go first. *Tell a new mode* in the menu
 *View* or `set show-mode off` switches it off.
 
 A signal that could harm a TV set is refused, and each one is measured before it gets to the pins.
@@ -85,6 +85,8 @@ than ten seconds and is done now have a sound, and so have a recording that ends
 
 **A terminal of the 70s.** What the shell answers comes in at 300 baud, thirty letters a second, and each letter ticks quietly, as does each key.
 
-- Any key, button or turn of the wheel shows the rest at once. `baud off` ends it for good, as does *Terminal* on the page *Sound*; `baud 1200`, `2400` and `9600` are faster. The shell says so once on each card.
+- Any key, button or turn of the wheel shows the rest at once. `baud off` ends it for good, `baud 4800` is faster, and any number up to 115200 will do. The shell says so once on each card.
+- The letters sound as you like them: `tick beep` is a clear tone, `tick click` a relay, `tick tick` the usual one and `tick off` none. `tick-volume 60` is louder (20 is usual, up to 100), `tick-pitch 2000` higher
+  (in Hz, 1200 is usual). Each of them plays a few letters at once. All of it is on the page *Terminal* in the menu *View*, too.
 - Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. What fills the screen (`less`, `edit`, `vi`, `top`, a text adventure, a call to another computer) and every question are there at once.
 - It is silent while a game or music sounds, and with `system-sound off`.

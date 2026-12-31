@@ -876,7 +876,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let mut said = String::new();
             while let Some(words) = ctx.now(|w| w.receiving()).await {
                 if words != said {
-                    ctx.status(format!("{words} F10 or Escape ends it."));
+                    ctx.status(format!("{words} Super+F10 or Escape ends it."));
                     said = words;
                 }
                 pause().await;
@@ -2648,7 +2648,12 @@ async fn small_text(ctx: &Ctx, command: &str, name: &str) -> Res<String> {
 
 /// A setting as it is: with a slider, or its word and the others.
 fn shown(name: &str, now: Setting) -> Thing {
-    let Some(word) = now.words.get((now.value - now.min) as usize) else { return Thing::Setting(name.into(), now.value) };
+    let word = now.words.get((now.value - now.min) as usize);
+    if now.has_numbers() && let [first, ..] = now.words {
+        let value = word.map_or_else(|| format!("{}", now.value), |w| String::from(*w));
+        return Thing::Row(text::line(Ink::Normal, format!("{name} {value} ({first}, or a number up to {})", now.max)), None);
+    }
+    let Some(word) = word else { return Thing::Setting(name.into(), now.value) };
     let others: Vec<_> = now.words.iter().filter(|w| *w != word).copied().collect();
     Thing::Row(text::line(Ink::Normal, format!("{name} {word} ({})", others.join(", "))), None)
 }
@@ -2693,6 +2698,7 @@ async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
     };
     let value = value.filter(|v| (now.min..=now.max).contains(v)).ok_or_else(|| match now.words {
         [] => format!("{name}: goes from {} to {}", now.min, now.max),
+        [first, ..] if now.has_numbers() => format!("{name} is {first} or a number up to {}", now.max),
         words => format!("{name} is {}", words.join(" or ")),
     })?;
     ctx.now(move |w| w.set(name, value)).await.map_err(|f| format!("{name}: {f}"))?;

@@ -131,8 +131,15 @@ pub struct Setting {
     pub value: i32,
     pub min: i32,
     pub max: i32,
-    /// Each value has a word, from `min` on: then it is no slider. Else empty.
+    /// Each value has a word, from `min` on: then it is no slider. Else empty. With fewer words than values the others are numbers.
     pub words: &'static [&'static str],
+}
+
+impl Setting {
+    /// Whether there are values without a word.
+    pub fn has_numbers(&self) -> bool {
+        self.words.len() < (self.max - self.min + 1) as usize
+    }
 }
 
 /// Storage that is plugged in: a volume with files, or something that can't be used.

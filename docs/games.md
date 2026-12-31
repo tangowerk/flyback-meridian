@@ -32,7 +32,7 @@ What isn't in the font is written in plain letters: "Müde" becomes "Muede".
 ## Playing
 
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
-(Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
+(Escape: RUN/STOP, page up: RESTORE). Super+Escape or Back on a remote freeze the game and go to the shell, Super+Escape goes on. Super+space, the menu key or Guide on a
 controller stop it and open its menu at the left edge: save and load a state,
 joystick port, fast forward, ten seconds back, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
@@ -40,13 +40,25 @@ joystick port, fast forward, ten seconds back, disks, reset, end. For systems wi
 
 `run gal` starts the only game whose name begins like that. While a game is frozen it is a folder, for one of the C64 with `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.
 
-Several games can be open: starting another one freezes the one before. Alt+Tab (on a pad select with the right shoulder button) goes to the next one at once, round and round,
+**Beam's own hotkeys** all begin with Super, the key with the window, so every other key is the game's, F1 to F12 as well:
+
+| | |
+|---|---|
+| Super+Tab | the next open game or app, and the shell |
+| Super+Escape | to the shell and back |
+| Super+space | the menu |
+| Super+Page Up, Super+Page Down, Super+End | back in time, faster than time, and stay fast |
+| Super+F10 | [pictures from a PC](from-a-pc.md) on and off |
+
+A keyboard without that key has the menu key, a mouse at the upper edge calls the menu, too, and a controller and a remote have their own ways.
+
+Several games can be open: starting another one freezes the one before. Super+Tab (on a pad select with the right shoulder button) goes to the next one at once, round and round,
 and the shell is one of them. `open` shows them all, `go gal` and `stop gal` mean one of them, and each has its folder: `/open/NAME`. Eight stay in memory, and apps from files beside them as far as there is room;
 then the one that wasn't used for longest makes room, and is loaded from its state by `go`. After switching on nothing is open.
 
 **Ctrl+Alt+Del** is for the machine you sit at. With an imitated one in front it resets only that, as *Reset* in the menu does, and *Undo* in *Load state* takes it back. A PC gets the keys
 itself, and its BIOS starts it again; if it hasn't after a second, because it hangs or its program doesn't care, it is reset like the others. Everywhere else, also in Beam's own apps, the
-keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press F12 first: with the menu open they are Beam's, and
+keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press Super+space first: with the menu open they are Beam's, and
 *Restart...* is in its menu *Beam*.
 
 ## Going on, and going back
@@ -56,9 +68,9 @@ beginning. There are eight more places for states of your own (in the menu, or w
 (high scores, for example) is part of the state; the disk image itself is never changed (a hard disk's is). All of it is in `saves` on the card: whoever wants to keep it copies that folder.
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
-Alt+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
-where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute, a Vectrex 40 seconds or more; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
-forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
+Super+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
+where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute, a Vectrex 40 seconds or more; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
+forward faster than time; Super+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 If an emulator crashes or hangs (it has five seconds to answer), Beam ends it and tells why in the shell; Enter starts the game again from its last state.
 
@@ -126,7 +138,7 @@ The core is that of [badline](https://github.com/tangowerk/badline), exact to th
 
 An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Settings...* in its menu has the usual one with 1 MB, one with 512 KB for early games and one with 1.5 MB for late ones.
 
-In an Amiga the Windows keys are the Amiga keys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
+In an Amiga the keys with the window are the Amiga keys, but for Beam's own hotkeys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
 On a keyboard without a right one the menu key does it, pressed last.
 
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
@@ -153,10 +165,10 @@ A Quadra 800, the fastest Macintosh with a processor of the 68k family: 68040 wi
 
 What is started is the image of its hard disk in `games/mac`: one of a whole disk, not of a single volume. The images of CDs beside it, up to four, are on the desktop as soon as that is there; so a game's CD goes into the same
 folder. To put a system on an empty image (`mkdisk /games/mac/disk.img 500M` makes one), have the system's CD as the first by its name beside it: as long as nothing is on the disk it starts from the CD. There *Drive Setup* or
-*HD SC Setup* prepares the disk. With the setting `start` at `cd` it does so later, too. The image of a CD can also be started by itself. What the machine writes is written to the image, and states bring back the disk of their time as
+*HD SC Setup* prepares the disk. With the setting `start` at `cd` it does so later, too. The image of a CD can also be started by itself, if it has a system; the CD of a game says which disk to start instead. What the machine writes is written to the image, and states bring back the disk of their time as
 with a PC. With `memory` at `64m` there may be no state once programs have filled more than about 35 MB; `32m`, the usual one, always has one.
 
-The key with the window is Command, as is the right Ctrl, and Alt is Option. Ctrl+Alt+Del is the switch at the back of the machine: choose *Shut Down* or *Restart* under *Special* instead whenever you can. *Settings*: `memory`, `speed`
+The key with the window is Command (but for Beam's own hotkeys), as is the right Ctrl, and Alt is Option. Ctrl+Alt+Del is the switch at the back of the machine: choose *Shut Down* or *Restart* under *Special* instead whenever you can. *Settings*: `memory`, `speed`
 (`full` is about that of a Quadra 800, `double` the usual one; `half` and `quarter` for programs that are as fast as the processor), `start`, and `picture` (`soft`: lines that are one point high flicker less on a TV set).
 
 ## The Neo Geo

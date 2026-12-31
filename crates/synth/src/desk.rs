@@ -1,6 +1,6 @@
 //! Where all of it comes together: who is heard, and who isn't because of somebody else.
 
-use crate::{Event, RATE, Tick, Voice, event::Playing, tick::Ticking};
+use crate::{Event, Manner, RATE, Tick, Voice, event::Playing, tick::Ticking};
 use alloc::boxed::Box;
 
 /// How loud Beam itself is, apart from the volume of everything.
@@ -28,8 +28,15 @@ const AGAIN: u32 = 2 * RATE;
 /// After one that is over nothing less important follows for so long.
 const PAUSE: u32 = RATE / 4;
 
+/// What a trial of the terminal says.
+const TRIAL: &[u8] = b"READY. BEAM 0 1 2 3";
+
 pub struct Desk {
     pub level: Level,
+    /// Of the terminal.
+    pub manner: Manner,
+    /// Of what somebody hears to try the terminal: samples so far.
+    trial: Option<u32>,
     /// A game or music has the output: only what is urgent is heard.
     others: bool,
     /// Samples since the start: it wraps around after a day, and then an event may be heard once too often.
@@ -51,7 +58,7 @@ impl Default for Desk {
 
 impl Desk {
     pub const fn new() -> Self {
-        Self { level: Level::Normal, others: false, now: 0, event: None, until: 0, told: [None; Event::ALL.len()], ticking: Ticking::new(), voice: None }
+        Self { level: Level::Normal, manner: Manner::STANDARD, trial: None, others: false, now: 0, event: None, until: 0, told: [None; Event::ALL.len()], ticking: Ticking::new(), voice: None }
     }
 
     /// Whether a game or music sounds.
@@ -87,8 +94,13 @@ impl Desk {
     /// The terminal: silent next to everything else.
     pub fn tick(&mut self, tick: Tick) {
         if self.level != Level::Off && !self.others && self.event.is_none() && self.voice.is_none() {
-            self.ticking.start(tick);
+            self.ticking.start(tick, self.manner);
         }
+    }
+
+    /// Somebody wants to hear what the terminal is like now: a few words of it.
+    pub fn try_terminal(&mut self) {
+        self.trial = Some(0);
     }
 
     /// Instead of the one before. It has its own say in how loud it is, `level` doesn't count for it.
@@ -107,7 +119,7 @@ impl Desk {
 
     /// Whether `sample` would give nothing.
     pub fn is_silent(&self) -> bool {
-        self.event.is_none() && self.voice.is_none() && self.ticking.is_silent()
+        self.event.is_none() && self.voice.is_none() && self.trial.is_none() && self.ticking.is_silent()
     }
 
     /// The next one, to be added to all others.
@@ -118,6 +130,16 @@ impl Desk {
         }
         // To try one out with everything off would say nothing.
         let level = if self.level == Level::Off { Level::Quiet } else { self.level }.factor();
+        if let Some(at) = self.trial {
+            // Thirty letters a second.
+            if at.is_multiple_of(RATE / 30) {
+                match TRIAL.get((at / (RATE / 30)) as usize) {
+                    Some(c) => self.ticking.start(Tick::Letter(*c as char), self.manner),
+                    None => self.trial = None,
+                }
+            }
+            self.trial = self.trial.map(|at| at + 1);
+        }
         let mut sum = self.ticking.next() * level;
         if let Some(playing) = &mut self.event {
             match playing.next() {
@@ -188,6 +210,18 @@ mod tests {
         assert!(d.is_silent());
         d.try_out(Event::Done);
         assert!(run(&mut d, 0.5) > 100);
+    }
+
+    #[test]
+    fn the_terminal_can_be_tried_whatever_else_there_is() {
+        let mut d = Desk::new();
+        d.set_others(true);
+        d.tick(Tick::Letter('a'));
+        assert!(d.is_silent());
+        d.try_terminal();
+        assert!(run(&mut d, 0.5) > 100 && !d.is_silent());
+        run(&mut d, 1.0);
+        assert!(d.is_silent());
     }
 
     struct Three(u8);

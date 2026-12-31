@@ -783,6 +783,11 @@ impl System {
         self.about().app && !self.about().alone
     }
 
+    /// It had the key with the window itself, as the Amiga key or Command, and gets it but for Beam's own hotkeys.
+    pub fn has_super(self) -> bool {
+        matches!(self, Self::Amiga | Self::Mac)
+    }
+
     /// An app that wants to call into the network. Whether it may is what a person says.
     pub fn may_call(self) -> bool {
         match self {

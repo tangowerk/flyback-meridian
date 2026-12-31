@@ -236,8 +236,12 @@ fn a_cd_that_is_new_is_put_in() {
 #[test]
 fn starts_from_a_cd_alone() {
     let mut card = Card::new(1, true);
+    // As it is with a system on it: the first block, and one driver.
+    let first = card.file(CDS[1]).unwrap();
+    (first[0], first[1], first[17]) = (b'E', b'R', 1);
     let mut e = load(CDS[1], &[], &rom()).unwrap();
     run(&mut e, &mut card, 60);
+    assert!(!matches!(e.progress(), Progress::Failed(_)), "{:?}", e.progress());
     // No hard disk there: its ROM waits for that forever.
     assert_eq!(counter(&mut e), 0);
     let state = e.save_state();
@@ -248,6 +252,19 @@ fn starts_from_a_cd_alone() {
     let mut e = load(CDS[1], &[], &rom()).unwrap();
     run(&mut e, &mut card, 5);
     assert_eq!(*e.progress(), Progress::Failed("B.TOAST is gone".into()));
+}
+
+/// The CD of a game: its ROM would show a question mark for ever.
+#[test]
+fn a_cd_without_a_system_says_what_to_start() {
+    for (has_disk, late, want) in [(true, 0, "Start System.img: the CD is on its desktop then"), (false, 2, "Put the image of a hard disk with one beside it, and start that")] {
+        let mut card = Card::new(late, true);
+        card.file(CDS[1]).unwrap()[..18].copy_from_slice(b"ER\x02\0\0\x14\x4f\xff\0\0\0\0\0\0\0\0\0\0");
+        card.files.retain(|(n, _)| has_disk || *n != NAME);
+        let mut e = load(CDS[1], &[], &rom()).unwrap();
+        run(&mut e, &mut card, 30);
+        assert_eq!(*e.progress(), Progress::Failed(format!("There is no system on B.TOAST. {want}")));
+    }
 }
 
 #[test]

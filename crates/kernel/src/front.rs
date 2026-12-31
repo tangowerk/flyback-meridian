@@ -458,8 +458,7 @@ impl Front {
         if self.pulls(Button::from_key(Key::Keyboard(usage)), down, osd, now) {
             return;
         }
-        // F11 and F12 are never the shell's, also when it gives the other F keys to somebody it called.
-        if (self.awake || self.shell.is_bar_here() || self.shell.waits_for_page()) && !(down && matches!(usage, 0x44 | 0x45)) {
+        if self.awake || self.shell.is_bar_here() || self.shell.waits_for_page() {
             self.hurry |= down && !self.over;
             self.shell.key(usage, down);
         }

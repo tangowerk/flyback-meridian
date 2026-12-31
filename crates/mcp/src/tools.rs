@@ -39,7 +39,7 @@ pub fn list() -> Value {
         tool("screenshot", "The picture on the TV set as a PNG: the pixels of the machine or the shell, small ones enlarged by whole numbers (the text says how).", json!({}), &[]),
         tool("run", "Runs a line in Beam's shell and returns what it says and its exit status. It is a POSIX-like language with commands such as ls, cat, cp, mv, rm, mkdir, run NAME (starts a game or disk), open, go, freeze, stop, disk, volume; `help all` lists all of them. Works beside a game that runs.",
             json!({ "command": { "type": "string" }, "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 600, "description": "60 if left out. After that the command is ended." } }), &["command"]),
-        tool("press", "Presses keys of the keyboard one after the other, each alone or with others: \"Return\", \"ctrl+c\", \"F1\", \"up\", \"amiga+m\". Names: letters and signs, enter, escape, backspace, tab, space, delete, insert, home, end, pageup, pagedown, up, down, left, right, F1 to F12, kp0 to kp9, kpenter, shift, ctrl, alt, altgr, amiga, rightamiga, or a USB usage like 0x64. On a C64: runstop, restore, commodore. F11 goes from a game to the shell and back, F12 opens Beam's menu bar over it (arrows, enter, escape, first letters; F2 in the shell), alt+tab goes to the next open game. In a game alt+pageup held goes back in time, alt+pagedown held goes faster than time, alt+end keeps it fast until it is pressed again. ctrl+amiga+rightamiga restarts an Amiga; ctrl+alt+delete resets the emulated machine in front, a PC by its own BIOS; in the shell, with an app in front, or after F12 over a game it restarts the whole device.",
+        tool("press", "Presses keys of the keyboard one after the other, each alone or with others: \"Return\", \"ctrl+c\", \"F1\", \"up\", \"amiga+m\". Names: letters and signs, enter, escape, backspace, tab, space, delete, insert, home, end, pageup, pagedown, up, down, left, right, F1 to F12, kp0 to kp9, kpenter, shift, ctrl, alt, altgr, super, amiga, rightamiga, or a USB usage like 0x64. On a C64: runstop, restore, commodore. Beam's own hotkeys all have super, every other key is for what is in front: super+escape goes from a game to the shell and back, super+space opens Beam's menu bar over it (arrows, enter, escape, first letters; F2 in the shell), super+tab goes to the next open game. In a game super+pageup held goes back in time, super+pagedown held goes faster than time, super+end keeps it fast until it is pressed again. ctrl+amiga+rightamiga restarts an Amiga; ctrl+alt+delete resets the emulated machine in front, a PC by its own BIOS; in the shell, with an app in front, or after super+space over a game it restarts the whole device.",
             json!({
                 "keys": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
                 "hold_ms": { "type": "integer", "minimum": 1, "maximum": 20000, "description": "How long each is held; 80 if left out." },
@@ -419,7 +419,7 @@ fn open(beam: &mut Beam, a: &Args) -> Result<String> {
             Scene::Game => simple(beam, &Ask::Bring(0))?,
             Scene::Shell => {}
             Scene::Start => return Err("the start screen is there: any key ends it".to_string()),
-            Scene::Sender => return Err("pictures from a PC are there: f10 ends them".to_string()),
+            Scene::Sender => return Err("pictures from a PC are there: super+f10 ends them".to_string()),
         }
         return Ok("The shell has the screen.".to_string());
     }

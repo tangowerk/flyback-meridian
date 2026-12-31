@@ -489,7 +489,7 @@ const DEVICE: &[Command] = &[
         .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Beam shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on. bluetooth shows what is paired, and how full its battery is if it says so.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
     row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
     row("menu", "menu [page]", "a page of the menu, or which there are").how(NO_FILES)
-        .words("sound pads bluetooth usb network system diagnostics lag restart off letters mode geometry shape effects images games open apps save load disks settings controller reset")
+        .words("sound pads bluetooth usb network system diagnostics lag restart off letters mode geometry shape effects images terminal games open apps save load disks settings controller reset")
        .examples("menu\nmenu sound"),
     row("mode", "mode [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).examples("mode\nmode 288p50")
         .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back."]),

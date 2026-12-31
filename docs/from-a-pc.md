@@ -10,7 +10,7 @@ The sender is [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Li
 
 ## Set it up
 
-In luneo, enter the device in `~/.config/luneo/luneo.toml`; it appears as a monitor. It needs a luneo newer than 0.9.0. On the device F10 switches receiving on.
+In luneo, enter the device in `~/.config/luneo/luneo.toml`; it appears as a monitor. It needs a luneo newer than 0.9.0. On the device Super+F10 switches receiving on.
 
 ```toml
 [[beam]]
@@ -23,8 +23,8 @@ If it is to be nothing but a screen for a PC, add a line `# receive` to `config.
 
 ## Whose screen it is
 
-Pictures from the network are off until somebody wants them: F10 switches them on and off from anywhere (it freezes a game), and the program `receive` shows them until
-Escape. F11 or Back goes from such a picture to the shell. A picture has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back; `intro` shows it at once.
+Pictures from the network are off until somebody wants them: Super+F10 switches them on and off from anywhere (it freezes a game), and the program `receive` shows them until
+Escape. Super+Escape or Back goes from such a picture to the shell. A picture has the screen as long as it is sent, but never takes it from a game. After ten minutes without a key the start screen comes back; `intro` shows it at once.
 
 Over such a picture, with no menu open, the digits 1 to 9 call scenes: what they do is up to the sender.
 

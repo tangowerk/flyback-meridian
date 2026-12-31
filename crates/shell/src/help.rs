@@ -115,7 +115,10 @@ pub async fn help(ctx: &Ctx, name: Option<&str>) -> Res<Input> {
     }
     let typed = String::from(name);
     let setting = ctx.now(move |w| setting_name(w.settings(), &typed).and_then(|n| Some((n, w.setting(n)?)))).await;
-    let Some((name, Setting { min, max, words, .. })) = setting else { return Err(unknown(name)) };
+    let Some((name, now @ Setting { min, max, words, .. })) = setting else { return Err(unknown(name)) };
+    if let ([first, ..], true) = (words, now.has_numbers()) {
+        return Ok(say_all([format!("{name} [{first}, or up to {max}]"), format!("a setting. {name} alone says what it is; {name} {first} and {name} {max} set it")]));
+    }
     if let [first, ..] = words {
         return Ok(say_all([format!("{name} [{}]", words.join(", ")), format!("a setting. {name} alone says what it is; {name} {first} and {name} = {first} are the same")]));
     }

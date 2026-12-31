@@ -8,6 +8,7 @@ use crate::column::{Form, Known, ROWS, Rail, plain, view as column};
 use crate::letters;
 use crate::view::{ACCENT, DARK, DIM, EDGE, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE};
 use crate::{Button, Image, Knob, Pace, Settings, States, Tone, laced, states, watch};
+use crate::knobs::Said;
 use alloc::{format, string::String, vec::Vec};
 use core::fmt;
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
@@ -62,6 +63,8 @@ pub enum Action {
     Sound(Option<Tone>),
     /// Lets somebody hear one of Beam's own sounds.
     Event(Event),
+    /// And what the terminal sounds like.
+    Terminal,
     Restart,
     /// `anyway`: also if something can't be stored.
     PowerOff { anyway: bool },
@@ -323,6 +326,7 @@ enum Page {
     Shape { image: bool },
     Images,
     Sound,
+    Terminal,
     Lag,
     /// What the controllers send.
     Pads,
@@ -402,9 +406,11 @@ const TONES: [(Tone, &str); 4] =
 /// Of the sound page.
 const DRIVES_ROW: usize = 1 + TONES.len();
 const EVENTS_ROW: usize = DRIVES_ROW + 1;
-const BAUD_ROW: usize = EVENTS_ROW + 1;
-const MODEM_ROW: usize = BAUD_ROW + 1;
+const MODEM_ROW: usize = EVENTS_ROW + 1;
 const OUT_ROW: usize = MODEM_ROW + 1;
+
+/// The rows of the terminal's page.
+const TERMINAL: [&str; 4] = ["baud", "tick", "tick-volume", "tick-pitch"];
 
 pub struct Menu {
     pub settings: Settings,
@@ -520,6 +526,7 @@ fn section(page: Page) -> Section {
         Page::Shape { .. } => Sheet::Shape,
         Page::Images => Sheet::Images,
         Page::Effects => Sheet::Effects,
+        Page::Terminal => Sheet::Terminal,
         Page::States { .. } => Sheet::SaveState,
         Page::Reset => Sheet::Reset,
         Page::Disks { .. } => Sheet::Disks,
@@ -640,11 +647,11 @@ impl Menu {
         self.note = Some((Note::Message, now + MESSAGE_US + long * LETTER_US));
     }
 
-    /// Call in every turn, with the mode of the display and whether its signal is there. `bar`: that is open. True: it is told from now on, or no more.
-    pub fn follow_mode(&mut self, mode: Mode, stands: bool, bar: bool, now: u64) -> bool {
+    /// Call in every turn, with the mode of the display and whether its signal is there. `front`: the program that has the screen. `bar`: that is open. True: it is told from now on, or no more.
+    pub fn follow_mode(&mut self, mode: Mode, front: Option<u32>, stands: bool, bar: bool, now: u64) -> bool {
         // A message has a place of its own, and one comes with most games. What a key has called has all of the screen.
         let hidden = bar || self.is_open() || self.returns || self.note.is_some_and(|(note, _)| note != Note::Message);
-        self.change.poll(mode, stands, hidden, self.settings.show_mode, now)
+        self.change.poll(mode, front, stands, hidden, self.settings.show_mode, now)
     }
 
     /// The mode that is told now.
@@ -1318,6 +1325,17 @@ impl Menu {
                 self.note = Some((Note::Image, now + NOTE_US));
                 None
             }
+            Page::Terminal => match self.choose(button, TERMINAL.len())? {
+                Pick::Back => {
+                    self.back();
+                    None
+                }
+                _ => {
+                    self.turn(TERMINAL[self.row], button != Button::Left, now);
+                    // What it sounds like now, but the speed has no sound of its own.
+                    (self.row > 0).then_some(Action::Terminal)
+                }
+            },
             Page::Sound => {
                 let pick = self.choose(button, OUT_ROW + facts.has(Output::Hdmi) as usize)?;
                 match (pick, self.row) {
@@ -1327,11 +1345,10 @@ impl Menu {
                     }
                     (Pick::Side(up), 0) => self.volume(up, now),
                     // Last, as each tone keeps its digit.
-                    (Pick::Row(_) | Pick::Side(_), DRIVES_ROW | EVENTS_ROW | BAUD_ROW | MODEM_ROW | OUT_ROW) => {
+                    (Pick::Row(_) | Pick::Side(_), DRIVES_ROW | EVENTS_ROW | MODEM_ROW | OUT_ROW) => {
                         let name = match self.row {
                             DRIVES_ROW => "drive-sound",
                             EVENTS_ROW => "system-sound",
-                            BAUD_ROW => "baud",
                             MODEM_ROW => "modem-sound",
                             _ => "sound-out",
                         };
@@ -1542,6 +1559,7 @@ impl Menu {
             }
             Sheet::Effects => self.open(Page::Effects, 0),
             Sheet::Sound => self.open(Page::Sound, 0),
+            Sheet::Terminal => self.open(Page::Terminal, 0),
             Sheet::Usb => self.open(Page::Usb, 0),
             Sheet::System => self.open(Page::System, 0),
             Sheet::Details => self.page = Page::Details,
@@ -1788,7 +1806,7 @@ impl Menu {
                     match i {
                         0 => {
                             let y = p.row(at, is_marked, "Bluetooth");
-                            p.choice(0, y, format_args!("{}", Knob::of("bluetooth").map_or("", |k| k.said(&self.settings))));
+                            p.choice(0, y, format_args!("{}", Knob::of("bluetooth").map_or(Said::Word(""), |k| k.said(&self.settings))));
                         }
                         1 => _ = p.row(at, is_marked, "Pair a new one"),
                         _ => {
@@ -2023,17 +2041,22 @@ impl Menu {
                 let set = |p: &mut Panel, row: usize, name: &str| {
                     if let Some(knob) = Knob::of(name) {
                         let y = p.row(row, self.row == row, knob.title);
-                        let said = knob.said(&self.settings);
-                        p.choice(row, y, format_args!("{said}{}", if name == "baud" && said != "off" { " baud" } else { "" }));
+                        p.choice(row, y, format_args!("{}", knob.said(&self.settings)));
                     }
                 };
                 set(&mut p, DRIVES_ROW, "drive-sound");
                 set(&mut p, EVENTS_ROW, "system-sound");
-                set(&mut p, BAUD_ROW, "baud");
                 set(&mut p, MODEM_ROW, "modem-sound");
                 // A CRT has it from the jack, always.
                 if facts.has(Output::Hdmi) {
                     set(&mut p, OUT_ROW, "sound-out");
+                }
+            }
+            Page::Terminal => {
+                let mut p = Panel::new(&mut v, Sheet::Terminal.title(), TERMINAL.len(), "A choose  B back");
+                for (row, knob) in TERMINAL.iter().filter_map(|name| Knob::of(name)).enumerate() {
+                    let y = p.row(row, self.row == row, knob.title);
+                    p.choice(row, y, format_args!("{}", knob.said(&self.settings)));
                 }
             }
             Page::Lag => self.lag.view(&mut v, time),
@@ -2631,7 +2654,7 @@ mod tests {
             let f = facts(mode);
             let lit = |picture: &[u32]| picture.iter().filter(|p| **p == 0xFFE0_2020).count();
             for name in ["pc", "somebody@a-very-long-name.example"] {
-                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff];
+                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff];
                 for (sheet, keys) in [None].into_iter().chain(sheets.map(Some)).flat_map(|s| [(s, &[][..]), (s, &[Down, Down][..])]) {
                     let mut m = menu();
                     if let Some(sheet) = sheet {
@@ -2674,18 +2697,18 @@ mod tests {
             let other = facts(if name == "720p50" { "480p60" } else { "720p50" }).mode;
             let new = || {
                 let mut m = menu();
-                assert!(!m.follow_mode(other, true, false, S - 1) && !m.follow_mode(f.mode, true, false, S));
+                assert!(!m.follow_mode(other, None, true, false, S - 1) && !m.follow_mode(f.mode, None, true, false, S));
                 m
             };
             let mut m = new();
-            assert!(m.follow_mode(f.mode, true, false, SHOWN) && m.told_mode() == Some(f.mode));
+            assert!(m.follow_mode(f.mode, None, true, false, SHOWN) && m.told_mode() == Some(f.mode));
             let told = drawn(&m, size, &f).0;
             // All of it within what every TV set shows, and nothing in the middle.
             let lit: Vec<_> = told.iter().enumerate().filter(|(_, p)| **p != 0).map(|(i, _)| (i % size.0, i / size.0)).collect();
             assert!(!lit.is_empty() && lit.iter().all(|(x, y)| x * 14 >= size.0 && x * 14 <= size.0 * 13 && y * 14 >= size.1 && y * 10 < size.1 * 3), "{name}");
             // A message and the sign of somebody from afar have other places.
             m.tell(format_args!("Goes on where you stopped"), SHOWN);
-            assert!(!m.follow_mode(f.mode, true, false, SHOWN + 1));
+            assert!(!m.follow_mode(f.mode, None, true, false, SHOWN + 1));
             let both = drawn(&m, size, &f).0;
             assert!(both != told && told.iter().zip(&both).all(|(t, b)| *t == 0 || t == b), "{name}");
             m.sign = Some(Sign { name: "somebody".into(), waits: false, beside: None });
@@ -2695,15 +2718,15 @@ mod tests {
             // It goes for good when the volume is changed, a page opens or the bar comes, and after its time.
             for how in 0..4 {
                 let mut m = new();
-                m.follow_mode(f.mode, true, false, SHOWN);
+                m.follow_mode(f.mode, None, true, false, SHOWN);
                 let later = SHOWN + if how == 3 { crate::change::SHOW_US } else { 1 };
                 match how {
                     0 => _ = m.key(VolumeUp, true, later, &f),
                     1 => _ = m.open_sheet(Sheet::Mode, later, &f),
                     _ => (),
                 }
-                assert!(m.follow_mode(f.mode, true, how == 2, later) && m.told_mode().is_none(), "{name} {how}");
-                assert!(!m.follow_mode(f.mode, true, false, later + 1), "{name} {how}");
+                assert!(m.follow_mode(f.mode, None, true, how == 2, later) && m.told_mode().is_none(), "{name} {how}");
+                assert!(!m.follow_mode(f.mode, None, true, false, later + 1), "{name} {how}");
             }
         }
     }
@@ -2941,9 +2964,28 @@ mod tests {
     }
 
     #[test]
+    fn the_terminal_has_its_page() {
+        let (mut m, f) = (Menu::new(Settings::default()), facts("480i60"));
+        // From the usual 300 one down is what a teletype has, then none at all, and all around the fastest.
+        assert_eq!(open(&mut m, S, &f, Sheet::Terminal, &[Left]), None);
+        assert_eq!(m.settings.baud.map(letters_a_second), Some(11));
+        press(&mut m, S, &f, &[Left, Left]);
+        assert_eq!(m.settings.baud, Some(19_200));
+        // One that was typed lies between two of the menu's.
+        m.settings.baud = Some(5000);
+        press(&mut m, S, &f, &[Left]);
+        assert_eq!(m.settings.baud, Some(4800));
+        assert_eq!(press(&mut m, S, &f, &[Down, Right]), Some(Action::Terminal));
+        assert_eq!(press(&mut m, S, &f, &[Down, Right]), Some(Action::Terminal));
+        assert_eq!(press(&mut m, S, &f, &[Down, Ok]), Some(Action::Terminal));
+        assert_eq!(m.settings.manner, luneo_beam_synth::Manner { kind: luneo_beam_synth::Kind::Beep, volume: 30, pitch: 1500 });
+        assert_eq!(m.unsaved(5 * S).map(|s| s.manner), Some(m.settings.manner));
+    }
+
+    #[test]
     fn disk_drives_are_set_beside_the_volume() {
         let (mut m, f) = (Menu::new(Settings::default()), facts("480i60"));
-        open(&mut m, S, &f, Sheet::Sound, &[Up, Up, Up, Up, Up]);
+        open(&mut m, S, &f, Sheet::Sound, &[Up, Up, Up, Up]);
         assert_eq!(m.settings.drive_sound, 3);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.drive_sound, 0);
@@ -2955,11 +2997,6 @@ mod tests {
         assert_eq!(press(&mut m, S, &f, &[Down, Right]), None);
         assert_eq!((m.settings.system_sound, press(&mut m, S, &f, &[Right])), (Level::Off, Some(Action::Event(Event::Done))));
         assert_eq!(m.settings.system_sound, Level::Quiet);
-        // The shell as a terminal.
-        press(&mut m, S, &f, &[Down, Left]);
-        assert_eq!(m.settings.baud, Some(0));
-        press(&mut m, S, &f, &[Left]);
-        assert_eq!(m.settings.baud.map(letters_a_second), Some(960));
         // What a call sounds like.
         let before = m.settings.modem_sound;
         press(&mut m, S, &f, &[Down, Left]);
@@ -3109,7 +3146,7 @@ mod tests {
     #[test]
     fn back_leads_to_where_one_came_from() {
         let f = facts("480i60");
-        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff] {
+        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff] {
             for (button, returns) in [(Back, true), (Main, false)] {
                 let mut m = menu();
                 open(&mut m, S, &f, sheet, &[]);
@@ -3670,7 +3707,7 @@ mod tests {
     fn random_keys() {
         let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Status, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
         let sheets = [
-            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Passes, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
+            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Passes, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
             Sheet::SaveState, Sheet::LoadState, Sheet::Disks, Sheet::Options, Sheet::Buttons, Sheet::Reset,
         ];
         let (mut m, mut seed, mut now) = (menu(), 1u32, S);

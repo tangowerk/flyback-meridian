@@ -7,16 +7,20 @@ use luneo_beam_proto::Mode;
 /// A tube needs a moment for a new signal, and swallows what is there meanwhile.
 const SETTLE_US: u64 = 1_000_000;
 pub(crate) const SHOW_US: u64 = 3_000_000;
-/// Whoever changes again within this time has to come to rest for as long: so whatever is shown from the second change on stays its whole time, and
-/// a program that changes on and on gets nothing that flickers.
+/// A program that changes by itself more than twice, each time within this, has to come to rest for as long: nothing flickers over one that changes
+/// on and on. Whoever goes from program to program isn't slowed down.
 const CALM_US: u64 = SETTLE_US + SHOW_US;
 
 #[derive(Default)]
 pub struct Change {
     /// The mode that stood last. The first one is the start's, and nobody is told.
     stood: Option<Mode>,
-    /// When the last change was.
+    /// When the last change was, and how many followed each other fast.
     at: Option<u64>,
+    fast: u8,
+    /// Which program has the screen, and which one had it last: the shell in between is none.
+    front: Option<u32>,
+    last: Option<u32>,
     /// From when on it is to be told.
     due: Option<u64>,
     /// What is on the screen, and until when.
@@ -25,14 +29,22 @@ pub struct Change {
 
 impl Change {
     /// Call in every turn. `stands`: the signal is there. `hidden`: something more important has the screen: what is there goes for good, and what
-    /// comes waits. True: there is something else to be seen now.
-    pub fn poll(&mut self, mode: Mode, stands: bool, hidden: bool, is_on: bool, now: u64) -> bool {
+    /// comes waits. `front`: the program that has the screen. After another one its mode is told in any case. True: there is something else to be seen now.
+    pub fn poll(&mut self, mode: Mode, front: Option<u32>, stands: bool, hidden: bool, is_on: bool, now: u64) -> bool {
         let before = self.shown;
+        if core::mem::replace(&mut self.front, front) != front {
+            (self.at, self.fast) = (None, 0);
+            let other = front.is_some_and(|id| self.last.replace(id).is_some_and(|last| last != id));
+            if other {
+                (self.due, self.shown) = (Some(now + SETTLE_US), None);
+            }
+        }
         if stands {
             let last = self.stood.replace(mode);
             if last.is_some_and(|last| !is_same(last, mode)) {
                 let again = self.at.replace(now).is_some_and(|at| now < at + CALM_US);
-                (self.due, self.shown) = (Some(now + if again { CALM_US } else { SETTLE_US }), None);
+                self.fast = if again { self.fast.saturating_add(1) } else { 0 };
+                (self.due, self.shown) = (Some(now + if self.fast > 1 { CALM_US } else { SETTLE_US }), None);
             }
         }
         self.shown.take_if(|(_, until)| !stands || hidden || now >= *until);
@@ -140,7 +152,7 @@ mod tests {
             // The signal is away for a while.
             let stands = *at == 0 || now >= at + 60_000;
             let before = change.shown();
-            let differs = change.poll(Mode::from_name(name).unwrap(), stands, hidden(now), true, now);
+            let differs = change.poll(Mode::from_name(name).unwrap(), None, stands, hidden(now), true, now);
             assert_eq!(differs, before != change.shown());
             if differs {
                 if let Some((from, mode)) = since.take() {
@@ -173,11 +185,36 @@ mod tests {
         for ms in [100, 300, 900, 1100, 2000, 3000, 3900] {
             let changes: Vec<_> = (0..12).map(|i| (i * ms * 1000 + if i > 0 { S } else { 0 }, ["576i50", "240p60-384"][i as usize % 2])).collect();
             let told = watch(&changes, |_| false, 80 * S);
-            // The first one may be cut off by the second change: nobody knows yet.
+            // The first two may be cut off by the next change: nobody knows yet.
             let whole: Vec<_> = told.iter().filter(|t| t.1 - t.0 == 300).collect();
-            assert!(whole.len() == 1 && whole[0].2 == "384 x 240" && told.len() <= 2, "{ms}: {told:?}");
+            assert!(whole.len() == 1 && whole[0].2 == "384 x 240" && told.len() <= 3, "{ms}: {told:?}");
             assert_eq!(whole[0].0, (changes[11].0 + 60_000 + CALM_US) / 10_000, "{ms}");
         }
+    }
+
+    /// Every program's mode is told a second after it came, however fast one goes on to the next.
+    #[test]
+    fn from_program_to_program() {
+        for ms in [1500, 2000, 3000, 5000] {
+            for shell in [false, true] {
+                let (mut c, mut told) = (Change::default(), Vec::new());
+                for now in (0..40 * S).step_by(10_000) {
+                    let (n, since) = (now / (ms * 1000), now % (ms * 1000));
+                    // Two of the four have the same mode. The signal is away for a moment, and the shell may be there for one.
+                    let mode = Mode::from_name(["576i50", "576i50", "480i60", "240p60-384"][n as usize % 4]).unwrap();
+                    let front = (!shell || since > 30_000).then_some(n as u32 % 4 + 1);
+                    if c.poll(mode, front, since > 80_000, false, true, now) && c.shown().is_some() {
+                        assert!(is_same(c.shown().unwrap(), mode));
+                        told.push((n, since / 1000));
+                    }
+                }
+                assert!(told.iter().map(|t| t.0).eq(1..40_000 / ms + (40_000 % ms > 1100) as u64), "{ms} {shell}: {told:?}");
+                assert!(told.iter().all(|t| (1000..=1100).contains(&t.1)), "{ms} {shell}: {told:?}");
+            }
+        }
+        // To the shell and back to the same one, all in one mode: nothing new.
+        let (mut c, mode) = (Change::default(), Mode::from_name("576i50").unwrap());
+        assert!((0..30).all(|i| !c.poll(mode, (i / 5 % 2 == 0).then_some(1), true, false, true, i * S / 2)));
     }
 
     #[test]
@@ -191,8 +228,8 @@ mod tests {
         // Switched off, and what was before then isn't told later.
         let mut c = Change::default();
         let [a, b] = ["576i50", "240p60"].map(|n| Mode::from_name(n).unwrap());
-        assert!(!c.poll(a, true, false, false, 0) && !c.poll(b, true, false, false, S) && !c.poll(b, true, false, true, 9 * S));
-        assert!(!c.poll(a, true, false, true, 10 * S) && c.poll(a, true, false, true, 11 * S) && c.poll(a, true, false, false, 12 * S));
+        assert!(!c.poll(a, None, true, false, false, 0) && !c.poll(b, None, true, false, false, S) && !c.poll(b, None, true, false, true, 9 * S));
+        assert!(!c.poll(a, None, true, false, true, 10 * S) && c.poll(a, None, true, false, true, 11 * S) && c.poll(a, None, true, false, false, 12 * S));
         assert_eq!(c.shown(), None);
     }
 }
