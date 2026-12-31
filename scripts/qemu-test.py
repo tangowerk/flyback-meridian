@@ -103,6 +103,9 @@ def run(name, kernel, until, after=None, extra=(), network=True):
                 end = time.monotonic() + timeout
                 while log.count(text.encode()) < count and qemu.poll() is None and time.monotonic() < end:
                     time.sleep(0.02)
+                if qemu.poll() is not None:
+                    # Its last words may still be on their way.
+                    reader.join(5)
                 return log.count(text.encode()) >= count
 
             wait.log = lambda: log.decode(errors="replace")
