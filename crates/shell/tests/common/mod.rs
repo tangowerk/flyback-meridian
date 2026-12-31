@@ -553,11 +553,13 @@ impl World for Fake {
         if text.contains("damaged") {
             return Poll::Ready(Err(Fault::Other("the file is damaged".into())));
         }
+        if self.tools.len() == 8 {
+            return Poll::Ready(Err(Fault::Other("too many programs run already".into())));
+        }
         let id = 1001 + self.begun.len() as u32;
         self.begun.push(begin.clone());
         let own = (**file == OWN).then(Own::start);
         self.tools.push(Tool { id, begin: begin.clone(), own, todo: text.lines().skip(1).map(String::from).collect(), asked: false, reply: None, said: 0 });
-        assert!(self.tools.len() <= 8);
         Poll::Ready(Ok(id))
     }
 

@@ -17,7 +17,7 @@ use crate::{
     work::{Ctx, Found, Out, Res, Thing, pause},
 };
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec::Vec};
-use core::{cell::RefCell, future::{Future, poll_fn}, mem::take, pin::Pin, task::Poll::{Pending, Ready}};
+use core::{cell::RefCell, future::{Future, poll_fn}, mem::take, pin::Pin, task::{Poll::{Pending, Ready}, ready}};
 use luneo_beam_app::App;
 use luneo_beam_home::{Answer, Cells, Fault, LineId, Look, World, process::{self, Begin, End, News, Want, errno}};
 
@@ -390,7 +390,17 @@ impl Errand {
             }
             Ask::Write { path, from, data } => {
                 let may = leave.file(&path, Deed::Write).and_then(|()| is_free(ctx, &path));
-                asks(ctx, may, Reply::Done, move |w| w.write(&path, from, &data.0))
+                let mut is_there = leave.goes_on(&path, from, data.0.len());
+                asks(ctx, may, Reply::Done, move |w| {
+                    if !is_there {
+                        let end = ready!(w.entry(&path)).map_or(0, |e| e.size);
+                        if end != from {
+                            return Ready(Err(Fault::Other("that isn't where it ends".into())));
+                        }
+                        is_there = true;
+                    }
+                    w.write(&path, from, &data.0)
+                })
             }
             Ask::MakeFolder(path) => asks(ctx, leave.file(&path, Deed::Folder), Reply::Done, move |w| w.make_folder(&path)),
             Ask::Remove(path) => asks(ctx, leave.file(&path, Deed::Remove), Reply::Done, move |w| w.remove(&path)),

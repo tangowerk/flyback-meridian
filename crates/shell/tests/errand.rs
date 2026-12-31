@@ -110,6 +110,12 @@ fn not_its_business() {
         let (_, d) = ask(command, write(path));
         assert_eq!(d.world.has(path), may, "{command}: {path}");
     }
+    // No holes, and nothing behind a file that is gone.
+    for (path, from, ends) in [("/home/a.txt", 5, "apple\nbanana\n"), ("/home/a.txt", u64::MAX, "apple\nbanana\n"), ("/home/a.txt", 13, "apple\nbanana\nmine")] {
+        let (_, d) = ask(near, Ask::Write { path: path.into(), from, data: Raw(b"mine".into()) });
+        assert_eq!(d.world.data(path), ends, "{from}");
+    }
+    assert!(!ask(near, Ask::Write { path: "/home/none".into(), from: 4, data: Raw(b"mine".into()) }).1.world.has("/home/none"));
     // Who is there already may name it, and stands for it.
     let (_, d) = ask("mkdir -p bin; cd bin; gopher 192.168.7.9", write("/home/bin/new"));
     assert!(d.world.has("/home/bin/new"));
@@ -135,6 +141,25 @@ fn not_its_business() {
     }));
     d.run("printf p | ed -s a.txt");
     assert!(d.world.has("/home/a.txt"));
+    // But what it has begun to write goes.
+    for unfinished in [false, true] {
+        let mut d = desk();
+        let mut n = 0;
+        d.world.meddles = Some(Box::new(move |bytes| {
+            let mut say = Say::whole(bytes).unwrap();
+            if !matches!(say.ask, Some((Ask::Job(_), _))) {
+                n += 1;
+                let half = String::from("/home/half");
+                (say.state, say.ask, say.step) = match n {
+                    1 => (None, Some((Ask::Write { path: half, from: 0, data: Raw(b"x".into()) }, true)), Step::Works { us: 0 }),
+                    _ => (Some(State { unfinished: if unfinished { vec![half] } else { Vec::new() }, ..State::default() }), None, Step::Ends(Ok(()))),
+                };
+                *bytes = say.packed();
+            }
+        }));
+        d.run("printf p | ed -s a.txt");
+        assert_eq!(d.world.has("/home/half"), !unfinished);
+    }
     // The line itself writes there.
     let mut d = desk();
     d.run("printf '1p\\nw out\\n2p\\n' | ed -s a.txt > out");

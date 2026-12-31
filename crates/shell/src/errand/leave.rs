@@ -39,8 +39,8 @@ pub struct Leave {
     own: &'static [&'static str],
     /// What a person has named, or is in.
     named: Vec<String>,
-    /// What it has written.
-    made: Vec<String>,
+    /// What it has written, and where that ends.
+    made: Vec<(String, u64)>,
 }
 
 /// More files than anybody gets at a time.
@@ -74,11 +74,8 @@ impl Leave {
         if path::whole("/", path) != path {
             return Err(Fault::NotFound);
         }
-        if self.kind == Kind::Near {
-            return Ok(());
-        }
         let is_own = self.own.iter().any(|o| path::inside(path, o).is_some() || path::same(path::parent(path), path::parent(o)) && safe::is_beside(path::name(path), path::name(o)));
-        let is_made = || self.made.iter().any(|m| path::same(m, path));
+        let is_made = || self.made.iter().any(|m| path::same(&m.0, path));
         // Not all it has written: that may have been there before.
         let is_scratch = || matches!(self.command, "gopher" | "gemini") && path::behind(path, crate::gopher::PICTURE).is_some_and(|p| !p.contains('/'));
         let may = is_own && !reach::is_short(path) || match (self.kind, deed) {
@@ -102,14 +99,26 @@ impl Leave {
             }));
         }
         if deed == Deed::Write && self.made.len() < MOST_MADE && !is_made() {
-            self.made.push(path.into());
+            self.made.push((path.into(), 0));
+        }
+        if deed == Deed::Remove && let Some(m) = self.made.iter_mut().find(|m| path::same(&m.0, path)) {
+            // Whatever is there next has another end.
+            m.1 = 0;
         }
         Ok(())
     }
 
+    /// More of a file. False: whether it ends there has to be looked up first.
+    pub fn goes_on(&mut self, path: &str, from: u64, len: usize) -> bool {
+        let Some(m) = self.made.iter_mut().find(|m| path::same(&m.0, path)) else { return from == 0 };
+        let is_known = from == 0 || from == m.1;
+        m.1 = from.saturating_add(len as u64);
+        is_known
+    }
+
     /// The shell removes these if the command is stopped.
     pub fn unfinished(&self, path: &String) -> bool {
-        self.made.contains(path)
+        self.made.iter().any(|m| m.0 == *path)
     }
 
     pub fn way(&self, way: &Way) -> bool {
