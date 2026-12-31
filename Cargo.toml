@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/a500", "crates/app", "crates/beam", "crates/control", "crates/crew",
+    "crates/a500", "crates/app", "crates/beam", "crates/control", "crates/crew", "crates/damage",
     "crates/badline-core", "crates/bluetooth", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/mcp", "crates/memory", "crates/menu", "crates/neogeo", "crates/nes", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/post", "crates/proto", "crates/record", "crates/remote", "crates/ringlet", "crates/signal", "crates/video",
     "crates/saves", "crates/scene", "crates/secure", "crates/sftp", "crates/shell", "crates/smb", "crates/storage", "crates/systems", "crates/term", "crates/tls", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb", "crates/web", "crates/ym2610", "crates/zip", "crates/z80",
@@ -103,3 +103,23 @@ opt-level = 3
 
 [profile.dev.package.poly1305]
 opt-level = 3
+
+# scripts/damage.sh: quick, but with all checks.
+[profile.damage]
+inherits = "release"
+debug = "line-tables-only"
+overflow-checks = true
+debug-assertions = true
+panic = "unwind"
+
+# As in the kernel, see above.
+[profile.damage.package.embedded-sdmmc]
+overflow-checks = false
+
+[profile.damage.package.embedded-sdmmc-types]
+overflow-checks = false
+
+# What the compiler calls to count must not have anything to be counted.
+[profile.damage.package.luneo-beam-damage]
+overflow-checks = false
+debug-assertions = false

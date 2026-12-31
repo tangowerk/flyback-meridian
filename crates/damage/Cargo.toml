@@ -1,0 +1,35 @@
+[package]
+name = "luneo-beam-damage"
+description = "Damaged, cut off and made-up input for everything that reads bytes from outside; only for tests on a PC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+ed25519-dalek = { version = "3", default-features = false }
+embedded-sdmmc = { version = "0.10.0", default-features = false }
+luneo-beam-app = { path = "../app" }
+luneo-beam-control = { path = "../control" }
+luneo-beam-files = { path = "../files" }
+luneo-beam-games = { path = "../games" }
+luneo-beam-home = { path = "../beam" }
+luneo-beam-menu = { path = "../menu" }
+luneo-beam-record = { path = "../record" }
+luneo-beam-remote = { path = "../remote" }
+luneo-beam-saves = { path = "../saves" }
+luneo-beam-scene = { path = "../scene" }
+luneo-beam-sftp = { path = "../sftp" }
+luneo-beam-shell = { path = "../shell" }
+luneo-beam-smb = { path = "../smb" }
+luneo-beam-storage = { path = "../storage" }
+luneo-beam-update = { path = "../update" }
+luneo-beam-usb = { path = "../usb" }
+luneo-beam-web = { path = "../web" }
+luneo-beam-zip = { path = "../zip" }
+digest = "0.11"
+poly1305 = "0.9"
+sha2 = { version = "0.11", default-features = false }
+sunset-chacha = { path = "../../vendor/sunset/chacha" }
+x25519-dalek = { version = "3", default-features = false }

@@ -667,6 +667,37 @@ name = "luneo-beam-crew"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-damage"
+version = "0.1.0"
+dependencies = [
+ "digest",
+ "ed25519-dalek",
+ "embedded-sdmmc",
+ "luneo-beam-app",
+ "luneo-beam-control",
+ "luneo-beam-files",
+ "luneo-beam-games",
+ "luneo-beam-home",
+ "luneo-beam-menu",
+ "luneo-beam-record",
+ "luneo-beam-remote",
+ "luneo-beam-saves",
+ "luneo-beam-scene",
+ "luneo-beam-sftp",
+ "luneo-beam-shell",
+ "luneo-beam-smb",
+ "luneo-beam-storage",
+ "luneo-beam-update",
+ "luneo-beam-usb",
+ "luneo-beam-web",
+ "luneo-beam-zip",
+ "poly1305",
+ "sha2",
+ "sunset-chacha",
+ "x25519-dalek",
+]
+
+[[package]]
 name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
