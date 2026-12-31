@@ -92,7 +92,7 @@ def main():
     print("ok  the same pictures on the PC and on the Pi's processor")
     file = (hello / "ball.app").read_bytes()
     assert HOME.encode() not in file and str(ROOT).encode() not in file
-    for words in (b"MIT No Attribution", b"beam-app 2.", b"talc 5.", b"name: ball\n"):
+    for words in (b"MIT No Attribution", b"beam-app 3.", b"talc 5.", b"name: ball\n"):
         assert words in file, words
     print(f"ok  no path of this PC in it, and all licences: {len(file) >> 10} KB")
     (WORK / "cut.app").write_bytes(file[:-1])
