@@ -46,6 +46,22 @@ fn a_stranger_stays_one() {
     assert!(d.run("printf '1p\\n' | ed -s a.txt").contains("isn't the one of this Beam"), "{}", d.last());
 }
 
+/// One of a Beam that spoke with it in another way.
+#[test]
+fn an_old_one_says_so() {
+    let mut d = desk();
+    d.world.meddles = Some(Box::new(|bytes| {
+        let mut say = Say::whole(bytes).unwrap();
+        if let Some((Ask::Job(version), _)) = &mut say.ask {
+            *version -= 1;
+            *bytes = say.packed();
+        }
+    }));
+    assert_eq!(d.run("printf '1p\\n' | ed -s a.txt"), "ed: commands.app is of another Beam: update Beam again, or copy the one of this Beam into /apps");
+    d.world.meddles = None;
+    assert!(d.world.tools.is_empty());
+}
+
 /// The words go where those of all commands go, and what they stand for stays.
 #[test]
 fn as_if_it_were_built_in() {
