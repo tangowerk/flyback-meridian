@@ -23,7 +23,7 @@ On a paired PC there are two more programs: [`beam-mcp`](mcp.md) lets an AI see 
 `ssh user@name` opens a terminal on another computer (80x25, 256 colours), `ssh user@name command` only brings what the command says, also through pipes. `ssh key` shows the key of the device for the other side's `authorized_keys`;
 passwords work, too. The other side needs an ed25519 key of its own.
 
-`scp`, `curl` and `wget` bring files, `ping`, `nslookup` and `traceroute` tell whether somebody is there: see [the shell](shell.md#network). `curl` and `wget` know [https](https.md), too; what does the cryptography there is a pre-release that nobody has audited, so don't put a password through it that matters.
+`scp`, `curl` and `wget` bring files, `ping`, `nslookup` and `traceroute` tell whether somebody is there: see [the shell](shell.md#network). `curl` and `wget` know [https](https.md), too.
 
 ## BBS systems
 

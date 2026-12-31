@@ -58,7 +58,9 @@ def packages_pc():
 def texts(package):
     """The license files; of several to choose from only the MIT one."""
     folder = pathlib.Path(package["manifest_path"]).parent
-    files = sorted(f for f in folder.iterdir() if f.is_file() and re.match(r"(?i)(licen[cs]e|copying|unlicense|notice)", f.name))
+    # ring has parts of others in folders of their own, with their texts.
+    inside = folder.rglob("*") if package["name"] == "ring" else folder.iterdir()
+    files = sorted(f for f in inside if f.is_file() and re.match(r"(?i)(licen[cs]e|copying|unlicense|notice)", f.name))
     expression = package["license"] or ""
     names = set(re.findall(r"[\w.-]+", expression)) - {"OR", "AND", "WITH"}
     if not names or names - FIT:
