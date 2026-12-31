@@ -1034,8 +1034,8 @@ impl Machine {
         let n = Num { minus: false, ..b.clone() }.whole().ok_or("too large a power")?;
         let scale = if b.minus { self.scale } else { a.scale.saturating_mul(n).min(self.scale.max(a.scale)) };
         let (mut out, mut square, mut left) = (Num::small(1), a.clone(), n);
-        // 1 and 0 stay as they are, only the sign changes.
-        if n > 0 && a.scale == 0 && matches!(a.digits[..], [] | [1]) {
+        // 1 and 0 stay as they are, only the sign changes. 0 has no digits that could become too many, but its places would.
+        if n > 0 && (a.is_zero() || a.scale == 0 && a.digits[..] == [1]) {
             left = 2 - n % 2;
         }
         while left > 0 {
