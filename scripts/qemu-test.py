@@ -7740,6 +7740,88 @@ def test_story():
             check_card(STORY_CARD)
 
 
+FILES_CARD = ROOT / "target/test-files-card.img"
+FILES_BIG = bytes(range(256)) * 8192
+
+
+def files(me, qmp_path, wait, port):
+    """The commander: with the keyboard, a controller and a mouse, and a game that is started from it and comes back to it."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press, (answered, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
+    me.call(ssh_ports[port])
+    time.sleep(1)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    there = ssh_test.Terminal(me)
+    there.until("^/", 60)
+    tab, f5, f8, f10 = "=2b", "=3e", "=41", "=43"
+    press(*typed("mc /home/from /home/to"), ENTER)
+    there.until(r"^. big\.bin +2\.0M ", 30)
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-files")
+    # All of it over, and then once more: it asks, and Enter alone replaces nothing.
+    press("=04+e0", f5, "@0.5", ENTER)
+    there.until(r"^ 4 files copied", 90)
+    press(*typed("one"), ESCAPE, f5, "@0.5", ENTER)
+    there.until(r"one\.txt is there already\. Replace it\?", 30)
+    time.sleep(1)
+    press(ENTER)
+    there.until(r"^ Nothing copied", 30)
+    # A folder with something in it is asked for twice.
+    press(tab, *typed("deep"), ESCAPE, f8, "@0.5", ENTER)
+    there.until(r"The folder deep has 1 file in it", 30)
+    time.sleep(1)
+    press("=50", ENTER)
+    there.until(r"^ 2 names deleted", 30)
+    # A controller: to the other side, a mark, the menu, and out of it.
+    press("^", "@0.5", "^rb", "^", "@0.3", "^x", "^", "@0.3", "^y", "^", "@0.5")
+    there.until(r"Copy\.\.\. +F5", 30)
+    screenshot(qmp_path, "qemu-files-menu")
+    press("^down", "^", "@0.2", "^b", "^", "@0.3", "^-")
+    there.until(r"^. 1 marked, 3 ", 30)
+    # A mouse: the key at the bottom that makes a folder, and two clicks on the way up.
+    click = clicker(wait, port)
+    click(430, 435)
+    there.until(r"Its name\?", 30)
+    press(*typed("made"), ENTER)
+    there.until(r"^. made +0 ", 30)
+    time.sleep(1)
+    click(100, 78, does=["0,0,1", "0,0", "0,0,1", "0,0", "90,70"])
+    there.until(r"^. from +2\.0M", 30)
+    # A game, frozen and left behind: the files are where they were.
+    press(*typed("/games/c64"), ENTER)
+    there.until(r"^. Probe\.prg", 30)
+    press(*typed("probe"), ENTER)
+    assert wait("it has begun", timeout=60), "no game"
+    press("@1", "=44", "@1")
+    ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
+    there.until(r"^. Probe\.prg", 30)
+    press(f10, "@0.5")
+    there.until(r"^/games/c64$", 30)
+    quiet(answered)
+
+
+def test_files():
+    """What the commander has done, on the card."""
+    fill_states(FILES_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        me, tmp = ssh_test.Pc(folder, "me", 0), pathlib.Path(folder, "card")
+        for name, data in {"ssh/authorized_keys": pathlib.Path(f"{me.key}.pub").read_bytes(), "home/from/big.bin": FILES_BIG, "home/from/one.txt": b"one", "home/from/two.txt": b"two", "home/from/deep/three.txt": b"three", "home/to/x.txt": b"x"}.items():
+            (tmp / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / name).write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", f"{FILES_CARD}@@1048576", tmp / "home", tmp / "ssh", "::"], check=True)
+        log = run("files", "keys", "ready", functools.partial(files, me), ("-drive", f"if=sd,format=raw,file={FILES_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(FILES_CARD)
+        out = pathlib.Path(folder, "out")
+        out.mkdir()
+        subprocess.run(["mcopy", "-s", "-i", f"{FILES_CARD}@@1048576", "::home", out], check=True)
+        have = {str(p.relative_to(out / "home")).lower(): p.read_bytes() for p in (out / "home").rglob("*") if p.is_file()}
+        wanted = {"from/big.bin": FILES_BIG, "from/one.txt": b"one", "from/two.txt": b"two", "from/deep/three.txt": b"three", "to/x.txt": b"x", "to/big.bin": FILES_BIG, "to/one.txt": b"one", "to/two.txt": b"two"}
+        assert {n: d for n, d in have.items() if n.startswith(("from/", "to/"))} == wanted, sorted(have)
+        assert (out / "home/from/made").is_dir()
+
+
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
 KEYBOARD_CARD = ROOT / "target/qemu-keyboard.img"
 LATE_CARD = ROOT / "target/test-late-card.img"
@@ -8434,7 +8516,7 @@ test_key("test")
 os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "story", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "story", "files", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -8515,7 +8597,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):
