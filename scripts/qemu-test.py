@@ -7764,8 +7764,8 @@ def test_story():
             check_card(STORY_CARD)
 
 
-FILES_CARD = ROOT / "target/test-files-card.img"
-FILES_BIG = bytes(range(256)) * 8192
+PANES_CARD = ROOT / "target/test-panes-card.img"
+PANES_BIG = bytes(range(256)) * 8192
 
 
 def files(me, qmp_path, wait, port):
@@ -7827,21 +7827,21 @@ def files(me, qmp_path, wait, port):
 
 def test_files():
     """What the commander has done, on the card."""
-    fill_states(FILES_CARD)
+    fill_states(PANES_CARD)
     with tempfile.TemporaryDirectory() as folder:
         me, tmp = ssh_test.Pc(folder, "me", 0), pathlib.Path(folder, "card")
-        for name, data in {"ssh/authorized_keys": pathlib.Path(f"{me.key}.pub").read_bytes(), "home/from/big.bin": FILES_BIG, "home/from/one.txt": b"one", "home/from/two.txt": b"two", "home/from/deep/three.txt": b"three", "home/to/x.txt": b"x"}.items():
+        for name, data in {"ssh/authorized_keys": pathlib.Path(f"{me.key}.pub").read_bytes(), "home/from/big.bin": PANES_BIG, "home/from/one.txt": b"one", "home/from/two.txt": b"two", "home/from/deep/three.txt": b"three", "home/to/x.txt": b"x"}.items():
             (tmp / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp / name).write_bytes(data)
-        subprocess.run(["mcopy", "-s", "-i", f"{FILES_CARD}@@1048576", tmp / "home", tmp / "ssh", "::"], check=True)
-        log = run("files", "keys", "ready", functools.partial(files, me), ("-drive", f"if=sd,format=raw,file={FILES_CARD}"))
+        subprocess.run(["mcopy", "-s", "-i", f"{PANES_CARD}@@1048576", tmp / "home", tmp / "ssh", "::"], check=True)
+        log = run("files", "keys", "ready", functools.partial(files, me), ("-drive", f"if=sd,format=raw,file={PANES_CARD}"))
         assert "PANIC" not in log and "EXCEPTION" not in log
-        check_card(FILES_CARD)
+        check_card(PANES_CARD)
         out = pathlib.Path(folder, "out")
         out.mkdir()
-        subprocess.run(["mcopy", "-s", "-i", f"{FILES_CARD}@@1048576", "::home", out], check=True)
+        subprocess.run(["mcopy", "-s", "-i", f"{PANES_CARD}@@1048576", "::home", out], check=True)
         have = {str(p.relative_to(out / "home")).lower(): p.read_bytes() for p in (out / "home").rglob("*") if p.is_file()}
-        wanted = {"from/big.bin": FILES_BIG, "from/one.txt": b"one", "from/two.txt": b"two", "from/deep/three.txt": b"three", "to/x.txt": b"x", "to/big.bin": FILES_BIG, "to/one.txt": b"one", "to/two.txt": b"two"}
+        wanted = {"from/big.bin": PANES_BIG, "from/one.txt": b"one", "from/two.txt": b"two", "from/deep/three.txt": b"three", "to/x.txt": b"x", "to/big.bin": PANES_BIG, "to/one.txt": b"one", "to/two.txt": b"two"}
         assert {n: d for n, d in have.items() if n.startswith(("from/", "to/"))} == wanted, sorted(have)
         assert (out / "home/from/made").is_dir()
 
