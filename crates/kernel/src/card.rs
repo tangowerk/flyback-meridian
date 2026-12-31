@@ -474,6 +474,8 @@ const STICK_US: u64 = 250;
 const TRIES: u32 = 3;
 /// What somebody has begun with the card's folders is given up when nobody asks for it any more.
 const LEFT_US: u64 = 200_000;
+/// So much stays free on the card for what Beam itself has to write, states above all.
+const LEFT_FREE: u64 = 16 << 20;
 /// So long after the last change of the folders what follows from it is done.
 const SETTLED_US: u64 = 1_000_000;
 /// The same for a file that has grown by large pieces.
@@ -1083,10 +1085,20 @@ impl Shelf {
                 );
             }
         }
+        #[cfg(feature = "test-keys")]
+        self.be_late();
         self.settle();
         self.poll_apps();
         self.poll_sticks();
         None
+    }
+
+    #[cfg(feature = "test-keys")]
+    fn be_late(&self) {
+        let end = time::micros() + u64::from(LATE.load(core::sync::atomic::Ordering::Relaxed)) * 1000;
+        if self.tree.as_ref().is_some_and(|t| t.is_changing()) || self.sticks.mounts.borrow().iter().any(|m| m.files.is_changing()) {
+            while time::micros() < end {}
+        }
     }
 
     /// Whether it is built in, or there is a file with it.
@@ -1099,6 +1111,15 @@ impl Shelf {
         let room = ready!(self.tree(user, |t| t.room_noted()))?;
         self.counts |= room.about;
         Poll::Ready(Ok(room))
+    }
+
+    /// Whether an app or a program may write so many bytes there. Whoever writes and writes gets no further than this: Beam has something to
+    /// write, too. A disk that isn't counted yet takes too long to ask.
+    pub fn leaves_room(&mut self, user: User, path: &str, len: usize) -> Answer<()> {
+        if self.volume(path) == 0 && ready!(self.free(user))?.free < LEFT_FREE + len as u64 {
+            return Poll::Ready(Err(Fault::Full));
+        }
+        Poll::Ready(Ok(()))
     }
 
     /// The card's file system, once something was read there.
@@ -1329,8 +1350,12 @@ impl Shelf {
         let now = time::micros();
         self.stick_users.retain(|u| self.sticks.mounts.borrow().iter().any(|m| m.mount == u.0));
         for m in self.sticks.mounts.borrow_mut().iter_mut().filter(|m| m.files.is_changing() && !m.files.is_tidying()) {
-            if self.stick_users.iter().any(|u| u.0 == m.mount && now > u.2 + LEFT_US) {
+            if let Some(user) = self.stick_users.iter_mut().find(|u| u.0 == m.mount && now > u.2 + LEFT_US) {
                 m.files.go_on();
+                if !m.files.is_changing() {
+                    // The answer waits for as long again.
+                    user.2 = time::micros();
+                }
             }
         }
         // A folder with thousands of games takes a turn of some ms: not while somebody plays.
@@ -1602,6 +1627,9 @@ impl Shelf {
 /// For tests, if it isn't 0: something else on the card changes before every piece that is loaded, and this grows.
 #[cfg(feature = "test-keys")]
 pub static RESTLESS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// For tests: a turn that begins while a stick or the card changes takes so many ms longer.
+#[cfg(feature = "test-keys")]
+pub static LATE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 pub type GamesError = luneo_beam_games::Error<Trouble>;
 

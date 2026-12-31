@@ -154,6 +154,10 @@ fn plan(file: &[u8]) -> Result<Plan, Error> {
         if (from..from + bytes).contains(&(table as u64)) {
             sees_table = address + shift + (table as u64 - from);
         }
+        // No linker makes two of the same place, and 32 parts of 16 MB each, one over the other, would take long to copy.
+        if parts.iter().any(|p: &Part| (at as usize) < p.at + p.all && p.at < (at + all) as usize) {
+            return Err(Error::Damaged);
+        }
         let rights = Rights { read: flags & 4 != 0, write: flags & 2 != 0, run: flags & 1 != 0 };
         parts.push(Part { from: from as usize, bytes: bytes as usize, at: at as usize, all: all as usize, rights });
     }

@@ -192,6 +192,9 @@ fn files_that_are_no_tools() {
     ] {
         assert_eq!(change(at, bytes), Some(why), "{at}");
     }
+    // Two parts in one unit, side by side and one over the other.
+    let second = |at: u64| change(120 + 4, &[&5u32.to_le_bytes()[..], &0x1100u64.to_le_bytes(), &at.to_le_bytes()].concat());
+    assert_eq!([0x1100, 0x10FF, 0x1000, 0].map(second), [None, Some(Error::Damaged), Some(Error::Damaged), Some(Error::Damaged)]);
     let f = program(3);
     assert!((0..f.len()).step_by(7).all(|n| start(&f[..n]).is_some()));
     assert_eq!(Process::start(&mut Memory::new(2), &f, Begin::default()).err(), Some(Error::Full));

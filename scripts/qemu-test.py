@@ -2817,6 +2817,16 @@ def one_disk(two):
             turned(wait, answered, "longest turn until the home is there")
             plays(wait, port, 15, 25)
             line(port, f"bootdisk {system}")
+            # A busy computer may stop QEMU for a moment, and a turn takes longer than anybody waits for whoever is late: from where the files get
+            # their names on each one does, and somebody else always wants something of the same disk.
+            assert wait("STOP: done", timeout=patience), "it never reads again what it has written"
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(f"LB-ASK late|/usb/{system}/none|250".encode(), ("127.0.0.1", port))
+            end = time.monotonic() + patience
+            while not (over := re.search(r"^shell: no: .*|^sound: done", wait.log()[wait.log().rindex("STOP: done"):], re.M)):
+                assert time.monotonic() < end, "bootdisk doesn't end"
+                time.sleep(0.2)
+            assert over[0].startswith("sound"), over[0]
             by(answered, f"entry|/usb/{system}/start4.elf", "Ok(")
             by(answered, f"settle|/usb/{system}/start4.elf", "Ok(")
             quiet(answered)
@@ -6332,7 +6342,7 @@ def crashes(qmp_path, wait, port):
 
 
 # Far too much sound, and a wrong byte in every answer: nobody can say what comes of that, but the kernel goes on.
-ODD = (28, 29, 53)
+ODD = (28, 29, 53, 68, 69)
 
 
 def odd(_, wait, port):
@@ -6344,6 +6354,12 @@ def odd(_, wait, port):
     # Only left out: the game goes on.
     ask("read|/probe/video/red", 'Ok("2 \\"64')
     ask("end|", 'Ok("done")')
+    # What one has left far down on its stack the next one doesn't find.
+    for kind in (68, 69):
+        ask(f"start|/crash{kind}.prb", 'Ok("done")')
+        press("=40", "@0.5", "=40")
+        ask("read|/probe/video/red", 'Ok("2 \\"64')
+        ask("end|", 'Ok("done")')
     # It runs what it has written into its memory for code, and goes on.
     ask("start|/crash53.prb", 'Ok("done")')
     press("=40", "@0.5", "=40")

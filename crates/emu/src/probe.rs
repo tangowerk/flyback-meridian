@@ -124,6 +124,9 @@ mod trouble {
     pub const COLOURS: u8 = 66;
     /// It asks for random numbers twice, and says how often it got some and how many bytes were others than before, instead of what is on the card.
     pub const RANDOM: u8 = 67;
+    /// It writes far down on its stack and leaves the most of it alone; and it reads there, where nothing of whoever was before may be.
+    pub const LEAVES: u8 = 68;
+    pub const FINDS: u8 = 69;
     pub const KEY: u8 = 0x40;
 
     #[cfg(target_os = "none")]
@@ -388,10 +391,30 @@ mod trouble {
         crew.work(&mut [&mut ask, &mut crash]);
     }
 
+    /// 1 MB down on its stack: only the end of it is ever used by others.
+    #[allow(unsafe_code)]
+    fn far_down(leaves: bool) {
+        let here = 0u64;
+        let deep = (&raw const here).wrapping_byte_sub(1 << 20).cast_mut();
+        for i in 0..512 {
+            // SAFETY: of its stack, which has 2 MB, and nobody else is there.
+            let at = unsafe { deep.add(i) };
+            if leaves {
+                // SAFETY: as above.
+                unsafe { at.write_volatile(0x5EC2_E700 + i as u64) };
+            } else {
+                // SAFETY: as above.
+                let was = unsafe { at.read_volatile() };
+                assert!(was == 0, "found {was:#x} of somebody else's");
+            }
+        }
+    }
+
     pub fn make(kind: u8) {
         match kind {
             PANIC => panic!("made to"),
             HANG => hang(),
+            LEAVES | FINDS => far_down(kind == LEAVES),
             STACK => _ = core::hint::black_box(deeper(0)),
             MEMORY => {
                 let mut all = alloc::vec::Vec::new();

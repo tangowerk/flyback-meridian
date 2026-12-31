@@ -198,6 +198,43 @@ draws:
     ldp     x29, x30, [sp], #48
     eret
 
+// A guest comes to a part of a stack for guests that is still shut (mmu.rs `Stacks`): 64 KB of it are opened, and it goes on as if nothing had been.
+// Another core may do the same at the same time. x0 and x1 are on the stack.
+opens_stack:
+    and     x0, x0, #0x3f
+    cmp     x0, #7                      // there is a table, but no page
+    b.ne    no_stack
+    stp     x2, x3, [sp, #-16]!
+    mrs     x0, far_el1
+    ldr     x1, =__stacks
+    subs    x0, x0, x1
+    b.lo    1f
+    mov     x2, #(6 << 20)              // from one core's to the next, link.ld
+    udiv    x3, x0, x2
+    sub     x1, x3, #1
+    cmp     x1, #3
+    b.hs    1f
+    msub    x0, x3, x2, x0
+    subs    x0, x0, #(4 << 20)          // the upper third is for guests
+    b.lo    1f
+    lsr     x0, x0, #16
+    ldr     x2, =guest_stack_pages
+    add     x2, x2, x1, lsl #12
+    add     x2, x2, x0, lsl #7
+    .rept 8
+    ldp     x0, x1, [x2]
+    orr     x0, x0, #1
+    orr     x1, x1, #1
+    stp     x0, x1, [x2], #16
+    .endr
+    dsb     ishst
+    isb
+    ldp     x2, x3, [sp], #16
+    ldp     x0, x1, [sp], #16
+    eret
+1:  ldp     x2, x3, [sp], #16
+    b       no_stack
+
 // cores.rs `run_tool`: goes to EL0 with all the registers that x0 has (luneo_beam_process::Registers), x1: who it is then. Returns when the tool stops for any
 // reason, with its registers where they were: x0 is ESR_EL1, x1 FAR_EL1; x0 is all ones after `gic::pause`. Interrupts are masked before and after.
 .global enter_tool
@@ -338,6 +375,11 @@ vectors:
     stp     x0, x1, [sp, #-16]!
     mrs     x0, tpidrro_el0
     tbnz    x0, #9, from_tool
+    mrs     x0, esr_el1
+    ubfx    x1, x0, #26, #6
+    cmp     x1, #0x24                   // it can't get to some data
+    b.eq    opens_stack
+no_stack:
     ldp     x0, x1, [sp], #16
     mrs     x9, esr_el1
     mov     w10, #0x56000000            // svc #0

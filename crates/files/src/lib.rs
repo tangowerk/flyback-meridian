@@ -180,12 +180,14 @@ pub struct Files<D: Device> {
     job: Option<(Request, Job<D::Error>)>,
     /// What had an answer that nobody has fetched when `reserve` came in between.
     aside: Option<(Request, Job<D::Error>)>,
+    /// A name of the system's that what is begun now may change. It stays with that until it is done, whoever goes on with it.
+    pub(crate) mine: Option<String>,
 }
 
 impl<D: Device + 'static> Files<D> {
     /// Reads nothing yet.
     pub fn new(device: D) -> Self {
-        Self { core: Rc::new(Core::new(device)), job: None, aside: None }
+        Self { core: Rc::new(Core::new(device)), job: None, aside: None, mine: None }
     }
 
     /// Begins anew with a card that was started again, or that somebody else has changed. What had no answer yet is begun again when it is
@@ -270,9 +272,9 @@ impl<D: Device + 'static> Files<D> {
     /// A file of the system's own in the root, which the others here can't change, and that is always as long: block by block in its place, so
     /// that no table and no folder changes. One that isn't there or is shorter is made anew. Read again afterwards.
     pub fn keep(&mut self, path: &str, data: &[u8]) -> Answer<(), D::Error> {
-        *self.core.mine.borrow_mut() = Some(path.trim_start_matches('/').into());
+        self.mine = Some(path.trim_start_matches('/').into());
         let done = self.change(|r| matches!(r, Request::Keep(p, d) if p == path && **d == *data), || Request::Keep(path.into(), data.into()));
-        *self.core.mine.borrow_mut() = None;
+        self.mine = None;
         done
     }
 
@@ -303,9 +305,9 @@ impl<D: Device + 'static> Files<D> {
 
     /// The same, also for a name in the root that belongs to the system.
     pub fn remove_own(&mut self, path: &str) -> Answer<(), D::Error> {
-        *self.core.mine.borrow_mut() = Some(path.trim_start_matches('/').into());
+        self.mine = Some(path.trim_start_matches('/').into());
         let done = self.remove(path);
-        *self.core.mine.borrow_mut() = None;
+        self.mine = None;
         done
     }
 
@@ -316,9 +318,9 @@ impl<D: Device + 'static> Files<D> {
 
     /// Like `rename` in the root, also for a name that the bootloader looks for.
     pub fn fit(&mut self, from: &str, to: &str) -> Answer<(), D::Error> {
-        *self.core.mine.borrow_mut() = Some(to.trim_start_matches('/').into());
+        self.mine = Some(to.trim_start_matches('/').into());
         let done = self.rename(from, to);
-        *self.core.mine.borrow_mut() = None;
+        self.mine = None;
         done
     }
 
@@ -453,6 +455,7 @@ impl<D: Device + 'static> Files<D> {
             core.forget();
             core.committed.set(false);
             core.halfway.set(false);
+            core.mine.replace(self.mine.clone());
             let copy = request.clone();
             let work = async move {
                 let done = core.run(copy).await;
