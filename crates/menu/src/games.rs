@@ -257,11 +257,12 @@ impl Rows for Library {
 }
 
 /// What fits, and dots if that isn't all.
-fn cut(text: &str, letters: usize) -> (&str, &str) {
-    match text.get(..letters.saturating_sub(2)) {
-        Some(start) if text.len() > letters => (start.trim_end(), ".."),
-        _ => (text, ""),
+pub fn cut(text: &str, letters: usize) -> (&str, &'static str) {
+    if text.chars().count() <= letters {
+        return (text, "");
     }
+    let end = text.char_indices().nth(letters.saturating_sub(2)).map_or(text.len(), |(i, _)| i);
+    (text[..end].trim_end(), "..")
 }
 
 /// Breaks at a space, if there is one in the second half of the line.

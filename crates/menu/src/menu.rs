@@ -1,7 +1,7 @@
 //! The pages of the menu: what each key does on them, and what that looks like. What leads to them is the bar of the shell (crates/beam/src/bar.rs).
 
 use crate::files::{Folder, ItemId};
-use crate::games::List;
+use crate::games::{List, cut};
 use crate::buttons::{self as pads, SCOPE};
 use crate::change::{Change, words};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
@@ -1448,7 +1448,9 @@ impl Menu {
             Page::Network => {
                 let mut p = Panel::new(&mut v, "NETWORK FOR APPS", facts.passes.apps.len().max(1), "OK change    Back");
                 for (i, app) in facts.passes.apps.iter().enumerate() {
-                    let y = p.row(i, i == self.row, title(app));
+                    // Beside its answer.
+                    let (name, dots) = p.fitting(title(app), 5);
+                    let y = p.row(i, i == self.row, &alloc::format!("{name}{dots}"));
                     p.choice(i, y, format_args!("{}", match facts.passes.of(i) { None => "asks", Some(true) => "yes", Some(false) => "no" }));
                 }
                 if facts.passes.apps.is_empty() {
@@ -1458,7 +1460,8 @@ impl Menu {
             Page::May => {
                 let app = title(facts.passes.asks.as_deref().unwrap_or(""));
                 let mut p = Panel::new(&mut v, "USE THE NETWORK?", 2 + MAY.len(), "OK select  Back not now");
-                p.words(0, app);
+                let (name, dots) = p.fitting(app, 0);
+                p.words(0, &alloc::format!("{name}{dots}"));
                 p.words(1, "wants to go online.");
                 p.y += 2 * p.row;
                 for (i, (name, _)) in MAY.iter().enumerate() {
@@ -2057,6 +2060,11 @@ impl<'a> Panel<'a> {
         v.fill(x + 12, y + 18, width - 24, 1, LINE);
         v.text(x + 8, y + bottom + 7, DIM, format_args!("{hint}"));
         Self { v, x, y: y + 24, width, row, first: 0, hot: false }
+    }
+
+    /// What of a name fits into a row beside so many other letters, and dots if that isn't all.
+    fn fitting<'n>(&self, name: &'n str, others: usize) -> (&'n str, &'static str) {
+        cut(name, ((self.width - 28) / LETTER) as usize - others)
     }
 
     /// Returns the height of the row's text.
@@ -2721,6 +2729,14 @@ mod tests {
         open(&mut m, S, &f, Sheet::Files("player"), &[]);
         assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::OpenItem(1)));
         assert_eq!((press(&mut m, S, &f, &[Back]), m.page, m.take_return()), (None, Page::Closed, true));
+    }
+
+    #[test]
+    fn a_long_name_stays_in_its_box() {
+        assert_eq!(cut("amiga/calls", 11), ("amiga/calls", ""));
+        assert_eq!(cut("amiga/a terminal", 9), ("amiga/a", ".."));
+        assert_eq!(cut("c64/äöüäöü", 8), ("c64/äö", ".."));
+        assert_eq!(cut("abc", 0), ("", ".."));
     }
 
     #[test]
