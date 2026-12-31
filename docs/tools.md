@@ -34,7 +34,7 @@ aarch64-linux-gnu-gcc -static-pie -O2 -s hello.c -o hello
 zig cc -target aarch64-linux-musl -static -pie -O2 -s hello.c -o hello
 ```
 
-Examples: [hello-c](../examples/hello-c), [hello-rust](../examples/hello-rust), [factor](../examples/factor) (words and pipes), [life](../examples/life) (the whole screen),
+Examples: [hello-c](../examples/hello-c), [hello-rust](../examples/hello-rust), [factor](../examples/factor) (words and pipes), [life](../examples/life) (the whole screen), [whois](../examples/whois) (the network),
 and [Rogue](../vendor/rogue), a game of 1980 with 30 files.
 
 ## What it is
@@ -48,7 +48,8 @@ musl with zig, glibc with gcc, and the same file runs on a Raspberry Pi with Lin
 | `malloc`, up to about 75 MB | threads |
 | files and folders: `fopen`, `open`, `opendir`, `stat`, `mkdir`, `remove`, `rename` | rights and owners, links |
 | `time`, `localtime`, `clock`, `sleep`, `nanosleep` | signals from outside (`signal` and `raise` work inside) |
-| `math.h`, `setjmp`, `getopt`, `errno`, random numbers | sockets, `mmap` of files |
+| `math.h`, `setjmp`, `getopt`, `errno`, random numbers | `mmap` of files |
+| calls to other computers, by [names of files](#the-network) | `socket`, `getaddrinfo` |
 | `tcsetattr`, `poll` and `select` on the keyboard, the size of the screen | shared libraries |
 
 A call that Beam doesn't know fails with `ENOSYS`.
@@ -76,6 +77,23 @@ nobody can be asked, in a line that comes over SSH or at the start, it doesn't g
 
 So `mytool notes.txt` just works, and a program from somewhere can't look around in secret. What it is told it may do: whoever types `mytool /` has given it everything.
 
+## The network
+
+A line to another computer is a file with a name like in bash: `/dev/tcp/HOST/PORT`, and `/dev/tls/HOST/PORT` with TLS on it, as for https, where Beam looks up the name and checks the certificate.
+
+```c
+int line = open("/dev/tls/example.org/443", O_RDWR);
+if (line < 0) return perror("example.org"), 1;
+dprintf(line, "GET / HTTP/1.0\r\nHost: example.org\r\n\r\n");
+while ((n = read(line, bytes, sizeof bytes)) > 0) write(1, bytes, n);
+close(line);
+```
+
+`poll` and `select` wait for it and the keyboard at the same time. Up to six at once.
+
+The first call of a program is a question to the person: may it use the internet? The answer is kept as for files, `allow hello internet yes` says it before. A computer at home (`nas`, `192.168.1.5`)
+has to stand on the command line besides, and mail (ports 25, 465, 587) is for none. Which program was turned down, and why, the shell says by itself.
+
 ## The terminal
 
 What a program says are lines in the shell, with a question at the end if there is one (`printf("Name? "); fgets(...)`). Colours and other codes are left out there. As soon as it wants
@@ -95,6 +113,19 @@ int main(void) {
     endwin();
 }
 ```
+
+## A compiler on Beam itself
+
+[TinyCC](https://repo.or.cz/tinycc.git) runs in the shell, too. It is a kit of others (LGPL, with musl under the MIT licence), and not a part of Beam: `scripts/tcc/build.sh` in Beam's repository fetches it
+and makes a folder for the card, 5 MB in 230 files (needed: git, zig, `qemu-user`, and musl for ARM, on Arch the package `musl-aarch64`). Then on Beam, without a PC:
+
+```sh
+edit hello.c
+tcc hello.c -o hello && ./hello
+tcc life.c -lcurses -o /home/life
+```
+
+It is quick and its programs are about half as fast as those of a large compiler. Everything on this page holds for them. `tcc -run` isn't possible here: no program may make code and run it by itself.
 
 ## Trouble
 
