@@ -1,0 +1,7 @@
+[package]
+name = "luneo-beam-classic"
+description = "The old services of the network, the asking side: FTP, Gopher, news, IRC, TFTP and what they send"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true

@@ -32,6 +32,21 @@ impl Writer {
         Self { ctx: ctx.clone(), to: to.into(), path, at: 0, begun: false }
     }
 
+    /// Beside its place as `name.part`, and behind the first `from` bytes that are there of it. If it isn't finished it stays, for the next time.
+    pub async fn part(ctx: &Ctx, to: &str, over: bool, from: u64) -> Self {
+        let mut writer = Self::on(ctx, to, over).await;
+        // Not on a guest's disk, which can't have half a file.
+        let p = String::from(to);
+        if !ctx.now(move |w| w.guest().is_some_and(|g| path::inside(&p, &g.folder).is_some())).await {
+            writer.forget();
+            (writer.path, writer.at, writer.begun) = (format!("{to}.part"), from, from > 0);
+            if from == 0 && ctx.look(&writer.path).await.is_ok_and(|f| f.is_some()) {
+                let _ = ctx.remove(&writer.path).await;
+            }
+        }
+        writer
+    }
+
     pub async fn write(&mut self, data: Vec<u8>) -> Result<(), Fault> {
         let (p, at, len) = (self.path.clone(), self.at, data.len() as u64);
         self.begun = true;
@@ -100,6 +115,21 @@ pub struct Pen {
 impl Pen {
     pub async fn on(ctx: &Ctx, to: &str, over: bool, piece: usize) -> Self {
         Self { writer: Writer::on(ctx, to, over).await, piece, data: Vec::new() }
+    }
+
+    pub async fn part(ctx: &Ctx, to: &str, over: bool, piece: usize, from: u64) -> Self {
+        Self { writer: Writer::part(ctx, to, over, from).await, piece, data: Vec::new() }
+    }
+
+    /// Of a part, what is here of it stays; so many bytes.
+    pub async fn keep(&mut self) -> u64 {
+        if !self.data.is_empty() {
+            let _ = self.store().await;
+        }
+        if self.writer.path.ends_with(".part") { self.writer.at } else {
+            self.writer.give_up().await;
+            0
+        }
     }
 
     fn says(&self, fault: &Fault) -> String {

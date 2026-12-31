@@ -196,6 +196,7 @@ const SAME: &[(&str, &str)] = &[
     ("shutdown halt", "poweroff"),
     ("killall pkill", "kill"),
     ("htop", "top"),
+    ("ncftp lftp", "ftp"),
     ("cls", "clear"),
     ("info", "help"),
     ("md5", "md5sum"),
@@ -426,11 +427,15 @@ const NETWORK: &[Command] = &[
     row("curl", "curl [-o file | -O] [-s] [-L] [-I] [-f] [-d data] [-H line] address ...", "what a web server has, into the pipe or a file")
         .options("-o file  into this one\n-O  into one with the name in the address\n-L  goes on if the server leads elsewhere\n-s  says nothing, not even errors\n-S  but errors, with -s\n-I  only the head\n-i  the head, too\n-f  a no of the server (404) is an error\n-d data  sends a form; @file, @- the pipe\n-H line  \"Name: value\", for the server\n-X word  PUT, DELETE ...\n-m seconds  no longer than this")
         .examples("curl -LO https://example.org/a.zip\ncurl -s http://nas/list.txt | head 5")
-        .more(&["http and https. The codes are those of curl elsewhere: 6 no such name, 7 nobody there, 18 the end is missing, 22 the server said no (-f), 35 no https with it, 60 a wrong certificate."]).how(NO_FILES),
+        .more(&["http, https and ftp. The codes are those of curl elsewhere: 6 no such name, 7 nobody there, 18 the end is missing, 22 the server said no (-f), 35 no https with it, 60 a wrong certificate."]).how(NO_FILES),
     row("wget", "wget [-O file] [-P folder] [-q] address ...", "a file from a web server")
         .options("-O file  into this one, - is the pipe\n-P folder  to there\n-H line  \"Name: value\", for the server\n-q  says nothing")
         .examples("wget https://example.org/a.zip\nwget -P /games/c64 http://nas/new.d64")
-        .more(&["http and https."]).how(NO_FILES),
+        .more(&["http, https and ftp."]).how(NO_FILES),
+    row("ftp", "ftp [-o file] [-C] [-q] [name [port] | ftp://name/path] | -u ftp://name/ file ...", "files from an FTP server and to it")
+        .options("-o file  into this one, - is the pipe\n-C  goes on with one that broke off\n-u  brings files there\n-q  says nothing")
+        .examples("ftp ftp.example.org\nftp ftp://ftp.example.org/pub/a.zip")
+        .more(&["ftp name asks who you are, Enter is anonymous. Then ls, cd, get, put, mget, mput, bye as ever; help shows all of them, an address with / at the end opens a folder.", "A file that breaks off stays as name.part: reget name goes on with it.", "FTP has no encryption: whoever is on the way can read the password and the files. scp has.", "In scripts the commands come through the pipe, the first that fails ends it."]),
     row("nc", "nc [-u] [-w s] name port | -l port | -z name 1-99", "talk to a port, or listen at one").how(FILTER | NO_FILES)
         .options("-l  listens, until somebody calls\n-u  packets (UDP)\n-z  only whether somebody listens there\n-v  tells also who doesn't\n-p port  the own one\n-w seconds  ends after so long without a word")
         .examples("nc -z nas 1-99\necho hello | nc nas 9000"),

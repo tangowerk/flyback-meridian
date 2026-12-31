@@ -6,6 +6,7 @@
 
 use crate::{
     commands::{Done, May, may_replace, piece},
+    ftp::{self, To},
     net::{PIECE, SECOND, Wire, find},
     pack::at_once,
     path,
@@ -16,6 +17,7 @@ use crate::{
     work::{Ctx, Res, pause},
 };
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
+use luneo_beam_classic::ftp::Address;
 use luneo_beam_files::is_name;
 use luneo_beam_home::{Fault, News, SocketAddrV4, Stage, Way, is_outside};
 use luneo_beam_web::{Head, Reader, Url};
@@ -332,6 +334,9 @@ pub async fn start(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<St
     if words.len() > 1 && named.is_some() {
         return Err(usage("several addresses don't fit into one file."));
     }
+    if words.iter().any(|w| ftp::is_address(w)) {
+        return by_ftp(ctx, &typed, words, named, by_itself).await;
+    }
     let lines = typed.all('H').map(line).collect::<Res<Vec<_>>>()?;
     let method = typed.all('X').last();
     if method.is_some_and(|m| m.is_empty() || !m.bytes().all(|b| b.is_ascii_alphabetic())) {
@@ -394,6 +399,24 @@ pub async fn start(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<St
         Ok(())
     });
     if is_file { at_once(work).await } else { Ok(work) }
+}
+
+/// The same for a server that speaks FTP. Nothing of a web server's questions fits it.
+async fn by_ftp(ctx: &Ctx, typed: &Typed, words: Vec<String>, named: Option<&str>, by_itself: bool) -> Res<Input> {
+    if let Some(f) = typed.flags.iter().find(|f| !"oOPqsSLf".contains(f.0)) {
+        return Err(format!("-{} is for web servers, not for ftp://", f.0));
+    }
+    let all = words.iter().map(|w| {
+        let a = Some(w).filter(|w| ftp::is_address(w)).ok_or("either ftp:// or http://, not both")?;
+        let a = Address::parse(a).map_err(|why| format!("{w}: {why}"))?;
+        let to = match named {
+            Some(name) => To::File(ctx.whole(name)),
+            None if by_itself => ftp::name(ctx, &a, typed.all('P').last().unwrap_or_default())?,
+            None => To::Pipe,
+        };
+        Ok((a, to))
+    }).collect::<Res<_>>()?;
+    ftp::fetch(ctx, all, typed.has(if typed.wget { 'q' } else { 's' }), false).await
 }
 
 /// wget has few codes, and others.

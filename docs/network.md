@@ -25,6 +25,8 @@ passwords work, too. The other side needs an ed25519 key of its own.
 
 `scp`, `curl` and `wget` bring files, `ping`, `nslookup` and `traceroute` tell whether somebody is there: see [the shell](shell.md#network). `curl` and `wget` know [https](https.md), too; what does the cryptography there is a pre-release that nobody has audited, so don't put a password through it that matters.
 
+FTP and other services from before the web: [classics.md](classics.md).
+
 ## BBS systems
 
 `telnet name port` calls a BBS: 80x25 with the letters and colours of a PC, `-t petscii` a C64 with 40 columns, `-t amiga` an Amiga. If the C64's character set is in `roms/c64`, its own letters are used. F9 (Back on a remote) sends and receives

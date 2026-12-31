@@ -585,6 +585,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             return crate::scp::scp(ctx, args.flags, words, local).await;
         }
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
+        "ftp" => return crate::ftp::ftp(ctx, args.flags, args.words, input).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
@@ -875,7 +876,7 @@ async fn zone(ctx: &Ctx, args: &Args) -> Res<Input> {
 
 /// The files of the words, with patterns in the last part of a path filled in. One that isn't there is told, and the others count; if there is none
 /// at all, that is an error.
-async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
+pub(crate) async fn files(ctx: &Ctx, words: &[Word]) -> Res<Vec<Found>> {
     Ok(every(ctx, words).await?.into_iter().flat_map(|e| e.1).collect())
 }
 

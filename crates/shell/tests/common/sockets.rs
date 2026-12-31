@@ -143,7 +143,11 @@ impl Net for Sockets {
         None
     }
 
-    fn finish(&mut self, _: LineId) {}
+    fn finish(&mut self, line: LineId) {
+        if let Some((Some(socket), _)) = self.lines.get(&line.0) {
+            let _ = socket.shutdown(std::net::Shutdown::Write);
+        }
+    }
     fn answer(&mut self, line: LineId, reply: Reply) {
         self.calls.lock().unwrap().push(format!("{reply:?}"));
         if let Some(line) = self.lines.get_mut(&line.0) {

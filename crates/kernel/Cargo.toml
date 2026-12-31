@@ -96,6 +96,9 @@ opt-level = "s"
 [profile.release.package.luneo-beam-shell]
 opt-level = "z"
 
+[profile.release.package.luneo-beam-classic]
+opt-level = "z"
+
 [profile.release.package.luneo-beam-tty]
 opt-level = "s"
 
