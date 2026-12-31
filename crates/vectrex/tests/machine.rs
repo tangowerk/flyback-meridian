@@ -242,6 +242,77 @@ fn states_go_on_the_same() {
     }
 }
 
+/// Reads for the machine as a slow card would: an answer comes `late` pictures after the question. What was on the screen after each picture.
+fn watch(m: &mut Vectrex, film: Option<&[u8]>, late: usize, pictures: usize) -> Vec<u16> {
+    let mut asked = None;
+    (0..pictures).map(|_| {
+        run(m, 1, Hold::default());
+        asked = asked.or_else(|| m.board.film.wants().map(|(from, len)| (late, from, len)));
+        match &mut asked {
+            Some((0, from, len)) => {
+                let some = film.map(|f| &f[f.len().min(*from as usize)..f.len().min(*from as usize + *len)]);
+                m.board.film.told(*from, some);
+                asked = None;
+            }
+            Some((left, ..)) => *left -= 1,
+            None => {}
+        }
+        u16::from_le_bytes([m.board.peek(0x4001), m.board.peek(0x4002)])
+    }).collect()
+}
+
+/// A film of any size comes piece by piece, none twice and none left out, and after the last whole one the first one again, however slow the card is.
+#[test]
+fn films() {
+    // The one byte more is of no piece.
+    let film = [programs::film(300), vec![1]].concat();
+    for late in [0, 3, 40] {
+        let mut m = started(&programs::film_player());
+        let mut seen = watch(&mut m, Some(&film), late, 1000);
+        assert!(!picture(&m).is_empty() && lit(&draw(&m, &VIEW)) > 100);
+        // Until the first one there is the cartridge, over and over.
+        seen.retain(|n| *n < 300);
+        seen.dedup();
+        assert!(seen.len() > 700 && seen.iter().zip((0..300).cycle()).all(|(is, n)| *is == n), "{late}: {} {seen:?}", seen.len());
+    }
+    // One without a film goes on, and one that never asks is never told.
+    let mut m = started(&programs::film_player());
+    let before = m.board.now();
+    watch(&mut m, None, 2, 20);
+    assert!(m.board.now().wrapping_sub(before) > 15 * 30_000 && m.board.film.wants().is_none());
+    let mut m = started(&programs::probe());
+    run(&mut m, 25, Hold::default());
+    assert!(m.board.film.wants().is_none());
+}
+
+/// A state has the piece that is seen and the place in the film; what has been read ahead is read again.
+#[test]
+fn films_have_states() {
+    let film = programs::film(300);
+    let mut m = started(&programs::film_player());
+    watch(&mut m, Some(&film), 0, 150);
+    let (state, mut mark, memory) = (saved(&mut m), Vec::new(), m.memory().0.to_vec());
+    m.mark(&mut mark);
+    let mut back = m.clone();
+    watch(&mut back, Some(&film), 0, 200);
+    assert!(back.back_to(&mark));
+    back.memory().0.copy_from_slice(&memory);
+    let others = [m.restored(&state).unwrap(), back, started(&programs::film_player()).restored(&state).unwrap()];
+    let wanted = watch(&mut m, Some(&film), 0, 100);
+    for (i, mut other) in others.into_iter().enumerate() {
+        let mut seen = watch(&mut other, Some(&film), 0, 110);
+        // Who has to read again stands still for a picture.
+        seen.dedup();
+        let mut wanted = wanted.clone();
+        wanted.dedup();
+        assert_eq!(seen[..90], wanted[..90], "{i}");
+    }
+    assert!(m.restored(&state[..state.len() - 1]).is_none());
+    // Back to where it hadn't begun.
+    let fresh = saved(&mut started(&programs::film_player()));
+    assert_eq!(watch(&mut m.restored(&fresh).unwrap(), Some(&film), 0, 60).into_iter().find(|n| *n < 300), Some(0));
+}
+
 /// Whatever a cartridge does: the machine takes its own state back, and a picture is never much longer than it is to be.
 #[test]
 fn any_cartridge_has_states() {
@@ -297,7 +368,7 @@ fn damaged_states() {
 /// The programs as files, for the tests of all systems (crates/emu-check). `WRITE=1` makes them anew.
 #[test]
 fn the_files_are_these_programs() {
-    for (name, data) in [("rom", programs::rom()), ("probe", programs::probe()), ("heavy", programs::heavy()), ("banked", programs::short_banked())] {
+    for (name, data) in [("rom", programs::rom()), ("probe", programs::probe()), ("heavy", programs::heavy()), ("banked", programs::short_banked()), ("film", programs::film_player())] {
         let path = format!("{}/programs/{name}.bin", env!("CARGO_MANIFEST_DIR"));
         if std::env::var_os("WRITE").is_some() {
             std::fs::write(&path, &data).unwrap();

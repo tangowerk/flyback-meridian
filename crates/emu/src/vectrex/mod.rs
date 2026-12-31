@@ -13,7 +13,10 @@ use luneo_beam_vectrex::{CLOCK, Hold, LARGEST, Vectrex as Core};
 
 use crate::state::{self, Reader};
 use crate::viewer::look::Screen;
-use crate::{Crew, Error, Game, Input, Inside, Job, Machine, Memory, Pad, Progress, Roms, System, Video, sum};
+use crate::{Crew, Error, Game, Input, Inside, Job, Machine, Memory, Pad, Progress, Roms, System, Told, Video, Wish, sum};
+
+/// The film for a cartridge that shows one (`film.rs` there), beside it: Sprite_tm's cartridge and VEXTREME want this name.
+const FILM: &str = "vec.bin";
 
 const STATE: &[u8; 4] = b"LBV1";
 
@@ -55,6 +58,8 @@ pub struct Vectrex {
     rate: u32,
     /// Where the light pen is.
     pen: Option<[f32; 2]>,
+    /// From where on the film is being read.
+    reads: Option<u32>,
 }
 
 /// Which of the four buttons in a row a pad holds: those for the thumb are the two on the right, which most games use most.
@@ -79,7 +84,7 @@ fn check(cart: &[u8]) -> Result<(), Error> {
         0 => Err(Error::Game("the file is empty".into())),
         1..=LARGEST if is_one => Ok(()),
         1..=LARGEST => Err(Error::Game("this is no cartridge of a Vectrex".into())),
-        _ => Err(Error::Game("a cartridge has 64 KB at most".into())),
+        _ => Err(Error::Game("a cartridge has 64 KB at most; vec.bin is a film for the one beside it".into())),
     }
 }
 
@@ -102,7 +107,7 @@ impl Vectrex {
         let lines = SEEN * screen.height as f32 * if turn == Turn::Upright { 1.0 } else { (4.0 / 3.0f32).min(TALL / WIDE) };
         let view = View { width: screen.width, height: screen.height, aspect, turn, lines, beam: if screen.interlaced { LACED } else { PLAIN }[option(BEAM).min(2)], glow: GLOWS[option(GLOW).min(2)], after: AFTER[option(AFTERGLOW).min(2)] };
         let tones = Arc::new(Tones::new(FOILS[option(FOIL).min(FOILS.len() - 1)]));
-        Ok(Self { core, id: sum(cart), mode, screen, view, tones, rest: 0, rate: 0, pen: (option(PEN) != 0).then_some([0.0; 2]) })
+        Ok(Self { core, id: sum(cart), mode, screen, view, tones, rest: 0, rate: 0, pen: (option(PEN) != 0).then_some([0.0; 2]), reads: None })
     }
 
     fn put(&self, out: &mut Vec<u8>) {
@@ -213,6 +218,18 @@ impl Machine for Vectrex {
         let mut r = Reader(mark);
         self.take(&mut r)?;
         if self.core.back_to(r.0) { Ok(()) } else { Err(Error::State) }
+    }
+
+    fn wants(&mut self) -> Option<Wish> {
+        let (from, len) = self.core.board.film.wants()?;
+        self.reads = Some(from);
+        Some(Wish::Read { file: FILM.into(), from: from as u64, len })
+    }
+
+    fn told(&mut self, answer: &Told) {
+        if let Some(from) = self.reads.take() {
+            self.core.board.film.told(from, if let Told::Read(data) = answer { Some(data) } else { None });
+        }
     }
 
     fn inside(&mut self) -> &mut dyn Inside {

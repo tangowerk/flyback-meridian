@@ -56,8 +56,8 @@ image)
     # Built for the image just now. In one file: GitHub takes none whose name ends with .app.
     apps=$(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps)
     (cd target/apps && zip -q -9 "$out/apps.zip" $(printf '%s.app ' $apps))
-    # Rogue and the C compiler of the image, for cards that are there already, and the source of the compiler, which its licence wants beside it.
-    cp target/programs.zip target/tcc/tinycc-source.tar.gz "$out/"
+    # Rogue, the C compiler and the games for the Vectrex of the image, for cards that are there already, and the sources that their licences want beside them.
+    cp target/programs.zip target/tcc/tinycc-source.tar.gz vendor/vectrex/e-srg-source.tar.gz "$out/"
     (cd target && zip -q -9 "$out/luneo-beam.img.zip" luneo-beam.img)
     rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl >/dev/null
     scripts/pc-tools.sh "$out"

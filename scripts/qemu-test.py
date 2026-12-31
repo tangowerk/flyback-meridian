@@ -1040,7 +1040,7 @@ def play(qmp_path, wait, port):
     assert wait("mode 480p60"), "the mode before isn't back"
     # A disk needs one more ROM.
     press("@0.5", "m0", "@0.2", "D", "o")
-    assert wait("missing: roms/c64/dos1541.rom (1541 DOS, 16384 bytes)"), "nothing said"
+    assert wait("the 1541 DOS isn't included with Beam: copy it to /roms/c64/dos1541.rom (16384 bytes)"), "nothing said"
     # The Amiga's is there, but another one.
     press("@0.5", "m0", "@0.2", "Z", "o")
     assert wait("wrong ROM: roms/amiga/old.rom is Kickstart 1.2, 33.180. Needed: Kickstart 1.3, 262144 bytes, for example as kick13.rom"), "not looked at"
@@ -4594,6 +4594,7 @@ def test_neogeo():
 
 
 VECTREX_CARD = ROOT / "target/test-vectrex-card.img"
+HOMEBREW = "/games/vectrex/Homebrew"
 
 
 def vectrex(turn, qmp_path, wait, port):
@@ -4637,8 +4638,9 @@ def vectrex(turn, qmp_path, wait, port):
         ask("entry|/games/Plain.bin", 'Ok("Entry { name: \\"Plain.bin\\", kind: File')
         return
     if turn == 1:
-        ask("start|/apps/vectrex", 'Err(Other("')
-        assert wait("Vectrex ROM"), "nothing said"
+        # Who has only what is on the card image: the console itself, and a game that came with Beam.
+        for path in ("/apps/vectrex", f"{HOMEBREW}/Quartz's Quest.bin", f"{HOMEBREW}/Demos/Springs.bin"):
+            ask(f"start|{path}", 'Err(Other("the Vectrex ROM isn\'t included with Beam: copy it to /roms/vectrex/vectrex.rom (8192 bytes)"))')
         return
     press("=2c")
     assert wait("post: over"), "the start was never told to its end"
@@ -4647,6 +4649,11 @@ def vectrex(turn, qmp_path, wait, port):
     first = counter()
     sees("the game in the ROM", "peek|/vectrex/memory|51328", lambda text: int(text[:2], 16) != first)
     shows("the game in the ROM")
+    if turn == 2:
+        # A film that is larger than any cartridge: further than what is read at once.
+        ask("start|/games/vectrex/Film.vec", 'Ok("done")')
+        sees("the film", "peek|/vectrex/memory|16385", lambda text: 200 < int.from_bytes(bytes.fromhex(text[:4]), "little") < 600, 90)
+        shows("the film")
     ask(f"start|{probe}", 'Ok("done")')
     # Buttons, whose lines are low, and the way of the stick: to the right, up.
     sees("nothing held", seen, lambda text: text[:6] == "ff0000", 60)
@@ -4705,6 +4712,11 @@ def test_vectrex():
         shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games / "Probe.vec")
         shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games / "Plain.bin")
         shutil.copy(ROOT / "crates/vectrex/programs/probe.bin", games.parent / "Plain.bin")
+        shutil.copytree(ROOT / f"boot/card{HOMEBREW}", games / "Homebrew")
+        shutil.copy(ROOT / "crates/vectrex/programs/film.bin", games / "Film.vec")
+        # Each piece: one line, its number, where that begins and where it goes.
+        pieces = (bytes([1, i & 255, i >> 8, i % 100, 0xE0, 0, 0x40]).ljust(1536, b"\0") for i in range(600))
+        (games / "vec.bin").write_bytes(b"".join(pieces))
         shutil.copy(ROOT / "crates/vectrex/programs/rom.bin", roms / "vectrex.rom")
         for turn in range(4):
             bring = [[games.parent], None, [roms.parent], []][turn]
@@ -8446,7 +8458,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     me.says("mv /roms/c64/kernal.rom /home")
     assert wait("ROMs read in", 2), "the list isn't read again"
     r = me.run("run probe")
-    assert r.returncode != 0 and b"missing: roms/c64/kernal.rom (KERNAL, 8192 bytes)" in r.stdout + r.stderr, r
+    assert r.returncode != 0 and b"the KERNAL isn't included with Beam: copy it to /roms/c64/kernal.rom (8192 bytes)" in r.stdout + r.stderr, r
     me.says("mv /home/kernal.rom /roms/c64; run probe")
     assert wait("game in 384x272"), "no game"
     terminal = ssh_test.Terminal(me)
@@ -9650,6 +9662,8 @@ if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "br
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 elif {"autoexec", "classics", "story", "tools"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", "commands"], check=True, stdout=subprocess.DEVNULL)
+if "vectrex" in sys.argv[1:]:
+    subprocess.run([ROOT / "scripts/apps.sh", "vectrex"], check=True, stdout=subprocess.DEVNULL)
 if not sys.argv[1:] or "https" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 for name, features in KERNELS.items():

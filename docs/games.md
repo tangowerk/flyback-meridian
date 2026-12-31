@@ -1,6 +1,6 @@
 # Games
 
-Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex and a DOS PC. Games, system ROMs and DOS are not included. For text adventures, Zork among them, see [stories.md](stories.md).
+Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
 
 ## Where they go
 
@@ -198,3 +198,29 @@ The left stick of a controller counts as far as it is pushed, the cross is a sti
 | `light-pen` | `on`: a pen that is moved with the mouse. A small cross shows where it is; it takes the place of the fourth button of player 2 |
 
 Over HDMI all 576 lines are shown at once.
+
+### Films
+
+A film doesn't fit a cartridge. For the flash cartridges of Sprite_tm and VEXTREME it comes as two files: a small program, and `vec.bin`, of any size. Put both into one folder, `games/vectrex/My film` for example, and start the
+program; `vec.bin` keeps its name. Beam brings no films.
+
+For who writes such a program: a 2 written to `$7FFF` puts the next 1536 bytes of `vec.bin` at `$4000`. They are there with the next instruction: if the card is too slow, the whole machine stands still until then. After the last
+whole piece comes the first one again. What is in a piece is the program's business. Cartridges of more than 32 KB can't do this, and nothing else of those flash cartridges is there: no menu, no lights, no writing. The files with the
+ending `v4e` for a VecFever are something else and don't run.
+
+### Free games
+
+Seven games and six small demos that their authors let everybody pass on are on the card image, in `games/vectrex/Homebrew`. They need the machine's ROM like all others.
+
+| | |
+|---|---|
+| E-SRG | John Emmer, 2026. A dome that turns, missiles, and the radar of Elite. X fires, Y jumps |
+| Quartz's Quest | Denebola Interactive, 2018. A dragon looks for its knight: a small role-playing game |
+| Vector Vaders | John Dondzila, 1996. The first new game for the Vectrex after 12 years |
+| Vectrex Frogger | Christopher Salomon, 1998. Across the road and the river |
+| Malleus, Marine Fox | Mountain Goat Entertainment, 2015. Turning tokens until they fit, and diamonds among sharks |
+| VecNIST | Robert Sitton, 2026. Draw a digit with the stick, and a neural network reads it |
+| `Demos` | Peter Sobolev, 2015 to 2024. AniFace, Christmas Tree, Electric Force, Face, Rainy and Springs, each smaller than 1 KB |
+
+`CREDITS.txt` in that folder has the licence of each and where it is from. **A card from before 0.2.0** doesn't have them, and an update doesn't bring them: unpack `programs.zip` of the release, then `scp -r games ADDRESS:/`.
+It only writes into the folder `Homebrew`.

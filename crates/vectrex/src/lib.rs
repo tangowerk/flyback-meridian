@@ -9,6 +9,7 @@ extern crate alloc;
 
 pub mod beam;
 pub mod cpu;
+pub mod film;
 pub mod psg;
 pub mod sound;
 mod state;
@@ -19,6 +20,7 @@ use alloc::{string::{String, ToString}, sync::Arc, vec::Vec};
 
 use beam::{Beam, Pins, Trail};
 use cpu::{Bus, Cpu};
+use film::Film;
 use psg::Psg;
 use sound::Sound;
 use state::{Keep, Keeper};
@@ -77,11 +79,12 @@ pub struct Board {
     calls: bool,
     hold: Hold,
     pots: [f32; 4],
+    pub film: Film,
 }
 
 impl Board {
     fn keep(&mut self, k: &mut Keeper, places: bool) {
-        let Self { bios: _, cart: _, ram, via, psg, beam, sound, trail, now, left, begins, known, starts, bus, waves, calls, hold: _, pots } = self;
+        let Self { bios: _, cart: _, ram, via, psg, beam, sound, trail, now, left, begins, known, starts, bus, waves, calls, hold: _, pots, film } = self;
         ram.keep(k);
         via.keep(k);
         psg.keep(k);
@@ -98,6 +101,7 @@ impl Board {
         pots.keep(k);
         k.refuse_if(*left != 0 || *known as usize > BEGINNINGS || !(0..1 << 16).contains(waves) || !beam.is_possible() || !psg.is_possible());
         if places { trail.keep_places(k) } else { trail.keep(k) }
+        film.keep(k);
     }
 
     /// The board does all cycles that have passed.
@@ -193,6 +197,9 @@ impl Board {
     }
 
     fn peek_cart(&self, at: u16) -> u8 {
+        if let Some(v) = (at as usize).checked_sub(film::WINDOW).and_then(|i| self.film.window.get(i)) {
+            return *v;
+        }
         let at = at as usize & (BANK - 1) | if self.cart.len() > BANK && self.via.port_b() & 0x40 != 0 { BANK } else { 0 };
         // Lines that a smaller one doesn't have make no difference.
         let size = self.cart.len().next_power_of_two();
@@ -263,6 +270,9 @@ impl Bus for Board {
         self.left += 1;
         self.bus = v;
         if at & 0xE000 != 0xC000 {
+            if at == film::TURN && v == 2 && self.cart.len() <= BANK {
+                self.film.turn();
+            }
             return;
         }
         if at & 0x800 != 0 {
@@ -313,7 +323,7 @@ impl Vectrex {
         }
         let board = Board {
             bios: bios.into(), cart: cart.into(), ram: [0; RAM], via: Via::default(), psg: Psg::default(), beam: Beam::new(), sound: Sound::new(), trail: Trail::default(), now: 0, left: 0, begins: [0; BEGINNINGS], known: 0, starts: 0, bus: 0xFF, waves: 0, calls: false,
-            hold: Hold::default(), pots: [0.0; 4],
+            hold: Hold::default(), pots: [0.0; 4], film: Film::default(),
         };
         let mut new = Self { cpu: Cpu::default(), board, over: 0 };
         // What memory has when it is switched on is chance; the built-in game counts on nothing.
@@ -338,14 +348,14 @@ impl Vectrex {
         self.board.sound.set_rate(rate);
     }
 
-    /// So many cycles pass, and an instruction that has begun is done. Its sound goes behind what is in `sound`.
+    /// So many cycles pass, or fewer if a film has to be waited for, and an instruction that has begun is done. Its sound goes behind what is in `sound`.
     pub fn run(&mut self, cycles: u32, sound: &mut Vec<[i16; 2]>) {
         let start = self.board.now();
         let cycles = cycles.saturating_sub(self.over);
-        while self.board.now().wrapping_sub(start) < cycles {
+        while self.board.now().wrapping_sub(start) < cycles && !self.board.film.waits {
             self.cpu.step(&mut self.board);
         }
-        self.over = self.board.now().wrapping_sub(start) - cycles;
+        self.over = self.board.now().wrapping_sub(start).saturating_sub(cycles);
         let board = &mut self.board;
         board.catch_up();
         board.beam.lift(board.now, &mut board.trail);

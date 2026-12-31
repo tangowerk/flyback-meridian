@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, three text adventures, Rogue and a C compiler, the licenses and folders for games, music and pictures on one FAT32 partition.
+# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, three text adventures, free games for the Vectrex, Rogue and a C compiler, the licenses and folders for games, music and pictures on one FAT32 partition.
 # The film is in it if scripts/film-data.sh has fetched its data before, and then its package for other cards is made, too: target/showcase.zip.
 # HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=480i60 or another mode: what the receiver shows after
 # power on, which fixes its output, too. Without it an adapter for a CRT means 576i50, and none 480p60 over HDMI.

@@ -1,0 +1,77 @@
+Free games and demos for the Vectrex. They are the work of the people named
+here, unchanged; luneo-beam only passes them on. The texts of the licences are
+in the folder Licences. The console's own ROM, which all of them need, isn't
+here: see /roms/vectrex/README.txt.
+
+E-SRG.bin
+  E-SRG 1.1.1, by John Emmer, 2026
+  GPL-3.0-or-later (GPL-3.0.txt), without any warranty
+  https://github.com/emmulator/vectrex-e-srg
+  Its source: e-srg-source.tar.gz beside each release of luneo-beam,
+  https://github.com/tangowerk/luneo-beam/releases
+  Built with Peer Johannsen's PeerC and Malban's VIDE.
+
+Malleus.bin
+  Malleus 0.9, by Mountain Goat Entertainment, 2015
+  Apache-2.0 (Apache-2.0.txt)
+  https://github.com/MountainGoatEntertainment/Vectrex
+
+Marine Fox.bin
+  Marine Fox 1.3, by Mountain Goat Entertainment, 2015
+  Apache-2.0 (Apache-2.0.txt)
+  https://github.com/MountainGoatEntertainment/Vectrex
+
+Quartz's Quest.bin
+  Quartz's Quest 1.2, by Denebola Interactive, 2018
+  CC BY 4.0 (CC-BY-4.0.txt); its title says of the characters and the world
+  "CC SA BY 2018" (CC-BY-SA-4.0.txt)
+  https://denebola-interactive.itch.io/quartzs-quest
+  https://creativecommons.org/licenses/by/4.0/
+  https://creativecommons.org/licenses/by-sa/4.0/
+
+VecNIST.bin
+  VecNIST, by Robert Sitton, 2026: it reads the digit that you draw
+  BSD-3-Clause (BSD-3-Clause.txt)
+  https://github.com/magneato/vecinst
+
+Vector Vaders.vec
+  Vector Vaders, by John Dondzila, 1996
+  Public domain: "RELEASED TO THE PUBLIC DOMAIN", says its title
+  https://archive.org/details/vectrex-vectorvaders
+
+Vectrex Frogger.bin
+  Vectrex Frogger, by Christopher Salomon, 1998
+  Public domain: "The game is public domain, source is available and may be
+  freely distributed"
+  https://github.com/malbanGit/VectrexFrogger
+  Not by the makers of the arcade game Frogger, and not approved by them.
+
+Demos/Electric Force.bin
+  Electric Force, by Peter Sobolev (Frog), 2015
+  MIT (MIT.txt)
+  https://github.com/petersobolev/electric-force
+
+Demos/Rainy.bin
+  Rainy, by Peter Sobolev (Frog), 2015
+  MIT (MIT.txt)
+  https://github.com/petersobolev/rainy
+
+Demos/Springs.bin
+  Springs are going to the party, by Peter Sobolev (Frog), 2017
+  MIT (MIT.txt)
+  https://github.com/petersobolev/springs
+
+Demos/Christmas Tree.bin
+  Christmas tree goes to a party, by Peter Sobolev (Frog), 2023
+  MIT (MIT.txt)
+  https://github.com/petersobolev/ctgtp
+
+Demos/AniFace.bin
+  AniFace, by Peter Sobolev (Frog), 2024
+  MIT (MIT.txt)
+  https://github.com/petersobolev/aniface
+
+Demos/Face.bin
+  Face, by Peter Sobolev (Frog), 2024
+  MIT (MIT.txt)
+  https://github.com/petersobolev/face

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use luneo_beam_emu::{Alone, Emulator, Game, Input, Pad, Progress, Roms, System};
+use luneo_beam_emu::{Alone, Emulator, Game, Input, Pad, Progress, Roms, System, Told, Wish};
 use luneo_beam_emu_check::{roms, samples};
 
 const RATE: u32 = 48_000;
@@ -74,6 +74,41 @@ fn foils_and_the_pen() {
     assert_ne!(sum(&[("light-pen", "on")]), sum(&[]));
 }
 
+/// The film beside a cartridge is asked for by its name, and shown; without it the game goes on. Alone it is no cartridge, and that is said.
+#[test]
+fn a_film_beside_it() {
+    let player = include_bytes!("../../vectrex/programs/film.bin");
+    let film: Vec<u8> = (0..200u32).flat_map(|i| {
+        let mut piece = vec![1, i as u8, 0, i as u8, 0xE0, 0, 0x40];
+        piece.resize(0x600, 0);
+        piece
+    }).collect();
+    let show = |there: bool| {
+        let (mut e, mut seen) = (started("Film.vec", player, &roms(), &[]), Vec::new());
+        for _ in 0..150 {
+            e.run_frame(&Input::default(), &mut Vec::new());
+            if let Some(Wish::Read { file, from, len }) = e.wants() {
+                assert_eq!(file, "vec.bin");
+                let from = film.len().min(from as usize);
+                e.told(&if there { Told::Read(film[from..film.len().min(from + len)].to_vec()) } else { Told::Failed("no such file".into()) });
+            }
+            let mut number = [0];
+            assert!(e.inside().read("memory", 0x4001, &mut number).is_ready());
+            seen.push(number[0]);
+        }
+        assert_eq!(*e.progress(), Progress::Running);
+        seen.dedup();
+        seen
+    };
+    let seen = show(true);
+    assert!(seen.len() > 90 && seen.windows(2).skip(1).all(|n| n[1] == n[0] + 1), "{seen:?}");
+    assert_eq!(show(false).len(), 1);
+    let disks = [&film[..]];
+    let options: Vec<usize> = System::Vectrex.standard().collect();
+    let alone = Emulator::load_game(System::Vectrex, &Game { name: "vec.bin", disks: &disks, first: 0, options: &options }, &roms(), RATE, None);
+    assert!(alone.err().unwrap().to_string().contains("vec.bin is a film for the one beside it"));
+}
+
 fn folder() -> Option<PathBuf> {
     let usual = || Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share/luneo-beam/vectrex"));
     std::env::var_os("LUNEO_BEAM_VECTREX").map(PathBuf::from).or_else(usual).filter(|p| p.join("bios").is_dir() && p.join("games").is_dir())
@@ -126,6 +161,39 @@ fn real_games() {
     dark.extend(all);
     // Those for the glasses wait for them.
     assert!(dark.len() <= 3, "nothing to be seen of {dark:?}");
+}
+
+/// The free games on the card image, by name.
+fn homebrew() -> Vec<(String, Vec<u8>)> {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../boot/card/games/vectrex/Homebrew");
+    let files = [folder.clone(), folder.join("Demos")].into_iter().flat_map(|f| std::fs::read_dir(f).unwrap()).map(|f| f.unwrap().path());
+    let mut all: Vec<_> = files.filter(|f| System::Vectrex.can_load(f.to_str().unwrap())).map(|f| (f.file_name().unwrap().to_str().unwrap().to_string(), std::fs::read(&f).unwrap())).collect();
+    all.sort();
+    assert_eq!(all.len(), 13);
+    all
+}
+
+/// Beam takes each of them for a cartridge.
+#[test]
+fn free_games_are_cartridges() {
+    homebrew().iter().for_each(|(name, data)| drop(started(name, data, &roms(), &[])));
+}
+
+/// And they run, if the ROM of the machine is there: half a minute each, as above.
+#[test]
+fn free_games_play() {
+    let Some(folder) = folder() else {
+        eprintln!("skipped: LUNEO_BEAM_VECTREX names no folder with a Vectrex's ROM");
+        return;
+    };
+    let mut roms = Roms::default();
+    roms.add("exec_rom.bin", &std::fs::read(folder.join("bios/exec_rom.bin")).unwrap());
+    let (games, roms) = (&homebrew(), &roms);
+    std::thread::scope(|s| {
+        for t in 0..6 {
+            s.spawn(move || games.iter().enumerate().skip(t).step_by(6).for_each(|(i, (name, data))| assert!(plays(100 + i, data, roms, 1500), "nothing to be seen of {name}")));
+        }
+    });
 }
 
 /// Whether something was to be seen.
