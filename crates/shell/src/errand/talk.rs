@@ -14,6 +14,8 @@ pub const RESCUED: usize = 64 << 10;
 /// More of these in one message nobody says: the shell looks at each, and has a picture to make in between.
 pub const TELLS: usize = 64;
 pub const NAMES: usize = 16;
+/// Bytes of a question, or of what is still to be said when somebody stops it.
+pub const QUESTION: usize = 1000;
 /// For an answer: so many, and letters in one.
 pub const BUTTONS: usize = 8;
 pub const BUTTON: usize = 200;

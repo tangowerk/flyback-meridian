@@ -4,7 +4,7 @@ use super::{
     FILE, Favour, STORY, VERSION,
     leave::{Deed, Leave, Made},
     pack::{Pack, Raw},
-    talk::{Ask, BUTTON, BUTTONS, Did, Hear, Job, NAMES, PIECE, Reply, Say, State, Step, TELLS, Tell},
+    talk::{Ask, BUTTON, BUTTONS, Did, Hear, Job, NAMES, PIECE, QUESTION, Reply, Say, State, Step, TELLS, Tell},
     ways::Ways,
 };
 use crate::{
@@ -36,8 +36,6 @@ const MOST_RESCUED: usize = 3 << 20;
 const MOST_WORDS: usize = 1000;
 /// Of what is piped to `ftp`: its commands.
 const PIPED: usize = 64 << 10;
-/// Letters of a question, or of what it still has to say when it is stopped.
-const LONGEST: usize = 1000;
 
 /// Runs a command that isn't in the kernel, as if it were.
 pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, String)>, words: Vec<Word>, mut input: Option<Input>) -> Res<Input> {
@@ -292,8 +290,11 @@ impl Errand {
             }
         }
         if let Some(line) = &hear.line {
-            self.leave.typed(&self.ctx.folder, line);
-            self.ways.said(line);
+            // A password is no name of anything.
+            if !self.state.secret {
+                self.leave.typed(&self.ctx.folder, line);
+                self.ways.said(line);
+            }
             (port.reading, self.state.reading, self.state.open) = (false, false, false);
         }
         hear
@@ -301,8 +302,8 @@ impl Errand {
 
     /// What the command has left at its port goes to ours.
     fn apply(&mut self, tells: Vec<Tell>, state: Option<State>) -> Res<()> {
-        let is_short = |all: &[String]| all.len() <= NAMES && all.iter().all(|s| s.len() <= LONGEST);
-        let asks = |tell: &Tell| matches!(tell, Tell::Question(text, buttons) if text.len() <= LONGEST && buttons.len() <= BUTTONS && buttons.iter().all(|b| b.chars().count() <= BUTTON));
+        let is_short = |all: &[String]| all.len() <= NAMES && all.iter().all(|s| s.len() <= QUESTION);
+        let asks = |tell: &Tell| matches!(tell, Tell::Question(text, buttons) if text.len() <= QUESTION && buttons.len() <= BUTTONS && buttons.iter().all(|b| b.chars().count() <= BUTTON));
         let questions = tells.iter().filter(|t| matches!(t, Tell::Question(..))).count();
         let may = tells.len() <= TELLS && questions <= 1 && tells.iter().filter(|t| asks(t)).count() == questions && tells.iter().all(|t| self.leave.tell(t));
         if !may || state.as_ref().is_some_and(|s| !is_short(&s.unfinished) || !is_short(&s.farewell) || !self.leave.state(s)) {

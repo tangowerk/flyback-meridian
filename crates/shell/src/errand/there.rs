@@ -521,7 +521,8 @@ impl Desk<'_> {
                 Out::More(line) => Tell::More(line),
                 Out::Lines(lines) => Tell::Lines(lines),
                 Out::Status(words) => Tell::Status(words),
-                Out::Question { text, buttons } => Tell::Question(text, buttons),
+                // A name of a server's may be in there.
+                Out::Question { text, buttons } => Tell::Question(text.chars().take(talk::QUESTION / 4).collect(), buttons),
                 Out::Cells(cells) => Tell::Cells(Arc::unwrap_or_clone(cells)),
                 _ => continue,
             });
