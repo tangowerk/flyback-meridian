@@ -1,7 +1,7 @@
 //! Who may come in from the network, and what this device needs to go to others. The shell shows and changes it, the server (`crates/remote`) opens and closes by it and keeps it on
 //! the card.
 
-use crate::{Air, Passes, Wired};
+use crate::{Air, Gift, Passes, Wired};
 use alloc::{string::String, vec::Vec};
 
 /// A computer that is let in.
@@ -43,7 +43,7 @@ impl core::fmt::Debug for Share {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Door {
     /// The card was read: before that nobody knows anything.
     pub ready: bool,
@@ -85,6 +85,8 @@ pub struct Door {
     pub wants_login: bool,
     /// What apps may do.
     pub passes: Passes,
+    /// What an app hands over, until the command has it that asks about it.
+    pub gift: Option<Gift>,
     /// Its address in the network, and what is to become of it.
     pub wired: Wired,
     /// Controllers without a cable.

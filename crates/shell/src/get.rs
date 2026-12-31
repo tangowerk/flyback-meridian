@@ -6,6 +6,7 @@
 mod page;
 
 use crate::{
+    errand::{Favour, favour},
     board::Board,
     commands::{is_seen, none, piece, say_all},
     fetch, notes,
@@ -311,6 +312,8 @@ struct Loader<'a, 'b> {
     told: &'a Told,
     /// The system its source means.
     hint: Option<System>,
+    /// Where the file is until it is where it belongs: `SCRATCH`, or one that was here already.
+    from: &'a str,
 }
 
 impl Loader<'_, '_> {
@@ -347,6 +350,31 @@ impl Loader<'_, '_> {
         self.ctx.settle(&to).await?;
         let size = self.ctx.find(&to).await?.entry.size;
         Ok(Some(Stored::of(to, size)))
+    }
+
+    /// The same for a file that is here already: from there on it is one that was just loaded.
+    async fn bring(&mut self, found: &crate::work::Found) -> Res<Option<Stored>> {
+        let (ctx, name) = (self.ctx, safe(path::name(&found.path)));
+        if is_zip(&name) && self.told.to.is_none() {
+            let done = self.unpack(&name).await?;
+            if done.is_some() {
+                let _ = ctx.remove(self.from).await;
+            }
+            return Ok(done);
+        }
+        let Some((to, over)) = self.goal(&name).await? else { return Ok(None) };
+        let moved = if over { ctx.replace(self.from, &to).await } else { ctx.rename(self.from, &to).await };
+        // From one disk to the other nothing gets a new name.
+        if moved.is_err() {
+            self.copy(found.entry.size, &to, over).await?;
+            let _ = ctx.remove(self.from).await;
+        }
+        ctx.settle(&to).await?;
+        Ok(Some(Stored::of(to, found.entry.size)))
+    }
+
+    fn is_here(&self) -> bool {
+        self.from != SCRATCH
     }
 
     /// Where a single file goes, and whether one is there that makes way.
@@ -392,6 +420,9 @@ impl Loader<'_, '_> {
 
     /// Nobody here knows what it is.
     async fn elsewhere(&mut self, name: &str) -> Res<Option<(String, bool)>> {
+        if self.is_here() {
+            return Err(format!("Beam doesn't know what to do with {name}"));
+        }
         if let Front::Page(board) = &mut self.front {
             return board.place(name, "program").await;
         }
@@ -480,8 +511,8 @@ impl Loader<'_, '_> {
 
     /// What is in the .zip goes where the system for it looks.
     async fn unpack(&mut self, name: &str) -> Res<Option<Stored>> {
-        let zip = self.ctx.find(SCRATCH).await?;
-        let all = unzip::look(self.ctx, &zip).await.map_err(|why| why.replace(&path::shown(SCRATCH), name))?;
+        let zip = self.ctx.find(self.from).await?;
+        let all = unzip::look(self.ctx, &zip).await.map_err(|why| why.replace(&path::shown(self.from), name))?;
         let games: Vec<System> = all.iter().filter_map(|e| System::of_file(&e.name)).collect();
         let is_program = all.iter().any(|e| ["exe", "com", "bat"].iter().any(|n| has_ending(&e.name, n)));
         let is_whole = |s: &System| s.can_load(name);
@@ -540,7 +571,7 @@ impl Loader<'_, '_> {
         let mut pen = Pen::on(self.ctx, to, over, piece(to)).await;
         let mut at = 0;
         let done = loop {
-            match self.ctx.read(SCRATCH, at, 64 << 10).await {
+            match self.ctx.read(self.from, at, 64 << 10).await {
                 Ok(some) if some.is_empty() => break if at == size { pen.finish().await } else { Err("a part of it is missing".into()) },
                 Ok(some) => {
                     at += some.len() as u64;
@@ -608,7 +639,7 @@ impl Loader<'_, '_> {
             }
             match done {
                 None => return Err(format!("stopped: {i} of {files} files are in {}", path::shown(&folder))),
-                Some(Err(why)) => return Err(why.replace(&path::shown(SCRATCH), name)),
+                Some(Err(why)) => return Err(why.replace(&path::shown(self.from), name)),
                 Some(Ok(())) => (),
             }
             if system.can_load(&to) && starts.as_ref().is_none_or(|s| to.to_lowercase() < s.to_lowercase()) {
@@ -731,12 +762,28 @@ async fn by_found(ctx: &Ctx, told: &Told, source: &Source, found: &Found, file: 
         return Err(format!("{which}:{}", names.concat()));
     };
     let hint = hint(source, &detail.about.kind);
-    let loaded = Loader { ctx, front: &mut front, told, hint }.load(one).await?;
+    let loaded = Loader { ctx, front: &mut front, told, hint, from: SCRATCH }.load(one).await?;
     let Some(stored) = loaded else { return Ok(none()) };
     let mut lines = vec![stored.says()];
     lines.extend(Some(stored.more).filter(|m| !m.is_empty()));
     // Whoever isn't a person wants to go on with it.
     Ok(say_all(if is_seen(ctx) { lines } else { vec![stored.path] }))
+}
+
+/// `get -g`: a file that is here already goes where it belongs.
+async fn place(ctx: &Ctx, told: &Told, path: &str) -> Res<Input> {
+    let found = ctx.find(path).await?;
+    if found.is_folder() {
+        return Err(says(path, &Fault::IsAFolder));
+    }
+    let done = Loader { ctx, front: &mut Front::Words(ctx), told, hint: None, from: path }.bring(&found).await?;
+    let Some(stored) = done else { return Ok(none()) };
+    ctx.out(Out::Lines([stored.says()].into_iter().chain(Some(stored.more).filter(|m| !m.is_empty())).map(|l| text::line(Ink::Normal, l)).collect()));
+    favour(ctx, Favour::Placed(stored.path)).await?;
+    if let Some(path) = stored.starts {
+        favour(ctx, Favour::Launch(path)).await?;
+    }
+    Ok(none())
 }
 
 pub async fn get(ctx: &Ctx, flags: Flags, words: Vec<Word>) -> Res<Input> {
@@ -750,6 +797,9 @@ pub async fn get(ctx: &Ctx, flags: Flags, words: Vec<Word>) -> Res<Input> {
         Some(name) => Some(System::of_folder(name).filter(|s| !s.endings().is_empty()).ok_or_else(|| format!("{name}: there is no such system: {}", System::every().filter(|s| !s.endings().is_empty()).map(|s| s.folder()).collect::<Vec<_>>().join(" ")))?),
     };
     let told = Told { free: has('c'), sure: has('f'), system, to: value('o').map(|to| ctx.whole(to)) };
+    if let Some(path) = value('g') {
+        return place(ctx, &told, &ctx.whole(path)).await.map_err(|why| format!("get: {why}"));
+    }
     let (all, bad, is_first) = sources(ctx).await?;
     let words = words.iter().map(|w| w.text.trim()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     let wanted = value('s').map(|name| all.iter().position(|s| s.name().eq_ignore_ascii_case(name)).ok_or_else(|| format!("{name}: there is no such source. There are {}", all.iter().map(Source::name).collect::<Vec<_>>().join(", ")))).transpose()?;

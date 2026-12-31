@@ -199,7 +199,7 @@ enums! {
         0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a);
     }
     Step { 0 Works { us }; 1 Began(a); 2 Lines { rows, open }; 3 Bytes { data, open }; 4 Ends(a); }
-    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; }
+    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); }
     Did { 0 Key(a, b); 1 Mouse(a); 2 Menu; }
     Ink { 0 Shade; 1 Dim; 2 Normal; 3 Bright; }
     Letters { 0 Ansi; 1 Petscii; 2 Topaz; }

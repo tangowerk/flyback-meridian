@@ -84,7 +84,7 @@ mod input {
     pub use beam_app::{Input, Keys, Mouse, Pad};
 }
 mod wish {
-    pub use beam_app::{Calling, DATA, JOURNAL, MOST, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};
+    pub use beam_app::{Calling, DATA, JOURNAL, MOST, MOST_ENDINGS, MOST_FROM, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};
 }
 
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -99,7 +99,7 @@ pub use luneo_beam_systems::{DRIVE_SOUND, DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, DR
 pub use input::{Input, Keys, Mouse, Pad};
 pub use crew::{Alone, Chip, Crew, DRAWS, Draw, Job};
 pub use inside::Inside;
-pub use wish::{Calling, DATA, JOURNAL, MOST, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};
+pub use wish::{Calling, DATA, JOURNAL, MOST, MOST_ENDINGS, MOST_FROM, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};
 pub use lace::Field;
 pub use luneo_beam_modem::{Book, Dialled, Modem, Target};
 pub use luneo_beam_pc486::Zone;

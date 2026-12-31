@@ -22,6 +22,10 @@ pub const MOST: usize = 256 << 10;
 /// Bytes of the notes of an app, and of one piece of a call.
 pub const PIECE: usize = 16 << 10;
 
+/// Letters of `Wish::Give::from`, and endings in `Told::Knows`.
+pub const MOST_FROM: usize = 80;
+pub const MOST_ENDINGS: usize = 100;
+
 /// Of the words that an app is started with.
 pub const MOST_WORDS: usize = 2000;
 
@@ -80,6 +84,12 @@ pub enum Wish {
     Remove(String),
     /// What is printed on the keys, for [`crate::Typing`].
     Layout,
+    /// A file in its own folder (`./load/Elite.d64`) that belongs elsewhere: a person hears that it is there and what is said of where it is from (`from`, at
+    /// most [`MOST_FROM`] letters), and says whether Beam keeps it, puts it where files like it are, and starts it. Until then it can't be changed. Told::Given,
+    /// also after the app was away, or Told::Failed: then the file is where it was. One at a time, and after a no not for the next ten seconds.
+    Give { file: String, from: String },
+    /// The endings of files that `Give` has a place for, without a question: Told::Knows.
+    Knows,
     /// Nobody asks for these: `told` has it with [`Told::Words`], when somebody has typed more behind the name of an app that is open already, or opened
     /// a link with it. The app is in front again then.
     Words,
@@ -137,6 +147,11 @@ pub enum Told {
     Layout(crate::Layout),
     /// As `Start::words`, for an app that is open already: it comes without a question, also between a wish and its answer.
     Words(String),
+    /// Where it is now, and whether it was started. If Beam has written the app to the card meanwhile it doesn't wait for this any more: then the wish that comes
+    /// with it names no file.
+    Given { path: String, started: bool },
+    /// In small letters, without a dot.
+    Knows(Vec<String>),
     /// In words for a person.
     Failed(String),
 }

@@ -73,6 +73,8 @@ impl<'a> Ask<'a> {
             Some(Told::Read(data) | Told::Taken(data, _)) => data.len(),
             Some(Told::Notes(text) | Told::Failed(text) | Told::Words(text)) => text.len(),
             Some(Told::Journal { note, .. }) => note.len(),
+            Some(Told::Given { path, .. }) => path.len(),
+            Some(Told::Knows(endings)) => endings.iter().map(|e| e.len() + 8).sum(),
             _ => 0,
         };
         REST + match self {

@@ -23,7 +23,7 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{CHIP, SMALL, WORDS};
+use crate::{CHIP, GIVE, SMALL, WORDS};
 
 /// Bytes of the whole text.
 pub const MOST: usize = 4 << 10;
@@ -90,6 +90,8 @@ pub struct Uses {
     pub internet: bool,
     /// The graphics chip.
     pub chip: bool,
+    /// To hand over files that it has loaded. A person says yes to each of them.
+    pub give: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,6 +255,7 @@ impl<'a> About<'a> {
                             "files" => &mut all.files,
                             "internet" => &mut all.internet,
                             "chip" => &mut all.chip,
+                            "give" => &mut all.give,
                             _ => return Err(Error::Newer(word)),
                         } = true;
                     }
@@ -283,6 +286,6 @@ impl<'a> About<'a> {
 
     /// The bits of `Parts::needs` that its file has to have for this.
     pub fn needs(&self) -> u32 {
-        [(self.uses.chip, CHIP), (self.small, SMALL), (self.words, WORDS)].iter().filter(|n| n.0).map(|n| n.1).sum()
+        [(self.uses.chip, CHIP), (self.small, SMALL), (self.words, WORDS), (self.uses.give, GIVE)].iter().filter(|n| n.0).map(|n| n.1).sum()
     }
 }

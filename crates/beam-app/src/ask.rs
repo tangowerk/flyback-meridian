@@ -174,6 +174,8 @@ impl<'a> Ask<'a> {
             Some(Told::Read(data) | Told::Taken(data, _)) => data.len(),
             Some(Told::Notes(text) | Told::Failed(text) | Told::Words(text)) => text.len(),
             Some(Told::Journal { note, .. }) => note.len(),
+            Some(Told::Given { path, .. }) => path.len(),
+            Some(Told::Knows(endings)) => endings.iter().map(|e| e.len() + 8).sum(),
             _ => 0,
         };
         REST + match self {
@@ -458,6 +460,16 @@ impl Answer for Told {
                 out.push(13);
                 put_text(words, out);
             }
+            Told::Given { path, started } => {
+                out.push(14);
+                put_text(path, out);
+                started.put(out);
+            }
+            Told::Knows(endings) => {
+                out.push(15);
+                endings.len().put(out);
+                endings.iter().for_each(|e| put_text(e, out));
+            }
             Told::Failed(why) => {
                 out.push(10);
                 put_text(why, out);
@@ -490,6 +502,8 @@ impl Answer for Told {
             }
             12 => Told::Layout(if from.byte()? == crate::Layout::Us as u8 { crate::Layout::Us } else { crate::Layout::German }),
             13 => Told::Words(own_text(from)?),
+            14 => Told::Given { path: own_text(from)?, started: bool::get(from)? },
+            15 => Told::Knows(many(from, own_text)?),
             _ => return None,
         })
     }

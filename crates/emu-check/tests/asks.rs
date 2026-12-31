@@ -24,7 +24,7 @@ fn tolds() -> Vec<Option<Told>> {
     let mut all: Vec<_> = [
         Told::Names(vec![("Größe.adf".into(), 7), ("b".into(), u64::MAX)]), Told::Names(vec![]), Told::Read(vec![1; 70_000]), Told::Written,
         Told::Journal { size: 512, whose: u64::MAX, seed: 3, note: "Grüße".into() }, Told::Time { now: 1 << 40, zone: -3600 }, Told::Notes("x".repeat(16 << 10)), Told::Call(9), Told::Noise([7; luneo_beam_emu::NOISE]),
-        Told::Said(100), Told::HungUp, Told::Failed("why".into()), Told::Words("ä".repeat(1000)),
+        Told::Said(100), Told::HungUp, Told::Failed("why".into()), Told::Words("ä".repeat(1000)), Told::Given { path: "/games/c64/ä.d64".into(), started: true }, Told::Knows(vec!["d64".into(), "zip".into()]), Told::Knows(vec!["ninechars".into(); 100]),
     ].map(Some).into();
     all.extend([Calling::Asks, Calling::Opening, Calling::Open, Calling::Ended, Calling::Failed("no".into())].map(|how| Some(Told::Taken(vec![2; 30], how))));
     all.push(None);

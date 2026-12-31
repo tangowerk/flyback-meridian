@@ -4,6 +4,7 @@
 //! (`luneo_beam_emu::pace`). The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
 mod files;
+mod gifts;
 mod lace;
 #[cfg(feature = "test-keys")]
 mod lag;
@@ -1042,6 +1043,7 @@ pub struct Play {
     counts: Option<Box<tally::Counts>>,
     /// Words for this app, until it hears them.
     words: Option<(System, String)>,
+    gifts: gifts::Gifts,
 }
 
 /// A wish on its way through the card.
@@ -1249,7 +1251,7 @@ impl Play {
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0, counts: None, words: None,
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0, counts: None, words: None, gifts: gifts::Gifts::default(),
         }
     }
 
@@ -2384,6 +2386,11 @@ impl Play {
                 Some(Poll::Ready(if crate::rng::fill(&mut noise) { Told::Noise(noise) } else { Told::Failed("the chip gives no random numbers".to_string()) }))
             }
             Some(Wish::Notes) => Some(self.own_notes(shelf)),
+            Some(Wish::Give { .. }) => Some(self.hand_over(shelf)),
+            Some(Wish::Knows) => Some(Poll::Ready(match self.system.other() {
+                Some(o) if o.uses.give => Told::Knows(System::sure_endings()),
+                _ => Told::Failed("app.txt doesn't say \"uses: give\"".to_string()),
+            })),
             Some(Wish::Dial(number)) => {
                 let number = core::mem::take(number);
                 let answer = self.dial(&number, shelf);
@@ -2409,6 +2416,8 @@ impl Play {
             _ if matches!(&asking.wish, Wish::Read { file, .. } if file == emu::DATA) => asking.own_data(self.memory.data.as_ref(), shelf),
             // Its place on the card is being looked for.
             Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
+            // Somebody is just asked about what is there.
+            _ if self.gifts.holds(self.system) && asking.wish.changes() && asking.wish.file().is_some_and(|f| matches!(beam_app::reach::Reach::of(f), Some(beam_app::reach::Reach::Own(_)))) => Poll::Ready(Told::Failed("a file is still being handed over".to_string())),
             Some(choice) if self.system.about().app => {
                 let given = if let Choice::File(path) = choice { path.rsplit_once('/') } else { None };
                 asking.app_file(given, self.system, &self.memory.caller, shelf)
@@ -2749,6 +2758,7 @@ impl Play {
                 let event = self.answers(audio, shelf).or_else(|| self.read_back(shelf));
                 self.keep_parked(paused, shelf);
                 self.say_words();
+                self.say_given();
                 self.serve(shelf);
                 if self.bench.as_ref().is_some_and(|b| b.now.over) {
                     self.end();
@@ -3728,7 +3738,7 @@ impl Asking {
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
-            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout | Wish::Words => bad(),
+            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout | Wish::Words | Wish::Give { .. } | Wish::Knows => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
             // Only apps have a folder of their own.
             Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),

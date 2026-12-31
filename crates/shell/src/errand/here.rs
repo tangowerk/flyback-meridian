@@ -21,7 +21,7 @@ use crate::{
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, mem::take, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_app::App;
-use luneo_beam_home::{Answer, Cells, Fault, Ipv4Addr, Kind, LineId, Link, Look, News as Line, SocketAddrV4, Way, World, places, process::{self, Begin, End, News, Want, errno}};
+use luneo_beam_home::{Answer, Cells, Fault, Gift, Given, Ipv4Addr, Kind, LineId, Link, Look, News as Line, SocketAddrV4, Way, World, places, process::{self, Begin, End, News, Want, errno}};
 
 /// So long nothing is said if nothing happens: whatever the other side wants.
 const LONGEST_US: u32 = 100_000;
@@ -40,6 +40,13 @@ const PIPED: usize = 64 << 10;
 /// Runs a command that isn't in the kernel, as if it were.
 pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, String)>, words: Vec<Word>, mut input: Option<Input>) -> Res<Input> {
     let name = if command == STORY { "run" } else { command };
+    let handed = match flags.iter().rfind(|f| command == "get" && f.0 == 'g') {
+        None => None,
+        Some(path) => match Box::pin(handed(ctx, &path.1)).await? {
+            Some(handed) => handed,
+            None => return Ok(commands::none()),
+        },
+    };
     let file = file(ctx, name).await?;
     let (zone, now) = ctx.now(|w| (w.zone(), w.now())).await;
     let job = Job {
@@ -59,13 +66,48 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
     let begin = Begin { words: [command.into()].into(), values: Vec::new(), folder: "/".into(), person: [false; 3], size: (80, 25), now, seed: [0; 32] };
     let id = ctx.world(move |w| w.start_tool(&file, &begin)).await.map_err(|why| format!("{name}: {why}"))?;
     let mut errand = Errand {
-        held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now,
+        held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed,
     };
     match errand.step().await? {
-        Step::Began(begun) => begun?,
+        Step::Began(begun) => {
+            if let (Err(why), Some(handed)) = (&begun, &errand.handed) {
+                handed.gift.end(Given::No(without_name(why)));
+            }
+            begun?;
+        }
         _ => return Err(errand.nonsense()),
     }
     Ok(Box::new(errand))
+}
+
+/// What an app hands over, and what a person has said to it.
+struct Handed {
+    gift: Gift,
+    starts: bool,
+    placed: Option<String>,
+}
+
+/// So long nothing counts that is pressed: it was meant for the app.
+const SUDDEN_US: u64 = 700_000;
+
+/// The app didn't call the command.
+fn without_name(why: &str) -> String {
+    why.strip_prefix("get: ").unwrap_or(why).into()
+}
+
+/// Asks whether Beam keeps what an app hands over. `None`: no. `Some(None)`: no app has done that, but somebody has typed it.
+async fn handed(ctx: &Ctx, path: &str) -> Res<Option<Option<Handed>>> {
+    let whole = ctx.whole(path);
+    let Some(gift) = ctx.now(move |w| w.door().gift.take_if(|g| crate::path::same(&g.path, &whole))).await else { return Ok(Some(None)) };
+    let name: String = luneo_beam_classic::text::clean(crate::path::name(&gift.path)).chars().take(80).collect();
+    let from = if gift.from.is_empty() { String::new() } else { format!(", it says from \"{}\"", gift.from) };
+    let words = format!("{} has loaded {name}{from}. Shall Beam put it where files like it are?", gift.title);
+    let at = if ctx.sure { 2 } else { ctx.ask_later(words, &["Yes, and start it", "Yes", "No"], SUDDEN_US).await };
+    if at > 1 {
+        gift.end(Given::No("the person said no".into()));
+        return Ok(None);
+    }
+    Ok(Some(Some(Handed { gift, starts: at == 0, placed: None })))
 }
 
 /// A text adventure has the screen until it is over.
@@ -143,6 +185,8 @@ struct Errand {
     over: bool,
     /// Since 1970, as of the last question.
     time: u64,
+    /// For `get -g`.
+    handed: Option<Handed>,
 }
 
 impl Drop for Errand {
@@ -442,6 +486,21 @@ impl Errand {
             }
             Ask::Favour(what) if !self.leave.favour(&what) => return Err(self.nonsense()),
             Ask::Favour(Favour::Telnet { address, port, name, login }) => Reply::Favour(Box::pin(self.telnet(&address, port, &name, &login)).await),
+            Ask::Favour(Favour::Placed(path)) => {
+                self.handed.iter_mut().for_each(|h| h.placed = Some(path.clone()));
+                Reply::Favour(Ok(()))
+            }
+            // That was asked together with the rest.
+            Ask::Favour(Favour::Launch(_)) if self.handed.as_ref().is_some_and(|h| !h.starts) => Reply::Favour(Ok(())),
+            Ask::Favour(Favour::Launch(path)) if let Some(Handed { gift, placed: Some(placed), .. }) = &self.handed => {
+                let (gift, path, placed) = (gift, path.clone(), placed.clone());
+                let started = Box::pin(start(&ctx, &path)).await;
+                gift.end(Given::Kept { path: placed, started: started.is_ok() });
+                if started.is_ok() {
+                    pause().await;
+                }
+                Reply::Favour(started)
+            }
             Ask::Favour(Favour::Launch(path)) if self.name == "get" => {
                 let words = format!("Start {} now?", crate::path::name(&path));
                 let yes = self.asks("Loaded", &words, &["Start", "Not now"]).await == Some(0);
@@ -672,16 +731,21 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
     match what {
         Favour::Edit(path) => crate::page::edit(ctx, &path, false).await,
         Favour::Launch(path) => {
-            let found = ctx.find(&path).await?;
-            let shown = commands::launch(ctx, found, None).await;
-            ctx.port.borrow_mut().leaving = false;
+            let shown = start(ctx, &path).await;
             // From here on this only goes on once the picture isn't in front any more.
             pause().await;
-            shown.map(|_| ())
+            shown
         }
-        // `Errand::telnet`.
-        Favour::Telnet { .. } => Ok(()),
+        // `Errand::at_once`.
+        Favour::Telnet { .. } | Favour::Placed(_) => Ok(()),
     }
+}
+
+async fn start(ctx: &Ctx, path: &str) -> Res<()> {
+    let found = ctx.find(path).await?;
+    let shown = commands::launch(ctx, found, None).await;
+    ctx.port.borrow_mut().leaving = false;
+    shown.map(|_| ())
 }
 
 impl Stream for Errand {
@@ -697,6 +761,13 @@ impl Stream for Errand {
                 Step::Ends(done) => {
                     self.rescue.clear();
                     self.over = true;
+                    if let Some(Handed { gift, placed, .. }) = self.handed.take() {
+                        gift.end(match (placed, &done) {
+                            (Some(path), _) => Given::Kept { path, started: false },
+                            (None, Err(why)) => Given::No(without_name(why)),
+                            (None, Ok(())) => Given::No("the person said no".into()),
+                        });
+                    }
                     return done.map(|()| None);
                 }
                 _ => return Err(self.nonsense()),

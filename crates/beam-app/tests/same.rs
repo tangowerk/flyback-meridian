@@ -95,6 +95,10 @@ fn bytes_stay_as_they_are() {
     let Some(app::ask::Ask::Load(came)) = app::ask::Ask::whole(&with) else { panic!() };
     assert_eq!((came.words, came.changes), ("ä b", None));
     assert_eq!((bytes(&|out| Words.put(out)), bytes(&|out| app::Told::Words("ä".into()).put(out))), (vec![21], [&[13, 2, 0, 0, 0, 0, 0, 0, 0][..], "ä".as_bytes()].concat()));
+    let give = Give { file: "./a".into(), from: "b".into() };
+    assert_eq!((bytes(&|out| give.put(out)), bytes(&|out| Knows.put(out))), ([&[22, 3, 0, 0, 0, 0, 0, 0, 0][..], b"./a", &[1, 0, 0, 0, 0, 0, 0, 0], b"b"].concat(), vec![23]));
+    assert_eq!(bytes(&|out| app::Told::Given { path: "/a".into(), started: true }.put(out)), [&[14, 2, 0, 0, 0, 0, 0, 0, 0][..], b"/a", &[1]].concat());
+    assert_eq!(bytes(&|out| app::Told::Knows(vec!["d64".into()]).put(out)), [&[15, 1, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0][..], b"d64"].concat());
     // A bit where no button is, and four bytes behind all others: whoever gets none sees no difference.
     let (before, after) = (bytes(&|out| input().put(out)), bytes(&|out| emu::Input { sticks: [[-128, 127], [3, 0]], ..input() }.put(out)));
     assert_eq!((after[1], &after[2..before.len()], &after[before.len()..]), (before[1] | 0x80, &before[2..], &[0x80, 0x7F, 3, 0][..]));
@@ -315,4 +319,7 @@ fn an_app_hears_words() {
     let mut beam = Beams(Desk::new());
     assert_eq!(beam.report(with(state.as_deref())).done, Ok(true));
     assert_eq!(heard(&mut beam), "hello you");
+    // It was written to the card while somebody was asked about a file: what became of that comes without a question.
+    beam.report(ask::Ask::Serve(Some(emu::Told::Given { path: "/games/a".into(), started: true })));
+    assert!(heard(&mut beam).ends_with("Give { file: \"\", from: \"\" }: Given { path: \"/games/a\", started: true }"), "{}", heard(&mut beam));
 }

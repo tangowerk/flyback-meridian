@@ -6,12 +6,20 @@ use std::path::{Path, PathBuf};
 use std::os::{fd::OwnedFd, unix::net::UnixStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{collections::VecDeque, format, fs, print, println, string::{String, ToString}, thread, vec, vec::Vec};
 
 use super::About;
 use crate::reach::{self, Reach};
-use crate::{Calling, DATA, Layout, MOST, PIECE, NOISE, Told, Wish};
+use crate::{Calling, DATA, Layout, MOST, MOST_FROM, PIECE, NOISE, Told, Wish};
+
+/// Where Beam puts a file with one of these endings, more or less: the PC has no list of all systems. `Beam::Knows` says the same in both.
+const PLACES: [(&str, &str); 16] = [
+    ("games/c64", "d64 t64 prg crt"), ("games/amiga", "adf hdf"), ("games/nes", "nes"), ("games/snes", "sfc smc"), ("games/gb", "gb gbc"), ("games/gba", "gba"), ("games/vectrex", "vec"), ("games/neogeo", "neo"), ("games/md", "md gen"), ("games/sms", "sms"),
+    ("games/a2600", "a26"), ("games/a7800", "a78"), ("games/story", "z3 z4 z5 z8"), ("music", "mp3 ogg flac wav xm mod s3m it sid"), ("pictures", "png jpg jpeg gif bmp"), ("games", "zip"),
+];
+/// After a no.
+const CALM: Duration = Duration::from_secs(10);
 
 /// At a time, as in Beam.
 const MOST_CALLS: usize = 6;
@@ -58,6 +66,11 @@ pub struct World {
     calls: Vec<(u32, Line)>,
     last: u32,
     told: VecDeque<Told>,
+    gives: bool,
+    /// Every question is answered with yes.
+    yes: bool,
+    /// Until then nothing can be handed over.
+    calm: Option<Instant>,
 }
 
 /// Whether it may.
@@ -77,7 +90,7 @@ impl World {
         let leave = |word: &'static str, what| if !about.uses.iter().any(|u| u == word) { Leave::Never(word) } else if yes { Leave::Said(true) } else { Leave::Ask(what) };
         Self {
             name: about.name.clone(), title: about.title.clone(), endings: about.endings.clone(), card: card.to_path_buf(), given: file.map(Path::to_path_buf), near, files: leave("files", "read and change your files"),
-            internet: leave("internet", "reach the internet"), calls: Vec::new(), last: 0, told: VecDeque::new(),
+            internet: leave("internet", "reach the internet"), calls: Vec::new(), last: 0, told: VecDeque::new(), gives: about.uses.iter().any(|u| u == "give"), yes, calm: None,
         }
     }
 
@@ -103,21 +116,50 @@ impl World {
     fn may(&mut self, which: fn(&mut Self) -> &mut Leave) -> Result<(), String> {
         let (title, leave) = (self.title.clone(), which(self));
         if let Leave::Ask(what) = leave {
-            print!("May \"{title}\" {what}? [y/n] ");
-            let _ = std::io::stdout().flush();
-            let mut line = String::new();
-            if std::io::stdin().is_terminal() {
-                let _ = std::io::stdin().lock().read_line(&mut line);
-            } else {
-                println!("nobody is here to say yes (--yes does)");
-            }
-            *leave = Leave::Said(line.trim().eq_ignore_ascii_case("y"));
+            *leave = Leave::Said(ask(&format!("May \"{title}\" {what}?")));
         }
         match leave {
             Leave::Never(word) => no(format!("app.txt doesn't say \"uses: {word}\"")),
             Leave::Said(false) => no("not allowed"),
             _ => Ok(()),
         }
+    }
+
+    /// Beam asks more: for which system it is, whether another one makes way, and whether to start it.
+    fn give(&mut self, file: &str, from: &str) -> Result<Told, String> {
+        if !self.gives {
+            return no("app.txt doesn't say \"uses: give\"");
+        }
+        if let Some(rest) = self.calm.and_then(|until| until.checked_duration_since(Instant::now())) {
+            return no(format!("the last one wasn't wanted: wait {} s", rest.as_secs() + 1));
+        }
+        let path = match Reach::of(file) {
+            Some(Reach::Own(path)) if !path.is_empty() => self.own().join(path),
+            _ => return no("only files of its own folder can be handed over"),
+        };
+        match fs::metadata(&path).map_err(why)? {
+            m if !m.is_file() => return no("no such file"),
+            m if m.len() == 0 => return no("it is empty"),
+            _ => {}
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let from: String = from.chars().filter(|c| !c.is_control() && *c != '"').take(MOST_FROM).collect();
+        let from = if from.is_empty() { from } else { format!(", it says from \"{from}\"") };
+        let question = format!("{} has loaded {name}{from}. Shall Beam put it where files like it are?", self.title);
+        if !(self.yes || ask(&question)) {
+            self.calm = Some(Instant::now() + CALM);
+            return no("the person said no");
+        }
+        let ending = name.rsplit_once('.').map(|n| n.1.to_lowercase()).unwrap_or_default();
+        let Some((folder, _)) = PLACES.iter().find(|p| p.1.split(' ').any(|e| e == ending)) else {
+            self.calm = Some(Instant::now() + CALM);
+            return no(format!("Beam doesn't know what to do with {name}"));
+        };
+        let to = self.card.join(folder).join(&name);
+        make_folder(&to)?;
+        fs::rename(path, &to).map_err(why)?;
+        println!("{name} is in {} now. Beam would ask whether to start it", to.display());
+        Ok(Told::Given { path: format!("/{folder}/{name}"), started: false })
     }
 
     fn own(&self) -> PathBuf {
@@ -225,6 +267,9 @@ impl World {
             // A window hands keys over by their names, and those are an American keyboard's.
             Wish::Layout => Told::Layout(Layout::Us),
             Wish::Words => return no("words come by themselves"),
+            Wish::Give { file, from } => self.give(&file, &from)?,
+            Wish::Knows if !self.gives => return no("app.txt doesn't say \"uses: give\""),
+            Wish::Knows => Told::Knows(PLACES.iter().flat_map(|p| p.1.split(' ')).map(String::from).collect()),
             Wish::Journal => return no("no journal"),
             Wish::Dial(_) => return no("it has no modem"),
             Wish::Time => {
@@ -302,6 +347,19 @@ impl World {
         };
         Told::Taken(Vec::new(), how)
     }
+}
+
+/// Nobody there is a no.
+fn ask(question: &str) -> bool {
+    print!("{question} [y/n] ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    if std::io::stdin().is_terminal() {
+        let _ = std::io::stdin().lock().read_line(&mut line);
+    } else {
+        println!("nobody is here to say yes (--yes does)");
+    }
+    line.trim().eq_ignore_ascii_case("y")
 }
 
 fn why(e: std::io::Error) -> String {

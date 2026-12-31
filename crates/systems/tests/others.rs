@@ -23,6 +23,9 @@ fn they_get_a_place() {
     assert!(web.takes_words() && web.opens() == ["http", "https"]);
     learn(&said("mine", "endings: xm nes own")).unwrap();
     assert!(!web.takes_words());
+    let sure = System::sure_endings();
+    assert!(["d64", "nes", "zip"].iter().all(|e| sure.iter().any(|s| s == e)) && !["bin", "dat", "txt", "own"].iter().any(|e| sure.iter().any(|s| s == e)), "{sure:?}");
+    assert!(sure.len() <= 100 && sure.iter().all(|e| e.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())), "{sure:?}");
     assert_eq!((System::of_file("a.nts"), System::of_file("a.XM"), System::of_path("/games/nes/a.nes"), System::of_file("a.own")), (Some(notes), Some(System::Player), Some(System::Nes), System::of_folder("mine")));
 
     for name in ["a.nts", "a.TXT", "a.own", "a.nothing", "nts", "a.dat"] {

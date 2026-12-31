@@ -1,6 +1,6 @@
 //! What an app says about itself: nobody has looked at it before.
 
-use luneo_beam_app::{SMALL, WORDS, about::{self, About, Error, Uses, is_free}};
+use luneo_beam_app::{GIVE, SMALL, WORDS, about::{self, About, Error, Uses, is_free}};
 
 const LEAST: &str = "name: notes\ntitle: Notes\nversion: 1\nauthor: Somebody\nlicence: MIT\n";
 
@@ -15,7 +15,7 @@ fn says_all_of_it() {
     assert_eq!((a.name, a.title, a.version, a.author, a.licence, a.source), ("notes", "Notes", "1", "Somebody", "MIT", "https://example.org"));
     assert_eq!(a.endings, ["txt", "md"]);
     assert_eq!(a.options.iter().map(|o| (o.name, o.values.len(), o.standard)).collect::<Vec<_>>(), [("letters", 3, 1), ("sound", 2, 0)]);
-    assert_eq!((a.uses, a.unknown), (Uses { files: true, internet: true, chip: false }, None));
+    assert_eq!((a.uses, a.unknown), (Uses { files: true, internet: true, ..Uses::default() }, None));
     assert_eq!((a.words, a.opens.len(), a.needs()), (false, 0, 0));
     let a = About::read(LEAST).unwrap();
     assert!(a.source.is_empty() && a.endings.is_empty() && a.options.is_empty() && a.uses == Uses::default());
@@ -23,7 +23,7 @@ fn says_all_of_it() {
 
 #[test]
 fn words_and_links() {
-    for (lines, words, opens, needs) in [("words: yes", true, &[][..], WORDS), ("words: no", false, &[], 0), ("opens: http https", true, &["http", "https"], WORDS), ("opens: a1\nwords: no\nmemory: 32", true, &["a1"], WORDS | SMALL)] {
+    for (lines, words, opens, needs) in [("words: yes", true, &[][..], WORDS), ("words: no", false, &[], 0), ("opens: http https", true, &["http", "https"], WORDS), ("opens: a1\nwords: no\nmemory: 32", true, &["a1"], WORDS | SMALL), ("uses: give internet", false, &[], GIVE)] {
         let text = with(lines);
         let a = About::read(&text).unwrap();
         assert_eq!((a.words, &a.opens[..], a.needs(), a.unknown), (words, opens, needs, None), "{lines}");
