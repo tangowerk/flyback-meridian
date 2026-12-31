@@ -479,7 +479,10 @@ impl Loader<'_, '_> {
         let games: Vec<System> = all.iter().filter_map(|e| System::of_file(&e.name)).collect();
         let is_program = all.iter().any(|e| ["exe", "com", "bat"].iter().any(|n| has_ending(&e.name, n)));
         let is_whole = |s: &System| s.can_load(name);
-        let system = match self.told.system.or(self.hint.filter(|h| is_whole(h) || all.iter().any(|e| h.can_load(&e.name)))) {
+        let pc = System::of_folder("pc");
+        // Programs for DOS have files with any ending beside them.
+        let is_meant = |h: &System| is_whole(h) || Some(*h) == pc && is_program || all.iter().any(|e| h.can_load(&e.name));
+        let system = match self.told.system.or(self.hint.filter(is_meant)) {
             Some(system) => Some(system),
             None => match games.iter().find(|s| !s.about().app) {
                 Some(first) => {
@@ -487,18 +490,17 @@ impl Loader<'_, '_> {
                     let all = all.iter().map(|e| systems(&e.name)).find(|s| s.contains(first)).unwrap_or_default();
                     match all.len() {
                         ..2 => Some(*first),
-                        _ if is_program => System::of_folder("pc"),
+                        _ if is_program => pc,
                         _ => match self.ask_system(name, &all).await? {
                             Some(system) => system,
                             None => return Ok(None),
                         },
                     }
                 }
-                None if is_program => System::of_folder("pc"),
+                None if is_program => pc,
                 None => games.first().copied(),
             },
         };
-        let pc = System::of_folder("pc");
         let is_disk = |s: System| all.iter().any(|e| s.can_load(&e.name));
         let Some(system) = system.filter(|s| !is_whole(s) && (is_disk(*s) || Some(*s) != pc)) else {
             // For a system that takes it so, or one that can't do anything with what is in it.

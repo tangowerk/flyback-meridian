@@ -128,7 +128,7 @@ fn page(host: &str, path: &str) -> (u16, String, Vec<u8>) {
             <DownloadLinks><DownloadLink><Link>http://csdb.dk/getinternalfile.php/1/red.prg</Link><Status>Ok</Status></DownloadLink><DownloadLink><Link>ftp://files.example/red.d64</Link></DownloadLink></DownloadLinks></Release></CSDbData>"#),
         ("csdb.dk", "/getinternalfile.php/1/red.prg") => ok(b"RED"),
         ("club.example", "/list.txt") => ok(b"# ours\nCave | files/cave.zip | Kim | 1990 | 500 | CC0\nSong | song.mod\nDisk | disk.img\nStory | story.z5\nThing | thing.xyz\nTraps | traps.zip\nSlow | slow.prg\nUnknown | unknown.prg\n"),
-        ("club.example", "/files/cave.zip") => ok(&pack::zip(&[("CAVE.EXE", b"MZ"), ("CAVE.DAT", b"x")])),
+        ("club.example", "/files/cave.zip") => ok(&pack::zip(&[("CAVE.EXE", b"MZ"), ("CAVE.DAT", b"x"), ("TITLE.GIF", b"x")])),
         ("club.example", "/song.mod") => ok(b"MOD"),
         ("club.example", "/disk.img") => ok(b"DISK"),
         ("club.example", "/story.z5") => ok(b"Z5"),
