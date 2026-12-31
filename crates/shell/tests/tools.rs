@@ -102,6 +102,7 @@ fn patches() {
         ("echo 6772fc6e0a626c61750a | xxd -r -p > old; echo 6772fc6e0a726f7420e40a | xxd -r -p > new; diff -u old new > d; patch old d; cmp old new && od -An -tx1 old", "patching file old\n 67 72 fc 6e 0a 72 6f 74 20 e4 0a"),
         ("diff bin pic", "Binary files bin and pic differ"),
         ("printf '%s\\n' '--- /dev/null' '+++ a.txt' '@@ -0,0 +1 @@' '+x' > d; patch < d; head -n 1 a.txt", "patching file a.txt\na.txt is there already, and the diff would make it. Left as it is.\n1 out of 1 hunk ignored -- saving rejects to file a.txt.rej\napple 3 red"),
+        ("printf '%s\\n' '--- ' '+++ ' '*** ' 'Index: ' '@@ -1 +1 @@' '-apple 3 red' '+x' | patch -C a.txt; echo $?", "checking file a.txt\n0"),
         ("echo '@@ -1 +1 @@' | patch", "patch: the diff ends too early"),
         ("printf '%s\\n' '@@ -4000000000 +4000000000 @@' '-no' '+x' | patch a.txt; echo $?", "patching file a.txt\nHunk #1 FAILED at 4000000000.\n1 out of 1 hunk FAILED -- saving rejects to file a.txt.rej\n1"),
     ]);

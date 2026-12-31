@@ -133,7 +133,8 @@ impl Reader {
                 let name = if word == "--- " && at > 0 && self.starts(at - 1, "*** ") { 1 } else { name };
                 if self.starts(at, word) {
                     let text = self.text(at);
-                    let (file, time) = text[word.len()..].split_once('\t').unwrap_or((&text[word.len()..], ""));
+                    let named = text.get(word.len()..).unwrap_or_default();
+                    let (file, time) = named.split_once('\t').unwrap_or((named, ""));
                     self.dos = self.line(at).ends_with(b"\r\n");
                     if name < 2 {
                         // At the beginning of time: there was none.
