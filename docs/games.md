@@ -29,6 +29,18 @@ type `disk 2` in the shell. What was written to each of them is kept.
 
 What isn't in the font is written in plain letters: "Müde" becomes "Muede".
 
+## How exact the machines are
+
+Machines that were all alike are to be exact to the clock. Of those that were sold in many speeds no game expects that: they do what the real ones did, at full and even speed.
+
+| Machine | How it is made |
+|---|---|
+| C64, Amiga 500, NES, Vectrex | Cycle by cycle. Processor, picture and sound meet at the moment they did in the real one, so effects that depend on single cycles work. |
+| Neo Geo | By lines: each is drawn at once when it begins, and the two processors take turns. That is less exact. Whether a Pi 4 can do it cycle by cycle isn't known yet. |
+| PC, Macintosh | Not by cycles. The number of instructions is the clock, and timers, picture and sound follow it. Speed doesn't match any one model. |
+
+Exact is the aim, not a promise for each game: if one of the four at the top behaves otherwise than on the real machine, that is a fault, and worth an [issue](https://github.com/tangowerk/luneo-beam/issues).
+
 ## Playing
 
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
