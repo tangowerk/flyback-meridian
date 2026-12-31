@@ -249,7 +249,7 @@ impl Scsi {
     }
 
     pub fn write_fast(&mut self, v: u8, now: u64) -> Option<()> {
-        if !self.wants() || self.phase & 1 != 0 {
+        if !self.wants() || self.is_coming || self.phase & 1 != 0 {
             return None;
         }
         let before = self.phase;
@@ -346,7 +346,7 @@ impl Scsi {
                 self.soon(now, DONE);
             }
             0x12 => {
-                self.chosen = None;
+                (self.chosen, self.asked, self.is_moving) = (None, None, false);
                 self.phase = 0;
                 self.soon(now, GONE);
             }
@@ -378,6 +378,7 @@ impl Scsi {
         let there = self.drives.get(self.target as usize).is_some_and(Option::is_some);
         self.words.clear();
         self.data.clear();
+        (self.asked, self.is_moving, self.is_coming) = (None, false, false);
         if !there {
             (self.chosen, self.step) = (None, 0);
             self.later = Some((now + SHORT * 20, GONE));
