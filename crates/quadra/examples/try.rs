@@ -48,6 +48,7 @@ fn main() {
             q.answer(Some(data));
         }
     };
+    let mut sound = std::env::var("SOUND").ok().map(|f| std::io::BufWriter::new(std::fs::File::create(f).unwrap()));
     // DO="AT:WHAT;...", in order, AT in ms: go X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, insert, shot FILE.
     let todo = std::env::var("DO").unwrap_or_default();
     let mut todo: std::collections::VecDeque<(u64, &str)> = todo.split(';').filter_map(|s| s.trim().split_once(':')).map(|(at, what)| (at.parse().unwrap(), what)).collect();
@@ -106,6 +107,13 @@ fn main() {
                 }
                 "shot" => shot(&q, words[1]),
                 _ => panic!("{words:?}"),
+            }
+        }
+        // SOUND=FILE: all of it, 16 bits, two channels, 22257 Hz.
+        if let Some(f) = &mut sound {
+            use std::io::Write;
+            for v in q.cpu.bus.sound.out.drain(..).flatten() {
+                f.write_all(&v.to_le_bytes()).unwrap();
             }
         }
         for _ in 0..4 {

@@ -97,6 +97,10 @@ impl Sound {
                     self.last = [0x80; 2];
                     self.news = false;
                 }
+                // Whoever lets a queue interrupt that has room is told so at once: that is how the Sound Manager begins.
+                if matches!(at, 0x801 | 0xF09 | 0xF29) && self.is_playing() {
+                    self.news |= (0..2).any(|i| self.regs[0x709 + 0x20 * i] & 1 == 0 && self.queues[i].len() < HALF);
+                }
             }
         }
     }
