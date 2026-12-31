@@ -6,7 +6,7 @@ use crate::exceptions::Fault;
 use crate::float::{Exact, Float};
 use crate::fpu::{Fpu, Frame};
 use crate::memory::{self, Mmu};
-use crate::{Bus, Cpu, Flags, PC};
+use crate::{A7, Bus, Cpu, Flags, PC};
 
 kept!(Flags { n z v c x });
 kept!(Mmu { tc itt dtt urp srp mmusr });
@@ -27,6 +27,8 @@ impl<B: Bus> Cpu<B> {
     pub fn keep_state(&mut self, k: &mut Keeper) {
         // The codes in one way only, whatever they came from.
         self.set_ccr(self.ccr());
+        // The stack in use is a register; what is in its place here is of no use.
+        self.stacks[Self::stack_of(self.sr)] = self.r[A7];
         self.r.keep(k);
         self.f.keep(k);
         self.count.keep(k);

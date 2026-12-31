@@ -95,6 +95,26 @@ impl Random {
     }
 }
 
+/// The long form of an index: which parts there are, and whether another address is read on the way.
+fn full(r: &mut Random) -> Vec<u16> {
+    let (base, outer) = (1 + r.below(3) as u16, r.below(4) as u16);
+    let odd = r.below(20) == 0;
+    let (no_base, no_index) = (r.below(8) == 0, r.below(3) == 0);
+    let first = (r.next() as u16 & 0xFE00) | 0x100 | (no_base as u16) << 7 | (no_index as u16) << 6 | (odd as u16) << 3 | (base << 4) | (r.below(2) as u16) << 2 | outer;
+    let mut words = vec![first];
+    for (kind, far) in [(base, DATA), (outer, 0)] {
+        match kind {
+            2 => words.push((r.below(80) as i32 - 40) as u16),
+            3 => {
+                let n = far + r.below(0x400);
+                words.extend([(n >> 16) as u16, n as u16]);
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
 /// An operand: six bits, and the words behind them. `modes`: how many there are to choose from.
 fn operand(r: &mut Random, size: u32, modes: u32) -> (u16, Vec<u16>) {
     let reg = r.below(8) as u16;
@@ -113,7 +133,7 @@ fn operand(r: &mut Random, size: u32, modes: u32) -> (u16, Vec<u16>) {
     let long = |v: u32| vec![(v >> 16) as u16, v as u16];
     let more = match mode {
         5 => vec![short(r)],
-        6 if r.below(12) == 0 => vec![r.next() as u16 | 0x100, short(r), short(r)],
+        6 if r.below(3) == 0 => full(r),
         6 => vec![brief(r)],
         7 => {
             let kind = r.below(modes) as u16;
@@ -121,6 +141,7 @@ fn operand(r: &mut Random, size: u32, modes: u32) -> (u16, Vec<u16>) {
                 0 => vec![r.below(0x7000) as u16],
                 1 => long(r.address()),
                 2 => vec![short(r)],
+                3 if r.below(3) == 0 => full(r),
                 3 => vec![brief(r)],
                 _ if size == 2 => long(r.number()),
                 _ => vec![r.number() as u16],
@@ -141,7 +162,7 @@ fn instruction(r: &mut Random, len: u32) -> Vec<u16> {
         [&[first | ea][..], between, &more].concat()
     };
     let number = |r: &mut Random, size: u32| if size == 2 { let n = r.number(); vec![(n >> 16) as u16, n as u16] } else { vec![r.number() as u16] };
-    match r.below(64) {
+    match r.below(70) {
         0..12 => {
             // MOVE and MOVEA: the second operand has its halves the other way round.
             let (from, more) = operand(r, size, 5);
@@ -223,6 +244,22 @@ fn instruction(r: &mut Random, len: u32) -> Vec<u16> {
             4 => vec![0xA000 | r.next() as u16 & 0xFFF],
             _ => vec![0xF200, 0x4000 | r.next() as u16 & 0x1FFF],
         },
+        63 | 64 => vec![0xA000 | r.next() as u16 & 0xFFF],
+        65 => vec![0xB108 | reg | s | r.below(8) as u16],
+        66 => with(r, 0x40C0, 1, 2, &[]),
+        // Mostly the supervisor stays one, and mostly nothing is traced.
+        67 | 68 => {
+            let n = r.next() as u16 & 0x71F | r.one(&[0x2000, 0x2000, 0x2000, 0x2000, 0x3000, 0xA000, 0]);
+            match r.below(4) {
+                0 => vec![0x46FC, n],
+                1 => vec![0x007C, n & 0x271F],
+                2 => vec![0x027C, n | 0x2000],
+                _ => {
+                    let first = r.one(&[0x46C0, 0x46C0, 0x0A7C]);
+                    if first == 0x0A7C { vec![first, n & 0x71F] } else { with(r, first, 1, 5, &[]) }
+                }
+            }
+        }
         _ => vec![r.next() as u16],
     }
 }
@@ -236,7 +273,10 @@ fn machine(code: &[u16]) -> Cpu<Board> {
     for n in 2..256 {
         put(4 * n, &long(HANDLERS));
     }
-    // Every exception: ADDQ.L #1,$1000.W; LEA STACK,A7; begins again at the front.
+    // A-line: goes on behind it. ADDQ.L #2,(2,A7); RTE.
+    put(4 * 10, &long(HANDLERS + 0x100));
+    put(HANDLERS + 0x100, &[0x54AF, 2, 0x4E73]);
+    // Every other exception: ADDQ.L #1,$1000.W; LEA STACK,A7; begins again at the front.
     put(HANDLERS, &[&[0x52B8, 0x1000, 0x4FF9][..], &long(STACK), &[0x4EF9], &long(CODE)].concat());
     put(CODE, code);
     let mut r = Random(1);
@@ -304,7 +344,9 @@ fn compare(round: u64) -> (usize, usize) {
             break;
         }
     }
-    assert!(state(&mut one) == state(&mut other), "{round}: something inside");
+    let (a, b) = (state(&mut one), state(&mut other));
+    let wrong: Vec<_> = a.iter().zip(&b).enumerate().filter(|(_, (a, b))| a != b).take(8).collect();
+    assert!(a == b, "{round}: something inside, {wrong:x?} of {:x}\ncode {}", a.len(), show());
     made
 }
 

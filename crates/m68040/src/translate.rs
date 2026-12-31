@@ -13,9 +13,10 @@ use luneo_beam_jit::{Asm, Cond, Label, Reg, Shift, Size::*, ZR};
 
 use crate::blocks::{Ea, Op};
 use crate::decode::{AFTER, BEFORE, LONG, NOTHING};
-use crate::memory::{Entry, WRITE};
+use crate::exceptions::LINE_A;
+use crate::memory::{self, Entry, WRITE};
 use crate::ops::*;
-use crate::{A7, Bus, Cpu, Flags, PC, ZERO, native};
+use crate::{A7, Bus, Cpu, Flags, M, PC, S, ZERO, native};
 
 /// How code comes back, in register 0. In register 1: the place of the way out, or 0 (FOLLOW); the instruction (all that come after it).
 /// The time is over, at the beginning of the next block.
@@ -122,6 +123,12 @@ enum What {
     Bit(u8),
     MovemOut,
     MovemIn,
+    Cmpm,
+    /// A call of the Macintosh's system: an exception.
+    LineA,
+    FromSr,
+    /// ORI, ANDI, EORI; MOVE as something else.
+    ToSr(u8),
     Nop,
     /// Its function does it.
     Other,
@@ -141,11 +148,12 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
     let wide = if way == 3 { 1 } else { 2 };
     let of = |what, size| Insn { what, size };
     let other = of(Other, 2);
-    if o.a.kind == NOTHING || o.a.kind == FULL || o.b.kind == FULL {
-        return other;
+    if o.a.kind == NOTHING {
+        return if code >> 12 == 10 { of(LineA, 2) } else { other };
     }
     match code >> 12 {
         0 if code & 0x138 == 0x108 => other,
+        0 if matches!(code, 0x007C | 0x027C | 0x0A7C) => of(ToSr(match code >> 8 { 0 => OR, 2 => AND, _ => EOR }), 1),
         0 if code & 0x100 != 0 || high == 4 => of(Bit(size), 0),
         0 if size == 3 || high == 7 || code & 0x3F == 0x3C => other,
         0 => of(Alu([OR, AND, SUB, ADD, OR, EOR, CMP, CMP][high as usize]), size),
@@ -161,7 +169,9 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
             0x4E71 => of(Nop, 2),
             0x4E74 | 0x4E75 => of(Rts, 2),
             _ => match (high, size) {
-                (0..=3 | 5, 3) => other,
+                (0, 3) => of(FromSr, 1),
+                (3, 3) => of(ToSr(MOVE), 1),
+                (1..=2 | 5, 3) => other,
                 (1, _) => of(Clr, size),
                 (2, _) => of(Neg, size),
                 (3, _) => of(Not, size),
@@ -200,7 +210,8 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
         12 => of(Alu(AND), size),
         n @ (9 | 11 | 13) if matches!(way, 3 | 7) => of(AluA([SUB, CMP, ADD][(n as usize - 9) / 2]), wide),
         9 | 13 if way >= 4 && mode < 2 => other,
-        11 if way >= 4 && mode == 1 => other,
+        11 if way >= 4 && mode == 1 && o.a.reg == o.b.reg => other,
+        11 if way >= 4 && mode == 1 => of(Cmpm, size),
         11 if way >= 4 => of(Alu(EOR), size),
         n @ (9 | 11 | 13) => of(Alu([SUB, CMP, ADD][(n as usize - 9) / 2]), size),
         14 if size == 3 => other,
@@ -212,6 +223,9 @@ fn look<B: Bus>(o: &Op<B>) -> Insn {
         _ => other,
     }
 }
+
+/// Of [`ToSr`]: none of the calculations.
+const MOVE: u8 = 255;
 
 /// What somebody may ask for after an instruction.
 #[derive(Clone, Copy, Default)]
@@ -228,14 +242,14 @@ impl Insn {
     /// Its function may do it, or it isn't possible: the codes have to be as they were before it. Or it asks for them itself.
     fn asks<B: Bus>(&self, o: &Op<B>) -> bool {
         match self.what {
-            Lea | Nop => false,
-            Other | Pea | Jmp | Jsr | Rts | Bra | Bcc(_) | Dbcc(_) | Scc(_) | Link | Unlk | Bit(_) | MovemOut | MovemIn => true,
+            Nop => false,
+            LineA | FromSr | ToSr(_) | Other | Pea | Jmp | Jsr | Rts | Bra | Bcc(_) | Dbcc(_) | Scc(_) | Link | Unlk | Bit(_) | MovemOut | MovemIn => true,
             _ => is_memory(&o.a) || is_memory(&o.b),
         }
     }
 
     fn sets_codes(&self) -> bool {
-        matches!(self.what, Alu(_) | AluA(CMP) | Mov | Tst | Clr | Neg | Not | Shift(_) | Ext(_) | Swap | Mul(_))
+        matches!(self.what, Alu(_) | AluA(CMP) | Cmpm | Mov | Tst | Clr | Neg | Not | Shift(_) | Ext(_) | Swap | Mul(_))
     }
 
     fn sets_x<B: Bus>(&self, o: &Op<B>) -> bool {
@@ -262,6 +276,17 @@ struct Cold<B: Bus> {
     /// After it.
     fresh: Fresh,
     op: *const Op<B>,
+    /// Its function isn't enough: the interpreter goes on with it.
+    leaves: bool,
+}
+
+/// A place to write to that the table doesn't have: perhaps it is in a page with code, but beside it.
+struct Seek {
+    from: Label,
+    found: Label,
+    other: Label,
+    at: Reg,
+    bytes: u32,
 }
 
 /// A way out: a jump that `native.rs` changes when it knows where to.
@@ -283,6 +308,8 @@ pub(crate) struct Places {
     pub enter: usize,
     pub out: usize,
     pub whole: usize,
+    /// [`Seek`]'s part.
+    pub beside: usize,
     /// Of [`JUMPS`]: for each an address with a stamp, and where its code is.
     pub jumps: usize,
 }
@@ -301,8 +328,8 @@ pub(crate) struct Translator {
     a: Asm,
 }
 
-/// Everything that code of all blocks has in common, as places in it: the first three of [`Places`]. It will be at `at`.
-pub(crate) fn frame<B: Bus>(t: &mut Translator) -> [usize; 3] {
+/// Everything that code of all blocks has in common, as places in it: the first four of [`Places`]. `code`: the bits of `Code`, which stay where they are.
+pub(crate) fn frame<B: Bus>(t: &mut Translator, code: usize) -> [usize; 4] {
     t.a.clear();
     let a = &mut t.a;
     let saved = |i: u8| (Reg(19 + 2 * i), Reg(20 + 2 * i), 16 * i as isize);
@@ -338,7 +365,48 @@ pub(crate) fn frame<B: Bus>(t: &mut Translator) -> [usize; 3] {
     }
     a.add_num(X, ZR, ZR, FRAME);
     a.ret();
-    [enter, out, whole]
+    let beside = a.len();
+    beside_code(a, code);
+    [enter, out, whole, beside]
+}
+
+/// Register 3: an address, 2: how many bytes will be written there. Register 6 is 0 afterwards if nothing was decoded from them, and PLACE is where
+/// they are, as after `find`. Changes 1 to 3.
+fn beside_code(a: &mut Asm, code: usize) {
+    let (at, bytes, x6) = (Reg(3), Reg(2), X6);
+    let no = a.label();
+    a.ubfx(W, PLACE, at, 12, 8);
+    a.add_by(X, PLACE, PAGES, PLACE, Shift::Lsl(3));
+    a.ldr(3, x6, PLACE, memory::PLAIN * size_of::<Entry>());
+    a.sub(W, PLACE, at, x6);
+    a.add(W, PLACE, PLACE, bytes);
+    a.cmp_num(W, PLACE, 0xFFF);
+    a.b_if(Cond::Hi, no);
+    a.add_by(X, PLACE, at, x6, Shift::Lsr(32));
+    a.mov(W, PLACE, PLACE);
+    // All in one word of 64 bits, each bit for two bytes.
+    a.and_ones(x6, PLACE, 0, 7);
+    a.add(W, x6, x6, bytes);
+    a.cmp_num(W, x6, 128);
+    a.b_if(Cond::Hi, no);
+    a.and_ones(at, PLACE, 0, 1);
+    a.add(W, bytes, bytes, at);
+    a.add_num(W, bytes, bytes, 1);
+    a.lsr_num(W, bytes, bytes, 1);
+    a.mov_num(X, x6, code as u64);
+    a.lsr_num(W, at, PLACE, 7);
+    a.add_by(X, x6, x6, at, Shift::Lsl(3));
+    a.ldr(3, x6, x6, 0);
+    a.lsr_num(W, at, PLACE, 1);
+    a.lsr(X, x6, x6, at);
+    a.mov_num(X, at, 1);
+    a.lsl(X, at, at, bytes);
+    a.sub_num(X, at, at, 1);
+    a.and(X, x6, x6, at);
+    a.ret();
+    a.place(no);
+    a.mov_num(W, x6, 1);
+    a.ret();
 }
 
 const F_N: usize = offset_of!(Flags, n);
@@ -416,7 +484,7 @@ impl Translator {
     /// `ops`: all of the block, which lies at `place` in `Cpu::mem` and has `len` bytes. `here`: where the code will be.
     pub fn block<B: Bus>(&mut self, ops: &[Op<B>], place: u32, len: u32, places: Places, here: usize) -> Made {
         self.a.clear();
-        let mut one = One { a: &mut self.a, state: State::Held, fresh: Fresh::No, used: None, cold: Vec::new(), exits: Vec::new(), places, here, place };
+        let mut one = One { a: &mut self.a, state: State::Held, fresh: Fresh::No, used: None, cold: Vec::new(), seeks: Vec::new(), exits: Vec::new(), places, here, place };
         one.block(ops, len)
     }
 }
@@ -429,6 +497,7 @@ struct One<'a, B: Bus> {
     /// If the instruction may need its function: where that is.
     used: Option<Label>,
     cold: Vec<Cold<B>>,
+    seeks: Vec<Seek>,
     exits: Vec<Exit>,
     places: Places,
     here: usize,
@@ -481,10 +550,22 @@ impl<B: Bus> One<'_, B> {
     }
 
     fn cold_ones(&mut self) {
+        for seek in core::mem::take(&mut self.seeks) {
+            self.a.place(seek.from);
+            self.a.mov(W, Reg(3), seek.at);
+            self.a.mov_num(W, Reg(2), seek.bytes as u64);
+            self.a.bl_far(self.here, self.places.beside);
+            self.a.cbz(X, X6, seek.found);
+            self.a.b(seek.other);
+        }
         for cold in core::mem::take(&mut self.cold) {
             self.a.place(cold.from);
             self.state = cold.state;
             self.settle();
+            if cold.leaves {
+                self.leave(PLAIN, cold.op as usize);
+                continue;
+            }
             self.call_whole(cold.op);
             match cold.fresh {
                 Fresh::No => {}
@@ -605,22 +686,35 @@ impl<B: Bus> One<'_, B> {
             PRE => e.disp.wrapping_neg(),
             _ => e.disp,
         };
-        debug_assert!(e.how & (BEFORE | AFTER) == 0);
-        let mut at = base;
-        if e.kind == INDEX && e.index as usize != ZERO {
-            let (index, by) = (guest(e.index), e.how & 3);
-            let base = at.unwrap_or(ZR);
-            if e.how & LONG != 0 {
-                self.a.add_by(W, free, base, index, Shift::Lsl(by));
-            } else if base == ZR {
-                // There it would be the stack pointer.
+        let has_index = matches!(e.kind, INDEX | FULL) && e.index as usize != ZERO;
+        let first = if has_index && (e.kind == INDEX || e.how & BEFORE != 0) { self.add_index(base, e, free) } else { base };
+        let at = self.and_disp(first, disp, free);
+        if e.kind != FULL {
+            return at;
+        }
+        // Another address is there.
+        self.find(at, 4, false);
+        self.fetch(free, 2);
+        if has_index && e.how & AFTER != 0 {
+            self.add_index(Some(free), e, free);
+        }
+        self.and_disp(Some(free), e.outer, free)
+    }
+
+    fn add_index(&mut self, base: Option<Reg>, e: &Ea, free: Reg) -> Option<Reg> {
+        let (index, by) = (guest(e.index), e.how & 3);
+        match base {
+            _ if e.how & LONG != 0 => self.a.add_by(W, free, base.unwrap_or(ZR), index, Shift::Lsl(by)),
+            Some(base) => self.a.add_half(free, base, index, by),
+            None => {
                 self.a.sbfx(W, free, index, 0, 16);
                 self.a.lsl_num(W, free, free, by);
-            } else {
-                self.a.add_half(free, base, index, by);
             }
-            at = Some(free);
         }
+        Some(free)
+    }
+
+    fn and_disp(&mut self, at: Option<Reg>, disp: u32, free: Reg) -> Reg {
         match at {
             None => {
                 self.a.mov_num(W, free, disp as u64);
@@ -636,7 +730,12 @@ impl<B: Bus> One<'_, B> {
 
     /// PLACE becomes where that is in `Cpu::mem`: so many bytes in one page. All else is for the instruction's function.
     fn find(&mut self, at: Reg, bytes: u32, write: bool) {
-        let cold = self.other_way();
+        let mut cold = self.other_way();
+        let found = self.a.label();
+        if write {
+            let from = self.a.label();
+            self.seeks.push(Seek { from, found, other: core::mem::replace(&mut cold, from), at, bytes });
+        }
         let (x2, x3) = (Reg(2), Reg(3));
         self.fresh = Fresh::No;
         self.a.ubfx(W, x3, at, 12, 8);
@@ -646,6 +745,7 @@ impl<B: Bus> One<'_, B> {
         self.a.cmp_num(W, x3, 0x1000 - bytes);
         self.a.b_if(Cond::Hi, cold);
         self.a.add_by(X, PLACE, at, x2, Shift::Lsr(32));
+        self.a.place(found);
     }
 
     fn other_way(&mut self) -> Label {
@@ -857,7 +957,7 @@ impl<B: Bus> One<'_, B> {
 
     /// True: the block is over, and goes on somewhere.
     fn one(&mut self, o: &Op<B>, i: &Insn, needs: Needs, is_last: bool) -> bool {
-        let ends = matches!(i.what, Jmp | Jsr | Rts | Bra | Bcc(_) | Dbcc(_));
+        let ends = matches!(i.what, Jmp | Jsr | Rts | Bra | Bcc(_) | Dbcc(_) | LineA | ToSr(_) | FromSr);
         if ends || matches!(i.what, Other | Scc(_) | Bit(_)) {
             self.settle();
         }
@@ -871,6 +971,15 @@ impl<B: Bus> One<'_, B> {
         match i.what {
             Other if is_last => {
                 self.leave(PLAIN, core::ptr::from_ref(o) as usize);
+                is_over = true;
+            }
+            LineA => {
+                self.line_a(o);
+                self.go_on(None);
+                is_over = true;
+            }
+            ToSr(f) => {
+                self.change_sr(o, f);
                 is_over = true;
             }
             Jmp | Jsr | Rts => {
@@ -910,7 +1019,7 @@ impl<B: Bus> One<'_, B> {
             if !matches!(i.what, Jmp | Jsr | Rts) {
                 self.a.place(next);
             }
-            self.cold.push(Cold { from, back: next, state: before, fresh: self.fresh, op: o });
+            self.cold.push(Cold { from, back: next, state: before, fresh: self.fresh, op: o, leaves: matches!(i.what, LineA | ToSr(_)) });
         } else if !matches!(i.what, Jmp | Jsr | Rts) {
             self.a.place(next);
         }
@@ -978,8 +1087,12 @@ impl<B: Bus> One<'_, B> {
                 self.set(o.b.reg, 2, v);
             }
             Lea => {
-                self.touch(o.b.reg);
-                let at = self.address(&o.a, guest(o.b.reg));
+                // If that isn't possible, the register is still as it was.
+                let is_far = o.a.kind == FULL;
+                if !is_far {
+                    self.touch(o.b.reg);
+                }
+                let at = self.address(&o.a, if is_far { X5 } else { guest(o.b.reg) });
                 self.set(o.b.reg, 2, In(at));
             }
             Pea => {
@@ -1078,8 +1191,127 @@ impl<B: Bus> One<'_, B> {
             Bit(f) => self.bit(o, f),
             MovemOut => self.movem_out(o, size),
             MovemIn => self.movem_in(o, size),
-            Jmp | Jsr | Rts | Bra | Bcc(_) | Dbcc(_) => {}
+            Cmpm => {
+                self.find(guest(o.a.reg), 1 << size, false);
+                self.fetch(VALUE, size);
+                self.find(guest(o.b.reg), 1 << size, false);
+                self.fetch(X5, size);
+                self.commit(&o.a);
+                self.commit(&o.b);
+                if needs.codes {
+                    self.sum(CMP, size, In(X5), In(VALUE), ZR, Needs { x: false, ..needs });
+                }
+            }
+            FromSr => {
+                self.a.ldr(1, X5, CPU, field!(sr));
+                self.supervisor(X5);
+                self.codes(VALUE);
+                self.a.orr(W, VALUE, VALUE, X5);
+                self.put(&o.b, 1, In(VALUE));
+            }
+            LineA | ToSr(_) | Jmp | Jsr | Rts | Bra | Bcc(_) | Dbcc(_) => {}
         }
+    }
+
+    /// Whoever isn't one goes the other way. In `sr`: the upper byte of the status register.
+    fn supervisor(&mut self, sr: Reg) {
+        let cold = self.other_way();
+        self.a.tbz(sr, S.trailing_zeros() as u8, cold);
+    }
+
+    /// X, N, Z, V and C as the 68040 has them. Changes X6. They must be in FL.
+    fn codes(&mut self, to: Reg) {
+        self.a.ubfx(W, to, FL, Z, 2);
+        self.a.bfi(W, to, FX, 2, 1);
+        for bit in [V, C] {
+            self.a.ubfx(W, X6, FL, bit, 1);
+            self.a.orr_by(W, to, X6, to, Shift::Lsl(1));
+        }
+    }
+
+    /// The exception: up to where PCR is its handler. Nothing is traced while code like this runs, so SR stays as it is.
+    fn line_a(&mut self, o: &Op<B>) {
+        let (x2, sp) = (Reg(2), guest(A7 as u8));
+        self.a.ldr(2, X5, CPU, field!(vbr));
+        self.a.add_num(W, X5, X5, (LINE_A as u32) << 2);
+        self.find(X5, 4, false);
+        self.fetch(X5, 2);
+        let cold = self.other_way();
+        self.a.tbnz(X5, 0, cold);
+        self.a.ldr(1, X30, CPU, field!(sr));
+        self.supervisor(X30);
+        self.a.sub_num(W, AT, sp, 8);
+        self.a.mov(W, VALUE, PLACE);
+        self.find(AT, 8, true);
+        // The handler's address was read too early if it is where this will be written.
+        self.a.sub(W, X30, VALUE, PLACE);
+        self.a.add_num(W, X30, X30, 3);
+        self.a.cmp_num(W, X30, 11);
+        self.a.b_if(Cond::Lo, cold);
+        // It has changed 30 if there is code beside.
+        self.a.ldr(1, X30, CPU, field!(sr));
+        self.codes(VALUE);
+        self.a.orr(W, VALUE, VALUE, X30);
+        // SR, the address, the kind.
+        self.a.add_num(W, x2, PCR, o.at as u32);
+        self.a.mov_num(W, X6, (LINE_A as u64) << 2);
+        self.a.bfi(X, X6, x2, 16, 32);
+        self.a.bfi(X, X6, VALUE, 48, 16);
+        self.a.rev(X, X6, X6);
+        self.a.str_at(3, X6, MEM, PLACE);
+        self.a.mov(W, sp, AT);
+        self.a.mov(W, PCR, X5);
+    }
+
+    /// To SR, as long as the stack stays the same one and nothing is to be traced.
+    fn change_sr(&mut self, o: &Op<B>, f: u8) {
+        self.a.ldr(1, X5, CPU, field!(sr));
+        self.supervisor(X5);
+        let e = &o.a;
+        match e.kind {
+            IMM => self.a.mov_num(W, VALUE, e.disp as u64),
+            REG => self.a.mov(W, VALUE, guest(e.reg)),
+            _ => {
+                let at = self.address(e, AT);
+                self.find(at, 2, false);
+                self.fetch(VALUE, 1);
+            }
+        }
+        if f != MOVE {
+            self.codes(AT);
+            self.a.orr(W, AT, AT, X5);
+            self.mix(f, AT, In(VALUE), VALUE);
+        }
+        const SAME: u16 = 0xC000 | S | M;
+        let cold = self.other_way();
+        self.a.eor(W, X6, VALUE, X5);
+        self.a.and_ones(X6, X6, 12, 4);
+        const { assert!(SAME == 0xF000) };
+        self.a.cbnz(W, X6, cold);
+        self.commit(e);
+        // 0xF700
+        self.a.and_ones(X5, VALUE, 8, 8);
+        self.a.bfi(W, X5, ZR, 11, 1);
+        self.a.str(1, X5, CPU, field!(sr));
+        self.a.ubfx(W, FL, VALUE, 2, 2);
+        self.a.lsl_num(W, FL, FL, Z);
+        for (from, to) in [(0, C), (1, V)] {
+            self.a.ubfx(W, X6, VALUE, from, 1);
+            self.a.bfi(W, FL, X6, to, 1);
+        }
+        self.a.ubfx(W, FX, VALUE, 4, 1);
+        self.a.add_num(W, PCR, PCR, o.next as u32);
+        // An interrupt may be allowed now.
+        let look = self.a.label();
+        self.a.ldr(0, X6, CPU, field!(level));
+        self.a.ubfx(W, X5, X5, 8, 3);
+        self.a.cmp(W, X6, X5);
+        self.a.b_if(Cond::Hi, look);
+        self.a.ldr(0, X6, CPU, field!(nmi));
+        self.a.cbnz(W, X6, look);
+        self.go_on(Some(self.place.wrapping_add(o.next as u32)));
+        self.a.place(look);
+        self.leave(OVER, 0);
     }
 
     /// To a register or to memory.

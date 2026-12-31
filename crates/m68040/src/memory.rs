@@ -17,12 +17,12 @@ pub enum Map {
     Bus,
 }
 
-/// One for each of 256 pages: reading and writing, supervisor and user.
-const PLAIN: usize = 1024;
-/// And twice more: pages with code, where every write has to be looked at.
-pub(crate) const ENTRIES: usize = PLAIN + 512;
-pub(crate) const USER: usize = 512;
+/// One for each of 256 pages, three times: for reading, for writing, and for writing where there is code, so that every write has to be looked
+/// at. All that for the supervisor, and then for the user.
 pub(crate) const WRITE: usize = 256;
+pub(crate) const PLAIN: usize = 512;
+pub(crate) const USER: usize = 768;
+pub(crate) const ENTRIES: usize = 2 * USER;
 
 /// Translated code reads both at once: the page is the lower half.
 #[derive(Clone, Copy)]
@@ -349,7 +349,7 @@ impl<B: Bus> Cpu<B> {
     #[inline(never)]
     pub(crate) fn slow_store(&mut self, at: u32, size: u8, value: u32, user: bool) -> Done {
         let (bytes, space) = (1u32 << size, Space { user, code: false });
-        let beside = if user { PLAIN + USER / 2 } else { PLAIN };
+        let beside = if user { USER + PLAIN } else { PLAIN };
         if let Some(place) = self.known(at, bytes, beside) {
             return self.write_plain(place as u32, size, value);
         }

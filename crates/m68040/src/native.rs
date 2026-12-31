@@ -32,6 +32,8 @@ struct Head {
 pub(crate) struct Native {
     zone: Zone,
     at: Places,
+    /// Where the bits of `Code` are.
+    code: usize,
     hot: u16,
     /// One for each block.
     heads: Vec<Head>,
@@ -50,8 +52,8 @@ pub(crate) struct Back {
 }
 
 impl Native {
-    pub fn new<B: Bus>(zone: Zone) -> Self {
-        let mut new = Self { zone, at: Places::default(), hot: HOT, heads: Vec::new(), translator: Translator::default(), age: 0, links: 0 };
+    pub fn new<B: Bus>(zone: Zone, code: usize) -> Self {
+        let mut new = Self { zone, at: Places::default(), code, hot: HOT, heads: Vec::new(), translator: Translator::default(), age: 0, links: 0 };
         new.empty::<B>();
         new
     }
@@ -60,11 +62,11 @@ impl Native {
     fn empty<B: Bus>(&mut self) {
         self.zone.clear();
         self.age = self.age.wrapping_add(1);
-        let places = translate::frame::<B>(&mut self.translator);
+        let places = translate::frame::<B>(&mut self.translator, self.code);
         let at = self.zone.put(self.translator.asm()).expect("a zone is larger than this");
-        let [enter, out, whole] = places.map(|p| at + 4 * p);
+        let [enter, out, whole, beside] = places.map(|p| at + 4 * p);
         let jumps = self.zone.data(2 * JUMPS).expect("and than this");
-        self.at = Places { enter, out, whole, jumps };
+        self.at = Places { enter, out, whole, beside, jumps };
     }
 
     pub fn into_zone(self) -> Zone {
@@ -116,7 +118,7 @@ impl Native {
 impl<B: Bus> Cpu<B> {
     /// From now on blocks that run often are translated, into this memory. The results are the same.
     pub fn translate_into(&mut self, zone: Zone) {
-        self.blocks = Blocks::with(Native::new::<B>(zone));
+        self.blocks = Blocks::with(Native::new::<B>(zone, self.code.place()));
     }
 
     /// Interprets from now on, and gives that memory back.

@@ -149,6 +149,11 @@ impl Code {
         Self { bits: vec![0; parts], parts: vec![NONE; parts], pages: vec![0; bytes.div_ceil(0x1000)], epoch: 1, written: Vec::new() }
     }
 
+    /// Where the bits are: they never move.
+    pub fn place(&self) -> usize {
+        self.bits.as_ptr() as usize
+    }
+
     pub fn new_epoch(&mut self) {
         self.epoch = self.epoch.wrapping_add(1);
     }
