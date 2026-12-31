@@ -3,12 +3,12 @@ resolver = "3"
 members = [
     "crates/a500", "crates/app", "crates/beam", "crates/control", "crates/damage",
     "crates/badline-core", "crates/beam-app", "crates/bluetooth", "crates/classic", "crates/emu", "crates/emu-check", "crates/files", "crates/games", "crates/gpu", "crates/grow", "crates/heap", "crates/intro", "crates/jit", "crates/keep", "crates/m68040", "crates/mcp", "crates/memory", "crates/menu", "crates/modem", "crates/neogeo", "crates/nes", "crates/net", "crates/opl3", "crates/pc", "crates/pc486", "crates/pictures", "crates/post", "crates/process", "crates/proto", "crates/quadra", "crates/record", "crates/remote", "crates/ringlet", "crates/signal", "crates/vectrex", "crates/video",
-    "crates/saver", "crates/saves", "crates/scene", "crates/secure", "crates/sftp", "crates/shell", "crates/smb", "crates/storage", "crates/story", "crates/synth", "crates/systems", "crates/term", "crates/tls", "crates/tty",
+    "crates/saver", "crates/saves", "crates/scene", "crates/secure", "crates/sftp", "crates/shadow", "crates/shell", "crates/smb", "crates/storage", "crates/story", "crates/synth", "crates/systems", "crates/term", "crates/tls", "crates/tty",
     "crates/tool", "crates/tune", "crates/update", "crates/usb", "crates/web", "crates/ym2610", "crates/zip", "crates/z80",
 ]
 # Only builds for aarch64-unknown-none, with a profile of its own (scripts/build.sh).
 # vendor: other people's code with changes of ours, see the README there.
-exclude = ["crates/apps", "crates/commands", "crates/https", "crates/kernel", "examples", "vendor"]
+exclude = ["crates/apps", "crates/commands", "crates/https", "crates/kernel", "examples", "fan", "vendor"]
 
 [workspace.package]
 version = "0.2.0"
