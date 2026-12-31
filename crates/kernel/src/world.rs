@@ -1476,6 +1476,7 @@ impl Test {
     pub fn poll(&mut self, new: Option<String>, w: &mut Turn) {
         use crate::println;
         if let Some(line) = new {
+            crate::card::LATE.store(0, core::sync::atomic::Ordering::Relaxed);
             // A packet may come twice.
             (self.line, self.longest, self.turns) = (Some(line), 0, 0);
             self.bench = Default::default();
@@ -1692,6 +1693,12 @@ impl Test {
             }
             // `on`: something changes on the card before every piece that is loaded. The answer is how often it was until now.
             "restless" => Poll::Ready(Ok(crate::card::RESTLESS.swap((path == "on").into(), core::sync::atomic::Ordering::Relaxed).saturating_sub(1).to_string())),
+            // Until something else is asked: this wants to know something in every turn, and turns that change a disk take so many ms more.
+            "late" => {
+                crate::card::LATE.store(from as u32, core::sync::atomic::Ordering::Relaxed);
+                _ = w.entry(path);
+                Poll::Pending
+            }
             // The card's line has a fault, so many steps from now.
             "stumble" => {
                 crate::sd::STUMBLE.store(path.parse().unwrap_or(1), core::sync::atomic::Ordering::Relaxed);

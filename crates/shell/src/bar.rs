@@ -215,6 +215,11 @@ impl Shell {
         core::mem::take(&mut self.bar.ran)
     }
 
+    /// The last thing that a command has complained about on the screen, once.
+    pub fn take_complaint(&mut self) -> Option<String> {
+        self.port.borrow_mut().complaint.take()
+    }
+
     /// A page was chosen, and the keys go on to it.
     pub fn waits_for_page(&self) -> bool {
         self.bar.page.is_some()

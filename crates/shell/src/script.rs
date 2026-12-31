@@ -515,7 +515,9 @@ impl Env {
                 ctx.out(Out::Lines(lines));
             }
             _ => {
-                self.port.borrow_mut().complained = true;
+                let mut port = self.port.borrow_mut();
+                (port.complained, port.complaint) = (true, lines.last().map(text::flat));
+                drop(port);
                 ctx.out(Out::Lines(lines));
             }
         }

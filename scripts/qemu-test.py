@@ -2817,6 +2817,16 @@ def one_disk(two):
             turned(wait, answered, "longest turn until the home is there")
             plays(wait, port, 15, 25)
             line(port, f"bootdisk {system}")
+            # A busy computer may stop QEMU for a moment, and a turn takes longer than anybody waits for whoever is late: from where the files get
+            # their names on each one does, and somebody else always wants something of the same disk.
+            assert wait("STOP: done", timeout=patience), "it never reads again what it has written"
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(f"LB-ASK late|/usb/{system}/none|250".encode(), ("127.0.0.1", port))
+            end = time.monotonic() + patience
+            while not (over := re.search(r"^shell: no: .*|^sound: done", wait.log()[wait.log().rindex("STOP: done"):], re.M)):
+                assert time.monotonic() < end, "bootdisk doesn't end"
+                time.sleep(0.2)
+            assert over[0].startswith("sound"), over[0]
             by(answered, f"entry|/usb/{system}/start4.elf", "Ok(")
             by(answered, f"settle|/usb/{system}/start4.elf", "Ok(")
             quiet(answered)

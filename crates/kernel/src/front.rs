@@ -182,6 +182,10 @@ impl Front {
         self.shell.set_rows(rows.0, rows.1);
         let mut world = osd.world(User::Shell, shelf, audio);
         self.shell.turn(&mut world, columns);
+        // What a person reads on the screen, a test has only here. Not in other kernels: names of files are in it.
+        if cfg!(feature = "test-keys") && let Some(why) = self.shell.take_complaint() {
+            println!("shell: no: {why}");
+        }
         if self.shell.take_ran() {
             (self.started, self.awake, self.used, self.intro) = (true, true, now, false);
         }

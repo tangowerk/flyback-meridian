@@ -1085,10 +1085,20 @@ impl Shelf {
                 );
             }
         }
+        #[cfg(feature = "test-keys")]
+        self.be_late();
         self.settle();
         self.poll_apps();
         self.poll_sticks();
         None
+    }
+
+    #[cfg(feature = "test-keys")]
+    fn be_late(&self) {
+        let end = time::micros() + u64::from(LATE.load(core::sync::atomic::Ordering::Relaxed)) * 1000;
+        if self.tree.as_ref().is_some_and(|t| t.is_changing()) || self.sticks.mounts.borrow().iter().any(|m| m.files.is_changing()) {
+            while time::micros() < end {}
+        }
     }
 
     /// Whether it is built in, or there is a file with it.
@@ -1340,8 +1350,12 @@ impl Shelf {
         let now = time::micros();
         self.stick_users.retain(|u| self.sticks.mounts.borrow().iter().any(|m| m.mount == u.0));
         for m in self.sticks.mounts.borrow_mut().iter_mut().filter(|m| m.files.is_changing() && !m.files.is_tidying()) {
-            if self.stick_users.iter().any(|u| u.0 == m.mount && now > u.2 + LEFT_US) {
+            if let Some(user) = self.stick_users.iter_mut().find(|u| u.0 == m.mount && now > u.2 + LEFT_US) {
                 m.files.go_on();
+                if !m.files.is_changing() {
+                    // The answer waits for as long again.
+                    user.2 = time::micros();
+                }
             }
         }
         // A folder with thousands of games takes a turn of some ms: not while somebody plays.
@@ -1613,6 +1627,9 @@ impl Shelf {
 /// For tests, if it isn't 0: something else on the card changes before every piece that is loaded, and this grows.
 #[cfg(feature = "test-keys")]
 pub static RESTLESS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// For tests: a turn that begins while a stick or the card changes takes so many ms longer.
+#[cfg(feature = "test-keys")]
+pub static LATE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 pub type GamesError = luneo_beam_games::Error<Trouble>;
 
