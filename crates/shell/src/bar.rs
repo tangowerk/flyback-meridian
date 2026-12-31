@@ -621,6 +621,10 @@ impl Shell {
                         l.sheet(name, sheet);
                     }
                 }
+                if let Some(s) = world.setting("show-mode") {
+                    let entry = l.line("Tell a new mode", format!("set show-mode {}", if s.value == 0 { "on" } else { "off" }));
+                    (entry.note, entry.is_on) = ("3 s".into(), s.value != 0);
+                }
             }
             Menu::Apps => {
                 let menus = world.menus();

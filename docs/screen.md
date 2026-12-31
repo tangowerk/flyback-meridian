@@ -10,7 +10,7 @@ that is pushed on at the upper edge. A game stands still as long.
 | *Beam* | about, help, sound with test tones, USB disks, what the controllers send, diagnostics, a lag test, the system (mode at the start, output, processor, the kernel before), whether `autoexec.sh` runs, restart |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line |
-| *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images |
+| *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images, whether a new mode is told |
 | *Apps* | games, apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what else is open |
 | the program in front | go on, states, joystick port, reset, end, fast forward and back, disks, its settings, its controller |
 
@@ -38,6 +38,17 @@ effects and where the sound goes are for HDMI.
 
 Over SCART there are 240p, 288p, 480i and 576i with 720 pixels a line, 240p and 288p with 256 and 320, and 240p with 384; and each imitated machine has [a signal of its own](games.md#the-picture). Over HDMI there are 480p60, 576p50, 720p50 and 720p60.
 *View*, *Mode* changes it; `# start 480i60` in `config.txt` or *System*, *Start* in the menu says with which one Beam begins.
+
+When the mode has changed, two lines in the upper right corner say for three seconds which one it is now, whoever changed it: a game, an app, the menu, the shell or a PC.
+
+```
+720 x 576 interlaced
+50 Hz  15.6 kHz  PAL
+```
+
+That is the picture's size, how often it (interlaced: each half of it) comes in a second, how many lines the TV set draws in a second, and which standard that is; signals of arcade boards are neither PAL nor NTSC. Over HDMI it is
+the size and the rate. The time begins a second after the picture is there, as a tube needs a moment. A program that changes fast is told of once, when it has come to rest for four seconds. The menu, the volume and questions go first. *Tell a new mode* in the menu
+*View* or `set show-mode off` switches it off.
 
 A signal that could harm a TV set is refused, and each one is measured before it gets to the pins.
 

@@ -813,6 +813,13 @@ impl Osd {
             picture.release(display);
             facts.mode = display.mode();
         }
+        if self.menu.follow_mode(display.mode(), !display.is_changing(), self.is_used(), now) {
+            self.refresh = 0;
+            if let Some(mode) = self.menu.told_mode() {
+                let [size, signal] = luneo_beam_menu::mode_words(mode).map(|t| String::from_utf8_lossy(t.bytes()).into_owned());
+                println!("told: {size}, {signal}");
+            }
+        }
         self.draw(display, &facts);
         self.save(shelf);
         drop(seats);
