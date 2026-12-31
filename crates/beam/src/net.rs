@@ -45,6 +45,9 @@ pub enum Way {
     Tls { to: SocketAddrV4, host: String },
     /// The same for what isn't the web, such as news and IRC.
     Private { to: SocketAddrV4, host: String },
+    /// TLS with somebody whose certificate nobody vouches for (Gemini). The first 32 bytes that come are its fingerprint (SHA-256): whoever has the line
+    /// compares them with those of the last time, before anything is sent.
+    Trust { to: SocketAddrV4, host: String },
     Ssh { to: SocketAddrV4, host: String, user: String, command: Option<String>, term: String, size: (u16, u16) },
     /// The files there, by SFTP, over SSH.
     Files { to: SocketAddrV4, host: String, user: String },

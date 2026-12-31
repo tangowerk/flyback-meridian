@@ -16,6 +16,7 @@ mod bytes;
 mod cable;
 mod calc;
 mod call;
+mod commander;
 mod commands;
 mod complete;
 mod dial;
@@ -27,6 +28,7 @@ mod fetch;
 mod filters;
 mod format;
 mod ftp;
+mod gemini;
 mod gopher;
 mod grep;
 mod hdimage;
@@ -362,7 +364,7 @@ impl Shell {
             self.held = Some(self.port.borrow().now);
             return;
         }
-        if !matches!(button, Button::Ok | Button::Back) {
+        if !matches!(button, Button::Ok | Button::Back | Button::More) {
             self.keyboard.hold(Held::Button(button));
         }
         self.push(button);
@@ -389,7 +391,11 @@ impl Shell {
     /// Letters in a line and lines of the terminal of somebody elsewhere who sees the same. Without one nobody is left whom a line from
     /// there could ask: that ends as with Ctrl+C.
     pub fn set_terminal(&mut self, size: Option<(usize, usize)>) {
-        self.port.borrow_mut().terminal = size;
+        {
+            let port = &mut *self.port.borrow_mut();
+            port.terminal = size;
+            port.deserted &= size.is_none();
+        }
         if size.is_some() || !self.job.as_ref().is_some_and(|j| j.far) {
             return;
         }
@@ -402,6 +408,7 @@ impl Shell {
             self.waiting = others;
         } else {
             let mut port = self.port.borrow_mut();
+            port.deserted = true;
             if let Some(pager) = &mut port.pager {
                 pager.leave();
             }
@@ -771,7 +778,8 @@ impl Shell {
                 self.finish(result);
             }
         }
-        if let Some(event) = self.event.take() {
+        let own = self.port.borrow_mut().event.take().filter(|_| self.job.as_ref().is_some_and(|j| !j.far && !j.elsewhere));
+        if let Some(event) = self.event.take().or(own) {
             world.sound(event, false);
         }
         if let Some(flow) = &mut self.tidy
@@ -952,6 +960,9 @@ impl Shell {
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
         }
         self.answers.finish(job.id, job.lead, self.editor.is_empty());
+        for line in core::mem::take(&mut self.port.borrow_mut().follow).into_iter().rev() {
+            self.waiting.push_front(Waiting { line, origin: None, lead: false, elsewhere: false, far: job.far, startup: false });
+        }
         self.clean_up();
         self.look_again = true;
         self.listing = None;
@@ -966,6 +977,7 @@ impl Shell {
         port.failure = None;
         (port.complained, port.since) = (false, 0);
         port.answer = None;
+        port.deserted = false;
         port.optional = false;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
@@ -1280,6 +1292,10 @@ impl Shell {
     }
 
     fn push(&mut self, button: Button) {
+        let has_files = self.port.borrow().call.as_ref().is_some_and(|c| c.is_files);
+        if matches!(button, Button::Mark | Button::More) && (!has_files || self.is_bar_open() || self.waits_for_page()) {
+            return;
+        }
         if self.is_bar_open() || self.waits_for_page() {
             return self.press(match button {
                 Button::Up => Key::Up { shift: false },
@@ -1290,6 +1306,7 @@ impl Shell {
                 Button::PageDown => Key::PageDown,
                 Button::Ok => Key::Enter,
                 Button::Back => Key::Escape,
+                Button::Mark | Button::More => return,
             });
         }
         if self.transcript().starting {
@@ -1324,6 +1341,7 @@ impl Shell {
             Button::Right => self.edit(Key::Right { word: false }),
             Button::PageUp => self.page(true),
             Button::PageDown => self.page(false),
+            Button::Mark | Button::More => (),
             Button::Ok | Button::Back => self.enter(true),
         }
         self.sync();
@@ -1333,7 +1351,12 @@ impl Shell {
         if phone::skip(&mut self.port.borrow_mut()) {
             return;
         }
+        let has_files = !self.answers.is_question() && self.port.borrow().call.as_ref().is_some_and(|c| c.is_files);
         let key = match button {
+            // The shoulders: a pad has left and right for a page.
+            Button::PageUp | Button::PageDown if has_files => Key::Tab { back: false },
+            Button::Mark => Key::Insert,
+            Button::More => Key::F(9),
             Button::Up => Key::Up { shift: false },
             Button::Down => Key::Down { shift: false },
             Button::Left => Key::Left { word: false },

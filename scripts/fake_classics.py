@@ -228,6 +228,46 @@ class Gopher:
     host = "192.168.7.9"
 
 
+class Gemini:
+    """Without TLS, which a test adds (`tls`: a context). Pages with links of all kinds, questions, places that lead on, and faults."""
+
+    def __init__(self, tls=None):
+        self.said, self.tls = [], tls
+
+    def __call__(self, line):
+        if self.tls:
+            line = self.tls.wrap_socket(line, server_side=True)
+        try:
+            self.serve(line)
+        finally:
+            if self.tls:
+                line.unwrap()
+
+    def serve(self, line):
+        asked = line.makefile("rb").readline().rstrip(b"\r\n").decode()
+        self.said.append(asked)
+        way = "/" + asked.partition("://")[2].partition("/")[2]
+        page = {
+            "/": "# A \x1b[31mcapsule\r\n\r\nWelcome to a place that only exists for tests. Each paragraph is one long line here, and the screen breaks it.\r\nThis one stays apart.\r\n\r\n=> about.gmi About this place\r\n"
+                 "=> /ask Asks for a word\n=> /pin Asks for a secret\n=> /old It has moved\n=> /circle Leads in circles\n=> /home Leads to a printer at home\n=> /web Leads into the web\n"
+                 "=> light.png A picture\n=> all.zip A file\n=> https://www.example.org/ The web\n=> gopher://192.168.7.9/ Gopher\n=> /gone Nothing\n=> /who Wants to know who you are\n"
+                 "## More\n* one\n* two\n> Somebody said that.\n```\n  /\\_/\\   ( drawn )\n```\n",
+            "/about.gmi": "# About\n=> . Back to the beginning\n",
+            "/text": "",
+        }.get(way.partition("?")[0])
+        if way.startswith("/ask?") or way.startswith("/pin?"):
+            line.sendall(f"20 text/plain\r\nYou said {way[5:]}\r\n".encode())
+        elif page is not None:
+            line.sendall(b"20 text/gemini; lang=en\r\n" + page.encode())
+        elif way == "/light.png":
+            line.sendall(b"20 image/png\r\n" + PNG)
+        elif way == "/all.zip":
+            line.sendall(b"20 application/zip\r\n" + BIG)
+        else:
+            line.sendall({"/ask": "10 Which word?", "/pin": "11 Which number?", "/old": "31 about.gmi", "/circle": "30 /circle", "/home": "30 gemini://192.168.7.1/", "/web": "30 https://www.example.org/", "/who": "60 Who are you?",
+                          "/rubbish": "HTTP/1.1 400 Bad Request"}.get(way, "51 Not \x1b[2Jhere").encode() + b"\r\n")
+
+
 class Nntp:
     """Groups for kim (password secret) and everybody; `private.group` wants a name, `test.slow` hangs up after each article list."""
 
@@ -462,7 +502,7 @@ def tftp(port=0):
     return listener.getsockname()[1]
 
 
-SERVERS = {"finger": lambda: finger, "whois": Whois, "irc": Irc, "ftp": Ftp, "gopher": Gopher, "nntp": Nntp}
+SERVERS = {"finger": lambda: finger, "whois": Whois, "irc": Irc, "ftp": Ftp, "gopher": Gopher, "gemini": Gemini, "nntp": Nntp}
 
 
 def start(ports=None, **own):

@@ -39,7 +39,7 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 Options are the usual ones, not all: `help sort` tells which.
 
 - `scp` knows `-r`, `-P` and `-q`; it asks before it replaces a file here, and doesn't go from one other computer to another.
-- `gopher` has the keys of a browser, not those of the old client; `-p` is for scripts.
+- `gopher` and `gemini` have the keys of a browser, not those of the old clients; `-p` is for scripts.
 - `finger` only asks other computers: nobody is logged in here. `whois` knows only `-h`, `tftp` only one file in a line.
 - `ftp` is always passive and has no TLS, no macros and no `~/.netrc`; `-u` brings files, as in BSD.
 - `curl` and `wget` know http, https and ftp, and the options that scripts use most (not `-k`: a wrong certificate is always a no); `curl` ends with the codes it has elsewhere.

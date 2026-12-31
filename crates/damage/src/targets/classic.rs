@@ -2,11 +2,12 @@
 
 use super::{Input, KB, MB, pieces};
 use crate::Target;
-use luneo_beam_classic::{Lines, flow, ftp, gopher, irc, mime, nntp, text, tftp, whois};
+use luneo_beam_classic::{Lines, flow, ftp, gemini, gopher, irc, mime, nntp, text, tftp, whois};
 
 pub const ALL: &[Target] = &[
     Target { name: "ftp", seeds: transfers, run: transfer, longest: 40 * KB, memory: 2 * MB, cases: 6000 },
     Target { name: "gopher", seeds: burrows, run: burrow, longest: 20 * KB, memory: 4 * MB, cases: 6000 },
+    Target { name: "gemini", seeds: capsules, run: capsule, longest: 20 * KB, memory: 4 * MB, cases: 6000 },
     Target { name: "news", seeds: papers, run: paper, longest: 20 * KB, memory: 4 * MB, cases: 8000 },
     Target { name: "irc", seeds: talks, run: talk, longest: 20 * KB, memory: 4 * MB, cases: 6000 },
     Target { name: "tftp", seeds: packets, run: packet, longest: 2 * KB, memory: 64 * KB, cases: 6000 },
@@ -61,6 +62,43 @@ fn transfer(data: &[u8]) {
     }
     let mut ends = ftp::Ends::default();
     assert!(ends.here(list).len() <= list.len());
+}
+
+/// The first line, a page, and an address with a link on it.
+fn capsules() -> Vec<Vec<u8>> {
+    let page = b"# A \x1b[31mcapsule\r\nwords\r\n=> ../x/./y.gmi?a#b The next\n=>//b.example:1966\n=> gopher://a/0/t\n=> https://b/ Web\n* one\n> said\n```art\n  /\\_/\\\n```\n## B\n";
+    vec![pieces(&[b"20 text/gemini; lang=en\r\n", page, b"gemini://a.example:1965/x/y%20z?q", b"../b"]), pieces(&[b"31 /new\r\n", b"=> ?\n", b"gemini://a", b"?a b"])]
+}
+
+fn capsule(data: &[u8]) {
+    let mut input = Input(data);
+    let [first, page, address, link] = [0; 4].map(|_| input.piece());
+    if let Ok(Some((head, n))) = gemini::Head::read(first) {
+        assert!((10..70).contains(&head.code) && n <= first.len());
+        is_calm(&head.meta);
+    }
+    let Ok(from) = gopher::Address::parse(&String::from_utf8_lossy(address)) else { return };
+    let good = |a: &gopher::Address| {
+        if a.gemini {
+            let line = a.request().expect("a line");
+            assert!(line.len() <= 1026 && line.iter().filter(|b| b.is_ascii_control()).count() == 2 && line.is_ascii() && line.starts_with(b"gemini://"));
+            assert_eq!(gopher::Address::parse(&a.to_string()).as_ref(), Ok(a));
+        }
+        is_calm(&a.name());
+    };
+    good(&from);
+    if !from.gemini {
+        return;
+    }
+    let link = String::from_utf8_lossy(link);
+    gemini::join(&from, &link).iter().for_each(good);
+    gemini::with_answer(&from, &link).iter().for_each(good);
+    let items = gemini::page(page, &from);
+    assert!(items.len() <= gopher::MOST_ITEMS);
+    for item in &items {
+        is_calm(&item.name);
+        item.to.iter().for_each(good);
+    }
 }
 
 /// A menu or a text, an address, and how wide the screen is.

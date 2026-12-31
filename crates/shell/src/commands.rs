@@ -297,6 +297,13 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             Ok(crate::bc::bc(read_from(ctx, &args, input).await?, args.has('l')))
         }
+        "mc" => {
+            args.at_most(2)?;
+            let folders = args.words.into_iter().map(|w| w.text).collect();
+            // Large, and scripts within scripts have it on the stack.
+            Box::pin(crate::commander::run(ctx, folders)).await?;
+            Ok(none())
+        }
         "edit" | "vi" => {
             args.at_most(1)?;
             let name = args.words.first().ok_or_else(|| format!("{command}: which file? {}", args.usage()))?;
@@ -592,7 +599,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
         "finger" => crate::query::finger(ctx, &args.flags, args.words),
         "whois" => crate::query::whois(ctx, &args.flags, args.words),
-        "tftp" | "irc" | "news" | "gopher" | "ftp" => return classic(ctx, args, input).await,
+        "tftp" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return classic(ctx, args, input).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
@@ -1247,7 +1254,7 @@ async fn cd(ctx: &Ctx, args: Args) -> Res<Input> {
 const STICKS: &str = "/usb";
 
 /// The folders of all storage besides the card: on sticks, and in the network.
-async fn others(ctx: &Ctx) -> Vec<String> {
+pub(crate) async fn others(ctx: &Ctx) -> Vec<String> {
     let nets = crate::share::all(ctx).await.into_iter().map(|m| path::join(NET, &m.name));
     sticks(ctx).await.iter().map(|name| path::join(STICKS, name)).chain(nets).collect()
 }
@@ -1410,7 +1417,29 @@ pub(crate) struct Done {
     pub answers: Option<Answers>,
     /// Reads what was written before the original goes.
     pub check: bool,
+    /// Whoever copies stays when something doesn't work, and can say what is to be done.
+    pub fresh: Option<Fresh>,
 }
+
+/// What was copied since the disk said the last time that it has all of it. When it was pulled out in between, that has to be done again.
+#[derive(Default)]
+pub(crate) struct Fresh {
+    /// From where and to where; folders have no first one.
+    all: Vec<(Option<String>, String)>,
+    bytes: u64,
+    /// A new file that is only there in part.
+    begun: Option<String>,
+}
+
+impl Fresh {
+    fn is_much(&self) -> bool {
+        self.all.len() >= 100 || self.bytes >= 64 << 20
+    }
+}
+
+/// The answers when something couldn't be copied, and how a job ends by the last one.
+const TRY: &[&str] = &["Try again", "Leave it out", "Stop"];
+pub(crate) const ENDED: &str = "stopped";
 
 const PIECE: usize = 16 * 1024;
 /// Of files that are copied: the longest that a card writes in one command. Each one costs it 2 ms beside its data.
@@ -1449,6 +1478,14 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         return Err(says(&whole, if target.is_some() { &Fault::NotAFolder } else { &Fault::NotFound }));
     }
     let mut done = Done { all: sure, over, answers, ..Done::default() };
+    if !put(ctx, moves, from, folder, whole, &mut done).await? {
+        return Ok(none());
+    }
+    Ok(if moves || ctx.sure { none() } else { say(text::count(done.files, "file")) })
+}
+
+/// Copies or moves all of them into the folder, or the only one to the path `whole`. False: nothing could be.
+pub(crate) async fn put(ctx: &Ctx, moves: bool, from: Vec<Found>, folder: Option<String>, whole: String, done: &mut Done) -> Res<bool> {
     let (several, all) = (from.len() > 1, from.len());
     let mut wrong = 0;
     let place_of_it = folder.clone().unwrap_or(whole.clone());
@@ -1463,8 +1500,12 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
             wrong += 1;
             continue;
         }
-        let result = if moves { move_one(ctx, &f, &to, same, several, &mut done).await } else { copy_tree(ctx, &f, &to, several, &mut done).await.map(|_| ()) };
+        let result = if moves { move_one(ctx, &f, &to, same, several, done).await } else { copy_tree(ctx, &f, &to, several, done).await.map(|_| ()) };
         if let Err(why) = result {
+            if done.fresh.is_some() && why != ENDED {
+                ctx.fault(why);
+                continue;
+            }
             if done.files > 0 {
                 ctx.out(Out::Lines(vec![text::line(Ink::Normal, format!("{} done, then:", text::count(done.files, "file")))]));
             }
@@ -1472,11 +1513,61 @@ async fn copy(ctx: &Ctx, mut args: Args, input: Option<Input>) -> Res<Input> {
         }
     }
     if wrong == all {
-        return Ok(none());
+        return Ok(false);
     }
     // Whoever reads that it is done may pull the stick out.
-    ctx.settle(&place_of_it).await?;
-    Ok(if moves || ctx.sure { none() } else { say(text::count(done.files, "file")) })
+    settled(ctx, &place_of_it, done).await?;
+    Ok(true)
+}
+
+/// Waits until the disk has all of it. False: it doesn't, and somebody goes on without.
+async fn settled(ctx: &Ctx, path: &str, done: &mut Done) -> Res<bool> {
+    while let Err(why) = ctx.settle(path).await {
+        if !again(ctx, done, why).await? {
+            return Ok(false);
+        }
+    }
+    if let Some(fresh) = &mut done.fresh {
+        *fresh = Fresh::default();
+    }
+    Ok(true)
+}
+
+/// Something didn't work. True: it is to be tried once more, and all that may be lost was done again; false: without it.
+async fn again(ctx: &Ctx, done: &mut Done, mut why: String) -> Res<bool> {
+    if done.fresh.is_none() {
+        return Err(why);
+    }
+    loop {
+        match ctx.ask(why, TRY).await {
+            0 => (),
+            1 => return Ok(false),
+            _ => return Err(ENDED.into()),
+        }
+        match redo(ctx, done).await {
+            Ok(()) => return Ok(true),
+            Err(new) => why = new,
+        }
+    }
+}
+
+async fn redo(ctx: &Ctx, done: &mut Done) -> Res<()> {
+    let all = done.fresh.as_ref().map(|f| f.all.clone()).unwrap_or_default();
+    let (files, bytes) = (done.files, done.bytes);
+    for (from, to) in all {
+        let there = ctx.look(&to).await?;
+        if from.is_none() && there.is_none() {
+            // Only what was made here: the disk itself has to be there.
+            ctx.make_folder(&to).await.map_err(|f| says(&to, &f))?;
+        }
+        if let Some(from) = from {
+            let over = there.is_some();
+            let result = copy_file(ctx, &from, &to, over, done).await;
+            (done.files, done.bytes) = (files, bytes);
+            result?;
+        }
+    }
+    Ok(())
 }
 
 /// What may be done with a path that something is to go to.
@@ -1497,11 +1588,25 @@ pub(crate) async fn may_replace(ctx: &Ctx, to: &str, several: bool, done: &mut D
         return Ok(May::Keep);
     }
     if !done.all && old.entry.kind != Kind::Value {
-        let buttons: &[&str] = if several { &["Replace", "Keep", "All"] } else { &["Replace", "Keep"] };
+        let buttons: &[&str] = match several {
+            true if done.fresh.is_some() => &["Replace", "Keep", "All", "None", "Newer"],
+            true => &["Replace", "Keep", "All"],
+            false => &["Replace", "Keep"],
+        };
         match answer(ctx, &mut done.answers, format!("{} is there already. Replace it?", path::shown(&old.path)), buttons).await? {
             0 => (),
             1 => return Ok(May::Keep),
-            _ => done.all = true,
+            2 => done.all = true,
+            3 => {
+                done.over = Over::Keeps;
+                return Ok(May::Keep);
+            }
+            _ => {
+                (done.over, done.all) = (Over::Newer, true);
+                if done.time != 0 && old.entry.time >= done.time {
+                    return Ok(May::Keep);
+                }
+            }
         }
     }
     Ok(May::Replace(old))
@@ -1513,8 +1618,7 @@ async fn move_one(ctx: &Ctx, from: &Found, to: &str, same: bool, several: bool, 
         done.check = machine(ctx, &from.path).await.is_none() && machine(ctx, to).await.is_none();
         let kept = copy_tree(ctx, from, to, several, done).await?;
         // Nothing goes away that wasn't copied, and is there to stay.
-        if kept == 0 {
-            ctx.settle(to).await?;
+        if kept == 0 && settled(ctx, to, done).await? {
             remove_tree(ctx, from).await?;
         }
         return Ok(());
@@ -1555,24 +1659,80 @@ async fn copy_tree(ctx: &Ctx, from: &Found, to: &str, several: bool, done: &mut 
                 None => return Ok(kept),
             },
         };
-        if f.is_folder() {
-            match ctx.look(&to).await? {
-                Some(t) if !t.is_folder() => return Err(says(&to, &Fault::NotAFolder)),
-                Some(_) => (),
-                None => ctx.make_folder(&to).await.map_err(|e| says(&to, &e))?,
+        let copied = loop {
+            match copy_one(ctx, &f, &to, several, done).await {
+                Ok(copied) => break copied,
+                Err(why) => {
+                    if !again(ctx, done, why).await? {
+                        break Copied::Not;
+                    }
+                }
             }
-            let inside = ctx.list(&f.path).await?;
-            walk.enter((f.path, to), inside).map_err(|why| format!("cp: {why}"))?;
-            continue;
+        };
+        if done.fresh.as_ref().is_some_and(Fresh::is_much) {
+            settled(ctx, &to, done).await?;
         }
-        done.time = f.entry.time;
-        match may_replace(ctx, &to, several, done).await? {
-            May::Keep => kept += 1,
-            May::Make => copy_file(ctx, &f.path, &to, false, done).await?,
-            May::Replace(old) if old.entry.kind == Kind::Value => copy_value(ctx, &f.path, &old.path, done).await?,
-            May::Replace(old) => copy_file(ctx, &f.path, &old.path, true, done).await?,
+        match copied {
+            Copied::Not => kept += 1,
+            Copied::File => (),
+            Copied::Folder(inside) => walk.enter((f.path, to), inside).map_err(|why| format!("cp: {why}"))?,
         }
     }
+}
+
+enum Copied {
+    Not,
+    File,
+    /// It is there, and this has to go into it.
+    Folder(Vec<Entry>),
+}
+
+async fn copy_one(ctx: &Ctx, f: &Found, to: &str, several: bool, done: &mut Done) -> Res<Copied> {
+    if f.is_folder() {
+        match ctx.look(to).await? {
+            Some(t) if !t.is_folder() => return Err(says(to, &Fault::NotAFolder)),
+            Some(_) => (),
+            None => {
+                ctx.make_folder(to).await.map_err(|e| says(to, &e))?;
+                if let Some(fresh) = &mut done.fresh {
+                    fresh.all.push((None, to.into()));
+                }
+            }
+        }
+        return ctx.list(&f.path).await.map(Copied::Folder);
+    }
+    done.time = f.entry.time;
+    {
+        let progress = &mut ctx.port.borrow_mut().progress;
+        (progress.name, progress.at, progress.size, progress.files) = (f.entry.name.clone(), 0, f.entry.size, done.files);
+    }
+    let begun = done.fresh.as_ref().is_some_and(|n| n.begun.as_deref() == Some(to));
+    let may = match begun {
+        // Nobody else made it.
+        true => ctx.look(to).await?.map_or(May::Make, May::Replace),
+        false => may_replace(ctx, to, several, done).await?,
+    };
+    let to: String = match may {
+        May::Keep => return Ok(Copied::Not),
+        May::Replace(old) if old.entry.kind == Kind::Value => return copy_value(ctx, &f.path, &old.path, done).await.map(|()| Copied::File),
+        May::Make => {
+            if let Some(fresh) = &mut done.fresh {
+                fresh.begun = Some(to.into());
+            }
+            copy_file(ctx, &f.path, to, false, done).await?;
+            to.into()
+        }
+        May::Replace(old) => {
+            copy_file(ctx, &f.path, &old.path, true, done).await?;
+            old.path
+        }
+    };
+    if let Some(fresh) = &mut done.fresh {
+        fresh.begun = None;
+        fresh.all.push((Some(f.path.clone()), to));
+        fresh.bytes += f.entry.size;
+    }
+    Ok(Copied::File)
 }
 
 async fn copy_value(ctx: &Ctx, from: &str, to: &str, done: &mut Done) -> Res<()> {
@@ -1625,6 +1785,10 @@ async fn copy_pieces(ctx: &Ctx, from: &str, to: &str, writer: &mut Writer, done:
         writer.write(data).await.map_err(|f| says(to, &f))?;
         at += len;
         done.bytes += len;
+        {
+            let progress = &mut ctx.port.borrow_mut().progress;
+            (progress.at, progress.files, progress.bytes) = (at, done.files, done.bytes);
+        }
         // Else it would be told after 4 GB.
         if at >= SHORT_FILE && !core::mem::replace(&mut asked, true) && ctx.look(from).await?.is_some_and(|f| f.entry.size >= LONG_FILE) && !takes_long(ctx, to).await {
             return Err(format!("{} has 4 GB or more, and FAT32 has no room for such a file: only a disk with exFAT takes it", path::shown(from)));
@@ -1688,7 +1852,7 @@ async fn unzip(ctx: &Ctx, mut args: Args) -> Res<Input> {
         return crate::unzip::list(ctx, file, names).await;
     }
     let to = ctx.whole(args.value('d').unwrap_or_default());
-    crate::unzip::unzip(ctx, file, Unzip { names, to, sure: args.has('f') || args.has('o') }).await
+    crate::unzip::unzip(ctx, file, Unzip { names, to, sure: args.has('f') || args.has('o'), part: None }).await
 }
 
 async fn gzip(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
@@ -1731,7 +1895,7 @@ async fn tar(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
         None => (input.ok_or_else(|| format!("tar: which file? {}", args.usage()))?, None),
     };
     let names = args.words.iter().map(|w| w.text.clone()).collect();
-    pack::take(ctx, input, Take { names, to: base.path, from, lists: does == 't', out: args.has('O'), keep: args.has('k'), tells: args.has('v'), sure: args.has('U') }).await
+    pack::take(ctx, input, Take { names, to: base.path, from, lists: does == 't', out: args.has('O'), keep: args.has('k'), tells: args.has('v'), sure: args.has('U'), part: None, looks: None }).await
 }
 
 async fn zip(ctx: &Ctx, mut args: Args) -> Res<Input> {
@@ -1903,7 +2067,7 @@ async fn wc(ctx: &Ctx, args: Args, input: Option<Input>, last: bool) -> Res<Inpu
 }
 
 /// How many files and folders it were.
-async fn remove_tree(ctx: &Ctx, f: &Found) -> Res<usize> {
+pub(crate) async fn remove_tree(ctx: &Ctx, f: &Found) -> Res<usize> {
     let mut walk = Walk::<String>::new();
     let mut next = Some((f.path.clone(), f.is_folder()));
     let mut n = 0usize;
@@ -1924,6 +2088,7 @@ async fn remove_tree(ctx: &Ctx, f: &Found) -> Res<usize> {
         }
         ctx.remove(&path).await?;
         n += 1;
+        ctx.port.borrow_mut().progress.files += 1;
         if n.is_multiple_of(20) {
             ctx.status(format!("{n} removed"));
         }
@@ -2045,7 +2210,7 @@ fn classic(ctx: &Ctx, args: Args, input: Option<Input>) -> Pin<Box<dyn Future<Ou
         "tftp" => Box::pin(crate::query::tftp(ctx, args.words)),
         "irc" => Box::pin(crate::irc::irc(ctx, args.flags, args.words)),
         "news" => Box::pin(crate::news::news(ctx, args.flags, args.words)),
-        "gopher" => Box::pin(crate::gopher::gopher(ctx, args.flags, args.words)),
+        "gopher" | "gemini" => Box::pin(crate::gopher::gopher(ctx, args.command, args.flags, args.words)),
         _ => Box::pin(crate::ftp::ftp(ctx, args.flags, args.words, input)),
     }
 }

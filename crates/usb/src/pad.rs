@@ -179,6 +179,8 @@ impl Pad {
             PadKey::Next => held.has(Buttons::BACK | Buttons::RIGHT_SHOULDER),
             PadKey::PageUp => held.has(Buttons::LEFT_SHOULDER) && !held.has(Buttons::BACK),
             PadKey::PageDown => held.has(Buttons::RIGHT_SHOULDER) && !held.has(Buttons::BACK),
+            PadKey::Mark => held.has(Buttons::X),
+            PadKey::More => held.has(Buttons::Y),
         })
         .fold(0, |keys, key| keys | 1 << key as u8)
     }
@@ -364,13 +366,15 @@ mod tests {
     fn everything_else_does_nothing_in_the_menu() {
         let mut p = Players::default();
         p.plug(Who::default(), 0);
-        let others = Buttons::X | Buttons::Y | Buttons::LEFT_TRIGGER
+        let others = Buttons::LEFT_TRIGGER
             | Buttons::RIGHT_TRIGGER | Buttons::START | Buttons::LEFT_STICK | Buttons::RIGHT_STICK;
         assert_eq!(feed(&mut p, Pad::new(others, Stick::default(), Stick { x: 32767, y: 0 }, [255; 2])), []);
         // The shoulders go from menu to menu, but with Back one of them is for the next game.
         assert_eq!(feed(&mut p, holding(Buttons::RIGHT_SHOULDER)), [(PadKey::PageDown, true)]);
         assert_eq!(feed(&mut p, holding(Buttons::LEFT_SHOULDER)), [(PadKey::PageDown, false), (PadKey::PageUp, true)]);
         assert_eq!(feed(&mut p, holding(Buttons::BACK | Buttons::RIGHT_SHOULDER)), [(PadKey::PageUp, false), (PadKey::Next, true)]);
+        // Only a list with marks has a use for these.
+        assert_eq!(feed(&mut p, holding(Buttons::X | Buttons::Y)), [(PadKey::Next, false), (PadKey::Mark, true), (PadKey::More, true)]);
     }
 
     #[test]
