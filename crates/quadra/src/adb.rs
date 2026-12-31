@@ -179,6 +179,12 @@ impl Adb {
             }
             (self.busy, self.poll) = (0, now + POLL);
             self.low = false;
+            if self.at > 0 {
+                self.out.clear();
+            } else if !self.out.is_empty() {
+                // It has only said who shall be asked from now on, and waits for the answer as if that had come by itself.
+                self.poll = now + BYTE;
+            }
         } else {
             self.busy = now + BYTE;
         }
@@ -205,9 +211,11 @@ impl Adb {
             }
             // Nobody talks: the last one is asked again. If it is another one that wants something, there is no answer, and the system goes and
             // looks for it.
-            if self.wanted(16) {
-                let out = self.talk(self.talk >> 4, 0);
-                (self.command, self.out, self.at) = (self.talk, out, 0);
+            if self.wanted(16) || !self.out.is_empty() {
+                if self.out.is_empty() {
+                    self.out = self.talk(self.talk >> 4, 0);
+                }
+                (self.command, self.at) = (self.talk, 0);
                 self.low = true;
                 return Some(Shifted(Some(self.talk)));
             }

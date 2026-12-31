@@ -47,6 +47,9 @@ opt-level = 3
 [profile.dev.package.luneo-beam-pictures]
 opt-level = 3
 
+[profile.dev.package.luneo-beam-quadra]
+opt-level = 3
+
 [profile.dev.package.luneo-beam-zip]
 opt-level = 3
 

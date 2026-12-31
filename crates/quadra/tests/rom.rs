@@ -1,16 +1,26 @@
-//! With the ROM of a Quadra 800, which isn't here: from the file in QUADRA_ROM, or mac/roms/quadra800-F1ACAD13.rom in the folder for private
-//! files, ~/.local/share/luneo-beam. Without it these tests say so and are over.
+//! With the ROM of a Quadra 800 and CDs of Apple's, which aren't here: from the files in QUADRA_ROM, QUADRA_CD_753 and QUADRA_CD_81, or
+//! mac/roms/quadra800-F1ACAD13.rom, mac/cd/system-7.5.3.iso and mac/cd/macos-8.1.iso in the folder for private files, ~/.local/share/luneo-beam.
+//! Without them these tests say so and are over.
 
-use luneo_beam_quadra::{Quadra, TICKS};
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+
+use luneo_beam_quadra::{Asked, Quadra, TICKS};
+
+fn private(name: &str, usual: &str) -> Option<File> {
+    let usual = || Some(std::env::var("HOME").ok()? + "/.local/share/luneo-beam/mac/" + usual);
+    let path = std::env::var(name).ok().or_else(usual)?;
+    let file = File::open(&path).ok();
+    if file.is_none() {
+        println!("skipped: no {path}, {name} can say another one");
+    }
+    file
+}
 
 fn rom() -> Option<Vec<u8>> {
-    let usual = || Some(std::env::var("HOME").ok()? + "/.local/share/luneo-beam/mac/roms/quadra800-F1ACAD13.rom");
-    let file = std::env::var("QUADRA_ROM").ok().or_else(usual)?;
-    let rom = std::fs::read(&file).ok();
-    if rom.is_none() {
-        println!("skipped: no {file}, QUADRA_ROM can say another one");
-    }
-    rom
+    let mut rom = vec![0; 1 << 20];
+    private("QUADRA_ROM", "roms/quadra800-F1ACAD13.rom")?.read_exact_at(&mut rom, 0).unwrap();
+    Some(rom)
 }
 
 /// The points in this rectangle that are white and black, of all.
@@ -34,4 +44,63 @@ fn asks_for_a_disk() {
     assert_eq!((white, black), (all / 2, all / 2));
     let (white, black, _) = count(&q, 304..336, 224..256);
     assert!(white > 600 && black > 100, "{white} {black}");
+}
+
+/// Runs for so many seconds at most, with this CD, until that is true.
+fn until(q: &mut Quadra, cd: &File, seconds: u64, is_there: impl Fn(&Quadra) -> bool) {
+    for i in 0..seconds * 1000 {
+        q.run(TICKS / 1000);
+        while let Some((_, asked)) = q.asked() {
+            let data = match asked {
+                Asked::Read { from, len } => {
+                    let mut data = vec![0; *len];
+                    cd.read_exact_at(&mut data, from * 512).unwrap();
+                    Some(data)
+                }
+                Asked::Write { .. } => None,
+            };
+            q.answer(data);
+        }
+        if i % 250 == 0 && is_there(q) {
+            return;
+        }
+    }
+    panic!("not there after {seconds} s, at {:x} {:x?}", q.cpu.pc(), &q.cpu.mem[0x828..0x834]);
+}
+
+/// The Finder: a line below the menu bar, words in that, and a white window.
+fn is_finder(q: &Quadra) -> bool {
+    let (_, words, _) = count(q, 40..260, 1..18);
+    let (_, line, _) = count(q, 10..630, 19..20);
+    let (window, _, _) = count(q, 20..400, 40..180);
+    words > 100 && line > 610 && window > 20_000
+}
+
+fn starts_from(cd: File) {
+    let Some(rom) = rom() else { return };
+    let mut q = Quadra::new(&rom, 32 << 20, 40).unwrap();
+    q.attach(3, true, cd.metadata().unwrap().len() / 512);
+    until(&mut q, &cd, 100, is_finder);
+    // The mouse goes where it is pushed.
+    let at = |q: &Quadra| [0x82A, 0x828].map(|i| u16::from_be_bytes([q.cpu.mem[i], q.cpu.mem[i + 1]]));
+    until(&mut q, &cd, 10, |q| at(q)[0] < 40);
+    let before = at(&q);
+    println!("{before:?}");
+    q.cpu.bus.adb.mouse(20, 0, false);
+    until(&mut q, &cd, 5, |q| at(q)[0] > before[0] + 10);
+    assert_eq!(at(&q)[1], before[1]);
+}
+
+#[test]
+fn starts_system_7_5_3() {
+    if let Some(cd) = private("QUADRA_CD_753", "cd/system-7.5.3.iso") {
+        starts_from(cd);
+    }
+}
+
+#[test]
+fn starts_mac_os_8_1() {
+    if let Some(cd) = private("QUADRA_CD_81", "cd/macos-8.1.iso") {
+        starts_from(cd);
+    }
 }

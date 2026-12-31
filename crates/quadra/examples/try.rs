@@ -49,7 +49,7 @@ fn main() {
         }
     };
     let mut sound = std::env::var("SOUND").ok().map(|f| std::io::BufWriter::new(std::fs::File::create(f).unwrap()));
-    // DO="AT:WHAT;...", in order, AT in ms: go X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, insert, shot FILE.
+    // DO="AT:WHAT;...", in order, AT in ms: go X Y, push X Y, click, double, down, up, key NUMBER, press NUMBER, release NUMBER, insert, shot FILE.
     let todo = std::env::var("DO").unwrap_or_default();
     let mut todo: std::collections::VecDeque<(u64, &str)> = todo.split(';').filter_map(|s| s.trim().split_once(':')).map(|(at, what)| (at.parse().unwrap(), what)).collect();
     // STEP=COUNT: one by one from there on, for SPAN instructions. Shows every jump, or with BREAK=PC,PC... the last JUMPS before each.
@@ -94,6 +94,7 @@ fn main() {
                         wait(&mut q, 60);
                     }
                 }
+                "push" => q.cpu.bus.adb.mouse(n(1), n(2), false),
                 "down" | "up" => q.cpu.bus.adb.mouse(0, 0, words[0] == "down"),
                 "press" | "release" => q.cpu.bus.adb.key(n(1) as u8, words[0] == "press"),
                 "key" => {
