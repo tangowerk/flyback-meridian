@@ -286,3 +286,66 @@ fn a_long_program() {
         last = cpu.count;
     }
 }
+
+#[test]
+fn returns_with_codes() {
+    // RTR: the codes, then the address above them. RTD #6. Neither touches the rest of the status register.
+    let mut cpu = machine(&[0x4E77]);
+    set(&mut cpu, STACK - 6, 0xFF1F_0000);
+    set(&mut cpu, STACK - 4, 0x5678);
+    cpu.set_a(7, STACK - 6);
+    cpu.step();
+    assert_eq!((cpu.pc(), cpu.a(7), cpu.sr()), (0x5678, STACK, 0x271F));
+    let mut cpu = machine(&[0x4E74, 6]);
+    set(&mut cpu, STACK - 4, 0x5678);
+    cpu.set_a(7, STACK - 4);
+    cpu.step();
+    assert_eq!((cpu.pc(), cpu.a(7)), (0x5678, STACK + 6));
+}
+
+#[test]
+fn products_that_fit() {
+    // MULS.L D1,D0 and MULU.L, 32 bits of it: V if there was more.
+    let all = [
+        (0x0800u16, 0x4000_0000u32, 2u32, V | N),
+        (0x0800, 0x4000_0000, 1, 0),
+        (0x0800, 0xC000_0000, 1, N),
+        (0x0800, 0xC000_0000, 2, N),
+        (0x0800, 0xC000_0000, 0xFFFF_FFFE, V | N),
+        (0x0800, 0x8000_0000, 2, V | Z),
+        (0x0000, 0x4000_0000, 2, N),
+        (0x0000, 0x8000_0000, 2, V | Z),
+        (0x0000, 0xFFFF_FFFF, 1, N),
+    ];
+    for (ext, a, b, codes) in all {
+        let cpu = one(&[0x4C01, ext], codes, |c| {
+            c.set_d(0, a);
+            c.set_d(1, b);
+        });
+        assert_eq!((cpu.d(0), flags(&cpu)), (a.wrapping_mul(b), codes), "{a:x} * {b:x}");
+    }
+}
+
+#[test]
+fn between_two_limits() {
+    // CMP2.W (A0),D1: C outside, Z at a limit. The upper limit may be below the lower one: then it goes the other way round.
+    let all = [(10u16, 20u16, 10u32, Z), (10, 20, 20, Z), (10, 20, 15, 0), (10, 20, 9, C), (10, 20, 21, C), (0xFFF0, 5, 0, 0), (0xFFF0, 5, 0xFFEF, C), (20, 10, 15, C), (20, 10, 20, Z), (20, 10, 10, Z), (20, 10, 21, 0), (20, 10, 9, 0)];
+    for (low, high, v, codes) in all {
+        let cpu = one(&[0x02D0, 0x1000], codes, |c| {
+            words(c, 0x4000, &[low, high]);
+            c.set_a(0, 0x4000);
+            c.set_d(1, v);
+        });
+        assert_eq!(flags(&cpu) & (Z | C), codes, "{low:x} {v:x} {high:x}");
+    }
+}
+
+#[test]
+fn physical_places_over_the_end_of_a_page() {
+    // MOVES.L D1,(A0), then MOVES.L (A0),D2, with function code 0.
+    let mut cpu = machine(&[0x0E90, 0x1800, 0x0E90, 0x2000]);
+    cpu.set_a(0, 0x4FFD);
+    cpu.set_d(1, 0x1234_5678);
+    steps(&mut cpu, 2);
+    assert_eq!((cpu.d(2), long(&cpu, 0x4FFD), long(&cpu, 0x4FF9) as u8), (0x1234_5678, 0x1234_5678, 0));
+}
