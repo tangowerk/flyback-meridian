@@ -246,7 +246,9 @@ mod tests {
         d.key(Key::Char('x'));
         assert_eq!(d.field.as_ref().unwrap().text(), "xold.txt");
         let mut d = Dialog::typed("Name", "", "old.txt", "Rename", Then::Rename);
-        [Key::Char('n'), Key::Char('o'), Key::Backspace].map(|k| d.key(k));
+        for key in [Key::Char('n'), Key::Char('o'), Key::Backspace] {
+            d.key(key);
+        }
         assert_eq!(d.field.as_ref().unwrap().text(), "n");
         assert!(matches!(d.key(Key::Enter), Said::Yes(0)));
         d.key(Key::Tab);

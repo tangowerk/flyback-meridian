@@ -854,3 +854,41 @@ fn a_disk_comes_and_goes() {
     with(&mut d, 0xE2, 0x3B);
     assert!(text(&d).contains("Places"), "{}", text(&d));
 }
+
+/// How long the longest turn takes with a folder of 5000 names, on this computer: a Pi needs about six times as long, and has 2.5 ms.
+/// `cargo test --release -p luneo-beam-shell --test commander -- --ignored --nocapture longest`
+#[test]
+#[ignore = "measures"]
+fn longest_turn() {
+    let mut world = Fake::new();
+    world.plug("STICK");
+    for n in 0..5000 {
+        world.put(&format!("/home/saves/{:04} a name as long as they are.bin", n * 7919 % 5000), Kind::File, &[1; 3]);
+    }
+    let mut d = desk(world, 80);
+    let timed = |d: &mut Desk, what: &str, usages: &[(u8, u8)]| {
+        let mut most = (0, 0);
+        for (modifier, usage) in usages {
+            d.shell.key(*modifier, true);
+            let start = std::time::Instant::now();
+            d.shell.key(*usage, true);
+            most.0 = most.0.max(start.elapsed().as_micros());
+            d.shell.key(*usage, false);
+            d.shell.key(*modifier, false);
+            for _ in 0..3000 {
+                let start = std::time::Instant::now();
+                d.turn();
+                most.1 = most.1.max(start.elapsed().as_micros());
+            }
+        }
+        println!("{what:<12} key {:>6} us, turn {:>6} us", most.0, most.1);
+    };
+    d.shell.text("mc saves /usb/STICK\n");
+    timed(&mut d, "open", &[(0, 0)]);
+    timed(&mut d, "end", &[(0, END), (0, HOME)]);
+    timed(&mut d, "filter", &[(0, 0x22), (0, 0x22), (0, ESCAPE)]);
+    timed(&mut d, "mark all", &[(0xE0, 0x04)]);
+    timed(&mut d, "order", &[(0xE0, 0x16), (0, DOWN), (0, ENTER)]);
+    timed(&mut d, "read again", &[(0xE0, 0x15)]);
+    timed(&mut d, "copy", &[(0, f(5)), (0, ENTER), (0, DOWN), (0, DOWN), (0, DOWN)]);
+}

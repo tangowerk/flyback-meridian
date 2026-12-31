@@ -37,7 +37,7 @@ use dialog::{Choice, Dialog, Said, Then};
 use draw::{Hit, Plan, draw, job_words};
 use jobs::{Job, Jobs, Packed, Side, Sum, What, count, is_archive, title};
 use luneo_beam_files::is_name;
-use luneo_beam_home::{Kind, Zone};
+use luneo_beam_home::{Entry, Kind, Zone};
 use luneo_beam_tty::{Held, Key, Mouse, MouseAct, MouseButton};
 use pane::{Pane, Sort, Spot, UP};
 
@@ -53,6 +53,8 @@ const WATCH: u64 = 2_000_000;
 const MOST_SUMS: usize = 3000;
 /// Names that are compared with a pattern in one turn.
 const AT_ONCE: usize = 200;
+/// The same where nothing is compared.
+const TAKEN: usize = 800;
 /// What came out of an archive only to be looked at.
 const UNPACKED: &str = "/tmp/files";
 const NEW_FOLDER: &str = "New folder";
@@ -324,7 +326,7 @@ impl Commander {
     fn look_at_jobs(&mut self) {
         for ended in take(&mut self.jobs.ended) {
             let what = &ended.job.what;
-            let changed: BTreeSet<&str> = ended.job.from.iter().map(|f| path::parent(&f.path)).chain([&*ended.job.to]).collect();
+            let changed: BTreeSet<&str> = [&*ended.job.origin, &*ended.job.to].into();
             self.sums.retain(|p, _| !changed.iter().any(|c| !c.is_empty() && (path::inside(c, p).is_some() || path::inside(p, c).is_some())));
             // Else a copy that was begun would count.
             self.counting = None;
@@ -380,7 +382,7 @@ impl Commander {
         let Some(path) = self.wanted.pop().or_else(|| self.uncounted()) else { return };
         let sum: Rc<Cell<Sum>> = Rc::default();
         let (mine, start) = (sum.clone(), Found::new(path.clone(), luneo_beam_home::Entry { name: String::new(), kind: Kind::Folder, size: 0, time: 0 }));
-        self.counting = Some((path, sum, Side::new(&self.ctx, async move |ctx: Ctx| count(&ctx, vec![start], &mine).await)));
+        self.counting = Some((path, sum, Side::new(&self.ctx, async move |ctx: Ctx| count(&ctx, &[start], &mine).await)));
     }
 
     fn uncounted(&mut self) -> Option<String> {
@@ -624,7 +626,7 @@ impl Commander {
             }
             Act::Count => {
                 let p = self.here();
-                let folders: Vec<String> = p.chosen().into_iter().filter(Found::is_folder).map(|f| f.path).collect();
+                let folders: Vec<String> = p.chosen().filter(|e| e.kind == Kind::Folder).map(|e| p.path_of(e)).collect();
                 if folders.is_empty() || p.spot.inside.is_some() {
                     self.note = "Which folder?".into();
                 } else {
@@ -666,12 +668,12 @@ impl Commander {
                 if self.is_fixed() {
                     return;
                 }
-                let chosen = self.here().chosen();
+                let chosen: Vec<&Entry> = self.here().chosen().collect();
                 let words = match &chosen[..] {
                     [] => return self.note = "Nothing is marked".into(),
-                    [f] if f.is_folder() => format!("Delete the folder {}?", f.entry.name),
-                    [f] => format!("Delete {}?", f.entry.name),
-                    all => match all.iter().filter(|f| f.is_folder()).count() {
+                    [e] if e.kind == Kind::Folder => format!("Delete the folder {}?", e.name),
+                    [e] => format!("Delete {}?", e.name),
+                    all => match all.iter().filter(|e| e.kind == Kind::Folder).count() {
                         0 => format!("Delete these {} files?", all.len()),
                         n => format!("Delete these {}, {} among them?", all.len(), text::count(n, "folder")),
                     },
@@ -688,13 +690,12 @@ impl Commander {
     }
 
     fn ask_where(&mut self, act: Act) {
-        let p = self.here();
-        let chosen = p.chosen();
-        if chosen.is_empty() {
-            self.note = "Nothing is marked".into();
+        if act != Act::Copy && self.is_fixed() {
             return;
         }
-        if act != Act::Copy && self.is_fixed() {
+        let chosen: Vec<&Entry> = self.here().chosen().collect();
+        if chosen.is_empty() {
+            self.note = "Nothing is marked".into();
             return;
         }
         let other = &self.panes[1 - self.active].spot;
@@ -702,7 +703,7 @@ impl Commander {
             self.note = "Nothing can be copied into an archive. F9 packs a new one".into();
             return;
         }
-        let what = title(&chosen);
+        let what = title(chosen.len(), chosen[0]);
         let folder = path::shown(&other.folder);
         let folder = if folder.ends_with('/') { folder } else { folder + "/" };
         self.dialog = Some(match act {
@@ -710,7 +711,7 @@ impl Commander {
             Act::Move => Dialog::typed("Move", format!("Move {what} to:"), &folder, "Move", Then::Move),
             _ => {
                 let name = match &chosen[..] {
-                    [one] => one.entry.name.rsplit_once('.').filter(|(stem, _)| !one.is_folder() && !stem.is_empty()).map_or(&*one.entry.name, |(stem, _)| stem).into(),
+                    [one] => one.name.rsplit_once('.').filter(|(stem, _)| one.kind != Kind::Folder && !stem.is_empty()).map_or(&*one.name, |(stem, _)| stem).into(),
                     _ => String::from(path::name(&self.here().spot.folder)),
                 };
                 let name = if name.is_empty() { "files".into() } else { name };
@@ -878,7 +879,7 @@ impl Commander {
                 }
             }
             Then::Delete if at == 0 => self.delete().await,
-            Then::DeleteAll if at == 0 => self.remove(),
+            Then::DeleteAll if at == 0 => self.remove().await,
             Then::Delete | Then::DeleteAll => (),
         }
     }
@@ -914,15 +915,16 @@ impl Commander {
 
     /// Folders that aren't empty are asked for once more, with what is in them.
     async fn delete(&mut self) {
-        let folders: Vec<Found> = self.here().chosen().into_iter().filter(Found::is_folder).collect();
+        let p = self.here();
+        let folders: Vec<Found> = p.chosen().filter(|e| e.kind == Kind::Folder).map(|e| Found::new(p.path_of(e), e.clone())).collect();
         if folders.is_empty() {
-            return self.remove();
+            return self.remove().await;
         }
         let ctx = self.ctx.clone();
         let sum = Cell::new(Sum::default());
         let end = self.now() + 2_000_000;
         let whole = {
-            let mut counts = pin!(count(&ctx, folders.clone(), &sum));
+            let mut counts = pin!(count(&ctx, &folders, &sum));
             let now = ctx.port.clone();
             self.beside(poll_fn(move |context| match counts.as_mut().poll(context) {
                 Poll::Ready(()) => Poll::Ready(true),
@@ -934,7 +936,7 @@ impl Commander {
         };
         let sum = sum.get();
         if whole && sum.files == 0 {
-            return self.remove();
+            return self.remove().await;
         }
         let more = if whole { "" } else { "more than " };
         let (what, have) = match &folders[..] {
@@ -947,20 +949,33 @@ impl Commander {
         self.dialog = Some(d);
     }
 
-    fn remove(&mut self) {
-        let from = self.here().chosen();
-        self.begin(Job::new(What::Delete, from.clone(), String::new(), true, title(&from)));
+    async fn remove(&mut self) {
+        let from = self.gather().await;
+        self.begin(What::Delete, from, String::new(), true);
     }
 
-    fn begin(&mut self, job: Job) {
+    /// All that is chosen, some of it in each turn.
+    async fn gather(&mut self) -> Vec<Found> {
+        let mut from = Vec::new();
+        for start in (0..self.here().all.len()).step_by(TAKEN) {
+            if start > 0 {
+                self.beside(pause()).await;
+            }
+            self.here().chosen_in(start..start + TAKEN, &mut from);
+        }
+        from
+    }
+
+    fn begin(&mut self, what: What, from: Vec<Found>, to: String, is_folder: bool) {
+        let Some(first) = from.first() else { return };
+        let job = Job::new(what, title(from.len(), &first.entry), from, to, is_folder);
         self.pane().unmark();
         self.jobs.all.push_back(job);
     }
 
     /// Copies, moves or packs what is chosen: into a folder, or one of them to a new name.
     async fn send(&mut self, then: Then, typed: &str) {
-        let p = self.here();
-        let (from, spot) = (p.chosen(), p.spot.clone());
+        let (from, spot) = (self.gather().await, self.here().spot.clone());
         let to = path::whole(&spot.folder, typed);
         let ctx = self.ctx.clone();
         let name = if then == Then::Copy { "Copy" } else if then == Then::Move { "Move" } else { "Pack" };
@@ -969,23 +984,22 @@ impl Commander {
             Err(why) => return self.say(name, why),
         };
         let is_folder = there.as_ref().is_some_and(Found::is_folder);
-        let what = title(&from);
         if then == Then::Pack {
             if is_folder {
                 return self.say(name, format!("{}: is a folder", path::shown(&to)));
             }
-            return self.begin(Job::new(What::Pack, from, to, false, what));
+            return self.begin(What::Pack, from, to, false);
         }
         if !is_folder && (from.len() > 1 || typed.ends_with('/') || spot.inside.is_some()) {
             return self.say(name, format!("{}: there is no such folder. F7 makes one", path::shown(&to)));
         }
         let to = there.map_or(to, |t| t.path);
-        let what_ = match (&spot.inside, then) {
+        let what = match (&spot.inside, then) {
             (Some(a), _) => What::Unpack(Packed { file: a.file.clone(), is_tar: a.is_tar, base: a.base.clone(), names: from.iter().map(|f| format!("{}{}", a.base, f.entry.name)).collect() }),
             (None, Then::Move) => What::Move,
             _ => What::Copy,
         };
-        self.begin(Job::new(what_, from, to, is_folder, what));
+        self.begin(what, from, to, is_folder);
     }
 
     /// Something else has the screen until it ends: a text, a story, a game.

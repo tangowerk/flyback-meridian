@@ -21,7 +21,7 @@ use core::{
     pin::Pin,
     task::{Context, Poll},
 };
-use luneo_beam_home::Kind;
+use luneo_beam_home::{Entry, Kind};
 
 /// Entries that are looked at in one turn.
 const AT_ONCE: usize = 800;
@@ -67,7 +67,7 @@ pub struct Sum {
 }
 
 /// Adds up what is in these, and says in between how far it is. A folder that can't be read counts as empty.
-pub async fn count(ctx: &Ctx, starts: Vec<Found>, sum: &Cell<Sum>) {
+pub async fn count(ctx: &Ctx, starts: &[Found], sum: &Cell<Sum>) {
     let mut folders = Vec::new();
     let add = |path: String, is_folder: bool, size: u64, folders: &mut Vec<String>| {
         if !is_folder {
@@ -77,7 +77,12 @@ pub async fn count(ctx: &Ctx, starts: Vec<Found>, sum: &Cell<Sum>) {
             folders.push(path);
         }
     };
-    starts.into_iter().for_each(|f| add(f.path.clone(), f.is_folder(), f.entry.size, &mut folders));
+    for (i, f) in starts.iter().enumerate() {
+        add(if f.is_folder() { f.path.clone() } else { String::new() }, f.is_folder(), f.entry.size, &mut folders);
+        if i % AT_ONCE == AT_ONCE - 1 {
+            pause().await;
+        }
+    }
     while let Some(folder) = folders.pop() {
         for (i, e) in ctx.list(&folder).await.unwrap_or_default().into_iter().enumerate() {
             let is_folder = e.kind == Kind::Folder;
@@ -121,7 +126,10 @@ impl What {
 
 pub struct Job {
     pub what: What,
-    pub from: Vec<Found>,
+    /// The folder that all of it is in.
+    pub origin: String,
+    /// Until it begins.
+    from: Vec<Found>,
     /// Into this folder, or to this path.
     pub to: String,
     pub is_folder: bool,
@@ -146,8 +154,9 @@ pub struct Ended {
 }
 
 impl Job {
-    pub fn new(what: What, from: Vec<Found>, to: String, is_folder: bool, title: String) -> Self {
-        Self { what, from, to, is_folder, title, side: None, paused: false, sum: Rc::default(), counted: Rc::default(), measured: (0, 0), speed: 0 }
+    pub fn new(what: What, title: String, from: Vec<Found>, to: String, is_folder: bool) -> Self {
+        let origin = from.first().map_or("/", |f| path::parent(&f.path)).into();
+        Self { what, origin, from, to, is_folder, title, side: None, paused: false, sum: Rc::default(), counted: Rc::default(), measured: (0, 0), speed: 0 }
     }
 
     /// What is done of the file that has its turn, and of all.
@@ -169,9 +178,9 @@ impl Job {
     }
 
     fn begin(&mut self, main: &Ctx) {
-        let (from, to, is_folder, sum, counted) = (self.from.clone(), self.to.clone(), self.is_folder, self.sum.clone(), self.counted.clone());
+        let (from, to, is_folder, sum, counted) = (take(&mut self.from), self.to.clone(), self.is_folder, self.sum.clone(), self.counted.clone());
         let counts = async move |ctx: &Ctx, from: &[Found]| {
-            count(ctx, from.to_vec(), &sum).await;
+            count(ctx, from, &sum).await;
             counted.set(true);
             sum.get()
         };
@@ -382,11 +391,8 @@ pub fn is_archive(name: &str) -> Option<bool> {
 }
 
 /// The title of a job: the only name, or how many there are.
-pub fn title(from: &[Found]) -> String {
-    match from {
-        [one] => one.entry.name.to_string(),
-        all => format!("{} names", all.len()),
-    }
+pub fn title(all: usize, first: &Entry) -> String {
+    if all == 1 { first.name.to_string() } else { format!("{all} names") }
 }
 
 /// Whether this path can be gone to.

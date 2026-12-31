@@ -349,12 +349,18 @@ impl Pane {
     }
 
     /// What is marked, or else what has the bar.
-    pub fn chosen(&self) -> Vec<Found> {
+    pub fn chosen(&self) -> impl Iterator<Item = &Entry> {
+        let one = if self.marked.files == 0 { self.entry() } else { None };
+        one.into_iter().chain(self.all.iter().zip(&self.marks).filter(|(_, m)| **m).map(|(e, _)| e))
+    }
+
+    /// Some of them, as there may be thousands: those that are marked in this part of all, or with the first part the one that has the bar.
+    pub fn chosen_in(&self, some: Range<usize>, to: &mut Vec<Found>) {
         let found = |e: &Entry| Found::new(self.path_of(e), e.clone());
         if self.marked.files == 0 {
-            return self.entry().map(found).into_iter().collect();
+            return to.extend(self.entry().filter(|_| some.start == 0).map(found));
         }
-        self.all.iter().zip(&self.marks).filter(|(_, m)| **m).map(|(e, _)| found(e)).collect()
+        to.extend(self.all.iter().zip(&self.marks).take(some.end).skip(some.start).filter(|(_, m)| **m).map(|(e, _)| found(e)));
     }
 
     pub fn mark(&mut self, row: usize, on: Option<bool>) {
