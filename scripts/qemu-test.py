@@ -4524,20 +4524,29 @@ def vectrex(turn, qmp_path, wait, port):
         time.sleep(3)
         press("[e2+4b", "@1", "]4b+e2")
         assert wait("back: "), "it doesn't go back"
-        for value in ("1", "off"):
-            ask(f"option|run-ahead|{value}", 'Ok("done")')
-        for name, value, size in (("mode", "288p50", b"720 288"), ("mode", "576i50", b"720 576"), ("top", "left", b"720 576"), ("foil", "green", b"720 576")):
-            ask(f"option|{name}|{value}", 'Ok("done")')
+
+        def option(name, place, value):
+            """By its place in the list; whether that is the value meant is asked for."""
+            ask(f"option|{name}|{place}", 'Ok("done")')
+            sees(name, "options|", lambda text: f"{name} {value}" in text.split(" | "))
+
+        option("run-ahead", 2, "1")
+        option("run-ahead", 1, "off")
+        for name, place, value, size in (("mode", 2, "288p50", b"720 288"), ("mode", 0, "576i50", b"720 576"), ("top", 1, "left", b"720 576"), ("foil", 2, "green", b"720 576")):
+            option(name, place, value)
+            begun = wait.log().count("it has begun ")
+            ask("reset|", 'Ok("done")')
+            assert wait("it has begun ", begun + 1, 60), f"no start with {name} {value}"
             end = time.monotonic() + 30
             while True:
                 screenshot(qmp_path, "qemu-vectrex")
                 _, is_size, _, data = (ROOT / "target/qemu-vectrex.ppm").read_bytes().split(b"\n", 3)
-                if is_size == size and any(byte > 0x80 for byte in data[1::3]):
+                red, green = (max(data[i::3]) for i in (0, 1))
+                # The picture from before the reset is white.
+                if is_size == size and green > 0xC0 and (name != "foil" or 2 * red < green):
                     break
-                assert time.monotonic() < end, f"{name} {value}: {is_size}"
+                assert time.monotonic() < end, f"{name} {value}: {is_size}, red {red}, green {green}"
                 time.sleep(0.2)
-        red, green = (max(data[i::3]) for i in (0, 1))
-        assert green > 0xC0, (red, green)
 
 
 def test_vectrex():
@@ -6535,7 +6544,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | https.app is missing: ')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | https.app, vectrex.app are missing: ')
     ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):

@@ -56,7 +56,7 @@ beginning. There are eight more places for states of your own (in the menu, or w
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
 Alt+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
-where the keys are let go. The C64 remembers minutes, an Amiga, a Neo Geo and a Vectrex about a minute; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
+where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute, a Vectrex 40 seconds or more; a PC, and an Amiga with a hard disk, can't go back. Alt+Page Down held, or select with the right trigger, goes
 forward faster than time; Alt+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 If an emulator crashes or hangs (it has five seconds to answer), Beam ends it and tells why in the shell; Enter starts the game again from its last state.
