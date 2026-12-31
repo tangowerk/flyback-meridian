@@ -3366,6 +3366,13 @@ def classics(qmp_path, wait, port):
     # Programs from a list of one's own: as text, into their folder, and with the whole screen.
     web = fake_web.start()
     says(f"echo 'club http://10.0.2.2:{web.server_port}/programs.txt' >sources.txt; echo")
+    # The list may have been written by somebody else: that it leads into the network at home a person has to agree to, once.
+    says("get -l -s club small")
+    assert wait("The notes of get lead into the network at home"), "it goes there without a question"
+    press(*typed("get -s club small"), ENTER, "@2", "=51", ENTER, "@3")
+    screenshot(qmp_path, "qemu-at-home")
+    press(*typed("q"), "@0.5")
+    assert f"get 10.0.2.2:{web.server_port}\n" in (said := says("cat /system/visits")), said
     said = says("get -l -s club small")
     assert said.startswith("  1  http://10.0.2.2") and "Small, Pat, 1991, 4, CC BY 4.0" in said, said
     said = says("get -n 1 -s club two", 90)

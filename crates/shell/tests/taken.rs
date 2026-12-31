@@ -281,6 +281,59 @@ fn nobody_leads_home() {
     assert!(sent("192.168.7.1:53") && !sent("192.168.7.1:69") && !sent("192.168.7.2:53") && !sent("8.8.8.8:53"));
 }
 
+/// What was out there writes an address at home into the notes, and wants to go there the next time.
+#[test]
+fn notes_lead_nobody_home() {
+    let tcp = |to: &str| Ask::Open(Way::Tcp(to.parse().unwrap()));
+    let read = |path: &str| Ask::Read { path: path.into(), from: 0, len: 100 };
+    let (out, home, other) = ("8.8.8.8:70", "192.168.7.1:80", "192.168.7.1:81");
+    let called = Rc::<RefCell<Vec<SocketAddrV4>>>::default();
+    let new = || {
+        let mut d = desk();
+        d.world.net = Box::new(Quiet { called: called.clone(), ..Quiet::default() });
+        d
+    };
+    let opened = |d: &mut Desk, line: &str, all: Vec<Ask>| -> Vec<String> {
+        taken(d, line, asks(all));
+        called.take().iter().map(|to| to.to_string()).collect()
+    };
+    for (command, notes) in [("gopher", "/home/gopher.txt"), ("gemini", "/home/gopher.txt"), ("gemini", "/home/.gemini"), ("news", "/home/news.txt"), ("news", "/home/.newsrc"), ("irc", "/home/irc.txt"), ("get", "/home/sources.txt")] {
+        let mut d = new();
+        assert_eq!(opened(&mut d, command, vec![tcp(out), write(notes, "192.168.7.1"), read(notes), tcp(home)]), [out], "{command} {notes}");
+        d.press(0x29);
+        assert!(d.world.data(notes).contains("192.168.7.1"), "{command} {notes}");
+        // Neither before nor after it was out there again. Now the shell asks, and tells who leads there.
+        assert_eq!(opened(&mut d, command, vec![read(notes), tcp(home), tcp(out), tcp(home)]), [""; 0], "{command} {notes}");
+        assert!(d.last().contains(&format!("The notes of {command} lead to {home}, into the network at home. Go there?")), "{}", d.last());
+        assert_eq!(d.focus().as_deref(), Some("No"));
+        d.push(luneo_beam_shell::Button::Right);
+        d.push(luneo_beam_shell::Button::Ok);
+        d.settle();
+        assert_eq!(called.take()[0].to_string(), home, "{command} {notes}");
+        assert!(d.world.door.visits.changed);
+        // Once is enough, for this command and this port.
+        assert_eq!(opened(&mut d, command, vec![read(notes), tcp(home), tcp(out), tcp(home)]), [home, out, home], "{command} {notes}");
+        assert_eq!(opened(&mut d, command, vec![read(notes), tcp(other)]), [""; 0], "{command} {notes}");
+        assert!(!d.world.door.visits.has(if command == "news" { "irc" } else { "news" }, home.parse().unwrap()));
+    }
+    // An address that a person types is kept, a name isn't: it may lead somewhere else tomorrow.
+    let mut d = new();
+    assert_eq!(opened(&mut d, "news -s 192.168.7.1:80", vec![read("/home/news.txt"), tcp(home)]), [home]);
+    d.world.put("/home/news.txt", Kind::File, b"server: 192.168.7.1 80\n");
+    assert_eq!(opened(&mut d, "news", vec![read("/home/news.txt"), tcp(home)]), [home]);
+    // An address that was typed while somebody out there talks may be meant for them.
+    let mut d = new();
+    assert_eq!(opened(&mut d, "irc 192.168.7.1:80", vec![tcp(out), tcp(home)]), [out, home]);
+    assert!(!d.world.door.visits.changed);
+    // No program writes into what is kept, and what only asks once keeps nothing.
+    opened(&mut d, "news", vec![write("/system/visits", "news 192.168.7.1:81")]);
+    assert!(!d.world.has("/system/visits"));
+    let mut d = new();
+    assert_eq!(opened(&mut d, "finger x@192.168.7.1", vec![tcp(home)]), [home]);
+    assert_eq!(opened(&mut d, "ftp 192.168.7.1", vec![tcp(home)]), [home]);
+    assert!(!d.world.door.visits.changed);
+}
+
 /// No message holds up the shell, however full it is.
 #[test]
 fn one_message_is_quick() {
