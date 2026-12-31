@@ -129,6 +129,8 @@ pub struct Port {
     pub answer: Option<usize>,
     /// Files that the line reads, so that it doesn't write into them.
     pub reads: Vec<String>,
+    /// Files that the line writes at this moment.
+    pub writes: Vec<alloc::rc::Weak<crate::safe::End>>,
     /// Files that are only written in part: they go away if the command ends now.
     pub unfinished: Vec<String>,
     /// What was said last about pictures from the network, `None`: they are off.

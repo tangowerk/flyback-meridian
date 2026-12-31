@@ -471,8 +471,12 @@ impl Env {
             (Errors::Null, _) => (),
             (Errors::File(path), _) => {
                 let reads = take(&mut self.port.borrow_mut().reads);
-                let _ = streams::store(&ctx, Fixed::row(line), path, true).await;
+                let done = streams::store(&ctx, Fixed::row(line.clone()), path, true).await;
                 self.port.borrow_mut().reads = reads;
+                // Better there than nowhere.
+                if done.is_err() {
+                    ctx.out(Out::Lines(vec![line]));
+                }
             }
             (Errors::Pipe(pipe), _) | (Errors::Out, Some(pipe)) => pump(pipe, Fixed::row(line)).await.unwrap_or(()),
             (Errors::Elsewhere, _) => {

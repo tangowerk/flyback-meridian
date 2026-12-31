@@ -404,6 +404,45 @@ fn deepest() {
     assert!(desk().run("export g='sh -c \"$g\"'; sh -c \"$g\"").contains("too many"));
 }
 
+/// A function that calls itself in a pipe: each level has all stages of it, and the sum of them counts, not the levels alone.
+#[test]
+fn the_stack_is_enough() {
+    let size = if cfg!(debug_assertions) { 24 << 20 } else { 3 << 20 };
+    let run = move |line: &str| {
+        let line = line.to_string();
+        let test = move || {
+            let mut d = desk();
+            d.shell.set_stack(size);
+            d.run(&line);
+            // A level in each turn, without a word.
+            while d.shell.is_busy() {
+                d.settle();
+            }
+            let said = d.last();
+            // Then it goes on as if nothing had been.
+            assert_eq!(d.run("echo a $# | cat; f() { echo f $1; }; f 2"), "a 0\nf 2", "{line}");
+            said
+        };
+        std::thread::Builder::new().stack_size(size * 4 / 3).spawn(test).unwrap().join().unwrap()
+    };
+    let (args, reads) = (" | xargs echo", " | while read x; do echo $x; done");
+    for line in [
+        "f() { f; }; f".to_string(),
+        format!("f() {{ f{}; }}; f", args.repeat(5)),
+        format!("f() {{ f{}; }}; f", args.repeat(49)),
+        format!("f() {{ f{}; }}; f", reads.repeat(49)),
+        format!("f() {{ f{} > x; }}; f", reads.repeat(5)),
+        format!("f() {{ echo $(f{}); }}; f", args.repeat(4)),
+        format!("f() {{ sh -c 'echo a'{} | f; }}; f", args.repeat(9)),
+        format!("echo '. ~/r{}' > ~/r; . ~/r", args.repeat(9)),
+        // Whoever reads the pipe is further down than where it was begun.
+        "g() { if [ $1 -gt 0 ]; then g $(($1 - 1)); else echo a; fi; }; r() { if [ $1 -gt 0 ]; then r $(($1 - 1)); else read x; g 90; echo $x; fi; }; g 90 | r 90".to_string(),
+    ] {
+        assert!(run(&line).contains("too many things inside each other"), "{line}: {}", run(&line));
+    }
+    assert_eq!(run(&format!("echo a{}", args.repeat(49))), "a");
+}
+
 /// How much stack a pipe of so many stages needs, for each kind of stage: `cargo test --release ... -- --ignored --exact widths --nocapture`.
 #[test]
 #[ignore]
