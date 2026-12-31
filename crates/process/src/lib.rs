@@ -22,7 +22,7 @@ mod files;
 mod noise;
 mod space;
 
-pub use elf::{Error, is_program};
+pub use elf::{Error, MOST_FILE, is_program};
 pub use space::{BASE, PLACES, Rights, UNIT};
 
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
@@ -96,7 +96,7 @@ pub struct Entry {
 /// What it wants of the world. All paths are whole ones, without `.` and `..`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Want {
-    /// What is there. `write`: it wants to write there, too, also if there is nothing yet.
+    /// What is there. `write`: it wants to write there, too, also if there is nothing yet: then `Done` says that something could be.
     Look { path: String, write: bool },
     List(String),
     Read { path: String, from: u64, len: usize },

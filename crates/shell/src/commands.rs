@@ -8,7 +8,7 @@ use crate::{
     bytes, history, info, less, marks, more,
     pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
-    path,
+    path, program,
     regex::Regex,
     safe::Writer,
     sed::Sed,
@@ -1287,19 +1287,25 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             _ => return usage(),
         };
         let name = String::from(app);
-        let done = ctx.now(move |w| {
+        let n = name.clone();
+        let is_tool = move |w: &mut dyn luneo_beam_home::World| !w.door().passes.apps.iter().any(|a| path::same(&a.app, &n));
+        let done = if what != Some(Use::Internet) && ctx.now(is_tool).await && program::allow(ctx, app, may).await? { Ok(()) } else { ctx.now(move |w| {
             let passes = &mut w.door().passes;
             // Without a word all that it wants.
             let all: Vec<Use> = passes.rows().filter(|(a, u, _)| path::same(&a.app, &name) && what.is_none_or(|w| w == *u)).map(|r| r.1).collect();
             if all.is_empty() { Err(Unsaid::Nobody) } else { all.into_iter().try_for_each(|u| passes.say(&name, u, may)) }
-        });
-        match done.await {
+        }).await };
+        match done {
             Ok(()) => {}
-            Err(Unsaid::Nobody) => return Err(format!("allow: there is no app {app} that wants to do {}. allow shows them", what.map_or("anything", |_| "this"))),
+            Err(Unsaid::Nobody) => return Err(format!("allow: there is no app or program {app} that wants to do {}. allow shows them", what.map_or("anything", |_| "this"))),
             Err(Unsaid::Unseen) => return Err(format!("allow: {app} is by others and hasn't run yet: start it, then it asks")),
         }
     }
-    let all = ctx.now(|w| w.door().passes.rows().map(|(a, what, may)| (a.app.clone(), what, may)).collect::<Vec<_>>()).await;
+    let all = ctx.now(|w| {
+        let passes = &w.door().passes;
+        passes.rows().map(|(a, what, may)| (a.app.clone(), what, may)).chain(passes.tools().map(|p| (p.app.clone(), p.what, Some(p.may)))).collect::<Vec<_>>()
+    });
+    let all = all.await;
     if all.is_empty() {
         return Ok(say("No app wants the internet or your files."));
     }

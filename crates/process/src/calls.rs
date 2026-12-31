@@ -365,6 +365,7 @@ impl Process {
         }
         match self.asks(|| Want::Look { path: path.into(), write })? {
             Reply::Entry(entry) => Ok(Facts::of(path, &entry)),
+            Reply::Done => Err(errno::NOENT.into()),
             _ => Err(errno::IO.into()),
         }
     }
@@ -474,12 +475,13 @@ impl Process {
         let entry = match self.asks(|| Want::Look { path: path.clone(), write: writes }) {
             Ok(Reply::Entry(_)) if flags & CREATE != 0 && flags & NEW != 0 => return Err(errno::EXIST.into()),
             Ok(Reply::Entry(entry)) => entry,
-            Ok(_) => return Err(errno::IO.into()),
-            Err(Stop::No(errno::NOENT)) if flags & CREATE != 0 => {
+            Ok(Reply::Done) if flags & CREATE != 0 => {
                 let i = self.files.add_image(path, self.now(host), Data::Whole { data: Vec::new(), changed: true });
                 open.kind = Kind::File(i);
                 return Ok(self.files.add(open, 0)? as u64);
             }
+            Ok(Reply::Done) => return Err(errno::NOENT.into()),
+            Ok(_) => return Err(errno::IO.into()),
             Err(why) => return Err(why),
         };
         if entry.kind == crate::Kind::Folder {

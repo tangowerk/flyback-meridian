@@ -248,7 +248,7 @@ const APPEND: u64 = 0x400;
 #[test]
 fn a_file_is_stored_as_a_whole() {
     let mut b = Bench::new();
-    let n = b.open("new", 1 | CREATE | EMPTY, [no(errno::NOENT)]);
+    let n = b.open("new", 1 | CREATE | EMPTY, [Reply::Done]);
     b.write(n, b"0123456789");
     b.ask(62, &[n as u64, 2, 0]);
     b.write(n, b"ab");
@@ -274,7 +274,7 @@ fn a_file_is_stored_as_a_whole() {
     let n = b.open("old", 2, [file(1), Reply::Bytes(b"a".into())]);
     assert_eq!((b.ask(57, &[n as u64]), b.open("old", 1 | CREATE | 0x80, [file(1)])), (0, -17));
     // Removed while it is open: nobody else ever sees it.
-    let n = b.open("tmp", 2 | CREATE | EMPTY, [no(errno::NOENT)]);
+    let n = b.open("tmp", 2 | CREATE | EMPTY, [Reply::Done]);
     let at = b.put(SPARE, b"tmp\0");
     b.write(n, b"secret");
     assert_eq!((b.with(35, &[HERE, at, 0], [no(errno::NOENT)]).0, b.ask(57, &[n as u64])), (0, 0));
@@ -283,7 +283,7 @@ fn a_file_is_stored_as_a_whole() {
 #[test]
 fn large_files_go_in_pieces() {
     let mut b = Bench::new();
-    let n = b.open("big", 1 | CREATE | EMPTY, [no(errno::NOENT)]) as u64;
+    let n = b.open("big", 1 | CREATE | EMPTY, [Reply::Done]) as u64;
     let at = b.put(SPARE, &[5; 0x8000]);
     let (mut stored, mut from) = (0, 0);
     let mut look = |wants: Vec<Want>| {
@@ -320,7 +320,7 @@ fn large_files_go_in_pieces() {
 fn its_end_stores_what_is_open() {
     let mut b = Bench::new();
     for name in ["a", "b"] {
-        let n = b.open(name, 1 | CREATE | EMPTY, [no(errno::NOENT)]);
+        let n = b.open(name, 1 | CREATE | EMPTY, [Reply::Done]);
         b.write(n, name.as_bytes());
     }
     assert_eq!(b.begin(94, &[300]), Next::Stop);

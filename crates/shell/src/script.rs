@@ -3,7 +3,7 @@
 use crate::{
     commands,
     expand::{self, assign, letters, matches, one, words},
-    less, parse, path,
+    less, parse, path, program,
     regex::{Desk, Regex},
     purse::{Args, EACH, Held, Kept, MOST_TEXT, Purse},
     streams::{self, Batch, Files, Fixed, Input, Lines, Step, Stream},
@@ -459,32 +459,53 @@ impl Env {
     }
 
     /// Among the errors, but none.
-    async fn complain(&self, why: String) {
+    pub async fn complain(&self, why: String) {
         // `grep -s`: only the code says it.
         if why.is_empty() {
             return;
         }
+        self.complain_all(vec![why]).await;
+    }
+
+    /// The same for several lines.
+    pub async fn complain_all(&self, lines: Vec<String>) {
         let ctx = self.ctx();
-        let line = text::line(Ink::Normal, text::short(why, LONGEST_ERROR));
+        let lines: Vec<Line> = lines.into_iter().map(|line| text::clean(text::line(Ink::Normal, text::short(line, LONGEST_ERROR)))).collect();
+        let rows = |lines: Vec<Line>| Fixed::of(lines.into_iter().map(|line| Thing::Row(line, None)));
         match (&self.errors, &self.sink) {
             (Errors::Null, _) => (),
             (Errors::File(path), _) => {
                 let reads = take(&mut self.port.borrow_mut().reads);
-                let _ = streams::store(&ctx, Fixed::row(line), path, true).await;
+                let _ = streams::store(&ctx, rows(lines), path, true).await;
                 self.port.borrow_mut().reads = reads;
             }
-            (Errors::Pipe(pipe), _) | (Errors::Out, Some(pipe)) => pump(pipe, Fixed::row(line)).await.unwrap_or(()),
+            (Errors::Pipe(pipe), _) | (Errors::Out, Some(pipe)) => pump(pipe, rows(lines)).await.unwrap_or(()),
             (Errors::Elsewhere, _) => {
                 poll_fn(|_| if self.port.borrow().heard.errors.len() < MOST_HEARD { Poll::Ready(()) } else { Poll::Pending }).await;
-                self.port.borrow_mut().heard.errors.extend((text::flat(&line) + "\n").bytes());
-                ctx.out(Out::Lines(vec![line]));
+                lines.iter().for_each(|line| self.port.borrow_mut().heard.errors.extend((text::flat(line) + "\n").bytes()));
+                ctx.out(Out::Lines(lines));
             }
-            _ => ctx.out(Out::Lines(vec![line])),
+            _ => ctx.out(Out::Lines(lines)),
         }
     }
 
+    /// Whether input, output and errors of a command here are those of whoever sits there. `fed`: something comes through a pipe.
+    pub fn people(&self, fed: bool) -> [bool; 3] {
+        let (input, out) = (!fed && self.input.is_none() && !self.elsewhere, self.sink.is_none() && self.file.is_none() && !self.elsewhere);
+        [input, out, match self.errors {
+            Errors::Screen => !self.elsewhere,
+            Errors::Out => out,
+            _ => false,
+        }]
+    }
+
+    /// Whether somebody is there who can be asked.
+    pub fn has_person(&self) -> bool {
+        !self.elsewhere && !self.state.borrow().sure
+    }
+
     /// The end of a pipe that isn't a file.
-    async fn deliver(&self, input: Input, nothing: &str) -> Res<()> {
+    pub async fn deliver(&self, input: Input, nothing: &str) -> Res<()> {
         match &self.sink {
             Some(pipe) => pump(pipe, input).await,
             None if matches!(self.errors, Errors::Elsewhere) => {
@@ -1590,6 +1611,7 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
                 let going = |env: Env| script(env, file, None, args, Vec::new());
                 return through(env.with_input(input), out, going).await;
             }
+            Some(Place::Tool(file)) => return tool(env, file, words, input, out).await,
             Some(Place::App(_)) if words.len() > 1 => {
                 env.port.borrow_mut().failure = Some(2);
                 return Err(format!("{first}: is an app and takes no words. Use: {first}"));
@@ -1604,8 +1626,12 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
     }
     if first == "run"
         && let Some(name) = words.get(1)
-        && let Some(file) = Box::pin(script_file(env, &name.text)).await?
+        && let Some(place) = Box::pin(script_file(env, &name.text)).await?
     {
+        let file = match place {
+            Place::Tool(file) => return tool(env, file, words.split_off(1), input, out).await,
+            Place::Script(file) | Place::App(file) => file,
+        };
         let args = Args::new(&purse, args(&words[1..]))?;
         return through(env.with_input(input), out, |env| script(env, file, None, args, Vec::new())).await;
     }
@@ -1643,6 +1669,27 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
         (code, _) => code.unwrap_or(0),
     });
     Ok(Flow::Next)
+}
+
+/// A program for this processor, with these words. No `async`: whoever calls it, commands in commands in commands, would need its room, too.
+#[inline(never)]
+fn tool<'a>(env: &'a Env, file: String, words: Vec<parse::Word>, input: Option<Input>, out: Option<(String, bool)>) -> Pin<Box<dyn Future<Output = Res<Flow>> + 'a>> {
+    let words: Vec<String> = words.into_iter().map(|w| w.text).collect();
+    let input = input.or_else(|| env.input.clone().map(|source| Box::new(Shared(source)) as Input));
+    let going = |env: Env| -> Going {
+        Box::pin(async move {
+            let values = exported(&env, true);
+            match program::run(&env, file, words, values, input).await {
+                Ok(code) => env.status(code),
+                Err(why) => {
+                    env.port.borrow_mut().failure.get_or_insert(126);
+                    env.report(why).await;
+                }
+            }
+            Flow::Next
+        })
+    };
+    Box::pin(through(env.clone(), out, going))
 }
 
 /// Lines of the shell itself.
@@ -1753,6 +1800,8 @@ fn call(env: Env, function: Rc<Kept<Rc<Function>>>, args: Args) -> Going {
 /// What a name stands for that is no command.
 enum Place {
     Script(String),
+    /// A program for this processor.
+    Tool(String),
     App(String),
 }
 
@@ -1765,11 +1814,11 @@ async fn place(env: &Env, typed: &str, takes: bool) -> Res<Option<Place>> {
         if takes
             && let Some(found) = ctx.look(&ctx.whole(typed)).await.ok().flatten()
             && found.entry.kind == Kind::File
-            && is_for_shell(&ctx, typed, &found, true).await?
+            && let Some(place) = is_for_shell(&ctx, typed, &found, true).await?
         {
-            return Ok(Some(Place::Script(found.path)));
+            return Ok(Some(place));
         }
-        return Ok(script_file(env, typed).await?.map(Place::Script));
+        return script_file(env, typed).await;
     }
     // These are folders everywhere.
     let folders = if matches!(typed, "" | "." | "..") { Vec::new() } else { env.state.borrow().places() };
@@ -1779,32 +1828,40 @@ async fn place(env: &Env, typed: &str, takes: bool) -> Res<Option<Place>> {
             let Some(found) = ctx.look(&path::join(&folder, &name)).await.ok().flatten() else { continue };
             match found.entry.kind {
                 Kind::Game | Kind::State => return Ok(Some(Place::App(found.path))),
-                Kind::File if is_for_shell(&ctx, typed, &found, true).await? => return Ok(Some(Place::Script(found.path))),
+                Kind::File => {
+                    if let Some(place) = is_for_shell(&ctx, typed, &found, true).await? {
+                        return Ok(Some(place));
+                    }
+                }
                 _ => (),
             }
         }
     }
-    Ok(script_file(env, typed).await?.map(Place::Script))
+    script_file(env, typed).await
 }
 
 /// By its ending, or by its first line. `any`: also a text without an ending that doesn't say what it is.
-async fn is_for_shell(ctx: &Ctx, typed: &str, found: &Found, any: bool) -> Res<bool> {
+async fn is_for_shell(ctx: &Ctx, typed: &str, found: &Found, any: bool) -> Res<Option<Place>> {
     let name = path::name(&found.path);
+    let script = || Some(Place::Script(found.path.clone()));
     if commands::is_script(name) {
-        return Ok(true);
+        return Ok(script());
     }
     let start = ctx.read(&found.path, 0, 200).await?;
+    if program::is_tool(&start) {
+        return Ok(Some(Place::Tool(found.path.clone())));
+    }
     if let Some(rest) = start.strip_prefix(b"#!") {
         let line = text::decode(rest.split(|b| matches!(b, b'\r' | b'\n')).next().unwrap_or_default());
         let mut words = line.split_whitespace().map(path::name).filter(|w| *w != "env");
         let by = words.next().unwrap_or("sh");
         if matches!(by, "sh" | "bash" | "dash" | "ash" | "ksh" | "zsh") {
-            return Ok(true);
+            return Ok(script());
         }
         ctx.port.borrow_mut().failure = Some(126);
         return Err(format!("{typed}: is for {by}, which isn't here"));
     }
-    Ok(any && !name.contains('.') && !start.is_empty() && !streams::is_binary(&start))
+    Ok(script().filter(|_| any && !name.contains('.') && !start.is_empty() && !streams::is_binary(&start)))
 }
 
 /// What `.` reads: any text, from the folders of `$PATH` or from here.
@@ -1825,8 +1882,8 @@ async fn text_file(env: &Env, typed: &str) -> Option<String> {
     None
 }
 
-/// The script that a word means: a file, also without its ending, here or below the programs.
-async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
+/// The script or tool that a word means: a file, also without its ending, here or below the programs.
+async fn script_file(env: &Env, typed: &str) -> Res<Option<Place>> {
     let ctx = env.ctx();
     let whole = ctx.whole(typed);
     let mut places = vec![whole.clone(), format!("{whole}.sh")];
@@ -1840,8 +1897,8 @@ async fn script_file(env: &Env, typed: &str) -> Res<Option<String>> {
         }
         // A folder that isn't there has no script in it.
         if let Ok(Some(f)) = ctx.look(place).await {
-            if f.entry.kind == Kind::File && is_for_shell(&ctx, typed, &f, false).await? {
-                return Ok(Some(f.path));
+            if f.entry.kind == Kind::File && let Some(place) = is_for_shell(&ctx, typed, &f, false).await? {
+                return Ok(Some(place));
             }
             // Its name says what it is: a folder, a game.
             if i == 0 {
@@ -2118,6 +2175,7 @@ async fn meaning(env: &Env, name: &str) -> Res<Option<(&'static str, String)>> {
     Ok(match Box::pin(place(env, name, true)).await? {
         Some(Place::Script(path)) => Some(("a script", path)),
         Some(Place::App(path)) => Some(("an app", path)),
+        Some(Place::Tool(path)) => Some(("a program", path)),
         None => table::other(name).map(|(means, _)| ("known here", means.into())),
     })
 }

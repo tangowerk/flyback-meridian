@@ -1254,7 +1254,7 @@ impl World for Turn<'_> {
         [("Mem", used, used + free), ("Games", (open * heap::SIZE).min(room), room), ("Tools", tools.0, tools.1)].map(|(name, used, all)| (name, used as u64, all as u64)).into()
     }
 
-    fn start_tool(&mut self, file: &mut Vec<u8>, begin: &Begin) -> Answer<u32> {
+    fn start_tool(&mut self, file: &Arc<Vec<u8>>, begin: &Begin) -> Answer<u32> {
         self.beam.tools.start(file, begin)
     }
 

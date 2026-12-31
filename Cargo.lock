@@ -906,6 +906,7 @@ name = "luneo-beam-home"
 version = "0.1.0"
 dependencies = [
  "beam-app",
+ "luneo-beam-process",
 ]
 
 [[package]]

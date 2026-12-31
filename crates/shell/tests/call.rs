@@ -527,7 +527,7 @@ fn apps_get_rights_by_a_word() {
     assert!(d.run("allow notes files yes").ends_with("notes     internet  it asks the first time\nnotes     files     yes"));
     assert!(d.run("allow notes no").ends_with("notes     internet  no\nnotes     files     no"));
     assert!(d.run("allow weather ask").starts_with("weather   internet  it asks"));
-    for (line, why) in [("gal yes", "no app gal that wants to do anything"), ("weather files yes", "no app weather that wants to do this"), ("weather perhaps", "allow [app"), ("weather wings yes", "allow [app"), ("weather", "allow [app")] {
+    for (line, why) in [("gal yes", "no app or program gal that wants to do anything"), ("weather files yes", "no app or program weather that wants to do this"), ("weather perhaps", "allow [app"), ("weather wings yes", "allow [app"), ("weather", "allow [app")] {
         assert!(d.run(&format!("allow {line}")).contains(why), "{line}");
     }
 }

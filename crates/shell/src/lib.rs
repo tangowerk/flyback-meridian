@@ -39,6 +39,7 @@ mod pack;
 mod page;
 mod parse;
 mod path;
+mod program;
 mod purse;
 mod regex;
 mod sed;
@@ -702,6 +703,8 @@ impl Shell {
         }
         let hung = self.port.borrow().hung.take();
         hung.into_iter().for_each(|line| world.net().close(line));
+        let ended = core::mem::take(&mut self.port.borrow_mut().ended);
+        ended.into_iter().for_each(|tool| world.end_tool(tool));
         self.keep(context);
         self.look(context);
         self.answers.refresh(world);
@@ -872,7 +875,7 @@ impl Shell {
         port.optional = false;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
-        (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
+        (port.page, port.pager, port.call, port.secret, port.enough, port.over) = (None, None, None, false, None, None);
         port.scripts.clear();
         port.farewell.clear();
         if core::mem::take(&mut port.pairing) {
@@ -1114,6 +1117,7 @@ impl Shell {
             Key::Enter => self.enter(false),
             Key::Escape if self.answers.transcript.focus.is_some() && !self.answers.is_question() => self.leave(),
             Key::Escape => self.back(),
+            Key::Ctrl('d') if self.editor.is_empty() && self.port.borrow().over.is_some() => self.port.borrow_mut().over = Some(true),
             Key::Ctrl('c') if self.job.is_some() => self.stop(),
             Key::Ctrl('c') => {
                 self.leave();

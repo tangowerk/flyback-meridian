@@ -7,6 +7,8 @@
 //! Until 2026-12 all of it lay in the root and in `/ssh`. `luneo_beam_files::Moving` brings it here at the first start and keeps the old places
 //! as a copy for older kernels, see there.
 
+use alloc::string::String;
+
 pub const SYSTEM: &str = "/system";
 /// For what has to do with SSH and nothing else.
 pub const SSH: &str = "/system/ssh";
@@ -109,6 +111,11 @@ pub fn has_moved(note: &str) -> bool {
 /// The names in a path, as a FAT writer has them: dots and spaces at the end don't count.
 fn names(path: &str) -> impl Iterator<Item = &str> {
     path.split('/').map(|p| p.trim_end_matches(['.', ' '])).filter(|p| !p.is_empty())
+}
+
+/// The same path without them.
+pub fn plain(path: &str) -> String {
+    names(path).fold(String::new(), |all, name| all + "/" + name)
 }
 
 fn is_in(path: &str, folder: &str) -> bool {

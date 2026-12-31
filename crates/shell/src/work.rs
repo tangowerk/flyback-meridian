@@ -122,8 +122,14 @@ pub struct Port {
     pub page: Option<crate::page::Page>,
     /// The text that is only looked at, on the whole screen.
     pub pager: Option<crate::less::Pager>,
-    /// The terminal of another computer that has the screen.
+    /// The terminal of another computer, or of a program, that has the screen.
     pub call: Option<crate::call::Call>,
+    /// Programs that ran last.
+    pub programs: Vec<crate::program::Known>,
+    /// Those that nobody needs any more, for the shell to end.
+    pub ended: Vec<u32>,
+    /// Whoever reads a line may be told with Ctrl+D that there won't be more; true: that was so.
+    pub over: Option<bool>,
 }
 
 impl Port {
@@ -333,6 +339,26 @@ impl Ctx {
         })
         .await;
         self.port.borrow_mut().reading = false;
+        line
+    }
+
+    /// A line for a program: `None`: not until then, `Some(None)`: Ctrl+D.
+    pub async fn typed(&self, end: u64) -> Option<Option<String>> {
+        {
+            let mut port = self.port.borrow_mut();
+            (port.reading, port.over) = (true, Some(false));
+        }
+        let line = poll_fn(|_| {
+            let mut port = self.port.borrow_mut();
+            if port.over == Some(true) {
+                return Ready(Some(None));
+            }
+            let late = port.now >= end;
+            port.line.take().map(|line| Some(Some(line))).or(late.then_some(None)).map_or(Pending, Ready)
+        })
+        .await;
+        let mut port = self.port.borrow_mut();
+        (port.reading, port.over) = (false, None);
         line
     }
 

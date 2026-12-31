@@ -10,7 +10,7 @@ use alloc::{string::String, vec, vec::Vec};
 use core::fmt;
 
 /// No file is larger: whoever reads one needs to know before.
-pub const MOST: usize = 32 << 20;
+pub const MOST_FILE: usize = 16 << 20;
 const PARTS: usize = 32;
 /// Of its words and values together.
 const MOST_WORDS: usize = 1 << 20;
@@ -37,7 +37,7 @@ impl fmt::Display for Error {
             Error::NoProgram => "not a program",
             Error::Other => "a program for another processor: this one is a 64 bit ARM",
             Error::Shared => "it needs shared libraries, which there are none of here: link it with -static-pie",
-            Error::Fixed => "it wants to be at a fixed address: link it with -static-pie",
+            Error::Fixed => "it wants to be at a fixed address: link it with -static-pie (zig: -static -pie)",
             Error::Damaged => "the file is damaged",
             Error::Both => "it has code that it could write to: link it with -z max-page-size=65536",
             Error::TooLarge => "the program is too large",
@@ -91,7 +91,7 @@ pub fn load(host: &mut dyn Host, space: &mut Space, file: &[u8]) -> Result<Progr
     if !is_program(file) {
         return Err(Error::NoProgram);
     }
-    if file.len() > MOST {
+    if file.len() > MOST_FILE {
         return Err(Error::TooLarge);
     }
     // 64 bit, little endian.

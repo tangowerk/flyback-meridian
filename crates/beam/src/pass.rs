@@ -174,6 +174,22 @@ impl Passes {
         self.of(&self.front, what) == Some(true)
     }
 
+    /// Whether this tool of the shell may use files that nobody has given it; `None`: nobody has said it of this program.
+    pub fn of_tool(&self, name: &str, sum: &Sum) -> Option<bool> {
+        let name = word(name);
+        self.given.iter().find(|p| p.what == Use::Files && p.sum.as_ref() == Some(sum) && p.app == name).map(|p| p.may)
+    }
+
+    /// `None`: it is to ask again.
+    pub fn say_of_tool(&mut self, name: &str, sum: Sum, may: Option<bool>) {
+        self.keep(&word(name), Use::Files, Some(sum), may);
+    }
+
+    /// Those that aren't apps, with what was said last.
+    pub fn tools(&self) -> impl Iterator<Item = &Pass> {
+        self.given.iter().filter(|p| p.what == Use::Files && p.sum.is_some() && !self.apps.iter().any(|a| a.app.eq_ignore_ascii_case(&p.app)))
+    }
+
     /// Nobody needs an answer to this any more.
     pub fn forget(&mut self, what: Use) {
         if self.asks.as_ref().is_some_and(|q| q.what == what) {
@@ -261,6 +277,11 @@ impl Passes {
     }
 }
 
+/// The name of a file as one word, so that no name can say something else in the file with the answers.
+fn word(name: &str) -> String {
+    name.chars().map(|c| if c.is_whitespace() || c.is_control() { '_' } else { c.to_ascii_lowercase() }).collect()
+}
+
 fn sum_of(hex: &str) -> Option<Sum> {
     let digits: Vec<u8> = hex.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect::<Option<_>>()?;
     let mut sum = [0; 32];
@@ -284,6 +305,21 @@ mod tests {
     fn ask(p: &mut Passes, who: &Caller, what: Use) -> May {
         p.enter(who);
         p.ask(what, true, 0, 0)
+    }
+
+    #[test]
+    fn tools_have_answers_of_their_own() {
+        let mut p = Passes::default();
+        p.say_of_tool("Wc2", [1; 32], Some(true));
+        // Whoever is called like a line of the file says nothing with it.
+        p.say_of_tool("weather yes", [2; 32], Some(true));
+        let mut q = Passes::default();
+        q.read(&p.text());
+        assert_eq!(q.given, p.given);
+        assert_eq!((q.of_tool("wc2", &[1; 32]), q.of_tool("wc2", &[2; 32]), q.of_tool("weather yes", &[2; 32])), (Some(true), None, Some(true)));
+        assert!(q.given.iter().all(|p| p.what == Use::Files));
+        q.say_of_tool("wc2", [3; 32], None);
+        assert_eq!(q.tools().count(), 1);
     }
 
     #[test]

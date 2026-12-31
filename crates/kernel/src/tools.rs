@@ -10,7 +10,7 @@
 //! Memory is given in units of 64 KB, and a byte for each says who has it. So whatever happens to a tool, all of it comes back.
 
 use crate::{cores, heap::TOOLS, gic::Masked, mmu, post, println, record, rng, time};
-use alloc::{boxed::Box, format, string::{String, ToString}, vec::Vec};
+use alloc::{boxed::Box, format, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::cell::UnsafeCell;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
@@ -175,7 +175,7 @@ impl Host for Room {
 struct Run {
     room: Room,
     /// Its program, until it is in its memory.
-    file: Option<(Vec<u8>, Begin)>,
+    file: Option<(Arc<Vec<u8>>, Begin)>,
     process: Option<Process>,
     failed: Option<Error>,
     spent: u64,
@@ -263,7 +263,7 @@ pub struct Tools {
 }
 
 impl Tools {
-    pub fn start(&mut self, file: &mut Vec<u8>, begin: &Begin) -> Answer<u32> {
+    pub fn start(&mut self, file: &Arc<Vec<u8>>, begin: &Begin) -> Answer<u32> {
         let no = |why: &str| Poll::Ready(Err(Fault::Other(why.to_string())));
         if !cores::has_tools() {
             return no("programs need all processors, and one doesn't work");
@@ -283,7 +283,7 @@ impl Tools {
         self.last += 1;
         let id = FIRST + self.last;
         let name = begin.words.first().map_or("", |w| w.rsplit('/').next().unwrap_or(w)).to_string();
-        let run = Run { room: Room { slot, next: 0, level1: 0, tables: 0, in_use: 0 }, file: Some((core::mem::take(file), begin)), process: None, failed: None, spent: 0 };
+        let run = Run { room: Room { slot, next: 0, level1: 0, tables: 0, in_use: 0 }, file: Some((file.clone(), begin)), process: None, failed: None, spent: 0 };
         self.all.push(Tool { id, slot, name, run: Box::into_raw(Box::new(run)), fresh: false, end: None, leaves: false, waits: None, share: Share::default() });
         Poll::Ready(Ok(id))
     }

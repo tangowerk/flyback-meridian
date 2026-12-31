@@ -410,8 +410,8 @@ pub trait World {
     /// The game that was played last, and its path: for the line of a fresh shell.
     fn last_game(&self) -> Option<(String, String)>;
 
-    /// Lets this program run as a tool (`luneo_beam_process`). The file is taken once there is an answer: the tool's number.
-    fn start_tool(&mut self, _file: &mut Vec<u8>, _begin: &Begin) -> Answer<u32> {
+    /// Lets this program run as a tool (`luneo_beam_process`). The answer is the tool's number.
+    fn start_tool(&mut self, _file: &Arc<Vec<u8>>, _begin: &Begin) -> Answer<u32> {
         Poll::Ready(Err(Fault::Other("programs don't run here".into())))
     }
     /// What it has said and what it wants, each once. `None`: it computes. Whoever doesn't ask makes it wait.
