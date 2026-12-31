@@ -17,7 +17,7 @@ Copy the file into `/apps` on the card, then type `badapple` or choose it in the
 | Left, Right | the scene before, the next one |
 | Escape | ends it |
 
-At its end it begins again. The option `pictures` is 50 (576i50) or 60 (480i60).
+At its end it begins again. If you look at something else in between it goes on where it was, for ten minutes; after a restart it begins at the beginning. The option `pictures` is 50 (576i50) or 60 (480i60).
 
 ## Whose it is
 

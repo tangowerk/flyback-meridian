@@ -1,7 +1,7 @@
 # A fan work based on Touhou Project, not official. README.md says whose work it is based on, and what is ours.
 name: badapple
 title: Bad Apple!! on the tube, a fan work
-version: 0.1.0
+version: 0.1.1
 author: tangowerk (tune by ZUN, Team Shanghai Alice)
 licence: GPL-3.0-only for the program, see README
 source: https://github.com/tangowerk/luneo-beam

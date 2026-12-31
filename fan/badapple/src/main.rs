@@ -41,6 +41,11 @@ impl Took {
     }
 }
 
+/// So many pictures after its start it doesn't listen to keys.
+const DEAF: u64 = 25;
+/// Whoever comes back later than this, in microseconds, sees the play from its beginning.
+const LATER: u64 = 600_000_000;
+
 struct Shadows {
     size: Size,
     play: Play,
@@ -92,7 +97,9 @@ impl App for Shadows {
         }
         let pad = |button| input.pads.iter().any(|p| p.has(button));
         let held = [input.keys.has(SPACE) || input.keys.has(ENTER) || pad(Pad::FIRE) || pad(Pad::START), input.keys.has(LEFT) || pad(Pad::LEFT), input.keys.has(RIGHT) || pad(Pad::RIGHT)];
-        let [pause, back, on]: [bool; 3] = core::array::from_fn(|i| held[i] && !self.held[i]);
+        // The key that has started it, or said yes to a reset, is often still down: it means nothing here.
+        let is_new = self.all < DEAF;
+        let [pause, back, on]: [bool; 3] = core::array::from_fn(|i| held[i] && !self.held[i] && !is_new);
         self.held = held;
         self.is_paused ^= pause;
         let (now, all) = (self.seconds(), scenes());
@@ -130,15 +137,17 @@ impl App for Shadows {
     }
 
     fn keep(&mut self) -> Vec<u8> {
-        self.seconds().to_le_bytes().into()
+        [&self.seconds().to_le_bytes()[..], &beam_app::micros().to_le_bytes(), env!("CARGO_PKG_VERSION").as_bytes()].concat()
     }
 
-    fn restore(&mut self, kept: &[u8], _: &mut Beam) -> Result<(), ()> {
-        let seconds = f32::from_le_bytes(kept.try_into().map_err(|_| ())?);
-        if !(0.0..LENGTH).contains(&seconds) {
-            return Err(());
+    fn restore(&mut self, kept: &[u8], beam: &mut Beam) -> Result<(), ()> {
+        // It goes on for whoever looked at something else in between. After a restart, or in another version, a play begins.
+        if let Some((seconds, rest)) = kept.split_first_chunk() && let Some((when, version)) = rest.split_first_chunk() {
+            let (seconds, away) = (f32::from_le_bytes(*seconds), beam.micros().checked_sub(u64::from_le_bytes(*when)));
+            if version == env!("CARGO_PKG_VERSION").as_bytes() && away.is_some_and(|a| a < LATER) && (0.0..LENGTH).contains(&seconds) {
+                self.go_to(seconds);
+            }
         }
-        self.go_to(seconds);
         Ok(())
     }
 
