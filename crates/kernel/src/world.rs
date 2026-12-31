@@ -2,15 +2,15 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::Audio, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, zipped};
+use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, zipped};
 use alloc::{borrow::Cow, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
 use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
-use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Volume, Where, Wish, World, Zone, bar::App};
-use luneo_beam_menu::{Age, KNOB_NAMES, Knob, Menu};
+use luneo_beam_home::{Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings};
 use luneo_beam_net::Lines;
 use luneo_beam_proto::Mode;
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
@@ -50,12 +50,21 @@ pub struct Beam {
     pub lines: Lines,
     /// What is wanted of the radio, and what it has found.
     pub radio: Rc<RefCell<Desk>>,
+    /// A kernel for tests, or QEMU: text is there at once until somebody sets a speed, as no test has time to wait for it.
+    pub tested: bool,
+}
+
+impl Beam {
+    /// The speed of the shell's screen that holds now, one of `BAUDS`.
+    pub fn baud(&self, settings: &Settings) -> usize {
+        if self.tested { 0 } else { settings.baud.unwrap_or(BAUD_STANDARD) }
+    }
 }
 
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, mode: None, lines: Lines::new(time::micros, taken), radio: Rc::default() }
+        Self { states: States::default(), receiving: false, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door { apps: System::ALL.iter().filter(|s| s.may_call()).map(|s| s.folder().to_string()).collect(), ..Door::default() }, mode: None, lines: Lines::new(time::micros, taken), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -1193,7 +1202,12 @@ impl World for Turn<'_> {
 
     fn setting(&self, name: &str) -> Option<Setting> {
         let knob = Knob::of(name).filter(|k| !k.hdmi || self.outputs().1)?;
-        let value = if name == "volume" && self.menu.muted { 0 } else { (knob.get)(&self.menu.settings) };
+        let value = match name {
+            "volume" if self.menu.muted => 0,
+            // Off in a kernel for tests, until somebody sets it.
+            "baud" => self.beam.baud(&self.menu.settings) as i32,
+            _ => (knob.get)(&self.menu.settings),
+        };
         Some(Setting { value, min: knob.min, max: knob.max, words: knob.words })
     }
 
@@ -1203,12 +1217,17 @@ impl World for Turn<'_> {
             return Err(Fault::Other(format!("{name} takes a number from {min} to {max}")));
         }
         let knob = Knob::of(name).ok_or(Fault::NotFound)?;
+        self.beam.tested &= name != "baud";
         self.menu.change(time::micros(), |s| (knob.set)(s, value));
         if name == "volume" {
             self.menu.muted = false;
             self.audio.set_volume(value as u8);
         }
         Ok(())
+    }
+
+    fn sound(&mut self, event: Event, trial: bool) {
+        if trial { self.audio.desk.try_out(event) } else { audio::tell(event) }
     }
 
     fn settings(&self) -> &'static [&'static str] {

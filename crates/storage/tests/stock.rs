@@ -4,7 +4,7 @@ mod common;
 
 use common::{Image, Random, Rig, fsck, mkfs};
 use luneo_beam_files::Error as Trouble;
-use luneo_beam_storage::{Error, Line, Media, Part, Passport, Plugged, Stock, format::{Kind, Plan}};
+use luneo_beam_storage::{Error, Line, Media, News, Part, Passport, Plugged, Stock, format::{Kind, Plan}};
 use std::task::Poll;
 
 type Files = luneo_beam_files::Files<Part>;
@@ -147,6 +147,7 @@ fn a_volume_that_is_taken() {
     table.until(|_| taken.part.disk().is_stored().unwrap().then_some(()));
     table.pull(0);
     assert!(taken.part.disk().why_dead().is_some());
+    table.stock.take_news();
     // The same one comes back: it is known by its number, and has its name.
     table.plug(&a);
     assert!(table.stock.mounts.borrow().iter().any(|m| m.identity == taken.identity && m.mount != mount));
@@ -157,11 +158,13 @@ fn a_volume_that_is_taken() {
 fn a_stick_that_comes_back_is_the_same_and_another_one_is_not() {
     let (a, b) = (image("back-a", "STICK", "1"), image("back-b", "STICK", "2"));
     let mut table = Table::new(&[&a]);
+    assert_eq!((table.stock.take_news(), table.stock.take_news()), (Some(News::Came), None));
     let first = (table.stock.mounts.borrow()[0].identity, table.stock.mounts.borrow()[0].mount);
     table.ask("STICK", |f| f.write("/a.txt", 0, b"text")).unwrap();
     table.pull(0);
     table.turn();
     assert!(table.log().contains("were not stored yet") && table.stock.take_notice().is_some());
+    assert_eq!(table.stock.take_news(), Some(News::Lost));
     // Another one, with the same name: whoever still wants something from the first one doesn't find it there.
     let before = b.0.borrow().clone();
     table.plug(&b);

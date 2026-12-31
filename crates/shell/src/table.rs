@@ -440,6 +440,9 @@ const NETWORK: &[Command] = &[
         .examples("nc -z nas 1-99\necho hello | nc nas 9000"),
 ];
 
+/// Those of `Event::ALL`, and all in a row.
+const SOUNDS: &str = "crash battery lost off start error done saved disk-in disk-out pad-in pad-out all";
+
 const DEVICE: &[Command] = &[
     row("set", "set [name [value]] | -e, -u, -x, -f, -E, -a, -o pipefail | -- a b", "volume and the like; in scripts how they go on").how(RAW)
         .options("-e  ends at an error\n-u  ends at a name without a value\n-x  shows each line\n-f  no patterns\n-E  functions have the trap for ERR, too\n-a  exports all that gets a value\n-o word  errexit nounset xtrace noglob errtrace allexport or pipefail\n--  new $1 $2 ...")
@@ -454,6 +457,9 @@ const DEVICE: &[Command] = &[
        .examples("menu\nmenu sound"),
     row("mode", "mode [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).examples("mode\nmode 288p50")
         .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back."]),
+    row("sound", "sound [name | all]", "what Beam sounds like when something happens").how(NO_FILES).words(SOUNDS)
+        .examples("sound crash\nsound all")
+        .more(&["sound alone shows the names, OK plays one. set system-sound says how loud they are: off, quiet or normal.", "While a game or music plays only a crash, a lost disk or share, an empty battery and switching off are heard."]),
     row("columns", "columns [40|80]", "large letters or small ones: so many in a line").words("40 80").examples("columns\ncolumns 40")
         .more(&["columns alone says how many there are now. columns 40 is letters large, columns 80 is letters small.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
     row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)

@@ -17,6 +17,7 @@ use luneo_beam_home::{Bar, Pass, Section, Sheet, Zone};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output};
+use luneo_beam_synth::{Event, Level};
 use luneo_beam_usb::{PLAYERS, Seat};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
@@ -59,6 +60,8 @@ pub enum Action {
     /// Volume or mute changed.
     Volume,
     Sound(Option<Tone>),
+    /// Lets somebody hear one of Beam's own sounds.
+    Event(Event),
     Restart,
     /// `anyway`: also if something can't be stored.
     PowerOff { anyway: bool },
@@ -413,7 +416,9 @@ const TONES: [(Tone, &str); 4] =
 
 /// Of the sound page.
 const DRIVES_ROW: usize = 1 + TONES.len();
-const OUT_ROW: usize = DRIVES_ROW + 1;
+const EVENTS_ROW: usize = DRIVES_ROW + 1;
+const BAUD_ROW: usize = EVENTS_ROW + 1;
+const OUT_ROW: usize = BAUD_ROW + 1;
 
 pub struct Menu {
     pub settings: Settings,
@@ -1331,9 +1336,16 @@ impl Menu {
                     }
                     (Pick::Side(up), 0) => self.volume(up, now),
                     // Last, as each tone keeps its digit.
-                    (Pick::Row(_) | Pick::Side(_), DRIVES_ROW | OUT_ROW) => {
-                        self.turn(if self.row == DRIVES_ROW { "drive-sound" } else { "sound-out" }, button != Button::Left, now);
-                        None
+                    (Pick::Row(_) | Pick::Side(_), DRIVES_ROW | EVENTS_ROW | BAUD_ROW | OUT_ROW) => {
+                        let name = match self.row {
+                            DRIVES_ROW => "drive-sound",
+                            EVENTS_ROW => "system-sound",
+                            BAUD_ROW => "baud",
+                            _ => "sound-out",
+                        };
+                        self.turn(name, button != Button::Left, now);
+                        // One of them, to know how loud that is.
+                        (self.row == EVENTS_ROW && self.settings.system_sound != Level::Off).then_some(Action::Event(Event::Done))
                     }
                     (Pick::Row(row), _) if row > 0 => {
                         let tone = TONES[row - 1].0;
@@ -2000,10 +2012,13 @@ impl Menu {
                 let set = |p: &mut Panel, row: usize, name: &str| {
                     if let Some(knob) = Knob::of(name) {
                         let y = p.row(row, self.row == row, knob.title);
-                        p.choice(row, y, format_args!("{}", knob.said(&self.settings)));
+                        let said = knob.said(&self.settings);
+                        p.choice(row, y, format_args!("{said}{}", if name == "baud" && said != "off" { " baud" } else { "" }));
                     }
                 };
                 set(&mut p, DRIVES_ROW, "drive-sound");
+                set(&mut p, EVENTS_ROW, "system-sound");
+                set(&mut p, BAUD_ROW, "baud");
                 // A CRT has it from the jack, always.
                 if facts.has(Output::Hdmi) {
                     set(&mut p, OUT_ROW, "sound-out");
@@ -2526,7 +2541,7 @@ pub(crate) fn boxed(v: &mut View, (x, y, width, height): (i32, i32, i32, i32), t
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{KNOBS, KnobPlace, SoundOut};
+    use crate::{KNOBS, KnobPlace, SoundOut, letters_a_second};
     use luneo_beam_signal::output::Why;
     use crate::files::Item;
     use crate::games::tests::library;
@@ -2902,7 +2917,7 @@ mod tests {
     #[test]
     fn disk_drives_are_set_beside_the_volume() {
         let (mut m, f) = (Menu::new(Settings::default()), facts("480i60"));
-        open(&mut m, S, &f, Sheet::Sound, &[Up, Up]);
+        open(&mut m, S, &f, Sheet::Sound, &[Up, Up, Up, Up]);
         assert_eq!(m.settings.drive_sound, 3);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.drive_sound, 0);
@@ -2910,7 +2925,16 @@ mod tests {
         assert_eq!(m.settings.drive_sound, 1);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.unsaved(5 * S).map(|s| s.drive_sound), Some(2));
-        // Below it: where all of it goes.
+        // Below it: Beam itself, which says how loud that is.
+        assert_eq!(press(&mut m, S, &f, &[Down, Right]), None);
+        assert_eq!((m.settings.system_sound, press(&mut m, S, &f, &[Right])), (Level::Off, Some(Action::Event(Event::Done))));
+        assert_eq!(m.settings.system_sound, Level::Quiet);
+        // The shell as a terminal.
+        press(&mut m, S, &f, &[Down, Left]);
+        assert_eq!(m.settings.baud, Some(0));
+        press(&mut m, S, &f, &[Left]);
+        assert_eq!(m.settings.baud.map(letters_a_second), Some(960));
+        // And where all of it goes.
         press(&mut m, S, &f, &[Down, Left]);
         assert_eq!(m.settings.sound_out, SoundOut::Hdmi);
         press(&mut m, S, &f, &[Ok, Ok]);

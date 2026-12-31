@@ -9,6 +9,8 @@ use luneo_beam_home::Link;
 use luneo_beam_menu::Settings;
 use luneo_beam_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
 use luneo_beam_signal::output::Output;
+use luneo_beam_storage::News;
+use luneo_beam_synth::Event;
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, PollResult, SocketSet};
 use smoltcp::socket::{dhcpv4, tcp, udp};
 use smoltcp::time::{Duration, Instant};
@@ -230,6 +232,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         display.poll();
         parts.done(Part::Drawing, "the display");
         audio.follow_display(&display, osd.sound_out());
+        audio.desk.level = osd.system_sound();
         parts.done(Part::Sound, "sound over HDMI");
         let vsync = display.vsync();
         if let Some(vsync) = vsync {
@@ -438,6 +441,13 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         if before > told + NOTICE_US && let Some(notice) = sticks.take_notice() {
             told = before;
             osd.tell(format_args!("{notice}"));
+        }
+        if let Some(news) = sticks.take_news() {
+            crate::audio::tell(match news {
+                News::Came => Event::DiskIn,
+                News::Went => Event::DiskOut,
+                News::Lost => Event::Lost,
+            });
         }
         for line in sticks.take_log() {
             println!("usb: {line}");
