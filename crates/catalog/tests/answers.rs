@@ -157,3 +157,13 @@ fn damaged_answers() {
         }
     }
 }
+
+#[test]
+fn whose_it_is() {
+    for host in ["csdb.dk", "www.csdb.dk", "CSDB.dk.", "noname.c64.org"] {
+        assert!(csdb::is_its(host), "{host}");
+    }
+    for host in ["", "dk", "notcsdb.dk", "csdb.dk.example.org", "c64.org"] {
+        assert!(!csdb::is_its(host), "{host}");
+    }
+}

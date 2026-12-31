@@ -143,7 +143,7 @@ fn is_archives(url: &Url) -> bool {
 }
 
 fn is_csdbs(url: &Url) -> bool {
-    url.host == csdb::HOST || url.host.strip_suffix(csdb::HOST).is_some_and(|h| h.ends_with('.'))
+    csdb::is_its(&url.host)
 }
 
 const PEOPLE: &str = "CSDb only answers people: get without anything else, S, and there CSDb";

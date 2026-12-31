@@ -28,7 +28,7 @@ None of them hears more than your words and the name and version of Beam.
 
 To where the system for it looks: `/games/c64`, `/games/amiga` and so on, music to `/music`, pictures to `/pictures`. Files that are for more than one system it asks about. A .zip is unpacked into a folder of its own there; a program for DOS stays packed, as [`hdimage`](games.md) makes a disk of it. What nobody here knows is saved where you say.
 
-Before it loads more than 16 MB it asks, any key ends it, and then nothing of it is left. If the server says a checksum, the file is compared with it. What is there already is only replaced if you say so.
+Before it loads more than 16 MB it asks, any key ends it, and then nothing of it is left; only if it was unpacking already, it says which files are there. If the server says a checksum, the file is compared with it. What is there already is only replaced if you say so.
 
 ## Sources of your own
 
@@ -56,4 +56,4 @@ The third one answers with JSON. `list=` says where the list is, and the others 
 | `get -o file …` | puts it there, as it is |
 | `get -f …` | replaces, and loads what is large, without asking |
 
-In a pipe or a script it says only where the file or the folder is: `run "$(get archive:NAME)"`.
+In a pipe or a script it says only where the file or the folder is: `ls "$(get archive:NAME)"`.

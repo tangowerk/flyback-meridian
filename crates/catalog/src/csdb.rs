@@ -9,6 +9,8 @@ use luneo_beam_web::{Url, encode};
 pub const HOST: &str = "csdb.dk";
 pub const MOST_LIST: usize = 1 << 20;
 pub const MOST_DETAIL: usize = 1 << 20;
+/// Its name of old, which still leads there.
+const OLD: &str = "noname.c64.org";
 /// Of its XML.
 const DEEPEST: usize = 16;
 const NODES: usize = 20_000;
@@ -29,6 +31,12 @@ pub fn item(id: &str) -> String {
 
 pub fn page(id: &str) -> String {
     format!("{HOST}/release/?id={id}")
+}
+
+/// Whether this is its, by whatever name.
+pub fn is_its(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    [HOST, OLD].iter().any(|h| host.strip_suffix(h).is_some_and(|before| before.is_empty() || before.ends_with('.')))
 }
 
 /// The number in the address of a release.
