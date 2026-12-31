@@ -1,6 +1,9 @@
 //! The bus for keyboard and mouse, and the small processor between it and the first VIA: two lines say how far a talk is, the VIA's shift
 //! register carries the bytes.
 
+use luneo_beam_keep::kept;
+
+use crate::TICKS;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
@@ -240,5 +243,15 @@ impl Adb {
         // Low with the first one: nobody has answered. With the second one: somebody else wants to be asked. Later: that was all.
         self.low = if self.at == 2 { self.wanted(self.command >> 4) } else { byte.is_none() };
         Some(Shifted(Some(byte.unwrap_or(0xFF))))
+    }
+}
+
+kept!(Device { address home handler asks events second });
+kept!(Adb { keyboard mouse way button told state command talk out at taken busy poll low });
+
+impl Adb {
+    /// See [`crate::Quadra::restore`].
+    pub fn is_possible(&self, now: u64) -> bool {
+        self.at < 1000 && self.way.iter().all(|w| w.abs() <= 4000) && self.busy < now + TICKS && self.poll < now + TICKS
     }
 }

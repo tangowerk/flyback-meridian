@@ -48,6 +48,10 @@ fn asks_for_a_disk() {
 
 /// Runs for so many seconds at most, with this CD, until that is true.
 fn until(q: &mut Quadra, cd: &File, seconds: u64, is_there: impl Fn(&Quadra) -> bool) {
+    assert!(run(q, cd, seconds, is_there), "not there after {seconds} s, at {:x} {:x?}", q.cpu.pc(), &q.cpu.mem[0x828..0x834]);
+}
+
+fn run(q: &mut Quadra, cd: &File, seconds: u64, is_there: impl Fn(&Quadra) -> bool) -> bool {
     for i in 0..seconds * 1000 {
         q.run(TICKS / 1000);
         while let Some((_, asked)) = q.asked() {
@@ -62,10 +66,10 @@ fn until(q: &mut Quadra, cd: &File, seconds: u64, is_there: impl Fn(&Quadra) -> 
             q.answer(data);
         }
         if i % 250 == 0 && is_there(q) {
-            return;
+            return true;
         }
     }
-    panic!("not there after {seconds} s, at {:x} {:x?}", q.cpu.pc(), &q.cpu.mem[0x828..0x834]);
+    false
 }
 
 /// The Finder: a line below the menu bar, words in that, and a white window.
@@ -84,8 +88,19 @@ fn starts_from(cd: File) {
     // The mouse goes where it is pushed.
     let at = |q: &Quadra| [0x82A, 0x828].map(|i| u16::from_be_bytes([q.cpu.mem[i], q.cpu.mem[i + 1]]));
     until(&mut q, &cd, 10, |q| at(q)[0] < 40);
+    // From a state another one goes on exactly as this one.
+    let state = q.save(Vec::new());
+    println!("a state has {} KB", state.len() >> 10);
+    let mut other = Quadra::new(&rom, 32 << 20, 40).unwrap();
+    assert!(!other.restore(&state), "without its disk");
+    other.attach(3, true, cd.metadata().unwrap().len() / 512);
+    assert!(other.restore(&state));
+    for q in [&mut q, &mut other] {
+        q.cpu.bus.adb.mouse(5, 5, false);
+        run(q, &cd, 2, |_| false);
+    }
+    assert!(q.save(Vec::new()) == other.save(Vec::new()));
     let before = at(&q);
-    println!("{before:?}");
     q.cpu.bus.adb.mouse(20, 0, false);
     until(&mut q, &cd, 5, |q| at(q)[0] > before[0] + 10);
     assert_eq!(at(&q)[1], before[1]);

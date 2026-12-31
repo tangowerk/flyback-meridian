@@ -1,10 +1,11 @@
 //! What hangs on the SCSI bus: hard disks and CD-ROM drives. They know their commands, and ask the owner of the machine for sectors.
 
+use luneo_beam_keep::{Keep, Keeper, kept};
 use alloc::vec::Vec;
 
 pub const SECTOR: usize = 512;
 
-/// Whole sectors of 512 bytes, also of a CD.
+/// Whole sectors of 512 bytes, also of a CD, at most 64 KB at once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Asked {
     Read { from: u64, len: usize },
@@ -280,5 +281,51 @@ impl Drive {
         }
         data[1] = data.len() as u8 - 2;
         data
+    }
+}
+
+kept!(Drive { is_cd sectors block sense thrown_out changed command });
+
+impl Default for Drive {
+    fn default() -> Self {
+        Self::new(false, 0)
+    }
+}
+
+impl Drive {
+    pub fn is_possible(&self) -> bool {
+        let is_disk = |n: u64| n < 1 << 40;
+        (if self.is_cd { matches!(self.block, 512 | 1024 | 2048) } else { self.block == 512 }) && is_disk(self.sectors) && is_disk(self.thrown_out)
+    }
+
+    /// Whether it is a drive for CDs, and how large the disk in it or in its tray is.
+    pub fn kind(&self) -> (bool, u64) {
+        (self.is_cd, self.sectors.max(self.thrown_out))
+    }
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Self::Read { from: 0, len: 0 }
+    }
+}
+
+impl Keep for Asked {
+    fn keep(&mut self, k: &mut Keeper) {
+        let mut writes = matches!(self, Self::Write { .. });
+        writes.keep(k);
+        if writes != matches!(self, Self::Write { .. }) {
+            *self = Self::Write { from: 0, data: Vec::new() };
+        }
+        match self {
+            Self::Read { from, len } => {
+                from.keep(k);
+                len.keep(k);
+            }
+            Self::Write { from, data } => {
+                from.keep(k);
+                data.keep(k);
+            }
+        }
     }
 }

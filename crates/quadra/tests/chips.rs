@@ -155,6 +155,55 @@ fn a_disk_is_read_and_written() {
     assert_eq!(d.end(), 2);
 }
 
+/// Whoever has the disks is asked for 64 KB at once, however much the machine wants.
+#[test]
+fn much_goes_in_pieces() {
+    let mut d = Desk::new();
+    d.q.attach(0, false, 1000);
+    let sectors: Vec<u8> = (0..300u32 * 512).map(|i| (i ^ i >> 9) as u8).collect();
+    let pieces = [(100, 0..65536), (228, 65536..131072), (356, 131072..153600)];
+    d.set(3, 1);
+    d.set(4, 0);
+    [0x28, 0, 0, 0, 0, 100, 0, 1, 44, 0].iter().for_each(|&b| d.set(2, b));
+    d.set(3, 0x41);
+    for (from, part) in pieces.clone() {
+        assert_eq!(d.scsi(4) & 0x80, 0);
+        assert_eq!(d.q.asked(), Some((0, &Asked::Read { from, len: part.len() })));
+        d.q.answer(Some(sectors[part].to_vec()));
+    }
+    assert_eq!(d.q.asked(), None);
+    assert_eq!(d.told(), (1, 0x18));
+    let read: Vec<u8> = [65536, 65536, 22528].into_iter().flat_map(|n| d.fetch(n)).collect();
+    assert!(read == sectors);
+    assert_eq!(d.end(), 0);
+
+    assert_eq!(d.command(0, &[0x2A, 0, 0, 0, 0, 100, 0, 1, 44, 0]), (0, 0x18));
+    for (_, part) in pieces.clone() {
+        d.set(0, part.len() as u8);
+        d.set(1, (part.len() >> 8) as u8);
+        d.set(3, 0x90);
+        for v in sectors[part].chunks(2) {
+            d.q.cpu.bus.write(&mut [], SCSI + 0x100, 1, u16::from_be_bytes([v[0], v[1]]) as u32, &mut d.count).unwrap();
+        }
+    }
+    for (from, part) in pieces {
+        assert!(d.q.asked() == Some((0, &Asked::Write { from, data: sectors[part].to_vec() })));
+        d.q.answer(Some(vec![]));
+    }
+    assert_eq!(d.told(), (3, 0x10));
+    assert_eq!(d.end(), 0);
+
+    // The second piece can't be read: the whole command fails, and nothing more is asked for.
+    d.set(3, 1);
+    [0x28, 0, 0, 0, 0, 100, 0, 1, 44, 0].iter().for_each(|&b| d.set(2, b));
+    d.set(3, 0x41);
+    d.q.answer(Some(vec![0; 65536]));
+    d.q.answer(None);
+    assert_eq!(d.q.asked(), None);
+    assert_eq!(d.told().0, 3);
+    assert_eq!(d.end(), 2);
+}
+
 #[test]
 fn a_cd_goes_out_and_comes_back() {
     let mut d = Desk::new();
@@ -317,6 +366,46 @@ fn anything(part: u64) {
         }
         assert!(d.q.cpu.bus.sound.out.len() < 22_257);
         d.q.picture();
+        states(d, &mut random);
+    }
+}
+
+/// Another machine goes on from a state as this one does, and damaged ones are refused or do no harm.
+fn states(mut d: Desk, random: &mut impl FnMut(u32) -> u32) {
+    // The registers were asked without the processor, whose count is behind.
+    d.q.cpu.count = d.count;
+    let state = d.q.save(vec![1, 2, 3]).split_off(3);
+    let kinds = d.q.cpu.bus.scsi.drives.each_ref().map(|d| d.as_ref().map(|d| d.kind()));
+    let mut other = Desk::new();
+    for (i, kind) in kinds.into_iter().enumerate() {
+        if let Some((is_cd, sectors)) = kind {
+            other.q.attach(i, is_cd, sectors);
+        }
+    }
+    assert!(other.q.restore(&state));
+    assert!(other.q.save(vec![]) == state);
+    for _ in 0..std::env::var("QUADRA_DAMAGED").map_or(10, |n| n.parse().unwrap()) {
+        let mut damaged = state.clone();
+        // What isn't memory is at the beginning.
+        for _ in 0..1 + random(3) {
+            let at = random(damaged.len().min(12_000) as u32) as usize;
+            damaged[at] = [0, 0xFF, 0x80, random(256) as u8][random(4) as usize];
+        }
+        if random(20) == 0 {
+            damaged.truncate(random(state.len() as u32) as usize);
+        }
+        if other.q.restore(&damaged) {
+            other.q.run(TICKS / 100);
+            if other.q.asked().is_some() {
+                other.q.answer(Some(vec![7; 512]));
+            }
+            other.q.run(TICKS / 100);
+            other.q.picture();
+            other.q.save(vec![]);
+            assert!(other.q.restore(&state));
+        } else {
+            assert!(other.q.save(vec![]) == state, "changed, though refused");
+        }
     }
 }
 

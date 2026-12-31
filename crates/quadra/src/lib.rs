@@ -22,9 +22,11 @@ mod via;
 mod video;
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
 pub use board::Board;
 pub use drive::{Asked, Drive};
+use luneo_beam_keep::{Keep, Keeper};
 use luneo_beam_m68040::Cpu;
 
 /// Ticks of the VIAs in a second.
@@ -117,6 +119,45 @@ impl Quadra {
     pub fn answer(&mut self, data: Option<Vec<u8>>) {
         let now = self.cpu.bus.now(self.cpu.count);
         self.cpu.bus.scsi.answer(data, now);
+    }
+
+    /// The whole machine but for its ROM and the sectors of its disks, behind what is in `out`.
+    pub fn save(&mut self, out: Vec<u8>) -> Vec<u8> {
+        let mut k = Keeper::writer(out);
+        self.keep(&mut k);
+        self.memory().for_each(|part| k.filled_memory(&mut self.cpu.mem[part]));
+        k.written()
+    }
+
+    /// All but the memory.
+    fn keep(&mut self, k: &mut Keeper) {
+        self.cpu.keep_state(k);
+        self.cpu.bus.keep(k);
+    }
+
+    /// Of `Cpu::mem` what programs can write to. The large one comes last: what is written then is moved once, and that is little.
+    fn memory(&self) -> impl Iterator<Item = Range<usize>> + use<> {
+        let vram = self.cpu.bus.vram as usize;
+        [vram..vram + VRAM, 0..vram - ROM].into_iter()
+    }
+
+    /// Goes on as the one that was saved, if this one is of the same kind and has the same disks. False: that isn't one, or a damaged one, and nothing has
+    /// changed. There is never a second machine: the memory of a small computer may have no room for it.
+    pub fn restore(&mut self, state: &[u8]) -> bool {
+        let kind = |b: &Board| (b.vram, b.scsi.drives.each_ref().map(|d| d.as_ref().map(Drive::kind)));
+        let before = kind(&self.cpu.bus);
+        let mut old = Keeper::writer(Vec::new());
+        self.keep(&mut old);
+        let mut k = Keeper::reader(state);
+        self.keep(&mut k);
+        let fits = kind(&self.cpu.bus) == before && self.cpu.bus.is_possible(self.cpu.count) && k.are_filled(self.memory().map(|part| part.len()));
+        if fits {
+            self.cpu.bus.sound.out.clear();
+            self.memory().for_each(|part| k.filled_memory(&mut self.cpu.mem[part]));
+        } else {
+            self.keep(&mut Keeper::reader(&old.written()));
+        }
+        fits
     }
 
     /// Width, height and the colours of all points, as 0x00RRGGBB. Black where there is no picture.

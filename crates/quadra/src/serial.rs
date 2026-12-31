@@ -1,6 +1,7 @@
 //! The chip for the two serial ports (8530). Nothing is plugged in: what is sent goes nowhere, or back into the chip when it is told to
 //! talk to itself.
 
+use luneo_beam_keep::kept;
 use alloc::collections::VecDeque;
 
 use crate::TICKS;
@@ -230,5 +231,14 @@ impl Serial {
         p.waiting = Some(v);
         p.pending &= !SENT;
         p.begin(now);
+    }
+}
+
+kept!(Port { w pending came lost waiting going zero was_zero });
+kept!(Serial { ports at });
+
+impl Serial {
+    pub fn is_possible(&self) -> bool {
+        self.at < 16 && self.ports.iter().all(|p| p.came.len() <= 3)
     }
 }

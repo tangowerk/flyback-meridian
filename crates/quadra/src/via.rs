@@ -1,5 +1,7 @@
 //! A 6522: two ports, two timers, a shift register, and the flags of what interrupts.
 
+use luneo_beam_keep::kept;
+
 /// Of IFR and IER.
 pub const CA2: u8 = 1;
 pub const CA1: u8 = 2;
@@ -146,3 +148,5 @@ impl Via {
         }
     }
 }
+
+kept!(Via { ora orb ddra ddrb acr pcr ifr ier sr latch1 latch2 end1 on1 end2 on2 });

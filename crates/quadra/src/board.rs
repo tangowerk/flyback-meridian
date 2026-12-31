@@ -1,5 +1,6 @@
 //! What lies where, and who interrupts: everything between the processor and the chips.
 
+use luneo_beam_keep::kept;
 use alloc::vec::Vec;
 
 use luneo_beam_m68040::{After, Bus, Map};
@@ -303,5 +304,19 @@ impl Bus for Board {
     fn after(&mut self) -> After {
         self.settle();
         After { level: self.level, away: core::mem::take(&mut self.after.away) }
+    }
+}
+
+kept!(Board { ram vram per_tick since over via1 via2 clock adb video sound scsi serial floppy memory glue pulse second level; after strange });
+
+impl Board {
+    /// After it was read: nothing in it leads out of a table, or into a loop without an end. `count`: of the processor.
+    pub fn is_possible(&self, count: u64) -> bool {
+        const FAR: u64 = 1 << 56;
+        if !(1..1000).contains(&self.per_tick) || count >= FAR || self.since.1 > count || self.since.0 >= FAR {
+            return false;
+        }
+        let now = self.now(count);
+        self.adb.is_possible(now) && self.clock.is_possible() && self.video.is_possible() && self.sound.is_possible(now) && self.scsi.is_possible() && self.serial.is_possible() && now < self.second + TICKS
     }
 }

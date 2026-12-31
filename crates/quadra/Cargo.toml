@@ -8,4 +8,5 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+luneo-beam-keep = { path = "../keep" }
 luneo-beam-m68040 = { path = "../m68040" }

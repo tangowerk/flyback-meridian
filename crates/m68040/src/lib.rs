@@ -25,6 +25,7 @@ pub mod fpu;
 mod memory;
 mod ops;
 mod rare;
+mod state;
 mod system;
 
 use alloc::vec::Vec;

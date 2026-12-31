@@ -1,5 +1,7 @@
 //! The chip with the time and 256 bytes that stay when the machine is off. It hangs on three lines of the first VIA.
 
+use luneo_beam_keep::kept;
+
 #[derive(Clone, Debug)]
 pub struct Clock {
     pub seconds: u32,
@@ -118,5 +120,13 @@ impl Clock {
             }
             (self.count, self.taken) = (0, 0);
         }
+    }
+}
+
+kept!(Clock { seconds kept protected clock taken count out data });
+
+impl Clock {
+    pub fn is_possible(&self) -> bool {
+        self.count < if self.out.is_some() { 8 } else { 24 }
     }
 }

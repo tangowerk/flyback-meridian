@@ -1,9 +1,10 @@
 //! The SCSI chip (53C96) and the bus behind it. What a drive sends is there at once; how long it takes is up to whoever brings the sectors.
 
+use luneo_beam_keep::kept;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use crate::drive::{Asked, Drive, Next};
+use crate::drive::{Asked, Drive, Next, SECTOR};
 
 /// Of the status register: what the bus is about, and more.
 const DATA_OUT: u8 = 0;
@@ -26,6 +27,18 @@ const RESET: u8 = 0x80;
 /// Ticks until a command is through, and until nobody has answered.
 const SHORT: u64 = 12;
 const ROOM: usize = 16;
+/// The owner of the machine is asked for so many bytes at once, whatever the machine wants.
+const PART: usize = 64 << 10;
+
+/// What is left of something long.
+#[derive(Clone, Debug, Default)]
+struct Rest {
+    /// The next sector, and how many bytes there are from there on.
+    from: u64,
+    left: usize,
+    /// All that was read so far, or what is still to be written.
+    data: Vec<u8>,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Scsi {
@@ -49,6 +62,7 @@ pub struct Scsi {
     words: Vec<u8>,
     result: u8,
     asked: Option<Asked>,
+    rest: Rest,
     /// The processor moves bytes the fast way, up to the count.
     is_moving: bool,
     /// They still belong to the choice of the drive: a message and the command.
@@ -68,9 +82,24 @@ impl Scsi {
     }
 
     pub fn answer(&mut self, data: Option<Vec<u8>>, now: u64) {
-        if self.asked.take().is_some()
-            && let Some(drive) = self.drive()
-        {
+        let Some(asked) = self.asked.take() else { return };
+        let mut rest = core::mem::take(&mut self.rest);
+        let data = match (asked, data) {
+            (Asked::Read { len, .. }, Some(mut part)) => {
+                part.resize(len, 0);
+                if rest.data.is_empty() { rest.data = part } else { rest.data.extend(part) }
+                if rest.left > 0 {
+                    let len = rest.left.min(PART);
+                    self.asked = Some(Asked::Read { from: rest.from, len });
+                    self.rest = Rest { from: rest.from + (len / SECTOR) as u64, left: rest.left - len, data: rest.data };
+                    return;
+                }
+                Some(rest.data)
+            }
+            (Asked::Write { .. }, Some(_)) if !rest.data.is_empty() => return self.ask(Asked::Write { from: rest.from, data: rest.data }),
+            (_, data) => data,
+        };
+        if let Some(drive) = self.drive() {
             let next = drive.answered(data);
             self.go(next);
             // Whatever waited for it is told now.
@@ -78,6 +107,21 @@ impl Scsi {
                 *at = now + SHORT;
             }
         }
+    }
+
+    fn ask(&mut self, asked: Asked) {
+        self.rest = Rest::default();
+        self.asked = Some(match asked {
+            Asked::Read { from, len } if len > PART => {
+                (self.rest.from, self.rest.left) = (from + (PART / SECTOR) as u64, len - PART);
+                Asked::Read { from, len: PART }
+            }
+            Asked::Write { from, mut data } if data.len() > PART => {
+                (self.rest.from, self.rest.data) = (from + (PART / SECTOR) as u64, data.split_off(PART));
+                Asked::Write { from, data }
+            }
+            asked => asked,
+        });
     }
 
     fn drive(&mut self) -> Option<&mut Drive> {
@@ -120,7 +164,7 @@ impl Scsi {
                 (self.phase, self.wanted) = (DATA_OUT, n);
                 self.data.clear();
             }
-            Next::Ask(asked) => self.asked = Some(asked),
+            Next::Ask(asked) => self.ask(asked),
             Next::Done(result) => (self.phase, self.result) = (STATUS, result),
         }
     }
@@ -410,5 +454,30 @@ impl Scsi {
             }
         }
         self.soon(now, DONE | SERVICE);
+    }
+}
+
+kept!(Rest { from left data });
+kept!(Scsi {
+    drives fifo count start status interrupt step command target config phase chosen data wanted words result asked rest is_moving is_choosing is_coming before later
+});
+
+impl Scsi {
+    pub fn is_possible(&self) -> bool {
+        const MOST: usize = 16 << 20;
+        let inside = |from: u64, len: usize| from < 1 << 40 && len <= MOST;
+        let asks = match &self.asked {
+            Some(Asked::Read { from, len }) => inside(*from, *len) && len.is_multiple_of(SECTOR),
+            Some(Asked::Write { from, data }) => inside(*from, data.len()) && data.len().is_multiple_of(SECTOR),
+            None => true,
+        };
+        asks && inside(self.rest.from, self.rest.left)
+            && self.rest.data.len().is_multiple_of(SECTOR)
+            && self.fifo.len() <= ROOM
+            && self.count <= 0x1_0000
+            && self.phase < 8
+            && self.words.len() < 12
+            && self.wanted <= MOST
+            && self.drives.iter().flatten().all(Drive::is_possible)
     }
 }

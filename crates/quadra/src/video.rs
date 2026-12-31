@@ -1,5 +1,6 @@
 //! The chip for the picture and its table of colours. The memory for the picture is plain, the processor writes into it as it likes.
 
+use luneo_beam_keep::kept;
 use alloc::vec::Vec;
 
 /// Ticks between two pictures of the 13 inch colour monitor: 66.67 Hz.
@@ -112,5 +113,13 @@ impl Video {
             }
         }
         (w, h, out)
+    }
+}
+
+kept!(Video { regs colours index part depth flags next });
+
+impl Video {
+    pub fn is_possible(&self) -> bool {
+        self.part < 3
     }
 }
