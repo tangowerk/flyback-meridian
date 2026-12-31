@@ -36,7 +36,7 @@ const FILES: &[&str] = &["Receive", "Send", "Go on"];
 const YES: &[&str] = &["Yes", "No"];
 const HOWS: [(&str, Protocol); 4] = [("ZMODEM", Protocol::Zmodem), ("YMODEM", Protocol::Ymodem), ("XMODEM", Protocol::Xmodem1k), ("Punter", Protocol::Punter)];
 
-enum Did {
+pub enum Did {
     Key(Key, Held),
     Mouse(Mouse),
 }
@@ -55,16 +55,31 @@ pub struct Call {
     within: bool,
     /// `~` at the beginning of a line: it depends on the next key.
     tilde: bool,
+    /// It is no other computer, but a text adventure: no key has a meaning of its own.
+    pub is_story: bool,
 }
 
 impl Call {
+    pub fn of_story() -> Self {
+        Self { is_story: true, ..Self::default() }
+    }
+
     pub fn menu(&mut self) {
         self.menu = true;
     }
 
+    /// Whether that was asked for since the last time.
+    pub fn takes_menu(&mut self) -> bool {
+        core::mem::take(&mut self.menu)
+    }
+
+    pub fn next(&mut self) -> Option<Did> {
+        self.did.pop_front()
+    }
+
     pub fn key(&mut self, key: keys::Key, held: Held) {
         let (key, held) = match key {
-            keys::Key::F(9) => return self.menu(),
+            keys::Key::F(9) if !self.is_story => return self.menu(),
             keys::Key::Char(c) => (Key::Char(c), Held::default()),
             keys::Key::Ctrl(c) => (Key::Char(c), Held { ctrl: true, ..held }),
             keys::Key::Alt(c) => (Key::Char(c), Held { alt: true, ..Held::default() }),
@@ -94,7 +109,7 @@ impl Call {
             if key == TILDE {
                 return;
             }
-        } else if key == TILDE && !self.within {
+        } else if key == TILDE && !self.within && !self.is_story {
             self.tilde = true;
             return;
         }
@@ -223,7 +238,7 @@ pub fn check(command: &str, words: Vec<String>) -> Res<()> {
 }
 
 /// Only somebody at the screen can use a terminal.
-fn needs_person(ctx: &Ctx, command: &str) -> Res<()> {
+pub fn needs_person(ctx: &Ctx, command: &str) -> Res<()> {
     if !ctx.screen || ctx.port.borrow().call.is_some() { Err(format!("{command}: a terminal needs the screen and somebody in front of it")) } else { Ok(()) }
 }
 

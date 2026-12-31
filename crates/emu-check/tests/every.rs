@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 
 const RATE: u32 = 48_000;
 
-/// All but the one that isn't built in and gets its game in pieces: tests/neogeo.rs has the same for it.
+/// All but the one that isn't built in and gets its game in pieces: tests/neogeo.rs has the same for it. And those that are no machines here.
 fn systems() -> impl Iterator<Item = System> {
-    System::ALL.iter().copied().filter(|s| !matches!(s, System::NeoGeo | System::Meridian))
+    System::ALL.iter().copied().filter(|s| !matches!(s, System::NeoGeo | System::Meridian) && !s.is_text())
 }
 
 /// All games of all systems, just loaded, with a name for messages.

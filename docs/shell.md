@@ -102,7 +102,7 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 
 | | |
 |---|---|
-| `run name` | a game, a song, a picture or an app (`ls /apps`). `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
+| `run name` | a game, a song, a picture or an app (`ls /apps`). A [text adventure](stories.md) has the shell's own screen. `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
 | `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back. `ls /apps` says if a file doesn't fit this Beam |
 | F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
 | Alt+Tab | the next game or app that is open; the shell is one of them |
