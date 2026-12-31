@@ -52,9 +52,11 @@ add_pack(THING *obj, bool silent)
 
     if (pack == NULL)
     {
+	/* Beam: takes it off the floor, too. It was there and in the pack */
+	if (!pack_room(from_floor, obj))
+	    return;
 	pack = obj;
 	obj->o_packch = pack_char();
-	inpack++;
     }
     else
     {

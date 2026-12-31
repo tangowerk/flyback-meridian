@@ -1278,6 +1278,10 @@ rs_write_room_reference(FILE *savef, struct room *rp)
     for (i = 0; i < MAXROOMS; i++)
         if (&rooms[i] == rp)
             room = i;
+    /* Beam: whoever is in a passage was in the room before the first one after loading */
+    for (i = 0; i < MAXPASS; i++)
+        if (&passages[i] == rp)
+            room = MAXROOMS + i;
 
     rs_write_int(savef, room);
 
@@ -1294,7 +1298,10 @@ rs_read_room_reference(FILE *inf, struct room **rp)
 
     rs_read_int(inf, &i);
 
-    *rp = &rooms[i];
+    if (i >= MAXROOMS && i < MAXROOMS + MAXPASS)
+        *rp = &passages[i - MAXROOMS];
+    else
+        *rp = &rooms[i >= 0 && i < MAXROOMS ? i : 0];
             
     return(READSTAT);
 }

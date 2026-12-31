@@ -158,7 +158,8 @@ int md_readchar(void)
     for (;;) {
         c = wgetch(stdscr);
         switch (c) {
-        case ERR: continue;
+        /* Nobody is there, and nobody will come. The game was saved. */
+        case ERR: endwin(); exit(1);
         case KEY_UP: return 'k';
         case KEY_DOWN: return 'j';
         case KEY_LEFT: return 'h';

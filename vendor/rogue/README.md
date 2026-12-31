@@ -16,4 +16,5 @@ What was changed, each place marked with "Beam" in the source:
 - `rogue` alone goes on with the game that was saved; `rogue -n` begins a new one, `rogue -l` prints the licence, `rogue -s` the scores.
 - The game is saved with each new level, and `S` asks nothing. The file stays until the game is over. Saved game and scores are in `$HOME`.
 - Enter goes down the stairs or looks around, and is enough after `--More--`: so a controller will do.
-- Two faults of the original: a list was written behind its end when a game was loaded, and `a` (again) could use something that had left the pack.
+- Four faults of the original: a list was written behind its end when a game was loaded, whoever stood in a passage then was in no room, `a` (again) could use something that had left the pack, and what
+  was picked up with an empty pack stayed on the floor, too.
