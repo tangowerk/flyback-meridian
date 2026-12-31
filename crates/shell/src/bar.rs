@@ -640,7 +640,7 @@ impl Shell {
                 let receives = world.receiving().is_some();
                 let entry = l.line("Receive a PC", "receive".into());
                 (entry.note, entry.is_on) = ("F10".into(), receives);
-                l.sheet("Network for apps...", Sheet::Network);
+                l.sheet("What apps may do...", Sheet::Network);
                 let open: Vec<_> = world.opened().into_iter().filter(|o| !o.front).collect();
                 if !open.is_empty() {
                     l.rule();

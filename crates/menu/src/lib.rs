@@ -22,7 +22,7 @@ pub mod view;
 pub use button::Button;
 pub use files::{Folder, Item};
 pub use image::Image;
-pub use menu::{Action, Clock, Facts, Menu, Passes, Running, Sign, Usb};
+pub use menu::{Action, Clock, Facts, Menu, Running, Sign, Usb};
 pub use settings::{FILE_LEN, PART, SOUND_OUTS, Settings, SoundOut, laced, made_for};
 pub use states::{Age, Saved, States};
 pub use tone::{Player, Tone};

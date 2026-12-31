@@ -4,8 +4,9 @@ use super::{Shelf, User, apps::{FOLDER, LEFT_OUT}};
 use crate::println;
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::{Poll, ready};
-use luneo_beam_app::{App, choice::{Step as Kept, left_out_text}};
+use luneo_beam_app::{App, Head, choice::{Step as Kept, left_out_text}};
 use luneo_beam_home::{Answer, Fault};
+use sha2::{Digest, Sha256};
 
 /// So much stays free on the card: states and settings are written there, too.
 const LEAVES: u64 = 4 << 20;
@@ -22,6 +23,8 @@ enum Step {
     Settle,
     /// Is it what was written?
     Check,
+    /// It is Beam's own from now on.
+    Trust(u8),
     Replace,
     /// The card has no room for it: that is noted for `ls /apps`, and then this is the answer.
     Note(Vec<u8>, String),
@@ -35,6 +38,9 @@ pub struct Bring {
     keep: Kept,
     step: Step,
     at: usize,
+    /// Of its program, as far as it was checked: by its sum an app is known as Beam's own.
+    sum: Sha256,
+    program: (String, usize),
 }
 
 impl Bring {
@@ -46,7 +52,9 @@ impl Bring {
             Err(luneo_beam_app::Error::Contract(_) | luneo_beam_app::Error::Needs(_)) => Kept::Next,
             Err(why) => return Err(format!("{app}.app: {why}")),
         };
-        Ok(Self { app: app.to_string(), build, keep, step: Step::Room, at: 0 })
+        // Of one for another contract nobody knows here what is in it: the kernel that it is for does.
+        let program = Head::read(file).map(|h| (h.name.to_string(), h.size)).unwrap_or_default();
+        Ok(Self { app: app.to_string(), build, keep, step: Step::Room, at: 0, sum: Sha256::new(), program })
     }
 
     fn path(&self, ending: &str) -> String {
@@ -112,9 +120,18 @@ impl Bring {
                 if n == 0 && self.at != file.len() || file.get(self.at..self.at + n) != Some(&data[..n]) {
                     return Poll::Ready(Err("the card didn't keep what was written".to_string()));
                 }
+                self.sum.update(&data[..n.min(self.program.1.saturating_sub(self.at))]);
                 self.at += n;
                 if n > 0 {
                     return Poll::Pending;
+                }
+                Step::Trust(0)
+            }
+            Step::Trust(step) => {
+                if self.program.1 > 0
+                    && let Err(why) = ready!(shelf.note_ours(step, &self.program.0, &self.sum.clone().finalize().into()))
+                {
+                    return Poll::Ready(Err(fault(why)));
                 }
                 Step::Replace
             }

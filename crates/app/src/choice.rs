@@ -53,6 +53,8 @@ pub struct File {
     /// It also runs in a small room.
     pub small: bool,
     pub parts: Parts,
+    /// What it says about itself, if it was read already.
+    pub about: String,
 }
 
 /// What lies where in the file of an app that fits.
@@ -62,6 +64,8 @@ pub struct Parts {
     pub program: usize,
     /// Its own data: where, and how much.
     pub own: (u64, u64),
+    /// The same of what it says about itself. Nothing: Beam knows it, or nobody does.
+    pub about: (usize, usize),
 }
 
 impl File {
@@ -74,8 +78,8 @@ impl File {
             Some(app) if !app.eq_ignore_ascii_case(h.name) => Err(Error::Other),
             _ => Ok(h),
         });
-        let parts = head.map(|h| Parts { program: h.size, own: (h.own_at(), h.own) }).unwrap_or_default();
-        Self { name: name.to_string(), place, fits: head.map(|h| h.build), small: head.is_ok_and(|h| h.small), parts }
+        let parts = head.map(|h| Parts { program: h.size, own: (h.own_at(), h.own), about: h.about }).unwrap_or_default();
+        Self { name: name.to_string(), place, fits: head.map(|h| h.build), small: head.is_ok_and(|h| h.small), parts, about: String::new() }
     }
 
     fn step(&self) -> Option<Step> {
@@ -121,6 +125,24 @@ impl Choice {
         all().filter(|f| self.fits(f).is_ok()).filter(counts).max_by_key(key).or_else(|| all().filter(|f| f.step() == Some(Step::Now)).max_by_key(key))
     }
 
+    /// Apps that aren't `ours` are made known: `learn` takes what the file that counts says about itself. One that can't be known counts no more.
+    pub fn introduce(&mut self, ours: impl Fn(&str) -> bool, mut learn: impl FnMut(&str) -> Result<(), Error>) {
+        for app in self.apps() {
+            if ours(&app) {
+                // Beam's own ones say nothing.
+                self.files.iter_mut().filter(|f| f.is_of(&app) && f.parts.about.1 > 0).for_each(|f| f.fits = Err(Error::Taken));
+                continue;
+            }
+            while let Some(at) = self.of(&app).and_then(|f| self.files.iter().position(|o| core::ptr::eq(o, f))).filter(|i| self.files[*i].fits.is_ok()) {
+                let file = &mut self.files[at];
+                match if file.parts.about.1 == 0 { Err(Error::Silent) } else { learn(&file.about) } {
+                    Ok(()) => break,
+                    Err(why) => file.fits = Err(why),
+                }
+            }
+        }
+    }
+
     /// What people should know of the app, and what they can do. `built_in`: it also runs without a file.
     pub fn remark(&self, app: &str, built_in: bool) -> Option<String> {
         let file = self.of(app);
@@ -139,6 +161,9 @@ impl Choice {
             Error::Damaged => "is damaged: copy it again",
             Error::TooLarge => "is too large",
             Error::Other => "has another app in it",
+            Error::Silent => "doesn't say what it is: make it with beam-app",
+            Error::Taken => "is by others and has a name of Beam's: it needs another one",
+            Error::Many => "is one too many, or was changed too often: start Beam again",
             Error::Room => "needs a Pi with 2 GB or more",
         };
         Some(format!("{app}.{} {why}{}", super::ENDING, if built_in { ". The built-in one runs" } else { "" }))

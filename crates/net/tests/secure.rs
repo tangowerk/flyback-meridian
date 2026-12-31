@@ -4,7 +4,7 @@ mod common;
 mod other;
 
 use common::{Both, FAR, now};
-use luneo_beam_home::{Fault, LineId, Net, SocketAddrV4, Stage, Way};
+use luneo_beam_home::{Fault, LineId, MOST_LINES, Net, SocketAddrV4, Stage, Way};
 use luneo_beam_tls::Engine;
 use other::{BOTH, NOW, engine, server};
 use rustls::{ServerConfig, ServerConnection};
@@ -138,13 +138,13 @@ fn there_and_back() {
 #[test]
 fn several_at_a_time() {
     let mut w = World::new("good");
-    let lines: Vec<_> = (0..8).map(|_| w.call("a.example")).collect();
+    let lines: Vec<_> = (0..MOST_LINES).map(|_| w.call("a.example")).collect();
     assert!(w.net.lines.open(Way::Tls { to: SocketAddrV4::new(FAR, 1), host: "a.example".into() }).is_err());
     for (i, s) in w.served.iter_mut().enumerate() {
         s.says = vec![i as u8; 50_000];
     }
     w.turns(400);
-    let mut got = vec![Vec::new(); 8];
+    let mut got = vec![Vec::new(); MOST_LINES];
     for _ in 0..100 {
         w.turns(5);
         lines.iter().zip(&mut got).for_each(|(l, g)| g.extend(w.net.bytes(*l)));
@@ -153,7 +153,7 @@ fn several_at_a_time() {
     // The helper forgets those that are closed: there is room for eight more.
     lines.iter().for_each(|l| w.net.lines.close(*l));
     w.turns(20);
-    let more: Vec<_> = (0..8).map(|_| w.call("a.example")).collect();
+    let more: Vec<_> = (0..MOST_LINES).map(|_| w.call("a.example")).collect();
     w.turns(100);
     assert!(more.iter().all(|l| matches!(w.net.lines.stage(*l), Stage::Open(_))));
 }

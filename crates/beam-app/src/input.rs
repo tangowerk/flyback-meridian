@@ -14,6 +14,8 @@ pub struct Mouse {
     /// How far it went during the picture, in its own steps; right and down are positive.
     pub x: i16,
     pub y: i16,
+    /// Notches of its wheel during the picture; up, away from the person, is positive.
+    pub wheel: i16,
     pub left: bool,
     pub right: bool,
     pub middle: bool,
@@ -73,11 +75,11 @@ impl core::ops::BitOr for Pad {
 pub struct Keys(pub(crate) [u32; 8]);
 
 impl Keys {
-    pub(crate) fn words(&self) -> [u32; 8] {
+    pub fn words(&self) -> [u32; 8] {
         self.0
     }
 
-    pub(crate) fn of_words(words: [u32; 8]) -> Self {
+    pub fn of_words(words: [u32; 8]) -> Self {
         Self(words)
     }
 

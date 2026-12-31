@@ -14,7 +14,7 @@ pub trait Crew {
     /// Does all of them and returns when the last one is done. The first is done by whoever calls. The jobs themselves have no crew.
     fn work(&self, jobs: &mut [Job]);
 
-    /// The graphics chip, for an app that said it needs it (`About::draws`). `None`: there is none.
+    /// The graphics chip, for an app that said it needs it (`uses: chip`). `None`: there is none.
     fn chip(&self) -> Option<&dyn Chip> {
         None
     }

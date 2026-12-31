@@ -4,12 +4,9 @@
 //! Whoever helps comes and goes with every piece of work. When all have gone everything is as at the beginning, so it doesn't matter who
 //! is there first the next time.
 
-#![no_std]
-
 use core::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 
-/// As `luneo_beam_emu::Job`.
-pub type Job<'a> = &'a mut (dyn FnMut() + Send);
+use crate::Job;
 
 /// The one that asks has number 0.
 pub const HANDS: usize = 3;

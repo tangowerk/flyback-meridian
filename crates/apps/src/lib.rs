@@ -27,7 +27,7 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use linked_list_allocator::LockedHeap;
 use luneo_beam_app::{BASE, MADE, PICTURE, PICTURES};
 use luneo_beam_emu::desk::{Desk, Host};
-use luneo_beam_crew::Calls;
+use beam_app::Calls;
 use luneo_beam_emu::{Chip, Crew, Draw, Job, Zone};
 pub use luneo_beam_emu::{Core, Known, System};
 

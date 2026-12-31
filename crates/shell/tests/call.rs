@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake, flat};
-use luneo_beam_home::{Ask, Cells, Fault, Host, Ipv4Addr, Kind, Letters, LineId, Link, Net, News, Part, Reply, SocketAddrV4, Stage, Way};
+use luneo_beam_home::{Ask, Author, Caller, Cells, Fault, Host, Ipv4Addr, Kind, Letters, LineId, Link, Net, News, Part, Reply, SocketAddrV4, Stage, Use, Wants, Way};
 use luneo_beam_shell::{Button, Key, MouseAct, MouseButton};
 use luneo_beam_tty::transfer::{File, News as Told, Protocol, Transfer};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
@@ -515,16 +515,21 @@ fn a_command_there() {
 }
 
 #[test]
-fn apps_get_the_network_by_a_word() {
+fn apps_get_rights_by_a_word() {
     let mut d = Desk::new(Fake::new(), "/", 60);
-    assert_eq!(d.run("allow"), "No app wants to use the network.");
-    d.world.door.apps = vec!["weather".into(), "radio".into()];
-    assert_eq!(d.run("allow"), "weather   it asks the first time\nradio     it asks the first time");
-    assert_eq!(d.run("allow Weather yes"), "weather   yes\nradio     it asks the first time");
-    assert!(d.world.door.passes_changed && d.world.door.may_call("weather") == Some(true));
-    assert_eq!(d.run("allow radio no"), "weather   yes\nradio     no");
-    assert_eq!(d.run("allow weather ask"), "weather   it asks the first time\nradio     no");
-    assert!(d.run("allow gal yes").contains("there is no app gal") && d.run("allow radio perhaps").contains("allow [app yes|no|ask]"));
+    assert_eq!(d.run("allow"), "No app wants the internet or your files.");
+    let wants = |app: &str, uses: &[Use], is_other| Wants { app: app.into(), uses: uses.into(), is_other };
+    d.world.door.passes.apps = vec![wants("weather", &[Use::Internet], false), wants("notes", &Use::ALL, true)];
+    assert_eq!(d.run("allow"), "weather   internet  it asks the first time\nnotes     internet  it asks the first time\nnotes     files     it asks the first time");
+    assert!(d.run("allow Weather yes").starts_with("weather   internet  yes\n") && d.world.door.passes.changed);
+    assert!(d.run("allow notes files yes").contains("start it, then it asks"));
+    d.world.door.passes.enter(&Caller { app: "notes".into(), title: "Notes".into(), by: Some(Author { name: "A".into(), sum: [7; 32] }) });
+    assert!(d.run("allow notes files yes").ends_with("notes     internet  it asks the first time\nnotes     files     yes"));
+    assert!(d.run("allow notes no").ends_with("notes     internet  no\nnotes     files     no"));
+    assert!(d.run("allow weather ask").starts_with("weather   internet  it asks"));
+    for (line, why) in [("gal yes", "no app gal that wants to do anything"), ("weather files yes", "no app weather that wants to do this"), ("weather perhaps", "allow [app"), ("weather wings yes", "allow [app"), ("weather", "allow [app")] {
+        assert!(d.run(&format!("allow {line}")).contains(why), "{line}");
+    }
 }
 
 #[test]

@@ -26,6 +26,13 @@ if [ -n "$song" ] && [ -f "$song" ]; then
     song_size=$(stat -c %s "$song")
     [ ! -f "${song%.xm}.txt" ] || export LUNEO_BEAM_SONG_CREDIT="${LUNEO_BEAM_SONG_CREDIT-$(cat "${song%.xm}.txt")}"
 fi
+# Whatever scripts/apps.sh has built until now is Beam's own: apps first, then the kernel. One that is built later is by others for this kernel, unless
+# a signed update brings it.
+mkdir -p target
+also=
+case " $* " in *test-keys*|*qemu-card*) also=target/apps-test ;; esac
+scripts/programs.py target/programs.bin target/apps $also
+export LUNEO_BEAM_PROGRAMS="$PWD/target/programs.bin"
 # Another crate with the kernel's settings: scripts/profile.sh.
 if [ "${1-}" = --crate ]; then
     manifest=$2

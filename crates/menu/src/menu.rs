@@ -5,11 +5,11 @@ use crate::games::List;
 use crate::buttons::{self as pads, SCOPE};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
 use crate::{Button, Image, Pace, SOUND_OUTS, Settings, SoundOut, States, Tone, laced, states, watch};
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use luneo_beam_games::buttons::{BUTTONS, Bind, Does, Layout};
 use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameId, Library, State, System};
 use luneo_beam_gpu::{Control, Effect};
-use luneo_beam_home::{Pass, Sheet};
+use luneo_beam_home::{Passes, Question, Sheet, Use};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output};
@@ -69,7 +69,8 @@ pub enum Action {
     /// What a person says to the app that asks (`Passes::asks`); `None`: neither yes nor no.
     Answer(Option<bool>),
     /// The same for one of `Passes::apps`; `None`: it asks again.
-    Pass { app: usize, may: Option<bool> },
+    /// What is said in this row of `Passes::rows`.
+    Pass { row: usize, may: Option<bool> },
     /// `Facts::files` for this app, in the folder where it was last.
     Files(System),
     /// Into the folder that is this item, or with the file to its app.
@@ -154,23 +155,6 @@ pub struct Usb {
     pub ejects: bool,
 }
 
-/// Which apps may use the network.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Passes {
-    /// Those that want to, by their folders.
-    pub apps: Vec<String>,
-    /// What was said about them.
-    pub given: Vec<Pass>,
-    /// This one waits for an answer.
-    pub asks: Option<String>,
-}
-
-impl Passes {
-    fn of(&self, app: usize) -> Option<bool> {
-        self.given.iter().find(|p| Some(&p.app) == self.apps.get(app)).map(|p| p.may)
-    }
-}
-
 /// The app of this folder, as people know it.
 fn title(folder: &str) -> &str {
     apps().find(|a| a.folder() == folder).map_or(folder, |a| a.about().title)
@@ -221,9 +205,9 @@ pub struct Sign {
 enum Page {
     Closed,
     Games,
-    /// Whether they may use the network.
+    /// What they may do.
     Network,
-    /// The one in front asks for it.
+    /// The one in front asks for something.
     May,
     /// Files for one of them.
     Files(System),
@@ -307,6 +291,8 @@ const OUTPUTS: [(&str, Option<Output>); 3] = [("Automatic", None), ("CRT", Some(
 const CLOCKS: [&str; 2] = ["1500 MHz", "1800 MHz"];
 /// What one can say to an app that asks for the network. The first one is the one that OK alone says.
 const MAY: [(&str, Option<bool>); 3] = [("Not now", None), ("Yes, always", Some(true)), ("No, never", Some(false))];
+/// Of an app by others: the next version of it asks again.
+const MAY_THIS: [&str; 3] = [MAY[0].0, "Yes", "No"];
 const MACHINE: &str = "Machine";
 const RESET: [&str; 3] = ["No", "Reset", "Reset, disk as new"];
 const SHAPES: [&str; 8] = ["Left", "Right", "Top", "Bottom", "Pincushion", "Trapezoid", "Slant", "Bow"];
@@ -798,16 +784,21 @@ impl Menu {
                 (self.page, self.answered) = (Page::Closed, true);
                 Some(Action::Answer(may))
             }
-            Page::Network => match self.choose(button, facts.passes.apps.len().max(1))? {
-                Pick::Back => {
-                    self.back();
-                    None
+            Page::Network => {
+                let rows = facts.passes.rows().count();
+                let pick = self.choose(button, rows.max(1))?;
+                let now = facts.passes.rows().nth(self.row).map(|r| r.2);
+                match (pick, now) {
+                    (Pick::Back, _) => {
+                        self.back();
+                        None
+                    }
+                    (_, None) => None,
+                    // Asks, yes, no.
+                    (Pick::Side(false), Some(now)) => Some(Action::Pass { row: self.row, may: match now { None => Some(false), Some(false) => Some(true), Some(true) => None } }),
+                    (_, Some(now)) => Some(Action::Pass { row: self.row, may: match now { None => Some(true), Some(true) => Some(false), Some(false) => None } }),
                 }
-                _ if facts.passes.apps.is_empty() => None,
-                // Asks, yes, no.
-                Pick::Side(false) => Some(Action::Pass { app: self.row, may: match facts.passes.of(self.row) { None => Some(false), Some(false) => Some(true), Some(true) => None } }),
-                _ => Some(Action::Pass { app: self.row, may: match facts.passes.of(self.row) { None => Some(true), Some(true) => Some(false), Some(false) => None } }),
-            },
+            }
             Page::Files(_) => {
                 let size = (facts.mode.width(), facts.mode.height());
                 let i = match button {
@@ -1414,23 +1405,38 @@ impl Menu {
             Page::Closed => {}
             Page::Games => self.games.view(&mut v, facts.games),
             Page::Network => {
-                let mut p = Panel::new(&mut v, "NETWORK FOR APPS", facts.passes.apps.len().max(1), "OK change    Back");
-                for (i, app) in facts.passes.apps.iter().enumerate() {
-                    let y = p.row(i, i == self.row, title(app));
-                    p.choice(i, y, format_args!("{}", match facts.passes.of(i) { None => "asks", Some(true) => "yes", Some(false) => "no" }));
+                let rows = facts.passes.rows().count();
+                let mut p = Panel::wide(&mut v, "WHAT APPS MAY DO", rows.max(1), "OK change    Back", 24);
+                for (i, (app, what, may)) in facts.passes.rows().enumerate() {
+                    let y = p.row(i, i == self.row, &format!("{}: {}", app.app, what.word()));
+                    p.choice(i, y, format_args!("{}", match may { None => "asks", Some(true) => "yes", Some(false) => "no" }));
                 }
-                if facts.passes.apps.is_empty() {
-                    p.row(0, false, "No app wants it");
+                if rows == 0 {
+                    p.row(0, false, "No app wants anything");
                 }
             }
-            Page::May => {
-                let app = title(facts.passes.asks.as_deref().unwrap_or(""));
-                let mut p = Panel::new(&mut v, "USE THE NETWORK?", 2 + MAY.len(), "OK select  Back not now");
-                p.words(0, app);
-                p.words(1, "wants to go online.");
-                p.y += 2 * p.row;
+            Page::May => if let Some(Question { who, what, is_new }) = &facts.passes.asks {
+                const HINT: &str = "OK select  Back not now";
+                let mut p = match &who.by {
+                    None => {
+                        let mut p = Panel::new(&mut v, if *what == Use::Internet { "USE THE NETWORK?" } else { "USE YOUR FILES?" }, 2 + MAY.len(), HINT);
+                        p.words(0, title(&who.app));
+                        p.words(1, if *what == Use::Internet { "wants to go online." } else { "wants to see all of them." });
+                        p.y += 2 * p.row;
+                        p
+                    }
+                    // Its own words are always in the same two places, in quotes, and as long as there is room.
+                    Some(by) => {
+                        let mut p = Panel::wide(&mut v, if *is_new { "A NEW VERSION ASKS" } else { "AN APP BY OTHERS ASKS" }, 3 + MAY.len(), HINT, 24);
+                        p.quote(0, "", &who.title);
+                        p.quote(1, "by ", &by.name);
+                        p.words(2, if *what == Use::Internet { "May it use the internet?" } else { "May it use your files?" });
+                        p.y += 3 * p.row;
+                        p
+                    }
+                };
                 for (i, (name, _)) in MAY.iter().enumerate() {
-                    p.row(i, i == self.row, name);
+                    p.row(i, i == self.row, if who.by.is_some() { MAY_THIS[i] } else { name });
                 }
             }
             Page::Files(_) => self.files.view(&mut v, facts.files),
@@ -2045,6 +2051,14 @@ impl<'a> Panel<'a> {
         self.v.text(self.x + 16, self.y + i as i32 * self.row + 3, WHITE, format_args!("{words}"));
     }
 
+    /// Words of somebody else.
+    fn quote(&mut self, i: usize, before: &str, words: &str) {
+        let most = ((self.width - 28) / LETTER) as usize - before.len() - 2;
+        let is_long = words.chars().count() > most;
+        let words: String = words.chars().take(if is_long { most - 3 } else { most }).collect();
+        self.words(i, &format!("{before}\"{words}{}\"", if is_long { "..." } else { "" }));
+    }
+
     pub fn value(&mut self, y: i32, value: core::fmt::Arguments) {
         self.v.text_right(self.x + self.width - 12, y, ACCENT, value);
     }
@@ -2092,7 +2106,7 @@ mod tests {
         });
         static FILES: Folder = Folder::new();
         static NO_PADS: [Option<Seat>; PLAYERS] = [const { None }; PLAYERS];
-        static PASSES: Passes = Passes { apps: Vec::new(), given: Vec::new(), asks: None };
+        static PASSES: Passes = Passes::new();
         Facts { passes: &PASSES, games: *GAMES, files: &FILES, usb: &[], pads: &NO_PADS, clock: None, mode: Mode::from_name(mode).unwrap(), output: None, sender: false, status: "480i60", details: "Mode\t480i60\nUp\t1 s", scenes: SceneNames::new(["", "", "Games", "", "", "", "", "", ""]), locked: false, game: None }
     }
 
@@ -2618,9 +2632,15 @@ mod tests {
     }
 
     #[test]
-    fn an_app_asks_for_the_network() {
+    fn an_app_asks() {
+        use luneo_beam_home::{Author, Caller, May, Wants};
         let (mut m, mut f) = (menu(), facts("240p60"));
-        let asks = Passes { apps: vec!["viewer".into(), "player".into()], given: vec![Pass { app: "player".into(), may: true }], asks: Some("viewer".into()) };
+        let wants = |app: &str, uses: &[Use], is_other| Wants { app: app.into(), uses: uses.into(), is_other };
+        let mut asks = Passes::new();
+        asks.apps = vec![wants("viewer", &[Use::Internet], false), wants("notes", &Use::ALL, true)];
+        asks.enter(&Caller { app: "notes".into(), title: "Notes".into(), by: Some(Author { name: "A".into(), sum: [1; 32] }) });
+        asks.say("notes", Use::Internet, Some(true)).unwrap();
+        assert_eq!(asks.ask(Use::Files, true, 0, 0), May::Waits);
         for (keys, answer) in [(&[Ok][..], None), (&[Down, Ok], Some(true)), (&[Digit(3)], Some(false)), (&[Back], None), (&[Main], None), (&[Home], None)] {
             f.passes = &asks;
             assert_eq!((m.tick(S, &f), m.page), (None, Page::May));
@@ -2641,12 +2661,14 @@ mod tests {
         f.passes = facts("240p60").passes;
         assert_eq!((m.tick(S, &f), m.page), (None, Page::Closed));
 
-        let told = Passes { asks: None, ..asks.clone() };
+        let mut told = asks.clone();
+        told.asks = None;
         f.passes = &told;
         assert_eq!((open(&mut m, S, &f, Sheet::Network, &[]), m.page), (None, Page::Network));
-        assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Pass { app: 0, may: Some(true) }));
-        assert_eq!(press(&mut m, S, &f, &[Down, Ok]), Some(Action::Pass { app: 1, may: Some(false) }));
-        assert_eq!(press(&mut m, S, &f, &[Right]), Some(Action::Pass { app: 1, may: Some(false) }));
+        assert_eq!(press(&mut m, S, &f, &[Ok]), Some(Action::Pass { row: 0, may: Some(true) }));
+        assert_eq!(press(&mut m, S, &f, &[Down, Ok]), Some(Action::Pass { row: 1, may: Some(false) }));
+        assert_eq!(press(&mut m, S, &f, &[Right]), Some(Action::Pass { row: 1, may: Some(false) }));
+        assert_eq!(press(&mut m, S, &f, &[Digit(3)]), Some(Action::Pass { row: 2, may: Some(true) }));
         assert_eq!((press(&mut m, S, &f, &[Back]), m.take_return()), (None, true));
     }
 

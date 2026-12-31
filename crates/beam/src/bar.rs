@@ -9,7 +9,7 @@ pub enum Sheet {
     Games,
     /// Files for the app with this folder.
     Files(&'static str),
-    /// Which apps may use the network.
+    /// What apps may do.
     Network,
     Mode,
     Position,

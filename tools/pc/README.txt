@@ -3,6 +3,8 @@ to start; copy them to a folder of your PATH, ~/.local/bin for example.
 
   beam-update   brings new versions: beam-update send FILE ... ADDRESS,
                 and tells what the device has to say: beam-update log ADDRESS
+  beam-app      for apps of your own: beam-app new FOLDER, and then docs/apps.md
+                in the source; needs Rust
   beam-mcp      lets an AI see and control it; needs ssh and sftp (OpenSSH)
   beam-record   makes videos of what it shows and plays; needs ssh and ffmpeg
 

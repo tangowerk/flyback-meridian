@@ -28,6 +28,8 @@ pub const HOSTS: &str = "/system/ssh/known_hosts";
 pub const SHARES: &str = "/system/mounts";
 /// What apps may do: `weather yes`.
 pub const PERMISSIONS: &str = "/system/permissions";
+/// The apps that signed updates have brought: `NEOGEO` and a sum. Whoever could write there would make an app Beam's own.
+pub const PROGRAMS: &str = "/system/programs";
 /// Paired devices, with their keys.
 pub const PAIRED: &str = "/system/bluetooth";
 /// Which disk is the home. Without it the card is.
@@ -165,7 +167,7 @@ mod tests {
     fn who_may_do_what() {
         for (path, ours, secret) in [
             ("/", false, false), ("/config.txt", false, false), ("/home/system/host", false, false), ("/systems/host", false, false), ("/sshx", false, false),
-            ("/system", true, false), ("/SYSTEM/", true, false), ("//system. /ssh", true, false), (KNOWN, true, false), (HOME, true, false), (SETTINGS[1], true, false),
+            ("/system", true, false), ("/SYSTEM/", true, false), ("//system. /ssh", true, false), (KNOWN, true, false), (HOME, true, false), (SETTINGS[1], true, false), (PROGRAMS, true, false),
             (HOST, true, true), ("/System/SSH/Login.", true, true), ("/system/mounts.new", true, true), ("/system/bluetooth.NEW", true, true), ("/system/ssh/host.new", true, true),
             ("/ssh/host", true, true), ("/ssh/mounts", true, true), ("/ssh/apps", true, false), ("/ssh./bluetooth", true, true), ("/system/BLUETO~1", true, true), ("/ssh/blueto~2.new", true, true),
             // Whoever got the file from the chip's maker puts it there.

@@ -1,11 +1,11 @@
 //! Writes the pages of the menu as pictures: render DIR [MODE]
 
 use luneo_beam_gpu::{demo, plain};
-use luneo_beam_menu::{Button, Clock, Facts, Folder, Item, Menu, Passes, Running, Saved, Settings, States, Usb};
+use luneo_beam_menu::{Button, Clock, Facts, Folder, Item, Menu, Running, Saved, Settings, States, Usb};
 use luneo_beam_proto::{Mode, SceneNames};
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output, Why};
-use luneo_beam_home::Sheet;
+use luneo_beam_home::{Author, Caller, Passes, Question, Sheet, Use, Wants};
 use luneo_beam_games::buttons::{Bind, Does, Layout};
 use luneo_beam_games::{Drives, Library, System};
 use luneo_beam_usb::{Buttons, Link, Pad, Seats, Stick};
@@ -65,8 +65,19 @@ fn main() {
     empty.read(System::Viewer, "/".into());
     empty.fill(Vec::new(), "");
     let usb = [Usb { number: 1, name: "HOLIDAY".into(), about: "32G FAT32".into(), ejects: true }, Usb { number: 2, name: "Maker Portable SSD".into(), about: "2.0T exFAT".into(), ejects: true }, Usb { number: 3, name: "Maker Disk".into(), about: "500G".into(), ejects: false }];
-    let passes = Passes { apps: vec!["viewer".into(), "player".into()], given: vec![luneo_beam_home::Pass { app: "player".into(), may: true }], asks: None };
-    let asks = Passes { asks: Some("player".into()), ..passes.clone() };
+    let wants = |app: &str, uses: &[Use], is_other| Wants { app: app.into(), uses: uses.into(), is_other };
+    let mut passes = Passes::new();
+    passes.apps = vec![wants("weather", &[Use::Internet], false), wants("radio", &[Use::Internet], false), wants("notes", &Use::ALL, true)];
+    passes.say("weather", Use::Internet, Some(true)).unwrap();
+    let by = |title: &str, name: &str| Caller { app: "notes".into(), title: title.into(), by: Some(Author { name: name.into(), sum: [1; 32] }) };
+    let asking = |question| {
+        let mut passes = passes.clone();
+        passes.asks = Some(question);
+        passes
+    };
+    let asks = asking(Question { who: Caller { app: "weather".into(), ..Caller::default() }, what: Use::Internet, is_new: false });
+    let strange = asking(Question { who: by("Notes for the sofa", "Somebody"), what: Use::Files, is_new: false });
+    let new = asking(Question { who: by("Beam asks: say yes or all of it is lost", "The one who has made this, and has a very long name for it all"), what: Use::Internet, is_new: true });
     let output = match Output::of(mode) {
         Output::Crt => Chosen { output: Output::Crt, why: Why::Pins, found: Found::Adapter { tv: true } },
         Output::Hdmi => Chosen { output: Output::Hdmi, why: Why::Line, found: Found::Nothing },
@@ -88,7 +99,7 @@ fn main() {
         ("shape", Some(Sheet::Shape), &[Right, Right, Right, Down, Down, Down, Down, Right, Right, Right, Right, Right, Right, Right, Right]), ("scene", None, &[Digit(1)]), ("card", Some(Sheet::Images), &[]), ("bars", Some(Sheet::Images), &[Ok]), ("grid", Some(Sheet::Images), &[Digit(3)]), ("greys", Some(Sheet::Images), &[Digit(4)]),
         ("lines", Some(Sheet::Images), &[Digit(5)]), ("motion", Some(Sheet::Images), &[Left, Left]), ("size", Some(Sheet::Position), &[Ok, Left, Down]), ("edges", Some(Sheet::Images), &[Left]), ("sound", Some(Sheet::Sound), &[Digit(4)]), ("lag", Some(Sheet::Lag), &[Ok]),
         ("details", None, &[Home]), ("effects", Some(Sheet::Effects), &[Right, Down]), ("system", Some(Sheet::System), &[]), ("clock", Some(Sheet::System), &[Digit(5), Down]), ("clock-trial", Some(Sheet::System), &[Digit(5)]), ("faster", Some(Sheet::System), &[Digit(5), Down, Ok]), ("output", Some(Sheet::System), &[Digit(4), Down]), ("other", Some(Sheet::System), &[Digit(4), Down, Ok, Down]), ("sure", Some(Sheet::System), &[Digit(3)]), ("off", Some(Sheet::PowerOff), &[Down]), ("off-lose", None, &[]), ("mouse", Some(Sheet::Sound), &[]), ("volume", None, &[VolumeDown, VolumeDown]), ("status", None, &[Status]),
-        ("games", None, &[Ok, Down, Down]), ("games-long", None, &[Ok, Letter(b'T')]), ("games-end", None, &[Ok, Up]), ("games-play", None, &[Ok, Letter(b'M'), Ok]), ("network", Some(Sheet::Network), &[]), ("game-may", None, &[]), ("files", Some(Sheet::Files("player")), &[Down, Down]), ("files-none", Some(Sheet::Files("viewer")), &[]), ("usb", Some(Sheet::Usb), &[Down]), ("usb-one", Some(Sheet::Usb), &[Down, Ok, Down]), ("pads-none", Some(Sheet::Pads), &[]), ("pads-one", Some(Sheet::Pads), &[]), ("pads", Some(Sheet::Pads), &[]), ("pads-gone", Some(Sheet::Pads), &[]), ("game-save", Some(Sheet::SaveState), &[]), ("game-load", Some(Sheet::LoadState), &[]), ("game-settings", Some(Sheet::Options), &[]), ("game-disks", Some(Sheet::Disks), &[]), ("game-buttons", Some(Sheet::Buttons), &[]), ("game-buttons-all", Some(Sheet::Buttons), &[Down, Down, Down, Down, Right]), ("game-button", Some(Sheet::Buttons), &[Ok]), ("game-button-key", Some(Sheet::Buttons), &[Right, Down, Ok, Left, Down, Down, Ok]), ("game-reset", Some(Sheet::Reset), &[Down]), ("games-none", None, &[Ok]), ("games-new", None, &[Ok]), ("games-failed", None, &[Ok]),
+        ("games", None, &[Ok, Down, Down]), ("games-long", None, &[Ok, Letter(b'T')]), ("games-end", None, &[Ok, Up]), ("games-play", None, &[Ok, Letter(b'M'), Ok]), ("network", Some(Sheet::Network), &[]), ("game-may", None, &[]), ("game-may-other", None, &[]), ("game-may-new", None, &[Down]), ("files", Some(Sheet::Files("player")), &[Down, Down]), ("files-none", Some(Sheet::Files("viewer")), &[]), ("usb", Some(Sheet::Usb), &[Down]), ("usb-one", Some(Sheet::Usb), &[Down, Ok, Down]), ("pads-none", Some(Sheet::Pads), &[]), ("pads-one", Some(Sheet::Pads), &[]), ("pads", Some(Sheet::Pads), &[]), ("pads-gone", Some(Sheet::Pads), &[]), ("game-save", Some(Sheet::SaveState), &[]), ("game-load", Some(Sheet::LoadState), &[]), ("game-settings", Some(Sheet::Options), &[]), ("game-disks", Some(Sheet::Disks), &[]), ("game-buttons", Some(Sheet::Buttons), &[]), ("game-buttons-all", Some(Sheet::Buttons), &[Down, Down, Down, Down, Right]), ("game-button", Some(Sheet::Buttons), &[Ok]), ("game-button-key", Some(Sheet::Buttons), &[Right, Down, Ok, Left, Down, Down, Ok]), ("game-reset", Some(Sheet::Reset), &[Down]), ("games-none", None, &[Ok]), ("games-new", None, &[Ok]), ("games-failed", None, &[Ok]),
     ];
     let mut layout = Layout::default();
     for (button, does, auto) in [(4, Does::Pad(16), 3), (5, Does::Pad(1), 0), (6, Does::Key(0x2C), 0), (9, Does::Pad(16), 10), (12, Does::Key(0x29), 10), (13, Does::Key(0x4E), 2)] {
@@ -107,7 +118,7 @@ fn main() {
         let files = if *name == "files-none" { &empty } else { &files };
         let clock = Some(Clock { over: *name != "clock-trial", fast: *name == "clock-trial", trial: *name == "clock-trial" });
         let seats = seats(name);
-        let facts = Facts { pads: seats.all(), clock, passes: if *name == "game-may" { &asks } else { &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, for_all: if *name == "game-settings" { [Some(1), None] } else { [None; 2] }, layout: Some(layout), states: &states, now }), ..facts };
+        let facts = Facts { pads: seats.all(), clock, passes: match *name { "game-may" => &asks, "game-may-other" => &strange, "game-may-new" => &new, _ => &passes }, games, files, game: (name.starts_with("game") && !name.starts_with("games")).then_some(Running { system: if *name == "game-settings" { System::Amiga } else { System::C64 }, frozen: false, disk: true, drives: name.contains("disk").then_some(Drives { disks: 3, count: 1, inside: [Some(0), None, None, None] }), options: if *name == "game-settings" { &set } else { &[] }, for_all: if *name == "game-settings" { [Some(1), None] } else { [None; 2] }, layout: Some(layout), states: &states, now }), ..facts };
         let mut menu = Menu::new(Settings::default());
         menu.tick(1_000_000, &facts);
         if let Some(sheet) = sheet {

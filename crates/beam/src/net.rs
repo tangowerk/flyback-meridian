@@ -5,7 +5,7 @@ use alloc::{string::String, vec::Vec};
 pub use core::net::{Ipv4Addr, SocketAddrV4};
 
 /// How many lines can be open at once.
-pub const MOST_LINES: usize = 8;
+pub const MOST_LINES: usize = 12;
 /// The most data one packet carries, of UDP and of an echo.
 pub const PACKET: usize = 1472;
 
@@ -98,17 +98,7 @@ pub enum Why {
 }
 
 /// How a call stands that an app has made: apps don't have `Net` itself, see `Calls` in crates/net.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Calling {
-    /// A person is asked whether this app may.
-    Asks,
-    Opening,
-    Open,
-    /// The other side sends no more; there may be more to take.
-    Ended,
-    /// In words for a person.
-    Failed(String),
-}
+pub use beam_app::Calling;
 
 /// Nothing here waits: whoever wants to know more asks again in the next turn. A line that doesn't exist (any more) has `Failed`.
 pub trait Net {

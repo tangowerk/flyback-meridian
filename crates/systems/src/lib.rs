@@ -3,9 +3,12 @@
 //!
 //! On the card a system has `games/FOLDER`, `roms/FOLDER` and `saves/NAME`, and while its game runs it is the folder `/FOLDER`.
 #![no_std]
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+extern crate alloc;
 
 pub mod buttons;
+pub mod others;
 
 use buttons::{Function, key, mouse, pad};
 
@@ -194,16 +197,22 @@ macro_rules! systems {
         #[repr(u8)]
         pub enum System {
             $($(#[$when])* $system,)*
+            /// Those of others, see `others`.
+            Other0, Other1, Other2, Other3, Other4, Other5, Other6, Other7, Other8, Other9, Other10, Other11, Other12, Other13, Other14, Other15,
         }
 
         impl System {
+            /// All that Beam itself knows.
             pub const ALL: &[System] = &[$($(#[$when])* System::$system,)*];
 
+            /// The same as `about` for those of `ALL`, also before there is a program.
+            ///
             /// Never inline: every crate that asks would have a copy of all this in the kernel, 6 KB each.
             #[inline(never)]
-            pub const fn about(self) -> &'static About {
+            pub const fn known(self) -> &'static About {
                 match self {
                     $($(#[$when])* System::$system => const { &$about },)*
+                    _ => &others::NOBODY,
                 }
             }
         }
@@ -553,19 +562,52 @@ systems! {
 }
 
 impl System {
-    pub const fn name(self) -> &'static str {
+    /// The places for apps of others.
+    pub const OTHERS: [System; 16] = {
+        use System::*;
+        [Other0, Other1, Other2, Other3, Other4, Other5, Other6, Other7, Other8, Other9, Other10, Other11, Other12, Other13, Other14, Other15]
+    };
+
+    pub fn about(self) -> &'static About {
+        // A guest that is one of Beam's own never looks at the places, which are the kernel's.
+        match self.is_other() {
+            true => self.other().map_or(&others::NOBODY, |o| &o.about),
+            false => self.known(),
+        }
+    }
+
+    /// Whether it isn't one of `ALL`: nothing that is said about it is Beam's word.
+    pub const fn is_other(self) -> bool {
+        self as u8 >= System::Other0 as u8
+    }
+
+    pub fn other(self) -> Option<&'static others::Other> {
+        others::at((self as usize).checked_sub(System::Other0 as usize)?)
+    }
+
+    /// All of Beam's, then those of others that have been seen since the start, whether they still have a file or not.
+    pub fn every() -> impl Iterator<Item = System> {
+        System::ALL.iter().copied().chain(System::OTHERS.into_iter().filter(|s| s.other().is_some()))
+    }
+
+    /// The one with this folder.
+    pub fn of_folder(name: &str) -> Option<System> {
+        System::every().find(|s| s.folder().eq_ignore_ascii_case(name))
+    }
+
+    pub fn name(self) -> &'static str {
         self.about().name
     }
 
-    pub const fn folder(self) -> &'static str {
+    pub fn folder(self) -> &'static str {
         self.about().folder
     }
 
-    pub const fn endings(self) -> &'static [Ending] {
+    pub fn endings(self) -> &'static [Ending] {
         self.about().endings
     }
 
-    pub const fn options(self) -> &'static [Choice] {
+    pub fn options(self) -> &'static [Choice] {
         self.about().options
     }
 
@@ -603,7 +645,7 @@ impl System {
     }
 
     /// An app that shows or plays files. One of each is enough: another file goes to the one that is open.
-    pub const fn is_for_files(self) -> bool {
+    pub fn is_for_files(self) -> bool {
         self.about().app && !self.about().alone
     }
 
@@ -613,13 +655,13 @@ impl System {
             System::Weather | System::Radio => true,
             #[cfg(feature = "probe")]
             System::Probe => true,
-            _ => false,
+            _ => self.other().is_some_and(|o| o.uses.internet),
         }
     }
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian)
+        !self.is_other() && !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian)
     }
 
     /// One that isn't built in and too large to come with every card and update: whoever wants it gets it as a package of its own.
@@ -629,10 +671,10 @@ impl System {
 
     /// The app of this name that starts without a file.
     pub fn alone(folder: &str) -> Option<System> {
-        System::ALL.iter().copied().find(|s| s.about().alone && s.folder().eq_ignore_ascii_case(folder))
+        System::every().find(|s| s.about().alone && s.folder().eq_ignore_ascii_case(folder))
     }
 
-    pub const fn roms(self) -> &'static [Rom] {
+    pub fn roms(self) -> &'static [Rom] {
         self.about().roms
     }
 
@@ -652,7 +694,7 @@ impl System {
 
     /// The first system for a file, by its ending. Endings may belong to more than one: with a path ask `of_path`.
     pub fn of_file(name: &str) -> Option<System> {
-        System::ALL.iter().copied().find(|s| s.can_load(name) && !is_zip(name))
+        System::every().find(|s| s.can_load(name) && !is_zip(name))
     }
 
     /// The system for the file at this path: that of its folder below `games`, on the card (also as `/card`), a stick or a share, if it can load it. A file in a

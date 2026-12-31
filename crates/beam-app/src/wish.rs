@@ -3,7 +3,18 @@
 
 use alloc::{string::String, vec::Vec};
 
-pub use luneo_beam_home::Calling;
+/// How a call stands that an app has made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Calling {
+    /// A person is asked whether this app may.
+    Asks,
+    Opening,
+    Open,
+    /// The other side sends no more; there may be more to take.
+    Ended,
+    /// In words for a person.
+    Failed(String),
+}
 
 /// Most bytes of one wish. The card gives about 20 MB a second, and more than one turn of the main loop is never spent on it.
 pub const MOST: usize = 256 << 10;
@@ -11,11 +22,13 @@ pub const MOST: usize = 256 << 10;
 /// Bytes of the notes of an app, and of one piece of a call.
 pub const PIECE: usize = 16 << 10;
 
-/// Bytes of [`Wish::Noise`]: enough to begin a generator of one's own with.
-pub const NOISE: usize = 32;
-
-/// Files are those in the folder of the file the guest was started with, by their names there. An app without a file has none.
-/// Those of `About::shared` can be read, too, by their paths, and an app from a file has [`DATA`].
+/// Which file is meant says the beginning of its name:
+///
+/// - `a.txt` lies beside the file that the app was started with. An app without a file has none of these.
+/// - `./a.txt` or `./letters/a.txt` lies in the app's own folder, `/home/apps/NAME`, which it may use as it likes.
+/// - `/music/a.xm` is anywhere. The app says `uses: files`, and Beam asks a person the first time. What Beam itself needs, and the folders of other apps,
+///   nobody gets.
+/// - [`DATA`] is what the app has brought in its own file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Wish {
     /// The files that this guest can load.
@@ -41,10 +54,21 @@ pub enum Wish {
     Take { call: u32, len: usize },
     HangUp(u32),
     /// The same as `Call`, but with TLS, as for https: nobody on the way can read or change what is said, and `host` is who it says that it is. Until
-    /// that is sure it is `Calling::Opening`. An app from a file says that it does this (`luneo_beam_app::SECURE`).
+    /// that is sure it is `Calling::Opening`.
     Secure { host: String, port: u16 },
-    /// [`NOISE`] random numbers from the chip's generator, for whoever wants to encrypt something itself (`luneo_beam_app::NOISE`).
+    /// [`NOISE`] random numbers from the chip's generator, for whoever wants to encrypt something itself.
     Noise,
+    /// What is in a folder: `.`, `./letters` or `/music`. The answer is `Names`, where a folder has a `/` behind its name.
+    List(String),
+    /// This is the file from now on, [`MOST`] bytes at most, with its folders if they weren't there. All of it or, if the power goes, what was there
+    /// before.
+    Save { file: String, data: Vec<u8> },
+    /// Behind what is in the file, which is made if it isn't there: for those that are larger than `MOST`.
+    Append { file: String, data: Vec<u8> },
+    /// A file, or a folder with nothing in it.
+    Remove(String),
+    /// What is printed on the keys, for [`crate::Typing`].
+    Layout,
 }
 
 impl Wish {
@@ -64,10 +88,13 @@ impl Wish {
     }
 }
 
+/// Bytes of [`Wish::Noise`]: enough to begin a generator of one's own with.
+pub const NOISE: usize = 32;
+
 /// No file can have this name.
 pub const JOURNAL: &str = "*";
 
-/// The app's own data, which lies in its file behind the program (`luneo_beam_app`), to be read only. 0 is where that begins, and nothing of
+/// The app's own data, which lies in its file behind the program, to be read only. 0 is where that begins, and nothing of
 /// the file outside of it can be read. It hasn't been looked at by anybody, so the app checks what it reads.
 pub const DATA: &str = "|";
 
@@ -77,6 +104,7 @@ pub enum Told {
     Names(Vec<(String, u64)>),
     /// Less than was asked for: the file ends there.
     Read(Vec<u8>),
+    /// The same for `Save`, `Append` and `Remove`.
     Written,
     /// Its size; which file the guest was started with: another number as soon as somebody else has written it; and a number that nobody has
     /// been told before. The note stands in the journal's first block, for whoever finds it later and wants to know whether it is still of use.
@@ -92,6 +120,7 @@ pub enum Told {
     Taken(Vec<u8>, Calling),
     HungUp,
     Noise([u8; NOISE]),
+    Layout(crate::Layout),
     /// In words for a person.
     Failed(String),
 }

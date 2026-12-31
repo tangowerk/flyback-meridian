@@ -27,7 +27,7 @@ case ${START:=} in
     480p60|576p50|720p50|720p60|240p60|288p50|480i60|576i50|240p60-256|288p50-256|240p60-320|288p50-320|240p60-384) echo "# start $START" >> $config ;;
     *) echo "no mode $START" >&2; exit 1 ;;
 esac
-scripts/build.sh
+# The apps first: the kernel knows those as Beam's own that are there when it is built.
 apps=$(scripts/apps.sh shipped)
 if (cd target/film 2>/dev/null && sha256sum --quiet --status -c ../../tools/scene/film/data.sha256 2>/dev/null); then
     notice=target/film/LICENSE-FluidR3.txt
@@ -38,6 +38,7 @@ else
     rm -f target/showcase.zip
     echo "without the film: scripts/film-data.sh fetches its data"
 fi
+scripts/build.sh
 mkdir -p "$radio"
 while read -r _ file; do
     [ -f "$radio/$file" ] ||

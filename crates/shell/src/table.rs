@@ -412,7 +412,7 @@ const NETWORK: &[Command] = &[
         .examples("dial hub\ndial add \"My BBS\" telnet -t petscii bbs.example 6400")
         .more(&["dial shows the list, OK calls. dial name calls at once, the beginning of a name is enough. dial add alone asks.", "The list is the text /home/dial.txt, a line for each: My BBS: telnet bbs.example 6400"]),
     row("receive", "receive", "show the picture of a PC in the network").how(NO_FILES),
-    row("allow", "allow [app yes|no|ask]", "which apps may use the network").words("weather radio").examples("allow\nallow weather no"),
+    row("allow", "allow [app [internet|files] yes|no|ask]", "what apps may do").words("weather radio").examples("allow\nallow weather no"),
     row("ping", "ping [-c n] [-i s] [-s n] [-t n] [-W s] name", "whether a computer answers").how(NO_FILES)
         .options("-c n  so often, 0: until Ctrl+C\n-i seconds  between two\n-s bytes  how large\n-t n  over so many routers at most\n-W seconds  how long to wait")
         .examples("ping nas\nping -c 10 192.0.2.1"),

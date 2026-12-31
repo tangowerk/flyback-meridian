@@ -21,7 +21,7 @@ const PRESETS: usize = Mode::PRESETS.len();
 const MADE: usize = {
     let (mut i, mut n) = (0, 0);
     while i < System::ALL.len() {
-        n += System::ALL[i].about().pictures.len();
+        n += System::ALL[i].known().pictures.len();
         i += 1;
     }
     n

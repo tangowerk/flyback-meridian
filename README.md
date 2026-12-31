@@ -68,7 +68,7 @@ scp game.nes ADDRESS:/games/nes/
 | [Games](docs/games.md) | C64, Amiga 500, NES, Neo Geo and a PC with a 486, from files or out of a .zip. On a CRT each has the signal of its machine, 50.12 Hz for the C64. States, going back, and pictures ahead for a quicker answer |
 | [Shell](docs/shell.md) | commands, pipes and scripts as [POSIX](docs/posix.md) has them, an editor and `vi`. What it answers stays alive: open a folder, start a game, move a slider |
 | [Menu bar and screen](docs/screen.md) | for a mouse, a keyboard, a controller or a remote. Place and shape of the picture, test images, effects over HDMI |
-| [Apps](docs/programs.md) | music (XM, MOD, SID), web radio, pictures, clock and weather, Ringlet, and the film from above |
+| [Apps](docs/programs.md) | music (XM, MOD, SID), web radio, pictures, clock and weather, Ringlet, and the film from above. [Write one yourself](docs/apps.md) |
 | [Storage](docs/storage.md) | USB disks and sticks with FAT and exFAT, shares of a NAS or PC as folders, a start without an SD card |
 | [Network](docs/network.md) | SSH and SFTP from a PC and to others, BBS systems with the letters of a C64, an Amiga or a PC |
 | [Controllers](docs/controller.md) | two players, each button as you like it, autofire; some without a cable |

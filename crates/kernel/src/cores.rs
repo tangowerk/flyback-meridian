@@ -25,7 +25,7 @@ use core::marker::PhantomData;
 use core::ptr::{addr_of, read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use luneo_beam_app::{App, BASE, HELPER_ASKED, HELPER_ROOM, ROOM};
-pub use luneo_beam_crew::Calls;
+pub use beam_app::Calls;
 use luneo_beam_emu::{Alone, Crew, Job, answer::{Answer, Bytes}};
 use luneo_beam_menu::Text;
 

@@ -36,9 +36,9 @@ The file comes with the card image, with updates and with `scripts/apps.sh`. Wit
 
 | | |
 |---|---|
-| Lines with https at a time | 8 for all of Beam, 3 for an app |
+| Lines with https at a time | 12 for all of Beam, 6 for an app |
 | Until a line is open | 25 s |
-| Calls of an app | 20 in a minute, ports 80 to 90, 443 and from 1024 on, never to devices at home |
+| Calls of an app | 60 in a minute, ports 80 to 90, 443 and from 1024 on, never to devices at home |
 
 Each line has one connection. A second one to the same server is quicker, as the helper remembers the session (16 servers, until the next start); it isn't used by several questions at a time, and there is no HTTP/2.
 

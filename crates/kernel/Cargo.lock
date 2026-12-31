@@ -78,6 +78,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
+name = "beam-app"
+version = "2.0.0"
+
+[[package]]
 name = "bitbybit"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -536,14 +540,11 @@ name = "luneo-beam-control"
 version = "0.1.0"
 
 [[package]]
-name = "luneo-beam-crew"
-version = "0.1.0"
-
-[[package]]
 name = "luneo-beam-emu"
 version = "0.1.0"
 dependencies = [
  "badline-core",
+ "beam-app",
  "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
@@ -600,6 +601,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
+dependencies = [
+ "beam-app",
+]
 
 [[package]]
 name = "luneo-beam-intro"
@@ -616,12 +620,12 @@ version = "0.1.0"
 name = "luneo-beam-kernel"
 version = "0.1.0"
 dependencies = [
+ "beam-app",
  "embedded-sdmmc",
  "getrandom",
  "linked_list_allocator",
  "luneo-beam-app",
  "luneo-beam-bluetooth",
- "luneo-beam-crew",
  "luneo-beam-emu",
  "luneo-beam-files",
  "luneo-beam-games",
@@ -646,6 +650,7 @@ dependencies = [
  "luneo-beam-update",
  "luneo-beam-usb",
  "luneo-beam-zip",
+ "sha2",
  "smoltcp",
 ]
 
@@ -786,6 +791,7 @@ version = "0.1.0"
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
+ "beam-app",
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-home",
@@ -829,6 +835,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-systems"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-app",
+]
 
 [[package]]
 name = "luneo-beam-term"
