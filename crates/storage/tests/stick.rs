@@ -996,3 +996,26 @@ fn written_twice_in_one_round_is_stored() {
     rig.device.units[0].cut(|_| false);
     assert!(image.0.borrow().ends_with(&[2; 512]));
 }
+
+/// Some take a second to stop, and whoever uses them waits so long.
+#[test]
+fn it_stops_only_when_somebody_asks() {
+    let image = Image::new(vec![7; 1 << 20]);
+    let mut rig = Rig::of(&image);
+    (0..100_000).for_each(|_| rig.turn());
+    let disk = rig.line.drive.disks()[0].clone().unwrap();
+    let park = |rig: &mut Rig| rig.until(|_| disk.park().then_some(())).unwrap();
+    park(&mut rig);
+    assert!(std::mem::take(&mut rig.device.units[0].stopped));
+    // Asked again: it has stopped, and needn't do so once more.
+    assert!(disk.park());
+    (0..100_000).for_each(|_| rig.turn());
+    assert!(!rig.device.units[0].stopped && disk.park());
+    // Nobody has asked since this was written.
+    disk.write(100, &[8; 512]).unwrap();
+    rig.stored(&disk).unwrap();
+    (0..100_000).for_each(|_| rig.turn());
+    assert!(!rig.device.units[0].stopped);
+    park(&mut rig);
+    assert!(rig.device.units[0].stopped);
+}
