@@ -151,6 +151,8 @@ fn main() {
     println!("pc {:08x} halted {} strange {}", q.cpu.pc(), q.cpu.is_halted(), q.cpu.bus.strange.len());
     for i in 0..8 { print!("d{i} {:08x} a{i} {:08x}  ", q.cpu.d(i), q.cpu.a(i)); }
     println!();
+    let kept = &q.cpu.bus.clock.kept;
+    println!("kept {}", kept.iter().enumerate().filter(|b| *b.1 != 0).map(|(i, b)| format!("{i:x}:{b:x}")).collect::<Vec<_>>().join(" "));
     // MEM=FILE: all memory as it is now.
     if let Ok(f) = std::env::var("MEM") {
         std::fs::write(f, &q.cpu.mem).unwrap();

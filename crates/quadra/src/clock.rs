@@ -1,6 +1,5 @@
 //! The chip with the time and 256 bytes that stay when the machine is off. It hangs on three lines of the first VIA.
 
-
 #[derive(Clone, Debug)]
 pub struct Clock {
     pub seconds: u32,
@@ -16,9 +15,26 @@ pub struct Clock {
     pub data: bool,
 }
 
+/// What the ROM writes into an empty one, and that addresses have 32 bits (place 8A): Mac OS 8.1 would turn that on and start again, DOOM II
+/// asks for it. Pairs of a place and the bytes from there on.
+const FRESH: [(usize, &[u8]); 8] = [
+    (0x01, &[0x80, 0x4F, 0x48]),
+    (0x08, &[0x13, 0x88, 0, 0xCC]),
+    (0x0C, b"NuMc"),
+    (0x10, &[0xA8, 0, 0, 0, 0xCC, 0x0A, 0xCC, 0x0A]),
+    (0x1D, &[2, 0x63]),
+    (0x47, &[0x3B, 0x83, 0xC8, 0xC8, 6, 9]),
+    (0x77, &[1, 0xFF, 0xFF, 0xFF, 0xDF]),
+    (0x8A, &[5]),
+];
+
 impl Default for Clock {
     fn default() -> Self {
-        Self { seconds: 0, kept: [0; 256], protected: false, clock: true, taken: 0, count: 0, out: None, data: true }
+        let mut kept = [0; 256];
+        for (at, bytes) in FRESH {
+            kept[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        Self { seconds: 0, kept, protected: false, clock: true, taken: 0, count: 0, out: None, data: true }
     }
 }
 
