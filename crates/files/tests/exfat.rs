@@ -641,3 +641,19 @@ fn a_damaged_disk_is_no_reason_to_panic() {
         card.writes.take();
     }
 }
+
+#[test]
+fn several_write_the_same_file() {
+    for (i, cluster) in [512, 4096, 32768].into_iter().enumerate() {
+        let image = Image::new("several", cluster, 32);
+        image.card.most.set([1, 16][i % 2]);
+        let mut files = image.files();
+        let lost = look(&image.card).unwrap().lost;
+        many_writers(&image.card, &mut files, &mut Random(80 + i as u32), cluster as usize, |what| {
+            let now = look(&image.card).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(now.lost, lost, "{what}");
+            now.tree
+        });
+        image.is_fine(&mut files);
+    }
+}
