@@ -9,7 +9,7 @@ use core::{
     future::poll_fn,
     task::Poll::{self, Pending, Ready},
 };
-use luneo_beam_home::{Answer, Cells, Entry, Fault, Item, Kind, Line, World};
+use luneo_beam_home::{Answer, Cells, Entry, Event, Fault, Item, Kind, Line, World};
 
 /// What is told to a person when something fails.
 pub type Res<T> = Result<T, String>;
@@ -58,12 +58,63 @@ pub struct Heard {
 /// So many of them are kept until they are said.
 const MOST_FAULTS: usize = 100;
 
+/// How far a command that copies or removes has come, for whoever shows more of it than a line.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    /// The file that has its turn, and how much of it is done.
+    pub name: String,
+    pub at: u64,
+    pub size: u64,
+    /// Of all of them.
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// How much of the stack a turn uses. What runs inside each other in pipes, functions and scripts is only known when it is there: each may be
+/// little, and all of it together too much.
+pub struct Stack {
+    /// Where the turn began.
+    top: usize,
+    pub most: usize,
+    /// Something had to wait because there is no more: whoever can end it does.
+    pub is_out: bool,
+}
+
+/// The kernel has 4 MB. What runs without asking (a command, an error on its way) needs the rest.
+const MOST_STACK: usize = 3 << 20;
+
+impl Default for Stack {
+    fn default() -> Self {
+        Self { top: usize::MAX, most: MOST_STACK, is_out: false }
+    }
+}
+
+impl Stack {
+    #[inline(never)]
+    fn here() -> usize {
+        let mark = 0u8;
+        core::hint::black_box(&raw const mark).addr()
+    }
+
+    pub fn begin(&mut self) {
+        (self.top, self.is_out) = (Self::here(), false);
+    }
+
+    /// Nothing more may begin.
+    pub fn is_short(&self) -> bool {
+        self.top != usize::MAX && self.top.saturating_sub(Self::here()) > self.most
+    }
+}
+
 #[derive(Default)]
 pub struct Port {
+    pub stack: Stack,
     /// Microseconds that only grow.
     pub now: u64,
     /// A game is in front.
     pub asleep: bool,
+    /// The command goes on even then: a line that somebody talks on would be cut.
+    pub awake: bool,
     /// Letters in a line and lines of the terminal that shows the shell, too, if somebody has come in from elsewhere.
     pub terminal: Option<(usize, usize)>,
     /// Letters in a line of the device's own screen.
@@ -92,6 +143,8 @@ pub struct Port {
     pub answer: Option<usize>,
     /// Files that the line reads, so that it doesn't write into them.
     pub reads: Vec<String>,
+    /// Files that the line writes at this moment.
+    pub writes: Vec<alloc::rc::Weak<crate::safe::End>>,
     /// Files that are only written in part: they go away if the command ends now.
     pub unfinished: Vec<String>,
     /// What was said last about pictures from the network, `None`: they are off.
@@ -134,6 +187,15 @@ pub struct Port {
     pub lessons: usize,
     /// The terminal of another computer that has the screen.
     pub call: Option<crate::call::Call>,
+    pub progress: Progress,
+    /// To be heard, though the command goes on.
+    pub event: Option<Event>,
+    /// Whoever began the command from elsewhere is gone.
+    pub deserted: bool,
+    /// Lines to run when the command has ended, before all others.
+    pub follow: Vec<String>,
+    /// Where the commander was when somebody left it.
+    pub files: Option<crate::commander::Kept>,
     /// A call that is heard while it is made.
     pub phone: Option<crate::phone::Phone>,
     /// Who works here sits elsewhere, and hears nothing.
@@ -146,6 +208,13 @@ impl Port {
         let Some(mut ask) = port.borrow_mut().ask.take() else { return };
         if !ask(world) {
             port.borrow_mut().ask = Some(ask);
+        }
+    }
+
+    /// Something that goes on beside a command has a port of its own: what it asks goes on from here when nobody else asks.
+    pub fn lend(&mut self, main: &mut Self) {
+        if main.ask.is_none() {
+            main.ask = self.ask.take();
         }
     }
 }

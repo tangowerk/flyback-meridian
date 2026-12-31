@@ -168,12 +168,14 @@ fn what_goes_wrong() {
         ("curl https://192.168.7.35:8443/x", "curl: 192.168.7.35:8443: no https: https.app is missing\n35"),
         ("wget https://192.168.7.60/x", "wget: 192.168.7.60: its certificate has expired\n5"),
         ("curl -L AT/bad", "curl: 192.168.7.60: its certificate has expired\n60"),
-        ("curl ftp://far.example/x", "curl: ftp://far.example/x: only addresses with http can be reached\n3"),
+        ("curl gopher://far.example/x", "curl: gopher://far.example/x: only addresses with http can be reached\n3"),
+        ("curl ftp://far.example/x", "curl: far.example: the network has named no server for names\n6"),
+        ("wget -q ftp://far.example/x", "wget: far.example: the network has named no server for names\n4"),
         ("curl -s far.example/x", "6"),
         ("curl", "curl: which address? Use: curl [-o file | -O] [-s] [-L] [-I] [-f] [-d data] [-H line] address ...\n2"),
         ("curl -H 'a b' AT/hello.txt", "curl: -H a b: isn't like \"Name: value\"\n1"),
         ("curl -L AT/circle", "curl: the server leads in circles\n47"),
-        ("curl AT/none ftp://x AT/hello.txt", "none\nhello\ncurl: ftp://x: only addresses with http can be reached\n3"),
+        ("curl AT/none gopher://x AT/hello.txt", "none\nhello\ncurl: gopher://x: only addresses with http can be reached\n3"),
     ] {
         assert_eq!(run(&mut d, &format!("{}; echo $?", line.replace("AT", &at))), said, "{line}");
     }

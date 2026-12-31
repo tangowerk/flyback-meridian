@@ -16,7 +16,7 @@ Only a mouse pushed on at the upper edge calls the bar over a game: there the pi
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line, and *Letters* to type with a controller |
 | *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images, whether a new mode is told |
-| *Apps* | games, apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what is open: to go on with it or to end it |
+| *Apps* | games, files in [two panes](shell.md#in-two-panes), apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what is open: to go on with it or to end it |
 | the program in front | go on, to the shell, states, back and fast forward, disks, its settings, its controller, joystick port, reset, end |
 
 | | The bar | The column |
@@ -33,7 +33,7 @@ What ends in dots opens a page over the picture; Back leads to the menu again. `
 whole page, a letter on a keyboard jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
 stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. In lists the digits jump. Volume and mute work any time. Settings are kept on the card.
 
-*Letters* in the menu *Edit* is a small keyboard for a controller: the arrows and A type into the line of the shell, LB deletes, RB is a space, *Enter* runs the line.
+*Letters* in the menu *Edit* is a small keyboard for a controller: the arrows and A type into the line of the shell, LB deletes, RB is a space, *Enter* runs the line. In the files it types a name into the box that asks for one.
 
 ## One output
 

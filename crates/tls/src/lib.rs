@@ -61,6 +61,8 @@ struct Call {
 pub struct Engine {
     clock: Arc<Clock>,
     config: Arc<ClientConfig>,
+    /// The same without a word of http.
+    other: Arc<ClientConfig>,
     calls: Vec<Call>,
 }
 
@@ -87,9 +89,12 @@ impl Engine {
         // It only fails for a provider without ciphers for these versions.
         let builder = builder.with_safe_default_protocol_versions().expect("versions of TLS");
         let mut config = builder.with_root_certificates(roots).with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
         config.resumption = Resumption::store(Arc::new(known::Known::default()));
-        Self { clock, config: Arc::new(config), calls: Vec::new() }
+        let mut other = config.clone();
+        // Of its own: what the web is told about a server is no use for the others.
+        other.resumption = Resumption::store(Arc::new(known::Known::default()));
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Self { clock, config: Arc::new(config), other: Arc::new(other), calls: Vec::new() }
     }
 
     /// The answer to a question, `None`: it is none that the kernel asks.
@@ -99,7 +104,7 @@ impl Engine {
         self.clock.0.store(now, Relaxed);
         let (mut send, mut plain) = (Vec::new(), Vec::new());
         let stage = match what {
-            What::Open(host) => match self.open(id, host) {
+            What::Open(host) | What::Call(host) => match self.open(id, host, matches!(what, What::Open(_))) {
                 Ok(()) => self.go(id, &[], &[], false, &mut send, &mut plain),
                 Err(why) => Stage::Failed(why),
             },
@@ -113,7 +118,7 @@ impl Engine {
         Some(())
     }
 
-    fn open(&mut self, id: u32, host: &str) -> Result<(), Why> {
+    fn open(&mut self, id: u32, host: &str, web: bool) -> Result<(), Why> {
         // One that has the same number is of a kernel that has forgotten it.
         self.calls.retain(|c| c.id != id);
         if self.calls.len() >= MOST_CALLS {
@@ -122,7 +127,7 @@ impl Engine {
         // `a.example.` is the same computer, but no certificate says so.
         let host = host.strip_suffix('.').unwrap_or(host).to_string();
         let name = ServerName::try_from(host).map_err(|_| Why::NoName)?;
-        let line = UnbufferedClientConnection::new(self.config.clone(), name).map_err(|e| why(&e))?;
+        let line = UnbufferedClientConnection::new(if web { &self.config } else { &self.other }.clone(), name).map_err(|e| why(&e))?;
         self.calls.push(Call { id, line, heard: Vec::new(), stage: Stage::Opening, finished: false });
         Ok(())
     }

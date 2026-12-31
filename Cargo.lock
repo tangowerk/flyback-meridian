@@ -558,6 +558,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-classic"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-control"
 version = "0.1.0"
 
@@ -576,6 +580,7 @@ dependencies = [
  "embedded-sdmmc",
  "luneo-beam-app",
  "luneo-beam-bluetooth",
+ "luneo-beam-classic",
  "luneo-beam-control",
  "luneo-beam-emu",
  "luneo-beam-emu-check",
@@ -595,6 +600,7 @@ dependencies = [
  "luneo-beam-shell",
  "luneo-beam-smb",
  "luneo-beam-storage",
+ "luneo-beam-story",
  "luneo-beam-term",
  "luneo-beam-tty",
  "luneo-beam-tune",
@@ -878,14 +884,17 @@ version = "0.1.0"
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-classic",
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-home",
  "luneo-beam-modem",
  "luneo-beam-pc",
+ "luneo-beam-proto",
  "luneo-beam-sftp",
  "luneo-beam-story",
  "luneo-beam-systems",
+ "luneo-beam-term",
  "luneo-beam-tty",
  "luneo-beam-web",
  "luneo-beam-zip",

@@ -501,6 +501,32 @@ static CALL: [u16; 10] = drawn([
     ".....###..",
     "..........",
 ]);
+/// The animal, with its teeth.
+static GOPHER: [u16; 10] = drawn([
+    ".##....##.",
+    ".########.",
+    "##########",
+    "##.####.##",
+    "##########",
+    "####..####",
+    ".########.",
+    "..##..##..",
+    "...####...",
+    "...#..#...",
+]);
+/// Of paper.
+static NEWS: [u16; 10] = drawn([
+    "########..",
+    "#......#..",
+    "#.####.###",
+    "#......#.#",
+    "#.##.#.#.#",
+    "#.##.#.#.#",
+    "#......#.#",
+    "#.####.#.#",
+    "#......#.#",
+    "#########.",
+]);
 static RECEIVE: [u16; 10] = drawn([
     "....##....",
     "....##....",
@@ -601,6 +627,8 @@ pub(crate) fn of_sign(sign: Sign) -> Option<Icon> {
         Sign::Pull => &PULL,
         Sign::App => &APP,
         Sign::Call => &CALL,
+        Sign::Gopher => &GOPHER,
+        Sign::News => &NEWS,
         Sign::Receive => &RECEIVE,
         Sign::Folder => &FOLDER,
         Sign::Line => &LINE,

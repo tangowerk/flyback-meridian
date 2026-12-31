@@ -171,6 +171,19 @@ pub(crate) struct Core<D> {
 }
 
 /// Lets the main loop turn.
+/// A list whose order is made, some of it in each turn: with thousands of names their keys alone take long to throw away.
+pub(crate) async fn in_order<K: Ord, V>(mut list: BTreeMap<K, V>) -> Vec<V> {
+    const AT_ONCE: usize = 500;
+    let mut all = Vec::with_capacity(list.len());
+    while let Some((_, one)) = list.pop_first() {
+        all.push(one);
+        if all.len().is_multiple_of(AT_ONCE) {
+            pause().await;
+        }
+    }
+    all
+}
+
 pub(crate) async fn pause() {
     let mut turned = false;
     core::future::poll_fn(|_| if core::mem::replace(&mut turned, true) { Poll::Ready(()) } else { Poll::Pending }).await

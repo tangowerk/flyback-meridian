@@ -14,6 +14,8 @@ const CLOCK_US: u64 = 5_000_000;
 /// What is between a line and its connection.
 pub(super) struct Secure {
     host: String,
+    /// Whether http will be spoken.
+    web: bool,
     /// As whoever has the line sees it.
     pub(super) stage: Stage,
     /// The helper has heard of it.
@@ -45,8 +47,8 @@ pub(super) struct Desk {
 }
 
 impl Secure {
-    pub(super) fn new(host: String) -> Self {
-        Self { host, stage: Stage::Opening, known: false, say: Vec::new(), finish: Finish::No, plain: VecDeque::new(), unread: 0 }
+    pub(super) fn new(host: String, web: bool) -> Self {
+        Self { host, web, stage: Stage::Opening, known: false, say: Vec::new(), finish: Finish::No, plain: VecDeque::new(), unread: 0 }
     }
 
     pub(super) fn is_over(&self) -> bool {
@@ -165,7 +167,7 @@ impl Lines {
         self.desk.last = c.line.0;
         let Some(secure) = &mut c.secure else { return false };
         if !core::mem::replace(&mut secure.known, true) {
-            return ask(c.line.0, What::Open(&secure.host));
+            return ask(c.line.0, if secure.web { What::Open(&secure.host) } else { What::Call(&secure.host) });
         }
         let mut heard = Vec::new();
         while heard.len() < PIECE && secure.unread < UNREAD && let Some(News::Bytes(mut bytes, _)) = c.news.pop_front() {

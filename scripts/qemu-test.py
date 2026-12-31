@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boots the kernel in QEMU's Raspberry Pi 4, checks the UART log and the test pattern, then sends pictures to it.
 
-Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
+Arguments: names of single tests, e.g. pictures modes; one that there isn't is an error, with the names of all. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
 import collections
 import contextlib
@@ -34,6 +34,7 @@ import zipfile
 import zlib
 
 import fake_tls
+import fake_classics
 import fake_web
 import keys
 import smb_test
@@ -2984,6 +2985,12 @@ def net(qmp_path, wait, port):
     assert "2: 56 bytes from 10.0.2.2, ttl " in said and "2 sent, 2 came back, 0 % lost" in said, said
     said = says("seq 9000")
     assert said == "".join(f"{i}\n" for i in range(1, 9001)), (len(said), said[-40:])
+    # A function that calls itself in a pipe, where the kernel's stack would be over long before the hundredth time.
+    for stage in ("xargs echo", "while read x; do echo $x; done"):
+        said = says("sh -c 'f() { f" + f" | {stage}" * 12 + "; }; f' 2>&1", 60)
+        assert "too many things inside each other" in said, said
+    said = says("echo still here")
+    assert said == "still here\n", said
 
 
 NET_CARD = ROOT / "target/test-net-card.img"
@@ -3107,6 +3114,68 @@ def test_net():
         for again in (False, True):
             log = run("net ssh again" if again else "net ssh", "keys", "ready", functools.partial(net_ssh, again, folder, server), ("-drive", f"if=sd,format=raw,file={NET_CARD}"))
             assert "PANIC" not in log and "EXCEPTION" not in log
+
+
+CLASSICS_CARD = ROOT / "target/test-classics-card.img"
+
+
+def classics(qmp_path, wait, port):
+    """The old services through the kernel's own network: files both ways, packets that get lost, and the programs that have the whole screen."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    answered, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    ask("folder|/home", 'Ok("done")')
+    time.sleep(0.5)
+    press(*typed("cd /home"), ENTER)
+    time.sleep(0.5)
+    irc = fake_classics.Irc()
+    ports = fake_classics.start(irc=irc)
+    says = sayer(port)
+    said = says(f"finger kim@10.0.2.2:{ports['finger']}")
+    assert "Login: kim" in said and "\x1b" not in said, said
+    big = fake_classics.BIG
+    says(f"ftp ftp://10.0.2.2:{ports['ftp']}/pub/big.bin", 120)
+    assert says("sha256sum big.bin", 60).split()[0] == hashlib.sha256(big).hexdigest(), "ftp: another file"
+    says(f"tftp 10.0.2.2:{ports['tftp']} get lossy/even.bin", 120)
+    assert says("sha256sum even.bin").split()[0] == hashlib.sha256(big[:4096]).hexdigest(), "tftp: another file"
+    said = says(f"gopher -p gopher://10.0.2.2:{ports['gopher']}/")
+    assert "Weather and tides" in said, said
+    said = says(f"news -s 10.0.2.2:{ports['nntp']} -p comp.sys.tv 101")
+    assert "Grüße" in said, said
+
+    def until(what, good):
+        end = time.monotonic() + 40
+        while not good():
+            assert time.monotonic() < end, f"{what}: {irc.said}"
+            time.sleep(0.1)
+
+    # With the whole screen: a line typed there, one from the server that is answered, and the way out.
+    press(*typed(f"irc -n beamtest 10.0.2.2:{ports['irc']} tv"), ENTER)
+    until("the channel", lambda: "JOIN #tv" in irc.said and any(s.startswith("PONG") for s in irc.said))
+    press(*typed("hello"), ENTER)
+    until("a word", lambda: "PRIVMSG #tv :hello" in irc.said)
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-irc")
+    press(*typed("/quit"), ENTER)
+    until("the end", lambda: "QUIT" in irc.said)
+    time.sleep(1.5)
+    press(*typed(f"gopher 10.0.2.2:{ports['gopher']}"), ENTER)
+    time.sleep(3)
+    screenshot(qmp_path, "qemu-gopher")
+    press(*typed("q"))
+    time.sleep(0.5)
+    # The shell is there again.
+    assert says("echo back") == "back\n"
+    quiet(answered)
+
+
+def test_classics():
+    make_card(CLASSICS_CARD)
+    log = run("classics", "keys", "ready", classics, ("-drive", f"if=sd,format=raw,file={CLASSICS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(CLASSICS_CARD)
 
 
 NAS_CARD = ROOT / "target/test-nas-card.img"
@@ -5803,8 +5872,8 @@ def record(folder, me, qmp_path, wait, port):
                 seen[size].add(hashlib.sha256(picture).digest())
     results = [(size, digest in seen[size]) for size, digest in shots]
     # What the device had to drop can't be there; with a calm computer that is nearly nothing. It drops them in runs, and the more of them, the slower the
-    # computer is when somebody looks: so the worst stretch counts.
-    stretches = [int(lost) / int(all) for all, lost in re.findall(r"record: (\d+) pictures, \d+ packed in .*?, (\d+) dropped", wait.log())]
+    # computer is when somebody looks: so the worst stretch counts. The last one may be over before its first picture.
+    stretches = [int(lost) / int(all) for all, lost in re.findall(r"record: (\d+) pictures, \d+ packed in .*?, (\d+) dropped", wait.log()) if int(all)]
     missing = sum(not good for _, good in results)
     assert missing / len(results) <= max(stretches) + 0.1, f"{missing} of {len(results)} pictures differ from the screen, but at most {max(stretches):.0%} of a stretch were dropped"
     print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
@@ -7854,6 +7923,88 @@ def test_story():
             check_card(STORY_CARD)
 
 
+PANES_CARD = ROOT / "target/test-panes-card.img"
+PANES_BIG = bytes(range(256)) * 8192
+
+
+def files(me, qmp_path, wait, port):
+    """The commander: with the keyboard, a controller and a mouse, and a game that is started from it and comes back to it."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press, (answered, ask) = functools.partial(keys.press, "127.0.0.1", port=port), asker(wait, port)
+    me.call(ssh_ports[port])
+    time.sleep(1)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    there = ssh_test.Terminal(me)
+    there.until("^/", 60)
+    tab, f5, f8, f10 = "=2b", "=3e", "=41", "=43"
+    press(*typed("mc /home/from /home/to"), ENTER)
+    there.until(r"^. big\.bin +2\.0M ", 30)
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-files")
+    # All of it over, and then once more: it asks, and Enter alone replaces nothing.
+    press("=04+e0", f5, "@0.5", ENTER)
+    there.until(r"^ 4 files copied", 90)
+    press(*typed("one"), ESCAPE, f5, "@0.5", ENTER)
+    there.until(r"one\.txt is there already\. Replace it\?", 30)
+    time.sleep(1)
+    press(ENTER)
+    there.until(r"^ Nothing copied", 30)
+    # A folder with something in it is asked for twice.
+    press(tab, *typed("deep"), ESCAPE, f8, "@0.5", ENTER)
+    there.until(r"The folder deep has 1 file in it", 30)
+    time.sleep(1)
+    press("=50", ENTER)
+    there.until(r"^ 2 names deleted", 30)
+    # A controller: to the other side, a mark, the menu, and out of it.
+    press("^", "@0.5", "^rb", "^", "@0.3", "^x", "^", "@0.3", "^y", "^", "@0.5")
+    there.until(r"Copy\.\.\. +F5", 30)
+    screenshot(qmp_path, "qemu-files-menu")
+    press("^down", "^", "@0.2", "^b", "^", "@0.3", "^-")
+    there.until(r"^. 1 marked, 3 ", 30)
+    # A mouse: the key at the bottom that makes a folder, and two clicks on the way up.
+    click = clicker(wait, port)
+    click(430, 435)
+    there.until(r"Its name\?", 30)
+    press(*typed("made"), ENTER)
+    there.until(r"^. made +0 ", 30)
+    time.sleep(1)
+    click(100, 78, does=["0,0,1", "0,0", "0,0,1", "0,0", "90,70"])
+    there.until(r"^. from +2\.0M", 30)
+    # A game, frozen and left behind: the files are where they were.
+    press(*typed("/games/c64"), ENTER)
+    there.until(r"^. Probe\.prg", 30)
+    press(*typed("probe"), ENTER)
+    assert wait("it has begun", timeout=60), "no game"
+    press("@1", "=44", "@1")
+    ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
+    there.until(r"^. Probe\.prg", 30)
+    press(f10, "@0.5")
+    there.until(r"^/games/c64$", 30)
+    quiet(answered)
+
+
+def test_files():
+    """What the commander has done, on the card."""
+    fill_states(PANES_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        me, tmp = ssh_test.Pc(folder, "me", 0), pathlib.Path(folder, "card")
+        for name, data in {"ssh/authorized_keys": pathlib.Path(f"{me.key}.pub").read_bytes(), "home/from/big.bin": PANES_BIG, "home/from/one.txt": b"one", "home/from/two.txt": b"two", "home/from/deep/three.txt": b"three", "home/to/x.txt": b"x"}.items():
+            (tmp / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / name).write_bytes(data)
+        subprocess.run(["mcopy", "-s", "-i", f"{PANES_CARD}@@1048576", tmp / "home", tmp / "ssh", "::"], check=True)
+        log = run("files", "keys", "ready", functools.partial(files, me), ("-drive", f"if=sd,format=raw,file={PANES_CARD}"))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(PANES_CARD)
+        out = pathlib.Path(folder, "out")
+        out.mkdir()
+        subprocess.run(["mcopy", "-s", "-i", f"{PANES_CARD}@@1048576", "::home", out], check=True)
+        have = {str(p.relative_to(out / "home")).lower(): p.read_bytes() for p in (out / "home").rglob("*") if p.is_file()}
+        wanted = {"from/big.bin": PANES_BIG, "from/one.txt": b"one", "from/two.txt": b"two", "from/deep/three.txt": b"three", "to/x.txt": b"x", "to/big.bin": PANES_BIG, "to/one.txt": b"one", "to/two.txt": b"two"}
+        assert {n: d for n, d in have.items() if n.startswith(("from/", "to/"))} == wanted, sorted(have)
+        assert (out / "home/from/made").is_dir()
+
+
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
 KEYBOARD_CARD = ROOT / "target/qemu-keyboard.img"
 SLOW_CARD = ROOT / "target/qemu-slow.img"
@@ -8569,42 +8720,11 @@ def test_output():
     assert "isn't known" in log and "PANIC" not in log
 
 
-def test_key(name):
+def make_key(name):
     for file in (f"{name}.key", f"{name}.pub"):
         (ROOT / "target" / file).unlink(missing_ok=True)
     subprocess.run([ROOT / "target/release/beam-update", "keygen", ROOT / f"target/{name}.key", ROOT / f"target/{name}.pub"],
                    check=True)
-
-
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
-                "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
-test_key("other")
-test_key("test")
-os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
-KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
-# What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "story", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "newest", "kept", "system")}
-NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
-NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
-NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
-NEEDS |= {"output": {"keys"}}
-NEEDS |= {"card_key": {"card"}}
-NEEDS |= {name: {"sticks"} for name in ("post", "sticks", "stick_disk", "housed", "bootdisk", "one_disk", "two_parts")}
-NEEDS |= {"seat": {"sticks", "sticks-trial"}}
-wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
-for name, features in KERNELS.items():
-    if name in wanted:
-        build(name, features)
-if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh"} & set(sys.argv[1:]):
-    for which in ([], ["probe"]):
-        subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
-
-
-if not sys.argv[1:] or "https" in sys.argv[1:]:
-    subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 
 
 def test_updates():
@@ -8666,7 +8786,42 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_modems, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
+if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
+    sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
+if forgotten := [name for name, value in list(globals().items()) if name.startswith("test_") and callable(value) and value not in TESTS]:
+    sys.exit(f"not in TESTS: {', '.join(forgotten)}")
+
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
+                "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
+make_key("other")
+make_key("test")
+os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
+KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
+# What single tests need, if it isn't all: building takes longer than most of them.
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "story", "files", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
+NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
+NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
+NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
+NEEDS |= {"output": {"keys"}}
+NEEDS |= {"card_key": {"card"}}
+NEEDS |= {name: {"sticks"} for name in ("post", "sticks", "stick_disk", "housed", "bootdisk", "one_disk", "two_parts")}
+NEEDS |= {"seat": {"sticks", "sticks-trial"}}
+wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
+for name, features in KERNELS.items():
+    if name in wanted:
+        build(name, features)
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh"} & set(sys.argv[1:]):
+    for which in ([], ["probe"]):
+        subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
+
+
+if not sys.argv[1:] or "https" in sys.argv[1:]:
+    subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 
 
 def attempt(test):
