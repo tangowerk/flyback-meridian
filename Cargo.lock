@@ -1034,6 +1034,7 @@ dependencies = [
 name = "luneo-beam-remote"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-app",
  "luneo-beam-control",
  "luneo-beam-home",
  "luneo-beam-record",

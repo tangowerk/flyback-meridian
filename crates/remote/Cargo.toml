@@ -16,4 +16,6 @@ sha2 = { version = "0.11", default-features = false }
 sunset = { path = "../../vendor/sunset", features = ["alloc"] }
 
 [dev-dependencies]
+# The world of the shell's tests.
+luneo-beam-app = { path = "../app" }
 sunset = { path = "../../vendor/sunset", features = ["std"] }
