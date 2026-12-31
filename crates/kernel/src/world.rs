@@ -9,8 +9,8 @@ use luneo_beam_app::{self as app, choice::Step};
 use luneo_beam_bluetooth::Desk;
 use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
-use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
-use luneo_beam_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings};
+use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
+use luneo_beam_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings, numbers, shape_numbers};
 use luneo_beam_saver::Saver;
 use luneo_beam_net::Lines;
 use luneo_beam_proto::Mode;
@@ -51,6 +51,8 @@ pub struct Beam {
     pub apps_read: u32,
     /// Of the picture, since the last turn.
     pub mode: Option<Mode>,
+    /// It is that of a PC.
+    pub shows_pc: bool,
     /// Connections of the shell to others.
     pub lines: Lines,
     pub tools: Tools,
@@ -70,7 +72,7 @@ impl Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, unsaved: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, mode: None, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
+        Self { states: States::default(), receiving: false, unsaved: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -499,6 +501,17 @@ fn why_not(e: luneo_beam_grow::Error<crate::sd::Error>) -> Fault {
             println!("grow: {e}");
             Fault::NoCard
         }
+    }
+}
+
+impl Turn<'_> {
+    /// The mode of this name for a CRT, or the one that is on, and whether it is that one. A system's own is the same with two fields.
+    fn mode_of(&self, name: Option<&str>) -> Option<(luneo_beam_proto::Mode, bool)> {
+        let on = self.beam.mode.filter(|m| m.is_scart());
+        if let Some(on) = on.filter(|m| name.is_none() || self.menu.settings.name(*m) == name) {
+            return Some((on, true));
+        }
+        self.menu.list_modes(true).into_iter().find(|m| Some(m.0) == name).map(|m| (m.1, false))
     }
 }
 
@@ -1272,6 +1285,31 @@ impl World for Turn<'_> {
         let all = self.menu.list_modes(self.outputs().0);
         let now = all.iter().position(|(_, m)| Some(*m) == self.beam.mode);
         (all.into_iter().map(|(name, m)| (name, (100_000_000_000 / m.period_ns().max(1)) as u32)).collect(), now)
+    }
+
+    fn geometry(&self, mode: Option<&str>, pc: bool) -> Option<Geometry> {
+        let (mode, is_on) = self.mode_of(mode)?;
+        let settings = &self.menu.settings;
+        // One that a program made for itself has no name, and the place of the general one of its kind.
+        let name = settings.name(mode).unwrap_or("game");
+        let shape = || settings.clone().set_shape(mode, Default::default()).then(|| shape_numbers(settings.shape(mode).unwrap_or_default()).to_vec());
+        Some(Geometry { mode: name, is_on, values: if pc { shape().unwrap_or_default() } else { numbers(settings.place(mode)).to_vec() } })
+    }
+
+    fn set_geometry(&mut self, mode: Option<&str>, pc: bool, values: &[i16]) -> Result<Vec<i16>, Fault> {
+        let ((mode, is_on), now) = (self.mode_of(mode).ok_or(Fault::NotFound)?, time::micros());
+        if pc {
+            let values = values.try_into().map_err(|_| Fault::NotFound)?;
+            return self.menu.set_shape(mode, values, now).map(|v| v.to_vec()).map_err(Fault::Other);
+        }
+        let values = values.try_into().map_err(|_| Fault::NotFound)?;
+        let is = self.menu.set_place(mode, is_on, values, now).map_err(Fault::Other)?;
+        self.beam.wishes.push(Wish::Place);
+        Ok(is.to_vec())
+    }
+
+    fn shows_pc(&self) -> bool {
+        self.beam.shows_pc
     }
 
     fn outputs(&self) -> (bool, bool) {

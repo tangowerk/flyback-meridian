@@ -51,6 +51,8 @@ fn at(command: &str) -> At {
         "bluetooth" => Page(Sheet::Bluetooth),
         "pads" => Page(Sheet::Pads),
         "mode" => Page(Sheet::Mode),
+        "geometry" => Page(Sheet::Position),
+        "shape" => Page(Sheet::Shape),
         "set" => Page(Sheet::Sound),
         "zone" | "grow" => Page(Sheet::System),
         "top" | "uptime" | "uname" => Page(Sheet::Details),
@@ -85,7 +87,9 @@ fn of_page(sheet: Sheet) -> &'static str {
         Sheet::Passes => "allow",
         Sheet::Mode => "mode",
         // With a picture that one looks at while the arrows move it: a line can only open them.
-        Sheet::Position | Sheet::Shape | Sheet::Images | Sheet::Lag | Sheet::Letters => "menu",
+        Sheet::Position => "geometry",
+        Sheet::Shape => "shape",
+        Sheet::Images | Sheet::Lag | Sheet::Letters => "menu",
         Sheet::Effects | Sheet::Sound | Sheet::Terminal => "set",
         Sheet::Saver => "saver",
         Sheet::Usb => "eject",
@@ -119,6 +123,7 @@ fn of_wish(wish: &Wish) -> &'static str {
         Wish::End => "stop",
         Wish::Start(_) => "run",
         Wish::Try(_) => "mode",
+        Wish::Place => "geometry",
     }
 }
 
@@ -147,6 +152,7 @@ fn desk(over: bool) -> Desk {
         d.world.freeze();
     }
     d.settle();
+    d.world.shows_pc = true;
     d.shell.set_over(over);
     d.shell.set_pull(true);
     d
@@ -251,6 +257,59 @@ fn modes_by_name() {
     assert!(d.world.wishes.is_empty());
     assert!(d.run("mode 576i50").contains("on trial"));
     assert_eq!(d.world.wishes, [Wish::Try("576i50")]);
+}
+
+#[test]
+fn place_and_size_by_name() {
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    assert_eq!(d.run("geometry"), "288p50\nx           0\ny           0\nwidth       +0.0%\nheight      +0.0%");
+    // A place is there at once, a size asks on the screen.
+    assert_eq!((d.run("geometry x 2 Y -1").as_str(), d.run("geometry y").as_str()), ("", "-1"));
+    assert_eq!(d.run("geometry width -1.2%"), "width -1.2%, height +0.0% is on trial: the screen asks whether it stays");
+    assert_eq!(d.run("geometry"), "288p50\nx           +2\ny           -1\nwidth       -1.2%\nheight      +0.0%");
+    assert_eq!(d.run("geometry width -1.2"), "");
+    assert_eq!((d.run("echo $(geometry width)").as_str(), d.run("geometry 576I50 height").as_str()), ("-1.2", "+0.0"));
+    // What the hardware makes of it: the made-up one has even tenths.
+    assert_eq!(d.run("geometry width -1.3"), "width -1.2%, height +0.0% is as near as it gets, and on already");
+    // Another mode.
+    assert_eq!((d.run("geometry 576i50 x -3").as_str(), d.run("geometry 576i50 x").as_str(), d.run("geometry x").as_str()), ("", "-3", "+2"));
+    assert_eq!(d.run("geometry x 50"), "geometry: x goes no further than +40");
+    for (line, why) in [
+        ("geometry 1080p", "geometry: 1080p is no mode here, and none of x y width height. mode shows the modes"), ("geometry x 2 left 3", "geometry: left: there are x y width height"),
+        ("geometry x 2 y", "geometry: y what?"), ("geometry x 1.5", "geometry: x 1.5: takes a number like 4"), ("geometry width 1.25", "geometry: width 1.25: takes a number like -1.2"),
+        ("geometry x 9999999", "geometry: x 9999999: takes a number like 4"), ("geometry width -", "geometry: width -: takes a number like -1.2"),
+    ] {
+        assert_eq!(d.run(line), why);
+    }
+    // Of a PC's picture.
+    assert_eq!((d.run("shape left 8 bow -3").as_str(), d.run("shape").as_str()), ("", "288p50\nleft        8\nright       0\ntop         0\nbottom      0\npincushion  0\ntrapezoid   0\nslant       0\nbow         -3"));
+    assert_eq!(d.run("shape 576i50 left 1"), "shape: 576i50 has none, its pixels stay as they are");
+    // Over a game nobody could answer: whoever is elsewhere hears why.
+    d.run("run /games/c64/galaga");
+    d.shell.set_apart(true);
+    assert!(d.run("geometry height 1").contains("has the screen"));
+    assert_eq!((d.run("geometry x 3").as_str(), d.run("geometry x").as_str()), ("", "+3"));
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    d.world.geometry.clear();
+    assert_eq!(d.run("geometry"), "geometry: it is only for a CRT, and this picture goes over HDMI");
+}
+
+#[test]
+fn shape_is_there_with_the_picture_of_a_pc() {
+    for shows in [false, true] {
+        let mut d = desk(false);
+        d.world.shows_pc = shows;
+        d.shell.menu_key(true);
+        d.settle();
+        d.shell.bar_move(Some(luneo_beam_home::BarSpot::Title(3)));
+        d.settle();
+        let entries = &d.shell.transcript().bar.open.as_ref().unwrap().entries;
+        assert_eq!((entries.iter().any(|e| e.name == "PC picture..."), entries.iter().any(|e| e.name == "Geometry...")), (shows, true));
+    }
+    let mut d = Desk::new(Fake::new(), "/home", 80);
+    assert_eq!(d.run("menu shape"), format!("menu: shape: {}", luneo_beam_home::FOR_PC));
+    d.world.shows_pc = true;
+    assert_eq!((d.run("menu shape").as_str(), d.world.wishes.last()), ("", Some(&Wish::Page(Sheet::Shape))));
 }
 
 #[test]

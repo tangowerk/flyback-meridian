@@ -1,6 +1,7 @@
 //! What there is to know about the picture, in a small box over it that stays while the program goes on: the signal, where the picture is, how whoever
 //! draws it keeps pace, and how the chip is. The kernel counts as long as somebody looks, and `Meter` makes rates of that.
 
+use crate::geometry::percent;
 use crate::settings::Settings;
 use crate::view::{ACCENT, DARK, LETTER, LIGHT, View, WHITE};
 use alloc::{format, string::{String, ToString}};
@@ -224,12 +225,12 @@ pub(crate) fn view(v: &mut View, mode: Mode, settings: &Settings, meter: &Meter)
     say("Lines", format!("{}.{:03} kHz", 1_000_000_000 / meter.line_ns.max(1) / 1000, 1_000_000_000 / meter.line_ns.max(1) % 1000), WHITE);
     if mode.is_scart() {
         let at = settings.place(mode);
-        say("Position", format!("{:+} {:+}", at.x, at.y), WHITE);
+        say("Place", format!("{:+} {:+}", at.x, at.y), WHITE);
         if (at.wide, at.high) != (0, 0) {
-            let percent = |by: i8| format!("{}{}.{}", if by < 0 { '-' } else { '+' }, by.unsigned_abs() / 10, by.unsigned_abs() % 10);
-            say("Size", format!("{} {}%", percent(at.wide), percent(at.high)), WHITE);
+            say("Size", format!("{} {}", percent(at.wide.into()).trim_end_matches('%'), percent(at.high.into())), WHITE);
         }
-        let s = settings.shape(mode).unwrap_or_default();
+        // Nothing else but a PC's picture has it.
+        let s = settings.shape(mode).filter(|_| meter.who == Who::Sender).unwrap_or_default();
         if (s.left, s.right, s.top, s.bottom) != (0, 0, 0, 0) {
             say("Black", format!("{} {} {} {}", s.left, s.right, s.top, s.bottom), WHITE);
         }

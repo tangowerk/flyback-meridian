@@ -33,6 +33,8 @@ pub enum Names {
     /// Of a setting that has some.
     Words(String),
     Dial,
+    /// Of the picture.
+    Modes,
 }
 
 /// `text`: the word without quotes. `open`: it goes on, a folder.
@@ -97,6 +99,7 @@ impl Spot {
             ("option", 1) => Some(Names::Values(self.about.clone())),
             ("set", 1) => Some(Names::Words(self.about.clone())),
             ("dial", 0) => Some(Names::Dial),
+            ("mode" | "geometry" | "shape", 0) => Some(Names::Modes),
             ("dial", 1) if self.about == "remove" => Some(Names::Dial),
             _ => None,
         }
@@ -127,7 +130,9 @@ impl Spot {
             return all;
         }
         if let Some(known) = known.filter(|c| !self.wants_open() && !c.takes_files() && self.command != "set") {
-            let fitting = known.words.split(' ').filter(|w| !w.is_empty() && self.before == 0 && path::behind(w, &self.text).is_some());
+            // Of several names with a value each, and a mode before them.
+            let is_name = || matches!(known.name, "geometry" | "shape") && self.before % 2 == !known.words.split(' ').any(|w| path::same(w, &self.about)) as usize;
+            let fitting = known.words.split(' ').filter(|w| !w.is_empty() && (self.before == 0 || is_name()) && path::behind(w, &self.text).is_some());
             all.extend(fitting.map(|w| Candidate { text: w.into(), open: false }));
             if self.names().is_some() {
                 let names = entries.iter().filter(|e| path::behind(&e.name, &self.text).is_some());
@@ -245,12 +250,12 @@ mod tests {
         assert_eq!(all("sort --h"), ["sort --help "]);
         assert_eq!(all("help whil"), ["help while "]);
         for (line, whole) in [
-            ("help vo", "help volume "), ("bluetooth rem", "bluetooth remove "), ("help net", "help network "), ("set vo", "set volume "), ("ssh pa", "ssh pair "), ("dial a", "dial add "), ("stop \"my g", "stop \"My Games\" "),
+            ("help vo", "help volume "), ("bluetooth rem", "bluetooth remove "), ("help net", "help network "), ("set vo", "set volume "), ("ssh pa", "ssh pair "), ("dial a", "dial add "), ("geometry wi", "geometry width "), ("geometry x 2 h", "geometry x 2 height "), ("geometry 576i50 h", "geometry 576i50 height "), ("shape pin", "shape pincushion "), ("stop \"my g", "stop \"My Games\" "),
         ] {
             assert_eq!(all(line), [whole], "{line}");
         }
         // No files where none are meant.
-        for line in ["ping m", "ssh me@there m", "volume ", "set volume ", "date ", "zone cet "] {
+        for line in ["ping m", "geometry x ", "geometry 576i50 x ", "geometry x 2 y ", "ssh me@there m", "volume ", "set volume ", "date ", "zone cet "] {
             assert_eq!(all(line), [""; 0], "{line}");
         }
         assert_eq!(spot("stop my").unwrap().folder("/a"), "/open");

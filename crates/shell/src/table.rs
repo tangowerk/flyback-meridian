@@ -492,7 +492,13 @@ const DEVICE: &[Command] = &[
         .words("sound pads bluetooth usb network system diagnostics lag restart off letters mode geometry shape effects images terminal saver games open apps save load disks settings controller reset")
        .examples("menu\nmenu sound"),
     row("mode", "mode [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).examples("mode\nmode 288p50")
-        .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back."]),
+        .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back.", "geometry says where the picture is in each of them."]),
+    row("geometry", "geometry [mode] [x|y|width|height [number] ...]", "place and size of the picture, for each mode").words("x y width height")
+        .examples("geometry x 2 y -1\ngeometry width -1.2")
+        .more(&["geometry alone shows all four, geometry x only this one. x is so many steps to the right, y so many down, with a minus to the left and up. width and height are percent more than the standard's size, or less.", "The numbers count from the standard's place, not from where the picture is: x 2 twice is the same as once. 0 is none.", "Another size is on trial for 15 seconds: it stays only if somebody says so at the screen, with Enter or A. The hardware has steps, so the nearest one is taken. If a picture can't be lower, make it narrower first.", "Each mode has its own, and it holds for games, too. With a mode in front it is for that one: geometry 288p50 y 1. menu geometry shows the page, with an image for it."]),
+    row("shape", "shape [mode] [side or bend [number] ...]", "black sides and bends of a PC's picture, for each mode").words("left right top bottom pincushion trapezoid slant bow")
+        .examples("shape left 8 right 8\nshape 576i50 pincushion -3")
+        .more(&["The PC makes the picture so, and no other picture changes: not the shell, games or apps. For them geometry has the place and the size.", "left, right, top, bottom: so many pixels stay black at this side. pincushion, trapezoid, slant and bow make straight what the tube bends, in half pixels at the corners; 0 is none. While such a picture is there, menu shape shows the page."]),
     row("overlay", "overlay [on|off]", "a box over the picture: its mode, its place, and how well a game keeps pace").words("on off").how(NO_FILES).examples("overlay\noverlay off")
         .more(&["It stays over games, too, until it is taken away: with Super+F1, or overlay once more. After a restart it is off.", "Speed: pictures that the machine makes in a second, and how many it should. fps: how many of them were different. Load: how much of the time it needs."]),
     row("sound", "sound [name | all]", "what Beam sounds like when something happens").how(NO_FILES).words(SOUNDS)

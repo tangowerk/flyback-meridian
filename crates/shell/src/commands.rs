@@ -80,7 +80,7 @@ impl Args {
         self.flags.iter().rfind(|f| f.0 == option).map(|f| f.1.as_str())
     }
 
-    fn texts(&self) -> Vec<&str> {
+    pub fn texts(&self) -> Vec<&str> {
         self.words.iter().map(|w| w.text.as_str()).collect()
     }
 
@@ -822,7 +822,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             ctx.now(move |w| w.reset(new_disk)).await.map_err(|_| "reset: nothing is running")?;
             Ok(none())
         }
-        "menu" | "mode" | "overlay" | "port" | "fast" | "rewind" | "pads" => Box::pin(menus::run(ctx, command, args)).await,
+        "menu" | "mode" | "geometry" | "shape" | "overlay" | "port" | "fast" | "rewind" | "pads" => Box::pin(menus::run(ctx, command, args)).await,
         // These are large, and every command within a command would have the room for them on its stack.
         "dial" => Box::pin(crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last)).await,
         "telnet" => Box::pin(crate::call::telnet(ctx, args.flags, args.words, None)).await.map(|()| none()),
@@ -2849,6 +2849,7 @@ pub fn line_for(folder: &str, target: &Target) -> Option<String> {
 pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
     let all: Vec<String> = match names {
         Names::Dial => crate::dial::names(ctx).await,
+        Names::Modes => ctx.now(|w| w.modes()).await.0.iter().map(|m| m.0.into()).collect(),
         Names::Options => ctx.now(|w| w.options()).await.iter().map(|o| o.name.into()).collect(),
         Names::Values(of) => {
             let options = ctx.now(|w| w.options()).await;

@@ -431,7 +431,7 @@ fn a_crt_has_no_effects() {
         d.shell.bar_down(Some(title(&d, "View")));
         d.settle();
         let menu = d.menu();
-        assert!(menu.contains(&"Geometry...") && menu.contains(&"Shape..."));
+        assert!(menu.contains(&"Geometry...") && !menu.contains(&"PC picture..."));
         assert_eq!(menu.contains(&"Effects..."), !is_crt);
         d.shell.close_bar();
         d.settle();

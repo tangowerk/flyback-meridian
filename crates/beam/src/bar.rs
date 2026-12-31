@@ -16,7 +16,9 @@ pub enum Sheet {
     /// What apps may do: use the network, see the files.
     Passes,
     Mode,
+    /// Place and size of every picture.
     Position,
+    /// Black sides and bends of a PC's one.
     Shape,
     Images,
     Effects,
@@ -80,7 +82,7 @@ impl Sheet {
         (Self::Letters, "letters", "Letters", Section::Edit),
         (Self::Mode, "mode", "Mode", Section::View),
         (Self::Position, "geometry", "Geometry", Section::View),
-        (Self::Shape, "shape", "Shape", Section::View),
+        (Self::Shape, "shape", "PC picture", Section::View),
         (Self::Effects, "effects", "Effects", Section::View),
         (Self::Images, "images", "Test images", Section::View),
         (Self::Terminal, "terminal", "Terminal", Section::View),
@@ -141,6 +143,8 @@ pub enum Wish {
     Start(String),
     /// The picture in the mode of this name, on trial: somebody has to say that it stays.
     Try(&'static str),
+    /// The picture goes where the settings have it now.
+    Place,
 }
 
 /// An app that can be started, or wants a file.
