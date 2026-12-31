@@ -40,7 +40,3 @@ opt-level = "s"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
-
-
-[profile.release.package.ring]
-opt-level = 3
