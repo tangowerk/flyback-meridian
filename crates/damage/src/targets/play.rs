@@ -5,7 +5,7 @@
 use super::{Input, KB, MB};
 use crate::Target;
 use luneo_beam_emu::{Core, Emulator, Game, Input as Hands, Pad, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::{amiga, ipf, neogeo, roms, samples};
+use luneo_beam_emu_check::{amiga, ipf, mac, neogeo, roms, samples};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -19,6 +19,7 @@ pub const ALL: &[Target] = &[
     Target { name: "amiga", seeds: || seeds(&AMIGA), run: |d| play(&AMIGA, d), longest: 9 * KB, memory: GUEST, cases: 20 },
     Target { name: "pc", seeds: || seeds(&PC), run: |d| play(&PC, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "neogeo", seeds: || seeds(&NEOGEO), run: |d| play(&NEOGEO, d), longest: 4 * KB, memory: LARGE, cases: 20 },
+    Target { name: "mac", seeds: || seeds(&MAC), run: |d| play(&MAC, d), longest: 4 * KB, memory: LARGE, cases: 20 },
     Target { name: "player", seeds: || seeds(&PLAYER), run: |d| play(&PLAYER, d), longest: 14 * KB, memory: GUEST, cases: 40 },
 ];
 
@@ -68,6 +69,10 @@ static NEOGEO: LazyLock<Vec<Sample>> = LazyLock::new(|| {
     let (a, b) = (end(&game), end(&board));
     vec![sample(System::NeoGeo, "a.zip", game, &[a, 0..400]), sample(System::NeoGeo, "neogeo.zip", board, &[b, 0..400])]
 });
+static MAC: LazyLock<Vec<Sample>> = LazyLock::new(|| {
+    // The program of the ROM is right behind its first two numbers.
+    vec![sample(System::Mac, "disk.img", mac::disk(true), &[0..2 * KB]), sample(System::Mac, "quadra800.rom", mac::rom(), &[0..2 * KB])]
+});
 static PLAYER: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Player, &[ALL_OF_IT]));
 
 /// Which one, what else happens to it, and its parts.
@@ -98,11 +103,25 @@ fn play(all: &[Sample], data: &[u8]) {
     if s.name.ends_with(".ipf") && how & 4 == 0 {
         ipf::mend(&mut data);
     }
-    let known = |system| if system == System::NeoGeo { Some(Core::NEOGEO) } else { luneo_beam_emu::all(system) };
+    let known = |system| match system {
+        System::NeoGeo => Some(Core::NEOGEO),
+        System::Mac => Some(Core::MAC),
+        _ => luneo_beam_emu::all(system),
+    };
+    let mut own = Roms::default();
+    if s.system == System::Mac {
+        own.add("quadra800.rom", if s.name.ends_with(".rom") { &data } else { &all[1].data });
+    }
+    let roms = if s.system == System::Mac { &own } else { &*ROMS };
     let load = |changes: Option<&[u8]>| {
         let (disks, none) = ([&data[..]], []);
-        let game = Game { name: if s.system == System::NeoGeo { "a.zip" } else { s.name }, disks: if s.system == System::NeoGeo { &none } else { &disks }, first: 0, options: &[] };
-        Emulator::load_known(known, s.system, &game, &ROMS, 48_000, changes)
+        let name = match s.system {
+            System::NeoGeo => "a.zip",
+            System::Mac => all[0].name,
+            _ => s.name,
+        };
+        let game = Game { name, disks: if matches!(s.system, System::NeoGeo | System::Mac) { &none } else { &disks }, first: 0, options: &[] };
+        Emulator::load_known(known, s.system, &game, roms, 48_000, changes)
     };
     let Ok(mut e) = load(None) else { return };
     let run = |e: &mut Emulator, pictures: usize| {
@@ -124,7 +143,7 @@ fn play(all: &[Sample], data: &[u8]) {
             }
         }
     };
-    let pictures = if s.system == System::NeoGeo { 45 } else { 20 };
+    let pictures = if matches!(s.system, System::NeoGeo | System::Mac) { 45 } else { 20 };
     run(&mut e, pictures);
     let changes = e.save_changes();
     let mut state = e.save_state();
@@ -161,8 +180,13 @@ fn answer(s: &Sample, all: &[Sample], data: &[u8], wish: Wish) -> Told {
     // The Neo Geo has two files: one is damaged, the other one whole.
     let file = |name: &str| if s.system != System::NeoGeo || s.name == name { data } else { all.iter().find(|a| a.name == name).map_or(data, |a| &a.data[..]) };
     match wish {
+        Wish::Names if s.system == System::Mac => Told::Names(vec![(all[0].name.into(), if s.name.ends_with(".rom") { &all[0].data[..] } else { data }.len() as u64)]),
         Wish::Names => Told::Names(vec![("other.zip".into(), 1), (s.name.into(), data.len() as u64), ("A.ZIP".into(), file("a.zip").len() as u64)]),
         Wish::Read { file: f, from, len } if f == "/roms/neogeo/neogeo.zip" => read(file("neogeo.zip"), from, len),
+        Wish::Journal => Told::Journal { size: 8 << 20, whose: 1, seed: 1, note: String::new() },
+        Wish::Write { .. } => Told::Written,
+        // The Macintosh's disk is damaged or its ROM, and there is no other one.
+        Wish::Read { from, len, .. } if s.system == System::Mac => read(if s.name.ends_with(".rom") { &all[0].data } else { data }, from, len),
         Wish::Read { file: f, from, len } if f == "a.zip" || f == s.name => read(file("a.zip"), from, len),
         Wish::Time => Told::Time { now: 1_800_000_000, zone: 60 },
         _ => Told::Failed("not here".into()),
@@ -175,10 +199,11 @@ mod tests {
 
     #[test]
     fn the_examples_start() {
-        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &PLAYER] {
+        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &MAC, &PLAYER] {
             for (s, seed) in all.iter().zip(seeds(all)) {
                 let begin = std::time::Instant::now();
-                assert!(crate::memory::most(|| play(all, &seed)).1 < GUEST, "{}", s.name);
+                let room = if s.system == System::Mac { LARGE } else { GUEST };
+                assert!(crate::memory::most(|| play(all, &seed)).1 < room, "{}", s.name);
                 eprintln!("{}: {:?}, {} bytes", s.name, begin.elapsed(), seed.len());
             }
         }
