@@ -495,20 +495,17 @@ pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'stati
     taken
 }
 
-/// The next guest shall not read what this one had on its stacks. On core 1, while the others don't work for a guest. They are full of zeros from
-/// the start on, so it ends where a whole piece still is.
+/// The next guest shall not read what this one had on its stacks. On core 1, while the others don't work for a guest. Only what was used, which
+/// the map knows: a guest may leave as much alone in between as it likes.
 pub fn clear_stacks() {
-    const PIECE: usize = 64 << 10;
-    for core in 1..CORES {
-        let stack = mmu::guest_stack(core);
+    let clear = |used: core::ops::Range<usize>| {
         // SAFETY: RAM for this, and nobody is there.
-        let all = unsafe { core::slice::from_raw_parts_mut(stack.start as *mut u64, stack.len() / 8) };
-        for piece in all.rchunks_mut(PIECE / 8) {
-            if piece.iter().fold(0, |all, n| all | n) == 0 {
-                break;
-            }
-            piece.fill(0);
-        }
+        unsafe { core::slice::from_raw_parts_mut(used.start as *mut u64, used.len() / 8) }.fill(0);
+    };
+    if GUARDED {
+        mmu::shut_stacks(clear);
+    } else {
+        (1..CORES).map(mmu::guest_stack).for_each(clear);
     }
 }
 
@@ -664,8 +661,24 @@ fn try_map() {
         (heap::pictures(0).start, true, true), (heap::pictures(0).end - 8, true, true), (heap::pictures(1).start, false, false),
         (mmu::SHARED, false, false), (crate::load::STAGING, false, false), (crate::PERIPHERALS, false, false), (0x4000_0000, false, false), (mmu::PCIE, false, false),
     ];
+    struct Deep;
+    impl Work for Deep {
+        fn work(_: &[u8], _: &mut Vec<u8>) {
+            let here = 0u8;
+            // SAFETY: the other end of its stack, which is one block.
+            unsafe { ((&raw const here as usize & !(mmu::BLOCK - 1)) as *const u8).read_volatile() };
+        }
+    }
+    // A stack is only open where somebody was.
+    visit::<Deep, _>(0, false, || &[], |_| Some(()));
     mmu::enter(Some(0));
-    let wrong = places.iter().enumerate().filter(|(_, (at, read, write))| mmu::is_open(*at, false) != *read || mmu::is_open(*at, true) != *write).fold(0, |all, (i, _)| all | 1 << i);
+    let mut wrong = places.iter().enumerate().filter(|(_, (at, read, write))| mmu::is_open(*at, false) != *read || mmu::is_open(*at, true) != *write).fold(0, |all, (i, _)| all | 1 << i);
+    mmu::enter(None);
+    clear_stacks();
+    mmu::enter(Some(0));
+    if [stack.start, stack.end - 8].into_iter().any(|at| mmu::is_open(at, false)) {
+        wrong |= 1 << places.len();
+    }
     mmu::enter(None);
     MAP_WRONG.store(wrong, Ordering::Relaxed);
     struct Nothing;

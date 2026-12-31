@@ -531,6 +531,33 @@ fn a_reservation_makes_the_note_old() {
     assert_eq!(image.fsck(), Vec::<String>::new());
 }
 
+/// Whoever has asked for a name of the system's may be late, and what was begun is ended without them: it still may do that, and nobody else may.
+#[test]
+fn a_name_of_the_systems_is_given_also_if_nobody_waits_for_it() {
+    for kinds in KINDS {
+        let image = Image::new("late", kinds);
+        let (card, mut files) = (&image.card, image.files());
+        for steps in 0..40 {
+            wait(card, || files.write("/start4.new", 0, b"new")).unwrap();
+            for turn in [0, 1, 2] {
+                let ask = |files: &mut Files<Card>| match turn {
+                    0 => files.fit("/start4.new", "/start4.elf"),
+                    1 => files.keep("/start4.elf", b"kept"),
+                    _ => files.remove_own("/start4.elf"),
+                };
+                assert!(ask(&mut files).is_pending());
+                (0..steps).for_each(|_| files.go_on());
+                assert_eq!(wait(card, || ask(&mut files)), Ok(()), "{kinds:?}, {turn} after {steps} steps");
+                assert_eq!(wait(card, || files.write("/start4.elf", 0, b"no")), Err(Fault::ReadOnly));
+                if turn < 2 {
+                    assert_eq!(wait(card, || files.remove("/start4.elf")), Err(Fault::ReadOnly));
+                }
+            }
+        }
+        assert_eq!(image.fsck(), Vec::<String>::new());
+    }
+}
+
 #[test]
 fn a_file_is_written_with_few_blocks() {
     let image = Image::new("few", KINDS[0]);

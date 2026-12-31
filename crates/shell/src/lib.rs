@@ -967,6 +967,7 @@ impl Shell {
             self.event = if is_told { None } else if port.crashed { Some(Event::Crash) } else if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
         }
         if let Err(why) = result {
+            self.port.borrow_mut().complaint = Some(why.clone());
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
         }
         self.answers.finish(job.id, job.lead, self.editor.is_empty());

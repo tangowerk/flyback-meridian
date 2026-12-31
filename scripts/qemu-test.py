@@ -2823,6 +2823,16 @@ def one_disk(two):
             turned(wait, answered, "longest turn until the home is there")
             plays(wait, port, 15, 25)
             line(port, f"bootdisk {system}")
+            # A busy computer may stop QEMU for a moment, and a turn takes longer than anybody waits for whoever is late: from where the files get
+            # their names on each one does, and somebody else always wants something of the same disk.
+            assert wait("STOP: done", timeout=patience), "it never reads again what it has written"
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.sendto(f"LB-ASK late|/usb/{system}/none|250".encode(), ("127.0.0.1", port))
+            end = time.monotonic() + patience
+            while not (over := re.search(r"^shell: no: .*|^sound: done", wait.log()[wait.log().rindex("STOP: done"):], re.M)):
+                assert time.monotonic() < end, "bootdisk doesn't end"
+                time.sleep(0.2)
+            assert over[0].startswith("sound"), over[0]
             by(answered, f"entry|/usb/{system}/start4.elf", "Ok(")
             by(answered, f"settle|/usb/{system}/start4.elf", "Ok(")
             quiet(answered)
@@ -6339,7 +6349,7 @@ def crashes(qmp_path, wait, port):
 
 
 # Far too much sound, and a wrong byte in every answer: nobody can say what comes of that, but the kernel goes on.
-ODD = (28, 29, 53)
+ODD = (28, 29, 53, 68, 69)
 
 
 def odd(_, wait, port):
@@ -6351,6 +6361,12 @@ def odd(_, wait, port):
     # Only left out: the game goes on.
     ask("read|/probe/video/red", 'Ok("2 \\"64')
     ask("end|", 'Ok("done")')
+    # What one has left far down on its stack the next one doesn't find.
+    for kind in (68, 69):
+        ask(f"start|/crash{kind}.prb", 'Ok("done")')
+        press("=40", "@0.5", "=40")
+        ask("read|/probe/video/red", 'Ok("2 \\"64')
+        ask("end|", 'Ok("done")')
     # It runs what it has written into its memory for code, and goes on.
     ask("start|/crash53.prb", 'Ok("done")')
     press("=40", "@0.5", "=40")
@@ -6994,6 +7010,8 @@ def app_of_others(name, *changes, text=()):
             words = words.replace(old, new, 1)
         (folder / file).write_text(words)
     shutil.copy(ROOT / "scripts/app_test.png", folder / "picture.png")
+    # The versions that are here: one that was published since can't be fetched, and shall not decide about our tests.
+    shutil.copy(ROOT / "Cargo.lock", folder)
     subprocess.run([tool, "build", name], cwd=OTHERS, env=env, check=True, stdout=subprocess.DEVNULL)
     return folder / f"{name}.app"
 
@@ -8098,7 +8116,8 @@ def modems(server, qmp_path, wait, port):
             there.settimeout(60)
             there.sendall(b"Welcome.\r\nYour name? ")
             said = b""
-            pc, end = name.startswith("pc"), time.monotonic() + 120
+            # By the machine's clock, which is half as fast as ours or slower on a busy computer.
+            pc, end = name.startswith("pc"), time.monotonic() + 240
             if pc:
                 # It is heard once its modem has come to terms with the other one: by the PC's clock, which goes slower on a busy computer.
                 time.sleep(20)
@@ -8108,8 +8127,9 @@ def modems(server, qmp_path, wait, port):
                 try:
                     some = there.recv(1000)
                 except TimeoutError:
-                    assert pc and time.monotonic() < end, f"it only says {said}"
-                    press(*typed("kim"), ENTER)
+                    assert time.monotonic() < end, f"it only says {said}"
+                    if pc:
+                        press(*typed("kim"), ENTER)
                     continue
                 assert some, said
                 said += some
@@ -8500,7 +8520,7 @@ def story(again, me, qmp_path, wait, port):
         assert wait("games and", timeout=20), "list not read"
         press("=44")
         assert wait("mode 480p60", timeout=20), "the game keeps the screen"
-        # The bar opens with the menu of the frozen game, and "Games..." is the first in the one before.
+        # The bar opens with the menu of the frozen game, and "Games..." is the first in the one before: with a G it would go on to Gopher.
         press("@1", "m", "@0.5", "l", "@0.3", "o", "@1", "Z", "@0.5", "o")
         ask("guest|", 'Ok("Some(Guest { title: \\"Probe\\", folder: \\"/c64\\", frozen: true')
         there = ssh_test.Terminal(me)

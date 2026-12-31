@@ -16,9 +16,9 @@ pub fn exchange<D: Device + 'static>(
     mut card: impl FnMut() -> Result<D, D::Error>, mut alive: impl FnMut(), (seconds, zone): (u64, Zone), aside: &str, to: &str, data: &[u8],
 ) -> Result<bool, Error<D::Error>> {
     let mut fresh = || {
-        let files = Files::new(card().map_err(Error::Card)?);
+        let mut files = Files::new(card().map_err(Error::Card)?);
         files.set_time(seconds, zone);
-        *files.core.mine.borrow_mut() = Some(to.trim_start_matches('/').into());
+        files.mine = Some(to.trim_start_matches('/').into());
         Ok::<_, Error<D::Error>>(files)
     };
     let mut files = fresh()?;

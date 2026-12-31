@@ -32,7 +32,7 @@ use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
 use luneo_beam_saves::{BLOCK, Head, OWN, Slot, head, thumb, unpack, unpacked_size};
-use luneo_beam_usb::Clicks;
+use luneo_beam_usb::{Clicks, Presses};
 use sha2::{Digest, Sha256};
 use later::{Later, packed};
 pub use rewind::{BACK, FORWARD, KEEP, Say};
@@ -3866,9 +3866,8 @@ impl Files {
 /// What the players hold.
 #[derive(Default)]
 struct Hands {
-    keys: emu::Keys,
-    /// Went down since the last picture: also a key let go before it counts for one.
-    tapped: emu::Keys,
+    /// Also one let go before the next picture counts for one, and one pressed twice for two.
+    keys: Presses,
     /// Buttons of the controllers that are held, and those that went down since the last picture: bits as in `BUTTONS`.
     down: [u32; 2],
     pressed: [u32; 2],
@@ -3920,19 +3919,14 @@ impl Hands {
         if paused {
             // What is held for the menu isn't meant for the game, nor what is typed for the bar over it.
             keys.forget_game();
-            (self.keys, self.tapped, self.down, self.pressed, self.held) = Default::default();
+            (self.keys, self.down, self.pressed, self.held) = Default::default();
             self.ahead.clear();
             (self.mouse, self.clicks, self.tilt, self.pushed) = Default::default();
             (0..2).for_each(|i| _ = keys.pad(i));
             keys.clicks();
             return;
         }
-        keys.typed(|usage, down| {
-            self.keys.set(usage, down);
-            if down {
-                self.tapped.set(usage, true);
-            }
-        });
+        keys.typed(|usage, down| self.keys.push(usage, down));
         self.alt = ALT.iter().any(|&k| self.keys.has(k)) && (self.alt || keys.rush() != 0) && !keys.is_reset();
         // A button that was pressed in the menu doesn't count until it is let go.
         self.clicks.push(keys.clicks());
@@ -3974,9 +3968,7 @@ impl Hands {
         let pressed = core::mem::take(&mut self.pressed);
         self.was = (core::array::from_fn(|i| self.down[i] | pressed[i]), clicked);
         let seen: [_; 2] = core::array::from_fn(|i| self.held[i].picture(self.was.0[i], binds));
-        let mut keys = self.keys;
-        (0..=u8::MAX).filter(|&u| self.tapped.has(u)).for_each(|u| keys.set(u, true));
-        self.tapped = emu::Keys::default();
+        let keys = emu::Keys::of_words(self.keys.picture(system.about().app));
         let way = [whole(&mut self.mouse.0), whole(&mut self.mouse.1)];
         let mut input = self.seen(system, &seen, keys, clicked, way);
         input.mouse.wheel = wheel.clamp(i16::MIN.into(), i16::MAX.into()) as i16;
@@ -3990,7 +3982,7 @@ impl Hands {
         (1..AHEAD).map(|_| {
             let seen = core::array::from_fn(|i| held[i].picture(self.was.0[i], binds));
             self.ahead.push(held);
-            self.seen(system, &seen, self.keys, self.was.1, [0; 2])
+            self.seen(system, &seen, emu::Keys::of_words(self.keys.told()), self.was.1, [0; 2])
         }).collect()
     }
 

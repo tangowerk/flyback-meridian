@@ -172,6 +172,8 @@ pub struct Port {
     pub scripts: Vec<crate::script::Env>,
     /// Something went wrong, and the screen says so.
     pub complained: bool,
+    /// The last of it, for the log of a test.
+    pub complaint: Option<String>,
     /// A program of the job did what it may not, and was ended.
     pub crashed: bool,
     /// Since when the command has been at work without anybody doing anything, 0: not at all.

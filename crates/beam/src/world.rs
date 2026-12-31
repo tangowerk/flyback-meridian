@@ -247,6 +247,10 @@ pub trait World {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Of what `path` lies on. On a large card it takes a while until that is counted; nobody waits for it.
     fn room(&mut self, path: &str) -> Answer<Room>;
+    /// Whether a program may write so many bytes there. `Fault::Full`: the card has only what Beam needs itself.
+    fn leaves_room(&mut self, _path: &str, _len: usize) -> Answer<()> {
+        Poll::Ready(Ok(()))
+    }
     /// Where the answers to questions about this path come from, as a number. Questions about different places may be open at the same time;
     /// `None`: this one has to be alone.
     fn queue(&mut self, _path: &str) -> Option<u32> {
