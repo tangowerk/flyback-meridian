@@ -50,8 +50,7 @@ image)
     mkdir -p "$out"
     # Or it fails: a release has the film. LUNEO_BEAM_FILM: a folder with its data, to try this before that is published.
     scripts/film-data.sh ${LUNEO_BEAM_FILM:+"$LUNEO_BEAM_FILM"}
-    # The own tune, never a song from the builder's home.
-    LUNEO_BEAM_SONG= scripts/sdcard.sh
+    scripts/sdcard.sh
     cp target/kernel8.img target/licenses.txt target/showcase.zip "$out/"
     # Built for the image just now. In one file: GitHub takes none whose name ends with .app.
     apps=$(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps)
