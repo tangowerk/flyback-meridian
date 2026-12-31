@@ -20,9 +20,9 @@ apps=target/apps-$tag
 rm -rf "$apps"
 python3 -m zipfile -e "$dir/apps.zip" "$apps"
 [ "$(cd "$apps" && ls)" = "$(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps | sort | sed 's/$/.app/')" ] || { echo "apps.zip has other apps than this version" >&2; exit 1; }
-cargo run --quiet --release --package luneo-beam-tool -- pack --key "$key" "$dir/luneo-beam.update" --kernel "$dir/kernel8.img"
+cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- pack --key "$key" "$dir/luneo-beam.update" --kernel "$dir/kernel8.img"
 for app in "$apps"/*.app; do
-    cargo run --quiet --release --package luneo-beam-tool -- pack --key "$key" "$dir/${app##*/}.update" --app "$app"
+    cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- pack --key "$key" "$dir/${app##*/}.update" --app "$app"
 done
 rm "$dir/sha256sums.txt"
 (cd "$dir" && sha256sum -- * > "../sums-$tag.txt" && mv "../sums-$tag.txt" sha256sums.txt)
