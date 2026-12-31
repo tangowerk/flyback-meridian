@@ -21,6 +21,10 @@ fn they_get_a_place() {
     learn(&said("mine", "endings: xm nes own")).unwrap();
     assert_eq!((System::of_file("a.nts"), System::of_file("a.XM"), System::of_path("/games/nes/a.nes"), System::of_file("a.own")), (Some(notes), Some(System::Player), Some(System::Nes), System::of_folder("mine")));
 
+    for name in ["a.nts", "a.TXT", "a.own", "a.nothing", "nts", "a.dat"] {
+        assert_eq!(System::is_known(name), System::of_file(name).is_some(), "{name}");
+    }
+
     // The same again, and another version of it.
     assert_eq!(learn(notes.other().unwrap().text), Ok(notes));
     let before = notes.about();

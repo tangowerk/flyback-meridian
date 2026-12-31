@@ -757,7 +757,7 @@ impl System {
         // Asked for each of thousands of names in one turn: its ending is looked for once.
         let Some((_, ending)) = name.rsplit_once('.') else { return false };
         let is = |e: &str| ending.eq_ignore_ascii_case(e);
-        is("zip") || !is("dat") && System::ALL.iter().any(|s| s.endings().iter().any(|e| is(e.name)))
+        is("zip") || !is("dat") && System::every().any(|s| s.endings().iter().any(|e| is(e.name)))
     }
 
     /// The first system for a file, by its ending. Endings may belong to more than one, and some to anything: with a path ask `of_path`.
