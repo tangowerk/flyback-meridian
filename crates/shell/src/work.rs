@@ -112,6 +112,10 @@ pub struct Port {
     pub complaints: usize,
     /// Scripts that run, the innermost last: they may want something to be done when they are stopped.
     pub scripts: Vec<crate::script::Env>,
+    /// Something went wrong, and the screen says so.
+    pub complained: bool,
+    /// Since when the command has been at work without anybody doing anything, 0: not at all.
+    pub since: u64,
     /// What a command still has to say if it is stopped now.
     pub farewell: Vec<String>,
     /// Lines into the network that are to be closed.

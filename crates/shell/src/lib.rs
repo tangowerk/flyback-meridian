@@ -81,7 +81,7 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Place, Point, Transcript, World};
+use luneo_beam_home::{Entry, Event, Guest, Ink, Kind, Part, Place, Point, Transcript, World};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -150,6 +150,8 @@ const STOPPED: i32 = 130;
 const LONG: u64 = 500_000;
 /// Lines for a step of the wheel.
 pub const NOTCH: u32 = 3;
+/// A command that was at work for so long, in microseconds, tells that it is over: somebody may have gone to the kitchen meanwhile.
+const LENGTHY: u64 = 10_000_000;
 /// Lines for a key.
 const PAGE: usize = 10;
 
@@ -187,6 +189,8 @@ pub struct Shell {
     unwritten: String,
     waiting: VecDeque<Waiting>,
     wants: Vec<Want>,
+    /// Something to be heard.
+    event: Option<Event>,
     listing: Option<Listing>,
     looking: Option<Flow<Listing>>,
     /// Tab waits for the listing; true: backwards.
@@ -236,6 +240,7 @@ impl Shell {
             unwritten: String::new(),
             waiting: VecDeque::new(),
             wants: Vec::new(),
+            event: None,
             listing: None,
             looking: None,
             tab: None,
@@ -684,12 +689,22 @@ impl Shell {
             port.asleep = !self.apart && world.guest().is_some_and(|g| !g.frozen);
             port.asleep && !port.leaving
         };
+        // Waiting for a person isn't work, nor is a program that somebody looks at.
+        if still || self.job.is_none() || self.is_writing() || self.is_reading() || self.answers.is_question() {
+            self.port.borrow_mut().since = 0;
+        } else {
+            let mut port = self.port.borrow_mut();
+            port.since = if port.since == 0 { port.now } else { port.since };
+        }
         if let Some(job) = self.job.as_mut().filter(|_| !still) {
             let done = job.flow.as_mut().poll(context);
             self.publish(world);
             if let Poll::Ready(result) = done {
                 self.finish(result);
             }
+        }
+        if let Some(event) = self.event.take() {
+            world.sound(event, false);
         }
         if let Some(flow) = &mut self.tidy
             && flow.as_mut().poll(context).is_ready()
@@ -851,6 +866,12 @@ impl Shell {
             }
             port.heard.done = Some(if result.is_err() { 2 } else { code });
         }
+        // Whoever works elsewhere doesn't hear it, and others would wonder.
+        if !job.far && !job.elsewhere && !job.startup {
+            let port = self.port.borrow();
+            let is_lengthy = port.since > 0 && port.now >= port.since + LENGTHY;
+            self.event = if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
+        }
         if let Err(why) = result {
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
         }
@@ -867,6 +888,7 @@ impl Shell {
         port.reads.clear();
         port.faults.clear();
         port.failure = None;
+        (port.complained, port.since) = (false, 0);
         port.answer = None;
         port.optional = false;
         (port.code, port.line) = (None, None);

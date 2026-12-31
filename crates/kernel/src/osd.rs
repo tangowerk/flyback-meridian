@@ -10,7 +10,7 @@ use crate::over::Over;
 use crate::pull::Behind;
 use crate::play::{self, Event, FIRE, Play, by_place};
 use crate::world::{Beam, Turn};
-use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, time};
+use crate::{audio::{self, Audio}, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, time};
 #[cfg(feature = "test-keys")]
 use crate::scart;
 use crate::v3d::{Gpu, Progress};
@@ -24,6 +24,7 @@ use luneo_beam_home::{Bar, Wish as Asked, Zone};
 use luneo_beam_menu::{Action, Clock, Button, Cover, Facts, Menu, Passes, Running, Settings, Sign, SoundOut, Text, Usb, View};
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
+use luneo_beam_synth::Level;
 use luneo_beam_usb::{Events, Key, Link, Look, Pad, Players, Seats, Swap, Typed, Way, Who};
 
 /// Until a restart by the shell, for its words to get to whoever is connected.
@@ -274,6 +275,7 @@ impl Keys {
     pub fn plug_pad(&self, who: Who) -> Option<usize> {
         let player = change(&self.players, |players| players.plug(who, time::micros()))?;
         self.seats.borrow_mut().plug(player, who.id, time::micros());
+        audio::tell(luneo_beam_synth::Event::ControllerIn);
         Some(player)
     }
 
@@ -305,6 +307,7 @@ impl Keys {
 
     pub fn unplug_pad(&self, player: usize) {
         self.person_plays(player, &Pad::default());
+        audio::tell(luneo_beam_synth::Event::ControllerOut);
         self.seats.borrow_mut().unplug(player, time::micros());
         change(&self.players, |players| players.unplug(player, time::micros(), |key, down| self.push(key, down)));
     }
@@ -612,6 +615,11 @@ impl Osd {
         self.menu.settings.autoexec
     }
 
+    /// How loud Beam itself is.
+    pub fn system_sound(&self) -> Level {
+        self.menu.settings.system_sound
+    }
+
     /// Where it is to come out.
     pub fn sound_out(&self) -> SoundOut {
         self.menu.settings.sound_out
@@ -860,6 +868,10 @@ impl Osd {
             }
             Action::Volume => audio.set_volume(if self.menu.muted { 0 } else { self.menu.settings.volume }),
             Action::Sound(tone) => audio.tone(tone),
+            Action::Event(event) => {
+                audio.desk.level = self.system_sound();
+                audio.desk.try_out(event);
+            }
             Action::Restart => self.reset = true,
             Action::PowerOff { anyway } if matches!(self.beam.off, Off::Idle | Off::Refused(..)) => self.beam.off = Off::Wanted { anyway, by_shell: false },
             Action::PowerOff { .. } => {}
@@ -1126,7 +1138,10 @@ impl Osd {
         }
         match event {
             Some(Event::Failed(why)) => self.menu.tell(format_args!("{why}"), time::micros()),
-            Some(Event::Crashed(why)) => self.menu.tell(format_args!("Crashed: {why}"), time::micros()),
+            Some(Event::Crashed(why)) => {
+                audio::tell(luneo_beam_synth::Event::Crash);
+                self.menu.tell(format_args!("Crashed: {why}"), time::micros());
+            }
             Some(Event::Started(true)) => self.menu.tell(format_args!("Goes on where you stopped"), time::micros()),
             Some(Event::Started(false)) => self.menu.hush(),
             Some(Event::NotLoaded(n)) => self.not_loaded(n),

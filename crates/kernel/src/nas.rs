@@ -7,6 +7,7 @@ use core::task::{Poll, ready};
 use luneo_beam_emu::{self as emu, System};
 use luneo_beam_files::{Answer, Error, Found};
 use luneo_beam_home::{Door, Fault, Kind, Mount, Mounted, Room};
+use luneo_beam_home::Event;
 use luneo_beam_smb::{Goal, Link, Share, State, Who, Wire, hash};
 use smoltcp::iface::{Interface, SocketHandle, SocketSet};
 use smoltcp::socket::{dns, tcp};
@@ -536,6 +537,10 @@ impl Nets {
                         cable.stage = Stage::Closed("nobody answers at this address and port");
                     }
                 } else if !socket.may_recv() && !socket.can_recv() {
+                    if !socket.is_open() {
+                        // One that only hangs up will be called again when somebody wants something.
+                        crate::audio::tell(Event::Lost);
+                    }
                     cable.stage = Stage::Closed(if socket.is_open() { "the server hung up" } else { "the connection is broken" });
                 }
                 return;

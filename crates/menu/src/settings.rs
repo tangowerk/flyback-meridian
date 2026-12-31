@@ -6,6 +6,7 @@ use luneo_beam_games::{DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, Picture, System};
 use luneo_beam_gpu::{Effect, Look};
 use luneo_beam_home::Zone;
 use luneo_beam_proto::{Mode, Place, Scart, Shape};
+use luneo_beam_synth::{LEVELS, Level};
 
 /// Parts with a sum each. Kernels from before the shapes read only the first, those from before the third system the first two.
 pub const FILE_LEN: usize = 3 * PART;
@@ -80,6 +81,8 @@ pub struct Settings {
     pub drive_sound: usize,
     /// With a picture over HDMI.
     pub sound_out: SoundOut,
+    /// How loud Beam's own sounds are.
+    pub system_sound: Level,
     /// The radio for controllers and keyboards without a cable.
     pub bluetooth: bool,
     /// `/home/autoexec.sh` runs with the start.
@@ -105,7 +108,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, bluetooth: false, autoexec: true, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, bluetooth: false, autoexec: true, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -232,6 +235,9 @@ impl Settings {
         if self.sound_out != SoundOut::Both {
             let _ = writeln!(t, "sound-out {}", SOUND_OUTS[self.sound_out as usize]);
         }
+        if self.system_sound != Level::Normal {
+            let _ = writeln!(t, "system-sound {}", LEVELS[self.system_sound as usize]);
+        }
         if self.bluetooth {
             let _ = writeln!(t, "bluetooth on");
         }
@@ -287,6 +293,7 @@ impl Settings {
             further(part, PICTURES)?.for_each(|line| match line.split_once(' ') {
                 Some(("zone", zone)) => s.zone = Zone::parse(zone).unwrap_or_default(),
                 Some(("drive-sound", word)) => s.drive_sound = DRIVE_SOUNDS.iter().position(|w| *w == word).unwrap_or(DRIVE_SOUND_STANDARD),
+                Some(("system-sound", word)) => s.system_sound = LEVELS.iter().position(|w| *w == word).map_or(Level::Normal, |i| Level::ALL[i]),
                 Some(("bluetooth", word)) => s.bluetooth = word == "on",
                 Some(("autoexec", word)) => s.autoexec = word != "off",
                 Some(("keyboard", word)) => s.is_new = word == "new",
@@ -421,7 +428,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, bluetooth: true, autoexec: false, is_new: true, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, bluetooth: true, autoexec: false, is_new: true, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }

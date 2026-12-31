@@ -750,6 +750,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-synth",
+]
 
 [[package]]
 name = "luneo-beam-intro"
@@ -787,6 +790,7 @@ dependencies = [
  "luneo-beam-proto",
  "luneo-beam-saves",
  "luneo-beam-signal",
+ "luneo-beam-synth",
  "luneo-beam-usb",
 ]
 

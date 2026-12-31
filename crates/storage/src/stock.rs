@@ -165,6 +165,15 @@ pub struct Taken {
 
 const KEPT: &str = "Beam was started from this disk";
 
+/// What happened to a volume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum News {
+    Came,
+    Went,
+    /// Something that was to be written isn't on it.
+    Lost,
+}
+
 /// Shared by reference; nobody keeps a borrow of its parts from one call to the next.
 pub struct Stock<D: Device> {
     /// With the slot of the device.
@@ -195,13 +204,14 @@ pub struct Stock<D: Device> {
     log: RefCell<Vec<String>>,
     /// For people who don't read logs.
     notices: RefCell<Vec<String>>,
+    news: Cell<Option<News>>,
 }
 
 impl<D: Device> Default for Stock<D> {
     fn default() -> Self {
         Self {
             new: RefCell::default(), mounts: RefCell::new(Vec::new()), others: RefCell::default(), names: RefCell::default(), next_mount: Cell::new(1), changes: Cell::new(0),
-            leaving: RefCell::default(), doubts: RefCell::default(), making: RefCell::default(), media: RefCell::default(), kept: RefCell::default(), next_media: Cell::new(1), away: RefCell::default(), missed: RefCell::default(), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(),
+            leaving: RefCell::default(), doubts: RefCell::default(), making: RefCell::default(), media: RefCell::default(), kept: RefCell::default(), next_media: Cell::new(1), away: RefCell::default(), missed: RefCell::default(), out: RefCell::default(), plugged: RefCell::default(), log: RefCell::default(), notices: RefCell::default(), news: Cell::new(None),
         }
     }
 }
@@ -298,6 +308,15 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.notice(text);
     }
 
+    /// What happened to volumes since the last call; of several things the one that matters most.
+    pub fn take_news(&self) -> Option<News> {
+        self.news.take()
+    }
+
+    fn happens(&self, news: News) {
+        self.news.set(self.news.get().max(Some(news)));
+    }
+
     pub fn take_notice(&self) -> Option<String> {
         let notices = &mut *self.notices.borrow_mut();
         if notices.is_empty() { None } else { Some(notices.remove(0)) }
@@ -382,6 +401,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
     }
 
     fn mount(&self, disk: &Rc<Disk>, volumes: Vec<Volume>) {
+        self.happens(News::Came);
         if volumes.is_empty() {
             let info = Info { name: String::new(), device: disk.about.name.clone(), kind: String::new(), bytes: disk.about.blocks * 512, why: "nothing on it that is known here".into() };
             self.others.borrow_mut().push((disk.clone(), info));
@@ -435,6 +455,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         for (name, number, leaves, why, disk, behind) in gone {
             self.names.borrow_mut().take_back(number);
             let s = disk.stats();
+            self.happens(if s.lost > 0 || behind { News::Lost } else { News::Went });
             self.say(format!("/usb/{name} is gone: {why}; read {} KB, written {} KB, {} commands, stored {} times", s.read >> 10, s.written >> 10, s.commands, s.syncs));
             if s.lost > 0 || behind {
                 self.say(format!("{} KB were not stored yet{}", s.lost.div_ceil(2), if behind { ", and a file had more than its folder knew" } else { "" }));

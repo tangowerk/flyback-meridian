@@ -13,6 +13,7 @@ use luneo_beam_home::{Pass, Sheet};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output};
+use luneo_beam_synth::{Event, LEVELS, Level};
 use luneo_beam_usb::{PLAYERS, Seat};
 
 /// A mode or size on trial goes back after this long without OK: nobody may see it.
@@ -55,6 +56,8 @@ pub enum Action {
     /// Volume or mute changed.
     Volume,
     Sound(Option<Tone>),
+    /// Lets somebody hear one of Beam's own sounds.
+    Event(Event),
     Restart,
     /// `anyway`: also if something can't be stored.
     PowerOff { anyway: bool },
@@ -315,7 +318,8 @@ const TONES: [(Tone, &str); 4] =
 
 /// Of the sound page.
 const DRIVES_ROW: usize = 1 + TONES.len();
-const OUT_ROW: usize = DRIVES_ROW + 1;
+const EVENTS_ROW: usize = DRIVES_ROW + 1;
+const OUT_ROW: usize = EVENTS_ROW + 1;
 
 pub struct Menu {
     pub settings: Settings,
@@ -1067,6 +1071,12 @@ impl Menu {
                         self.change(now, |s| s.drive_sound = (s.drive_sound + step) % DRIVE_SOUNDS.len());
                         None
                     }
+                    (Pick::Row(_) | Pick::Side(_), EVENTS_ROW) => {
+                        let step = if button == Button::Left { LEVELS.len() - 1 } else { 1 };
+                        self.change(now, |s| s.system_sound = Level::ALL[(s.system_sound as usize + step) % LEVELS.len()]);
+                        // One of them, to know how loud that is.
+                        (self.settings.system_sound != Level::Off).then_some(Action::Event(Event::Done))
+                    }
                     (Pick::Row(_) | Pick::Side(_), OUT_ROW) => {
                         let step = if button == Button::Left { SOUND_OUTS.len() - 1 } else { 1 };
                         self.change(now, |s| s.sound_out = SoundOut::ALL[(s.sound_out as usize + step) % SOUND_OUTS.len()]);
@@ -1602,6 +1612,8 @@ impl Menu {
                 }
                 let y = p.row(DRIVES_ROW, self.row == DRIVES_ROW, "Disk drives");
                 p.choice(DRIVES_ROW, y, format_args!("{}", DRIVE_SOUNDS[self.settings.drive_sound]));
+                let y = p.row(EVENTS_ROW, self.row == EVENTS_ROW, "Beam itself");
+                p.choice(EVENTS_ROW, y, format_args!("{}", LEVELS[self.settings.system_sound as usize]));
                 // A CRT has it from the jack, always.
                 if facts.has(Output::Hdmi) {
                     let y = p.row(OUT_ROW, self.row == OUT_ROW, "Goes to");
@@ -2408,7 +2420,7 @@ mod tests {
     #[test]
     fn disk_drives_are_set_beside_the_volume() {
         let (mut m, f) = (Menu::new(Settings::default()), facts("480i60"));
-        open(&mut m, S, &f, Sheet::Sound, &[Up, Up]);
+        open(&mut m, S, &f, Sheet::Sound, &[Up, Up, Up]);
         assert_eq!(m.settings.drive_sound, 3);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.settings.drive_sound, 0);
@@ -2416,7 +2428,11 @@ mod tests {
         assert_eq!(m.settings.drive_sound, 1);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.unsaved(5 * S).map(|s| s.drive_sound), Some(2));
-        // Below it: where all of it goes.
+        // Below it: Beam itself, which says how loud that is.
+        assert_eq!(press(&mut m, S, &f, &[Down, Right]), None);
+        assert_eq!((m.settings.system_sound, press(&mut m, S, &f, &[Right])), (Level::Off, Some(Action::Event(Event::Done))));
+        assert_eq!(m.settings.system_sound, Level::Quiet);
+        // And where all of it goes.
         press(&mut m, S, &f, &[Down, Left]);
         assert_eq!(m.settings.sound_out, SoundOut::Hdmi);
         press(&mut m, S, &f, &[Ok, Ok]);

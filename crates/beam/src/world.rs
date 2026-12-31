@@ -1,6 +1,6 @@
 //! Files, guests and settings, as the shell sees them.
 
-use crate::{Door, Menus, Net, Wish, Zone};
+use crate::{Door, Event, Menus, Net, Wish, Zone};
 use alloc::format;
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::fmt;
@@ -480,6 +480,8 @@ pub trait World {
     fn setting(&self, name: &str) -> Option<Setting>;
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault>;
     fn settings(&self) -> &'static [&'static str];
+    /// Something has happened that can be heard. `trial`: somebody only wants to know what it is like.
+    fn sound(&mut self, _event: Event, _trial: bool) {}
     /// Whether there is a picture for a CRT, and whether there is one over HDMI. A device has one of them, until its next start.
     fn outputs(&self) -> (bool, bool) {
         (true, true)

@@ -178,6 +178,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-synth",
+]
 
 [[package]]
 name = "luneo-beam-jit"
