@@ -304,6 +304,11 @@ pub trait World {
     fn settle(&mut self, _path: &str) -> Answer<()> {
         Poll::Ready(Ok(()))
     }
+    /// Stores everything on the disk with this path, lets it rest, and forgets what is known of its contents: whoever reads then hears from the
+    /// disk itself whether it has kept them. Takes seconds.
+    fn doubt(&mut self, path: &str) -> Answer<()> {
+        self.settle(path)
+    }
     /// What the memory is given to: a name for people, how much of it is used, and all of it, in bytes.
     fn memory(&self) -> Vec<(&'static str, u64, u64)> {
         Vec::new()

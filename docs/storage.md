@@ -74,6 +74,7 @@ they wouldn't find their states after a copy.
 ## Starting without a card
 
 `bootdisk /usb/NAME` copies the system from the SD card to a USB disk or stick: firmware, kernel, settings and apps. It asks before, compares every file, and erases and formats nothing.
+Before the disk can be started from, everything is read again from the disk itself; one that doesn't keep what is written to it is refused.
 
 - The disk has to be FAT32, `format` makes one of any size, with clusters of at most 32 KB. From exFAT a Raspberry Pi can't start. **One disk can be both**, Beam's home and what it starts from: `home /usb/NAME` first,
   then `bootdisk /usb/NAME`. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
@@ -83,6 +84,7 @@ they wouldn't find their states after a copy.
 - Then switch off, take the card out, and switch on. Most Raspberry Pis look at the card first, so putting it back is the way back. Some look at USB first and start from the stick also with the card in; there
   pulling the stick out is the way back. `bootdisk` says which one yours is, or that it doesn't start from USB at all. Nothing in its bootloader is changed.
 - While Beam runs from the disk it doesn't touch the card. Settings and updates are those of the disk, an update is tried there and taken back if it fails, as on the card. SSH has to be paired anew.
+  If something is paired by Bluetooth, `bootdisk` asks whether the pairings come along. They are keys, so *Leave them here* comes first: right for a disk that somebody else gets.
 - So card and disk may have different versions. With the card in, `home` says whether the disk has a system, too, and whether it is another one.
 - If the disk is the home, too, its games and states are the same either way: with the card as `/usb/NAME` and Beam's home, without it as the only disk there is.
 - Until the disk is found the picture is 480p60 over HDMI, on a CRT nothing: about a second longer than with a card.

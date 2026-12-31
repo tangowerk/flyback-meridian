@@ -10,6 +10,10 @@ const START: &[u8] = b"# start ";
 const OUTPUT: &[u8] = b"# output ";
 const RECEIVE: &[u8] = b"# receive";
 const NAME: &[u8] = b"# name ";
+/// The firmware starts the watchdog before the kernel, which has 15 seconds to take it over: a damaged one may hang before it could do anything
+/// for itself, and nobody may be there to pull the plug.
+const WATCHDOG: &[u8] = b"kernel_watchdog_timeout=";
+const SECONDS: &[u8] = b"15";
 /// The lines for 1800 MHz: as the maker of the board allows it, and against that.
 pub const FASTER: [&str; 2] = ["arm_boost=1", "arm_freq=1800"];
 /// Whoever writes one of these by hand knows better.
@@ -91,7 +95,8 @@ pub fn with_output(from: &[u8], output: Option<&str>, out: &mut [u8; MAX_CONFIG]
 /// comments if it would get too long otherwise. `None` if that isn't enough, or without a line for the kernel.
 pub fn make(from: &[u8], kernel: usize, build: u64, start: Option<&str>, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
     self::kernel(from)?;
-    copy(from, kernel, build, Change { start, ..Change::default() }, out)
+    let change = Change { start, ..Change::default() };
+    copy(from, kernel, build, Change { watched: true, ..change }, out).or_else(|| copy(from, kernel, build, change, out))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -102,6 +107,8 @@ struct Change<'a> {
     clock: Option<Option<&'a str>>,
     /// Another output, or none.
     output: Option<Option<&'a str>>,
+    /// With the line for the watchdog, if there is room for it.
+    watched: bool,
 }
 
 fn copy(from: &[u8], kernel: usize, build: u64, change: Change, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
@@ -109,13 +116,14 @@ fn copy(from: &[u8], kernel: usize, build: u64, change: Change, out: &mut [u8; M
 }
 
 fn copy_with(from: &[u8], kernel: usize, build: u64, change: Change, comments: bool, out: &mut [u8; MAX_CONFIG]) -> Option<usize> {
-    let Change { start, clock, output } = change;
+    let Change { start, clock, output, watched } = change;
     let mut len = 0;
     let mut add = |part: &[u8]| {
         out.get_mut(len..len + part.len())?.copy_from_slice(part);
         len += part.len();
         Some(())
     };
+    let watched = watched && !lines(from).any(|l| l.starts_with(WATCHDOG));
     for line in from.trim_ascii_end().split(|&b| b == b'\n').map(<[u8]>::trim_ascii) {
         if line.starts_with(BUILD) || (start.is_some() || output.is_some()) && (line.starts_with(START) || line.starts_with(OUTPUT)) {
             continue;
@@ -133,6 +141,11 @@ fn copy_with(from: &[u8], kernel: usize, build: u64, change: Change, comments: b
             if let Some(Some(clock)) = clock {
                 add(b"\n")?;
                 add(clock.as_bytes())?;
+            }
+            if watched {
+                add(b"\n")?;
+                add(WATCHDOG)?;
+                add(SECONDS)?;
             }
         } else {
             add(line)?;

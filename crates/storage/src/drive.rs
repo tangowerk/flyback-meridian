@@ -1,6 +1,7 @@
 //! One device at a socket, with one medium or several: a card reader has a unit for each kind of card.
 
 use crate::disk::{About, Disk, Order};
+use crate::extents::Extents;
 use crate::port::{Answer, BLOCK, Data, Job, MOST, PAGE, Port, pages};
 use crate::scsi::{Capacity, Fault, Inquiry, Patience, Scsi, Sense};
 use crate::{Error, pause, words};
@@ -76,6 +77,8 @@ struct Unit {
     next_look: u64,
     /// Since when it isn't ready.
     since: Option<u64>,
+    /// Whether the log has its answer to `sync` and to `stop`: with the first of each somebody can tell why something is lost with the power.
+    said: [Cell<bool>; 2],
 }
 
 struct Flow {
@@ -266,8 +269,7 @@ impl Flow {
     }
 
     /// Whether the medium has what `disk` knows of it: the same one, and nobody else has written to it, nor has it lost anything.
-    async fn is_same(&mut self, lun: u8, disk: &Disk) -> Result<bool, Fault> {
-        let mut proof = disk.proof();
+    async fn is_same(&mut self, lun: u8, mut proof: Extents) -> Result<bool, Fault> {
         let any = !proof.is_empty();
         while let Some((at, count)) = proof.run(0, PROOF) {
             let len = count as usize * BLOCK;
@@ -321,7 +323,7 @@ impl Flow {
             let usable = matches!(inquiry.kind, 0 | 0x0E);
             self.shared.units.borrow_mut().push(if usable { State::Starting } else { State::No("not a disk".into()) });
             self.disks.borrow_mut().push(None);
-            units.push(Unit { lun, inquiry, next_look: if usable { 0 } else { u64::MAX }, since: None });
+            units.push(Unit { lun, inquiry, next_look: if usable { 0 } else { u64::MAX }, since: None, said: Default::default() });
         }
         let mut turn = 0;
         loop {
@@ -368,7 +370,7 @@ impl Flow {
         }
         if disk.why_dead().is_some() {
             self.lose(i, Error::Gone, State::No("it doesn't store anything any more".into()));
-        } else if unit.inquiry.removable && now >= unit.next_look && disk.is_idle() {
+        } else if unit.inquiry.removable && now >= unit.next_look && disk.is_idle() && !disk.is_parked() {
             unit.next_look = now + LOOK_US;
             match survives(self.scsi.is_ready(unit.lun).await)? {
                 Ok(()) => {}
@@ -407,7 +409,9 @@ impl Flow {
                 (format!("writing {count} blocks at {at}"), done)
             }
             Order::Sync => {
-                let done = match self.scsi.sync(lun).await {
+                let done = self.scsi.sync(lun).await;
+                self.tell(unit, i, 0, &done);
+                let done = match done {
                     // Many don't know it, as they have no cache.
                     Err(Fault::Refused(Sense { key: Sense::ILLEGAL | 0, .. })) => Ok(()),
                     done => done,
@@ -416,7 +420,9 @@ impl Flow {
                 (String::from("storing"), done)
             }
             Order::Stop => {
-                let done = match self.scsi.stop(lun).await {
+                let done = self.scsi.stop(lun).await;
+                self.tell(unit, i, 1, &done);
+                let done = match done {
                     // Many have nothing that could stop.
                     Err(Fault::Refused(_)) => Ok(()),
                     done => done,
@@ -424,6 +430,26 @@ impl Flow {
                 // Nobody waits for one that fails at that.
                 disk.has_stopped();
                 (String::from("stopping"), done)
+            }
+            Order::Start => {
+                let _ = survives(self.scsi.start(lun).await)?;
+                let end = begun + START_US;
+                while let Err(why) = survives(self.scsi.is_ready(lun).await)? {
+                    if self.port.now.get() >= end {
+                        self.say(format!("unit {i}: it stopped and doesn't start again: {why:x?}"));
+                        self.lose(i, Error::Gone, State::Empty);
+                        return Ok(());
+                    }
+                    self.port.wait(100_000).await;
+                }
+                // Meanwhile somebody may have put another one in.
+                let marks = disk.marks();
+                if !marks.is_empty() && !matches!(survives(self.is_same(lun, marks).await)?, Ok(true)) {
+                    self.lose(i, Error::Gone, State::Empty);
+                    return Ok(());
+                }
+                disk.has_started();
+                (String::from("starting"), Ok(()))
             }
         };
         let ms = (self.port.now.get() - begun).saturating_sub(self.port.waited.get()) / 1000;
@@ -453,6 +479,17 @@ impl Flow {
             }
         }
         Ok(())
+    }
+
+    fn tell(&self, unit: &Unit, i: usize, which: usize, done: &Result<(), Fault>) {
+        if !unit.said[which].replace(true) {
+            let what = ["SYNCHRONIZE CACHE", "STOP"][which];
+            match done {
+                Ok(()) => self.say(format!("unit {i}: {what}: done")),
+                Err(Fault::Refused(s)) => self.say(format!("unit {i}: {what}: refused, {}/{:02x}/{:02x}", s.key, s.code, s.more)),
+                Err(why) => self.say(format!("unit {i}: {what}: {why:?}")),
+            }
+        }
     }
 
     /// Looks for a medium in a unit that has none.
@@ -510,7 +547,7 @@ impl Flow {
         let Ok(protected) = survives(self.scsi.is_protected(unit.lun).await)? else { return Ok(()) };
         let about = About { name: words(&unit.inquiry.name), blocks, protected };
         if let Some(before) = self.before(i) {
-            let is_same = before.about == about && match survives(self.is_same(unit.lun, &before).await)? {
+            let is_same = before.about == about && match survives(self.is_same(unit.lun, before.proof()).await)? {
                 Ok(is_same) => is_same,
                 Err(_) => {
                     // Until it is overdue.

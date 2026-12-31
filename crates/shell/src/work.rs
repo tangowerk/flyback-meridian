@@ -280,6 +280,10 @@ impl Ctx {
         self.with(path, |w, p| w.settle(p)).await.map_err(|f| says(path, &f))
     }
 
+    pub async fn doubt(&self, path: &str) -> Res<()> {
+        self.with(path, |w, p| w.doubt(p)).await.map_err(|f| says(path, &f))
+    }
+
     pub async fn remove(&self, path: &str) -> Res<()> {
         self.with(path, |w, p| w.remove(p)).await.map_err(|f| says(path, &f))
     }

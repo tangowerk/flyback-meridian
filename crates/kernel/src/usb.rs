@@ -66,6 +66,8 @@ const PORTS: usize = 7;
 const LOOK_US: u64 = 200_000;
 /// A plug may still be moving for so long.
 const PLUG_US: u64 = 100_000;
+/// So long at most for the first question to a new disk that the start waits for.
+const ASKS_US: u64 = 20_000;
 const TRIES: u8 = 3;
 /// A device that didn't answer so often is asked again after this time, then after twice as long, and so on, five times.
 const AGAIN_US: u64 = 2_000_000;
@@ -330,6 +332,8 @@ struct Tree<'k> {
     supplied: bool,
     /// Memory for each device, and the slot that uses it.
     places: [(Place, Option<u8>); SLOTS],
+    /// How many disks there were with the last look.
+    storages: usize,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -349,6 +353,13 @@ struct Host {
 
 /// All that was plugged in at the start was looked at.
 static SETTLED: AtomicBool = AtomicBool::new(false);
+/// The start waits for the disk that Beam was started from.
+static WANTED: AtomicBool = AtomicBool::new(false);
+
+/// From now on the disks come first, or not any more.
+pub fn want_disk(wanted: bool) {
+    WANTED.store(wanted, Relaxed);
+}
 
 /// Whether a key that is held since the start would be known by now.
 pub fn is_settled() -> bool {
@@ -408,7 +419,7 @@ async fn serve(keys: &Keys, sticks: &Sticks, anew: bool) -> Result<core::convert
         time::until(2_000_000, || usb.connected()).await.ok_or(Error::Timeout("hub"))?;
     }
     let places = core::array::from_fn(|_| (usb.place(), None));
-    let mut tree = Tree { usb, roots: [Root::default(); ROOTS], hubs: [const { None }; HUBS], supplied: false, places };
+    let mut tree = Tree { usb, roots: [Root::default(); ROOTS], hubs: [const { None }; HUBS], supplied: false, places, storages: 0 };
     let result = tree.watch(anew).await;
     // Before anything is given back that the controller may write to.
     pcie::stop();
@@ -431,8 +442,12 @@ impl Tree<'_> {
         }
         let mut next_look = 0;
         let mut before = None;
+        // The hub has just waited for its ports: what is there already needn't wait for the first look, too.
+        let mut at_once = WANTED.load(Relaxed);
         loop {
-            self.usb.rest(LOOK_US).await;
+            if !at_once {
+                self.usb.rest(LOOK_US).await;
+            }
             self.serve_sticks().await?;
             if time::micros() < next_look {
                 continue;
@@ -455,8 +470,10 @@ impl Tree<'_> {
                     result => result?,
                 }
             }
-            for root in self.usb.ports() {
-                self.look_root(root).await?;
+            self.look_roots().await?;
+            if core::mem::take(&mut at_once) {
+                // Whoever is slow still has the time until the second look before it counts as nothing.
+                continue;
             }
             // What is behind a hub comes a round later than the hub.
             let here = (self.usb.listener.list.iter().flatten().count(), self.hubs.iter().flatten().count());
@@ -534,6 +551,28 @@ impl Tree<'_> {
         Ok(())
     }
 
+    async fn look_roots(&mut self) -> Result<(), Error> {
+        for root in self.usb.ports() {
+            self.look_root(root).await?;
+        }
+        Ok(())
+    }
+
+    /// Between two ports of a hub, while the start waits for its disk: a fast one is at the controller itself, and each mouse and keyboard
+    /// before it would take a quarter of a second.
+    async fn disk_first(&mut self) -> Result<(), Error> {
+        if !WANTED.load(Relaxed) {
+            return Ok(());
+        }
+        self.look_roots().await?;
+        let storages = self.usb.listener.list.iter().flatten().filter(|d| d.stick.is_some()).count();
+        if core::mem::replace(&mut self.storages, storages) < storages {
+            // Its first question comes in the next turn.
+            self.usb.rest(ASKS_US).await;
+        }
+        self.serve_sticks().await
+    }
+
     /// Follows what is plugged into one port of the controller itself.
     async fn look_root(&mut self, root: u8) -> Result<(), Error> {
         let (connected, changed) = self.usb.look(root);
@@ -608,6 +647,9 @@ impl Tree<'_> {
         // First what is new at any of them, so that all plugs come to rest at the same time.
         for look in [false, true] {
             for number in 1..=PORTS {
+                if look {
+                    self.disk_first().await?;
+                }
                 // Asked every time: a look at another port may have ended it.
                 let Some(hub) = self.hubs[h].as_ref().filter(|hub| !hub.stopped && number <= hub.ports) else { break };
                 let port = hub.state[number - 1];

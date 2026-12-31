@@ -271,7 +271,10 @@ impl Ota {
                 let start = time::micros();
                 card::install(&update).map_err(|e| {
                     println!("card: {e:?}");
-                    "could not write to the card"
+                    match e {
+                        card::Error::Loses => "this disk doesn't keep what is written to it. Nothing has changed, but use another disk for Beam",
+                        _ => "could not write to the card",
+                    }
                 })?;
                 println!("written to the card in {} ms", (time::micros() - start) / 1000);
                 restart::request_trial().map_err(|_| "written, but the firmware can't start it on trial")?;

@@ -12,6 +12,10 @@ beam-update log ADDRESS                                   # what the receiver ha
 PC and device have to be in the same network, and nothing has to be paired. The new version starts on trial: once it has an address from the network it stays, else the old one is back after about a minute.
 `beam-update status ADDRESS` says `card` or `confirmed` when all is well, and `trial` meanwhile. Games, states and settings stay as they are.
 
+If Beam runs from a USB disk, it has the disk stop and start after writing, about 3 seconds, and reads the new version and what else the next start needs again. If anything differs, `beam-update` says that this disk
+doesn't keep what is written to it, nothing is restarted, and the old version goes on. This can't find everything: a cheap stick may still lose its last blocks when its power goes. A good stick or an SSD is the better place for a system.
+The new version is also started with the firmware's watchdog (`kernel_watchdog_timeout`), which restarts the Pi if it hangs before it looks after itself.
+
 The apps that aren't in the kernel have files of their own, and belong to it: one that was made for another version of Beam doesn't run. They are written beside the old ones, which make way when
 the new kernel has proved itself; if that goes back, so do they. If the card has no room for one that it doesn't have yet, or the file isn't there to be sent,
 the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.

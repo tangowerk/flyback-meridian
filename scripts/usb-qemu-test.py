@@ -272,6 +272,29 @@ def early(kernel, folder):
     return f"asked for in {asked} of 8"
 
 
+def disk_first(kernel, folder):
+    """While the start waits for its disk, one at the controller itself comes before the keyboards behind a hub that are not open yet."""
+    keyboards = [w for n in range(1, 8) for w in ("-device", f"usb-kbd,port=1.{n}")]
+    image = stick(folder, "a", "SYSTEM")
+    said = []
+    for wanted in (False, True):
+        rig = Rig(kernel, folder, "qemu-xhci,p2=4,p3=4", ["-device", "usb-hub,port=1,ports=8", *keyboards])
+        if wanted:
+            assert rig.ask("want disk") == ("Ok", "yes")
+        # It comes when the ports of the hub are looked at, one after the other.
+        rig.expect("keyboard ready", 20)
+        rig.plug("a", image)
+        rig.expect("notice: /usb/SYSTEM is there")
+        rig.expect("all known")
+        there = next(i for i, line in enumerate(rig.log) if "/usb/SYSTEM is there" in line)
+        ready = [i for i, line in enumerate(rig.log) if "keyboard ready" in line]
+        assert len(ready) == 7, rig.log
+        said.append(sum(i < there for i in ready))
+        rig.end()
+    assert said[0] == 7 and said[1] < 7, said
+    return f"after {said[1]} keyboards instead of {said[0]}"
+
+
 def several(kernel, folder):
     """Four sticks at once, two with the same name, all busy, and one with another file system."""
     rig = Rig(kernel, folder, "qemu-xhci,p2=8,p3=8", [])
@@ -624,7 +647,7 @@ def shy(kernel, folder):
 
 # These need a QEMU that was built with usbredir.
 PADS = [two, page, alike, shy, broken]
-TESTS = [superspeed, high, hub, mouse, early, several, exfat, formatted, pulled, *PADS]
+TESTS = [superspeed, high, hub, mouse, early, disk_first, several, exfat, formatted, pulled, *PADS]
 
 
 def main():
