@@ -135,7 +135,7 @@ impl Shelf {
         Poll::Ready(Ok(false))
     }
 
-    fn keep(&mut self, path: &str, data: &[u8]) -> Answer<()> {
+    pub(super) fn keep(&mut self, path: &str, data: &[u8]) -> Answer<()> {
         let done = ready!(self.tree(User::Settings, |t| t.keep(path, data)));
         // A new file: how much is free is to be noted.
         if self.tree.as_ref().is_some_and(|t| t.is_untidy()) {

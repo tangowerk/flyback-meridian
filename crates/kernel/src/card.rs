@@ -271,6 +271,11 @@ pub fn clock(trial: bool) -> Option<(bool, bool)> {
     .flatten()
 }
 
+/// Whether what is on trial is another kernel than the one that the card starts, and not only another clock or output.
+pub fn is_another() -> bool {
+    with_card(|root| Ok(config::kernel(Config::read(root, TRIAL)?.text()) != config::kernel(Config::read(root, CONFIG)?.text()))).unwrap_or(false)
+}
+
 /// Makes this one of `config::FASTER`, or the usual clock, the one for the next trial.
 pub fn set_clock(faster: Option<usize>) -> Result<(), Error> {
     with_card(|root| {

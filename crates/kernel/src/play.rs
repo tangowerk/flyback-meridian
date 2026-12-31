@@ -17,8 +17,9 @@ use crate::bench::{Part, timed};
 use alloc::{borrow::Cow, boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::any::Any;
 use core::cell::{Cell, RefCell, UnsafeCell};
+use core::ops::Range;
 use core::task::{Poll, ready};
-use luneo_beam_app::{App, choice::Parts, trust::{self, Sum}};
+use luneo_beam_app::{App, Head as AppHead, choice::Parts, trust::{self, Sum}};
 use luneo_beam_emu::ahead::{Ahead, Off};
 use luneo_beam_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
 use luneo_beam_emu::ask::{self, Ask, Ran, Run};
@@ -631,9 +632,12 @@ impl Program {
     }
 }
 
-/// Where a guest may go. `app`: one from a file.
-fn rooms(app: bool) -> core::ops::Range<usize> {
-    if app { heap::for_files() } else { 0..heap::guests() }
+/// Where a guest may go. `program`: of one from a file.
+fn rooms(system: System, program: &Program) -> Range<usize> {
+    match program {
+        Program::There(Some(there)) if !(system.is_modest() && AppHead::read(&there.program).is_ok_and(|h| h.small)) => heap::for_files(),
+        _ => 0..heap::guests(),
+    }
 }
 
 /// What there is on the card of a game that starts, one after the other.
@@ -1596,21 +1600,21 @@ impl Play {
         self.parked.iter().filter(|p| p.bench.is_some()).count()
     }
 
-    /// A free room, if there is one. `app`: for one from a file.
-    fn free_room(&self, app: bool) -> Option<usize> {
+    /// A free one of these rooms, if there is one.
+    fn free_room(&self, mut rooms: Range<usize>) -> Option<usize> {
         let used = |room: usize| self.parked.iter().any(|p| p.bench.as_ref().is_some_and(|b| b.room == room));
-        rooms(app).find(|r| !used(*r)).filter(|_| self.whole_ones() < heap::GUESTS)
+        rooms.find(|r| !used(*r)).filter(|_| self.whole_ones() < heap::GUESTS)
     }
 
     /// Memory for another game. The one that nobody has used for longest makes room, once its state is on its way to the card. `None`: ask again in
     /// the next turn.
-    fn find_room(&mut self, app: bool, shelf: &mut Shelf) -> Option<usize> {
-        if let Some(room) = self.free_room(app) {
+    fn find_room(&mut self, rooms: Range<usize>, shelf: &mut Shelf) -> Option<usize> {
+        if let Some(room) = self.free_room(rooms.clone()) {
             return Some(room);
         }
         // With as many as there may be any of them will do, otherwise one that has such a room.
         let any = self.whole_ones() >= heap::GUESTS;
-        let fits = |p: &Parked| p.bench.as_ref().is_some_and(|b| any || rooms(app).contains(&b.room));
+        let fits = |p: &Parked| p.bench.as_ref().is_some_and(|b| any || rooms.contains(&b.room));
         let at = self.parked.iter().position(fits)?;
         if !self.parked[at].is_kept() {
             self.keep_one(self.parked[at].id, shelf);
@@ -1619,7 +1623,7 @@ impl Play {
         let p = self.parked.iter_mut().find(|p| fits(p)).filter(|p| p.is_kept())?;
         println!("{} makes room, its state is on the card", p.title);
         p.bench = None;
-        self.free_room(app)
+        self.free_room(rooms)
     }
 
     /// The last picture becomes the kernel's own: from here on somebody else may get the room it is of.
@@ -2629,8 +2633,8 @@ impl Play {
                         return None;
                     }
                     let Stage::Files(files) = &self.stage else { return None };
-                    let from_file = matches!(files.program, Program::There(Some(_)));
-                    let room = self.find_room(from_file, shelf)?;
+                    let rooms = rooms(files.system, &files.program);
+                    let room = self.find_room(rooms, shelf)?;
                     // It may just have been asked for the state of one that made room.
                     if !cores::is_free() {
                         return None;

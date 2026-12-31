@@ -20,6 +20,10 @@ The apps that aren't in the kernel have files of their own, and belong to it: on
 the new kernel has proved itself; if that goes back, so do they. If the card has no room for one that it doesn't have yet, or the file isn't there to be sent,
 the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.
 
+Up to version 0.2.0 the C64, the Amiga and the NES were in the kernel. A newer one that comes to such a receiver looks for `c64.app`, `amiga.app` and `nes.app` before it stays: if one of them is missing or damaged it waits 20 seconds for
+`beam-update` to bring it, and then the old kernel is back; `beam-update log ADDRESS` says why. Whoever removes one of them later has decided that, and later updates don't mind.
+Who copies `kernel8.img` onto the card by hand has to copy these files, too: `apps.zip` beside the release has them, they go into the folder `apps`. Without them Beam says so after the start.
+
 ## beam-update
 
 `beam-update` runs on a PC with Linux. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM), together with `beam-app`, `beam-mcp` and `beam-record`. They need nothing installed to start:
@@ -30,7 +34,7 @@ beam-tools-x86_64-linux/beam-update status ADDRESS      # or copy them to a fold
 ```
 
 Whoever has [Rust](https://rustup.rs) builds them from this repository: `cargo build --release -p luneo-beam-tool -p luneo-beam-mcp -p luneo-beam-video`, then they are in `target/release`. For Windows and
-macOS there are none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card as `kernel8.img` in a PC, and the release has that file, too.
+macOS there are none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card in a PC, as `kernel8.img` and with what is in `apps.zip` in the folder `apps`. The release has both.
 
 ## Back to an older kernel
 

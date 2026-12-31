@@ -342,7 +342,7 @@ pub fn zone() -> Option<Zone> {
 /// Puts an app from a file into its room, where nothing is left of the one before. Takes some 50 ms, in a small one less.
 ///
 /// # Safety
-/// As `wipe`; one of `for_files`.
+/// As `wipe`; one of `for_files`, or a small one for an app that has enough there.
 pub unsafe fn load(guest: usize, app: &App) {
     let (at, plan) = (start(guest), app.plan);
     if is_app(guest) { &LOADED[guest - GUESTS] } else { &FROM_FILE[guest] }.store(true, Relaxed);

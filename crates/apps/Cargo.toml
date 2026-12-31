@@ -44,6 +44,21 @@ test = false
 bench = false
 
 [[bin]]
+name = "c64"
+test = false
+bench = false
+
+[[bin]]
+name = "amiga"
+test = false
+bench = false
+
+[[bin]]
+name = "nes"
+test = false
+bench = false
+
+[[bin]]
 name = "vectrex"
 test = false
 bench = false
@@ -112,6 +127,12 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.luneo-beam-opl3]
+opt-level = 3
+
+[profile.release.package.badline-core]
+opt-level = 3
+
+[profile.release.package.luneo-beam-nes]
 opt-level = 3
 
 [profile.release.package.luneo-beam-a500]

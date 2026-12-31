@@ -9,12 +9,11 @@ target=aarch64-unknown-none
 align=,-strict-align
 rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>&1 || align=
 flags="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --remap-path-prefix=$HOME=/home/user"
-# Those that compute much have a profile of their own (crates/apps/profile, made by scripts/profile.sh). LUNEO_BEAM_APPS_PROFILE= builds without.
-profile=${LUNEO_BEAM_APPS_PROFILE-$PWD/crates/apps/profile/apps.profdata}
-busy="neogeo pc"
+# Those that compute much have a profile, each its own (crates/apps/profile, made by scripts/profile.sh). LUNEO_BEAM_APPS_PROFILE= builds without.
+profiles=${LUNEO_BEAM_APPS_PROFILE-$PWD/crates/apps/profile}
+busy="amiga c64 neogeo nes pc"
 . scripts/profile-use.sh
-profile_use "$profile"
-use="$use --cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
+names="--cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
 mkdir -p target/apps
 begun=target/said-begun.txt
 : > "$begun"
@@ -26,6 +25,9 @@ player 1.0
 viewer 1.0
 neogeo 1.0
 vectrex 1.0 small
+c64 1.0 small
+amiga 1.0 small
+nes 1.0 small
 pc 1.1 small
 mac 0.1
 radio 1.0 small
@@ -47,8 +49,9 @@ app() {
     esac
     case " $busy " in
         *" $name "*)
+            profile_use "${profiles:+$profiles/$name/$name.profdata}"
             # The names of functions as in the profile, and the level that it was made with.
-            CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags$use" RUSTC_WRAPPER="$PWD/scripts/rustc-names.sh" cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target \
+            CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags$use $names" RUSTC_WRAPPER="$PWD/scripts/rustc-names.sh" cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target \
                 --target $target --bin "$name" --config profile.release.package.luneo-beam-emu.opt-level=3 "$@" 2> "target/said-$name.txt" || { cat "target/said-$name.txt" >&2; exit 1; } ;;
         *) CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="$flags" cargo build --quiet --release --locked --manifest-path crates/apps/Cargo.toml --target-dir target --target $target --bin "$name" "$@" ;;
     esac
@@ -90,15 +93,12 @@ $list
 APPS
 # One that this list doesn't know would be missing everywhere.
 [ -z "$only" ] || [ "$only" = none ] || { echo "no version for: $only" >&2; exit 1; }
-# How much of the profile still fits, if all of them have been built now.
-case "$use" in
-    *profile-use*)
-        said= programs=
-        for name in $busy; do
-            [ "target/apps/$name.app" -nt "$begun" ] || exit 0
-            said="$said target/said-$name.txt" programs="$programs target/$target/release/$name"
-        done
-        cat $said > target/said-apps.txt
-        scripts/profile-fits.py ${LUNEO_BEAM_PROFILE_NOTE:+--note} crates/apps/profile/apps.profdata target/said-apps.txt $programs >&2 ;;
-    *) for name in $busy; do [ ! -f "target/said-$name.txt" ] || cat "target/said-$name.txt" >&2; done ;;
-esac
+# How much of the profiles still fits what has been built now.
+for name in $busy; do
+    [ "target/apps/$name.app" -nt "$begun" ] || continue
+    if [ -n "$profiles" ]; then
+        scripts/profile-fits.py ${LUNEO_BEAM_PROFILE_NOTE:+--note} "$profiles/$name/$name.profdata" "target/said-$name.txt" "target/$target/release/$name" >&2
+    else
+        cat "target/said-$name.txt" >&2
+    fi
+done
