@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boots the kernel in QEMU's Raspberry Pi 4, checks the UART log and the test pattern, then sends pictures to it.
 
-Arguments: names of single tests, e.g. pictures modes. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
+Arguments: names of single tests, e.g. pictures modes; one that there isn't is an error, with the names of all. The picture is kept in target/qemu.ppm. QEMU has no HDMI or DPI timing: this proves nothing about the signal.
 """
 import collections
 import contextlib
@@ -8629,42 +8629,11 @@ def test_output():
     assert "isn't known" in log and "PANIC" not in log
 
 
-def test_key(name):
+def make_key(name):
     for file in (f"{name}.key", f"{name}.pub"):
         (ROOT / "target" / file).unlink(missing_ok=True)
     subprocess.run([ROOT / "target/release/beam-update", "keygen", ROOT / f"target/{name}.key", ROOT / f"target/{name}.pub"],
                    check=True)
-
-
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
-                "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
-test_key("other")
-test_key("test")
-os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
-KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
-# What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "story", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
-NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
-NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
-NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
-NEEDS |= {"output": {"keys"}}
-NEEDS |= {"card_key": {"card"}}
-NEEDS |= {name: {"sticks"} for name in ("post", "sticks", "stick_disk", "housed", "bootdisk", "one_disk", "two_parts")}
-NEEDS |= {"seat": {"sticks", "sticks-trial"}}
-wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
-for name, features in KERNELS.items():
-    if name in wanted:
-        build(name, features)
-if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh"} & set(sys.argv[1:]):
-    for which in ([], ["probe"]):
-        subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
-
-
-if not sys.argv[1:] or "https" in sys.argv[1:]:
-    subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 
 
 def test_updates():
@@ -8727,6 +8696,41 @@ def test_home():
 
 
 TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
+if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
+    sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
+if forgotten := [name for name, value in list(globals().items()) if name.startswith("test_") and callable(value) and value not in TESTS]:
+    sys.exit(f"not in TESTS: {', '.join(forgotten)}")
+
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
+                "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
+make_key("other")
+make_key("test")
+os.environ["LUNEO_BEAM_UPDATE_PUB"] = str(ROOT / "target/test.pub")
+KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
+# What single tests need, if it isn't all: building takes longer than most of them.
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "shell", "story", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "keyboard", "modes", "nas", "net", "classics", "newest", "kept", "system")}
+NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
+NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
+NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
+NEEDS |= {"output": {"keys"}}
+NEEDS |= {"card_key": {"card"}}
+NEEDS |= {name: {"sticks"} for name in ("post", "sticks", "stick_disk", "housed", "bootdisk", "one_disk", "two_parts")}
+NEEDS |= {"seat": {"sticks", "sticks-trial"}}
+wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
+for name, features in KERNELS.items():
+    if name in wanted:
+        build(name, features)
+if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh"} & set(sys.argv[1:]):
+    for which in ([], ["probe"]):
+        subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
+
+
+if not sys.argv[1:] or "https" in sys.argv[1:]:
+    subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)
 
 
 def attempt(test):
