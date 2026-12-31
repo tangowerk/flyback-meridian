@@ -551,6 +551,7 @@ fn joined_and_split() {
 /// What `patch` says and makes, and `diff` for it.
 #[test]
 fn diff_and_patch() {
+    let patches = is_here("patch");
     const CHANGED: &str = "sed -e 's/apple 3/apple 4/' -e '/date/d' -e '$a\\\nfig 2 blue' fruit.txt > new.txt; seq 40 > n; sed -e '5s/$/ five/' -e '20d' -e '33i\\\nmore' n > m; ";
     let all: Vec<&'static str> = [
         // Without the lines that have the time in them.
@@ -582,16 +583,25 @@ fn diff_and_patch() {
         "diff -u n m > d; sed 's/^ 4$/  4/' d > e; patch -l n e; cmp n m; cp n o; seq 5 > p; diff -u p /dev/null | patch -E p; ls | sort",
     ]
     .into_iter()
+    .filter(|s| patches || !s.contains("patch"))
     .map(|s| &*String::leak(CHANGED.replace("\\\\", "\\") + s))
     .collect();
     same(all.leak());
 }
 
-/// Only where there is one: many computers have none by now.
+/// Many computers have no `ed` by now, and small ones no `patch`: what needs them is left out there.
+fn is_here(name: &str) -> bool {
+    let here = Command::new(name).arg("--version").stdout(Stdio::null()).status().is_ok();
+    if !here {
+        eprintln!("no {name} on this computer");
+    }
+    here
+}
+
 #[test]
 fn ed() {
-    if Command::new("ed").arg("--version").stdout(Stdio::null()).status().is_err() {
-        return eprintln!("no ed on this computer");
+    if !is_here("ed") {
+        return;
     }
     // Commands, a file and what becomes of it.
     let edits: Vec<&'static str> = [
