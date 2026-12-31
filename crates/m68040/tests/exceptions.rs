@@ -46,7 +46,8 @@ fn frames_with_an_address() {
     let zero = |c: &mut Machine| c.set_d(0, 0);
     let less = |c: &mut Machine| c.set_d(0, 0xFFFF_FFFF);
     let overflow = |c: &mut Machine| c.set_sr(0x2702);
-    let all: [(&[u16], u32, u16, &dyn Fn(&mut Machine)); 7] = [
+    type Prepare<'a> = &'a dyn Fn(&mut Machine);
+    let all: [(&[u16], u32, u16, Prepare); 7] = [
         (&[0x82C0], 5, 2, &zero),
         (&[0x4C40, 0x1001], 5, 4, &zero),
         (&[0x4180 | 0x3C, 5], 6, 4, &less),
