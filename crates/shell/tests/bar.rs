@@ -132,13 +132,14 @@ fn games() {
     d.settle();
     // The picture of the one in front stands for it.
     right(&mut d, "Galaga");
-    assert_eq!((d.marked().0, d.menu()), ("Galaga", vec!["Go on", "Save state...", "Load state...", "Back 10 seconds", "Fast forward", "Joystick in port 2", "Reset...", "End game", "List states"]));
+    assert_eq!((d.marked().0, d.menu()), ("Galaga", vec!["Go on", "Save state...", "Load state...", "Back 10 seconds", "Fast forward", "Joystick in port 2", "List states", "Reset...", "End game"]));
     act(&mut d, "Reset...");
     assert_eq!((d.world.wishes.as_slice(), d.menu().len()), (&[Wish::Show(Sheet::Reset)][..], 0));
     // Back from there one is where one was, and the joystick keeps it open.
     d.shell.reopen_bar();
     d.settle();
     assert_eq!(d.marked(), ("Galaga", "Reset..."));
+    d.press(UP);
     d.press(UP);
     d.press(ENTER);
     assert_eq!((d.world.wishes.last(), d.marked()), (Some(&Wish::SwapPorts), ("Galaga", "Joystick in port 2")));
@@ -188,7 +189,7 @@ fn over_a_game() {
     d.shell.button(Button::Down, true);
     d.shell.button(Button::Down, false);
     d.settle();
-    assert_eq!((d.marked(), d.menu().len()), (("Galaga", "Save state..."), 10));
+    assert_eq!((d.marked(), d.menu().len()), (("Galaga", "To the shell"), 10));
     d.press(UP);
     d.press(ENTER);
     assert!(!d.shell.is_bar_open() && d.world.wishes == [Wish::GoOn] && d.world.on_screen);
@@ -413,7 +414,7 @@ fn pulls_down() {
     d.shell.menu_key(false);
     d.settle();
     let menu = d.menu();
-    assert_eq!((menu[menu.len() - 2..].to_vec(), is_dim(&d)), (vec!["Pull down", "To the shell"], Some(false)));
+    assert_eq!((menu[menu.len() - 3..].to_vec(), is_dim(&d)), (vec!["Pull down", "Reset...", "End game"], Some(false)));
     act(&mut d, "Pull down");
     assert_eq!((d.world.wishes.last(), d.shell.is_bar_open(), d.world.on_screen), (Some(&Wish::Pull), false, true));
     d.shell.bar_down(Some(title(&d, "View")));

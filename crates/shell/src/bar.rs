@@ -705,6 +705,10 @@ impl Shell {
     fn fill_program(&self, l: &mut List, guest: &Guest, world: &mut dyn World) {
         let (over, menus) = (self.is_over(), world.menus());
         l.push(Sign::GoOn, "Go on".into(), "Enter", Does::GoOn);
+        if over {
+            l.wish(Sign::ToShell, "To the shell", Wish::ToShell).note = "F11".into();
+        }
+        l.rule();
         if menus.states {
             l.sheet(Sheet::SaveState);
             l.sheet(Sheet::LoadState);
@@ -714,8 +718,12 @@ impl Shell {
             let entry = l.wish(Sign::Hurry, "Fast forward", Wish::Hurry);
             (entry.note, entry.is_on) = ("Alt+End".into(), on);
         }
+        l.rule();
+        if menus.disks {
+            let inside = world.disks().and_then(|d| Some(format!("{} of {}", (*d.drives.first()?)? + 1, d.count)));
+            l.sheet(Sheet::Disks).note = inside.unwrap_or_default();
+        }
         l.sheets(Menu::Program, |s| match s {
-            Sheet::Disks => menus.disks,
             Sheet::Options => menus.options,
             Sheet::Buttons => menus.buttons,
             _ => false,
@@ -723,22 +731,21 @@ impl Shell {
         if let Some(port) = menus.port {
             l.wish(Sign::Port, &format!("Joystick in port {port}"), Wish::SwapPorts);
         }
+        if let Some(app) = menus.app.filter(|a| a.for_files) {
+            l.wish(Sign::Folder, "Other file...", Wish::Show(Sheet::Files(app.folder)));
+        }
+        if menus.states {
+            l.line(Sign::Line, "List states", format!("ls {}", quote(&format!("/{}/states", guest.folder.trim_start_matches('/')), false)));
+        }
+        if over {
+            l.pull(self.bar.pulls_down);
+        }
+        l.rule();
         if menus.states {
             l.sheet(Sheet::Reset);
         }
         let end = if menus.app.is_some() { "End app" } else { "End game" };
         if over { l.wish(Sign::End, end, Wish::End) } else { l.line(Sign::End, end, "stop".into()) };
-        l.rule();
-        if menus.states {
-            l.line(Sign::Line, "List states", format!("ls {}", quote(&format!("/{}/states", guest.folder.trim_start_matches('/')), false)));
-        }
-        if let Some(app) = menus.app.filter(|a| a.for_files) {
-            l.wish(Sign::Folder, "Other file...", Wish::Show(Sheet::Files(app.folder)));
-        }
-        if over {
-            l.pull(self.bar.pulls_down);
-            l.wish(Sign::ToShell, "To the shell", Wish::ToShell).note = "F11".into();
-        }
     }
 
     fn fill_file(&self, l: &mut List) {
