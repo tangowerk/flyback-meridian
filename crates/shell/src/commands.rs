@@ -720,11 +720,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             ctx.now(|w| w.reset()).await.map_err(|_| "reset: nothing is running")?;
             Ok(none())
         }
-        "dial" => crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last).await,
-        "telnet" => crate::call::telnet(ctx, args.flags, args.words, None).await.map(|()| none()),
+        // These are large, and every command within a command would have the room for them on its stack.
+        "dial" => Box::pin(crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last)).await,
+        "telnet" => Box::pin(crate::call::telnet(ctx, args.flags, args.words, None)).await.map(|()| none()),
         "allow" => allow(ctx, &args.texts()).await,
         "bluetooth" => Ok(say_all(crate::bluetooth::bluetooth(ctx, &args.texts()).await?)),
-        "ssh" => match crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, None).await? {
+        "ssh" => match Box::pin(crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, None)).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,
         },
