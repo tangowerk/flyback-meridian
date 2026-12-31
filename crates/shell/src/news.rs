@@ -7,6 +7,7 @@ use crate::{
     board::{AT_ONCE, BLUE, BRIGHT, Board, CYAN, DIM, GREEN, Hand, NORMAL, Row, View, YELLOW, flowed, is_escape},
     cable::Cable,
     commands::none,
+    errand::{Favour, favour},
     net::SECOND,
     notes::{self, Settings},
     parse::Word,
@@ -690,7 +691,7 @@ impl App {
         }
         loop {
             self.board.leave();
-            let done = crate::page::edit(&self.ctx, DRAFT, false).await;
+            let done = favour(&self.ctx, Favour::Edit(DRAFT.into())).await;
             self.board.take();
             done?;
             let text = notes::load(&self.ctx, DRAFT).await?.unwrap_or_default();

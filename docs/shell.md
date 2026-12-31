@@ -157,6 +157,9 @@ A game that was started has a line in the shell that says what became of it: it 
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
 states are in `/c64/states`, and `run` starts one from there.
 
+A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, and the player of [text adventures](stories.md). Nothing about them is different, and nobody is asked for
+anything. The file comes with the image and with updates, and belongs to its kernel: if it is missing, or is another one, they say so, and all else works.
+
 ## Network
 
 More about pairing, BBS systems and safety: [network.md](network.md).

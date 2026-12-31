@@ -5,7 +5,7 @@
 //! changed, and each needs one answer at most. What needs more goes in steps that are noted somewhere.
 
 use crate::{
-    End, Entry, Host, Mode, MOST_SAID, News, Next, Process, Reply, Want, errno,
+    BEAM, End, Entry, Host, MOST_BEAM, Mode, MOST_SAID, News, Next, Process, Reply, Want, errno,
     files::{Data, Kind, MOST_KEPT, Open, PIECE},
     space::Rights,
 };
@@ -156,6 +156,29 @@ impl Process {
         };
         self.registers.x[0] = answer;
         Next::Go
+    }
+
+    fn beam(&mut self, host: &mut dyn Host, says: u64, len: u64, to: u64, room: u64) -> Got {
+        let mut heard = core::mem::take(&mut self.heard);
+        if len > 0 {
+            if len > MOST_BEAM as u64 || host.spare() < 2 * MOST_BEAM {
+                return Err(errno::NOMEM.into());
+            }
+            let mut said = Vec::new();
+            if self.reply.is_none() {
+                said.resize(len as usize, 0);
+                self.space.read(host, says, &mut said)?;
+            }
+            let Reply::Beam(new) = self.asks(|| Want::Beam(said))? else { return Err(errno::INVAL.into()) };
+            heard = new;
+        }
+        let n = heard.len() as u64;
+        if n > room {
+            self.heard = heard;
+        } else {
+            self.space.write(host, to, &heard)?;
+        }
+        Ok(n)
     }
 
     fn asks(&mut self, want: impl FnOnce() -> Want) -> Got<Reply> {
@@ -331,6 +354,7 @@ impl Process {
                 self.space.write(host, a, &noise)?;
                 Ok(noise.len() as u64)
             }
+            BEAM => self.beam(host, a, b, c, d),
             291 => {
                 let facts = if c & 0x1000 != 0 && self.space.text(host, b, MOST_PATH)?.is_empty() {
                     self.facts_of(a)?

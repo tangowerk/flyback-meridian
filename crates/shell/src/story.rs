@@ -10,7 +10,7 @@ use crate::{
     path,
     safe::Writer,
     text,
-    work::{Ctx, Found, Out, Res, pause, says},
+    work::{Ctx, Found, Out, Res, idle, pause, says},
 };
 use alloc::{format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use luneo_beam_home::{Entry, Ink, Kind};
@@ -18,7 +18,7 @@ use luneo_beam_story::{Fault, Key, LARGEST, Player, THEMES, Want, story_of};
 use luneo_beam_systems::System;
 use luneo_beam_tty::{Key as Pressed, MouseAct};
 
-const FOLDER: &str = "/saves/STORY";
+pub(crate) const FOLDER: &str = "/saves/STORY";
 const COLOURS: &str = "/saves/STORY/colours.txt";
 /// The state that is kept by itself, and the ending of the others.
 const LAST: &str = "last.auto";
@@ -254,7 +254,7 @@ impl Table {
             if self.player.is_fresh() && self.player.is_waiting() && self.now() > self.used + IDLE {
                 self.keep(false).await;
             }
-            pause().await;
+            if self.player.is_waiting() { idle().await } else { pause().await }
         }
     }
 

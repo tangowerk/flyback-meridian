@@ -38,6 +38,11 @@ impl End {
     }
 }
 
+/// Whether somebody in this line writes it now.
+pub fn is_written(ctx: &Ctx, path: &str) -> bool {
+    ctx.port.borrow().writes.iter().filter_map(|w| w.upgrade()).any(|e| path::same(&e.path, path))
+}
+
 /// One after the other: free again when it was written, also if nobody waits for that any more.
 struct Turn(Rc<End>);
 
@@ -121,7 +126,7 @@ impl Writer {
         let end = End::of(ctx, to, 0, false);
         let p = String::from(to);
         // A guest's disk takes a file in one piece, or leaves it as it was.
-        let guests = ctx.now(move |w| w.guest().is_some_and(|g| path::inside(&p, &g.folder).is_some())).await;
+        let guests = ctx.now(move |w| w.guest_at().is_some_and(|folder| path::inside(&p, &folder).is_some())).await;
         let path = if (over || is_far(to)) && !guests { beside(ctx, to) } else { to.into() };
         if !(over && guests) && end.is_ok() {
             ctx.port.borrow_mut().unfinished.push(path.clone());
@@ -134,7 +139,7 @@ impl Writer {
         let mut writer = Self::on(ctx, to, over).await;
         // Not on a guest's disk, which can't have half a file.
         let p = String::from(to);
-        if !ctx.now(move |w| w.guest().is_some_and(|g| path::inside(&p, &g.folder).is_some())).await {
+        if !ctx.now(move |w| w.guest_at().is_some_and(|folder| path::inside(&p, &folder).is_some())).await {
             writer.forget();
             (writer.path, writer.at, writer.begun) = (format!("{to}.part"), from, from > 0);
             if from == 0 && ctx.look(&writer.path).await.is_ok_and(|f| f.is_some()) {
@@ -209,6 +214,12 @@ fn beside(ctx: &Ctx, to: &str) -> String {
         new = path::join(path::parent(to), &format!("{stem}.new{n}~"));
     }
     new
+}
+
+/// Whether somebody writes `to` in a file of this name, until it is whole.
+pub(crate) fn is_beside(name: &str, to: &str) -> bool {
+    let rest = path::behind(name, to).and_then(|n| n.strip_prefix(".new")).and_then(|n| n.strip_suffix('~'));
+    rest.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// A [`Writer`] that puts small pieces together, so that a card gets large ones.

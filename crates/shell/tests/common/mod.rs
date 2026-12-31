@@ -3,7 +3,8 @@
 
 use luneo_beam_home::*;
 use luneo_beam_shell::{Button, Layout, Shell};
-use std::{collections::BTreeMap, sync::Arc, task::Poll};
+use luneo_beam_shell::errand::there;
+use std::{collections::BTreeMap, sync::{Arc, mpsc::{Receiver, Sender, channel}}, task::Poll, thread::JoinHandle};
 
 pub const NOW: u64 = 1_798_416_000;
 
@@ -113,12 +114,96 @@ pub struct Fake {
     pub tools: Vec<Tool>,
     /// How they were begun, all of them.
     pub begun: Vec<process::Begin>,
+    /// The file of the shell's own commands, and whether it is Beam's. No list of a folder has it.
+    pub commands: Option<Vec<u8>>,
+    pub ours: bool,
+    /// Sees each thing that it says before the shell does, and may change it. Then it may also crash.
+    pub meddles: Option<Meddler>,
+}
+
+/// What is in Beam's own program for the shell's commands. It isn't built for the tests: what it does runs in a thread.
+const OWN: &[u8] = b"Beam's own";
+pub const COMMANDS: &str = "/apps/commands.app";
+
+pub type Meddler = Box<dyn FnMut(&mut Vec<u8>)>;
+
+struct Own {
+    /// `None`: it has ended, whether it crashed or not.
+    says: Receiver<Vec<u8>>,
+    hears: Option<Sender<Vec<u8>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct Pipe(Sender<Vec<u8>>, Receiver<Vec<u8>>, std::cell::Cell<u64>);
+
+impl there::Wire for Pipe {
+    fn exchange(&mut self, say: &[u8]) -> Option<Vec<u8>> {
+        self.0.send(say.into()).ok()?;
+        self.1.recv().ok()
+    }
+
+    /// As long as it is asked for, and not the real one: every run is the same.
+    fn micros(&self) -> u64 {
+        self.2.set(self.2.get() + 1);
+        self.2.get()
+    }
+}
+
+impl Own {
+    fn start() -> Self {
+        let ((says, said), (hears, heard)) = (channel(), channel());
+        let thread = std::thread::Builder::new().stack_size(8 << 20).spawn(move || there::run(&mut Pipe(says, heard, 0.into()))).unwrap();
+        Self { says: said, hears: Some(hears), thread: Some(thread) }
+    }
+
+    fn turn(&mut self, reply: Option<process::Reply>, asked: &mut bool, may_crash: bool) -> Option<Look> {
+        if let Some(reply) = reply {
+            let process::Reply::Beam(bytes) = reply else { panic!("{reply:?}") };
+            let _ = self.hears.as_ref().unwrap().send(bytes);
+            *asked = false;
+        }
+        if *asked {
+            return Some(Look::default());
+        }
+        Some(match self.says.recv() {
+            Ok(bytes) => {
+                *asked = true;
+                Look { want: Some(process::Want::Beam(bytes)), ..Look::default() }
+            }
+            Err(_) => {
+                let why = match self.thread.take().map(|t| t.join()) {
+                    Some(Err(why)) if !may_crash => std::panic::resume_unwind(why),
+                    went => matches!(went, Some(Err(_))).then(|| "went wrong".to_string()),
+                };
+                Look { end: Some(process::End { code: why.is_some() as i32, why }), ..Look::default() }
+            }
+        })
+    }
+}
+
+impl Drop for Own {
+    /// What it still wants to say nobody hears.
+    fn drop(&mut self) {
+        self.hears = None;
+        self.says = channel().1;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The file as an update brings it.
+pub fn commands_app() -> Vec<u8> {
+    use luneo_beam_app::{HELPER, Parts, write};
+    write(&Parts { name: "COMMANDS", title: "Commands", version: "1", code: &[0; 4], constants: OWN, needs: HELPER, ..Parts::default() }).unwrap()
 }
 
 /// A program as the kernel would run it, but it is a list of things to do: `Fake::tool`.
 pub struct Tool {
     pub id: u32,
     begin: process::Begin,
+    /// Beam's own, which is no list.
+    own: Option<Own>,
     todo: std::collections::VecDeque<String>,
     asked: bool,
     reply: Option<process::Reply>,
@@ -132,7 +217,10 @@ impl Tool {
         if word.starts_with('/') { word.into() } else { format!("{}/{word}", self.begin.folder.trim_end_matches('/')) }
     }
 
-    fn turn(&mut self) -> Option<Look> {
+    fn turn(&mut self, may_crash: bool) -> Option<Look> {
+        if let Some(own) = &mut self.own {
+            return own.turn(self.reply.take(), &mut self.asked, may_crash);
+        }
         use process::{End, Mode, News, Reply, Want};
         let out = |s: String| News::Out(s.replace("\\n", "\n").replace("\\e", "\x1b").into());
         let Some(line) = self.todo.front().cloned() else {
@@ -221,6 +309,7 @@ impl Tool {
                     Some(Reply::Came { line, data, end }) => look.news.push(out(format!("({line} {}{})\n", String::from_utf8_lossy(&data).trim_end(), if end { "end" } else { "" }))),
                     Some(Reply::Input { data, end }) => look.news.push(out(format!("<{}{}>\n", String::from_utf8_lossy(&data).trim_end(), if end { " end" } else { "" }))),
                     Some(Reply::Entry(e)) => look.news.push(out(format!("{} {:?} {}\n", e.name, e.kind, e.size))),
+                    Some(Reply::Beam(_)) => unreachable!(),
                     Some(Reply::Entries(all)) => look.news.push(out(all.iter().map(|e| format!("{}\n", e.name)).collect())),
                 }
             }
@@ -319,6 +408,9 @@ impl Fake {
             written: None,
             tools: Vec::new(),
             begun: Vec::new(),
+            commands: Some(commands_app()),
+            ours: true,
+            meddles: None,
         }
     }
 
@@ -399,6 +491,10 @@ impl Fake {
         left > 0
     }
 
+    fn own_file(&self, path: &str) -> Option<&Vec<u8>> {
+        self.commands.as_ref().filter(|_| path == COMMANDS)
+    }
+
     fn node(&self, path: &str) -> Result<&Node, Fault> {
         assert!(path.starts_with('/') && !path.contains("//") && path.split('/').all(|p| ![".", ".."].contains(&p)) && (path == "/" || !path.ends_with('/')), "{path}");
         self.nodes.get(&key(path)).ok_or(Fault::NotFound)
@@ -444,25 +540,43 @@ impl World for Fake {
         front.into_iter().chain(self.parked.iter().rev().map(|(id, name)| game(*id, name, "stored"))).chain(parts).collect()
     }
 
+    fn helper(&mut self, name: &str) -> Answer<Option<String>> {
+        slowly!(self, "helper {name}");
+        Poll::Ready(Ok(self.commands.as_ref().map(|_| format!("/apps/{name}.app"))))
+    }
+
+    fn is_ours(&mut self, name: &str, _: &[u8; 32]) -> Answer<bool> {
+        slowly!(self, "is_ours {name}");
+        Poll::Ready(Ok(self.ours))
+    }
+
     fn start_tool(&mut self, file: &Arc<Vec<u8>>, begin: &process::Begin) -> Answer<u32> {
         slowly!(self, "start");
         let text = String::from_utf8(file.to_vec()).unwrap();
         if text.contains("damaged") {
             return Poll::Ready(Err(Fault::Other("the file is damaged".into())));
         }
+        if self.tools.len() == 8 {
+            return Poll::Ready(Err(Fault::Other("too many programs run already".into())));
+        }
         let id = 1001 + self.begun.len() as u32;
         self.begun.push(begin.clone());
-        self.tools.push(Tool { id, begin: begin.clone(), todo: text.lines().skip(1).map(String::from).collect(), asked: false, reply: None, said: 0 });
-        assert!(self.tools.len() <= 8);
+        let own = (**file == OWN).then(Own::start);
+        self.tools.push(Tool { id, begin: begin.clone(), own, todo: text.lines().skip(1).map(String::from).collect(), asked: false, reply: None, said: 0 });
         Poll::Ready(Ok(id))
     }
 
     fn look_at_tool(&mut self, id: u32) -> Option<Look> {
-        self.tools.iter_mut().find(|t| t.id == id)?.turn()
+        let mut look = self.tools.iter_mut().find(|t| t.id == id)?.turn(self.meddles.is_some())?;
+        if let (Some(meddle), Some(process::Want::Beam(bytes))) = (&mut self.meddles, &mut look.want) {
+            meddle(bytes);
+        }
+        Some(look)
     }
 
     fn tell_tool(&mut self, id: u32, reply: process::Reply) {
-        let tool = self.tools.iter_mut().find(|t| t.id == id).unwrap();
+        // As in the kernel: the line may have been stopped before this came.
+        let Some(tool) = self.tools.iter_mut().find(|t| t.id == id) else { return };
         assert!(tool.asked && tool.reply.is_none(), "{reply:?}");
         tool.reply = Some(reply);
     }
@@ -499,11 +613,20 @@ impl World for Fake {
 
     fn entry(&mut self, path: &str) -> Answer<Entry> {
         slowly!(self, "entry {path}");
+        if let Some(file) = self.own_file(path) {
+            return Poll::Ready(Ok(Entry { name: "commands.app".into(), kind: Kind::File, size: file.len() as u64, time: NOW }));
+        }
         Poll::Ready(self.node(path).map(Self::to_entry))
     }
 
     fn read(&mut self, path: &str, from: u64, buffer: &mut [u8]) -> Answer<usize> {
         slowly!(self, "read {path} {from} {}", buffer.len());
+        if let Some(file) = self.own_file(path) {
+            let rest = &file[file.len().min(from as usize)..];
+            let len = rest.len().min(buffer.len());
+            buffer[..len].copy_from_slice(&rest[..len]);
+            return Poll::Ready(Ok(len));
+        }
         if self.broken.as_ref().is_some_and(|b| key(b) == key(path)) {
             return Poll::Ready(Err(Fault::Other("the card can't be read".into())));
         }

@@ -120,6 +120,8 @@ pub enum Want {
     HangUp(u32),
     /// Only time.
     Wait { us: u64 },
+    /// What one of Beam's own programs says to the shell, see `BEAM`. Nobody else gets an answer.
+    Beam(Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -137,6 +139,7 @@ pub enum Reply {
     Line(u32),
     /// The same as `Input` from a line.
     Came { line: u32, data: Vec<u8>, end: bool },
+    Beam(Vec<u8>),
 }
 
 /// How its terminal is to work.
@@ -207,6 +210,12 @@ pub enum Next {
 /// Where a program lies that is linked to a fixed address.
 pub const PLACE: u64 = (space::BASE + space::PROGRAM * space::UNIT) as u64;
 
+/// A call that Linux doesn't have, for commands of Beam in a file of their own: x0 and x1 are what it says, x2 and x3 the room for what it hears, and the answer is
+/// how long that is. If the room is too small nothing is there yet, and the same without words gives it.
+pub const BEAM: u64 = 0xBEA0;
+/// Of such a message.
+pub const MOST_BEAM: usize = 1 << 20;
+
 /// Bytes that it may say before somebody has taken them.
 const MOST_SAID: usize = 64 << 10;
 /// So many of them each thing counts that is said for itself, however short it is.
@@ -233,6 +242,8 @@ pub struct Process {
     input: VecDeque<u8>,
     input_ends: bool,
     lines: Vec<calls::Line>,
+    /// For `BEAM`: didn't fit.
+    heard: Vec<u8>,
     /// The time to wait for it is over.
     late: bool,
     /// Its files are being stored, and then it is over.
@@ -271,6 +282,7 @@ impl Process {
             input: VecDeque::new(),
             input_ends: false,
             lines: Vec::new(),
+            heard: Vec::new(),
             late: false,
             leaves: None,
             end: None,

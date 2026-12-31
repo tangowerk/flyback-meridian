@@ -16,6 +16,7 @@ scripts/damage-all.py 600 8  # looks 10 minutes on 8 processors for damaged inpu
 scripts/arm-test.sh         # translated code and the cryptography of https on a made-up ARM processor (qemu-user)
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
 scripts/stories.sh          # fetches Zork I to III for the image, and checks their sums
+scripts/programs-c.sh       # Rogue and the C compiler of the image, into target/programs; fetches what it needs, a compiler, too (git, gcc, qemu-user)
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
 scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
 scripts/app_test.py         # the way of somebody who writes an app, from the template to a file
@@ -43,6 +44,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/heap` | the kernel's memory: small blocks are found at once, however many there are |
 | `crates/modem` | the one modem of all machines: Hayes commands, the numbers of the list of `dial`, and what a call sounds like (`--example wav` writes it) |
 | `crates/shell`, `crates/remote` | the shell, and the same one over SSH with `sftp` |
+| `crates/commands` | `/apps/commands.app`: the shell's commands that aren't in the kernel, the same code as in `crates/shell`, which speaks with the shell through `errand` there |
 | `crates/sftp` | the asking side of it, for `scp` in the shell |
 | `crates/net` | connections of the shell to others: TCP, UDP, echoes, SSH |
 | `crates/smb` | storage in the network: a client for SMB, and a made-up server that does everything wrong |

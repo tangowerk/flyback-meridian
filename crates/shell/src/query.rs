@@ -87,7 +87,7 @@ pub fn whois(ctx: &Ctx, flags: &Flags, words: Vec<Word>) -> Res<Input> {
             let found = async {
                 // One out there may not send us to a device at home.
                 if !asked.is_empty() {
-                    let link = own.now(|w| w.net().link()).await;
+                    let link = own.now(|w| w.net().link_now()).await;
                     if !is_outside(find(&own, &host).await?, link.as_ref()) {
                         return Err(format!("{host} is in the network at home"));
                     }

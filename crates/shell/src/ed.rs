@@ -62,6 +62,8 @@ struct Ed {
     /// The file isn't UTF-8: each letter is one byte.
     old: bool,
     changed: bool,
+    /// What the clipboard would get now.
+    kept: String,
     /// It has said that something isn't stored.
     warned: bool,
     /// The first mistake is the end.
@@ -94,7 +96,7 @@ pub async fn ed(ctx: &Ctx, flags: Flags, file: Option<String>, input: Option<Inp
     let ctx = ctx.clone();
     let work = move |mouth| async move {
         let mut ed = Ed {
-            ctx, mouth, from, rows: Vec::new(), at: 0, bytes: 0, before: None, noted: false, marks: Default::default(), find: None, swap: None, file: None, old: false, changed: false,
+            ctx, mouth, from, rows: Vec::new(), at: 0, bytes: 0, before: None, noted: false, marks: Default::default(), find: None, swap: None, file: None, old: false, changed: false, kept: String::new(),
             warned: false, strict, quiet, prompts: prompt.is_some(), prompt, helps: person, why: String::new(), code: 0, over: false, list: None, desk: Desk::default(), pace: Pace::default(),
         };
         if person {
@@ -239,7 +241,20 @@ impl Ed {
                 self.over |= self.strict;
             }
             if self.changed && matches!(self.from, From::Person) {
-                self.ctx.port.borrow_mut().farewell = [String::from("The text wasn't stored: clip > file does it now")].into();
+                let port = &mut *self.ctx.port.borrow_mut();
+                port.farewell = [String::from("The text wasn't stored: clip > file does it now")].into();
+                // Whoever stops it doesn't lose the text.
+                let text: String = self.rows.iter().flat_map(|r| [r.as_ref(), "\n"]).collect();
+                if self.kept != text {
+                    // From the first letter on that is another one.
+                    let mut same = self.kept.bytes().zip(text.bytes()).take_while(|(a, b)| a == b).count();
+                    while !text.is_char_boundary(same) {
+                        same -= 1;
+                    }
+                    let from = port.rescue.take().map_or(same, |waits| waits.0.min(same));
+                    port.rescue = Some((from, text[from..].into()));
+                    self.kept = text;
+                }
             }
         }
         if self.code > 0 && !matches!(self.from, From::Person) {
@@ -871,13 +886,4 @@ impl Ed {
 
 fn slot(c: char) -> Option<usize> {
     c.is_ascii_lowercase().then(|| c as usize - 'a' as usize)
-}
-
-impl Drop for Ed {
-    /// Somebody has stopped it: the text isn't lost.
-    fn drop(&mut self) {
-        if self.changed && matches!(self.from, From::Person) && let Ok(mut port) = self.ctx.port.try_borrow_mut() {
-            port.clipboard = self.rows.iter().flat_map(|r| [r.as_ref(), "\n"]).take(2 * MOST_LINES).collect();
-        }
-    }
 }

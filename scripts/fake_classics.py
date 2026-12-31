@@ -368,7 +368,7 @@ class Nntp:
 
 
 class Irc:
-    """A channel #tv with ada, who answers `hello` and says some things that no terminal should get; `quit` there makes the server hang up."""
+    """A channel #tv with ada, who answers `hello` and says some things that no terminal should get; `quit` there makes the server hang up, and `later` lets it ask who is there 5 s later."""
 
     def __init__(self):
         self.said = []
@@ -408,6 +408,8 @@ class Irc:
                     line.sendall(b":x!x@h JOIN #tv\r\n\xff\xfe\x00garbage\r\n:\r\n" * 3000 + b"".join(b":n%d!x@h PRIVMSG %s :hi\r\n" % (i, nick.encode()) for i in range(100)) + b"x" * 100000 + b"\r\n:ada!a@h PRIVMSG #tv :after it\r\n")
                 elif words == "quit":
                     return
+                elif words == "later":
+                    threading.Timer(5, say, ["PING :behind"]).start()
                 elif words == "said?":
                     say(f":ada!a@h PRIVMSG {where} :" + " | ".join(self.said[-6:-1]).replace("\x01", "^"))
             elif word == "QUIT":

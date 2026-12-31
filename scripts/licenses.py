@@ -30,7 +30,7 @@ THE SOFTWARE."""
 def packages():
     """All crates of the kernel and of its helpers that aren't ours."""
     found = {}
-    for name in ("kernel", "https"):
+    for name in ("kernel", "https", "commands"):
         run = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "aarch64-unknown-none",
                               "--manifest-path", ROOT / f"crates/{name}/Cargo.toml"], check=True, stdout=subprocess.PIPE)
         data = json.loads(run.stdout)
@@ -94,6 +94,9 @@ def main():
     # Only files on the card (scripts/stories.sh).
     if not pc:
         out += ["", RULE, "Zork I, II and III (MIT) https://github.com/historicalsource", RULE, "", (ROOT / "boot/card/games/story/Zork LICENSE.txt").read_text().partition("\n\n")[2].strip()]
+        out += ["", RULE, "Rogue 5.4.4 (BSD-3-Clause), /home/bin/rogue", RULE, "", (ROOT / "vendor/rogue/LICENSE.TXT").read_text(errors="replace").strip()]
+        out += ["", RULE, "TinyCC (LGPL-2.1-or-later) https://repo.or.cz/tinycc.git, /home/bin/tcc", RULE, "", "The text of its license is on the card in /home/tools/tcc/licences and with its source, tinycc-source.tar.gz, beside each release."]
+        out += ["", RULE, "musl (MIT) https://musl.libc.org, in /home/bin/tcc, /home/bin/rogue and /home/tools/tcc", RULE, "", (ROOT / "tools/pc/musl-COPYRIGHT.txt").read_text().strip("\n")]
     # The film's data has a part by somebody else, and that one's text comes with it (scripts/film-data.sh).
     if not pc and len(sys.argv) > 2:
         out += ["", RULE, "In the music of apps/meridian.app", RULE, "", pathlib.Path(sys.argv[2]).read_text().strip()]

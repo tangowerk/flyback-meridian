@@ -1,0 +1,243 @@
+//! What the shell and its commands outside of the kernel say to each other: `Say`, and as the answer `Hear`.
+
+use super::{Favour, pack::{Bytes, Pack, Raw, enums, structs}};
+use alloc::{string::String, vec::Vec};
+use luneo_beam_home::{Cell, Cells, Entry, Fault, Ink, Letters, Line, Link, News, SocketAddrV4, Span, Stage, Way, Why, Zone};
+use luneo_beam_tty::{Held, Key, Mouse, MouseAct, MouseButton};
+
+/// Of a file, or for the network, at a time.
+pub const PIECE: usize = 512 << 10;
+
+/// So much of a text to be rescued goes with something else.
+pub const RESCUED: usize = 64 << 10;
+
+/// What a command has to do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Job {
+    pub command: String,
+    pub flags: Vec<(char, String)>,
+    /// And whether each was in quotes.
+    pub words: Vec<(String, bool)>,
+    pub folder: String,
+    pub columns: usize,
+    pub screen: bool,
+    pub elsewhere: bool,
+    pub sure: bool,
+    pub before: bool,
+    /// Something comes through the pipe, `true`: a file from its beginning.
+    pub input: Option<bool>,
+    pub reads: Vec<String>,
+    pub zone: Zone,
+}
+
+/// What a command has set in its `Port`, when it has changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    pub reading: bool,
+    pub secret: bool,
+    pub awake: bool,
+    pub open: bool,
+    /// It has the keys: 1 as a command, 2 as a story.
+    pub call: u8,
+    pub failure: Option<i32>,
+    pub reads: Vec<String>,
+    pub unfinished: Vec<String>,
+    pub farewell: Vec<String>,
+}
+
+/// In the order in which it was said.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tell {
+    More(Line),
+    Lines(Vec<Line>),
+    Status(String),
+    Question(String, Vec<String>),
+    Cells(Cells),
+    Fault(String),
+    Code(i32),
+    Bells(Vec<bool>),
+    /// For the clipboard, if it is stopped now or crashes: from this byte on it goes on so, for now to its end.
+    Rescue(usize, String),
+}
+
+/// Something of the world, or of the shell. Paths are whole ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// The first of all, with the version of whoever asks.
+    Job(u32),
+    List(String),
+    Entry(String),
+    Read { path: String, from: u64, len: usize },
+    Write { path: String, from: u64, data: Raw },
+    MakeFolder(String),
+    Remove(String),
+    Rename(String, String),
+    Replace(String, String),
+    Settle(String),
+    /// The folder of the game in front.
+    Guest,
+    Link,
+    Open(Way),
+    Stage(u32),
+    /// Sends what it can, and hears so much of what is new.
+    Turn { line: u32, out: Raw, most: usize },
+    SendTo { line: u32, to: SocketAddrV4, data: Raw },
+    Finish(u32),
+    Close(u32),
+    Favour(Favour),
+    /// More of what comes through the pipe.
+    Input,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Job(Job),
+    Entries(Result<Vec<Entry>, Fault>),
+    Entry(Result<Entry, Fault>),
+    Bytes(Result<Raw, Fault>),
+    Done(Result<(), Fault>),
+    Guest(Option<String>),
+    Link(Option<Link>),
+    Line(Result<u32, Fault>),
+    Stage(Stage),
+    Turn(usize, Vec<News>, Stage),
+    Sent(Option<u64>),
+    Favour(Result<(), String>),
+    /// `None`: that was all.
+    Input(Result<Option<Raw>, String>),
+}
+
+/// Where the command is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// At work, before it has said how it begins. `us`: nothing to do for so long, if nothing happens.
+    Works { us: u32 },
+    /// It could begin, or not. The answer comes when somebody wants to have its words.
+    Began(Result<(), String>),
+    /// Words for whoever is behind it in the pipe. `open`: the last line goes on. The same.
+    Lines { rows: Vec<Line>, open: bool },
+    Bytes { data: Raw, open: bool },
+    /// That was all.
+    Ends(Result<(), String>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Say {
+    pub tells: Vec<Tell>,
+    pub state: Option<State>,
+    /// `true`: it waits for the answer to this, and for nothing else. Otherwise that may come later.
+    pub ask: Option<(Ask, bool)>,
+    pub step: Step,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Did {
+    Key(Key, Held),
+    Mouse(Mouse),
+    /// A remote's button for going back.
+    Menu,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hear {
+    pub now: u64,
+    /// Seconds since 1970, 0: unknown.
+    pub time: u64,
+    pub asleep: bool,
+    pub screen: usize,
+    pub terminal: Option<(usize, usize)>,
+    pub did: Vec<Did>,
+    pub line: Option<String>,
+    pub answer: Option<usize>,
+    pub reply: Option<Reply>,
+}
+
+macro_rules! as_apps_say_it {
+    ($($t:ident)*) => { $(impl Pack for $t {
+        fn put(&self, out: &mut Vec<u8>) {
+            let mut one = Vec::new();
+            beam_app::answer::Answer::put(self, &mut one);
+            Raw(one).put(out);
+        }
+
+        fn get(from: &mut Bytes) -> Option<Self> {
+            beam_app::answer::Bytes::new(&Raw::get(from)?.0).whole()
+        }
+    })* };
+}
+as_apps_say_it!(Entry Fault);
+
+structs! {
+    Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone }
+    State { reading, secret, awake, open, call, failure, reads, unfinished, farewell }
+    Say { tells, state, ask, step }
+    Hear { now, time, asleep, screen, terminal, did, line, answer, reply }
+    Cell { letter, ink, paper, underline, blink }
+    Cells { columns, rows, cells, colours, border, letters, cursor, status, open }
+    Span { ink, text }
+    Link { address, prefix, router, names, mac }
+    Held { shift, ctrl, alt }
+    Mouse { row, column, act, held }
+}
+enums! {
+    Tell { 0 More(a); 1 Lines(a); 2 Status(a); 3 Question(a, b); 4 Cells(a); 5 Fault(a); 6 Code(a); 7 Bells(a); 8 Rescue(a, b); }
+    Ask {
+        0 Job(a); 1 List(a); 2 Entry(a); 3 Read { path, from, len }; 4 Write { path, from, data }; 5 MakeFolder(a); 6 Remove(a); 7 Rename(a, b); 8 Replace(a, b); 9 Settle(a); 10 Guest;
+        11 Link; 12 Open(a); 13 Stage(a); 14 Turn { line, out, most }; 15 SendTo { line, to, data }; 16 Finish(a); 17 Close(a); 18 Favour(a); 19 Input;
+    }
+    Reply {
+        0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a);
+    }
+    Step { 0 Works { us }; 1 Began(a); 2 Lines { rows, open }; 3 Bytes { data, open }; 4 Ends(a); }
+    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name }; }
+    Did { 0 Key(a, b); 1 Mouse(a); 2 Menu; }
+    Ink { 0 Shade; 1 Dim; 2 Normal; 3 Bright; }
+    Letters { 0 Ansi; 1 Petscii; 2 Topaz; }
+    Zone { 0 Utc; 1 Central; 2 Uk; 3 Fixed(a); }
+    Key {
+        0 Char(a); 1 Enter; 2 Backspace; 3 Tab; 4 Escape; 5 Up; 6 Down; 7 Left; 8 Right; 9 Home; 10 End; 11 PageUp; 12 PageDown; 13 Insert; 14 Delete; 15 F(a);
+    }
+    MouseButton { 0 Left; 1 Middle; 2 Right; }
+    MouseAct { 0 Down(a); 1 Up(a); 2 Move(a); 3 Wheel { up }; }
+    // Those that no command has here are nothing (`_`).
+    Way { 0 Tcp(a); 1 Listen(a); 2 Udp(a); 3 Tls { to, host }; 4 Private { to, host }; 5 Trust { to, host }; }
+    Stage { 0 Opening; 1 Open(a); 2 Ended(a); 3 Failed(a); }
+    Why { 0 Hops; 1 NoHost; 2 NoPort; 3 Other(a, b); }
+}
+
+impl Pack for News {
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            News::Bytes(data, is_error) => (0u8, Raw(data.clone()), *is_error).put(out),
+            News::Packet { from, data, at } => {
+                1u8.put(out);
+                (*from, Raw(data.clone()), *at).put(out);
+            }
+            News::Lost { from, number, why, at } => {
+                2u8.put(out);
+                (*from, *number).put(out);
+                (*why, *at).put(out);
+            }
+            // Only for `ping`.
+            News::Echo { .. } => 255u8.put(out),
+        }
+    }
+
+    fn get(from: &mut Bytes) -> Option<Self> {
+        Some(match u8::get(from)? {
+            0 => {
+                let (data, is_error) = <(Raw, bool)>::get(from)?;
+                News::Bytes(data.0, is_error)
+            }
+            1 => {
+                let (from, data, at) = <(SocketAddrV4, Raw, u64)>::get(from)?;
+                News::Packet { from, data: data.0, at }
+            }
+            2 => {
+                let ((ip, number), (why, at)) = <((_, _), (_, _))>::get(from)?;
+                News::Lost { from: ip, number, why, at }
+            }
+            _ => return None,
+        })
+    }
+}

@@ -91,6 +91,6 @@ impl Cable {
 
 /// Whether it is somewhere out there, and not at home.
 pub async fn is_away(ctx: &Ctx, to: SocketAddrV4) -> bool {
-    let link = ctx.now(|w| w.net().link()).await;
+    let link = ctx.now(|w| w.net().link_now()).await;
     is_outside(*to.ip(), link.as_ref())
 }

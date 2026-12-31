@@ -109,6 +109,15 @@ impl Call {
         self.did.pop_front().map(Some).or_else(|| self.takes_menu().then_some(None))
     }
 
+    pub fn has_some(&self) -> bool {
+        self.menu || !self.did.is_empty()
+    }
+
+    /// From the shell, for a command in a program of its own.
+    pub fn did(&mut self, did: Did) {
+        self.did.push_back(did);
+    }
+
     /// Whether that was asked for since the last time.
     pub fn takes_menu(&mut self) -> bool {
         core::mem::take(&mut self.menu)
