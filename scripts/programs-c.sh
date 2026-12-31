@@ -1,0 +1,25 @@
+#!/bin/sh
+# Builds the programs in C that are on the card image: Rogue (vendor/rogue) and the C compiler TinyCC (scripts/tcc). They go into target/programs/home, as
+# they are on the card, and as target/programs.zip beside a release, for cards that are there already: an update only brings the kernel and the apps.
+set -eu
+cd "$(dirname "$0")/.."
+BEAM_CC=${BEAM_CC:-$(scripts/zig.sh)}
+export BEAM_CC
+cargo build --quiet --release --locked --package luneo-beam-tool --bin beam-app
+scripts/tcc/build.sh > /dev/null
+rm -rf target/programs target/programs.zip
+mkdir -p target/programs/home/tools/rogue
+cp -r target/tcc/card/home target/programs/
+target/release/beam-app build vendor/rogue --out target/programs/home/bin/rogue > /dev/null
+cp vendor/rogue/LICENSE.TXT target/programs/home/tools/rogue/licence.txt
+for program in rogue tcc; do target/release/beam-app check "target/programs/home/bin/$program" > /dev/null; done
+# Who has built it is nobody's business.
+if grep -rlF "$HOME/" target/programs; then echo "a path of this PC is in there" >&2; exit 1; fi
+python3 - <<END
+import pathlib, zipfile
+root = pathlib.Path("target/programs")
+with zipfile.ZipFile("target/programs.zip", "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        z.writestr(zipfile.ZipInfo(str(path.relative_to(root))), path.read_bytes(), zipfile.ZIP_DEFLATED, 9)
+END
+du -sh target/programs | cut -f1

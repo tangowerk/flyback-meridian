@@ -5,8 +5,8 @@
 use crate::{
     board::{AT_ONCE, BLUE, BRIGHT, Board, CYAN, DIM, GREEN, Hand, NORMAL, PINK, Row, View, YELLOW, flowed, is_escape},
     cable::{Cable, is_away},
-    call,
-    commands::{Done, May, launch, may_replace, none, piece},
+    commands::{Done, May, may_replace, none, piece},
+    errand::{Favour, favour},
     gemini,
     net::find,
     notes,
@@ -25,6 +25,9 @@ use luneo_beam_tty::Key;
 
 /// Places to begin with, until somebody changes the list.
 const FILE: &str = places::GOPHER;
+/// Where one is while it is looked at, and how each kind begins and is called.
+pub(crate) const PICTURE: &str = "/tmp/gopher";
+pub(crate) const PICTURES: [(&[u8], &str); 5] = [(b"GIF8", "gif"), (b"\x89PNG", "png"), (b"\xFF\xD8", "jpg"), (b"BM", "bmp"), (b"FORM", "iff")];
 const PLACES: &str = "# Places for gopher, a line for each. Name: gopher://address\n\
     Floodgap, a good start: gopher://gopher.floodgap.com/\n\
     Search with Veronica-2: gopher://gopher.floodgap.com/7/v2/vs\n\
@@ -317,24 +320,18 @@ impl App {
 
     /// Beam's own app shows it, and this here waits behind it.
     async fn look(&mut self, a: &Address, from: Option<bool>) -> Res<()> {
-        const PLACE: &str = "/tmp/gopher";
-        let mut pen = Pen::on(&self.ctx, PLACE, self.ctx.look(PLACE).await?.is_some(), piece(PLACE)).await;
+        let mut pen = Pen::on(&self.ctx, PICTURE, self.ctx.look(PICTURE).await?.is_some(), piece(PICTURE)).await;
         if !self.fill(a, from, &mut pen).await? {
             return Ok(());
         }
-        let head = self.ctx.read(PLACE, 0, 12).await?;
-        let kinds: [(&[u8], &str); 5] = [(b"GIF8", "gif"), (b"\x89PNG", "png"), (b"\xFF\xD8", "jpg"), (b"BM", "bmp"), (b"FORM", "iff")];
-        let ending = kinds.iter().find(|k| head.starts_with(k.0)).ok_or("that is no picture that can be shown. S saves it")?.1;
-        let to = format!("{PLACE}.{ending}");
-        self.ctx.replace(PLACE, &to).await?;
-        let found = self.ctx.find(&to).await?;
+        let head = self.ctx.read(PICTURE, 0, 12).await?;
+        let ending = PICTURES.iter().find(|k| head.starts_with(k.0)).ok_or("that is no picture that can be shown. S saves it")?.1;
+        let to = format!("{PICTURE}.{ending}");
+        self.ctx.replace(PICTURE, &to).await?;
         self.board.leave();
-        let shown = launch(&self.ctx, found).await;
-        self.ctx.port.borrow_mut().leaving = false;
-        // From here on this only goes on once the picture isn't in front any more.
-        crate::work::pause().await;
+        let shown = favour(&self.ctx, Favour::Launch(to)).await;
         self.board.take();
-        shown.map(|_| ())
+        shown
     }
 
     async fn telnet(&mut self, a: &Address, from: Option<bool>) -> Res<()> {
@@ -342,16 +339,11 @@ impl App {
         if from == Some(true) && !is_away(&self.ctx, to).await {
             return Err(format!("a server out there leads to {}, into the network at home", a.place()));
         }
-        let name = shown(&a.selector);
-        let words = if name.is_empty() { "It is left with F9.".into() } else { format!("Log in there as {name}. It is left with F9.") };
-        if self.board.choose("Another computer", &format!("Call {} with telnet? {words}", a.place()), &["Call", "No"]).await != Some(0) {
-            return Ok(());
-        }
+        // The shell asks before it does that.
         self.board.leave();
         // Some say the port of gopher for it.
         let port = if a.port == luneo_beam_classic::gopher::PORT { 23 } else { a.port };
-        let words = [to.ip().to_string(), port.to_string()].map(|text| Word { text, quoted: true }).into();
-        let done = call::telnet(&self.ctx, Vec::new(), words, Some(&a.host)).await;
+        let done = favour(&self.ctx, Favour::Telnet { address: to.ip().to_string(), port, name: a.host.clone(), login: shown(&a.selector) }).await;
         self.board.take();
         done
     }

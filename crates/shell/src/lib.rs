@@ -25,6 +25,7 @@ mod disks;
 mod home;
 mod ed;
 mod edit;
+pub mod errand;
 mod expand;
 mod fetch;
 mod filters;
@@ -1081,7 +1082,11 @@ impl Shell {
             // Behind the question, as on every terminal.
             self.answers.add_words(job.id, words, open);
         }
-        self.port.borrow_mut().line = Some(line);
+        {
+            let mut port = self.port.borrow_mut();
+            // The next one is for somebody else, unless it asks again.
+            (port.line, port.reading) = (Some(line), false);
+        }
         self.editor.show("");
         self.leave();
         self.sync();

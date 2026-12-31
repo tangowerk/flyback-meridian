@@ -35,7 +35,7 @@ zig cc -target aarch64-linux-musl -static -pie -O2 -s hello.c -o hello
 ```
 
 Examples: [hello-c](../examples/hello-c), [hello-rust](../examples/hello-rust), [factor](../examples/factor) (words and pipes), [life](../examples/life) (the whole screen), [domain](../examples/domain) (the network),
-and [Rogue](../vendor/rogue), a game of 1980 with 30 files.
+and [Rogue](../vendor/rogue), a game of 1980 with 30 files, which is on the card image: `rogue`.
 
 ## What it is
 
@@ -117,8 +117,8 @@ int main(void) {
 
 ## A compiler on Beam itself
 
-[TinyCC](https://repo.or.cz/tinycc.git) runs in the shell, too. It is a kit of others (LGPL, with musl under the MIT licence), and not a part of Beam: `scripts/tcc/build.sh` in Beam's repository fetches it
-and makes a folder for the card, 5 MB in 230 files (needed: git, zig, `qemu-user`, and musl for ARM, on Arch the package `musl-aarch64`). Then on Beam, without a PC:
+[TinyCC](https://repo.or.cz/tinycc.git) is on the card image: `/home/bin/tcc`, with its headers and libraries in `/home/tools/tcc`, 5 MB in 230 files. It is the work of others (LGPL, with musl under the MIT licence;
+its source is beside each release). An update doesn't bring it to a card that is there already: unpack `programs.zip` of the release, then `scp -r home ADDRESS:/`. Without a PC:
 
 ```sh
 edit hello.c
@@ -126,7 +126,8 @@ tcc hello.c -o hello && ./hello
 tcc life.c -lcurses -o /home/life
 ```
 
-It needs about a fifth of a second for `hello.c` on a Pi 4. It hardly optimizes: of our two trials one was as fast as from a large compiler, the other a fifth slower. Everything on this page holds for them. `tcc -run` isn't possible here: no program may make code and run it by itself.
+It needs about a fifth of a second for `hello.c` on a Pi 4. It hardly optimizes: of our two trials one was as fast as from a large compiler, the other a fifth slower. Everything on this page holds for them. `tcc -run` isn't possible here: no program may make code and run it by itself. `n++` and `n += 1`
+on an `_Atomic` variable aren't atomic in it, `atomic_fetch_add` is.
 
 ## Trouble
 

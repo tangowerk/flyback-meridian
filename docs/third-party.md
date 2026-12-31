@@ -13,19 +13,24 @@ luneo-beam itself is GPL-3.0-only, see `LICENSE`. Only `crates/beam-app`, which 
 | Choir in the film's music | `apps/meridian.app`, whose data isn't in this repository but fetched by `scripts/film-data.sh` | Fluid (R3) General MIDI SoundFont, Frank Wen | MIT, its text is in `licenses.txt` and in `showcase.zip` |
 | All other instruments of that music | the same | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) and [VCSL](https://github.com/sgossner/VCSL), Versilian Studios | CC0-1.0 |
 | Grass, earth and rock near by in the film | the same | [ambientCG](https://ambientcg.com): Grass004, Ground037, Ground054, Rock030 | CC0-1.0 |
-| Rogue 5.4.4 | `vendor/rogue`, a program for the shell of its own, not in the kernel | Michael Toy, Ken Arnold, Glenn Wichman; Nicholas J. Kisseberth | BSD-3-Clause, its text is in `vendor/rogue/LICENSE.TXT` and in the program (`rogue -l`) |
+| Rogue 5.4.4 | `vendor/rogue`, a program for the shell of its own, not in the kernel; on the card image as `/home/bin/rogue` | Michael Toy, Ken Arnold, Glenn Wichman; Nicholas J. Kisseberth | BSD-3-Clause, its text is in `vendor/rogue/LICENSE.TXT` and in the program (`rogue -l`) |
+| TinyCC, a C compiler | only the card image: `/home/bin/tcc` and `/home/tools/tcc`, fetched and built by `scripts/tcc/build.sh` with the changes in `scripts/tcc/beam.patch` | Fabrice Bellard and [others](https://repo.or.cz/tinycc.git) | LGPL-2.1-or-later, its text is in `/home/tools/tcc/licences`; the source, with the changes, is `tinycc-source.tar.gz` beside each release |
+| musl 1.2.6, a C library, unchanged | only the card image: in `rogue` and `tcc`, and in `/home/tools/tcc`, from where `tcc` puts it into what it builds | [musl](https://musl.libc.org), Rich Felker and others | MIT, its text is in `licenses.txt` and in `/home/tools/tcc/licences` |
 | Zork I, II and III, the text adventures | only the card image: `/games/story`, fetched by `scripts/stories.sh` | Infocom; [Microsoft](https://github.com/historicalsource), which published sources and compiled files | MIT, its text is beside them and in `licenses.txt` |
 | Test programs Czech and Praxix | `crates/story/tests`, not in what is built | Amir Karger; Andrew Plotkin and Dannii Willis | Czech's own, see `crates/story/tests/README.md`; public domain |
 | Rust's own library | the kernel | The Rust Project Contributors | MIT OR Apache-2.0 |
 | The roots that https trusts | `/apps/https.app`, by the crate [webpki-roots](https://github.com/rustls/webpki-roots) | Mozilla's list | CDLA-Permissive-2.0 |
 | ring, the cryptography of https, with parts of BoringSSL, fiat-crypto and once_cell | `vendor/ring`, `/apps/https.app` | [ring](https://github.com/briansmith/ring), Brian Smith and others; the authors of BoringSSL, fiat-crypto and once_cell | Apache-2.0 AND ISC |
-| Rust crates | the kernel, `/apps/https.app` | listed one by one in `licenses.txt` | MIT, ISC, BSD-3-Clause, 0BSD, Apache-2.0 |
+| Rust crates | the kernel, `/apps/https.app`, `/apps/commands.app` | listed one by one in `licenses.txt` | MIT, ISC, BSD-3-Clause, 0BSD, Apache-2.0 |
 | Program for the Bluetooth chip | only the card image: `/system/firmware/BCM4345C0.hcd`, fetched by `scripts/sdcard.sh` | Cypress Semiconductor (Infineon), from Raspberry Pi's [bluez-firmware](https://github.com/RPi-Distro/bluez-firmware) | `LICENSE.cypress` beside it: only for use with chips of Cypress |
 | Boot firmware | only the card image | Raspberry Pi Ltd, Broadcom | `LICENCE.broadcom`: only for use with a Raspberry Pi |
 
 The weather app shows data of [Open-Meteo.com](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and names it on the screen. The radio finds
 stations with [radio-browser.info](https://www.radio-browser.info/), whose data is in the public domain. Nothing of either is in this project.
 
-`scripts/licenses.py` collects the whole texts from the crates that the kernel and the helper for https are built from. The result is `licenses.txt`, on the card (`/system/licenses`) and beside
+TinyCC brings a file with GCC's libatomic (`lib/atomic.S`, GPL-3.0-or-later with GCC's exception). It isn't in the compiler on the card: `scripts/tcc/atomic.c` is there instead.
+What `tcc` builds has musl in it (MIT) and TinyCC's own small library.
+
+`scripts/licenses.py` collects the whole texts from the crates that the kernel and its two helpers in `/apps` are built from. The result is `licenses.txt`, on the card (`/system/licenses`) and beside
 every release. A new part from elsewhere needs a line here; a crate whose license isn't known to the script, or that brings no text, stops the build
 of the image.

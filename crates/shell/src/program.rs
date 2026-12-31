@@ -58,6 +58,8 @@ pub struct Known {
     path: String,
     size: u64,
     time: u64,
+    /// Looked at and found to be Beam's own: only that may be `errand`'s.
+    ours: bool,
     file: Arc<Vec<u8>>,
 }
 
@@ -116,14 +118,23 @@ fn size(ctx: &Ctx) -> (u16, u16) {
 
 async fn read(ctx: &Ctx, path: &str) -> Res<Arc<Vec<u8>>> {
     let entry = ctx.find(path).await?.entry;
+    if let Some(file) = kept(ctx, path, &entry, false) {
+        return Ok(file);
+    }
+    let file = Arc::new(whole(ctx, path, &entry).await?);
+    keep(ctx, path, &entry, false, &file);
+    Ok(file)
+}
+
+pub(crate) fn kept(ctx: &Ctx, path: &str, entry: &Node, ours: bool) -> Option<Arc<Vec<u8>>> {
+    let port = ctx.port.borrow();
+    let is_it = |k: &&Known| k.path == path && k.ours == ours && k.size == entry.size && k.time == entry.time && entry.time > 0;
+    port.programs.iter().find(is_it).map(|k| k.file.clone())
+}
+
+pub(crate) async fn whole(ctx: &Ctx, path: &str, entry: &Node) -> Res<Vec<u8>> {
     if entry.size > process::MOST_FILE as u64 {
         return Err(format!("{}: is too large for a program", path::shown(path)));
-    }
-    {
-        let port = ctx.port.borrow();
-        if let Some(known) = port.programs.iter().find(|k| k.path == path && k.size == entry.size && k.time == entry.time && entry.time > 0) {
-            return Ok(known.file.clone());
-        }
     }
     let mut file = Vec::with_capacity(entry.size as usize);
     while (file.len() as u64) < entry.size {
@@ -133,16 +144,18 @@ async fn read(ctx: &Ctx, path: &str) -> Res<Arc<Vec<u8>>> {
         }
         file.extend(some);
     }
-    let file = Arc::new(file);
-    let mut port = ctx.port.borrow_mut();
-    port.programs.retain(|k| k.path != path);
-    if file.len() <= MOST_KEPT {
-        port.programs.push(Known { path: path.into(), size: entry.size, time: entry.time, file: file.clone() });
-    }
-    while port.programs.len() > KEPT || port.programs.iter().map(|k| k.file.len()).sum::<usize>() > MOST_KEPT {
-        port.programs.remove(0);
-    }
     Ok(file)
+}
+
+pub(crate) fn keep(ctx: &Ctx, path: &str, entry: &Node, ours: bool, file: &Arc<Vec<u8>>) {
+    let programs = &mut ctx.port.borrow_mut().programs;
+    programs.retain(|k| k.path != path);
+    if file.len() <= MOST_KEPT {
+        programs.push(Known { path: path.into(), size: entry.size, time: entry.time, ours, file: file.clone() });
+    }
+    while programs.len() > KEPT || programs.iter().map(|k| k.file.len()).sum::<usize>() > MOST_KEPT {
+        programs.remove(0);
+    }
 }
 
 /// Whatever of its words could be a path: `a.txt`, `--out=a.txt`, `-oa.txt`.
@@ -179,7 +192,7 @@ async fn surround(ctx: &Ctx, mut values: Vec<String>, own: &str, person: [bool; 
 }
 
 /// It is ended when nobody needs it any more, also when the line is stopped.
-struct Running(u32, Ctx);
+pub(crate) struct Running(pub(crate) u32, pub(crate) Ctx);
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -434,6 +447,8 @@ impl Tool {
             Want::Input { us, keys, lines } => return self.hear_all(us, keys, &lines).await,
             Want::Call { host, port, secure } => return self.call(host, port, secure).await,
             Want::Send { line, data } => return self.send(line, data).await,
+            // Only for Beam's own (errand/here.rs), whoever knows how to ask.
+            Want::Beam(_) => Reply::No(errno::NOSYS),
             Want::HangUp(line) => {
                 if let Some(i) = self.lines.iter().position(|l| l.id == line) {
                     self.lines.remove(i).wire.finish().await;
@@ -983,7 +998,7 @@ fn brief(name: &str) -> String {
 }
 
 /// In pieces: a large one would take the time of the sound.
-async fn sum(file: &[u8]) -> [u8; 32] {
+pub(crate) async fn sum(file: &[u8]) -> [u8; 32] {
     let mut sum = Sha256::new();
     for piece in file.chunks(2 * PIECE) {
         sum.update(piece);
@@ -1008,7 +1023,7 @@ pub async fn allow(ctx: &Ctx, name: &str, what: Option<Use>, may: Option<bool>) 
 }
 
 /// The path, and the same from the root of its disk on: each may be somebody's system. `/card` is there while the home is another disk.
-fn seen_from(path: &str) -> impl Iterator<Item = String> {
+pub(crate) fn seen_from(path: &str) -> impl Iterator<Item = String> {
     let path = places::plain(path);
     let mut names = path.splitn(4, '/').skip(1);
     let rest = match names.next().map(str::to_ascii_lowercase).as_deref() {
@@ -1032,7 +1047,7 @@ fn is_shut(path: &str) -> bool {
 }
 
 /// `/c64/states/1`, `/open/NAME/states/1`: these are in `/saves`.
-fn is_state(path: &str) -> bool {
+pub(crate) fn is_state(path: &str) -> bool {
     let mut names = path.split('/');
     let is_game = names.next().is_some_and(|first| if first.eq_ignore_ascii_case("open") { names.next().is_some() } else { System::of_folder(first).is_some() });
     is_game && names.next().is_some_and(|name| name.eq_ignore_ascii_case("states"))

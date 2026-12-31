@@ -1,9 +1,9 @@
 #!/bin/sh
-# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, three text adventures, the licenses and folders for games, music and pictures on one FAT32 partition.
+# Builds target/luneo-beam.img, an SD card image: firmware, config.txt, the kernel, the apps that aren't in it, three text adventures, Rogue and a C compiler, the licenses and folders for games, music and pictures on one FAT32 partition.
 # The film is in it if scripts/film-data.sh has fetched its data before, and then its package for other cards is made, too: target/showcase.zip.
 # HDMI=1 uses the HDMI port away from USB-C (default 0, next to it). START=480i60 or another mode: what the receiver shows after
 # power on, which fixes its output, too. Without it an adapter for a CRT means 576i50, and none 480p60 over HDMI.
-# Needs curl, python, mtools, dosfstools and sfdisk; no root.
+# Needs curl, python, mtools, dosfstools and sfdisk, and for the compiler git, gcc and qemu-aarch64; no root.
 set -eu
 cd "$(dirname "$0")/.."
 version=1.20260915 # tag of github.com/raspberrypi/firmware, files checked against boot/firmware.sha256
@@ -40,6 +40,8 @@ else
     echo "without the film: scripts/film-data.sh fetches its data"
 fi
 scripts/build.sh
+# Rogue and a C compiler, for the shell.
+scripts/programs-c.sh
 mkdir -p "$radio"
 while read -r _ file; do
     [ -f "$radio/$file" ] ||
@@ -65,6 +67,7 @@ mcopy -s -i "$image@@$((start * 512))" boot/card/* ::
 mcopy -i "$image@@$((start * 512))" target/stories/games/*.z3 ::/games/story/
 mmd -i "$image@@$((start * 512))" ::/apps ::/system ::/system/ssh ::/system/firmware ::/system/licenses
 mcopy -i "$image@@$((start * 512))" "$radio"/* ::/system/firmware/
+mcopy -s -D s -i "$image@@$((start * 512))" target/programs/home ::/
 for app in $apps; do
     mcopy -i "$image@@$((start * 512))" "target/apps/$app.app" ::/apps/
 done

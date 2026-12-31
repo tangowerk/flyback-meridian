@@ -157,6 +157,14 @@ A game that was started has a line in the shell that says what became of it: it 
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
 states are in `/c64/states`, and `run` starts one from there.
 
+A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, and the player of [text adventures](stories.md). Nothing about them is different, and nobody is asked for
+anything. The file comes with the image and with updates, and belongs to its kernel: if it is missing, or is another one, they say so, and all else works.
+They run as [programs](tools.md) do, so they need what those need. On a Pi with 1 GB there is no memory for them while a [recording](record.md) runs: `ed: a recording has the memory for programs`. Beside eight
+other programs there is no room for one more: `ed: too many programs run already`. Stop the recording, or one of the others, and type it again.
+
+What comes from a server can't do more than these commands need. `ed` only writes files that you name, `patch` only those that you name or that are in its folder. What Beam starts by itself (`autoexec.sh`, `bin`) and
+what games and apps keep (`/saves`, for example) is only open to `patch`, `gopher`, `gemini`, `news` and `ftp` if you name it or are in that folder. And if a server out there leads to a device in your own network, Beam asks before it goes there.
+
 ## Network
 
 More about pairing, BBS systems and safety: [network.md](network.md).

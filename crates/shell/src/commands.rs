@@ -540,10 +540,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "ed" => {
             args.at_most(1)?;
-            let file = args.words.pop().map(|w| w.text);
-            crate::ed::ed(ctx, args.flags, file, input, is_seen(ctx)).await
+            return outside(ctx, args, input).await;
         }
-        "patch" => crate::patch::patch(ctx, args.flags, args.words, input).await,
+        "patch" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
         "cmp" => {
             args.at_most(2)?;
             let mut named = Vec::new();
@@ -675,9 +674,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             return crate::scp::scp(ctx, args.flags, words, local).await;
         }
         "curl" | "wget" => return crate::fetch::start(ctx, command, args.flags, args.words.into_iter().map(|w| w.text).collect(), input).await,
-        "finger" => crate::query::finger(ctx, &args.flags, args.words),
-        "whois" => crate::query::whois(ctx, &args.flags, args.words),
-        "tftp" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return classic(ctx, args, input).await,
+        "tftp" => return Box::pin(crate::query::tftp(ctx, args.words)).await,
         "hdimage" => return hard_disk(ctx, args).await,
         "mkdir" => {
             // Whose it is and who may do what: nothing to be told here.
@@ -2323,7 +2320,7 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
     };
     if crate::story::is_one(&found) {
         // Not in this one: a command within a command would take its room on the stack as well.
-        alloc::boxed::Box::pin(crate::story::play(ctx, &found)).await?;
+        alloc::boxed::Box::pin(crate::errand::here::story(ctx, &found)).await?;
         return Ok(none());
     }
     // The file of an app: the system knows whether it is one that it can start.
@@ -2334,16 +2331,10 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
     launch(ctx, found).await
 }
 
-/// These are large. In a box, that is made in here: a script that calls itself would have all of them on the stack each time.
+/// Those that aren't in the kernel. In a box, that is made in here: a script that calls itself would have all of it on the stack each time.
 #[inline(never)]
-fn classic(ctx: &Ctx, args: Args, input: Option<Input>) -> Pin<Box<dyn Future<Output = Res<Input>> + '_>> {
-    match args.command {
-        "tftp" => Box::pin(crate::query::tftp(ctx, args.words)),
-        "irc" => Box::pin(crate::irc::irc(ctx, args.flags, args.words)),
-        "news" => Box::pin(crate::news::news(ctx, args.flags, args.words)),
-        "gopher" | "gemini" => Box::pin(crate::gopher::gopher(ctx, args.command, args.flags, args.words)),
-        _ => Box::pin(crate::ftp::ftp(ctx, args.flags, args.words, input)),
-    }
+fn outside(ctx: &Ctx, args: Args, input: Option<Input>) -> Pin<Box<dyn Future<Output = Res<Input>> + '_>> {
+    Box::pin(crate::errand::here::run(ctx, args.command, args.flags, args.words, input))
 }
 
 /// A game or a state, in front of everything.

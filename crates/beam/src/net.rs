@@ -109,6 +109,10 @@ pub use beam_app::Calling;
 pub trait Net {
     /// `None` without a cable or an address.
     fn link(&self) -> Option<Link>;
+    /// The same for whoever may have to ask somebody first.
+    fn link_now(&mut self) -> Option<Link> {
+        self.link()
+    }
     /// Fails at once for what can never work: no network, no route, a port that is taken, too many lines.
     fn open(&mut self, way: Way) -> Result<LineId, Fault>;
     fn stage(&mut self, line: LineId) -> Stage;
@@ -119,6 +123,12 @@ pub trait Net {
     /// Asks for an echo of so many bytes, `PACKET` at most. The answer has the same number.
     fn echo(&mut self, line: LineId, to: Ipv4Addr, number: u16, bytes: usize, hops: Option<u8>) -> Option<u64>;
     fn news(&mut self, line: LineId) -> Option<News>;
+    /// All of it in one: `send`, so much of the `news`, and the `stage` after that.
+    fn turn(&mut self, line: LineId, out: &[u8], most: usize) -> (usize, Vec<News>, Stage) {
+        let sent = if out.is_empty() { 0 } else { self.send(line, out) };
+        let news = core::iter::from_fn(|| self.news(line)).take(most).collect();
+        (sent, news, self.stage(line))
+    }
     /// No more from here, once all that was sent is out; the other side may go on.
     fn finish(&mut self, line: LineId);
     fn answer(&mut self, line: LineId, reply: Reply);

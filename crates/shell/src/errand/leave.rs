@@ -1,0 +1,409 @@
+//! What a command outside of the kernel may do: what its own code needs, and no more. Most of them read what strangers write, and whoever found a hole
+//! there would speak with the shell in its place. With whom it may speak is in `ways`.
+
+use super::{Favour, STORY, talk::{Job, State, Tell}};
+use crate::{gopher::PICTURE, path, program::{is_state, seen_from}, safe, work::Port};
+use alloc::{collections::VecDeque, format, string::String, vec::Vec};
+use beam_app::reach;
+use luneo_beam_classic::ftp::Address;
+use luneo_beam_home::{Fault, Way, places};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    /// Whether it is there.
+    Look,
+    Read,
+    /// A folder, if there is none.
+    Folder,
+    Write,
+    /// It is gone from there. Never a folder: `here` looks.
+    Remove,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// `ed`: the files that a person names, and nothing else.
+    Edits,
+    /// `patch`: these, and what is below its folder.
+    Patches,
+    /// These only ask somebody.
+    Asks,
+    /// Keeps its own files.
+    Own,
+    /// And saves something where a person wants to have it. Its own code asks for the place, so that isn't known here.
+    Saves,
+    /// Brings and takes any file.
+    Carries,
+}
+
+pub struct Leave {
+    command: &'static str,
+    kind: Kind,
+    own: &'static [&'static str],
+    /// What the line that began it names, or is in.
+    named: Vec<String>,
+    /// And what was typed or came through the pipe since.
+    said: VecDeque<String>,
+    /// Where `patch` is at work.
+    folder: String,
+    /// Of a script for `ed`: a line that goes on in the next piece.
+    rest: String,
+}
+
+const MOST_SAID: usize = 4096;
+/// No disk takes a longer path.
+const LONGEST: usize = 1024;
+
+impl Leave {
+    pub fn new(command: &'static str, job: &Job) -> Self {
+        let (kind, own): (_, &[&str]) = match command {
+            "ed" => (Kind::Edits, &[]),
+            "patch" => (Kind::Patches, &[]),
+            "gopher" | "gemini" => (Kind::Saves, &[places::GOPHER, places::GEMINI]),
+            "news" => (Kind::Saves, &[places::NEWS, places::NEWS_READ, places::NEWS_DRAFT]),
+            "ftp" => (Kind::Carries, &[]),
+            "irc" => (Kind::Own, &[places::IRC]),
+            STORY => (Kind::Own, &[crate::story::FOLDER]),
+            _ => (Kind::Asks, &[]),
+        };
+        let folder = job.flags.iter().rfind(|f| kind == Kind::Patches && f.0 == 'd').map_or_else(|| job.folder.clone(), |f| path::whole(&job.folder, &f.1));
+        let words = job.flags.iter().filter(|f| kind != Kind::Patches || f.0 == 'o').map(|f| &f.1).chain(job.words.iter().map(|w| &w.0));
+        let mut named: Vec<String> = words.map(|w| path::whole(&job.folder, w)).collect();
+        if kind == Kind::Carries {
+            // In an address the name may be written in another way.
+            named.extend(job.words.iter().filter_map(|w| Address::parse(&w.0).ok()).map(|a| path::whole("/", &a.path)));
+        }
+        if !matches!(kind, Kind::Edits | Kind::Patches) {
+            named.push(job.folder.clone());
+        }
+        Self { command, kind, own, named, said: VecDeque::new(), folder, rest: String::new() }
+    }
+
+    fn is_named(&self, is: impl Fn(&str) -> bool) -> bool {
+        self.named.iter().chain(&self.said).any(|n| is(n))
+    }
+
+    fn says(&mut self, name: String) {
+        if self.said.len() == MOST_SAID {
+            self.said.pop_front();
+        }
+        self.said.push_back(name);
+    }
+
+    /// A person has typed this for it.
+    pub fn typed(&mut self, folder: &str, line: &str) {
+        if self.kind == Kind::Edits {
+            if let Some(name) = name_for_ed(line) {
+                self.says(path::whole(folder, name));
+            }
+            return;
+        }
+        let bare = |w: &str| path::whole(folder, w.trim_matches(['"', '\'']));
+        let words: Vec<String> = line.split_whitespace().take(16).map(bare).chain(line.trim().split_once(' ').map(|l| bare(l.1.trim()))).collect();
+        words.into_iter().for_each(|w| self.says(w));
+    }
+
+    /// This has come through the pipe: for `ed` that is what a person could type.
+    pub fn piped(&mut self, folder: &str, data: &[u8]) {
+        if self.kind != Kind::Edits {
+            return;
+        }
+        for line in data.split_inclusive(|b| *b == b'\n') {
+            // Most of them are text: that is seen without a copy.
+            let is_whole = line.ends_with(b"\n");
+            let first = line.iter().find(|b| !b.is_ascii_digit() && !b" \t.$%,;+-^".contains(b));
+            if self.rest.is_empty() && is_whole && !first.is_some_and(|b| b"wWreEfgv/?'".contains(b)) {
+                continue;
+            }
+            let room = (2 * LONGEST).saturating_sub(self.rest.len());
+            self.rest += &crate::text::decode(&line[..line.len().min(room)]);
+            if is_whole {
+                let line = core::mem::take(&mut self.rest);
+                if let Some(name) = name_for_ed(line.trim_end_matches('\n')) {
+                    self.says(path::whole(folder, name));
+                }
+            }
+        }
+    }
+
+    /// A file that was looked for is there under this name: a FAT disk has two for some.
+    pub fn is_there_as(&mut self, path: &str, name: &str) {
+        if self.kind == Kind::Edits && !path::same(path::name(path), name) && self.is_named(|n| path::same(n, path)) {
+            self.says(path::join(path::parent(path), name));
+        }
+    }
+
+    pub fn is_own(&self, path: &str) -> bool {
+        !reach::is_short(path) && self.own.iter().any(|own| path::inside(path, own).is_some() || is_beside(path, own))
+    }
+
+    /// Not all it has written: that may have been there before.
+    fn is_scratch(&self, path: &str) -> bool {
+        let is_picture = || path::behind(path, PICTURE).is_some_and(|rest| rest.is_empty() || rest.strip_prefix('.').is_some_and(|ending| crate::gopher::PICTURES.iter().any(|p| p.1 == ending)));
+        matches!(self.command, "gopher" | "gemini") && (is_picture() || is_beside(path, PICTURE))
+    }
+
+    /// Whether something may be written there.
+    fn is_open(&self, path: &str) -> bool {
+        let called = |path: &str| self.is_named(|n| path::same(n, path) || is_beside(path, n));
+        match self.kind {
+            Kind::Edits => called(path),
+            Kind::Patches => {
+                let before = [".orig", ".rej"].iter().find_map(|e| path.strip_suffix(e).or_else(|| path.rsplit_once(".new").and_then(|p| p.0.strip_suffix(e))));
+                let is_below = path::inside(path, &self.folder).is_some_and(|rest| !rest.is_empty()) && !is_beams(path) && !reach::is_short(path);
+                called(path) || before.is_some_and(called) || is_below && (!is_kept(path) || is_kept(&self.folder))
+            }
+            Kind::Asks | Kind::Own => false,
+            Kind::Saves | Kind::Carries => !is_beams(path) && !reach::is_short(path) && !leads(path) && self.may_touch(path),
+        }
+    }
+
+    /// What Beam starts, or a game or an app keeps, is only for a person who names it, or is there.
+    fn may_touch(&self, path: &str) -> bool {
+        !is_kept(path) || self.is_named(|n| is_kept(n) && path::inside(path, n).is_some())
+    }
+
+    fn no(&self, path: &str) -> Fault {
+        let more = match self.kind {
+            Kind::Edits | Kind::Patches | Kind::Saves | Kind::Carries if starts(path) => "may not write there, as Beam starts what is there",
+            Kind::Patches | Kind::Saves | Kind::Carries if is_kept(path) => "may not write there, as a game or an app keeps it",
+            _ => return Fault::Other(format!("{} has no business there", self.command)),
+        };
+        Fault::Other(match self.kind {
+            Kind::Edits | Kind::Patches => format!("{} {more}, unless you name the file", self.command),
+            _ => format!("{} {more}: save it elsewhere, and cp brings it there", self.command),
+        })
+    }
+
+    /// Why not, if not.
+    pub fn file(&self, path: &str, deed: Deed, made: &Made) -> Result<(), Fault> {
+        if path.len() > LONGEST || path::whole("/", path) != path {
+            return Err(Fault::NotFound);
+        }
+        let on_the_way = || self.own.iter().any(|own| path::inside(own, path).is_some());
+        let may = self.is_own(path) || match (self.kind, deed) {
+            (Kind::Edits | Kind::Patches, Deed::Look | Deed::Read) => true,
+            (Kind::Edits, Deed::Folder) | (Kind::Asks, _) => false,
+            (Kind::Edits | Kind::Patches, _) => self.is_open(path),
+            (Kind::Own | Kind::Saves, Deed::Look | Deed::Folder) if on_the_way() => true,
+            // Somebody has started it with this file.
+            (Kind::Own, Deed::Look | Deed::Read) => self.command == STORY && self.named.first().is_some_and(|n| path::same(n, path)),
+            (Kind::Own, _) | (_, Deed::Folder) => false,
+            (Kind::Saves | Kind::Carries, Deed::Look) => !is_beams(path),
+            (Kind::Saves, Deed::Read) => self.is_scratch(path),
+            (Kind::Carries, Deed::Read) => !is_beams(path) && self.may_touch(path),
+            (Kind::Saves | Kind::Carries, Deed::Write) => self.is_open(path),
+            (Kind::Saves | Kind::Carries, Deed::Remove) => self.is_open(path) && (made.has(path) || self.is_scratch(path) || self.kind == Kind::Carries && path.ends_with(".part")),
+        };
+        if may { Ok(()) } else { Err(self.no(path)) }
+    }
+
+    /// Whether one takes the place of the other: only what was written beside it for that.
+    pub fn replaces(&self, from: &str, to: &str, made: &Made) -> Result<(), Fault> {
+        let is_its = is_beside(from, to) || self.is_scratch(from) && self.is_scratch(to) || self.kind == Kind::Carries && is_part(from, to);
+        self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if is_its { Ok(()) } else { Err(self.no(from)) })
+    }
+
+    /// `reget` goes on with a file that somebody else has begun.
+    pub fn renames(&self, from: &str, to: &str, made: &Made) -> Result<(), Fault> {
+        let is_called = || self.is_named(|n| path::same(path::name(n), path::name(from)));
+        self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if self.kind == Kind::Carries && is_part(to, from) && is_called() { Ok(()) } else { Err(self.no(from)) })
+    }
+
+    pub fn way(&self, way: &Way) -> bool {
+        match way {
+            _ if matches!(self.kind, Kind::Edits | Kind::Patches) || self.command == STORY => false,
+            // Names of computers.
+            Way::Udp(None) | Way::Tcp(_) => true,
+            Way::Trust { .. } => matches!(self.command, "gopher" | "gemini"),
+            Way::Private { .. } => matches!(self.command, "news" | "irc" | "ftp"),
+            _ => false,
+        }
+    }
+
+    /// Whether it may lead somewhere at home that nobody has named, once a person agrees. Whoever only asks one server never does.
+    pub fn may_ask(&self) -> bool {
+        self.kind != Kind::Asks
+    }
+
+    pub fn favour(&self, what: &Favour) -> bool {
+        match (self.command, what) {
+            ("news", Favour::Edit(path)) => path == places::NEWS_DRAFT,
+            // A picture, and never what else is there.
+            ("gopher" | "gemini", Favour::Launch(path)) => path.starts_with(PICTURE) && path != PICTURE && !path.ends_with('~') && self.is_scratch(path),
+            ("gopher" | "gemini", Favour::Telnet { .. }) => true,
+            _ => false,
+        }
+    }
+
+    /// With the whole screen, and the keys.
+    fn has_screen(&self) -> bool {
+        matches!(self.command, "gopher" | "gemini" | "news" | "irc" | STORY)
+    }
+
+    pub fn tell(&self, tell: &Tell) -> bool {
+        match tell {
+            Tell::Cells(_) => self.has_screen(),
+            Tell::Rescue(..) => self.command == "ed",
+            Tell::Bells(_) => self.command == STORY,
+            Tell::Question(..) => matches!(self.kind, Kind::Saves | Kind::Carries),
+            _ => true,
+        }
+    }
+
+    pub fn state(&self, state: &State) -> bool {
+        let call = match state.call {
+            0 => true,
+            1 => self.has_screen() && self.command != STORY,
+            2 => self.command == STORY,
+            _ => false,
+        };
+        call && (!state.awake || self.command == "irc") && (!state.secret || self.command == "ftp") && (!state.reading || matches!(self.command, "ed" | "ftp"))
+            && (state.farewell.is_empty() && !state.has_read || self.command == "ed") && (state.failure.is_none() || self.command == "ftp")
+    }
+}
+
+/// What a command has written. The shell removes it if the command is stopped in the middle of it.
+#[derive(Default)]
+pub struct Made {
+    /// Files that weren't there before.
+    files: Vec<String>,
+    /// Where it wrote last, and up to where.
+    last: Option<(String, u64)>,
+    /// What it calls unfinished, and what of that the shell knows.
+    pub wanted: Vec<String>,
+    known: Vec<String>,
+}
+
+/// More than it has open at a time: whole ones it needs no more.
+const MOST_MADE: usize = 64;
+
+impl Made {
+    fn has(&self, path: &str) -> bool {
+        self.files.iter().any(|m| path::same(m, path))
+    }
+
+    pub fn ends_at(&self, path: &str, at: u64) -> bool {
+        self.last.as_ref().is_some_and(|l| l.1 == at && path::same(&l.0, path))
+    }
+
+    /// `is_new`: there was no such file.
+    pub fn begins(&mut self, path: &str, is_new: bool) {
+        // Nobody else gives such names: what has one was left when the power went.
+        if (is_new || safe::is_new(path::name(path))) && !self.has(path) {
+            if self.files.len() == MOST_MADE {
+                self.files.remove(0);
+            }
+            self.files.push(path.into());
+        }
+    }
+
+    pub fn wrote(&mut self, path: &str, to: u64) {
+        self.last = Some((path.into(), to));
+    }
+
+    pub fn ends_nowhere(&mut self) {
+        self.last = None;
+    }
+
+    /// It isn't there any more.
+    pub fn is_gone(&mut self, path: &str) {
+        self.files.retain(|m| !path::same(m, path));
+        self.last = None;
+    }
+
+    pub fn tell(&mut self, port: &mut Port) {
+        port.unfinished.retain(|p| !self.known.contains(p));
+        self.known = self.wanted.iter().filter(|p| self.has(p)).cloned().collect();
+        port.unfinished.extend(self.known.iter().cloned());
+    }
+}
+
+/// Whether `path` is what is written for `to` until it is whole.
+fn is_beside(path: &str, to: &str) -> bool {
+    path::same(path::parent(path), path::parent(to)) && safe::is_beside(path::name(path), path::name(to))
+}
+
+fn is_part(path: &str, to: &str) -> bool {
+    path::behind(path, to) == Some(".part")
+}
+
+fn is_beams(path: &str) -> bool {
+    seen_from(path).any(|p| places::is_ours(&p))
+}
+
+/// Whether Beam or the Pi starts or loads by itself what is there.
+fn starts(path: &str) -> bool {
+    seen_from(path).any(|path| {
+        let root = path.trim_matches('/');
+        let is_first = !root.contains('/') && (places::is_vital(root) || places::is_inner(root) && !path::same(&path, places::TMP) || places::is_firmware(root));
+        is_first || path::inside(&path, "/overlays").is_some() || [places::AUTOEXEC, places::BIN, places::OLD_BIN, "/apps"].iter().any(|p| path::inside(&path, p).is_some())
+    })
+}
+
+/// A folder in which one of these is: whoever moved it would move that.
+fn leads(path: &str) -> bool {
+    seen_from(path).any(|path| [places::AUTOEXEC, places::BIN].iter().any(|p| path::inside(p, &path).is_some_and(|rest| !rest.is_empty())))
+}
+
+/// That, and what games and apps keep.
+fn is_kept(path: &str) -> bool {
+    starts(path) || seen_from(path).any(|path| !reach::is_open(&path, false) || is_state(path.trim_matches('/')))
+}
+
+/// The file that a line for `ed` names: `w name`, `1,5w name`, `/x/;+3W name`, `g/x/w name`. A line of a text may look the same, and that is no harm.
+fn name_for_ed(line: &str) -> Option<&str> {
+    /// Behind `/this/`.
+    fn behind(text: &str) -> Option<&str> {
+        let sign = text.chars().next()?;
+        let mut escaped = false;
+        let end = text.char_indices().skip(1).find(|(_, c)| {
+            let is_end = *c == sign && !escaped;
+            escaped = *c == '\\' && !escaped;
+            is_end
+        })?;
+        Some(&text[end.0 + sign.len_utf8()..])
+    }
+    fn command(mut text: &str) -> Option<&str> {
+        loop {
+            text = text.trim_start_matches(|c: char| c.is_ascii_digit() || c.is_whitespace() || ".$%,;+-^".contains(c));
+            text = match text.chars().next()? {
+                '\'' => text.char_indices().nth(2).map(|(i, _)| &text[i..])?,
+                '/' | '?' => behind(text)?,
+                _ => return Some(text),
+            };
+        }
+    }
+    let mut text = command(line)?;
+    if let Some(rest) = text.strip_prefix(['g', 'v']) {
+        text = command(behind(rest)?)?;
+    }
+    let rest = text.strip_prefix(['w', 'W', 'r', 'e', 'E', 'f'])?;
+    let name = rest.strip_prefix('q').unwrap_or(rest);
+    Some(name.trim()).filter(|n| !n.is_empty() && name.starts_with(char::is_whitespace) && n.len() <= LONGEST)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_for_ed() {
+        for (line, name) in [
+            ("w my file", Some("my file")), ("1,5w a", Some("a")), ("  $ W a.txt ", Some("a.txt")), ("/a w b/,/x\\/y/+3w c", Some("c")), ("'a,'bw d", Some("d")), ("wq e", Some("e")), ("g/x/w f", Some("f")), ("v,x,.w f", Some("f")),
+            ("e g", Some("g")), ("f h", Some("h")), ("r i", Some("i")), ("w", None), ("wq", None), ("were here", None), ("", None), ("a", None), ("/w a", None), ("'", None), ("g", None), ("ö w x", None),
+        ] {
+            assert_eq!(name_for_ed(line), name, "{line}");
+        }
+    }
+
+    #[test]
+    fn what_is_kept() {
+        for (path, kept, way) in [
+            ("/home/autoexec.sh", true, false), ("/home", false, true), ("/", false, true), ("/card/home", false, true), ("/usb/1/home", false, true), ("/home/bin", true, false), ("/home/bin/x", true, false), ("/home/binary", false, false),
+            ("/saves", true, false), ("/usb/1/saves/C64/a", true, false), ("/home/apps/x", true, false), ("/c64/states/1", true, false), ("/games/a", false, false), ("/tmp/a", false, false), ("/home/a.txt", false, false),
+        ] {
+            assert_eq!((is_kept(path), leads(path)), (kept, way), "{path}");
+        }
+    }
+}

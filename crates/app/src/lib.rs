@@ -55,7 +55,9 @@ pub const SECURE: u32 = 1 << 6;
 /// The same: a modem in it dials (`Wish::Dial`).
 pub const DIAL: u32 = 1 << 7;
 /// The files of helpers, which lie beside those of the apps and come with a kernel and with updates as they do.
-pub const HELPERS: [&str; 1] = ["https"];
+pub const HELPERS: [&str; 2] = ["https", COMMANDS];
+/// The one that isn't loaded like an app: its constants are a program for the shell (crates/process), which has the commands that aren't in the kernel.
+pub const COMMANDS: &str = "commands";
 /// What a helper has, from `BASE` on as well: at the end a block for what it is asked, one that isn't there, and one for its stack.
 pub const HELPER_ROOM: usize = 16 << 20;
 /// Its heap ends here.

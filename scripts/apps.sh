@@ -31,14 +31,15 @@ mac 0.1
 radio 1.0 small
 weather 1.0 small
 https 1.0
+commands 1.0
 meridian 1.0'
 app() {
     name=$1 version=$2 needs=$3
     shift 3
-    if [ "$name" = https ]; then
-        helper https "$version" target/apps
-        return
-    fi
+    case "$name" in https | commands)
+        helper "$name" "$version" target/apps
+        return ;;
+    esac
     case " $busy " in
         *" $name "*)
             # The names of functions as in the profile, and the level that it was made with.
@@ -48,7 +49,7 @@ app() {
     esac
     cargo run --quiet --release -p luneo-beam-emu-check --example app -- "$name" "$version" "$build" "target/$target/release/$name" "target/apps/$name.app" ${LUNEO_BEAM_DATA:+$(ls "$LUNEO_BEAM_DATA/$name.bin" 2>/dev/null)} $needs
 }
-# A helper isn't an app: crates/NAME, a folder for the file, features. It has parts in C and assembler (vendor/ring).
+# A helper isn't an app: crates/NAME, a folder for the file, features. The one for https has parts in C and assembler (vendor/ring).
 helper() {
     name=$1 version=$2 to=$3
     shift 3

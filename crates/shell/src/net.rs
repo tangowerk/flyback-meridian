@@ -43,6 +43,10 @@ pub struct Wire {
 }
 
 impl Wire {
+    pub fn id(&self) -> LineId {
+        self.held.0
+    }
+
     pub async fn open(ctx: &Ctx, way: Way) -> Res<Self> {
         let hung = ctx.port.borrow().hung.clone();
         // It is held from the first moment on: the command may be stopped before it hears of it.
@@ -58,12 +62,7 @@ impl Wire {
     /// The same, but it takes no more than so many of them.
     pub async fn turn_with(&self, out: Vec<u8>, most: usize) -> (usize, Vec<News>, Stage) {
         let id = self.held.0;
-        self.ctx.now(move |w| {
-            let net = w.net();
-            let sent = if out.is_empty() { 0 } else { net.send(id, &out) };
-            let news = core::iter::from_fn(|| net.news(id)).take(most).collect();
-            (sent, news, net.stage(id))
-        }).await
+        self.ctx.now(move |w| w.net().turn(id, &out, most)).await
     }
 
     /// Waits for news until this time. An error if none can come any more.
@@ -237,7 +236,7 @@ fn ms(us: u64) -> String {
 }
 
 async fn link(ctx: &Ctx) -> Res<Link> {
-    ctx.now(|w| w.net().link()).await.ok_or_else(|| "no network yet".into())
+    ctx.now(|w| w.net().link_now()).await.ok_or_else(|| "no network yet".into())
 }
 
 /// Asks one server. The answer, how long it took, and how many bytes it has.

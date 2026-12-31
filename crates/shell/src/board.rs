@@ -6,7 +6,7 @@ use crate::{
     call::{Call, Did},
     net::SECOND,
     path,
-    work::{Ctx, Out, Res, pause},
+    work::{Ctx, Out, Res, idle, pause},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 use core::{future::Future, pin::pin, task::Poll};
@@ -72,6 +72,17 @@ impl Board {
         board.take();
         board.fit();
         Ok(board)
+    }
+
+    /// For one question over what another one has drawn. That may be a program that lies: if its size isn't one of ours, the question has an empty screen.
+    pub fn over(ctx: &Ctx, cells: &Cells) -> Self {
+        let mut board = Self { ctx: ctx.clone(), columns: cells.columns, rows: cells.rows, letters: Some(cells.columns).filter(|c| [40, 80].contains(c)), cells: cells.cells.clone(), cursor: None, drawn: 0, waits: None };
+        board.take();
+        board.fit();
+        if board.cells.len() != board.columns * board.rows {
+            board.clear();
+        }
+        board
     }
 
     /// Has the keys, also again after somebody else had them.
@@ -220,7 +231,7 @@ impl Board {
             if let Some(hand) = self.hand() {
                 return hand;
             }
-            pause().await;
+            idle().await;
         }
     }
 

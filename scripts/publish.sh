@@ -13,6 +13,8 @@ gh release download "$tag" --repo $repo --dir "$dir"
 (cd "$dir" && sha256sum --quiet -c sha256sums.txt)
 # Before anything is signed.
 scripts/showcase-check.py "$dir/showcase.zip" "$tag"
+scripts/programs-check.py "$dir/programs.zip"
+[ -s "$dir/tinycc-source.tar.gz" ] || { echo "the source of TinyCC is missing, which its licence wants beside it" >&2; exit 1; }
 apps=target/apps-$tag
 rm -rf "$apps"
 python3 -m zipfile -e "$dir/apps.zip" "$apps"

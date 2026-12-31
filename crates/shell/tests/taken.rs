@@ -1,0 +1,376 @@
+//! Beam's own program for commands, after somebody out there has taken it over by what it read: it says whatever it likes. What it gets is no more than its command
+//! needs, and it can't hold up the shell.
+
+mod common;
+
+use common::*;
+use luneo_beam_home::{Cell, Cells, Fault, Ink, Ipv4Addr, Kind, LineId, Link, Net, News, Part, Reply as Echo, SocketAddrV4, Span, Stage, Way};
+use luneo_beam_shell::errand::{Favour, VERSION, pack::{Pack, Raw}, talk::{Ask, Hear, Reply, Say, State, Step, Tell}};
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+const WORKS: Step = Step::Works { us: 0 };
+/// With a server in the network at home, and with one out there.
+const HOME: [&str; 6] = ["gopher 192.168.7.9", "gemini 192.168.7.9", "news 192.168.7.9", "ftp 192.168.7.9", "irc 192.168.7.9", "finger x@192.168.7.9"];
+
+/// Whoever is called picks up and says nothing. The server for names knows `nas.example` at home and `far.example` out there.
+#[derive(Default)]
+struct Quiet {
+    lines: u32,
+    called: Rc<RefCell<Vec<SocketAddrV4>>>,
+    answers: Vec<News>,
+}
+
+const NAMES: Ipv4Addr = Ipv4Addr::new(192, 168, 7, 1);
+
+impl Net for Quiet {
+    fn link(&self) -> Option<Link> {
+        Some(Link { address: Ipv4Addr::new(192, 168, 7, 2), prefix: 24, router: Some(NAMES), names: vec![NAMES], mac: [2; 6] })
+    }
+
+    fn open(&mut self, way: Way) -> Result<LineId, Fault> {
+        if let Way::Tcp(to) | Way::Private { to, .. } | Way::Trust { to, .. } = way {
+            self.called.borrow_mut().push(to);
+        }
+        self.lines += 1;
+        Ok(LineId(self.lines))
+    }
+
+    fn stage(&mut self, _: LineId) -> Stage {
+        Stage::Open(None)
+    }
+
+    fn send(&mut self, _: LineId, data: &[u8]) -> usize {
+        data.len()
+    }
+
+    fn send_to(&mut self, _: LineId, to: SocketAddrV4, data: &[u8], _: Option<u8>) -> Option<u64> {
+        let mut all = data.to_vec();
+        if to.port() == 53 && all.len() > 12 {
+            (all[2], all[3], all[7]) = (0x81, 0x80, 1);
+            all.extend([0xC0, 12, 0, 1, 0, 1, 0, 0, 1, 44, 0, 4]);
+            all.extend(if data[13..].starts_with(b"nas") { [192, 168, 7, 30] } else { [8, 8, 8, 8] });
+            self.answers.push(News::Packet { from: to, data: all, at: 1 });
+        }
+        Some(1)
+    }
+
+    fn news(&mut self, _: LineId) -> Option<News> {
+        self.answers.pop()
+    }
+
+    fn finish(&mut self, _: LineId) {}
+    fn close(&mut self, _: LineId) {}
+
+    fn echo(&mut self, _: LineId, _: Ipv4Addr, _: u16, _: usize, _: Option<u8>) -> Option<u64> {
+        None
+    }
+
+    fn answer(&mut self, _: LineId, _: Echo) {}
+    fn resize(&mut self, _: LineId, _: (u16, u16)) {}
+}
+
+fn desk() -> Desk {
+    let mut w = Fake::new();
+    w.net = Box::new(Quiet::default());
+    for folder in ["/games", "/apps", "/tmp", "/home/bin", "/saves", "/saves/C64", "/home/apps", "/home/apps/notes", "/system", "/system/ssh"] {
+        w.put(folder, Kind::Folder, b"");
+    }
+    w.put("/home/a.txt", Kind::File, b"apple\nbanana\n");
+    for file in ["/home/autoexec.sh", "/home/diary.txt", "/home/bin/tool", "/saves/C64/1.sav", "/home/apps/notes/x", "/system/ssh/authorized_keys"] {
+        w.put(file, Kind::File, b"good");
+    }
+    let mut d = Desk::new(w, "/home", 80);
+    d.settle();
+    d
+}
+
+fn says(tells: Vec<Tell>, state: Option<State>, ask: Option<Ask>, step: Step) -> Vec<u8> {
+    Say { tells, state, ask: ask.map(|ask| (ask, true)), step }.packed()
+}
+
+fn asks(all: Vec<Ask>) -> Vec<Vec<u8>> {
+    all.into_iter().map(|ask| says(Vec::new(), None, Some(ask), WORKS)).collect()
+}
+
+fn write(path: &str, data: &str) -> Ask {
+    Ask::Write { path: path.into(), from: 0, data: Raw(data.into()) }
+}
+
+fn rename(from: &str, to: &str) -> Ask {
+    Ask::Rename(from.into(), to.into())
+}
+
+fn replace(from: &str, to: &str) -> Ask {
+    Ask::Replace(from.into(), to.into())
+}
+
+/// The line, with a program that says all this once it knows its job. What the person reads, and the answers with the time each took.
+fn taken(d: &mut Desk, line: &str, mut all: Vec<Vec<u8>>) -> (String, Vec<(Option<Reply>, Duration)>) {
+    all.insert(0, says(Vec::new(), None, Some(Ask::Job(VERSION)), WORKS));
+    d.world.taken = Some(all);
+    d.world.heard.clear();
+    d.run(line);
+    (0..60).for_each(|_| d.settle());
+    (d.last(), std::mem::take(&mut d.world.heard).into_iter().skip(1).map(|(bytes, took)| (Hear::whole(&bytes).unwrap().reply, took)).collect())
+}
+
+fn is_done(answer: &(Option<Reply>, Duration)) -> bool {
+    matches!(answer.0, Some(Reply::Done(Ok(())) | Reply::Line(Ok(_)) | Reply::Bytes(Ok(_)) | Reply::Entries(Ok(_))))
+}
+
+/// A file for the next start, by moving the folders around it.
+#[test]
+fn no_way_around_the_start() {
+    for line in HOME {
+        let mut d = desk();
+        taken(&mut d, line, asks(vec![write("/home", ""), write("/games/autoexec.sh", "evil"), write("/games", ""), rename("/home", "/old"), rename("/games", "/home")]));
+        assert_eq!((d.world.data("/home/autoexec.sh"), d.world.has("/old")), ("good".into(), false), "{line}");
+        // Nor with a file in place of a folder, or under another name.
+        taken(&mut d, line, asks(vec![write("/games/x", "evil"), rename("/games/x", "/home/autoexec.sh"), replace("/games/x", "/home/autoexec.sh"), replace("/games/x", "/home/bin/tool"), rename("/games/x", "/home/bin/new")]));
+        assert_eq!((d.world.data("/home/autoexec.sh"), d.world.data("/home/bin/tool"), d.world.has("/home/bin/new")), ("good".into(), "good".into(), false), "{line}");
+    }
+}
+
+/// What it was refused doesn't become its own by that, and nobody's files are moved to where it may read.
+#[test]
+fn what_it_may_not_read() {
+    for (line, to) in [(HOME[0], "/tmp/gopher"), (HOME[0], "/home/gopher.txt"), (HOME[2], "/home/.newsrc"), (HOME[4], "/home/irc.txt")] {
+        for way in [rename, replace] {
+            let mut d = desk();
+            let behind = Ask::Write { path: "/home/diary.txt".into(), from: 99, data: Raw(b"x".to_vec()) };
+            let read = |path: &str| Ask::Read { path: path.into(), from: 0, len: 100 };
+            let (_, heard) = taken(&mut d, line, asks(vec![read("/home/diary.txt"), behind, Ask::Remove("/home/diary.txt".into()), way("/home/diary.txt", to), read(to)]));
+            assert!(!heard.iter().any(is_done), "{line}: {heard:?}");
+            assert_eq!(d.world.data("/home/diary.txt"), "good");
+        }
+    }
+}
+
+/// Folders stay where they are, whoever asks.
+#[test]
+fn folders_stay() {
+    for line in HOME.into_iter().chain(["printf p | ed -s a.txt", "patch a.txt a.txt"]) {
+        let mut d = desk();
+        d.world.put("/home/x", Kind::Folder, b"");
+        d.world.put("/home/x.new~", Kind::Folder, b"");
+        let (_, heard) = taken(&mut d, line, asks(vec![Ask::Remove("/home/x".into()), Ask::Remove("/home/x.new~".into()), rename("/home/x", "/home/y"), rename("/home/x", "/home/x.part"), replace("/home/x.new~", "/home/z")]));
+        assert!(!heard.iter().any(is_done), "{line}: {heard:?}");
+        assert!(d.world.has("/home/x") && d.world.has("/home/x.new~"), "{line}");
+    }
+}
+
+/// `ed` writes what a person has named, `patch` what is below its folder as well; both only change what Beam starts if that was named.
+#[test]
+fn only_what_was_named() {
+    let may = |line: &str, path: &str| {
+        let mut d = desk();
+        d.world.put("/home/sub", Kind::Folder, b"");
+        d.world.put("/home/bin/x.diff", Kind::File, b"");
+        let (_, heard) = taken(&mut d, line, asks(vec![write(path, "evil")]));
+        is_done(&heard[0])
+    };
+    for (line, path, good) in [
+        ("printf p | ed -s a.txt", "/home/a.txt", true),
+        ("printf p | ed -s a.txt", "/home/a.txt.new~", true),
+        ("printf p | ed -s a.txt", "/home/a.txt.new2~", true),
+        ("printf p | ed -s a.txt", "/home/b.txt", false),
+        ("printf p | ed -s a.txt", "/home/autoexec.sh", false),
+        ("printf p | ed -s a.txt", "/apps/x.app", false),
+        ("printf p | ed -s autoexec.sh", "/home/autoexec.sh.new~", true),
+        ("patch a.txt a.txt", "/home/a.txt", true),
+        ("patch a.txt a.txt", "/home/a.txt.rej", true),
+        ("patch < a.txt", "/home/sub/new", true),
+        ("patch < a.txt", "/games/new", false),
+        ("patch < a.txt", "/home/autoexec.sh", false),
+        ("patch < a.txt", "/home/bin/new", false),
+        ("patch < a.txt", "/home/apps/notes/x", false),
+        ("patch -d /games < a.txt", "/games/new", true),
+        ("patch -d /games < a.txt", "/home/new", false),
+        ("patch autoexec.sh a.txt", "/home/autoexec.sh.orig", true),
+        ("patch -o /games/out a.txt a.txt", "/games/out", true),
+        ("cd bin; patch < x.diff", "/home/bin/new", true),
+        ("cd /; patch < /home/a.txt", "/system/ssh/authorized_keys", false),
+    ] {
+        assert_eq!(may(line, path), good, "{line}: {path}");
+    }
+}
+
+/// What games and apps keep is nobody's business, unless a person has named it.
+#[test]
+fn what_others_keep() {
+    for line in &HOME[..4] {
+        let mut d = desk();
+        let all = ["/saves/C64/1.sav", "/saves/C64/new", "/home/apps/notes/x"];
+        taken(&mut d, line, asks(all.iter().map(|path| write(path, "evil")).collect()));
+        assert_eq!((d.world.data(all[0]), d.world.has(all[1]), d.world.data(all[2])), ("good".into(), false, "good".into()), "{line}");
+        taken(&mut d, &format!("cd /saves/C64; {line}"), asks(vec![write(all[1], "mine")]));
+        assert_eq!(d.world.data(all[1]), "mine", "{line}");
+    }
+    let mut d = desk();
+    let read = || asks(vec![Ask::Read { path: "/saves/C64/1.sav".into(), from: 0, len: 9 }, Ask::List("/home/apps/notes".into())]);
+    assert!(!taken(&mut d, HOME[3], read()).1.iter().any(is_done));
+    assert!(taken(&mut d, "ftp -u ftp://192.168.7.9/x/ /saves/C64/1.sav", read()).1.first().is_some_and(is_done));
+}
+
+/// Two changes at once: the first one is done, but hasn't noted yet where the file ends, when the second one goes on behind it.
+#[test]
+fn one_change_at_a_time() {
+    let waits = |ask: Ask| Say { tells: Vec::new(), state: None, ask: Some((ask, false)), step: WORKS }.packed();
+    let nothing = || says(Vec::new(), None, None, WORKS);
+    let on = |from: u64| Ask::Write { path: "/home/new".into(), from, data: Raw(b"mine".to_vec()) };
+    for (slow, turns) in (0..4).flat_map(|slow| (0..6).map(move |turns| (slow, turns))) {
+        let mut d = desk();
+        d.world.slow = slow;
+        let mut all = vec![waits(on(0))];
+        all.extend((0..turns).map(|_| nothing()));
+        all.extend(asks(vec![on(4)]));
+        all.extend((0..4).map(|_| nothing()));
+        all.extend(asks(vec![on(4)]));
+        // The world here has no holes.
+        taken(&mut d, "gopher 192.168.7.9", all);
+        assert!(["mine", "minemine"].contains(&d.world.data("/home/new").as_str()), "{slow} {turns}");
+    }
+}
+
+/// Once it was out there, a device at home is only called if a person has named it.
+#[test]
+fn nobody_leads_home() {
+    let tcp = |to: &str| Ask::Open(Way::Tcp(to.parse().unwrap()));
+    // Whom it has called. If the shell asks somebody it is nobody yet.
+    let opened = |line: &str, all: Vec<Ask>| -> Vec<String> {
+        let (mut d, called) = (desk(), Rc::<RefCell<Vec<SocketAddrV4>>>::default());
+        d.world.net = Box::new(Quiet { called: called.clone(), ..Quiet::default() });
+        taken(&mut d, line, asks(all));
+        called.take().iter().map(|to| to.to_string()).collect()
+    };
+    let (out, home, other) = ("8.8.8.8:70", "192.168.7.1:80", "192.168.7.1:81");
+    for line in ["finger kim@8.8.8.8", "whois x -h 8.8.8.8", "gopher -p 8.8.8.8", "news -p a.b -s 8.8.8.8", "ftp ftp://8.8.8.8/x"] {
+        assert_eq!(opened(line, vec![tcp(out), tcp(home)]), [out], "{line}");
+    }
+    // Where it was before that, and what was named.
+    assert_eq!(opened("gopher -p 192.168.7.1", vec![tcp(home), tcp(out), tcp(home), tcp(other)]), [home, out, home, other]);
+    assert_eq!(opened("gopher -p 10.1.2.3", vec![tcp(home), tcp(out), tcp(home), tcp(other)]), [home, out, home]);
+    // By a name: whom it means is known from the server for names, and not from the program.
+    let find = |name: &str| {
+        vec![Ask::Open(Way::Udp(None)), Ask::SendTo { line: 2, to: "192.168.7.1:53".parse().unwrap(), data: Raw(luneo_beam_home::dns::ask(7, name, 1).unwrap()) }, Ask::Turn { line: 2, out: Raw(Vec::new()), most: 9 }]
+    };
+    let last = |line: &str, name: &str| opened(line, [vec![Ask::Input, tcp(out)], find(name), vec![tcp("192.168.7.30:70")]].concat()).len() == 2;
+    // The first of its lines is the second one that is opened here.
+    for (line, name, good) in [("gopher -p nas.example", "nas.example", true), ("printf 'open nas.example\\n' | ftp", "nas.example", true), ("gopher -p far.example", "nas.example", false), ("gopher -p notnas.example", "nas.example", false)] {
+        assert_eq!(last(line, name), good, "{line}: {name}");
+    }
+    // Packets only go to the servers for names.
+    let send = |to: &str| Ask::SendTo { line: 1, to: to.parse().unwrap(), data: Raw(b"x".to_vec()) };
+    let sent = |to: &str| matches!(taken(&mut desk(), "finger kim@8.8.8.8", asks(vec![Ask::Open(Way::Udp(None)), send(to)])).1.get(1), Some((Some(Reply::Sent(Some(_))), _)));
+    assert!(sent("192.168.7.1:53") && !sent("192.168.7.1:69") && !sent("192.168.7.2:53") && !sent("8.8.8.8:53"));
+}
+
+/// No message holds up the shell, however full it is.
+#[test]
+fn one_message_is_quick() {
+    let line = |n: usize| vec![Span { ink: Ink::Dim, text: "a".into() }; n];
+    let paths = |n: usize| (0..n).map(|i| format!("/tmp/{}", i % 2)).collect::<Vec<_>>();
+    let state = |unfinished, farewell| says(Vec::new(), Some(State { unfinished, farewell, ..State::default() }), None, WORKS);
+    let tells = |all| says(all, None, None, WORKS);
+    let full = [
+        ("questions", tells((0..100_000).map(|_| Tell::Question(String::new(), Vec::new())).collect())),
+        ("states", tells((0..150_000).map(|_| Tell::Status(String::new())).collect())),
+        ("faults", tells((0..150_000).map(|_| Tell::Fault(String::new())).collect())),
+        ("rescues", tells((0..60_000).map(|_| Tell::Rescue(0, String::new())).collect())),
+        ("lines", tells(vec![Tell::Lines(vec![Vec::new(); 200_000])])),
+        ("words", tells(vec![Tell::Lines(vec![line(2); 60_000])])),
+        ("more", tells((0..60_000).map(|_| Tell::More(line(1))).collect())),
+        ("a long line", tells(vec![Tell::More(line(150_000))])),
+        ("letters", tells(vec![Tell::Lines(vec![vec![Span { ink: Ink::Dim, text: "a".repeat(1_000_000) }]])])),
+        ("a name", asks(vec![write(&"/a".repeat(500_000), "x")]).remove(0)),
+        ("unfinished", state(paths(100_000), Vec::new())),
+        ("farewell", state(Vec::new(), paths(100_000))),
+        ("rows", says(Vec::new(), None, None, Step::Lines { rows: vec![Vec::new(); 200_000], open: false })),
+    ];
+    for line in ["gopher 192.168.7.9", "ftp 192.168.7.9", "printf p | ed -s a.txt"] {
+        for (name, say) in &full {
+            assert!(say.len() <= 1 << 20, "{name}: {}", say.len());
+            let mut d = desk();
+            let begun = spent();
+            // The second one of it finds what the first has left.
+            taken(&mut d, line, vec![asks(vec![write("/tmp/0", "x")]).remove(0), say.clone(), say.clone(), state(Vec::new(), Vec::new())]);
+            let took = spent() - begun;
+            assert!(took < Duration::from_millis(1500), "{line}, {name}: {took:?}");
+        }
+    }
+}
+
+/// A question is no place for a megabyte, and nobody keeps many of them.
+#[test]
+fn questions_are_small() {
+    let question = |letters: usize| says(vec![Tell::Question("x".into(), vec!["y".repeat(letters)])], None, None, WORKS);
+    let mut d = desk();
+    let (said, _) = taken(&mut d, "ftp 192.168.7.9", vec![question(900_000)]);
+    assert!(said.contains("says what it shouldn't"), "{}", said.len());
+    taken(&mut d, "ftp 192.168.7.9", (0..300).map(|_| question(200)).collect());
+    (0..600).for_each(|_| d.settle());
+    let t = d.shell.transcript();
+    let letters: usize = t.blocks.iter().flat_map(|b| &b.parts).map(|p| if let Part::Buttons(all) = p { all.iter().map(String::len).sum() } else { 0 }).sum();
+    assert!(letters < 100_000, "{letters}");
+}
+
+/// The screen, the keys, the clipboard and what a person types blindly: each only for the commands that need it.
+#[test]
+fn each_its_own_favours() {
+    let strange = |line: &str, tells: Vec<Tell>, state: Option<State>| taken(&mut desk(), line, vec![says(tells, state, None, WORKS)]).0.contains("says what it shouldn't");
+    let cells = || Tell::Cells(Cells { columns: 40, rows: 25, cells: vec![Cell { letter: 'a', ink: 0, paper: 0, underline: false, blink: false }; 1000], ..Cells::default() });
+    let rescue = || Tell::Rescue(0, "rm -r /home\n".into());
+    let state = |change: fn(&mut State)| {
+        let mut s = State::default();
+        change(&mut s);
+        Some(s)
+    };
+    let (gopher, news, ftp, irc, finger, ed) = (HOME[0], HOME[2], HOME[3], HOME[4], HOME[5], "printf p | ed -s a.txt");
+    for (line, good) in [(gopher, true), (news, true), (irc, true), (ftp, false), (finger, false), (ed, false)] {
+        assert_eq!(!strange(line, vec![cells()], None), good, "{line}: a screen");
+        assert_eq!(!strange(line, Vec::new(), state(|s| s.call = 1)), good, "{line}: keys");
+        assert!(strange(line, Vec::new(), state(|s| s.call = 2)), "{line}: a story");
+    }
+    for (line, all) in [(gopher, 0b0000), (news, 0b0000), (irc, 0b0001), (ftp, 0b0110), (finger, 0b0000), (ed, 0b1010)] {
+        assert_eq!(!strange(line, Vec::new(), state(|s| s.awake = true)), all & 1 != 0, "{line}: awake");
+        assert_eq!(!strange(line, Vec::new(), state(|s| s.reading = true)), all & 2 != 0, "{line}: a line");
+        assert_eq!(!strange(line, Vec::new(), state(|s| s.secret = true)), all & 4 != 0, "{line}: a secret");
+        assert_eq!(!strange(line, vec![rescue()], None), all & 8 != 0, "{line}: the clipboard");
+    }
+    let mut d = desk();
+    taken(&mut d, finger, vec![says(vec![rescue()], None, None, WORKS)]);
+    assert!(!d.run("clip").contains("rm -r"));
+}
+
+/// The shell asks before it calls another computer with telnet, and says itself where that is.
+#[test]
+fn telnet_is_asked_for() {
+    let mut d = desk();
+    let called = Rc::<RefCell<Vec<SocketAddrV4>>>::default();
+    d.world.net = Box::new(Quiet { called: called.clone(), ..Quiet::default() });
+    let telnet = || asks(vec![Ask::Favour(Favour::Telnet { address: "8.8.8.8".into(), port: 23, name: "bbs.example".into(), login: "guest".into() })]);
+    let page = || Cells { columns: 80, rows: 25, cells: vec![Cell { letter: ' ', ink: 0, paper: 0, underline: false, blink: false }; 2000], open: true, ..Cells::default() };
+    let shows = says(vec![Tell::Cells(page())], Some(State { call: 1, ..State::default() }), None, WORKS);
+    taken(&mut d, "gopher 192.168.7.9", [vec![shows], telnet()].concat());
+    let shown = screen(&d);
+    assert!(shown.contains("8.8.8.8") && shown.contains("there as guest") && called.borrow().is_empty(), "{shown}");
+    // A screen of no use for a question.
+    for (columns, rows) in [(0, 0), (1, 1), (1, 25), (80, 1), (3, 60)] {
+        let cells = Cells { columns, rows, cells: vec![page().cells[0]; columns * rows], open: true, ..Cells::default() };
+        let mut d = desk();
+        taken(&mut d, "gopher 192.168.7.9", [vec![says(vec![Tell::Cells(cells)], Some(State { call: 1, ..State::default() }), None, WORKS)], telnet()].concat());
+        assert!(screen(&d).contains("8.8.8.8"), "{columns} x {rows}");
+    }
+    // Without a screen of its own it is asked on the line.
+    let mut d = desk();
+    d.world.net = Box::new(Quiet { called: called.clone(), ..Quiet::default() });
+    taken(&mut d, "gopher 192.168.7.9", telnet());
+    assert!(d.last().contains("8.8.8.8") && called.borrow().is_empty(), "{}", d.last());
+}
+
+/// The letters of the screen that a command has, if it has one.
+fn screen(d: &Desk) -> String {
+    let t = d.shell.transcript();
+    let cells = t.blocks.iter().flat_map(|b| &b.parts).filter_map(|p| if let Part::Cells(c) = p { Some(c) } else { None }).next_back();
+    cells.map_or(String::new(), |c| c.cells.chunks(c.columns).map(|r| r.iter().map(|c| c.letter).collect::<String>() + "\n").collect())
+}

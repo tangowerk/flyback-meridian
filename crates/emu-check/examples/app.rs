@@ -4,7 +4,7 @@
 
 use std::io::{Seek, Write};
 
-use luneo_beam_app::{App, CHIP, DIAL, HELPER, HELPERS, Head, Parts, SECURE, SMALL, elf, write};
+use luneo_beam_app::{App, CHIP, COMMANDS, DIAL, HELPER, HELPERS, Head, Parts, SECURE, SMALL, elf, write};
 use luneo_beam_emu::{Emulator, Input, Roms, System};
 
 const LICENCE: &str = "GPL-3.0-only\nCopyright (C) 2026 tangowerk\nSource and licence: https://github.com/tangowerk/luneo-beam\n";
@@ -21,6 +21,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let elf = std::fs::read(program)?;
         let title = format!("Helper for {folder}");
         let name = folder.to_uppercase();
+        if folder == COMMANDS {
+            // The shell runs it like programs that people bring (crates/process): as it is, where others have constants.
+            luneo_beam_process::check(&elf)?;
+            let out = write(&Parts { name: &name, title: "Commands of the shell", version, build: build.parse()?, licence: LICENCE, needs: HELPER, code: &[0; 4], constants: &elf, ..Parts::default() })?;
+            println!("{folder} {version}: {} KB", out.len().div_ceil(1024));
+            return Ok(std::fs::write(file, &out)?);
+        }
         let parts = elf::parts(&elf, Parts { name: &name, title: &title, version, build: build.parse()?, licence: LICENCE, needs: HELPER, ..Parts::default() })?;
         let out = write(&parts)?;
         let app = App::read(&out)?;

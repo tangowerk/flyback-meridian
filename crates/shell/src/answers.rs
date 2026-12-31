@@ -8,7 +8,7 @@ use crate::{
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Limit, Line, Open, Page, Part, Place, Point, Stands, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cell, Cells, Guest, Ink, Item, Limit, Line, Open, Page, Part, Place, Point, Stands, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -54,7 +54,12 @@ fn weight(part: &Part) -> usize {
         Part::Text(lines) => lines.iter().map(text::bytes).sum(),
         // What each stands for has its path.
         Part::Items(items) => items.iter().map(|i| 2 * i.name.len() + i.note.len() + size_of::<Item>() + size_of::<Target>()).sum(),
-        _ => 0,
+        Part::Buttons(names) => names.iter().map(|n| n.len() + size_of::<String>() + size_of::<Target>()).sum(),
+        Part::Guest { title, lines, .. } => title.len() + lines.iter().map(text::bytes).sum::<usize>(),
+        Part::Slider { name, .. } => name.len(),
+        Part::Cells(cells) => cells.cells.len() * size_of::<Cell>() + cells.status.iter().map(text::bytes).sum::<usize>(),
+        // One at a time, and as much of it as a screen shows.
+        Part::Page(_) => 0,
     }
 }
 
@@ -195,10 +200,20 @@ impl Answers {
         self.change().blocks[i].parts.push(part);
     }
 
+    /// Its parts from this one on go away.
+    fn cut(&mut self, block: usize, first: usize) {
+        let parts = &mut self.change().blocks[block].parts;
+        let gone: usize = parts.iter().skip(first).map(weight).sum();
+        parts.truncate(first);
+        let live = &mut self.live[block];
+        live.means.truncate(first);
+        live.bytes = live.bytes.saturating_sub(gone);
+    }
+
     fn drop_status(&mut self, i: usize) {
         if core::mem::take(&mut self.live[i].status) {
-            self.live[i].means.pop();
-            self.change().blocks[i].parts.pop();
+            let first = self.live[i].means.len().saturating_sub(1);
+            self.cut(i, first);
         }
     }
 
@@ -319,8 +334,7 @@ impl Answers {
         b.busy = false;
         b.parts[part] = Part::Page(page);
         if !asked {
-            b.parts.truncate(part + 1);
-            self.live[block].means.truncate(part + 1);
+            self.cut(block, part + 1);
             self.set_focus(Some(Place { block, part, choice: 0 }));
             self.set_back(0);
         }
@@ -333,8 +347,7 @@ impl Answers {
     /// Nothing stays of a text that was open, nor of what was asked about it.
     fn drop_page(&mut self, block: usize) {
         if let Some(part) = self.page_of(block) {
-            self.live[block].means.truncate(part);
-            self.change().blocks[block].parts.truncate(part);
+            self.cut(block, part);
             self.set_focus(None);
         }
     }
@@ -353,11 +366,9 @@ impl Answers {
                 self.transcript.blocks[block].parts.len() - 1
             }
         };
-        let parts = &mut self.change().blocks[block].parts;
-        parts[part] = Part::Cells(cells);
+        self.put(Place { block, part, choice: 0 }, Part::Cells(cells));
         if open {
-            parts.truncate(part + 1);
-            self.live[block].means.truncate(part + 1);
+            self.cut(block, part + 1);
             self.set_back(0);
         }
         self.set_focus(open.then_some(Place { block, part, choice: 0 }));
@@ -405,9 +416,17 @@ impl Answers {
         }
     }
 
+    /// Instead of what is there.
+    fn put(&mut self, p: Place, part: Part) {
+        let new = weight(&part);
+        let old = core::mem::replace(&mut self.change().blocks[p.block].parts[p.part], part);
+        let live = &mut self.live[p.block];
+        live.bytes = (live.bytes + new).saturating_sub(weight(&old));
+    }
+
     fn replace(&mut self, p: Place, lines: Vec<Line>, means: Means) {
         self.live[p.block].means[p.part] = means;
-        self.change().blocks[p.block].parts[p.part] = Part::Text(lines);
+        self.put(p, Part::Text(lines));
         self.set_focus(None);
     }
 
