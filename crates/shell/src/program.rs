@@ -31,8 +31,6 @@ const KEPT: usize = 4;
 const MOST_KEPT: usize = 4 << 20;
 /// Of what it said, for a screen that only begins now.
 const MOST_SAID: usize = 4096;
-/// Columns and rows of its terminal, as with other computers.
-const SIZE: (u16, u16) = (80, 25);
 /// Pictures of the screen, at most so often.
 const FRAME: u64 = 16_666;
 /// Whoever only asks whether there is something in the pipe leaves time for it to come.
@@ -58,7 +56,7 @@ pub async fn run(env: &Env, path: String, words: Vec<String>, values: Vec<String
     let name = path::name(&path).to_string();
     let own = path::join(OWN, &name.to_lowercase());
     let named = named(&ctx, &words[1..]);
-    let begin = Begin { values: surround(&ctx, values, &own, person).await, words, folder: ctx.folder.clone(), person, size: SIZE, now: ctx.now(|w| w.now()).await, seed: [0; 32] };
+    let begin = Begin { values: surround(&ctx, values, &own, person).await, words, folder: ctx.folder.clone(), person, size: size(&ctx), now: ctx.now(|w| w.now()).await, seed: [0; 32] };
     let start = file.clone();
     let id = ctx.world(move |w| w.start_tool(&start, &begin)).await.map_err(|f| format!("{name}: {f}"))?;
     let code = Rc::new(Cell::new(0));
@@ -88,6 +86,14 @@ pub async fn run(env: &Env, path: String, words: Vec<String>, values: Vec<String
     });
     env.deliver(Box::new(Talk(work, person[1])), "").await?;
     Ok(code.get())
+}
+
+/// Columns and rows of its terminal: as with other computers, but in a smaller one of somebody elsewhere all of it is seen, with the line below that has the
+/// key to end it. What was written for 24 lines gets them, and that line has to go.
+fn size(ctx: &Ctx) -> (u16, u16) {
+    let Some((columns, rows)) = ctx.port.borrow().terminal else { return (80, 25) };
+    let rows = if rows == 24 { 24 } else { rows.saturating_sub(1) };
+    (columns.clamp(20, 80) as u16, rows.clamp(5, 25) as u16)
 }
 
 async fn read(ctx: &Ctx, path: &str) -> Res<Arc<Vec<u8>>> {
@@ -819,7 +825,8 @@ struct Screen {
 impl Screen {
     fn new(ctx: &Ctx, title: &str) -> Self {
         ctx.port.borrow_mut().call = Some(Call::plain());
-        let terminal = Terminal::new(Speech::Xterm, SIZE.0.into(), SIZE.1.into());
+        let (columns, rows) = size(ctx);
+        let terminal = Terminal::new(Speech::Xterm, columns.into(), rows.into());
         Self { title: title.into(), terminal, changed: true, drawn: 0, keys: Vec::new(), ends: false, line: VecDeque::new(), last: Vec::new() }
     }
 
@@ -845,7 +852,9 @@ impl Screen {
 
     fn draw(&mut self, ctx: &Ctx, open: bool) {
         (self.changed, self.drawn) = (false, ctx.port.borrow().now);
-        ctx.out(Out::Cells(Arc::new(call::cells(&self.terminal, format!("{}  F9: end it", self.title), open))));
+        let is_tight = ctx.port.borrow().terminal.is_some_and(|(_, rows)| rows <= self.terminal.screen().rows());
+        let words = if is_tight { String::new() } else { format!("{}  F9: end it", self.title) };
+        ctx.out(Out::Cells(Arc::new(call::cells(&self.terminal, words, open))));
     }
 
     /// What was typed and done. False: it is to end.
@@ -868,7 +877,7 @@ impl Screen {
                     self.keys.extend(bytes);
                 }
                 Some(Did::Key(key, held)) => {
-                    self.edit(key, held);
+                    self.edit(key, held, mode.echo);
                     // The rest is for the next question.
                     if reads && (!self.keys.is_empty() || self.ends) {
                         break;
@@ -896,22 +905,23 @@ impl Screen {
     }
 
     /// A line, as every terminal lets one type it.
-    fn edit(&mut self, key: Key, held: Held) {
+    fn edit(&mut self, key: Key, held: Held, echo: bool) {
+        let mut show = |bytes: &[u8]| if echo { self.terminal.feed(bytes) };
         match key {
             Key::Char('d') if held.ctrl => {
                 self.ends = self.line.is_empty();
                 self.keys.extend(self.line.drain(..).collect::<String>().bytes());
             }
             Key::Char('u') if held.ctrl => {
-                self.line.drain(..).for_each(|_| self.terminal.feed(b"\x08 \x08"));
+                self.line.drain(..).for_each(|_| show(b"\x08 \x08"));
             }
             Key::Char(c) if !held.ctrl && !held.alt => {
                 self.line.push_back(c);
-                self.terminal.feed(c.encode_utf8(&mut [0; 4]).as_bytes());
+                show(c.encode_utf8(&mut [0; 4]).as_bytes());
             }
-            Key::Backspace if self.line.pop_back().is_some() => self.terminal.feed(b"\x08 \x08"),
+            Key::Backspace if self.line.pop_back().is_some() => show(b"\x08 \x08"),
             Key::Enter => {
-                self.terminal.feed(b"\r\n");
+                show(b"\r\n");
                 self.keys.extend(self.line.drain(..).chain(['\n']).collect::<String>().bytes());
             }
             _ => (),

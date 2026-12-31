@@ -3,6 +3,8 @@
 An app is one file, `NAME.app`: a program for the Pi with its name, picture and licences. You write it in Rust, in a repository of your own and under a licence of
 your choice: what your program links, the crate `beam-app`, is MIT OR Apache-2.0, not Beam's GPL.
 
+For something that reads and writes text in the shell a [program in C or Rust](tools.md) is less work.
+
 ## In five minutes
 
 You need a PC with Linux, [Rust](https://rustup.rs), and from the [release](https://github.com/tangowerk/luneo-beam/releases) `beam-app`, one of the programs in

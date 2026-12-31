@@ -156,6 +156,9 @@ It is the language of every Unix shell, so what you find in books mostly works. 
 the rest on a few lines.
 `sh file` runs a script whose name doesn't end in `.sh`, too.
 
+Programs of your own work the same way: one in C or Rust in `/home/bin` is a command, in pipes and scripts, too. [tools.md](tools.md) says how to make one in five minutes. It sees the files that you
+name, for others it asks once, and `allow` shows the answers.
+
 All commands follow the same rules:
 
 - The command, then options, then what it works on, then where to: `cp -r texts /usb/STICK`.

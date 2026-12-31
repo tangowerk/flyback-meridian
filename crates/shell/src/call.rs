@@ -439,7 +439,7 @@ async fn meet(ctx: &Ctx, wire: &Wire, who: &str) -> Res<Vec<u8>> {
     }
 }
 
-/// The screen of a terminal for ours, with this line below it. `open`: it has the keys.
+/// The screen of a terminal for ours, with this line below it, if there is one. `open`: it has the keys.
 pub fn cells(terminal: &Terminal, words: String, open: bool) -> Cells {
     let s = terminal.screen();
     Cells {
@@ -454,7 +454,7 @@ pub fn cells(terminal: &Terminal, words: String, open: bool) -> Cells {
             Kind::Ansi | Kind::Xterm => Letters::Ansi,
         },
         cursor: s.cursor(),
-        status: vec![text::line(Ink::Dim, words)],
+        status: if words.is_empty() { Vec::new() } else { vec![text::line(Ink::Dim, words)] },
         open,
     }
 }

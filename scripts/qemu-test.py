@@ -7903,6 +7903,110 @@ def test_ssh():
             check_card(SSH_CARD)
 
 
+TOOLS_CARD = ROOT / "target/test-tools-card.img"
+
+
+def tools(me, wait, port):
+    """Programs for the shell (docs/tools.md): what they say, what they get, and how they end."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    me.call(ssh_ports[port])
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+
+    def said(line, out="", errors="", code=0, data=b""):
+        r = me.run(line, data, timeout=60)
+        got = r.stdout.decode(), re.sub(r"Warning: Permanently added.*\r\n", "", r.stderr.decode()), r.returncode
+        assert got[0] == out and re.fullmatch(errors, got[1], re.S) and got[2] == code, (line, got)
+
+    said("trial words a 'b c' *.none; echo $?", "<a><b c><*.none> in /home, home /home/tools/trial, tty 000\n0\n")
+    said("trial exit 7", code=7)
+    said("trial math", "1.4142135624 1.0717734625 No such file or directory\n")
+    said("trial both 2>&1 | cat", "out\nwrong\nout again\n")
+    said("trial both > /home/both.txt; cat both.txt", "out\nout again\n", "wrong\n")
+    said("trial upper", "THROUGH SSH\n", data=b"through ssh\n")
+    said("yes | trial upper | head -n 3", "Y\nY\nY\n")
+    said("seq 20000 | trial upper | trial upper | tail -n 1", "20000\n")
+    said("for i in 1 2 3 4 5 6 7 8 9 10; do echo a$i | trial upper; done | wc -l", "10\n")
+    # In Rust, and with glibc or musl, whichever the compiler has.
+    said("ls /home/bin | hello - | head -n 1", "   1  hello\n")
+    # Files: large ones, too, and changed in the middle.
+    said("trial write a.txt 100000; trial change a.txt; head -n 1 a.txt; tail -n 1 a.txt; trial sum a.txt", tools_file())
+    said("trial list /home/bin", "hello\nlife\nshort\ntrial\n")
+    said("trial remove a.txt; ls a.txt", errors="ls: a.txt: not found.*", code=2)
+    # What nobody has given it.
+    said("cd /; echo secret > /home/s.txt; trial sum home/s.txt; cd /home; echo $?", tools_sum("secret\n") + "\n0\n")
+    said("sh -c 'cp /home/s.txt /games/s.txt; trial list /games'", "s.txt\n")
+    # What goes wrong is told, and only the program ends.
+    for does, code, why in (("null", 139, "wrote at 0x[01].*"), ("kernel", 139, "read at 0x80000.*"), ("deep", 139, "wrote at.*"), ("code", 132, "an instruction.*"), ("system", 132, "an instruction.*"), ("abort", 134, "gave up.*")):
+        said(f"trial {does}", errors=f"trial: {why}\n", code=code)
+    said("trial raise", "came back\n")
+    said("short", errors="short: the file is damaged.*\n", code=126)
+    # All the memory there is, and all of it comes back.
+    for _ in range(2):
+        mb = int(me.says("trial eat").split()[0])
+        assert 60 <= mb < 80, mb
+    # One that never ends, while others still have what they need; from elsewhere, and at the keyboard.
+    spins = subprocess.Popen(["ssh", *me.options, me.host, "trial spin"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    time.sleep(2)
+    spins.kill()
+    spins.wait()
+    time.sleep(1)
+    assert "trial" not in me.says("ps"), "it goes on without anybody"
+    press("=2c")
+    time.sleep(1)
+    press(*typed("trial spin"), ENTER)
+    time.sleep(2)
+    press("=06+e0")
+    time.sleep(1)
+    press(*typed("echo weiter > /home/weiter.txt"), ENTER)
+    time.sleep(1)
+    said("cat weiter.txt; free | grep Tools", "weiter\nTools:       80M        0      80M\n")
+    # With the whole screen, in a terminal of ssh.
+    t = ssh_test.Terminal(me)
+    t.until("Beam|/")
+    t.type("life\r")
+    t.until(r"[0-9]+ steps, [0-9]+ cells")
+    t.type("q")
+    t.type("echo $?\r")
+    t.until(r"^0$")
+
+
+def tools_sum(text):
+    total = 0
+    for c in text.encode():
+        total = total * 31 + c & 0xFFFFFFFF
+    return f"{total:08x}"
+
+
+def tools_file():
+    """What `trial write` and `trial change` make of a file, and say."""
+    text = "".join(f"line {i}\n" for i in range(100000))
+    size = len(text)
+    text = text[:5] + "NINE" + text[9:] + "the end\n"
+    return f"{size} bytes\n{text.splitlines()[0]}\nthe end\n{tools_sum(text)}\n"
+
+
+def test_tools():
+    folder = ROOT / "target/test-tools"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
+    tool = ROOT / "target/release/beam-app"
+    subprocess.run([tool, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", folder / "trial"], check=True)
+    for name, source in (("life", "life"), ("hello", "hello-rust")):
+        subprocess.run([tool, "build", ROOT / "examples" / source, "--out", folder / name], env={**os.environ, "CARGO_TARGET_DIR": str(folder / "rust")}, check=True, stdout=subprocess.DEVNULL)
+    (folder / "short").write_bytes((folder / "trial").read_bytes()[:5000])
+    make_card(TOOLS_CARD)
+    files = f"{TOOLS_CARD}@@1048576"
+    subprocess.run(["mmd", "-i", files, "::games", "::home", "::home/bin", "::system", "::system/ssh"], check=True)
+    subprocess.run(["mcopy", "-i", files, *(folder / name for name in ("trial", "life", "hello", "short")), "::home/bin"], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        me = ssh_test.Pc(tmp, "me", 0)
+        subprocess.run(["mcopy", "-i", files, me.key + ".pub", "::system/ssh/authorized_keys"], check=True)
+        log = run("tools", "keys", "ready", lambda _, wait, port: tools(me, wait, port), ("-drive", f"if=sd,format=raw,file={TOOLS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log
+    check_card(TOOLS_CARD)
+
+
 BROKEN_CARD = ROOT / "target/test-broken-card.img"
 KEYBOARD_CARD = ROOT / "target/qemu-keyboard.img"
 LATE_CARD = ROOT / "target/test-late-card.img"
@@ -8677,7 +8781,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_nas, test_call, test_systems, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 
 
 def attempt(test):

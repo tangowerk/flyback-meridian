@@ -1,6 +1,6 @@
 # Work of others in luneo-beam
 
-luneo-beam itself is GPL-3.0-only, see `LICENSE`. Only `crates/beam-app`, which apps of others link, is MIT OR Apache-2.0, and `examples/hello-app`, for copying, is MIT-0. In it, and in what is built from it, are:
+luneo-beam itself is GPL-3.0-only, see `LICENSE`. Only `crates/beam-app`, which apps of others link, is MIT OR Apache-2.0, and what is there for copying is MIT-0: the folders in `examples` and the small curses in `crates/tool/kit`. In it, and in what is built from it, are:
 
 | What | Where | Author | License |
 |---|---|---|---|
@@ -13,6 +13,7 @@ luneo-beam itself is GPL-3.0-only, see `LICENSE`. Only `crates/beam-app`, which 
 | Choir in the film's music | `apps/meridian.app`, whose data isn't in this repository but fetched by `scripts/film-data.sh` | Fluid (R3) General MIDI SoundFont, Frank Wen | MIT, its text is in `licenses.txt` and in `showcase.zip` |
 | All other instruments of that music | the same | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) and [VCSL](https://github.com/sgossner/VCSL), Versilian Studios | CC0-1.0 |
 | Grass, earth and rock near by in the film | the same | [ambientCG](https://ambientcg.com): Grass004, Ground037, Ground054, Rock030 | CC0-1.0 |
+| Rogue 5.4.4 | `vendor/rogue`, a program for the shell of its own, not in the kernel | Michael Toy, Ken Arnold, Glenn Wichman; Nicholas J. Kisseberth | BSD-3-Clause, its text is in `vendor/rogue/LICENSE.TXT` and in the program (`rogue -l`) |
 | Rust's own library | the kernel | The Rust Project Contributors | MIT OR Apache-2.0 |
 | The roots that https trusts | `/apps/https.app`, by the crate [webpki-roots](https://github.com/rustls/webpki-roots) | Mozilla's list | CDLA-Permissive-2.0 |
 | Rust crates | the kernel, `/apps/https.app` | listed one by one in `licenses.txt` | MIT, ISC, BSD-3-Clause, 0BSD, Apache-2.0 |

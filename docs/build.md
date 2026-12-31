@@ -49,7 +49,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/signal`, `crates/gpu` | a change of the video mode in short steps; the effects over HDMI (`tools/shaders` compiles their programs on a PC, the chip needs no driver but ours) |
 | `crates/saves` | states of games: what is in such a file, and where on the card it lies |
 | `crates/memory` | copying and comparing memory, fast on the Pi's processor |
-| `crates/tool` | `beam-update`, and `beam-app` for those who [write an app](apps.md) |
+| `crates/tool` | `beam-update`, and `beam-app` for those who [write an app](apps.md) or a [program for the shell](tools.md) |
 | `crates/beam-app`, `examples/hello-app` | what an app links, how several processors share its work, and one to begin with: not under Beam's GPL |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
