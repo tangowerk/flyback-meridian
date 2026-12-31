@@ -135,7 +135,7 @@ fn set_slot(core: usize, address: usize) {
 }
 
 /// A core that works answers within microseconds. In QEMU on a busy computer it may have to wait for a processor first.
-const ANSWERS_US: u64 = 1_000_000;
+const ANSWERS_US: u64 = if cfg!(feature = "qemu-card") { 8_000_000 } else { 1_000_000 };
 
 fn wait(us: u64, mut done: impl FnMut() -> bool) -> bool {
     let end = time::micros() + us;
