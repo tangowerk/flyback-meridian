@@ -883,6 +883,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             ctx.now(|w| w.intro()).await;
             Ok(none())
         }
+        "saver" => saver(ctx, &args).await,
         "receive" => {
             args.at_most(0)?;
             ctx.port.borrow_mut().receiver = true;
@@ -956,6 +957,27 @@ pub fn is_seen(ctx: &Ctx) -> bool {
 /// Nobody can turn pages in a file or a pipe: all of it goes there.
 async fn page_by_page(ctx: &Ctx, name: String, input: Input, how: less::How) -> Res<Input> {
     if is_seen(ctx) { less::less(ctx, name, input, how).await.map(|()| none()) } else { Ok(input) }
+}
+
+/// Shows one now, whatever is set.
+async fn saver(ctx: &Ctx, args: &Args) -> Res<Input> {
+    args.at_most(1)?;
+    let Some(setting) = ctx.now(|w| w.setting("saver")).await else { return Err("saver: there is none here".into()) };
+    let name = match args.texts().first() {
+        Some(typed) => *setting.words.iter().find(|w| w.eq_ignore_ascii_case(typed)).ok_or_else(|| format!("saver: {typed}: there is no such one. There are {}", setting.words[1..].join(" ")))?,
+        None => setting.words.get(setting.value as usize).copied().unwrap_or("off"),
+    };
+    if name == "off" {
+        return Err(match args.texts().is_empty() {
+            true => "saver: it is off. saver stars shows one, set saver stars has it come by itself".into(),
+            false => "saver: set saver off switches it off".into(),
+        });
+    }
+    if let Some(guest) = ctx.now(|w| w.guest()).await.filter(|g| !g.frozen) {
+        return Err(format!("saver: {} has the screen. freeze stops it for a while", guest.title));
+    }
+    ctx.now(move |w| w.saver(name)).await;
+    Ok(none())
 }
 
 /// Lets somebody hear what events sound like.

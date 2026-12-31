@@ -7,12 +7,10 @@ extern crate alloc;
 
 mod module;
 mod scene;
-mod tune;
 
 pub use luneo_beam_tune::{BARS, Bar, Spectrum};
-pub use module::Module;
+pub use module::{Module, VOICES};
 pub use scene::{Scene, Sound};
-pub use tune::{Tune, VOICES};
 
 /// Every major version has a name, all of them from the Hitchhiker's Guide to the Galaxy.
 const NAMES: [&str; 8] = ["Marvin", "Trillian", "Zaphod", "Ford", "Slartibartfast", "Deep Thought", "Agrajag", "Eddie"];
@@ -22,39 +20,28 @@ pub fn release() -> &'static str {
     env!("CARGO_PKG_VERSION_MAJOR").parse().ok().and_then(|n: usize| NAMES.get(n)).copied().unwrap_or("Mostly Harmless")
 }
 
-/// What plays: a song given at build time (build.rs), otherwise the own tune.
-#[cfg(not(song))]
-pub type Music = Tune;
+static SONG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/song.xm"));
 
-#[cfg(song)]
-pub use song::Music;
+/// What plays: "Digital Rendezvous" by Drozerix, or a song given at build time (build.rs).
+pub struct Music(Module);
 
-#[cfg(song)]
-mod song {
-    use crate::{Module, VOICES};
+impl Music {
+    #[allow(clippy::new_without_default)]
+    pub const fn new() -> Self {
+        Self(Module::new())
+    }
 
-    static SONG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/song.xm"));
+    /// From the beginning; silent if the song is of no use.
+    pub fn restart(&mut self) {
+        let _ = self.0.load(SONG);
+    }
 
-    pub struct Music(Module);
+    pub fn levels(&self) -> [u8; VOICES] {
+        self.0.levels()
+    }
 
-    impl Music {
-        #[allow(clippy::new_without_default)]
-        pub const fn new() -> Self {
-            Self(Module::new())
-        }
-
-        /// From the beginning; silent if the song is of no use.
-        pub fn restart(&mut self) {
-            let _ = self.0.load(SONG);
-        }
-
-        pub fn levels(&self) -> [u8; VOICES] {
-            self.0.levels()
-        }
-
-        pub fn sample(&mut self) -> [i16; 2] {
-            self.0.sample()
-        }
+    pub fn sample(&mut self) -> [i16; 2] {
+        self.0.sample()
     }
 }
 

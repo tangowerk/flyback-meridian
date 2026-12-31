@@ -453,6 +453,8 @@ pub trait World {
 
     /// The start screen instead of the shell, until somebody presses a key.
     fn intro(&mut self);
+    /// The same with the screen saver of this name, one of the words of the setting.
+    fn saver(&mut self, _name: &'static str) {}
     /// For the menus of the bar.
     fn menus(&self) -> Menus {
         Menus::default()

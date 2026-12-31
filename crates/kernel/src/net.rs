@@ -408,6 +408,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             if seconds <= 3 || seconds.is_multiple_of(60) {
                 println!("up {seconds} s, start screen {frames} frames/s, longest turn {longest} us, usb {usb_longest} us");
                 usb_longest = 0;
+                status.tell_saver();
             }
             // Right away when the firmware slows the processor down or lets it go again, and how warm it is with each line above.
             if seconds.is_multiple_of(10) || osd.has_overlay() {

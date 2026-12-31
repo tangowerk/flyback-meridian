@@ -95,6 +95,8 @@ pub struct Remote {
     closed: [bool; LINES],
     /// Somebody did something since the last `take_used`.
     used: bool,
+    /// Somebody looked at the screen since the last `take_looked`.
+    looked: bool,
     pub log: Vec<String>,
 }
 
@@ -124,6 +126,11 @@ impl Remote {
     pub fn controls(&self) -> Option<&str> {
         let (i, _) = self.control.as_ref()?;
         self.lines[*i].as_ref()?.who().map(|w| &w.name[..])
+    }
+
+    /// Whether somebody looks at the screen from elsewhere.
+    pub fn take_looked(&mut self) -> bool {
+        core::mem::take(&mut self.looked)
     }
 
     /// Whether somebody did something since the last time.
@@ -264,6 +271,7 @@ impl Remote {
             return;
         }
         self.used |= core::mem::take(&mut control.used);
+        self.looked |= core::mem::take(&mut control.looked);
         if line.is_quiet() {
             line.say(&control.say());
         }

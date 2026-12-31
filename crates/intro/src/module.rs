@@ -1,11 +1,12 @@
-//! A song in a file, for the start screen in place of its own tune.
+//! A song in a file, for the start screen.
 
 use alloc::sync::Arc;
 use luneo_beam_tune::{Player, Song};
 
-use crate::VOICES;
-
 const RATE: u32 = 48_000;
+
+/// Voices the picture knows of.
+pub const VOICES: usize = 4;
 
 /// Silent until `load`.
 pub struct Module {
@@ -50,5 +51,31 @@ impl Module {
 impl Default for Module {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Music;
+
+    /// The song is there, is heard from the first second to the last, moves the picture, and goes on after its end.
+    #[test]
+    fn the_song_never_ends() {
+        let mut music = Music::new();
+        assert_eq!(music.sample(), [0; 2], "sounds before it is begun");
+        music.restart();
+        let (mut levels, mut clipped) = (Vec::new(), 0);
+        for second in 0..170 {
+            let mut peak = 0;
+            for _ in 0..48_000 {
+                let sample = music.sample();
+                clipped += sample.iter().filter(|s| s.unsigned_abs() >= 32767).count();
+                peak = peak.max(sample[0].unsigned_abs()).max(sample[1].unsigned_abs());
+            }
+            assert!(peak > 1000, "second {second}: peak {peak}");
+            levels.push(music.levels()[0]);
+        }
+        assert!(clipped < 1000, "{clipped} samples are cut off");
+        assert!(levels.iter().max().unwrap() - levels.iter().min().unwrap() > 40, "the picture stands still");
     }
 }

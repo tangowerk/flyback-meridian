@@ -76,6 +76,6 @@ PY
     "$bin/llvm-profdata" merge --sparse -o "crates/$of/profile/$of.profdata" "$raw/$of.txt"
     printf '%s\n0\n' "$version" > "crates/$of/profile/made-by.txt"
 done
-LUNEO_BEAM_SONG= LUNEO_BEAM_PROFILE_NOTE=note scripts/build.sh
+LUNEO_BEAM_PROFILE_NOTE=note scripts/build.sh
 LUNEO_BEAM_PROFILE_NOTE=note scripts/apps.sh neogeo pc
 ls -l crates/kernel/profile/kernel.profdata crates/apps/profile/apps.profdata

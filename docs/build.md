@@ -34,6 +34,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/kernel` | the receiver: ethernet, video, sound, USB, SD card; a workspace of its own |
 | `crates/proto` | the [protocol](protocol.md), for the receiver and for senders |
 | `crates/menu`, `crates/intro` | menu, test images and start screen, plain computation |
+| `crates/saver` | the screen savers, any line of any picture by itself; `cargo run --release -p luneo-beam-saver --example render DIR` writes pictures |
 | `crates/beam`, `crates/term` | the own system: what its parts know of each other, and its screen, plain computation |
 | `crates/post` | the words and columns of what the device tells about itself after the start |
 | `crates/systems` | the one list of systems: names, folders, files, ROMs |

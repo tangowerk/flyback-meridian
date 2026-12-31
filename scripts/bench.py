@@ -61,7 +61,7 @@ def make_stick():
 def build(*features):
     make_stick()
     subprocess.run([ROOT / "scripts/build.sh", "--features", ",".join(["bench", *features])], check=True,
-                   env=os.environ | {"LUNEO_BEAM_BENCH": str(STICK), "LUNEO_BEAM_SONG": ""})
+                   env=os.environ | {"LUNEO_BEAM_BENCH": str(STICK)})
     (ROOT / "target/kernel8.img").replace(IMAGE)
     shutil.copy(ROOT / "target/aarch64-unknown-none/release/luneo-beam-kernel", IMAGE.with_suffix(".elf"))
 

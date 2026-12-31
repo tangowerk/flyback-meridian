@@ -75,7 +75,7 @@ scp game.nes ADDRESS:/games/nes/
 | [Controllers](docs/controller.md) | two players, each button as you like it, autofire; some without a cable |
 | [An AI at the keys](docs/mcp.md) | `beam-mcp`, an MCP server for your PC: Claude Code or another client sees the picture, presses keys and uses the shell. Any key at the TV set goes first |
 | [Videos](docs/record.md) | `beam-record` records on a PC what is on the screen, pixel by pixel and without a camera |
-| [Pictures from a PC](docs/from-a-pc.md) | the TV set as one more monitor of [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux. Off until Super+F10 |
+| [Pictures from a PC](docs/from-a-pc.md) | the TV set shows what a PC sends over the network. The device can do it, a sender for the PC is still to come |
 | [Updates](docs/updates.md) | over the network, signed. A new kernel starts on trial; if it doesn't work, the old one comes back |
 
 Every game and app runs in a room of its own, guarded by the processor. One that crashes takes only itself along: the shell says why, and everything else goes on.

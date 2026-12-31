@@ -5,7 +5,7 @@ use crate::games::{List, cut};
 use crate::buttons::{self as pads, SCOPE};
 use crate::change::{Change, words};
 use crate::column::{Form, Known, ROWS, Rail, plain, view as column};
-use crate::letters;
+use crate::{icons, letters};
 use crate::view::{ACCENT, DARK, DIM, EDGE, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE};
 use crate::{Button, Image, Knob, Meter, Pace, Settings, States, Tone, laced, overlay, states, watch};
 use crate::knobs::Said;
@@ -16,6 +16,7 @@ use luneo_beam_games::{Choice, DRIVE_SOUND, DRIVE_SOUNDS, Drives, FOR_ALL, GameI
 use luneo_beam_gpu::{Control, Effect};
 use luneo_beam_home::{Bar, Passes, Question, Section, Sheet, Use, Zone};
 use luneo_beam_proto::{Mode, Place, Remote, SceneNames, Shape};
+use luneo_beam_saver::Saver;
 use luneo_beam_signal::adapter::Found;
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_synth::{Event, Level};
@@ -64,6 +65,8 @@ pub enum Action {
     Event(Event),
     /// And what the terminal sounds like.
     Terminal,
+    /// This screen saver, now.
+    Saver(Saver),
     Restart,
     /// `anyway`: also if something can't be stored.
     PowerOff { anyway: bool },
@@ -324,6 +327,7 @@ enum Page {
     Images,
     Sound,
     Terminal,
+    Saver,
     Lag,
     /// What the controllers send.
     Pads,
@@ -406,6 +410,8 @@ const MODEM_ROW: usize = EVENTS_ROW + 1;
 const OUT_ROW: usize = MODEM_ROW + 1;
 
 /// The rows of the terminal's page.
+/// Of the page for the screen saver: these, and one to see it.
+const SAVER: [&str; 2] = ["saver", "saver-after"];
 const TERMINAL: [&str; 4] = ["baud", "tick", "tick-volume", "tick-pitch"];
 
 pub struct Menu {
@@ -527,6 +533,7 @@ fn section(page: Page) -> Section {
         Page::Images => Sheet::Images,
         Page::Effects => Sheet::Effects,
         Page::Terminal => Sheet::Terminal,
+        Page::Saver => Sheet::Saver,
         Page::States { .. } => Sheet::SaveState,
         Page::Reset => Sheet::Reset,
         Page::Disks { .. } => Sheet::Disks,
@@ -1334,6 +1341,21 @@ impl Menu {
                     (self.row > 0).then_some(Action::Terminal)
                 }
             },
+            Page::Saver => match self.choose(button, SAVER.len() + 1)? {
+                Pick::Back => {
+                    self.back();
+                    None
+                }
+                _ if self.row < SAVER.len() => {
+                    self.turn(SAVER[self.row], button != Button::Left, now);
+                    None
+                }
+                Pick::Row(_) if self.settings.saver != Saver::Off => {
+                    self.page = Page::Closed;
+                    Some(Action::Saver(self.settings.saver))
+                }
+                _ => None,
+            },
             Page::Sound => {
                 let pick = self.choose(button, OUT_ROW + facts.has(Output::Hdmi) as usize)?;
                 match (pick, self.row) {
@@ -1558,6 +1580,7 @@ impl Menu {
             Sheet::Effects => self.open(Page::Effects, 0),
             Sheet::Sound => self.open(Page::Sound, 0),
             Sheet::Terminal => self.open(Page::Terminal, 0),
+            Sheet::Saver => self.open(Page::Saver, 0),
             Sheet::Usb => self.open(Page::Usb, 0),
             Sheet::System => self.open(Page::System, 0),
             Sheet::Details => self.page = Page::Details,
@@ -1983,8 +2006,8 @@ impl Menu {
                     v.image = Some((Image::Edges, 0));
                 }
                 // Narrow enough for the numbers at the sides, in 256 pixels too.
-                const WIDTH: i32 = 184;
-                const HEIGHT: i32 = 90;
+                const WIDTH: i32 = 180;
+                const HEIGHT: i32 = 116;
                 let (w, h) = v.size();
                 let (x, y) = ((w - WIDTH) / 2, h / 2 - HEIGHT / 2);
                 let is_there = facts.mode.is_scart();
@@ -1999,20 +2022,20 @@ impl Menu {
                     v.hints(left, hint, "B back");
                 } else {
                     let at = self.settings.place(facts.mode);
-                    let words = if size {
-                        let percent = |by: i8| (if by < 0 { '-' } else { '+' }, by.unsigned_abs() / 10, by.unsigned_abs() % 10);
-                        let (sign, whole, tenths) = percent(at.wide);
-                        v.text(left, y + 24, WHITE, format_args!("W {sign}{whole}.{tenths}%"));
-                        let (sign, whole, tenths) = percent(at.high);
-                        v.text_right(right, y + 24, WHITE, format_args!("H {sign}{whole}.{tenths}%"));
-                        "Make the circle round"
-                    } else {
-                        v.text(left, y + 24, WHITE, format_args!("Across {:+}", at.x));
-                        v.text_right(right, y + 24, WHITE, format_args!("Down {:+}", at.y));
-                        "Equal steps all round"
-                    };
-                    v.text(left, y + 40, LIGHT, format_args!("{words}"));
-                    v.hints(left, y + 54, "0 none  5 image");
+                    let rows = if size { ["Width", "Height"] } else { ["Across", "Down"] };
+                    for (i, (name, icon)) in rows.into_iter().zip(icons::of_place(size)).enumerate() {
+                        let y = y + 21 + i as i32 * 20;
+                        v.icon(left, y, ACCENT, icon);
+                        v.text(left + 24, y + 4, WHITE, format_args!("{name}"));
+                        if size {
+                            let by = if i == 0 { at.wide } else { at.high };
+                            v.text_right(right, y + 4, WHITE, format_args!("{}{}.{}%", if by < 0 { '-' } else { '+' }, by.unsigned_abs() / 10, by.unsigned_abs() % 10));
+                        } else {
+                            v.text_right(right, y + 4, WHITE, format_args!("{:+}", if i == 0 { at.x } else { at.y }));
+                        }
+                    }
+                    v.text(left, y + 64, LIGHT, format_args!("{}", if size { "Make the circle round" } else { "Equal steps all round" }));
+                    v.hints(left, y + 79, "0 none  5 image");
                     match (trial, size) {
                         (Some(t), _) => {
                             let till = t.until.saturating_sub(time).div_ceil(1_000_000).min(TRIAL_US / 1_000_000);
@@ -2055,6 +2078,17 @@ impl Menu {
                 for (row, knob) in TERMINAL.iter().filter_map(|name| Knob::of(name)).enumerate() {
                     let y = p.row(row, self.row == row, knob.title);
                     p.choice(row, y, format_args!("{}", knob.said(&self.settings)));
+                }
+            }
+            Page::Saver => {
+                let mut p = Panel::new(&mut v, Sheet::Saver.title(), SAVER.len() + 1, "A choose  B back");
+                for (row, knob) in SAVER.iter().filter_map(|name| Knob::of(name)).enumerate() {
+                    let y = p.row(row, self.row == row, knob.title);
+                    p.choice(row, y, format_args!("{}", knob.said(&self.settings)));
+                }
+                let y = p.row(SAVER.len(), self.row == SAVER.len(), "Show it now");
+                if self.settings.saver == Saver::Off {
+                    p.faint(y, format_args!("off"));
                 }
             }
             Page::Lag => self.lag.view(&mut v, time),
@@ -2236,8 +2270,8 @@ impl Menu {
 
     fn shape_view(&self, v: &mut View, image: bool, facts: &Facts) {
         // As narrow as the numbers allow: the sides are what matters.
-        const WIDTH: i32 = 156;
-        const ROW: i32 = 11;
+        const WIDTH: i32 = 176;
+        const ROW: i32 = 12;
         let shape = self.settings.shape(facts.mode);
         let s = shape.unwrap_or_default();
         if image {
@@ -2263,7 +2297,8 @@ impl Menu {
             if marked {
                 v.fill(x + 4, y, 2, ROW, ACCENT);
             }
-            v.text(x + 8, y + 2, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
+            v.icon(x + 8, y + 1, if marked { ACCENT } else { LIGHT }, icons::of_shape(i, value));
+            v.text(x + 30, y + 2, if marked { WHITE } else { LIGHT }, format_args!("{name}"));
             match i {
                 0..4 => v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{value}")),
                 _ => v.choice((x + WIDTH - 8, y + 2), i, hot, format_args!("{value:+}")),
@@ -2664,7 +2699,7 @@ mod tests {
             let f = facts(mode);
             let lit = |picture: &[u32]| picture.iter().filter(|p| **p == 0xFFE0_2020).count();
             for name in ["pc", "somebody@a-very-long-name.example"] {
-                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff];
+                let sheets = [Sheet::Games, Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Saver, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff];
                 for (sheet, keys) in [None].into_iter().chain(sheets.map(Some)).flat_map(|s| [(s, &[][..]), (s, &[Down, Down][..])]) {
                     let mut m = menu();
                     if let Some(sheet) = sheet {
@@ -3236,7 +3271,7 @@ mod tests {
     #[test]
     fn back_leads_to_where_one_came_from() {
         let f = facts("480i60");
-        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff] {
+        for sheet in [Sheet::Games, Sheet::Files("player"), Sheet::Network, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Saver, Sheet::Usb, Sheet::Pads, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff] {
             for (button, returns) in [(Back, true), (Main, false)] {
                 let mut m = menu();
                 open(&mut m, S, &f, sheet, &[]);
@@ -3378,6 +3413,19 @@ mod tests {
             });
             assert!(changes, "{}", knob.name);
         }
+    }
+
+    #[test]
+    fn the_screen_saver_has_its_page() {
+        let (mut m, f) = (menu(), facts("576i50"));
+        assert_eq!(open(&mut m, S, &f, Sheet::Saver, &[Right, Down, Right, Right]), None);
+        assert_eq!((m.settings.saver, m.settings.saver_after), (Saver::Black, 20));
+        assert_eq!((press(&mut m, S, &f, &[Down, Right]), press(&mut m, S, &f, &[Ok]), m.is_open()), (None, Some(Action::Saver(Saver::Black)), false));
+        assert_eq!(open(&mut m, 2 * S, &f, Sheet::Saver, &[Left, Left]), None);
+        // There is nothing to be seen of none.
+        assert_eq!((m.settings.saver, press(&mut m, 2 * S, &f, &[Up, Ok]), m.is_open()), (Saver::Off, None, true));
+        let saved = m.unsaved_now().unwrap();
+        assert_eq!(Settings::read(&saved.write()).map(|s| (s.saver, s.saver_after)), Some((Saver::Off, 20)));
     }
 
     /// Every page and the column itself in all modes, whatever is in them: nothing is left out, and no text goes beyond the screen.
@@ -3797,7 +3845,7 @@ mod tests {
     fn random_keys() {
         let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Overlay, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
         let sheets = [
-            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Passes, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
+            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Passes, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Saver, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
             Sheet::SaveState, Sheet::LoadState, Sheet::Disks, Sheet::Options, Sheet::Buttons, Sheet::Reset,
         ];
         let (mut m, mut seed, mut now) = (menu(), 1u32, S);

@@ -489,7 +489,7 @@ const DEVICE: &[Command] = &[
         .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Beam shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on. bluetooth shows what is paired, and how full its battery is if it says so.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
     row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
     row("menu", "menu [page]", "a page of the menu, or which there are").how(NO_FILES)
-        .words("sound pads bluetooth usb network system diagnostics lag restart off letters mode geometry shape effects images terminal games open apps save load disks settings controller reset")
+        .words("sound pads bluetooth usb network system diagnostics lag restart off letters mode geometry shape effects images terminal saver games open apps save load disks settings controller reset")
        .examples("menu\nmenu sound"),
     row("mode", "mode [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).examples("mode\nmode 288p50")
         .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back."]),
@@ -534,6 +534,9 @@ const DEVICE: &[Command] = &[
     row("getconf", "getconf name", "a number that scripts ask for, like NAME_MAX, ARG_MAX, LINE_MAX").how(NO_FILES).examples("getconf NAME_MAX\ngetconf ARG_MAX"),
     row("zone", "zone [cet|uk|utc|+5:30]", "the time zone of the clock; cet and uk have summer time").words("cet uk utc").examples("zone cet\nzone +5:30"),
     row("intro", "intro", "the start screen, until a key is pressed").how(NO_FILES),
+    row("saver", "saver [name]", "a screen saver, until a key is pressed").how(NO_FILES).words("intro black stars plasma bars name lines clock random")
+        .examples("saver clock\nset saver random")
+        .more(&["saver alone shows the one that is set. It comes by itself when nobody has pressed a key for so many minutes: set saver NAME says which one, set saver off none, set saver-after how many minutes.", "intro is the start screen with its music, all others are silent. random has another one every five minutes. black spares a tube most.", "It never comes over a game, a film, a command that is at work, a question, a recording or somebody who looks from afar. The key that ends it does nothing else."]),
     row("about", "about", "what this is, whose work is in it, and the licenses").how(NO_FILES),
     row("history", "history [n] | -c", "the lines from before, or the last n").how(NO_FILES)
         .options("-c  forgets them all")

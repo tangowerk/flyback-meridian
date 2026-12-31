@@ -17,15 +17,9 @@ profile_use "${LUNEO_BEAM_PROFILE-$PWD/crates/kernel/profile/kernel.profdata}"
 export RUSTC_WRAPPER="$PWD/scripts/rustc-names.sh"
 use="$use --cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
 export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --cfg getrandom_backend=\"custom\" --remap-path-prefix=$HOME=/home/user$use ${LUNEO_BEAM_FLAGS-}"
-# Music of your own for the start screen: an XM module, and a line that says what it is. Never in the repository.
-song=${LUNEO_BEAM_SONG-$HOME/.config/luneo-beam/song.xm}
+# LUNEO_BEAM_SONG=FILE: another XM module for the start screen, LUNEO_BEAM_SONG_CREDIT= the line that says what it is. Never in the repository.
 song_size=0
-unset LUNEO_BEAM_SONG
-if [ -n "$song" ] && [ -f "$song" ]; then
-    export LUNEO_BEAM_SONG="$song"
-    song_size=$(stat -c %s "$song")
-    [ ! -f "${song%.xm}.txt" ] || export LUNEO_BEAM_SONG_CREDIT="${LUNEO_BEAM_SONG_CREDIT-$(cat "${song%.xm}.txt")}"
-fi
+[ -z "${LUNEO_BEAM_SONG-}" ] || song_size=$(stat -c %s "$LUNEO_BEAM_SONG")
 # Whatever scripts/apps.sh has built until now is Beam's own: apps first, then the kernel. One that is built later is by others for this kernel, unless
 # a signed update brings it.
 mkdir -p target
