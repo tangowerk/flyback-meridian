@@ -1,5 +1,5 @@
-//! The interrupt controller (GIC-400), for one thing only: core 0 stops another core, whatever that one is doing. Everything else in this
-//! kernel looks for itself whether something has happened. The firmware leaves all interrupts to us (group 1).
+//! The interrupt controller (GIC-400), for one thing only: a core stops another one, whatever that one is doing, or only the tool that is there. Everything else in
+//! this kernel looks for itself whether something has happened. The firmware leaves all interrupts to us (group 1).
 
 use core::arch::asm;
 use core::ptr::{read_volatile, write_volatile};
@@ -62,6 +62,13 @@ pub fn stop(core: usize) {
     read(ENABLE);
     // SAFETY: a barrier.
     unsafe { asm!("dsb sy", options(nostack)) };
+}
+
+/// Has a tool on that core stop for now (boot.s). Nothing happens to anybody else there.
+pub fn pause(core: usize) {
+    // SAFETY: a barrier, as in `stop`.
+    unsafe { asm!("dsb sy", options(nostack)) };
+    write(SEND, 1 << (16 + core) | 2);
 }
 
 /// Asks where that core is: `bench.rs`, and `interrupt` in boot.s.

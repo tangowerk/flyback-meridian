@@ -1,0 +1,9 @@
+# What Beam knows of this app. docs/apps.md in Beam's repository has all of the lines there can be.
+name: hello
+title: Hello
+version: 0.1.0
+author: Somebody
+licence: MIT-0
+option: speed = slow *normal fast
+# A Pi with 1 GB is enough.
+memory: 32

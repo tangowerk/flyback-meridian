@@ -129,6 +129,7 @@ impl Wire {
         self.ctx.now(move |w| w.net().resize(id, size)).await;
     }
 
+    /// No more from here; what was sent still gets there, also if it is dropped then.
     pub async fn finish(&self) {
         let id = self.held.0;
         self.ctx.now(move |w| w.net().finish(id)).await;

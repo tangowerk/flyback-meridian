@@ -14,7 +14,7 @@ const SHIPPED: [&str; 5] = ["https", "neogeo", "pc", "radio", "weather"];
 const ALL: [&str; 6] = ["https", "neogeo", "pc", "radio", "weather", "kernel"];
 
 fn made(name: &str, build: u64) -> Vec<u8> {
-    write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs: 0, own: 0 }).unwrap()
+    write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", about: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs: 0, own: 0 }).unwrap()
 }
 
 /// A folder with a key, a kernel and the apps.

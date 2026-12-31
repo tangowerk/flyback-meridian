@@ -18,7 +18,8 @@ scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the s
 scripts/stories.sh          # fetches Zork I to III for the image, and checks their sums
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
 scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
-scripts/pc-tools.sh DIR     # beam-update, beam-mcp and beam-record as static programs for any Linux
+scripts/app_test.py         # the way of somebody who writes an app, from the template to a file
+scripts/pc-tools.sh DIR     # beam-update, beam-app, beam-mcp and beam-record as static programs for any Linux
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
 cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
 ```
@@ -53,7 +54,8 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/signal`, `crates/gpu` | a change of the video mode in short steps; the effects over HDMI (`tools/shaders` compiles their programs on a PC, the chip needs no driver but ours) |
 | `crates/saves` | states of games: what is in such a file, and where on the card it lies |
 | `crates/memory` | copying and comparing memory, fast on the Pi's processor |
-| `crates/tool` | `beam-update` |
+| `crates/tool` | `beam-update`, and `beam-app` for those who [write an app](apps.md) or a [program for the shell](tools.md) |
+| `crates/beam-app`, `examples/hello-app` | what an app links, how several processors share its work, and one to begin with: not under Beam's GPL |
 | `crates/emu` | the emulators behind one interface; how to add one is in its `lib.rs` |
 | `crates/app`, `crates/apps` | an app as one file: what is in it and whether it can be loaded, and the programs themselves (`scripts/apps.sh`); a workspace of its own |
 | `crates/tls`, `crates/https`, `crates/secure` | https: TLS as a machine for bytes, the helper that it runs in, and what the kernel and that one say to each other; [https.md](https.md) |
@@ -61,7 +63,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/zip` | .zip, .gz and .tar, read and written in small steps, and the deflate of PNG |
 | `crates/nes` | the NES: processor, picture, sound and cartridges, cycle by cycle; `scripts/fetch-nes-tests.sh` gets the public test programs |
 | `crates/pc`, `crates/pc486`, `crates/opl3` | the PC: its board, its processor, and the FM sound of its sound card |
-| `crates/jit`, `crates/crew` | what translators of processors have in common, and how several of the Pi's processors share the work of one machine |
+| `crates/jit` | what translators of processors have in common |
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
 | `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
 | `crates/story` | the Z-machine for text adventures, with its screen and its states; `scripts/stories.sh tests` fetches two more test programs than those it has |

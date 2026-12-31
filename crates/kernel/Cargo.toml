@@ -13,7 +13,7 @@ embedded-sdmmc = { version = "0.10.0", default-features = false }
 linked_list_allocator = "0.10.6"
 luneo-beam-app = { path = "../app" }
 luneo-beam-bluetooth = { path = "../bluetooth" }
-luneo-beam-crew = { path = "../crew" }
+beam-app = { path = "../beam-app", default-features = false }
 luneo-beam-emu = { path = "../emu" }
 luneo-beam-files = { path = "../files" }
 luneo-beam-games = { path = "../games" }
@@ -25,6 +25,7 @@ luneo-beam-intro = { path = "../intro" }
 luneo-beam-menu = { path = "../menu" }
 luneo-beam-net = { path = "../net" }
 luneo-beam-post = { path = "../post" }
+luneo-beam-process = { path = "../process" }
 luneo-beam-proto = { path = "../proto" }
 luneo-beam-record = { path = "../record" }
 luneo-beam-saves = { path = "../saves" }
@@ -37,6 +38,7 @@ luneo-beam-synth = { path = "../synth" }
 luneo-beam-term = { path = "../term" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }
+sha2 = { version = "0.11", default-features = false }
 smoltcp = { version = "0.14", default-features = false, features = [
     "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-udp", "socket-tcp", "socket-dhcpv4", "socket-dns", "auto-icmp-echo-reply",
 ] }
@@ -97,6 +99,9 @@ opt-level = "s"
 [profile.release.package.luneo-beam-shell]
 opt-level = "z"
 
+# What programs for the shell ask of it: copying, which is the same at any level.
+[profile.release.package.luneo-beam-process]
+opt-level = "s"
 [profile.release.package.luneo-beam-classic]
 opt-level = "z"
 

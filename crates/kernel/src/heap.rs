@@ -37,6 +37,8 @@ pub const TRAY: Range<usize> = 0x1400_0000..0x1800_0000;
 pub const PICTURES: Range<usize> = 0x1800_0000..0x1A00_0000;
 /// The room of the kernel's helper (cores.rs, "clerk").
 pub const CLERK: Range<usize> = PICTURES.end..PICTURES.end + app::HELPER_ROOM;
+/// Memory for tools (tools.rs), in small units. On a Pi with 1 GB recordings go there, too.
+pub const TOOLS: Range<usize> = CLERK.end..0x2000_0000;
 const PICTURE: usize = 2 << 20;
 const _: () = assert!(PICTURE == app::PICTURE && PICTURES.end - PICTURES.start == GUESTS * 2 * PICTURE && LARGEST_PICTURE.0 * LARGEST_PICTURE.1 * 4 <= PICTURE);
 
@@ -141,8 +143,11 @@ pub fn large() -> Range<usize> {
     GUESTS..GUESTS + there
 }
 
-/// Whether an app has been in there: the test of the RAM stays away from it.
+/// Whether an app or a tool has been in there: the test of the RAM stays away from it.
 pub fn is_used(part: Range<usize>) -> bool {
+    if part.start < TOOLS.end && TOOLS.start < part.end && crate::tools::is_begun() {
+        return true;
+    }
     LOADED.iter().enumerate().any(|(n, loaded)| loaded.load(Relaxed) && part.start < start(GUESTS + n) + app::ROOM && start(GUESTS + n) < part.end)
 }
 

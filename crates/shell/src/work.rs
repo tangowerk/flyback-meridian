@@ -154,6 +154,8 @@ pub struct Port {
     pub receiver: bool,
     /// `ssh pair` is at work: with it ends that anybody may ask.
     pub pairing: bool,
+    /// The menu of a program is open (F9).
+    pub in_menu: bool,
     /// A question is open that nobody has to answer: a line from elsewhere ends it.
     pub optional: bool,
     /// Shares for which somebody was asked since the start whether they are to be kept.
@@ -168,6 +170,8 @@ pub struct Port {
     pub scripts: Vec<crate::script::Env>,
     /// Something went wrong, and the screen says so.
     pub complained: bool,
+    /// A program of the job did what it may not, and was ended.
+    pub crashed: bool,
     /// Since when the command has been at work without anybody doing anything, 0: not at all.
     pub since: u64,
     /// What a command still has to say if it is stopped now.
@@ -186,8 +190,14 @@ pub struct Port {
     /// Somebody sits at the night desk, and how often that one has lost there since the start.
     pub stage: Option<crate::orrery::Stage>,
     pub lessons: usize,
-    /// The terminal of another computer that has the screen.
+    /// The terminal of another computer, or of a program, that has the screen.
     pub call: Option<crate::call::Call>,
+    /// Programs that ran last.
+    pub programs: Vec<crate::program::Known>,
+    /// Those that nobody needs any more, for the shell to end.
+    pub ended: Vec<u32>,
+    /// Whoever reads a line may be told with Ctrl+D that there won't be more; true: that was so.
+    pub over: Option<bool>,
     pub progress: Progress,
     /// To be heard, though the command goes on.
     pub event: Option<Event>,
@@ -436,6 +446,26 @@ impl Ctx {
         })
         .await;
         self.port.borrow_mut().reading = false;
+        line
+    }
+
+    /// A line for a program: `None`: not until then, `Some(None)`: Ctrl+D.
+    pub async fn typed(&self, end: u64) -> Option<Option<String>> {
+        {
+            let mut port = self.port.borrow_mut();
+            (port.reading, port.over) = (true, Some(false));
+        }
+        let line = poll_fn(|_| {
+            let mut port = self.port.borrow_mut();
+            if port.over == Some(true) {
+                return Ready(Some(None));
+            }
+            let late = port.now >= end;
+            port.line.take().map(|line| Some(Some(line))).or(late.then_some(None)).map_or(Pending, Ready)
+        })
+        .await;
+        let mut port = self.port.borrow_mut();
+        (port.reading, port.over) = (false, None);
         line
     }
 
