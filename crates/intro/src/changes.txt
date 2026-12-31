@@ -1,5 +1,33 @@
-=VERSION 0.1.0
+=VERSION 0.2.0
 ="MARVIN"
+*A Macintosh with 68040, in
+ colour, with CDs
+*The Vectrex: a beam for
+ your beam, and free games
+*Text adventures: Zork I to
+ III are on the image
+*Rogue, and a C compiler:
+ tcc hello.c -o hello
+*Your own commands, in C
+ or in Rust
+*Files in two panes: mc
+*A menu for controllers, at
+ the left edge
+*Beam's hotkeys have Super:
+ Super+Tab, Super+Escape
+*Super+F1: all about the
+ picture, and its pace
+*A modem for C64, Amiga
+ and PC: ATDT
+*gopher, gemini, news, irc,
+ finger, whois and ftp
+*A terminal of the 70s: 300
+ baud, and letters tick
+*Beam can be heard: set
+ system-sound off
+*patch, ed, dd, cksum, and
+ more of POSIX
+=VERSION 0.1.0
 *Beam, a bare-metal system
  of its own with a shell
  and a script language

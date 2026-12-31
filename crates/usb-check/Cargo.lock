@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-files"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-home",
@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-home"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "beam-app",
  "luneo-beam-process",
@@ -139,11 +139,11 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-process"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "luneo-beam-storage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-files",
@@ -152,15 +152,15 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-synth"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "luneo-beam-usb"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "luneo-beam-usb-check"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "linked_list_allocator",
  "luneo-beam-files",
