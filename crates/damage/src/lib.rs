@@ -4,6 +4,8 @@
 //! `cargo test -p luneo-beam-damage` tries a few thousand cases of each, always the same ones. `scripts/damage.sh` looks for as long as you like,
 //! and learns from the branches that a case takes.
 
+#[path = "../../net/tests/common/mod.rs"]
+mod cable;
 #[path = "../../shell/tests/common/mod.rs"]
 mod common;
 pub mod memory;
