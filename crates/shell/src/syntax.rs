@@ -266,7 +266,10 @@ fn braces(text: &[char], marks: &[usize], most: usize) -> Option<Result<Vec<Vec<
 fn range(text: &[char], most: usize) -> Option<Result<Vec<Vec<char>>, ()>> {
     let number = |t: &[char]| {
         let digits = t.strip_prefix(&['-']).unwrap_or(t);
-        let n = digits.iter().try_fold(0, |n, c| Some(n * 10 + c.to_digit(10)? as i64)).filter(|_| (1..=9).contains(&digits.len()))?;
+        if !(1..=9).contains(&digits.len()) {
+            return None;
+        }
+        let n = digits.iter().try_fold(0, |n, c| Some(n * 10 + c.to_digit(10)? as i64))?;
         Some(if digits.len() < t.len() { -n } else { n })
     };
     let two = text.windows(2).position(|w| w == ['.', '.'])?;
