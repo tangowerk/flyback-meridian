@@ -12,7 +12,7 @@ pub(crate) const LETTERS: usize = 13;
 const SMALL: [u8; 2] = [0x08, 0x10];
 
 /// Above ASCII, as most systems write them (code page 437; the letters of 850 are at the same places).
-const ABOVE: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{A0}";
+pub const CP437: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{A0}";
 
 /// Upper and lower case are the same.
 pub(crate) fn same(a: &str, b: &str) -> bool {
@@ -119,7 +119,7 @@ pub(crate) fn text(short: &Short, small: u8) -> String {
         for (i, b) in part[..len].iter().enumerate() {
             // Another number for this letter, as it would mean that the entry is free.
             let b = if *b == 0x05 && i == 0 && bit == SMALL[0] { 0xE5 } else { *b };
-            let c = if b.is_ascii() { b as char } else { ABOVE.chars().nth(b as usize - 128).unwrap_or('_') };
+            let c = if b.is_ascii() { b as char } else { CP437.chars().nth(b as usize - 128).unwrap_or('_') };
             if small & bit != 0 { out.extend(c.to_lowercase()) } else { out.push(c) }
         }
     }
@@ -155,7 +155,7 @@ mod tests {
             assert!(New::of(bad).is_err(), "{bad}");
         }
         assert_eq!((text(b"\x05B      TXT", 0), text(b"\x9AB      TXT", 0x18)), ("σB.TXT".into(), "üb.txt".into()));
-        assert_eq!(ABOVE.chars().count(), 128);
+        assert_eq!(CP437.chars().count(), 128);
     }
 
     #[test]

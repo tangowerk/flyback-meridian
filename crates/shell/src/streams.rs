@@ -7,7 +7,7 @@ use crate::{
     work::{Ctx, Found, NULL, Out, Res, Tag, Target, Thing, pause, says},
 };
 use alloc::{boxed::Box, collections::VecDeque, format, rc::Rc, string::String, vec, vec::Vec};
-use core::{cell::RefCell, future::{Future, poll_fn}, pin::Pin, task::Poll::{Pending, Ready}};
+use core::{cell::RefCell, cmp::Ordering, future::{Future, poll_fn}, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_home::{Entry, Fault, Ink, Item, Kind, Line};
 
 pub enum Batch {
@@ -654,18 +654,30 @@ pub enum By {
     Time,
 }
 
+/// What one line is compared by. `-k 2.1,3n`: a field and a letter of it, and whether blanks in front of it count for nothing. Field 0 is the whole line.
 #[derive(Clone, Copy, Default)]
-pub struct Order {
+pub struct Key {
     pub by: By,
     pub reverse: bool,
-    /// Of several with the same key only the first.
-    pub only: bool,
     /// Large and small letters are the same, as they always are in names of files.
     pub fold: bool,
     /// Numbers in a name count as numbers.
     pub version: bool,
-    /// What stands between the fields, and from which to which the key is.
-    pub fields: Option<Fields>,
+    pub from: (usize, usize, bool),
+    pub to: (usize, usize, bool),
+}
+
+#[derive(Default)]
+pub struct Order {
+    /// The first one counts most.
+    pub keys: Vec<Key>,
+    pub reverse: bool,
+    /// Of several with the same key only the first.
+    pub only: bool,
+    /// Those with the same key stay as they came.
+    pub stable: bool,
+    /// What stands between the fields; `None`: blanks, which belong to the field behind them.
+    pub tab: Option<char>,
 }
 
 pub struct Sort {
@@ -674,32 +686,101 @@ pub struct Sort {
     sorted: Option<VecDeque<Keyed>>,
 }
 
-/// `-t`, `-k 2,3`
-#[derive(Clone, Copy)]
-pub struct Fields {
-    pub by: Option<char>,
-    pub from: usize,
-    pub to: usize,
-}
+impl Key {
+    pub fn by(by: By, reverse: bool) -> Self {
+        Self { by, reverse, ..Self::default() }
+    }
 
-impl Fields {
-    fn of(&self, line: &str) -> String {
-        let Some(by) = self.by else { return line.split_whitespace().skip(self.from - 1).take(self.to - self.from + 1).collect::<Vec<_>>().join(" ") };
-        line.split(by).skip(self.from - 1).take(self.to - self.from + 1).collect::<Vec<_>>().join(by.encode_utf8(&mut [0; 4]))
+    /// The letters behind `sort` and `-k 2`.
+    pub fn letter(&mut self, c: char) -> bool {
+        match c {
+            'n' | 'g' => self.by = By::Number,
+            'h' => self.by = By::Human,
+            'r' => self.reverse = true,
+            'f' => self.fold = true,
+            'V' => self.version = true,
+            _ => return false,
+        }
+        true
+    }
+
+    /// `2`, `2,3`, `2.4,2.6`, `2nr`. Without letters of its own it is as `all` are.
+    pub fn read(typed: &str, all: &Self) -> Option<Self> {
+        let (from, to) = typed.split_once(',').unwrap_or((typed, ""));
+        let mut key = Self::default();
+        let mut place = |typed: &str, letter: usize| -> Option<(usize, usize, bool)> {
+            let end = typed.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(typed.len());
+            let (field, first) = typed[..end].split_once('.').unwrap_or((&typed[..end], ""));
+            let first = if first.is_empty() { letter } else { first.parse().ok()? };
+            let blanks = typed[end..].contains('b');
+            typed[end..].chars().all(|c| c == 'b' || key.letter(c)).then_some((field.parse().ok().filter(|f| (1..=10_000).contains(f))?, first, blanks))
+        };
+        let from = place(from, 1).filter(|f| f.1 > 0)?;
+        let to = if to.is_empty() { (0, 0, false) } else { place(to, 0)? };
+        let own = typed.contains(|c: char| c.is_ascii_alphabetic());
+        let mut key = if own { key } else { *all };
+        (key.from, key.to) = (from, to);
+        key.from.2 |= !own && all.from.2;
+        key.to.2 |= !own && all.from.2;
+        Some(key)
+    }
+
+    fn of<'a>(&self, line: &'a str, tab: Option<char>) -> &'a str {
+        let blanks = |at: usize| at + line[at..].find(|c| c != ' ' && c != '\t').unwrap_or(line.len() - at);
+        // Where the field behind so many begins, and where one that begins here ends.
+        let end = |at: usize| match tab {
+            Some(tab) => at + line[at..].find(tab).unwrap_or(line.len() - at),
+            None => blanks(at) + line[blanks(at)..].find([' ', '\t']).unwrap_or(line.len() - blanks(at)),
+        };
+        let begin = |n: usize| (1..n).try_fold(0, |at, _| Some(end(at)).filter(|e| *e < line.len()).map(|e| e + tab.map_or(0, char::len_utf8))).unwrap_or(line.len());
+        let letters = |at: usize, n: usize| line[at..].char_indices().nth(n).map_or(line.len(), |(i, _)| at + i);
+        let place = |(field, n, skips): (usize, usize, bool)| letters(if skips { blanks(begin(field)) } else { begin(field) }, n);
+        let from = if self.from.0 == 0 { 0 } else { place((self.from.0, self.from.1 - 1, self.from.2)) };
+        let to = match self.to {
+            (0, ..) => line.len(),
+            (field, 0, _) => end(begin(field)),
+            to => place(to),
+        };
+        &line[from..to.max(from)]
+    }
+
+    fn value(&self, thing: &Thing, text: &str, tab: Option<char>) -> (u64, String) {
+        let text = self.of(text, tab);
+        let number = match (thing, self.by) {
+            (_, By::Number | By::Human) => {
+                let n = if self.by == By::Human { human(text) } else { crate::format::number(text).0 };
+                // In the order of the numbers: those less than 0 are the other way round.
+                let bits = (n + 0.0).to_bits();
+                return (if n < 0.0 { !bits } else { bits | 1 << 63 }, String::new());
+            }
+            (Thing::Entry(Found { entry: Entry { size, .. }, .. }) | Thing::Row(_, Some(Tag::File { size, .. })), By::Size) => *size,
+            // The newest first.
+            (Thing::Entry(Found { entry: Entry { time, .. }, .. }) | Thing::Row(_, Some(Tag::File { time, .. })), By::Time) => u64::MAX - time,
+            _ => 0,
+        };
+        // Those of `ls -l` are only text for whoever doesn't ask for a size or time.
+        let fold = self.fold || matches!((thing, self.by), (Thing::Entry(_), _) | (Thing::Row(_, Some(Tag::File { .. })), By::Size | By::Time));
+        let mut key: String = if fold { text.chars().map(path::low).collect() } else { text.into() };
+        if self.version {
+            key = version(&key);
+        }
+        (number, key)
     }
 }
 
-type Keyed = ((u64, String), Thing);
+/// What the keys of a line are.
+type Values = Vec<(u64, String)>;
+type Keyed = (Values, Thing);
 
 impl Order {
     /// The first line that should stand before the one above it.
     pub async fn wrong(&self, input: Input) -> Res<Option<String>> {
         let mut input = Lines::on(input);
-        let mut last: Option<(u64, String)> = None;
+        let mut last: Option<Values> = None;
         while let Some(some) = things(&mut input).await? {
             for t in some {
-                let key = self.key(&t);
-                let order = last.as_ref().map(|l| if self.reverse { key.cmp(l) } else { l.cmp(&key) });
+                let key = self.values(&t);
+                let order = last.as_ref().map(|l| self.compare(l, &key));
                 if order.is_some_and(|o| o.is_gt() || self.only && o.is_eq()) {
                     return Ok(Some(t.text()));
                 }
@@ -710,41 +791,25 @@ impl Order {
         Ok(None)
     }
 
-    fn key(&self, thing: &Thing) -> (u64, String) {
-        let number = match (thing, self.by) {
-            (t, By::Number | By::Human) => {
-                let text = t.text();
-                let text = self.fields.map_or(text.clone(), |f| f.of(&text));
-                let n = if self.by == By::Human { human(&text) } else { crate::format::number(&text).0 };
-                // In the order of the numbers: those less than 0 are the other way round.
-                let bits = (n + 0.0).to_bits();
-                if n < 0.0 { !bits } else { bits | 1 << 63 }
-            }
-            (Thing::Entry(Found { entry: Entry { size, .. }, .. }) | Thing::Row(_, Some(Tag::File { size, .. })), By::Size) => *size,
-            // The newest first.
-            (Thing::Entry(Found { entry: Entry { time, .. }, .. }) | Thing::Row(_, Some(Tag::File { time, .. })), By::Time) => u64::MAX - time,
-            _ => 0,
-        };
+    fn values(&self, thing: &Thing) -> Values {
         let text = thing.text();
-        // Those of `ls -l` are only text for whoever doesn't ask for a size or time.
-        let fold = self.fold || matches!((thing, self.by), (Thing::Entry(_), _) | (Thing::Row(_, Some(Tag::File { .. })), By::Size | By::Time));
-        let mut key = match self.fields {
-            _ if matches!(self.by, By::Number | By::Human) => String::new(),
-            None => text.clone(),
-            Some(f) => f.of(&text),
-        };
-        if fold {
-            key = key.chars().map(path::low).collect();
-        }
-        if self.version {
-            key = version(&key);
-        }
+        let mut all: Values = self.keys.iter().map(|k| k.value(thing, &text, self.tab)).collect();
         // The whole line decides between those with the same key.
-        if !self.only && (fold || self.version || self.fields.is_some() || matches!(self.by, By::Number | By::Human)) {
-            key.push('\0');
-            key += &text;
+        let is_all = matches!(self.keys[..], [Key { by: By::Name, fold: false, version: false, from: (0, ..), .. }]) && !matches!(thing, Thing::Entry(_));
+        if !self.only && !self.stable && !is_all {
+            all.push((0, text));
         }
-        (number, key)
+        all
+    }
+
+    fn compare(&self, a: &Values, b: &Values) -> Ordering {
+        for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            let order = a.cmp(b);
+            if order.is_ne() {
+                return if self.keys.get(i).map_or(self.reverse, |k| k.reverse) { order.reverse() } else { order };
+            }
+        }
+        Ordering::Equal
     }
 }
 
@@ -793,8 +858,8 @@ impl Sort {
             }
             let mut some = some.into_iter().peekable();
             while some.peek().is_some() {
-                let mut run: Vec<Keyed> = some.by_ref().take(SOME).map(|t| (self.how.key(&t), t)).collect();
-                run.sort_by(|a, b| a.0.cmp(&b.0));
+                let mut run: Vec<Keyed> = some.by_ref().take(SOME).map(|t| (self.how.values(&t), t)).collect();
+                run.sort_by(|a, b| self.how.compare(&a.0, &b.0));
                 runs.push_back(run.into());
                 pause().await;
             }
@@ -806,7 +871,7 @@ impl Sort {
                 let mut b = runs.pop_front().unwrap_or_default();
                 let mut both = VecDeque::with_capacity(a.len() + b.len());
                 while let (Some(x), Some(y)) = (a.front(), b.front()) {
-                    let from = if y.0 < x.0 { &mut b } else { &mut a };
+                    let from = if self.how.compare(&y.0, &x.0).is_lt() { &mut b } else { &mut a };
                     both.extend(from.pop_front());
                     moved += 1;
                     if moved.is_multiple_of(500) {
@@ -822,7 +887,7 @@ impl Sort {
         }
         let mut all = runs.pop_front().unwrap_or_default();
         if self.how.only {
-            let mut last: Option<(u64, String)> = None;
+            let mut last: Option<Values> = None;
             all.retain(|(key, _)| {
                 let new = last.as_ref() != Some(key);
                 if new {
@@ -843,8 +908,7 @@ impl Stream for Sort {
             }
             pause().await;
             let Some(sorted) = &mut self.sorted else { return Ok(None) };
-            let mut next = || if self.how.reverse { sorted.pop_back() } else { sorted.pop_front() };
-            let some: Vec<Thing> = core::iter::from_fn(&mut next).take(SOME).map(|(_, t)| t).collect();
+            let some: Vec<Thing> = core::iter::from_fn(|| sorted.pop_front()).take(SOME).map(|(_, t)| t).collect();
             Ok((!some.is_empty()).then_some(Batch::Things(some)))
         })
     }

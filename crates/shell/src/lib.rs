@@ -43,6 +43,7 @@ mod outlet;
 mod patch;
 mod path;
 mod purse;
+mod rare;
 mod regex;
 mod sed;
 mod texts;

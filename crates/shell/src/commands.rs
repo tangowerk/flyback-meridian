@@ -9,11 +9,12 @@ use crate::{
     pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
     path,
+    rare,
     regex::Regex,
     safe::Writer,
     sed::Sed,
     share::NET,
-    streams::{self, By, Bytes, Chain, Fields, LastBytes, Lines, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
+    streams::{self, By, Bytes, Chain, Key, LastBytes, Lines, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
     table,
     sums, text, tools,
     hdimage::Wanted as HardDisk,
@@ -34,8 +35,10 @@ const ABOUT: &str = "Beam, the system of luneo-beam.\nCopyright (C) 2026 tangowe
 /// Why there is no such command, and what may have been meant.
 pub fn unknown(name: &str) -> String {
     let missing = match name {
-        "chmod" | "chown" | "chgrp" | "umask" | "su" | "sudo" | "whoami" | "id" => "there is only one user here, who may do everything",
+        "chmod" | "chown" | "chgrp" | "umask" | "su" | "sudo" | "whoami" | "id" | "logname" | "who" => "there is only one user here, who may do everything",
         "bg" | "wait" | "nohup" | "nice" | "disown" => "one thing at a time, nothing goes on in the background",
+        "at" | "cron" | "crontab" | "batch" => "nothing starts by the clock. watch and sleep wait in the front",
+        "make" => "a script does it, with [ new -nt old ] in front of what takes long",
         "ln" | "readlink" | "mkfifo" | "mknod" => "the card has only files and folders",
         _ => "",
     };
@@ -304,6 +307,45 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             }
             streams::store(ctx, bytes, &to, false).await.map(|()| none())
         }
+        "iconv" => {
+            if args.has('l') {
+                return Ok(say(rare::NAMES));
+            }
+            let input = read_from(ctx, &args, input).await?;
+            rare::iconv(input, args.value('f').unwrap_or("UTF-8"), args.value('t').unwrap_or("UTF-8"), args.has('c'))
+        }
+        "dd" => {
+            let dd = rare::Dd::read(&args.texts())?;
+            args.words = dd.from.iter().map(|f| Word { text: f.clone(), quoted: true }).collect();
+            let input = read_from(ctx, &args, input).await?;
+            // It may be the file that it changes: a new one takes its place at the end.
+            ctx.port.borrow_mut().reads.clear();
+            dd.run(ctx, input).await
+        }
+        "expand" | "unexpand" => {
+            let width = args.value('t').map_or(Some(8), |n| n.parse().ok()).filter(|n| (1..=1000).contains(n)).ok_or_else(|| format!("{command}: -t how many letters?"))?;
+            let back = command == "unexpand";
+            let only = if back { !args.has('a') && !args.has('t') } else { args.has('i') };
+            Ok(rare::tabs(read_from(ctx, &args, input).await?, width, back, only))
+        }
+        "ts" => {
+            args.at_most(1)?;
+            let input = input.ok_or_else(|| format!("ts: takes lines out of a pipe. {}", args.usage()))?;
+            rare::stamped(ctx, input, args.texts().first().copied())
+        }
+        "pathchk" => {
+            for name in args.texts() {
+                if let Some(why) = rare::unfit(name, args.has('p')) {
+                    ctx.fault(format!("{name}: {why}"));
+                }
+            }
+            Ok(none())
+        }
+        "getconf" => {
+            args.at_most(2)?;
+            let name = args.words.first().map_or("", |w| w.text.as_str());
+            rare::getconf(name).map(say).ok_or_else(|| format!("getconf: {name}: nobody knows that here. {}", args.usage()))
+        }
         "base64" => {
             let width = args.value('w').map_or(Some(76), |n| n.parse().ok()).ok_or("base64: -w how many letters?")?;
             let input = read_from(ctx, &args, input).await?;
@@ -416,19 +458,12 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "awk" => awk(ctx, args, input).await,
         "sort" => {
             let flags = core::mem::take(&mut args.flags);
-            let mut options: String = flags.iter().map(|f| f.0).collect();
-            let mut fields = None;
-            if let Some((_, key)) = flags.iter().find(|f| f.0 == 'k') {
-                let wrong = || format!("sort: -k {key} isn't like 2 or 2,3");
-                // 2,2nr: how this one is sorted.
-                options.extend(key.chars().filter(|c| c.is_ascii_alphabetic()));
-                let bare: String = key.chars().filter(|c| !c.is_ascii_alphabetic()).collect();
-                let (from, to) = bare.split_once(',').unwrap_or((&bare, ""));
-                let from = from.parse().ok().filter(|n| *n > 0).ok_or_else(wrong)?;
-                let to = if to.is_empty() { usize::MAX } else { to.parse().ok().filter(|n| *n >= from).ok_or_else(wrong)? };
-                fields = Some(Fields { by: flags.iter().find(|f| f.0 == 't').and_then(|f| f.1.chars().next()), from, to: to.min(from + 10_000) });
+            let has = |c| flags.iter().any(|f| f.0 == c);
+            let mut all = Key::default();
+            flags.iter().for_each(|f| _ = all.letter(f.0));
+            if has('b') {
+                all.from = (1, 1, true);
             }
-            let reverse = options.contains('r');
             let by = match args.words.first().filter(|w| !w.quoted && input.is_some()).map(|w| w.text.as_str()) {
                 Some("size") => Some(By::Size),
                 Some("time") => Some(By::Time),
@@ -438,10 +473,19 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             if by.is_some() {
                 args.words.remove(0);
             }
-            let by = if options.contains('h') { By::Human } else if options.contains('n') { By::Number } else { by.unwrap_or(By::Name) };
-            let how = Order { by, reverse, only: options.contains('u'), fold: options.contains('f'), version: options.contains('V'), fields };
+            if all.by == By::Name {
+                all.by = by.unwrap_or(By::Name);
+            }
+            let mut keys = Vec::new();
+            for (_, key) in flags.iter().filter(|f| f.0 == 'k').take(20) {
+                keys.push(Key::read(key, &all).ok_or_else(|| format!("sort: -k {key} isn't like 2, 2,3 or 2.1,2.5n"))?);
+            }
+            if keys.is_empty() {
+                keys.push(all);
+            }
+            let how = Order { keys, reverse: all.reverse, only: has('u'), stable: has('s'), tab: flags.iter().find(|f| f.0 == 't').and_then(|f| if f.1 == "\\t" { Some('\t') } else { f.1.chars().next() }) };
             let input = read_from(ctx, &args, input).await?;
-            if options.contains('c') {
+            if has('c') {
                 let wrong = how.wrong(input).await?;
                 ctx.code(wrong.is_some() as i32);
                 return wrong.map_or(Ok(none()), |line| {
@@ -533,7 +577,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(none())
         }
         "uniq" => {
-            Ok(Uniq::on(read_from(ctx, &args, input).await?, &args.letters()))
+            Ok(Uniq::on(ctx, read_from(ctx, &args, input).await?, &args.letters()))
         }
         "cut" => {
             let how = filters::cut_how(&args.flags, &args.usage())?;
@@ -1167,7 +1211,8 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         return Ok(all.on());
     }
     let (named, reverse) = (!options.contains(['t', 'S']), options.contains('r'));
-    Ok(Sort::on(all.on(), if named { Order { by: By::Name, reverse, ..Order::default() } } else { Order { by, reverse: reverse != (by == By::Size), ..Order::default() } }))
+    let key = if named { Key::by(By::Name, reverse) } else { Key::by(by, reverse != (by == By::Size)) };
+    Ok(Sort::on(all.on(), Order { keys: vec![key], reverse: key.reverse, ..Order::default() }))
 }
 
 /// Files and folders that `find` and `du` begin with, named as they were typed; nothing typed: the folder one is in.

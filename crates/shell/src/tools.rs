@@ -52,7 +52,7 @@ pub async fn test(ctx: &Ctx, args: &[&str]) -> Res<bool> {
                 }))
             }
             // There are no such things.
-            "-L" | "-h" | "-p" | "-S" | "-b" | "-c" | "-u" | "-g" => Ok(false),
+            "-L" | "-h" | "-k" | "-p" | "-S" | "-b" | "-c" | "-u" | "-g" => Ok(false),
             // Whether somebody sits there.
             "-t" => Ok(ctx.screen && !ctx.elsewhere),
             _ => Err(format!("test: {what} isn't known")),

@@ -481,6 +481,10 @@ const DEVICE: &[Command] = &[
         .options("-u  in UTC\n-I  only the day, as 2026-12-31\n-d time  another one: '2026-12-31 18:00', '3 days ago', @0\n-r file  when it was written")
         .examples("date +%H:%M\ndate -d '+2 weeks' '+%A, %-d %B'")
         .more(&["%Y %m %d year, month, day; %H %M %S hour, minute, second; %F %T both; %s seconds since 1970.", "%A %a %B %b names, %j day of the year, %V week, %I %p twelve hours. %-d without the zero."]),
+    row("pathchk", "pathchk [-p] name ...", "whether a file could have this name").how(NO_FILES)
+        .options("-p  on every Unix, too")
+        .examples("pathchk 'a:b'\npathchk -p \"$name\" || echo no"),
+    row("getconf", "getconf name", "a number that scripts ask for, like NAME_MAX, ARG_MAX, LINE_MAX").how(NO_FILES).examples("getconf NAME_MAX\ngetconf ARG_MAX"),
     row("zone", "zone [cet|uk|utc|+5:30]", "the time zone of the clock; cet and uk have summer time").words("cet uk utc").examples("zone cet\nzone +5:30"),
     row("intro", "intro", "the start screen, until a key is pressed").how(NO_FILES),
     row("about", "about", "what this is, whose work is in it, and the licenses").how(NO_FILES),
@@ -517,7 +521,7 @@ const TEXTS: &[Command] = &[
     row("awk", "awk [-F:] [-v x=5] '{ print $1 }' [file ...]", "a small language for lines with fields").how(FILTER | FRONT | ANSWERS)
         .options("-F sign  what is between fields\n-v x=5  a value to begin with\n-f file  the program is in there")
         .examples("awk '{ print $1, $NF }' a.txt\nawk -F, '{ n += $2 } END { print n }' a.csv")
-        .more(&["$NF: the last field. /x/ { ... }: lines with x; $2 > 5 { ... }.", "NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... No system(), and > only behind it."]),
+        .more(&["$NF: the last field. /x/ { ... }: lines with x; $2 > 5 { ... }.", "NR is the line, BEGIN comes before all. if, for, while, a[$1]++, for (k in a), functions.", "length substr index split sub gsub match sprintf toupper int sqrt ... print > \"file\", print | \"sort\", \"date\" | getline x, system(\"ls\")."]),
     row("head", "head [-n lines | -c bytes] [-q | -v] [file ...]", "only the first lines").how(FILTER)
         .options("-n lines  so many, else 10; -3: all but the last 3\n-c bytes  so many bytes\n-q -v  without names of files, or always with")
         .examples("head -n 5 a.txt\nls -t | head 1"),
@@ -526,7 +530,7 @@ const TEXTS: &[Command] = &[
         .examples("tail -n 5 a.txt\ntail -f log.txt"),
     row("from", "from line|$address [file]", "from a line or address on").how(FILTER).examples("from 100 a.txt\nhex /c64/memory | from $0400"),
     row("sort", "sort [-r] [-n | -h | -V] [-f] [-u] [-t :] [-k 2,3] [-o file] [name|size|time] [file]", "in order").how(FILTER | ANSWERS)
-        .options("-r  the other way round\n-n  as numbers\n-h  as sizes: 900, 1.5k, 2M\n-V  as versions: a9 before a10\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b -s -z  taken")
+        .options("-r  the other way round\n-n  as numbers\n-h  as sizes: 900, 1.5k, 2M\n-V  as versions: a9 before a10\n-f  large and small letters are the same\n-u  the same lines only once\n-k 2,3  by the second and third field; -k 2,2n -k 1.4: two keys, a number and from the fourth letter on\n-t sign  what is between fields\n-o file  into this one, which may be the same\n-c  only whether it is in order\n-b  blanks in front count for nothing\n-s  the same ones stay as they came\n-z  taken")
         .examples("sort -n numbers.txt\nls -l | sort size"),
     row("uniq", "uniq [-c] [-d] [-u] [-i] [file]", "the same lines only once").how(FILTER)
         .options("-c  how often each was there\n-d  only those that were there several times\n-u  only those that were there once\n-i  large and small letters are the same")
@@ -576,6 +580,19 @@ const TEXTS: &[Command] = &[
     row("od", "od [-A x] [-t x1] [-c] [-v] [-j n] [-N n] [file]", "bytes as numbers, for old scripts").how(FILTER)
         .options("-A base  addresses: d, o, x, or n for none\n-t type  x1 o2 d4 u8 and the like: the base and how many bytes; c letters\n-c  letters\n-b  as -t o1\n-d  as -t u2\n-x  as -t x2\n-v  the same lines, too, not only a *\n-j n  from this byte on\n-N n  so many bytes\n-w n  so many in a line")
         .examples("od -c a.txt\nod -An -tx1 -N4 a.prg"),
+    row("dd", "dd if=file of=file [bs=512] [count=n] [skip=n] [seek=n] [conv=notrunc]", "some of the bytes of a file, or into the middle of one").how(FILTER)
+        .examples("dd if=disk.img of=boot.bin bs=512 count=1\nprintf '\\1' | dd of=a.prg bs=1 seek=100 conv=notrunc")
+        .more(&["bs is how many bytes a piece has: skip leaves out so many pieces of if=, seek so many of of=. Behind the last one the file ends, but not with conv=notrunc."]),
+    row("iconv", "iconv [-c] [-f CP437] [-t UTF-8] [file ...]", "texts of other systems, letter by letter").how(FILTER)
+        .options("-f name  how it is written, else UTF-8\n-t name  how it shall be; //TRANSLIT behind it makes ? of what isn't there\n-c  leaves out what doesn't go\n-l  shows the names")
+        .examples("iconv -f CP437 readme.txt | less\niconv -f MACINTOSH -t UTF-8 old.txt > new.txt"),
+    row("expand", "expand [-i] [-t 8] [file ...]", "blanks for tabs").how(FILTER)
+        .options("-t letters  so far from one tab to the next\n-i  only those before the first letter")
+        .examples("expand -t 4 a.c\nxxd a.prg | expand"),
+    row("unexpand", "unexpand [-a] [-t 8] [file ...]", "tabs for blanks at the start of lines").how(FILTER)
+        .options("-a  everywhere\n-t letters  so far from one tab to the next, and everywhere")
+        .examples("unexpand a.txt\ncat a.txt | unexpand -a"),
+    row("ts", "ts [format]", "puts the time in front of each line").how(FILTER).examples("tail -f log.txt | ts\nping beam-2 | ts %H:%M:%S"),
     row("strings", "strings [-n 4] [-t x] [file ...]", "texts in whatever it is").how(FILTER)
         .options("-n letters  at least so many, else 4\n-t base  where it is: d, o or x\n!-a")
         .examples("strings a.prg\nstrings -n 8 a.d64 | less"),
@@ -667,7 +684,7 @@ const SCRIPTS: &[Command] = &[
         .examples("while getopts ab:c x; do echo $x $OPTARG; done\ngetopts v x && loud=1")
         .more(&["$x is the letter, $OPTARG its value if there is a : behind it, $OPTIND the next word."]),
     word("eval", "eval text", "runs a text as a line").how(RAW).examples("eval \"$line\"\neval x_$n=5"),
-    word("exec", "exec name [word ...] | > file", "the last command of a script; or where all words go from here on").how(FRONT).examples("exec run galaga\nexec > log.txt 2>&1"),
+    word("exec", "exec name [word ...] | > file", "the last command of a script; or where all words go from here on").how(FRONT).examples("exec > log.txt 2>&1\nexec 3> list.txt; echo one >&3"),
     word("trap", "trap 'commands' EXIT INT ERR", "at the end of a script, when it is stopped, or when something fails").how(FRONT).options("-p  shows them").examples("trap 'rm -f $t' EXIT\ntrap 'echo stopped' INT"),
     word("return", "return [n]", "leaves a function").how(NO_FILES).examples("return\nreturn 1"),
     word("exit", "exit [n]", "leaves a script").how(NO_FILES).examples("exit\nexit 1"),

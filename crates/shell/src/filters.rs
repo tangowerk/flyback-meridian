@@ -30,20 +30,22 @@ pub struct Uniq {
     only: Option<bool>,
     fold: bool,
     last: Option<(Thing, usize)>,
+    /// Of the number: as scripts know it, or less for a person.
+    width: usize,
 }
 
 impl Uniq {
-    pub fn on(input: Input, options: &str) -> Input {
+    pub fn on(ctx: &Ctx, input: Input, options: &str) -> Input {
         let only = if options.contains('d') { Some(true) } else { options.contains('u').then_some(false) };
-        Box::new(Self { input: Lines::on(input), count: options.contains('c'), only, fold: options.contains('i'), last: None })
+        Box::new(Self { input: Lines::on(input), count: options.contains('c'), only, fold: options.contains('i'), last: None, width: if ctx.screen { 4 } else { 7 } })
     }
 
     fn done(&mut self) -> Option<Thing> {
-        let (thing, n) = self.last.take()?;
+        let ((thing, n), width) = (self.last.take()?, self.width);
         if self.only.is_some_and(|several| several != (n > 1)) {
             return None;
         }
-        Some(if self.count { Thing::Row(vec![text::span(Ink::Dim, format!("{n:4} ")), text::span(Ink::Normal, thing.text())], None) } else { thing })
+        Some(if self.count { Thing::Row(vec![text::span(Ink::Dim, format!("{n:width$} ")), text::span(Ink::Normal, thing.text())], None) } else { thing })
     }
 }
 

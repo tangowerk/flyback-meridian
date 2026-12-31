@@ -48,7 +48,7 @@ const LONGEST_ERROR: usize = 500;
 const MOST_LOCALS: usize = 1000;
 const PROGRAMS: &str = "/programs";
 /// `$PATH` until somebody changes it: own scripts, and the apps.
-const PATH: &str = "/home/bin:/apps";
+pub const PATH: &str = "/home/bin:/apps";
 /// Folders of it that count.
 const MOST_PLACES: usize = 20;
 
@@ -2132,7 +2132,9 @@ async fn for_each(env: Env, words: Rc<Vec<parse::Word>>, flags: table::Flags) ->
 async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow> {
     let quoted = |text: String| parse::Word { text, quoted: true };
     let (mut most, mut put, mut told, mut always, mut lines) = (MOST_AT_ONCE, None::<String>, false, true, false);
-    let (all, mut command) = if words[0].text == "xargs" {
+    // `find` may have several: each is done if the one before it was content.
+    let mut commands = Vec::new();
+    let all = if words[0].text == "xargs" {
         let rest = &words[1..];
         for (option, value) in flags {
             match option {
@@ -2151,38 +2153,46 @@ async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow
             Some(source) => Box::new(Shared(source.clone())),
             None => return Err(format!("xargs: takes words out of a pipe. {}", table::how_to("xargs"))),
         };
-        (crate::more::Words::on(&env.ctx(), input, lines), if rest.is_empty() { vec![quoted("echo".into())] } else { rest.to_vec() })
+        commands.push(if rest.is_empty() { vec![quoted("echo".into())] } else { rest.to_vec() });
+        crate::more::Words::on(&env.ctx(), input, lines)
     } else {
+        let is_print = |w: &parse::Word| !w.quoted && w.text == "-print";
         let at = words.iter().position(|w| !w.quoted && RUNS.contains(&w.text.as_str())).unwrap_or(words.len());
+        // -print says each of them before the command behind it runs.
+        let at = at - words[at - 1..at].iter().filter(|w| is_print(w)).count();
         let (find, behind) = words.split_at(at);
         // It gets what a -print at this place would show: with -o that isn't all.
         let mut find = find.to_vec();
         if find.iter().any(|w| !w.quoted && w.text.starts_with("-print")) {
-            return Err("find: -print and a command together don't go. -exec echo {} \\; shows them".into());
+            return Err("find: -print belongs right before or behind -exec".into());
         }
         find.push(parse::Word { text: "-print".into(), quoted: false });
-        let mut command = behind[1..].to_vec();
-        if behind[0].text == "-delete" {
-            command = vec![quoted("rm".into()), quoted("{}".into()), quoted(";".into())];
-            command[1].quoted = false;
-        }
-        let end = command.pop().map(|w| w.text);
-        match end.as_deref() {
-            Some(";") => most = 1,
-            Some("+") => (),
-            _ => return Err("find: -exec command {} \\; or + at its end".into()),
-        }
         always = false;
-        if end.as_deref() == Some("+") && command.last().is_some_and(|w| w.text == "{}") {
-            command.pop();
-        } else {
-            put = Some("{}".into());
-            most = 1;
+        put = Some("{}".into());
+        let mut rest = behind;
+        while let Some((first, behind)) = rest.split_first() {
+            let mut command = match first.text.as_str() {
+                "-print" => vec![quoted("printf".into()), quoted("%s\\n".into()), quoted("{}".into())],
+                "-delete" => vec![quoted("rm".into()), quoted("{}".into())],
+                "-exec" | "-ok" => {
+                    let end = behind.iter().position(|w| w.text == ";" || w.text == "+").ok_or("find: -exec command {} \\; or + at its end")?;
+                    rest = &behind[end + 1..];
+                    if behind[end].text == "+" && rest.is_empty() && commands.is_empty() && behind[..end].last().is_some_and(|w| w.text == "{}") {
+                        put = None;
+                    }
+                    commands.push(behind[..end - put.is_none() as usize].to_vec());
+                    if commands.last().is_none_or(Vec::is_empty) {
+                        return Err("find: -exec which command?".into());
+                    }
+                    continue;
+                }
+                other => return Err(format!("find: {other} belongs before -exec")),
+            };
+            command[1].quoted = first.text == "-print";
+            commands.push(command);
+            rest = behind;
         }
-        if command.is_empty() {
-            return Err("find: -exec which command?".into());
-        }
-        (crate::more::Words::on(&env.ctx(), stream(env, find, None, true, false).await?, true), command)
+        crate::more::Words::on(&env.ctx(), stream(env, find, None, true, false).await?, true)
     };
     if put.is_some() {
         most = 1;
@@ -2190,7 +2200,7 @@ async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow
     // Reading is for the words, not for what it runs.
     let env = Env { input: Some(Source::default()), asked: true, talks: false, ..env.clone() };
     let (mut all, mut n, mut status) = (all, 0, 0);
-    command.iter_mut().for_each(|w| w.quoted |= !w.text.starts_with('-'));
+    commands.iter_mut().flatten().for_each(|w| w.quoted |= !w.text.starts_with('-'));
     loop {
         let (mut some, mut len) = (Vec::new(), 0);
         while some.len() < most && len < MOST_TEXT / 4 {
@@ -2203,32 +2213,35 @@ async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow
         }
         n += 1;
         let ends = some.is_empty();
-        let line: Vec<parse::Word> = match &put {
-            Some(put) => command.iter().map(|w| parse::Word { text: w.text.replace(put.as_str(), &some[0]), quoted: w.quoted }).collect(),
-            None => command.iter().cloned().chain(some.into_iter().map(quoted)).collect(),
-        };
-        if line.iter().map(|w| w.text.len()).sum::<usize>() > MOST_TEXT {
-            return Err(format!("{}: too much text for one command", words[0].text));
-        }
-        if told {
-            env.complain(line.iter().map(|w| parse::quote(&w.text, false)).collect::<Vec<_>>().join(" ")).await;
-        }
-        env.step().await;
-        let first = line[0].text.clone();
-        env.status(0);
-        let flow = match Box::pin(self::command(&env, &first, line, None, None)).await {
-            Ok(flow) => flow,
-            Err(why) => {
-                env.report(why).await;
-                Flow::Next
+        for command in &commands {
+            let line: Vec<parse::Word> = match &put {
+                Some(put) => command.iter().map(|w| parse::Word { text: w.text.replace(put.as_str(), &some[0]), quoted: w.quoted }).collect(),
+                None => command.iter().cloned().chain(some.iter().cloned().map(quoted)).collect(),
+            };
+            if line.iter().map(|w| w.text.len()).sum::<usize>() > MOST_TEXT {
+                return Err(format!("{}: too much text for one command", words[0].text));
             }
-        };
-        let code = env.state.borrow().status;
-        if code == 127 || flow == Flow::Exit {
-            return Ok(if code == 127 { Flow::Next } else { flow });
-        }
-        if code != 0 {
-            status = if words[0].text == "xargs" { 123 } else { 0 };
+            if told {
+                env.complain(line.iter().map(|w| parse::quote(&w.text, false)).collect::<Vec<_>>().join(" ")).await;
+            }
+            env.step().await;
+            let first = line[0].text.clone();
+            env.status(0);
+            let flow = match Box::pin(self::command(&env, &first, line, None, None)).await {
+                Ok(flow) => flow,
+                Err(why) => {
+                    env.report(why).await;
+                    Flow::Next
+                }
+            };
+            let code = env.state.borrow().status;
+            if code == 127 || flow == Flow::Exit {
+                return Ok(if code == 127 { Flow::Next } else { flow });
+            }
+            if code != 0 {
+                status = if words[0].text == "xargs" { 123 } else { 0 };
+                break;
+            }
         }
         if ends {
             break;
@@ -2275,6 +2288,7 @@ async fn tells(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
         return alias(env, &args).map(Some);
     }
     let short = match first {
+        "umask" if args.is_empty() => return Ok(Some((vec!["0022".into()], 0))),
         "printenv" if args.is_empty() => return Ok(Some((exported(env, true), 0))),
         "printenv" => {
             let mut said = Vec::new();

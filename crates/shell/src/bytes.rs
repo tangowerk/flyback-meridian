@@ -174,10 +174,13 @@ struct Shape {
     letter: char,
     size: usize,
     width: usize,
+    /// `z`: with the letters behind it.
+    letters: bool,
 }
 
 impl Shape {
     fn new(typed: &str) -> Option<Self> {
+        let (typed, letters) = typed.strip_suffix('z').map_or((typed, false), |t| (t, true));
         let mut rest = typed.chars();
         let letter = rest.next()?;
         let size = match rest.as_str() {
@@ -195,13 +198,13 @@ impl Shape {
             'd' => [4, 6, 11, 20][i],
             _ => return None,
         };
-        Some(Self { letter, size, width })
+        Some(Self { letter, size, width, letters })
     }
 
-    fn show(&self, bytes: &[u8]) -> String {
+    fn show(&self, bytes: &[u8], wide: usize) -> String {
         let width = self.width;
         let n = bytes.iter().rev().fold(0u64, |n, b| n << 8 | u64::from(*b));
-        match self.letter {
+        let n = match self.letter {
             'x' => format!(" {n:0width$x}"),
             'o' => format!(" {n:0width$o}"),
             'u' => format!(" {n:width$}"),
@@ -213,33 +216,36 @@ impl Shape {
                 let name = [(0, "\\0"), (7, "\\a"), (8, "\\b"), (9, "\\t"), (10, "\\n"), (11, "\\v"), (12, "\\f"), (13, "\\r")].iter().find(|c| c.0 == n).map(|c| String::from(c.1));
                 format!(" {:>3}", name.unwrap_or_else(|| if matches!(n, 32..127) { String::from(n as u8 as char) } else { format!("{n:03o}") }))
             }
-        }
+        };
+        format!("{n:>wide$}")
     }
 }
 
 pub fn od(input: Input, flags: &Flags) -> Res<Input> {
-    if flags.iter().filter(|f| "tcbxd".contains(f.0)).count() > 1 {
-        return Err("od: only one kind of number at a time".into());
-    }
-    let mut shape = Shape::new("o2");
+    let mut shapes = Vec::new();
     for (c, typed) in flags {
         match c {
-            't' => shape = Some(Shape::new(typed).ok_or_else(|| format!("od: -t {typed} isn't like x1, o2, d4, u8 or c"))?),
-            'c' => shape = Shape::new("c"),
-            'b' => shape = Shape::new("o1"),
-            'x' => shape = Shape::new("x2"),
-            'd' => shape = Shape::new("u2"),
+            't' => shapes.push(Shape::new(typed).ok_or_else(|| format!("od: -t {typed} isn't like x1, o2, d4, u8 or c"))?),
+            'c' => shapes.extend(Shape::new("c")),
+            'b' => shapes.extend(Shape::new("o1")),
+            'x' => shapes.extend(Shape::new("x2")),
+            'd' => shapes.extend(Shape::new("u2")),
             _ => (),
         }
     }
-    let shape = shape.ok_or("od: how?")?;
+    if shapes.is_empty() {
+        shapes.extend(Shape::new("o2"));
+    }
+    // Several stand below each other: as wide as the widest one, for so many bytes.
+    let block = shapes.iter().map(|s| s.size).max().unwrap_or(1);
+    let wide = shapes.iter().map(|s| (s.width + 1) * (block / s.size)).max().unwrap_or(1);
     let base = match value(flags, 'A') {
         None | Some("o") => 'o',
         Some(b @ ("d" | "x" | "n")) => char::from(b.as_bytes()[0]),
         Some(other) => return Err(format!("od: -A {other} isn't d, o, x or n")),
     };
     let width = number("od", flags, 'w')?.unwrap_or(16) as usize;
-    if width == 0 || width > 256 || !width.is_multiple_of(shape.size) {
+    if width == 0 || width > 256 || !width.is_multiple_of(block) {
         return Err(format!("od: -w {width} doesn't fit"));
     }
     let mut window = Window { skip: number("od", flags, 'j')?.unwrap_or(0), most: number("od", flags, 'N')?.unwrap_or(u64::MAX) };
@@ -262,9 +268,21 @@ pub fn od(input: Input, flags: &Flags) -> Res<Input> {
                 }
             } else {
                 same = false;
-                out.extend(address(at).bytes());
-                row.chunks(shape.size).for_each(|n| out.extend(shape.show(n).bytes()));
-                out.push(b'\n');
+                let begin = address(at);
+                for (i, shape) in shapes.iter().enumerate() {
+                    out.extend(if i == 0 { begin.clone() } else { " ".repeat(begin.len()) }.bytes());
+                    let n = block / shape.size;
+                    // The room between them is shared as evenly as it goes.
+                    let spare = |i: usize| (wide - (shape.width + 1) * n) * i / n;
+                    row.chunks(shape.size).enumerate().for_each(|(i, b)| out.extend(shape.show(b, shape.width + 1 + spare(n - i % n) - spare(n - i % n - 1)).bytes()));
+                    if shape.letters {
+                        out.extend(" ".repeat((width - row.len()) / block * wide + 2).bytes());
+                        out.push(b'>');
+                        out.extend(row.iter().map(|b| if matches!(b, b' '..=b'~') { *b } else { b'.' }));
+                        out.push(b'<');
+                    }
+                    out.push(b'\n');
+                }
                 before = row.into();
             }
             at += row.len() as u64;
