@@ -24,7 +24,7 @@ pub use battery::{Battery, is_low, percent};
 pub use bulk::{Bulk, STORAGE, bulk, milliamperes};
 pub use described::{BOOT_MOUSE, Moved, is_mouse};
 pub use name::{full_name, link, text};
-pub use events::{Clicks, Events, Way};
+pub use events::{Clicks, Events, Presses, Way};
 pub use gauge::{Gauge, Link, Seat, Seats};
 pub use hid::is_boot_keyboard;
 pub use keys::{Decoder, Key, PadKey};
