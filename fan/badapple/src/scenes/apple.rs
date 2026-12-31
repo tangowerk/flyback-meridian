@@ -2,7 +2,7 @@
 
 use luneo_beam_shadow::curve::ellipse;
 use luneo_beam_shadow::letters::text;
-use luneo_beam_shadow::math::{Dice, Place, V3, arrive, floor, hit, leave, mix, p2, part, sin, smooth, swing, v3};
+use luneo_beam_shadow::math::{Dice, Place, TAU, V3, arrive, floor, hit, leave, mix, p2, part, sin, smooth, swing, v3};
 use luneo_beam_shadow::sheet::{Ink, Sheet};
 use luneo_beam_shadow::solid::{Camera, Frame};
 
@@ -161,8 +161,8 @@ impl Scene for Throw {
             let gone = part(0.46, 0.60, b);
             // It flies ahead of us, and we come up to it.
             let flown = part(0.5, 3.6, b);
-            let y = if flown <= 0.0 { APPLE_Y + dip } else { mix(APPLE_Y + 0.55, 0.0, smooth(flown)) + 0.95 * sin(flown * 3.1416) * (1.0 - flown) };
-            let place = Place::at(v3(0.0, y, 0.0)).yaw(6.0 + b * 3.0).pitch(0.25 - flown * 6.2832 * 2.0).roll(0.12);
+            let y = if flown <= 0.0 { APPLE_Y + dip } else { mix(APPLE_Y + 0.55, 0.0, smooth(flown)) + 0.95 * sin(flown * TAU / 2.0) * (1.0 - flown) };
+            let place = Place::at(v3(0.0, y, 0.0)).yaw(6.0 + b * 3.0).pitch(0.25 - flown * TAU * 2.0).roll(0.12);
             let wrist = PALM + v3(0.0, dip - climb * 0.8, 0.0);
             if wrist.y > -3.4 {
                 palm(sheet, &camera, wrist, 1.0 - gone, (flown <= 0.0).then_some((&place, 1.0)));

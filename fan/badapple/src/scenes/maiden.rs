@@ -2,7 +2,7 @@
 
 use luneo_beam_shadow::body::Pose;
 use luneo_beam_shadow::cloth::Air;
-use luneo_beam_shadow::math::{Place, V3, drift, hit, leave, mix, p2, part, sin, smooth, v3};
+use luneo_beam_shadow::math::{Place, TAU, V3, drift, hit, leave, mix, p2, part, sin, smooth, v3};
 use luneo_beam_shadow::sheet::Ink;
 use luneo_beam_shadow::solid::Camera;
 
@@ -29,7 +29,7 @@ fn act(b: f32) -> (Place, Pose) {
     let mut pose = Pose::along(&KEYS, b);
     pose.hip.y += 0.006 * sin(b * 9.0);
     // Turns: slowly until the wind comes, then once around quickly, and once more.
-    let turn = -0.9 + 1.0 * smooth(part(0.0, 3.0, b)) + 6.2832 * smooth(part(3.4, 4.6, b)) + 12.566 * smooth(part(5.3, 7.0, b));
+    let turn = -0.9 + 1.0 * smooth(part(0.0, 3.0, b)) + TAU * smooth(part(3.4, 4.6, b)) + 2.0 * TAU * smooth(part(5.3, 7.0, b));
     (Place::HOME.yaw(turn), pose)
 }
 
