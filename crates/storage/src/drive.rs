@@ -1,6 +1,7 @@
 //! One device at a socket, with one medium or several: a card reader has a unit for each kind of card.
 
 use crate::disk::{About, Disk, Order};
+use crate::extents::Extents;
 use crate::port::{Answer, BLOCK, Data, Job, MOST, PAGE, Port, pages};
 use crate::scsi::{Capacity, Fault, Inquiry, Patience, Scsi, Sense};
 use crate::{Error, pause, words};
@@ -268,8 +269,7 @@ impl Flow {
     }
 
     /// Whether the medium has what `disk` knows of it: the same one, and nobody else has written to it, nor has it lost anything.
-    async fn is_same(&mut self, lun: u8, disk: &Disk) -> Result<bool, Fault> {
-        let mut proof = disk.proof();
+    async fn is_same(&mut self, lun: u8, mut proof: Extents) -> Result<bool, Fault> {
         let any = !proof.is_empty();
         while let Some((at, count)) = proof.run(0, PROOF) {
             let len = count as usize * BLOCK;
@@ -370,7 +370,7 @@ impl Flow {
         }
         if disk.why_dead().is_some() {
             self.lose(i, Error::Gone, State::No("it doesn't store anything any more".into()));
-        } else if unit.inquiry.removable && now >= unit.next_look && disk.is_idle() {
+        } else if unit.inquiry.removable && now >= unit.next_look && disk.is_idle() && !disk.is_parked() {
             unit.next_look = now + LOOK_US;
             match survives(self.scsi.is_ready(unit.lun).await)? {
                 Ok(()) => {}
@@ -432,12 +432,24 @@ impl Flow {
                 (String::from("stopping"), done)
             }
             Order::Start => {
-                let done = match self.scsi.start(lun).await {
-                    Err(Fault::Refused(_)) => Ok(()),
-                    done => done,
-                };
+                let _ = survives(self.scsi.start(lun).await)?;
+                let end = begun + START_US;
+                while let Err(why) = survives(self.scsi.is_ready(lun).await)? {
+                    if self.port.now.get() >= end {
+                        self.say(format!("unit {i}: it stopped and doesn't start again: {why:x?}"));
+                        self.lose(i, Error::Gone, State::Empty);
+                        return Ok(());
+                    }
+                    self.port.wait(100_000).await;
+                }
+                // Meanwhile somebody may have put another one in.
+                let marks = disk.marks();
+                if !marks.is_empty() && !matches!(survives(self.is_same(lun, marks).await)?, Ok(true)) {
+                    self.lose(i, Error::Gone, State::Empty);
+                    return Ok(());
+                }
                 disk.has_started();
-                (String::from("starting"), done)
+                (String::from("starting"), Ok(()))
             }
         };
         let ms = (self.port.now.get() - begun).saturating_sub(self.port.waited.get()) / 1000;
@@ -535,7 +547,7 @@ impl Flow {
         let Ok(protected) = survives(self.scsi.is_protected(unit.lun).await)? else { return Ok(()) };
         let about = About { name: words(&unit.inquiry.name), blocks, protected };
         if let Some(before) = self.before(i) {
-            let is_same = before.about == about && match survives(self.is_same(unit.lun, &before).await)? {
+            let is_same = before.about == about && match survives(self.is_same(unit.lun, before.proof()).await)? {
                 Ok(is_same) => is_same,
                 Err(_) => {
                     // Until it is overdue.

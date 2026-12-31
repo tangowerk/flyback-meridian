@@ -518,8 +518,15 @@ fn parked_before_the_power_goes() {
 /// What a stick has lost only shows if it is asked again.
 #[test]
 fn read_again_from_the_stick_itself() {
+    for hides in [false, true] {
+        read_again(hides);
+    }
+}
+
+fn read_again(hides: bool) {
     let image = Image::new(vec![7; 1 << 20]);
     let mut rig = Rig::of(&image);
+    rig.device.units[0].hides = hides;
     (0..100_000).for_each(|_| rig.turn());
     let disk = rig.line.drive.disks()[0].clone().unwrap();
     let get = |rig: &mut Rig| {
@@ -536,6 +543,9 @@ fn read_again_from_the_stick_itself() {
     assert_eq!(get(&mut rig), 8);
     // Also after it was stopped.
     assert!(rig.until(|_| disk.park().then_some(())).is_some() && rig.device.units[0].stopped);
+    // It is let alone meanwhile.
+    let end = rig.now + 5_000_000;
+    rig.until(|r| (r.now > end).then_some(())).unwrap();
     assert!(rig.until(|_| disk.forget().then_some(())).is_some());
     assert!(get(&mut rig) == 9 && !rig.device.units[0].stopped);
 }

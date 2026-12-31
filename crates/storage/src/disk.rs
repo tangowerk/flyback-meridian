@@ -558,6 +558,16 @@ impl Disk {
         true
     }
 
+    /// It was told to stop, and not to start again yet: some say then that they have no medium.
+    pub(crate) fn is_parked(&self) -> bool {
+        self.state.borrow().parked
+    }
+
+    /// By which it is the same medium, whatever it has lost of what was written last.
+    pub(crate) fn marks(&self) -> Extents {
+        self.state.borrow().marks.clone()
+    }
+
     pub(crate) fn has_started(&self) {
         let s = &mut *self.state.borrow_mut();
         (s.parked, s.park) = (false, false);
