@@ -760,6 +760,10 @@ name = "luneo-beam-jit"
 version = "0.1.0"
 
 [[package]]
+name = "luneo-beam-m68040"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-mcp"
 version = "0.1.0"
 dependencies = [

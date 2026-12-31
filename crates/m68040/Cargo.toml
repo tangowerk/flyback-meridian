@@ -1,0 +1,8 @@
+[package]
+name = "luneo-beam-m68040"
+description = "Interpreter of a Motorola 68040 with its MMU and FPU, that decodes ahead, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
