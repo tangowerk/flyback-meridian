@@ -90,8 +90,10 @@ async fn mode(ctx: &Ctx, name: Option<String>) -> Res<Input> {
 
 /// `port`: where the first player's joystick is.
 async fn port(ctx: &Ctx, wanted: Option<String>) -> Res<Input> {
-    let now = of_program(ctx, "port").await?.port.ok_or("port: what is running has none to choose")?;
+    let menus = of_program(ctx, "port").await?;
+    let now = menus.port.ok_or("port: what is running has none to choose")?;
     match wanted.as_deref() {
+        None if menus.players => Ok(say(format!("The first controller is player {now}"))),
         None => Ok(say(format!("The first joystick is in port {now}"))),
         Some("1" | "2") => {
             if wanted != Some(format!("{now}")) {

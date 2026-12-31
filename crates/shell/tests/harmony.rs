@@ -262,6 +262,8 @@ fn what_is_in_front_by_name() {
         assert_eq!((d.run(line).as_str(), d.world.wishes.first()), ("", wish.as_ref()), "{line}");
     }
     assert_eq!((d.run("port 3"), d.run("fast 2")), ("port: 1 or 2".into(), "fast: on or off".into()));
+    d.world.players = true;
+    assert_eq!(d.run("port"), "The first controller is player 1");
     let before = d.world.resets;
     assert_eq!((d.run("reset").as_str(), d.world.resets), ("", before + 1));
     assert_eq!((d.run("reset new").as_str(), d.world.resets), ("", before + 101));
