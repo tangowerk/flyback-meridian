@@ -102,6 +102,10 @@ opt-level = "z"
 [profile.release.package.luneo-beam-process]
 opt-level = "s"
 
+# Text adventures wait for people: what a line sets off takes milliseconds.
+[profile.release.package.luneo-beam-story]
+opt-level = "z"
+
 [profile.release.package.luneo-beam-tty]
 opt-level = "s"
 

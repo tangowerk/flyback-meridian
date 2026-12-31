@@ -2,7 +2,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::{BarSpot, Kind, Part, Place, Sheet, Wish, World};
+use luneo_beam_home::{BarSpot, Kind, Part, Place, Setting, Sheet, Wish, World};
 use luneo_beam_shell::{Button, Key};
 
 const ENTER: u8 = 0x28;
@@ -327,6 +327,12 @@ fn the_mouse_in_the_bar() {
     assert_eq!(typed(&d), "columns 40");
     click(&mut d, "View", "Mode...");
     assert_eq!(d.world.wishes, [Wish::Show(Sheet::Mode)]);
+    // Whether a new mode is told, where a device has that.
+    d.world.values.insert("show-mode", Setting { value: 1, min: 0, max: 1, words: &["off", "on"] });
+    for (now, line) in [(0, "set show-mode off"), (1, "set show-mode on")] {
+        click(&mut d, "View", "Tell a new mode");
+        assert_eq!((typed(&d), d.world.values["show-mode"].value), (line, now));
+    }
     // What can't be done can't be chosen, and the menu stays.
     d.run("run galaga");
     d.world.freeze();

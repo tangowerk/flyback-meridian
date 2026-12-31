@@ -554,6 +554,31 @@ systems! {
         ],
         layout: &[],
     };
+    // Text adventures, crates/story: no machine with a picture and a sound, but something that is read and typed. The shell runs them.
+    Story: About {
+        name: "STORY",
+        title: "Text adventures",
+        folder: "story",
+        app: false,
+        alone: false,
+        makes_code: false,
+        draws: false,
+        home: "",
+        shared: &[],
+        options: &[],
+        // By the version of the machine they are made for. As they once came on disks they are called .dat, like so much else: see `of_file`.
+        endings: &[
+            Ending { name: "Z3", disk: false, whole: true }, Ending { name: "Z5", disk: false, whole: true }, Ending { name: "Z8", disk: false, whole: true }, Ending { name: "Z4", disk: false, whole: true },
+            Ending { name: "Z1", disk: false, whole: true }, Ending { name: "Z2", disk: false, whole: true }, Ending { name: "Z6", disk: false, whole: true }, Ending { name: "Z7", disk: false, whole: true },
+            Ending { name: "DAT", disk: false, whole: true },
+        ],
+        roms: &[],
+        state_kb: 64,
+        zip_kb: 0,
+        pictures: &[],
+        functions: &[],
+        layout: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, draws: false, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
@@ -659,6 +684,16 @@ impl System {
         }
     }
 
+    /// Its games are texts, which the shell runs itself: nothing goes in front of it, and no guest gets a room.
+    pub const fn is_text(self) -> bool {
+        matches!(self, System::Story)
+    }
+
+    /// Whether games of it are looked for in a .zip.
+    pub fn is_in_zips(self) -> bool {
+        !self.about().app && !self.is_text()
+    }
+
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
         !self.is_other() && !matches!(self, System::NeoGeo | System::Pc | System::Radio | System::Weather | System::Meridian)
@@ -692,9 +727,9 @@ impl System {
         System::of_file(name).is_some() || is_zip(name)
     }
 
-    /// The first system for a file, by its ending. Endings may belong to more than one: with a path ask `of_path`.
+    /// The first system for a file, by its ending. Endings may belong to more than one, and some to anything: with a path ask `of_path`.
     pub fn of_file(name: &str) -> Option<System> {
-        System::every().find(|s| s.can_load(name) && !is_zip(name))
+        System::every().find(|s| s.can_load(name) && !is_zip(name) && !has_ending(name, "dat"))
     }
 
     /// The system for the file at this path: that of its folder below `games`, on the card (also as `/card`), a stick or a share, if it can load it. A file in a
@@ -784,6 +819,9 @@ mod tests {
             assert_eq!(System::of_path(path), Some(System::C64), "{path}");
         }
         assert_eq!(System::of_path("/games/c64/readme.txt"), None);
+        for (path, system) in [("/games/story/Zork I.z3", Some(System::Story)), ("/a.Z8", Some(System::Story)), ("/games/story/old/PLANET.DAT", Some(System::Story)), ("/games/c64/a.dat", None), ("/a.dat", None)] {
+            assert_eq!(System::of_path(path), system, "{path}");
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@ run gal             # start the only game whose name begins like that
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard 2` is for a US keyboard, `keyboard 1` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI.
+- `keyboard 2` is for a US keyboard, `keyboard 1` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
@@ -102,7 +102,7 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 
 | | |
 |---|---|
-| `run name` | a game, a song, a picture or an app (`ls /apps`). `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
+| `run name` | a game, a song, a picture or an app (`ls /apps`). A [text adventure](stories.md) has the shell's own screen. `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
 | `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back. `ls /apps` says if a file doesn't fit this Beam |
 | F11, or Back on a remote | from the game to the shell and back. The game stands still meanwhile |
 | Alt+Tab | the next game or app that is open; the shell is one of them |
@@ -236,5 +236,5 @@ Four things leave it out:
   the gentle way. Parts of Beam can't be ended.
 - `poweroff` (also `shutdown -h now`, `halt`), or *Switch off* in the first menu: games keep their states as with a restart, card, disks and shares are stored, connections and Bluetooth end. Then the screen
   says that the plug can be pulled, for six seconds, and goes dark: the Pi halts. If something can't be stored, because a disk was pulled out, it says so and asks before anything ends. Not in a script. A Pi has no
-  switch: to have it back, pull the plug and put it in again.
+  switch: to have it back, pull the plug and put it in again. Its red light stays on as long as it has power.
 - Ctrl+Alt+Del restarts the device, and so does `reboot`, also over SSH, but not in a script. A game keeps its state, a text that isn't saved is lost. With an imitated machine in front (C64, Amiga, PC ...) it only resets that: F12 first, then it is the device again, however hung the machine is.

@@ -163,7 +163,7 @@ fn nothing_is_believed() {
     assert_eq!(read(&made(b'x', b"00000000000").repeat(1000), 512), Err(Fault::Damaged));
     assert_eq!(read(&made(b'0', &[0xFF; 12]), 512), Err(Fault::NotATar));
     assert_eq!(read(&made(b'S', b"00000000000"), 512), Err(Fault::Sparse));
-    for bad in [&b"99999999999999999999999 path=x\n"[..], b"0 path=x\n", b"3 =\n", b"9 size=-1\n", b"xx", b"4 a\n"] {
+    for bad in [&b"99999999999999999999999 path=x\n"[..], b"0 path=x\n", b"3 =\n", b"9 size=-1\n", b"xx", b"4 a\n", b"9 path=x"] {
         let mut data = made(b'x', format!("{:011o}", bad.len()).as_bytes());
         data.extend(bad);
         data.resize(1024, 0);

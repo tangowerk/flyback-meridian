@@ -12,7 +12,9 @@ scripts/qemu-test.py        # boots it in QEMU: network, pictures, modes, menu, 
 scripts/smb_test.py         # storage in the network, with a Samba of its own that only this computer can reach
 scripts/usb-qemu-test.py    # the USB driver with sticks, disks, controllers and keyboards that QEMU makes up
 scripts/ssh_test.py         # the shell over SSH with the real ssh, scp and sftp, without a Pi
+scripts/damage-all.py 600 8  # looks 10 minutes on 8 processors for damaged input that does harm (crates/damage); cargo test tries some thousand cases
 scripts/emu-qemu-test.py    # the emulators on the Pi's processor in QEMU: the same picture, sound and memory as the originals
+scripts/stories.sh          # fetches Zork I to III for the image, and checks their sums
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
 scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
 scripts/app_test.py         # the way of somebody who writes an app, from the template to a file
@@ -61,6 +63,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/jit` | what translators of processors have in common |
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
 | `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
+| `crates/story` | the Z-machine for text adventures, with its screen and its states; `scripts/stories.sh tests` fetches two more test programs than those it has |
 | `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
 | `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |

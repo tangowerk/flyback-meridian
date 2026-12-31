@@ -861,7 +861,7 @@ impl Screen {
     async fn turn(&mut self, ctx: &Ctx, mode: Mode, reads: bool) -> bool {
         loop {
             let did = match &mut ctx.port.borrow_mut().call {
-                Some(call) => call.take(),
+                Some(call) => call.next(),
                 None => return false,
             };
             match did {
@@ -885,7 +885,7 @@ impl Screen {
                 }
             }
         }
-        let asked = ctx.port.borrow_mut().call.as_mut().is_some_and(Call::take_menu);
+        let asked = ctx.port.borrow_mut().call.as_mut().is_some_and(Call::takes_menu);
         if asked {
             self.draw(ctx, false);
             if ctx.ask(format!("{}:", self.title), MENU).await == 0 {

@@ -71,7 +71,7 @@ pub fn read(text: &str) -> (Vec<Known>, bool) {
         }
         let Some(key) = words.next().and_then(unblob) else { continue };
         if known.iter().all(|k| k.key != key) {
-            let name = name(words.next().unwrap_or("somebody"));
+            let name = Some(name(words.next().unwrap_or_default())).filter(|n| !n.is_empty()).unwrap_or("somebody".into());
             known.push(Known { key, print: print(&key), name });
         }
     }
@@ -121,6 +121,9 @@ mod tests {
         assert_eq!(known[0].print, "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA");
         let text = write(&known, true);
         assert!(text.contains(line) && read(&text) == (known.clone(), true));
+        for nameless in [line.replace("me@pc", ""), line.replace("me@pc", "\u{1}ü")] {
+            assert_eq!(read(&nameless).0[0].name, "somebody");
+        }
         for broken in ["", "ssh-ed25519", "ssh-ed25519 AAAA x", "ssh-ed25519 ???? x", "ssh-rsa AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f a", "ssh-ed25519 A"] {
             assert_eq!(read(broken).0, [], "{broken}");
         }

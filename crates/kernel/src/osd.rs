@@ -8,7 +8,7 @@ use crate::browse::{Browse, Wish};
 use crate::far::Hand;
 use crate::over::Over;
 use crate::pull::Behind;
-use crate::play::{self, Event, FIRE, Play, by_place};
+use crate::play::{self, Event, FIRE, Finder, Play, by_place};
 use crate::world::{Beam, Turn};
 use crate::{audio::Audio, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, time};
 #[cfg(feature = "test-keys")]
@@ -438,6 +438,8 @@ pub struct Osd {
     pull: bool,
     /// A command for the shell.
     type_in: Option<String>,
+    /// Looks for the text adventure that was chosen in the list of games: the shell wants its path.
+    story: Option<Finder>,
     /// A stick that is to be ejected.
     eject: Option<String>,
     /// The pages were given up: a new mode, or the signal began anew.
@@ -452,7 +454,7 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, type_in: None, story: None, eject: None, replaced: false, beam: Beam::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -646,6 +648,13 @@ impl Osd {
         self.act_later(audio, shelf);
         self.switch_off(display, audio, shelf);
         self.browse(shelf);
+        if let Some(Poll::Ready(found)) = self.story.as_mut().map(|s| s.poll(shelf)) {
+            self.story = None;
+            match found {
+                Some(path) => self.open_story(&path),
+                None => self.menu.tell(format_args!("It isn't on the card any more"), now),
+            }
+        }
         if let Some(name) = &self.eject
             && let Poll::Ready(done) = shelf.sticks.eject(name, now)
         {
@@ -818,6 +827,13 @@ impl Osd {
             picture.release(display);
             facts.mode = display.mode();
         }
+        if self.menu.follow_mode(display.mode(), !display.is_changing(), self.is_used(), now) {
+            self.refresh = 0;
+            if let Some(mode) = self.menu.told_mode() {
+                let [size, signal] = luneo_beam_menu::mode_words(mode).map(|t| String::from_utf8_lossy(t.bytes()).into_owned());
+                println!("told: {size}, {signal}");
+            }
+        }
         self.draw(display, &facts);
         self.save(shelf);
         drop(seats);
@@ -871,7 +887,9 @@ impl Osd {
             Action::ReadGames => shelf.read(),
             Action::Play(game) => {
                 self.menu.tell(format_args!("Loading ..."), time::micros());
-                self.play.start(game);
+                let library = shelf.library();
+                let text = library.game(game).filter(|g| g.system.is_text()).and_then(|g| Some(Finder::new(g.system, library.disks(g.id).next()?.stored, shelf)));
+                if text.is_some() { self.story = text } else { self.play.start(game) }
             }
             Action::Answer(may) => self.beam.door.passes.told = Some(may),
             Action::Pass { row, may } => {
@@ -961,7 +979,18 @@ impl Osd {
         }
     }
 
+    /// A text adventure isn't played here: the shell has it, and what is in front waits.
+    fn open_story(&mut self, path: &str) {
+        self.play.freeze();
+        self.beam.receive(false);
+        self.menu.hush();
+        self.type_in = Some(luneo_beam_shell::line_to_run(path));
+    }
+
     fn open_file(&mut self, path: &str) {
+        if System::of_path(path).is_some_and(System::is_text) {
+            return self.open_story(path);
+        }
         self.menu.tell(format_args!("Loading ..."), time::micros());
         self.play.start_file(path, None);
     }
@@ -1021,7 +1050,7 @@ impl Osd {
         });
         // Sticks get a little longer: one that stores 120 KB at a time may be slow.
         let quiet = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing()) && (cfg!(feature = "bench") || self.saving.is_none() && !self.menu.is_unsaved() && shelf.system_rests());
-        let done = quiet && (!cut || shelf.sticks.park()) || now > end + if shelf.sticks.is_quiet() && !cut { 0 } else { STICKS_US };
+        let done = quiet && (!cut || shelf.is_tidy() && shelf.sticks.park()) || now > end + if shelf.sticks.is_quiet() && !cut { 0 } else { STICKS_US };
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;

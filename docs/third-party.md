@@ -14,6 +14,8 @@ luneo-beam itself is GPL-3.0-only, see `LICENSE`. Only `crates/beam-app`, which 
 | All other instruments of that music | the same | [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) and [VCSL](https://github.com/sgossner/VCSL), Versilian Studios | CC0-1.0 |
 | Grass, earth and rock near by in the film | the same | [ambientCG](https://ambientcg.com): Grass004, Ground037, Ground054, Rock030 | CC0-1.0 |
 | Rogue 5.4.4 | `vendor/rogue`, a program for the shell of its own, not in the kernel | Michael Toy, Ken Arnold, Glenn Wichman; Nicholas J. Kisseberth | BSD-3-Clause, its text is in `vendor/rogue/LICENSE.TXT` and in the program (`rogue -l`) |
+| Zork I, II and III, the text adventures | only the card image: `/games/story`, fetched by `scripts/stories.sh` | Infocom; [Microsoft](https://github.com/historicalsource), which published sources and compiled files | MIT, its text is beside them and in `licenses.txt` |
+| Test programs Czech and Praxix | `crates/story/tests`, not in what is built | Amir Karger; Andrew Plotkin and Dannii Willis | Czech's own, see `crates/story/tests/README.md`; public domain |
 | Rust's own library | the kernel | The Rust Project Contributors | MIT OR Apache-2.0 |
 | The roots that https trusts | `/apps/https.app`, by the crate [webpki-roots](https://github.com/rustls/webpki-roots) | Mozilla's list | CDLA-Permissive-2.0 |
 | Rust crates | the kernel, `/apps/https.app` | listed one by one in `licenses.txt` | MIT, ISC, BSD-3-Clause, 0BSD, Apache-2.0 |

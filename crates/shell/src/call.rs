@@ -56,7 +56,9 @@ pub struct Call {
     /// `~` at the beginning of a line: it depends on the next key.
     tilde: bool,
     /// A program of this device has it: `~` is a letter like others.
-    is_plain: bool,
+    pub is_plain: bool,
+    /// It is no other computer, but a text adventure: no key has a meaning of its own.
+    pub is_story: bool,
 }
 
 impl Call {
@@ -64,22 +66,26 @@ impl Call {
         Self { is_plain: true, ..Self::default() }
     }
 
-    pub fn take(&mut self) -> Option<Did> {
-        self.did.pop_front()
-    }
-
-    /// Whether somebody wanted the menu.
-    pub fn take_menu(&mut self) -> bool {
-        core::mem::take(&mut self.menu)
+    pub fn of_story() -> Self {
+        Self { is_plain: true, is_story: true, ..Self::default() }
     }
 
     pub fn menu(&mut self) {
         self.menu = true;
     }
 
+    /// Whether that was asked for since the last time.
+    pub fn takes_menu(&mut self) -> bool {
+        core::mem::take(&mut self.menu)
+    }
+
+    pub fn next(&mut self) -> Option<Did> {
+        self.did.pop_front()
+    }
+
     pub fn key(&mut self, key: keys::Key, held: Held) {
         let (key, held) = match key {
-            keys::Key::F(9) => return self.menu(),
+            keys::Key::F(9) if !self.is_story => return self.menu(),
             keys::Key::Char(c) => (Key::Char(c), Held::default()),
             keys::Key::Ctrl(c) => (Key::Char(c), Held { ctrl: true, ..held }),
             keys::Key::Alt(c) => (Key::Char(c), Held { alt: true, ..Held::default() }),
@@ -238,7 +244,7 @@ pub fn check(command: &str, words: Vec<String>) -> Res<()> {
 }
 
 /// Only somebody at the screen can use a terminal.
-fn needs_person(ctx: &Ctx, command: &str) -> Res<()> {
+pub fn needs_person(ctx: &Ctx, command: &str) -> Res<()> {
     if !ctx.screen || ctx.port.borrow().call.is_some() { Err(format!("{command}: a terminal needs the screen and somebody in front of it")) } else { Ok(()) }
 }
 
@@ -539,8 +545,10 @@ impl Line {
     async fn came(&mut self, bytes: &[u8]) -> Res<()> {
         let mut rest = bytes;
         while !rest.is_empty() {
-            let heard = self.ear.hear(rest);
-            let (mine, more) = rest.split_at(heard.map_or(rest.len(), |h| h.0));
+            // A few letters can move the whole screen: much of that at once would keep everybody else waiting.
+            let some = &rest[..rest.len().min(PIECE)];
+            let heard = self.ear.hear(some);
+            let (mine, more) = rest.split_at(heard.map_or(some.len(), |h| h.0));
             self.terminal.feed(mine);
             self.changed = true;
             let answers = self.terminal.answers();
@@ -559,6 +567,9 @@ impl Line {
                 };
                 self.terminal.feed(&left);
                 break;
+            }
+            if !rest.is_empty() {
+                pause().await;
             }
         }
         Ok(())

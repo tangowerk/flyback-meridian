@@ -22,7 +22,7 @@ const MOST: usize = 16 << 10;
 /// After this long the rest is left for the next turn.
 const PIECE_US: u64 = 1000;
 /// `letters`: 1 small, 2 large. `keyboard`: 1 German, 2 US.
-const SETTINGS: [&str; 8] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out", "bluetooth", "autoexec"];
+const SETTINGS: [&str; 9] = ["volume", "letters", "keyboard", "effect", "drive-sound", "sound-out", "bluetooth", "autoexec", "show-mode"];
 
 /// What stays from one turn to the next.
 pub struct Beam {
@@ -1023,6 +1023,7 @@ impl World for Turn<'_> {
                     return Poll::Pending;
                 }
                 match entry.kind {
+                    Kind::Game if System::of_path(path).is_some_and(System::is_text) => return Poll::Ready(Err(Fault::Other("a text adventure is played in the shell: run and its name".to_string()))),
                     Kind::Game => self.play.start_file(path, None),
                     Kind::Folder => return Poll::Ready(Err(Fault::IsAFolder)),
                     _ => return Poll::Ready(Err(Fault::NoGuest)),
@@ -1210,6 +1211,7 @@ impl World for Turn<'_> {
             "drive-sound" => Some(Setting { value: settings.drive_sound as i32, min: 0, max: luneo_beam_emu::DRIVE_SOUNDS.len() as i32 - 1, words: &luneo_beam_emu::DRIVE_SOUNDS }),
             "bluetooth" => Some(Setting { value: settings.bluetooth as i32, min: 0, max: 1, words: &["off", "on"] }),
             "autoexec" => Some(Setting { value: settings.autoexec as i32, min: 0, max: 1, words: &["off", "on"] }),
+            "show-mode" => Some(Setting { value: settings.show_mode as i32, min: 0, max: 1, words: &["off", "on"] }),
             "sound-out" => Some(Setting { value: settings.sound_out as i32, min: 0, max: SOUND_OUTS.len() as i32 - 1, words: &SOUND_OUTS }),
             _ => None,
         }
@@ -1232,6 +1234,7 @@ impl World for Turn<'_> {
             "drive-sound" => self.menu.change(now, |s| s.drive_sound = value as usize),
             "bluetooth" => self.menu.change(now, |s| s.bluetooth = value == 1),
             "autoexec" => self.menu.change(now, |s| s.autoexec = value == 1),
+            "show-mode" => self.menu.change(now, |s| s.show_mode = value == 1),
             "sound-out" => self.menu.change(now, |s| s.sound_out = SoundOut::ALL[value as usize]),
             _ => self.menu.change(now, |s| s.effect = Effect::ALL[value as usize]),
         }

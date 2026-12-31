@@ -3,6 +3,7 @@
 use crate::files::{Folder, ItemId};
 use crate::games::List;
 use crate::buttons::{self as pads, SCOPE};
+use crate::change::{Change, words};
 use crate::view::{ACCENT, DIM, HOVER, LETTER, LIGHT, LINE, MARKED, PANEL, Spot, Text, View, WHITE, scale};
 use crate::{Button, Image, Pace, SOUND_OUTS, Settings, SoundOut, States, Tone, laced, states, watch};
 use alloc::{format, string::String, vec::Vec};
@@ -321,6 +322,8 @@ pub struct Menu {
     image: usize,
     tone: Option<Tone>,
     note: Option<(Note, u64)>,
+    /// The mode is told after it has changed.
+    change: Change,
     pub sign: Option<Sign>,
     message: Text<MESSAGE>,
     held: Option<(Button, u64)>,
@@ -394,7 +397,7 @@ fn output_row(facts: &Facts) -> usize {
 impl Menu {
     pub fn new(settings: Settings) -> Self {
         Self {
-            settings, muted: false, page: Page::Closed, row: 0, trouble: String::new(), from_bar: false, returns: false, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, message: Text::new(), sign: None, held: None,
+            settings, muted: false, page: Page::Closed, row: 0, trouble: String::new(), from_bar: false, returns: false, games: List::default(), files: List::default(), repeated: false, image: 0, tone: None, note: None, change: Change::default(), message: Text::new(), sign: None, held: None,
             last_key: 0, changed: None, lag: Lag::default(), told: None, shaped: 0, scene: (0, 0), told_sender: false, pointer: None, pace: Pace::default(), ends: false, answered: false,
         }
     }
@@ -494,6 +497,18 @@ impl Menu {
         let long = text.bytes().len().saturating_sub(40) as u64;
         self.message = text;
         self.note = Some((Note::Message, now + MESSAGE_US + long * LETTER_US));
+    }
+
+    /// Call in every turn, with the mode of the display and whether its signal is there. `bar`: that is open. True: it is told from now on, or no more.
+    pub fn follow_mode(&mut self, mode: Mode, stands: bool, bar: bool, now: u64) -> bool {
+        // A message has a place of its own, and one comes with most games. What a key has called has all of the screen.
+        let hidden = bar || self.is_open() || self.returns || self.note.is_some_and(|(note, _)| note != Note::Message);
+        self.change.poll(mode, stands, hidden, self.settings.show_mode, now)
+    }
+
+    /// The mode that is told now.
+    pub fn told_mode(&self) -> Option<Mode> {
+        self.change.shown()
     }
 
     /// What was said is over.
@@ -1750,6 +1765,9 @@ impl Menu {
         if let Some((note, _)) = self.note {
             self.show_note(note, &mut v, facts);
         }
+        if let Some(mode) = self.change.shown().filter(|_| !self.is_open()) {
+            show_mode(mode, &mut v);
+        }
         if let Some(sign) = &self.sign {
             sign.view(&mut v);
         }
@@ -1759,7 +1777,7 @@ impl Menu {
 
     /// The sign, if there is nothing else to see.
     pub fn only_sign(&self) -> Option<&Sign> {
-        self.sign.as_ref().filter(|_| self.page == Page::Closed && self.note.is_none())
+        self.sign.as_ref().filter(|_| self.page == Page::Closed && self.note.is_none() && self.change.shown().is_none())
     }
 
     fn shape_view(&self, v: &mut View, image: bool, facts: &Facts) {
@@ -1893,6 +1911,17 @@ impl Menu {
         for (i, line) in lines(message, most).enumerate() {
             v.text(x + 8, y + 4 + i as i32 * 10, WHITE, format_args!("{line}"));
         }
+    }
+}
+
+/// Two lines on the right, below the bar of the shell, as far from the edge as the notes are.
+fn show_mode(mode: Mode, v: &mut View) {
+    let ((w, h), words) = (v.size(), words(mode));
+    let width = words.iter().map(|t| t.bytes().len()).max().unwrap_or(0) as i32 * LETTER + 16;
+    let (x, y) = (w - w / 12 - width, h / 9);
+    v.fill(x, y, width, 27, PANEL);
+    for (i, (text, colour)) in words.iter().zip([WHITE, LIGHT]).enumerate() {
+        v.text(x + 8, y + 4 + i as i32 * 11, colour, format_args!("{}", core::str::from_utf8(text.bytes()).unwrap_or("")));
     }
 }
 
@@ -2184,6 +2213,49 @@ mod tests {
             assert!(lit(&drawn(&m, size, &f).0) >= 36);
             m.sign = Some(Sign { name: String::new(), waits: true, beside: None });
             assert_eq!(lit(&drawn(&m, size, &f).0), 0);
+        }
+    }
+
+    #[test]
+    fn a_new_mode_is_told_beside_what_else_is_there() {
+        const SHOWN: u64 = S + 1_000_000;
+        for (name, _) in Mode::PRESETS {
+            let f = facts(name);
+            let size = (f.mode.width(), f.mode.height());
+            let other = facts(if name == "720p50" { "480p60" } else { "720p50" }).mode;
+            let new = || {
+                let mut m = menu();
+                assert!(!m.follow_mode(other, true, false, S - 1) && !m.follow_mode(f.mode, true, false, S));
+                m
+            };
+            let mut m = new();
+            assert!(m.follow_mode(f.mode, true, false, SHOWN) && m.told_mode() == Some(f.mode));
+            let told = drawn(&m, size, &f).0;
+            // All of it within what every TV set shows, and nothing in the middle.
+            let lit: Vec<_> = told.iter().enumerate().filter(|(_, p)| **p != 0).map(|(i, _)| (i % size.0, i / size.0)).collect();
+            assert!(!lit.is_empty() && lit.iter().all(|(x, y)| x * 14 >= size.0 && x * 14 <= size.0 * 13 && y * 14 >= size.1 && y * 10 < size.1 * 3), "{name}");
+            // A message and the sign of somebody from afar have other places.
+            m.tell(format_args!("Goes on where you stopped"), SHOWN);
+            assert!(!m.follow_mode(f.mode, true, false, SHOWN + 1));
+            let both = drawn(&m, size, &f).0;
+            assert!(both != told && told.iter().zip(&both).all(|(t, b)| *t == 0 || t == b), "{name}");
+            m.sign = Some(Sign { name: "somebody".into(), waits: false, beside: None });
+            assert!(m.only_sign().is_none());
+            let all = drawn(&m, size, &f).0;
+            assert!(all != both && both.iter().zip(&all).all(|(b, a)| *b == 0 || b == a), "{name}");
+            // It goes for good when the volume is changed, a page opens or the bar comes, and after its time.
+            for how in 0..4 {
+                let mut m = new();
+                m.follow_mode(f.mode, true, false, SHOWN);
+                let later = SHOWN + if how == 3 { crate::change::SHOW_US } else { 1 };
+                match how {
+                    0 => _ = m.key(VolumeUp, true, later, &f),
+                    1 => _ = m.open_sheet(Sheet::Mode, later, &f),
+                    _ => (),
+                }
+                assert!(m.follow_mode(f.mode, true, how == 2, later) && m.told_mode().is_none(), "{name} {how}");
+                assert!(!m.follow_mode(f.mode, true, false, later + 1), "{name} {how}");
+            }
         }
     }
 

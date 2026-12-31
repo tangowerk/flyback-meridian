@@ -22,6 +22,8 @@ rustup default "$rust" >/dev/null
 
 case "$1" in
 test)
+    # Tests play them if they are there.
+    scripts/stories.sh
     cargo build --release --workspace --locked
     cargo test --release --workspace --locked
     # Code that only ARM compiles, which clippy on a PC never sees.
@@ -33,6 +35,7 @@ test)
     scripts/smb_test.py
     ;;
 qemu)
+    scripts/stories.sh
     scripts/qemu-test.py
     scripts/emu-qemu-test.py
     scripts/usb-qemu-test.py

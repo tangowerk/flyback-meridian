@@ -1,0 +1,48 @@
+[package]
+name = "luneo-beam-damage"
+description = "Damaged, cut off and made-up input for everything that reads bytes from outside; only for tests on a PC"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+aes = "0.9"
+badline-core = { path = "../badline-core" }
+digest = "0.11"
+ed25519-dalek = { version = "3", default-features = false }
+embedded-sdmmc = { version = "0.10.0", default-features = false }
+luneo-beam-app = { path = "../app" }
+luneo-beam-bluetooth = { path = "../bluetooth" }
+luneo-beam-control = { path = "../control" }
+luneo-beam-emu = { path = "../emu" }
+luneo-beam-emu-check = { path = "../emu-check" }
+luneo-beam-files = { path = "../files" }
+luneo-beam-games = { path = "../games" }
+luneo-beam-grow = { path = "../grow" }
+luneo-beam-home = { path = "../beam" }
+luneo-beam-menu = { path = "../menu" }
+luneo-beam-net = { path = "../net" }
+luneo-beam-pictures = { path = "../pictures" }
+luneo-beam-proto = { path = "../proto" }
+luneo-beam-record = { path = "../record" }
+luneo-beam-remote = { path = "../remote" }
+luneo-beam-saves = { path = "../saves" }
+luneo-beam-secure = { path = "../secure" }
+luneo-beam-sftp = { path = "../sftp" }
+luneo-beam-shell = { path = "../shell" }
+luneo-beam-smb = { path = "../smb" }
+luneo-beam-storage = { path = "../storage" }
+luneo-beam-term = { path = "../term" }
+luneo-beam-tty = { path = "../tty" }
+luneo-beam-tune = { path = "../tune", features = ["make"] }
+luneo-beam-update = { path = "../update" }
+luneo-beam-usb = { path = "../usb" }
+luneo-beam-web = { path = "../web" }
+luneo-beam-zip = { path = "../zip" }
+poly1305 = "0.9"
+sha2 = { version = "0.11", default-features = false }
+smoltcp = { version = "0.14", default-features = false, features = ["socket-dhcpv4", "auto-icmp-echo-reply"] }
+sunset-chacha = { path = "../../vendor/sunset/chacha" }
+x25519-dalek = { version = "3", default-features = false }
