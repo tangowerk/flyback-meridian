@@ -49,6 +49,8 @@ pub struct Fake {
     pub unstorable: Option<&'static str>,
     /// Reading this fails.
     pub broken: Option<String>,
+    /// But not before this byte.
+    pub broken_at: u64,
     /// What is to be known of a folder.
     pub remarks: Vec<String>,
     pub asked: u64,
@@ -396,6 +398,7 @@ impl Fake {
             offs: Vec::new(),
             unstorable: None,
             broken: None,
+            broken_at: 0,
             remarks: Vec::new(), asked: 0,
             slow: 3,
             waits: BTreeMap::new(),
@@ -657,7 +660,7 @@ impl World for Fake {
             buffer[..len].copy_from_slice(&rest[..len]);
             return Poll::Ready(Ok(len));
         }
-        if self.broken.as_ref().is_some_and(|b| key(b) == key(path)) {
+        if self.broken.as_ref().is_some_and(|b| key(b) == key(path)) && from >= self.broken_at {
             return Poll::Ready(Err(Fault::Other("the card can't be read".into())));
         }
         Poll::Ready(self.node(path).and_then(|n| {

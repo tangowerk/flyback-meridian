@@ -70,6 +70,11 @@ fn as_if_it_were_built_in() {
     assert_eq!(d.run("printf 'zz\\n' | ed -s a.txt > said; echo $?; cat said"), "1\n?");
     assert_eq!(d.run("x=$(printf '$p\\n' | ed -s a.txt); echo [$x]"), "[banana]");
     assert_eq!(d.run("for i in 1 2 3; do printf \"$i\"p'\\n' | ed -s a.txt; done"), "apple\nbanana\n?");
+    // Without the end of the last line, too.
+    for line in ["printf '1d\\nw b.txt' | ed -s a.txt", "printf '1d\\nw b.txt' > s.ed; ed -s a.txt < s.ed"] {
+        d.run(&format!("rm -f b.txt; {line}"));
+        assert_eq!(d.world.data("/home/b.txt"), "banana\n", "{line}");
+    }
     // Two of them in one line, and the file that one of them reads.
     assert_eq!(d.run("printf '1p\\n' | ed -s a.txt | ed -s a.txt"), "?");
     assert!(d.world.tools.is_empty());

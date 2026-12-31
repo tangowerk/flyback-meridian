@@ -288,12 +288,17 @@ impl<'a> Session<'a> {
         Ok(reply)
     }
 
-    /// Bytes from there, into the pipe or a file. `from`: so many are here.
-    async fn pour(&mut self, name: &str, from: u64, all: Option<u64>, mut pen: Option<&mut Pen>) -> Res<u64> {
-        let (ctx, tap, binary) = (self.ctx, self.tap, self.binary);
+    /// The server sends it, behind so many bytes.
+    async fn begin(&mut self, name: &str, from: u64) -> Res<(Cable, bool)> {
+        let (ctx, binary) = (self.ctx, self.binary);
         let server = self.server()?;
         server.kind(ctx, binary).await?;
-        let (mut data, said) = server.begin(ctx, "RETR", name, from).await?;
+        server.begin(ctx, "RETR", name, from).await
+    }
+
+    /// Bytes from there, into the pipe or a file. `from`: so many are here.
+    async fn pour(&mut self, name: &str, from: u64, all: Option<u64>, mut pen: Option<&mut Pen>, (mut data, said): (Cable, bool)) -> Res<u64> {
+        let (ctx, tap, binary) = (self.ctx, self.tap, self.binary);
         let (mut at, mut ends, mut full) = (from, Ends::default(), None);
         let sent = loop {
             let mut came = match data.turn().await {
@@ -333,10 +338,14 @@ impl<'a> Session<'a> {
     async fn get(&mut self, name: &str, to: &To, several: bool, goes_on: bool) -> Res<()> {
         let ctx = self.ctx;
         let size = if self.binary { self.server()?.size(ctx, name).await? } else { None };
-        let To::File(to) = to else { return self.pour(name, 0, size, None).await.map(|_| ()) };
+        let To::File(to) = to else {
+            let line = self.begin(name, 0).await?;
+            return self.pour(name, 0, size, None, line).await.map(|_| ());
+        };
         let part = format!("{to}.part");
         let is_file = |f: Option<Found>| f.filter(|f| !f.is_folder()).map(|f| f.entry.size);
         let (old, mut half) = (ctx.look(to).await?, is_file(ctx.look(&part).await?));
+        let mut moves = false;
         if goes_on && half.is_none() && let Some(have) = is_file(old.clone()) {
             // One that another program has left.
             if size == Some(have) {
@@ -344,16 +353,15 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
             if size.is_some_and(|size| have < size) {
-                ctx.rename(to, &part).await?;
-                half = Some(have);
+                (half, moves) = (Some(have), true);
             }
         }
-        let mut over = match if half.is_some() && goes_on && old.is_none() { May::Make } else { may_replace(ctx, to, several, &mut self.done).await? } {
+        let mut over = match if moves || half.is_some() && goes_on && old.is_none() { May::Make } else { may_replace(ctx, to, several, &mut self.done).await? } {
             May::Keep => return Ok(()),
             May::Make => false,
             May::Replace(_) => true,
         };
-        over |= ctx.look(to).await?.is_some();
+        over |= !moves && ctx.look(to).await?.is_some();
         // More than there is can't be the beginning of it.
         let fits = |half: &u64| self.binary && *half > 0 && size.is_none_or(|size| *half <= size);
         let from = match half.filter(fits) {
@@ -365,8 +373,24 @@ impl<'a> Session<'a> {
             _ => 0,
         };
         let began = ctx.port.borrow().now;
+        let goes_on_with = |kept: u64| if kept > 0 { format!(". {} are here as {}.part, reget goes on with it", text::size(kept), path::name(to)) } else { String::new() };
+        // Nothing changes here before the server sends it.
+        let line = match size.is_some_and(|size| from == size && from > 0) {
+            true => None,
+            false => Some(self.begin(name, from).await.map_err(|why| why + &goes_on_with(if moves { 0 } else { half.unwrap_or(0) }))?),
+        };
+        if moves && let Err(why) = ctx.rename(to, &part).await {
+            if let Some((data, said)) = line {
+                drop(data);
+                let _ = self.server()?.end(ctx, name, said, Err(String::new())).await;
+            }
+            return Err(why);
+        }
         let mut pen = Pen::part(ctx, to, over, piece(to), from).await;
-        let mut result = if size.is_some_and(|size| from == size && from > 0) { Ok(from) } else { self.pour(name, from, size, Some(&mut pen)).await };
+        let mut result = match line {
+            None => Ok(from),
+            Some(line) => self.pour(name, from, size, Some(&mut pen), line).await,
+        };
         if result.is_ok() {
             result = pen.finish().await.and(result);
         }
@@ -374,7 +398,7 @@ impl<'a> Session<'a> {
             Ok(at) => at,
             Err(why) => {
                 let kept = pen.keep().await;
-                return Err(if kept > 0 { format!("{why}. {} are here as {}.part, reget goes on with it", text::size(kept), path::name(to)) } else { why });
+                return Err(why + &goes_on_with(kept));
             }
         };
         ctx.settle(to).await?;
@@ -402,6 +426,8 @@ impl<'a> Session<'a> {
         if from.is_folder() {
             return Err(says(&from.path, &Fault::IsAFolder));
         }
+        // With `STOR` the one that is there is gone: before that it has to be certain that this one can be read.
+        let mut first = Some(ctx.read(&from.path, 0, WAITING).await?);
         if !self.done.all && self.is_there(name).await? {
             let buttons: &[&str] = if several { &["Replace", "Keep", "All"] } else { &["Replace", "Keep"] };
             if !ctx.screen {
@@ -417,12 +443,18 @@ impl<'a> Session<'a> {
         let server = self.server()?;
         server.kind(ctx, binary).await?;
         let (mut data, said) = server.begin(ctx, "STOR", name, 0).await?;
-        let (mut at, mut ends, mut end, began) = (0, Ends::default(), false, ctx.port.borrow().now);
+        let (mut at, mut ends, mut end, mut lost, began) = (0, Ends::default(), false, None, ctx.port.borrow().now);
         let sent = loop {
             if !end && data.waiting() < WAITING {
-                let some = match ctx.read(&from.path, at, WAITING).await {
-                    Ok(some) => some,
-                    Err(why) => break Err(why),
+                let some = match first.take() {
+                    Some(some) => some,
+                    None => match ctx.read(&from.path, at, WAITING).await {
+                        Ok(some) => some,
+                        Err(why) => {
+                            lost = Some(why);
+                            break Err(String::new());
+                        }
+                    },
                 };
                 at += some.len() as u64;
                 end = some.is_empty();
@@ -439,8 +471,16 @@ impl<'a> Session<'a> {
                 Ok(_) => (),
             }
         };
+        if sent.is_err() {
+            // The server waits for more of it, and only then says something.
+            drop(data);
+        }
         // Its end only comes once the server has it all.
-        self.server()?.end(ctx, name, said, sent).await?;
+        let done = self.server()?.end(ctx, name, said, sent).await;
+        if let Some(why) = lost {
+            return Err(format!("{why}. {} there may be cut off now", shown(name.as_bytes())));
+        }
+        done?;
         self.done.files += 1;
         let took = ctx.port.borrow().now.saturating_sub(began).max(1);
         self.row(format!("{}, {}, {}/s", shown(name.as_bytes()), text::size(at), text::size((at as u128 * SECOND as u128 / took as u128) as u64))).await;
