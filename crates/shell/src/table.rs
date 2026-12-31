@@ -510,6 +510,10 @@ const TEXTS: &[Command] = &[
         .options("-n  shows only what p says\n-E -r  a pattern with + ? | ( )\n-i  changes the file itself; -i.bak keeps the old one as a.txt.bak\n!-I ending  \n-e text  one of several\n-f file  what to do is in there\n-s  taken")
         .examples("sed 's/colour/color/g' a.txt\nsed -n '2,5p' a.txt")
         .more(&["s/old/new/ the first in a line, .../g all, .../2 the second. & is what was found, \\1 what \\( \\) had; -E without \\.", "sed '/x/d' without those with x, sed '$d' without the last one. i\\ a\\ c\\: a line before, behind, instead.", "Large and small letters differ, with s/x/y/i not. Also: y q = n N D P h H g G x r b t { }"]),
+    row("ed", "ed [-s] [-p text] [file]", "changes a text by commands, line by line").how(ANSWERS)
+        .options("-s  says no numbers of bytes\n-p text  in front of each line that it waits for")
+        .examples("ed notes.txt\nprintf '2d\\nw\\nq\\n' | ed -s notes.txt")
+        .more(&["a i c: text behind the line, before it, instead of it, up to a line with only a dot. d m t j: away, move, copy, join.", "2 $ . /word/ ?word? 'x and 1,5 say which line, , all of them. p n l show, s/old/new/g changes, g/word/d does it to all with it.", "w stores, q leaves, u takes back, e opens another one, r reads one behind the line, = the number, H says what ? means."]),
     row("awk", "awk [-F:] [-v x=5] '{ print $1 }' [file ...]", "a small language for lines with fields").how(FILTER | FRONT | ANSWERS)
         .options("-F sign  what is between fields\n-v x=5  a value to begin with\n-f file  the program is in there")
         .examples("awk '{ print $1, $NF }' a.txt\nawk -F, '{ n += $2 } END { print n }' a.csv")

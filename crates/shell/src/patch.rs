@@ -2,7 +2,7 @@
 
 use crate::{
     diff::{Loose, NO_END, Rows},
-    more::{Mouth, Pace, made},
+    more::{Pace, made},
     parse::Word,
     path,
     safe::Pen,
@@ -11,6 +11,7 @@ use crate::{
     work::{Ctx, Found, NULL, Res, pause, says},
 };
 use alloc::{format, string::String, vec, vec::Vec};
+use core::cell::RefCell;
 
 /// Lines of a diff, and of a file.
 const MOST_LINES: usize = 60_000;
@@ -122,7 +123,7 @@ impl Reader {
     }
 
     /// The next file, and what is told of others on the way there.
-    async fn next(&mut self, mouth: &Mouth) -> Res<Option<Patch>> {
+    async fn next(&mut self, said: &Said) -> Res<Option<Patch>> {
         let mut patch = Patch::default();
         while self.at < self.rows.len() {
             self.pace.step(20).await;
@@ -144,7 +145,7 @@ impl Reader {
             for word in ["Binary files ", "GIT binary patch", "rename to "] {
                 if self.starts(at, word) {
                     let what = if word == "rename to " { "the new name of a file" } else { "a file that isn't text" };
-                    mouth.line(&format!("Line {}: {what} is left out: {}", at + 1, self.text(at))).await;
+                    said.line(&format!("Line {}: {what} is left out: {}", at + 1, self.text(at)));
                 }
             }
             if self.starts(at, "diff ") {
@@ -382,9 +383,20 @@ struct Done {
     twice: bool,
 }
 
+/// What there is to say about a file, until all of it is told at once.
+#[derive(Default)]
+struct Said(RefCell<String>);
+
+impl Said {
+    fn line(&self, words: &str) {
+        *self.0.borrow_mut() += words;
+        self.0.borrow_mut().push('\n');
+    }
+}
+
 struct Work {
     ctx: Ctx,
-    mouth: Mouth,
+    said: Said,
     /// The file that was named.
     file: Option<String>,
     /// Folders in front of names, `None`: only the name counts.
@@ -437,13 +449,15 @@ pub async fn patch(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Inpu
     Ok(made(move |mouth| async move {
         let rows = Rows::read(input, MOST_LINES).await?.ok_or_else(|| format!("patch: a diff of more than {MOST_LINES} lines or 2M"))?;
         let mut reader = Reader { rows, at: 0, dos: false, pace: Pace::default() };
-        let work = Work { ctx, mouth, file, strip, out, fuzz, reverse, trial, quiet, keep, loose, empty };
+        let work = Work { ctx, said: Said::default(), file, strip, out, fuzz, reverse, trial, quiet, keep, loose, empty };
         let mut any = false;
-        while let Some(patch) = reader.next(&work.mouth).await? {
+        while let Some(patch) = reader.next(&work.said).await? {
             any = true;
-            work.one(patch).await?;
-            pause().await;
+            let done = work.one(patch).await;
+            mouth.say(&work.said.0.take()).await;
+            done?;
         }
+        mouth.say(&work.said.0.take()).await;
         if any { Ok(()) } else { Err("patch: that isn't a diff".into()) }
     }))
 }
@@ -466,9 +480,9 @@ fn stripped(name: &str, n: Option<usize>) -> Option<&str> {
 }
 
 impl Work {
-    async fn say(&self, words: String) {
+    fn say(&self, words: String) {
         if !self.quiet {
-            self.mouth.line(&words).await;
+            self.said.line(&words);
         }
     }
 
@@ -496,7 +510,7 @@ impl Work {
     async fn lost(&self, patch: &Patch) -> Res<()> {
         self.ctx.code(1);
         let Some(name) = patch.names.iter().flatten().next() else {
-            self.mouth.line("The diff doesn't say for which file it is: patch file a.diff").await;
+            self.said.line("The diff doesn't say for which file it is: patch file a.diff");
             return Ok(());
         };
         let mut hint = String::new();
@@ -507,7 +521,7 @@ impl Work {
                 }
             }
         }
-        self.mouth.line(&format!("Can't find the file for {}{hint}", quoted(name))).await;
+        self.said.line(&format!("Can't find the file for {}{hint}", quoted(name)));
         Ok(())
     }
 
@@ -523,14 +537,14 @@ impl Work {
             return self.lost(&Patch { names: [Some(name), None, None], ..patch }).await;
         }
         let from = self.out.as_ref().map_or(quoted(&name), |out| format!("{} (read from {})", quoted(out), quoted(&name)));
-        self.say(format!("{} file {from}", if self.trial { "checking" } else { "patching" })).await;
+        self.say(format!("{} file {from}", if self.trial { "checking" } else { "patching" }));
         let text = match &found {
             Some(f) => Rows::read(Files::of(&self.ctx, vec![f.clone()])?, MOST_LINES).await?.ok_or_else(|| format!("patch: {name}: more than {MOST_LINES} lines or 2M"))?,
             None => Rows::default(),
         };
         let all = patch.hunks.len();
         let (there, done) = if patch.gone[0] && text.len() > 0 {
-            self.mouth.line(&format!("{} is there already, and the diff would make it. Left as it is.", quoted(&name))).await;
+            self.said.line(&format!("{} is there already, and the diff would make it. Left as it is.", quoted(&name)));
             (text, Done { text: Vec::new(), failed: (0..all).collect(), moved: false, twice: true })
         } else {
             self.apply(text, &mut patch.hunks).await
@@ -540,7 +554,7 @@ impl Work {
         if failed > 0 {
             self.ctx.code(1);
             let rejects = if self.trial { String::new() } else { format!(" -- saving rejects to file {}", quoted(&format!("{target}.rej"))) };
-            self.mouth.line(&format!("{failed} out of {all} hunk{} {}{rejects}", if all == 1 { "" } else { "s" }, if done.twice { "ignored" } else { "FAILED" })).await;
+            self.said.line(&format!("{failed} out of {all} hunk{} {}{rejects}", if all == 1 { "" } else { "s" }, if done.twice { "ignored" } else { "FAILED" }));
         }
         if self.trial {
             return Ok(());
@@ -556,7 +570,7 @@ impl Work {
             } else {
                 if deletes {
                     self.ctx.code(1);
-                    self.mouth.line(&format!("{} stays: there is more in it than the diff takes away", quoted(&name))).await;
+                    self.said.line(&format!("{} stays: there is more in it than the diff takes away", quoted(&name)));
                 }
                 if found.is_none() {
                     self.folders(&path).await?;
@@ -603,7 +617,7 @@ impl Work {
                     hunks[0].reverse();
                 }
                 if done.twice {
-                    self.mouth.line(if self.reverse { "That isn't in there: nothing to take back." } else { "That is in there already. patch -R takes it back." }).await;
+                    self.said.line(if self.reverse { "That isn't in there: nothing to take back." } else { "That is in there already. patch -R takes it back." });
                     done.failed = (0..hunks.len()).collect();
                     return (place.text, done);
                 }
@@ -612,7 +626,7 @@ impl Work {
             // Of an empty one the line before is named.
             let named = hunk.old + (hunk.count(b'+') == 0) as i64;
             let Some(((at, skip, leave), fuzz)) = found else {
-                self.mouth.line(&format!("Hunk #{} FAILED at {}.", i + 1, named + more)).await;
+                self.said.line(&format!("Hunk #{} FAILED at {}.", i + 1, named + more));
                 done.failed.push(i);
                 continue;
             };
@@ -625,7 +639,7 @@ impl Work {
                 if place.offset != 0 {
                     words += &format!(" (offset {} line{})", place.offset, if place.offset == 1 { "" } else { "s" });
                 }
-                self.say(words + ".").await;
+                self.say(words + ".");
                 done.moved = true;
             }
             more += hunk.count(b'-') as i64 - hunk.count(b'+') as i64;

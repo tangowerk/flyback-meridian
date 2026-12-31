@@ -455,6 +455,11 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(2)?;
             diff(ctx, args, input).await
         }
+        "ed" => {
+            args.at_most(1)?;
+            let file = args.words.pop().map(|w| w.text);
+            crate::ed::ed(ctx, args.flags, file, input, is_seen(ctx)).await
+        }
         "patch" => crate::patch::patch(ctx, args.flags, args.words, input).await,
         "cmp" => {
             args.at_most(2)?;

@@ -20,6 +20,7 @@ mod dial;
 mod diff;
 mod disks;
 mod home;
+mod ed;
 mod edit;
 mod expand;
 mod fetch;

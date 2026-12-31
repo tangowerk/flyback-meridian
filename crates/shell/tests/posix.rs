@@ -580,3 +580,28 @@ fn diff_and_patch() {
     .collect();
     same(all.leak());
 }
+
+/// Only where there is one: many computers have none by now.
+#[test]
+fn ed() {
+    if Command::new("ed").arg("--version").stdout(Stdio::null()).status().is_err() {
+        return eprintln!("no ed on this computer");
+    }
+    // Commands, a file and what becomes of it.
+    let edits: Vec<&'static str> = [
+        "2p\n/date/\n//\n?red?\n.=\n=\nq", ",n\n$-1l\n1,2j\np\nu\n1,2p\nQ", "a\nhello\n\n.\n,p\n0a\nfirst\n.\n1i\nzero\n.\n2,3c\nchanged\n.\n.=\n,p\nw\nq", "1,3d\np\nu\n.=\n,p\nu\n,p\nQ",
+        "g/e/s//E/g\\\np\n,p\nu\n,p\nQ", "v/r/d\n,p\nu\ng/an/m0\n,p\ng/^/m0\n,p\ng/a/t.\n,p\nw\nq", "2kx\n$m0\n'xp\n'x,$p\n1,2t$\n,n\nQ", "s/apple/[&]/\n$s/$/ behind/p\n1,3s/e/E/2\n,p\ns/zzz/x/\n1s/a/b/\ns\np\nQ",
+        "2s/ /\\\n/g\n,n\n.=\nu\n,p\nQ", "1s/\\(a.\\)ple \\(3\\)/\\2 & \\1/p\n2s,1,/,p\n3s/c/C\n3s/x*/-/p\nQ", "g/date/a\\\nx\\\ny\\\n.\\\n-p\n,p\nQ", "2,3w part\nr part\n.p\n0r part\n1p\n$r numbers.txt\n=\nw all\nf\nf new\nw\nq",
+        "9p\n1p\n-p\nzz\n2,1p\n2x\np4\nQ", "9p\nH\n1p\nh\nQ", "2d\nq\nq", "2d", "1\n\n\n\n\n\nQ", "3;+1p\n1;p\n;p\n,3p\n2,p\n3,+1p\n1,2,3p\n3-1p\n3-\n1+++p\n1 2p\n-1p\nQ", "%\nQ", "/b.*n/,/date/p\n/e/;//p\n?a?-1p\nQ",
+        "E numbers.txt\n,p\ne table.csv\n1d\ne numbers.txt\ne numbers.txt\n1p\nQ", "a\ntwo\\\nlines\n.\n.l\n$a\ntab\tand \\\n.\n.l\nQ", ",j\n.l\nQ", "1,2jp\n1j\n1kA\n'yp\nQ", "g/xyz/p\nv/./p\n1p\nQ", "$=p\n2=n\n.=\nQ",
+        "1,$s/ .*//\n1,2w part\n$a\nend\n.\nw out\nwq", "3,1p\n2;4;1p\n.=\n/b/;+1n\n,;p\nQ", "a\n1\n2\n3\n.\ng/[12]/s//&&/\\\nm0\nu\ng/n/s/ /,\\\n:/g\\\ns/:/;/p\n,p\nu\n,p\nw\nw part\ne part\nu\nQ", "1G/a/\nG/a/\n\ns/a/A/\n&\nq\n,p\nQ", "1s/a/%/p\n2s/n/%/p\n2s/x*$/&&/p\n3s/[/]/x/\nQ", "0p\n0d\n0i\nnew\n.\n1p\n0c\nx\n.\n1p\nQ", "$t0\n1,2m$\n3m3\n2,3m2\n,p\n5t9\n1m4\n.=\nQ", "2d\nw\n/apple\n?cherry\ns/ch/CH\nQ",
+    ].into();
+    let mut all = Vec::new();
+    for e in edits {
+        for (from, option) in [("sed '' c |", ""), ("sed '' c |", "-s"), ("< c", "-s")] {
+            all.push(&*format!("cat > c <<'END'\n{e}\nEND\n{from} ed {option} fruit.txt > said; echo $?; cat said; for f in fruit.txt part all new out; do if [ -e $f ]; then echo $f; cat $f; fi; done").leak());
+        }
+    }
+    all.extend(["printf 'a\\nx\\n.\\nw new\\n' | ed -s; cat new; printf 'w\\n,p\\nq\\n' | ed mixed.txt; tail -c 5 mixed.txt | od -c", "printf '1p\\nq\\n' | ed -p '> ' fruit.txt; echo; seq 30 > a; sed '/7/d;s/2/zwei/;$a\\\nmore' a > b; (diff -e a b; echo w) | ed -s a; cmp a b && echo same"]);
+    same(all.leak());
+}

@@ -139,6 +139,45 @@ fn talking() {
     assert_eq!(d.run("echo ok"), "ok");
 }
 
+/// `ed` of a script, as it is told by a computer that has one (posix.rs compares more where there is one).
+#[test]
+fn line_editor() {
+    all(&[
+        ("printf '1a\\nmiddle\\n.\\n,s/a/A/g\\n,n\\nw\\nq\\n' | ed a.txt; cat a.txt", "29\n1       Apple 3 red\n2       middle\n3       bAnAnA 12 yellow\n36\nApple 3 red\nmiddle\nbAnAnA 12 yellow"),
+        ("printf 'g/A/m0\\\\\\n-p\\n' | ed -s a.txt; echo $?", "?\n?\n2"),
+        // The first mistake in a file of commands is the end: nothing is stored.
+        ("printf '1d\\n9d\\nw\\nq\\n' > c; ed -s a.txt < c; echo $?; wc -l < a.txt", "?\n1\n3"),
+        // Not UTF-8: each byte stays.
+        ("echo 6772fc6e0a62e461750a | xxd -r -p > old; printf '2s/$/er/\\n1p\\nw\\nq\\n' | ed -s old; od -An -tx1 old", "grün\n 67 72 fc 6e 0a 62 e4 61 75 65 72 0a"),
+        ("printf '1p\\nw a.txt\\n' | ed -s nothing.txt", "?\n?"),
+        ("printf 'a\\nnew\\n.\\nw\\n' | ed new.txt; cat new.txt; echo '!ls' | ed -s; ed new.txt | cat", "?\n4\nnew\n?\ned: its commands come through the pipe: ed file < commands. edit is for people"),
+    ]);
+}
+
+/// A person in front of it.
+#[test]
+fn line_editor_by_hand() {
+    let mut d = desk();
+    d.run("ed a.txt");
+    for (line, wanted) in [("p", "banana 12 yellow"), ("0a", ""), ("one more", ""), (".", ""), (",n", "3\tbanana 12 yellow"), ("5p", "Invalid address"), ("q", "The text isn't stored yet: w does it. The same again goes without")] {
+        d.shell.text(&format!("{line}\n"));
+        d.settle();
+        let said = d.last();
+        assert!(wanted.is_empty() || said.lines().last() == Some(wanted), "{line}: {said}");
+    }
+    // Somebody ends it as everything else: the text isn't lost.
+    [(0xE0, true), (6, true), (6, false), (0xE0, false)].into_iter().for_each(|(key, down)| d.shell.key(key, down));
+    d.settle();
+    assert!(d.last().contains("clip > file"), "{}", d.last());
+    assert_eq!(d.run("clip"), "one more\napple 3 red\nbanana 12 yellow");
+    d.run("ed a.txt");
+    for line in ["1d\n", "w\n", "q\n"] {
+        d.shell.text(line);
+        d.settle();
+    }
+    assert_eq!(d.run("cat a.txt"), "banana 12 yellow");
+}
+
 /// Whatever it is about, others get their turn: what takes longest here is a small part of a picture on the Pi, too.
 #[test]
 fn no_turn_asks_too_often() {

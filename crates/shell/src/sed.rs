@@ -45,7 +45,7 @@ enum What {
     Quit(bool, i32),
 }
 
-enum Part {
+pub enum Part {
     Text(char),
     Group(usize),
     /// `\U`, `\L`, `\u`, `\l`, `\E`
@@ -188,29 +188,7 @@ impl Parser<'_> {
             self.rest.next();
         }
         let find = self.regex(&pattern, fold)?;
-        let mut parts = Vec::new();
-        let mut rest = with.chars();
-        while let Some(c) = rest.next() {
-            parts.push(match c {
-                '&' => Part::Group(0),
-                '\\' => match rest.next() {
-                    Some(d @ '0'..='9') => {
-                        let n = d as usize - 48;
-                        if n > find.groups {
-                            return Err(format!("s: \\{n}, but there are only {} groups", find.groups));
-                        }
-                        Part::Group(n)
-                    }
-                    Some('n') => Part::Text('\n'),
-                    Some('t') => Part::Text('\t'),
-                    Some('r') => Part::Text('\r'),
-                    Some(c @ ('U' | 'L' | 'u' | 'l' | 'E')) => Part::Case(c),
-                    Some(c) => Part::Text(c),
-                    None => Part::Text('\\'),
-                },
-                c => Part::Text(c),
-            });
-        }
+        let parts = parts(&with, find.groups)?;
         Ok(What::Swap { find, with: parts, nth, all, print })
     }
 
@@ -234,6 +212,97 @@ impl Parser<'_> {
         let (from, to) = (set()?, set()?);
         if from.len() != to.len() { Err("y: both need the same number of letters".into()) } else { Ok(What::Letters(from.into_iter().zip(to).collect())) }
     }
+}
+
+/// What comes instead of a hit.
+pub fn parts(with: &str, groups: usize) -> Res<Vec<Part>> {
+    let mut parts = Vec::new();
+    let mut rest = with.chars();
+    while let Some(c) = rest.next() {
+        parts.push(match c {
+            '&' => Part::Group(0),
+            '\\' => match rest.next() {
+                Some(d @ '0'..='9') => {
+                    let n = d as usize - 48;
+                    if n > groups {
+                        return Err(format!("s: \\{n}, but there are only {} groups", groups));
+                    }
+                    Part::Group(n)
+                }
+                Some('n') => Part::Text('\n'),
+                Some('t') => Part::Text('\t'),
+                Some('r') => Part::Text('\r'),
+                Some(c @ ('U' | 'L' | 'u' | 'l' | 'E')) => Part::Case(c),
+                Some(c) => Part::Text(c),
+                None => Part::Text('\\'),
+            },
+            c => Part::Text(c),
+        });
+    }
+    Ok(parts)
+}
+
+/// The text with other words for what fits, from the `nth` hit on. `None`: nothing does.
+pub async fn swapped(text: &[char], find: &Regex, with: &[Part], nth: usize, all: bool, desk: &mut Desk) -> Res<Option<Vec<char>>> {
+    let (mut new, mut from, mut at, mut n, mut done) = (Vec::new(), 0, 0, 0, false);
+    while at <= text.len() {
+        let Some(hit) = find.find(text, at, desk).await else { break };
+        let (start, end) = hit.all();
+        // Nothing, right behind a hit, is none.
+        let counts = !(start == end && n > 0 && start == from);
+        if counts {
+            n += 1;
+            if n >= nth {
+                new.extend(&text[from..start]);
+                put(&mut new, with, &hit, text);
+                from = end;
+                done = true;
+                if !all {
+                    break;
+                }
+            }
+        }
+        if n < nth {
+            // Those that don't count yet stay.
+            new.extend(&text[from..end]);
+            from = end;
+        }
+        at = if start == end { end + 1 } else { end };
+        if new.len() > MOST {
+            return Err("s: that is too much text".into());
+        }
+    }
+    if done {
+        new.extend(&text[from.min(text.len())..]);
+    }
+    Ok(done.then_some(new))
+}
+
+/// As `l` shows it: what can't be seen as `\t` or `\033`, long lines in several, and a $ at the end.
+pub fn visible(text: &[char], width: usize) -> String {
+    let (mut out, mut n) = (String::new(), 0);
+    for c in text {
+        let shown = match c {
+            '\\' => "\\\\".into(),
+            '\x07' => "\\a".into(),
+            '\x08' => "\\b".into(),
+            '\x0c' => "\\f".into(),
+            '\n' => "\\n".into(),
+            '\r' => "\\r".into(),
+            '\t' => "\\t".into(),
+            '\x0b' => "\\v".into(),
+            c if c.is_control() => format!("\\{:03o}", *c as u32),
+            c => String::from(*c),
+        };
+        let len = shown.chars().count();
+        if n + len + 1 > width {
+            out += "\\\n";
+            n = 0;
+        }
+        out += &shown;
+        n += len;
+    }
+    out + "$"
 }
 
 fn parse(script: &str, extended: bool) -> Res<Vec<Command>> {
@@ -430,43 +499,13 @@ impl Sed {
 
     async fn swap(&mut self, i: usize) -> Res<bool> {
         let What::Swap { find, with, nth, all, print } = &self.commands[i].what else { return Ok(false) };
-        let (mut new, mut from, mut at, mut n, mut done) = (Vec::new(), 0, 0, 0, false);
-        while at <= self.space.len() {
-            let Some(hit) = find.find(&self.space, at, &mut self.desk).await else { break };
-            let (start, end) = hit.all();
-            // Nothing, right behind a hit, is none.
-            let counts = !(start == end && n > 0 && start == from);
-            if counts {
-                n += 1;
-                if n >= *nth {
-                    new.extend(&self.space[from..start]);
-                    put(&mut new, with, &hit, &self.space);
-                    from = end;
-                    done = true;
-                    if !all {
-                        break;
-                    }
-                }
-            }
-            if n < *nth {
-                // Those that don't count yet stay.
-                new.extend(&self.space[from..end]);
-                from = end;
-            }
-            at = if start == end { end + 1 } else { end };
-            if new.len() > MOST {
-                return Err("sed: that is too much text".into());
-            }
+        let Some(new) = swapped(&self.space, find, with, *nth, *all, &mut self.desk).await.map_err(|why| format!("sed: {why}"))? else { return Ok(false) };
+        let print = *print;
+        self.space = new;
+        if print {
+            self.say(true);
         }
-        if done {
-            new.extend(&self.space[from.min(self.space.len())..]);
-            let print = *print;
-            self.space = new;
-            if print {
-                self.say(true);
-            }
-        }
-        Ok(done)
+        Ok(true)
     }
 
     async fn run(&mut self, i: usize, swapped: &mut bool) -> Res<Next> {
