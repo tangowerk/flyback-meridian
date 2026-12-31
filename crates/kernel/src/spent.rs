@@ -74,8 +74,6 @@ pub struct Meter {
     last: u64,
     least: u64,
     spent: [u64; PARTS.len()],
-    /// Something was done in this turn.
-    any: bool,
     /// When the second began that is measured now, and what all had then.
     second: u64,
     parts: [u64; PARTS.len()],
@@ -85,7 +83,7 @@ pub struct Meter {
 impl Default for Meter {
     fn default() -> Self {
         let now = ticks();
-        Self { last: now, least: frequency() * ASKED_US / 1_000_000, spent: Default::default(), any: true, second: now, parts: Default::default(), rooms: Default::default() }
+        Self { last: now, least: frequency() * ASKED_US / 1_000_000, spent: Default::default(), second: now, parts: Default::default(), rooms: Default::default() }
     }
 }
 
@@ -96,22 +94,16 @@ impl Meter {
         let took = now.wrapping_sub(core::mem::replace(&mut self.last, now));
         if took >= self.least {
             self.spent[part as usize] += took;
-            self.any = true;
         }
     }
 
-    /// Everything since the last call was nothing.
+    /// Since the last call this core slept.
     pub fn skip(&mut self) {
         self.last = ticks();
     }
 
-    /// Once in every turn: whether something was done in it.
-    pub fn turn(&mut self) -> bool {
-        self.sum_up();
-        core::mem::take(&mut self.any)
-    }
-
-    fn sum_up(&mut self) {
+    /// Once in every turn.
+    pub fn turn(&mut self) {
         let passed = self.last.wrapping_sub(self.second);
         if passed < frequency() {
             return;

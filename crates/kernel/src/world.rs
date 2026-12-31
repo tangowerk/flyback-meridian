@@ -1359,8 +1359,8 @@ impl Parts {
     /// Begins a turn, and tells about the one before if it was a long one.
     pub fn turn(&mut self) {
         self.done(Part::Kernel, "the rest");
-        if !self.meter.turn() {
-            rest::rest();
+        self.meter.turn();
+        if rest::rest() {
             self.meter.skip();
         }
         #[cfg(feature = "test-keys")]

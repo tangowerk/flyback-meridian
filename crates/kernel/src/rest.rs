@@ -1,4 +1,4 @@
-//! Core 0 sleeps between two turns of the main loop when the last one had nothing to do. Asking everybody without a pause makes the chip some degrees warmer,
+//! Core 0 sleeps between two turns of the main loop when the last one was a short one. Asking everybody without a pause makes the chip some degrees warmer,
 //! also while a game runs: core 0 waits most of the time there, too.
 //!
 //! Why nothing comes later for it: the timer wakes it with an event at least every `1 << BIT + 1` ticks, whatever happens. That is a small part of what a turn may take
@@ -21,8 +21,12 @@ static NOT_NOW: AtomicBool = AtomicBool::new(false);
 static NOT_BEFORE: AtomicU64 = AtomicU64::new(0);
 /// Microseconds asleep since the start.
 static ASLEEP: AtomicU64 = AtomicU64::new(0);
-/// Turns in which nothing was done.
+/// Turns that were short.
 static QUIET: AtomicU64 = AtomicU64::new(0);
+/// When the last turn began.
+static BEGAN: AtomicU64 = AtomicU64::new(0);
+/// Who has been at something for longer is probably not done with it: pictures, commands and copies go on in pieces, one a turn. When nothing happens a turn takes 30 us.
+const SHORT_US: u64 = 100;
 
 /// Before the main loop. `bit`: 0 to 15, 0 is off.
 pub fn set(bit: u32) {
@@ -55,12 +59,13 @@ pub fn wake() {
     unsafe { asm!("dsb sy", "sev", options(nostack)) };
 }
 
-/// After a turn in which nothing was done.
-pub fn rest() {
+/// Between two turns: whether it has slept.
+pub fn rest() -> bool {
     let begin = time::micros();
-    QUIET.fetch_add(1, Relaxed);
-    if NOT_NOW.swap(false, Relaxed) || begin < NOT_BEFORE.load(Relaxed) || NOW.load(Relaxed) == 0 {
-        return;
+    let was_short = begin - BEGAN.swap(begin, Relaxed) < SHORT_US;
+    QUIET.fetch_add(was_short as u64, Relaxed);
+    if NOT_NOW.swap(false, Relaxed) || !was_short || begin < NOT_BEFORE.load(Relaxed) || NOW.load(Relaxed) == 0 {
+        return false;
     }
     // Every atomic operation of the last turn has left an event behind (a store that ends an exclusive access is one): the first `wfe` takes it away. That of
     // another core may have been the same one, so there is a word for it, too: it is written before the event, and read here after the old one is gone.
@@ -68,11 +73,14 @@ pub fn rest() {
     unsafe { asm!("sevl", "wfe", options(nostack)) };
     if WOKEN.load(Acquire) {
         WOKEN.store(false, Relaxed);
-        return;
+        return false;
     }
     // SAFETY: as above.
     unsafe { asm!("wfe", options(nostack)) };
-    ASLEEP.fetch_add(time::micros() - begin, Relaxed);
+    let end = time::micros();
+    BEGAN.store(end, Relaxed);
+    ASLEEP.fetch_add(end - begin, Relaxed);
+    true
 }
 
 #[cfg(feature = "test-keys")]
