@@ -273,6 +273,18 @@ static TERMINAL: [u16; 10] = drawn([
     ".########.",
     "##########",
 ]);
+static SAVER: [u16; 10] = drawn([
+    "...###....",
+    "..###..#..",
+    ".###..###.",
+    ".###...#..",
+    ".###......",
+    ".###......",
+    ".####...#.",
+    "..#######.",
+    "...#####..",
+    "..........",
+]);
 static USB: [u16; 10] = drawn([
     "...####...",
     "...#..#...",
@@ -820,6 +832,7 @@ pub(crate) fn of_sign(sign: Sign) -> Option<Icon> {
             Sheet::Effects => &EFFECTS,
             Sheet::Sound => &SOUND,
             Sheet::Terminal => &TERMINAL,
+            Sheet::Saver => &SAVER,
             Sheet::Usb => &USB,
             Sheet::Bluetooth => &BLUETOOTH,
             Sheet::System => &SYSTEM,

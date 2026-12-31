@@ -139,6 +139,8 @@ pub struct Control {
     pub cost: Cost,
     /// It wants to press something: the shell has to be there.
     pub used: bool,
+    /// Or it looks at the screen, or waits for something there.
+    pub looked: bool,
 }
 
 fn ms(us: u64) -> u32 {
@@ -185,6 +187,7 @@ impl Control {
             }
         }
         let Some(job) = &mut self.job else { return Ok(()) };
+        self.looked = true;
         let answer = match job {
             Job::Picture(shot) => shot.turn(world, stage, now + TURN_US, clock).then(|| {
                 let (width, height) = shot.size;

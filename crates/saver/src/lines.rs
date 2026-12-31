@@ -32,7 +32,7 @@ pub fn put(frame: u32, seed: u32, pen: &mut Pen) {
                     // The beam rests where it turns.
                     pen.stroke(from, from, 8.0, colour.to(Colour::WHITE, 0.7));
                 } else {
-                    pen.stroke(from, to, 3.0, colour);
+                    pen.stroke(from, to, 2.2, colour);
                 }
             }
         }

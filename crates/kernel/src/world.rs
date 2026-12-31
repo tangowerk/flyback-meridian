@@ -11,6 +11,7 @@ use luneo_beam_emu::{System, answer::Answer as Answered, ask::Look};
 use luneo_beam_games::{member, members};
 use luneo_beam_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Growth, Guest, Kind, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
 use luneo_beam_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings};
+use luneo_beam_saver::Saver;
 use luneo_beam_net::Lines;
 use luneo_beam_proto::Mode;
 use luneo_beam_saves::{BLOCK, HEAD, Head, Slot, head};
@@ -28,8 +29,8 @@ pub struct Beam {
     pub receiving: bool,
     /// A text that is open in the shell and isn't on the card yet.
     pub unsaved: Option<String>,
-    /// Somebody wants to see the start screen.
-    pub intro: bool,
+    /// Somebody wants to see the start screen, or a screen saver.
+    pub intro: Option<Saver>,
     /// How that goes, or would go.
     pub reception: String,
     /// The game or state that is being started.
@@ -69,7 +70,7 @@ impl Beam {
 impl Default for Beam {
     fn default() -> Self {
         let taken = &[luneo_beam_proto::PORT, luneo_beam_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, unsaved: None, intro: false, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, mode: None, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
+        Self { states: States::default(), receiving: false, unsaved: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), apps_read: u32::MAX, mode: None, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -1169,7 +1170,11 @@ impl World for Turn<'_> {
     }
 
     fn intro(&mut self) {
-        self.beam.intro = true;
+        self.beam.intro = Some(Saver::Intro);
+    }
+
+    fn saver(&mut self, name: &'static str) {
+        self.beam.intro = Saver::from_name(name);
     }
 
     fn menus(&self) -> Menus {

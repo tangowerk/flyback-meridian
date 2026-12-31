@@ -23,6 +23,8 @@ pub enum Sheet {
     Sound,
     /// How the shell writes, and what that sounds like.
     Terminal,
+    /// What comes when nobody has pressed a key for a while.
+    Saver,
     Usb,
     /// Controllers, keyboards and mice without a cable.
     Bluetooth,
@@ -64,7 +66,7 @@ impl Section {
 impl Sheet {
     /// All but `Files`, which every app has for itself: the word for it behind `menu`, what it is called in a menu and above the page, and where it is.
     /// Nothing else says what a page is called.
-    pub const ALL: [(Self, &'static str, &'static str, Section); 26] = [
+    pub const ALL: [(Self, &'static str, &'static str, Section); 27] = [
         (Self::Sound, "sound", "Sound", Section::Beam),
         (Self::Pads, "pads", "Controllers", Section::Beam),
         (Self::Bluetooth, "bluetooth", "Bluetooth", Section::Beam),
@@ -82,6 +84,7 @@ impl Sheet {
         (Self::Effects, "effects", "Effects", Section::View),
         (Self::Images, "images", "Test images", Section::View),
         (Self::Terminal, "terminal", "Terminal", Section::View),
+        (Self::Saver, "saver", "Screen saver", Section::View),
         (Self::Games, "games", "Games", Section::Apps),
         (Self::Open, "open", "Open", Section::Apps),
         (Self::Passes, "apps", "What apps may do", Section::Apps),

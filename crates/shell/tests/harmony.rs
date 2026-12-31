@@ -63,6 +63,7 @@ fn at(command: &str) -> At {
         "cat" | "cp" | "mv" | "mkdir" | "rmdir" | "touch" | "mkdisk" | "hdimage" | "unzip" | "zip" | "gzip" | "gunzip" | "zcat" | "tar" | "find" | "vi" | "pwd" => FILES,
         "du" | "df" | "tree" | "stat" | "file" | "free" | "hostname" | "cal" | "date" | "history" | "man" | "which" | "type" => TELLS,
         "intro" => Typed("a toy"),
+        "saver" => Page(Sheet::Saver),
         "sound" => Typed("plays each of them by its name; the page plays one when it is set"),
         "key" | "scp" | "telnet" | "ping" | "traceroute" | "nslookup" | "dig" | "curl" | "wget" | "nc" | "weather" | "radio" | "ftp" | "tftp" | "finger" | "whois" => AWAY,
         "irc" => Typed("one talks there, and talking wants a keyboard"),
@@ -86,6 +87,7 @@ fn of_page(sheet: Sheet) -> &'static str {
         // With a picture that one looks at while the arrows move it: a line can only open them.
         Sheet::Position | Sheet::Shape | Sheet::Images | Sheet::Lag | Sheet::Letters => "menu",
         Sheet::Effects | Sheet::Sound | Sheet::Terminal => "set",
+        Sheet::Saver => "saver",
         Sheet::Usb => "eject",
         Sheet::Bluetooth => "bluetooth",
         Sheet::Pads => "pads",

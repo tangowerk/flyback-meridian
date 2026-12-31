@@ -23,6 +23,7 @@ use luneo_beam_gpu::{demo, plain};
 use luneo_beam_home::{Bar, Passes, Use, Wants, Where, Wish as Asked, World, Zone};
 use luneo_beam_shell::Standing;
 use luneo_beam_menu::{Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
+use luneo_beam_saver::Saver;
 use luneo_beam_proto::{Desk, KeptNames, Mode, Remote, dither};
 use luneo_beam_signal::output::{Chosen, Output};
 use luneo_beam_synth::Level;
@@ -542,8 +543,13 @@ impl Osd {
         self.first.extend(buttons);
     }
 
-    pub fn take_intro(&mut self) -> bool {
-        core::mem::take(&mut self.beam.intro)
+    pub fn take_intro(&mut self) -> Option<Saver> {
+        self.beam.intro.take()
+    }
+
+    /// What comes without a key, and after how many microseconds.
+    pub fn saver(&self) -> (Saver, u64) {
+        (self.menu.settings.saver, self.menu.settings.saver_after as u64 * 60_000_000)
     }
 
     pub fn take_pull(&mut self) -> bool {
@@ -1020,6 +1026,8 @@ impl Osd {
                 audio.desk.manner = self.manner();
                 audio.desk.try_terminal();
             }
+            Action::Saver(_) if picture.playing => self.menu.tell(format_args!("Not over a program: go to the shell first"), time::micros()),
+            Action::Saver(saver) => self.beam.intro = Some(saver),
             Action::Restart => match &self.beam.unsaved {
                 Some(file) if self.warned == 0 || time::micros() > self.warned + WARNED_US => {
                     self.menu.tell(format_args!("{file} isn't saved. Restart again: it is lost"), time::micros());

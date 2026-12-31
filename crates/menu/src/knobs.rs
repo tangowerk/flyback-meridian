@@ -5,6 +5,7 @@ use crate::settings::{BAUD_MOST, BAUD_STANDARD, BAUDS, MODEM_SOUNDS, SOUND_OUTS,
 use luneo_beam_games::DRIVE_SOUNDS;
 use luneo_beam_gpu::Effect;
 use luneo_beam_home::{Section, Sheet};
+use luneo_beam_saver::{MINUTES, Saver};
 use luneo_beam_synth::{KINDS, Kind, LEVELS, Level, Manner};
 
 /// Where the menu has it.
@@ -47,7 +48,10 @@ const fn words(name: &'static str, title: &'static str, place: Place, words: &'s
 const VOLUMES: [i32; 11] = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 const PITCHES: [i32; 12] = [400, 600, 800, 1000, 1200, 1500, 1800, 2200, 2600, 3000, 4000, 5000];
 
-pub static KNOBS: [Knob; 15] = [
+/// Minutes.
+const AFTER: [i32; 10] = [1, 2, 5, 10, 15, 20, 30, 45, 60, 120];
+
+pub static KNOBS: [Knob; 17] = [
     Knob { name: "volume", title: "Volume", place: Place::Page(Sheet::Sound), words: &[], unit: " %", steps: &[], min: 0, max: 100, hdmi: false, get: |s| s.volume.into(), set: |s, v| s.volume = v as u8 },
     words("letters", "Letters", Place::Menu(Section::View), &["small", "large"], 1, |s| 1 + s.large as i32, |s, v| s.large = v == 2),
     words("keyboard", "Keyboard", Place::Page(Sheet::System), &["German", "US"], 1, |s| 1 + s.us as i32, |s, v| (s.us, s.is_new) = (v == 2, false)),
@@ -59,6 +63,8 @@ pub static KNOBS: [Knob; 15] = [
     words("tick", "Letters", Place::Page(Sheet::Terminal), &KINDS, 0, |s| s.manner.kind as i32, |s, v| s.manner.kind = Kind::ALL[v as usize]),
     Knob { name: "tick-volume", title: "How loud", place: Place::Page(Sheet::Terminal), words: &[], unit: " %", steps: &VOLUMES, min: 0, max: 100, hdmi: false, get: |s| s.manner.volume.into(), set: |s, v| s.manner.volume = v as u8 },
     Knob { name: "tick-pitch", title: "How high", place: Place::Page(Sheet::Terminal), words: &[], unit: " Hz", steps: &PITCHES, min: Manner::PITCHES.0 as i32, max: Manner::PITCHES.1 as i32, hdmi: false, get: |s| s.manner.pitch.into(), set: |s, v| s.manner.pitch = v as u16 },
+    words("saver", "Shows", Place::Page(Sheet::Saver), &luneo_beam_saver::NAMES, 0, |s| s.saver as i32, |s, v| s.saver = Saver::ALL[v as usize]),
+    Knob { name: "saver-after", title: "Comes after", place: Place::Page(Sheet::Saver), words: &[], unit: " min", steps: &AFTER, min: MINUTES.0 as i32, max: MINUTES.2 as i32, hdmi: false, get: |s| s.saver_after.into(), set: |s, v| s.saver_after = v as u16 },
     Knob { hdmi: true, ..words("sound-out", "Goes to", Place::Page(Sheet::Sound), &SOUND_OUTS, 0, |s| s.sound_out as i32, |s, v| s.sound_out = SoundOut::ALL[v as usize]) },
     words("bluetooth", "Bluetooth", Place::Page(Sheet::Bluetooth), SWITCH, 0, |s| s.bluetooth as i32, |s, v| s.bluetooth = v == 1),
     words("autoexec", "Run autoexec.sh", Place::Menu(Section::Beam), SWITCH, 0, |s| s.autoexec as i32, |s, v| s.autoexec = v == 1),
