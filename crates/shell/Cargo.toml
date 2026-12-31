@@ -7,9 +7,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+luneo-beam-classic = { path = "../classic" }
 luneo-beam-files = { path = "../files" }
 luneo-beam-games = { path = "../games" }
 luneo-beam-home = { path = "../beam" }
+luneo-beam-modem = { path = "../modem" }
 luneo-beam-sftp = { path = "../sftp" }
 luneo-beam-story = { path = "../story" }
 luneo-beam-systems = { path = "../systems" }
@@ -20,4 +22,6 @@ sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
 luneo-beam-pc = { path = "../pc" }
+luneo-beam-proto = { path = "../proto" }
+luneo-beam-term = { path = "../term" }
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }

@@ -3,7 +3,7 @@
 What the device shows after the start is a line to type into, as on a home computer of old. This page is for whoever sees it for the first time.
 On the device `help` has all commands on one page, `help files` a line for each command of a group, `help cp` or `cp --help` how one is used: all its options and two examples.
 
-Nobody has to type: the menu bar at the top has *Games* and *Apps*, also for a remote or a controller (menu key, arrows, OK), and what the shell answers can be walked through with the arrows and OK.
+Nobody has to type: the menu has *Games* and *Apps*, at the top for a mouse and a keyboard, at the left edge for a remote or a controller (menu key, arrows, OK), and what the shell answers can be walked through with the arrows and OK.
 
 ## First steps
 
@@ -18,9 +18,10 @@ run gal             # start the only game whose name begins like that
 - **Ctrl+C** stops whatever takes too long.
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
-- `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, 2 and 1). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard 2` is for a US keyboard, `keyboard 1` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect 1`: how games look, 0 is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
+- `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, large and small). Pictures that are only 256 or 320 wide always have 40.
+- `keyboard US` is for a US keyboard, `keyboard German` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set system-sound off`, `quiet` or `normal`: how loud Beam itself is when [something happens](screen.md#sound), `sound` lets you hear it. `set modem-sound off`, `on` or `all`: whether `telnet` and `dial`, or `ssh` as well, sound like a modem. `baud off`, `300`, `1200`, `2400` or `9600`: how fast text [comes in](screen.md#sound) on the screen. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect tube`: how games look, `off` is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
+- `menu` names all pages of the menu, `menu sound` opens one. `mode` shows the modes of the picture, `mode 288p50` puts one on trial for 15 seconds, as the page does.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
 ## With a mouse, or without
@@ -69,7 +70,11 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `gzip notes.txt`, `gunzip notes.txt.gz`, `zcat notes.txt.gz` | packs one file, unpacks it, shows it |
 | `find / -name "*.sid"` | looks everywhere |
 | `tree /home`, `stat a.txt`, `file a.bin` | a folder with all that is in it; size and time of a file; what is in a file |
-| `md5sum *.d64 > list.md5`, `md5sum -c list.md5` | whether files are still the same. `sha256sum` is the safer one |
+| `md5sum *.d64 > list.md5`, `md5sum -c list.md5` | whether files are still the same. `sha256sum` is the safer one, `cksum` and `sum` are the short ones of old systems |
+| `diff -ruN old new > new.diff`, `patch -p1 < new.diff` | what has changed in a folder, and the same change somewhere else. `patch -C` only says what would happen, `-R` takes it back; what finds no place is in `a.txt.rej` |
+| `iconv -f CP437 readme.txt \| less` | texts of DOS, old Macs and Windows with the right letters |
+| `uudecode a.uu`, `uuencode a.prg a.prg` | files out of old mails, and into letters |
+| `dd if=disk.img of=boot.bin bs=512 count=1` | some of the bytes of a file; `printf '\1' \| dd of=a.prg bs=1 seek=100 conv=notrunc` changes one in the middle |
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
@@ -89,10 +94,38 @@ sed -i 's/colour/color/g' notes.txt                      # change a word everywh
 awk -F, '{ n += $3 } END { print n }' table.csv          # add up the third column
 find / -name "*.txt" -mtime -7 | xargs grep -l disk      # texts of this week that have a word
 diff old.txt new.txt                                     # what has changed
+sort -t, -k2,2n -k1,1 table.csv                          # by the second column, and by the first where that is the same
+awk '{ print > ($1 ".txt") }' all.txt                    # each line into a file that has its first word as a name
+printf '%s\n' 1d w q | ed -s notes.txt                   # ed: a text changed by commands, here without its first line
 ```
 
 And some that others have, too: `watch ls /usb` shows again and again what a command says, `free` the memory, `uptime` since when it is on, `top` what is busy, `cal` a calendar,
-`echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them.
+`echo '2^100' | bc` calculates with numbers of any length (`bc` alone does it line by line), `xxd` and `od` show bytes, `base64` makes letters of them,
+`tail -f log.txt | ts` puts the time in front of each line, `expand` makes blanks of tabs.
+
+### In two panes
+
+`mc` (or `commander`, or `norton`) shows two folders beside each other, as the commanders of old did: one side is where things come from, the other where they go.
+`mc /home /usb/STICK` opens these two, `mc` alone those of the last time.
+
+![Two panes with files, and a box that asks whether a file may be replaced](pictures/files.png)
+
+| | |
+|---|---|
+| Enter, or two clicks | opens what has the bar: a folder, a game, music, a picture, a text. A `.zip` or `.tar` opens like a folder, and F5 takes out of it what is marked |
+| Tab, Backspace, letters | the other side; one folder up; finds names, Escape ends that |
+| Space or Insert, `+` `-` `*` | marks one; marks by a pattern, takes such marks away, turns all round. Ctrl+A marks all |
+| F5, F6 | copies or moves to the other side, or to another name |
+| F2, F3, F4, F7, F8 | renames, shows (what isn't a text as bytes), edits, makes a folder, deletes |
+| Alt+F1, Alt+F2, `/`, `~` | card, USB disks and shares for the left or the right side; goes to a folder that is typed |
+| Ctrl+U, `=`, Ctrl+S | changes the sides; opens the same folder on the other one; order by name, size, date or kind, a second time the other way round |
+| F9, F1, F10 | a menu with all of this, help, and the end. The shell is then in the folder where you were |
+
+It copies beside everything else: the line below the panes says how far it is, and what is copied next waits its turn. Ctrl+J shows more, and can hold it or stop it. A file that is there is only replaced after a question:
+this one, all, none, or only by newer ones. If a stick is pulled out in the middle, put it back and choose *Try again*; nothing is taken away from where it was before the copy is written and read. While a game is in front, the copying stands still, too.
+The sizes of folders come one after the other. A folder that has something in it is deleted only after a second question that says how much that is.
+
+On a screen of 40 columns there is one pane, and Tab shows the other. With a controller: A opens, B goes up, X marks, Y is the menu, and the shoulders change the side; it is *Files* in the menu *Apps*. In a terminal over SSH it is the same with the size of the terminal; if the connection breaks, it copies to the end what it has begun and then leaves.
 
 What the device starts from can't be changed or removed here. More about cards, USB disks and shares: [storage.md](storage.md).
 
@@ -113,7 +146,9 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 | `ps`, `top`, `kill gal` | what is at work, the same every two seconds, end a game or an app at once, without a state |
 | `disk 2` | the second disk, when a game asks for it |
 | `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound`, `run-ahead` and `interlace` at once; `as set`: as `set drive-sound`, or the menu for the other two, says for all games) |
-| `reset` | from the beginning |
+| `reset` | from the beginning, with its disks as the game left them; `reset new` takes these as they are in their files |
+| `fast`, `rewind` | faster than time until `fast` once more, back by 10 seconds |
+| `port 1` | the first player's joystick into port 1, or 2 |
 
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
 another open one, and `save` or `load` alone shows what there is. *Undo* in the menu under *Load state* takes back a `load`, too.
@@ -130,9 +165,10 @@ More about pairing, BBS systems and safety: [network.md](network.md).
   A question that the shell asked in a terminal ends with its connection. While one is open, `ssh ADDRESS COMMAND` says so after a second and ends with 1.
 - **From here to a computer**: `ssh user@name`. `ssh key` shows the key that has to be let in there.
 - **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
-  `dial name` calls.
+  `dial name` calls. You hear the modems meanwhile, [unless you don't want to](network.md#bbs-systems).
 - **Files from the web**: `wget http://nas/new.d64` keeps one, `curl -s http://nas/list.txt | head 5` shows one; `-o` says the name, `-L` goes on if the server leads elsewhere, `-d` sends a form. Both know
   http and [https](https.md), and there is no switch to accept a wrong certificate. Whoever types an address may call devices at home, too; a server out there can't lead to them.
+- **The old services**: `gopher` for menus and texts from before the web, `gemini` for its younger brother, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
 - **Apps in the network**: an app that wants to go there asks once, at the TV set, and Beam keeps the answer. `allow` shows who may, `allow weather yes`, `no` or `ask`

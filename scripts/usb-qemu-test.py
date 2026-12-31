@@ -257,6 +257,10 @@ def early(kernel, folder):
         time.sleep(0.3)
         held(False)
         time.sleep(0.2)
+        # On a busy computer the news of it may take longer.
+        if any("key: Keyboard(4) true" in line for line in rig.log[since:]):
+            rig.expect(r"key: Keyboard\(4\) false", since=since)
+            time.sleep(0.1)
         said = [line.split()[-1] for line in rig.log[since:] if "key: Keyboard(4)" in line]
         rig.pull(f"k{n}")
         rig.expect("usb: slot .* gone", since=since)
@@ -652,6 +656,8 @@ TESTS = [superspeed, high, hub, mouse, early, disk_first, several, exfat, format
 
 def main():
     names = [a for a in sys.argv[1:] if a != "-v"]
+    if unknown := set(names) - {t.__name__ for t in TESTS}:
+        sys.exit(f"no test {', '.join(sorted(unknown))}; there are {', '.join(t.__name__ for t in TESTS)}")
     wanted = [t for t in TESTS if not names or t.__name__ in names]
     if any(t in PADS for t in wanted) and run("qemu-system-aarch64", "-device", "usb-redir,help")[0]:
         print("NOT TESTED: " + ", ".join(t.__name__ for t in PADS) + " (this QEMU has no usb-redir)", flush=True)

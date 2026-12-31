@@ -14,6 +14,8 @@ pub enum Button {
     Back,
     /// Opens and closes the menu.
     Main,
+    /// The same, by somebody who has no keyboard in the hands.
+    Guide,
     /// From the game to the shell, and back to the game.
     Shell,
     /// To the next open game.
@@ -35,6 +37,9 @@ pub enum Button {
     Context,
     /// The one in the middle.
     Middle,
+    /// X and Y of a controller: only the commander in the shell has a use for them.
+    Mark,
+    More,
 }
 
 impl Button {
@@ -50,7 +55,8 @@ impl Button {
             // Escape, backspace
             Key::Keyboard(0x29 | 0x2A) | Key::Consumer(0x224) => Self::Back,
             // Also F1, as not every keyboard has a menu key, and F12, which opens it in a game
-            Key::Keyboard(0x65 | 0x3A | 0x45) | Key::Consumer(0x40) => Self::Main,
+            Key::Keyboard(0x65 | 0x3A | 0x45) => Self::Main,
+            Key::Consumer(0x40) => Self::Guide,
             // F11
             Key::Keyboard(0x44) => Self::Shell,
             // F10
@@ -75,8 +81,12 @@ impl Button {
                 PadKey::Right => Self::Right,
                 PadKey::Ok => Self::Ok,
                 PadKey::Back => Self::Back,
-                PadKey::Main => Self::Main,
+                PadKey::Main => Self::Guide,
                 PadKey::Next => Self::Next,
+                PadKey::PageUp => Self::PageUp,
+                PadKey::PageDown => Self::PageDown,
+                PadKey::Mark => Self::Mark,
+                PadKey::More => Self::More,
             },
             _ => return None,
         })
@@ -122,9 +132,9 @@ mod tests {
     #[test]
     fn controllers_have_the_keys_of_the_menu_only() {
         let keys = [PadKey::Up, PadKey::Down, PadKey::Left, PadKey::Right, PadKey::Ok, PadKey::Back, PadKey::Main];
-        let wanted = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::Main];
+        let wanted = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::Guide];
         assert_eq!(keys.map(|key| Button::from_key(Key::Pad(key))), wanted.map(Some));
-        assert_eq!(keys.map(|key| Button::in_game(Key::Pad(key))), [None, None, None, None, None, None, Some(Button::Main)]);
+        assert_eq!(keys.map(|key| Button::in_game(Key::Pad(key))), [None, None, None, None, None, None, Some(Button::Guide)]);
         assert_eq!([0x3A, 0x45, 0x65].map(|usage| Button::from_key(Key::Keyboard(usage))), [Some(Button::Main); 3]);
         assert_eq!([0x3A, 0x29, 0x45, 0x44].map(|usage| Button::in_game(Key::Keyboard(usage))), [None, None, Some(Button::Main), Some(Button::Shell)]);
         assert_eq!([0x3A, 0x29, 0x44, 0x28].map(|usage| Button::in_shell(Key::Keyboard(usage), false)), [Some(Button::Main), None, Some(Button::Shell), None]);

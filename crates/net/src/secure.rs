@@ -14,6 +14,7 @@ const CLOCK_US: u64 = 5_000_000;
 /// What is between a line and its connection.
 pub(super) struct Secure {
     host: String,
+    how: How,
     /// As whoever has the line sees it.
     pub(super) stage: Stage,
     /// The helper has heard of it.
@@ -24,6 +25,14 @@ pub(super) struct Secure {
     /// Not fetched yet, and how many bytes that are.
     plain: VecDeque<Vec<u8>>,
     unread: usize,
+}
+
+/// What it is for, see `What`.
+#[derive(Clone, Copy)]
+pub(super) enum How {
+    Web,
+    Call,
+    Trust,
 }
 
 #[derive(PartialEq, Eq)]
@@ -45,8 +54,8 @@ pub(super) struct Desk {
 }
 
 impl Secure {
-    pub(super) fn new(host: String) -> Self {
-        Self { host, stage: Stage::Opening, known: false, say: Vec::new(), finish: Finish::No, plain: VecDeque::new(), unread: 0 }
+    pub(super) fn new(host: String, how: How) -> Self {
+        Self { host, how, stage: Stage::Opening, known: false, say: Vec::new(), finish: Finish::No, plain: VecDeque::new(), unread: 0 }
     }
 
     pub(super) fn is_over(&self) -> bool {
@@ -165,7 +174,11 @@ impl Lines {
         self.desk.last = c.line.0;
         let Some(secure) = &mut c.secure else { return false };
         if !core::mem::replace(&mut secure.known, true) {
-            return ask(c.line.0, What::Open(&secure.host));
+            return ask(c.line.0, match secure.how {
+                How::Web => What::Open(&secure.host),
+                How::Call => What::Call(&secure.host),
+                How::Trust => What::Trust(&secure.host),
+            });
         }
         let mut heard = Vec::new();
         while heard.len() < PIECE && secure.unread < UNREAD && let Some(News::Bytes(mut bytes, _)) = c.news.pop_front() {

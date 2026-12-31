@@ -1,11 +1,12 @@
 //! The page with the saved states of the running game: when each was saved, and what it looked like.
 
 use crate::menu::Panel;
-use crate::view::{DIM, LINE, PANEL, View};
+use crate::column::aside;
+use crate::view::{LIGHT, View};
 use alloc::sync::Arc;
 use core::fmt;
-use luneo_beam_home::{Zone, day};
-use luneo_beam_saves::{OWN, THUMB, Thumb};
+use luneo_beam_home::{Sheet, Zone, day};
+use luneo_beam_saves::{OWN, Thumb};
 
 /// A state on the card.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,8 +70,8 @@ pub(crate) fn rows(save: bool) -> usize {
 }
 
 pub(crate) fn view(v: &mut View, states: &States, save: bool, row: usize, (now, zone): (u64, Zone)) {
-    let (title, hint) = if save { ("SAVE STATE", "OK save  Back") } else { ("LOAD STATE", "OK load  Back") };
-    let mut p = Panel::new(v, title, rows(save), hint);
+    let (sheet, hint) = if save { (Sheet::SaveState, "A save  B back") } else { (Sheet::LoadState, "A load  B back") };
+    let mut p = Panel::new(v, sheet.title(), rows(save), hint);
     for i in 0..rows(save) {
         let n = state(i);
         let mut name = crate::Text::<12>::new();
@@ -82,17 +83,12 @@ pub(crate) fn view(v: &mut View, states: &States, save: bool, row: usize, (now, 
             None => p.faint(y, format_args!("empty")),
         }
     }
-    let (x, y) = p.beside();
-    let (w, h) = (THUMB.0 as i32, THUMB.1 as i32);
     // Narrow modes have no room for it.
-    if x + w + 8 > v.size().0 {
-        return;
-    }
-    v.fill(x, y, w + 4, h + 4, LINE);
-    v.fill(x + 2, y + 2, w, h, PANEL | 0xFF00_0000);
-    match states[state(row.min(rows(save) - 1))].as_ref().and_then(|s| s.picture.clone()) {
-        Some(picture) => v.picture = Some((x + 2, y + 2, picture)),
-        None => _ = v.text(x + 2 + (w - 80) / 2, y + h / 2 - 2, DIM, format_args!("no picture")),
+    if let Some(x) = p.beside()
+        && let Some(one) = &states[state(row.min(rows(save) - 1))]
+    {
+        let y = aside(v, x, one.picture.as_ref());
+        v.text(x, y, LIGHT, format_args!("{}", Age { now, then: one.time, zone }));
     }
 }
 

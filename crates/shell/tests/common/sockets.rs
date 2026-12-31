@@ -2,9 +2,9 @@
 
 use luneo_beam_home::{Ask, Fault, Ipv4Addr, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{ErrorKind, Read, Write},
-    net::TcpStream,
+    net::{TcpStream, UdpSocket},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, mpsc::{Receiver, TryRecvError, channel}},
 };
@@ -41,7 +41,12 @@ pub struct Sockets {
     pub calls: Arc<Mutex<Vec<String>>>,
     /// The names that a line with TLS was opened for.
     pub secure: Arc<Mutex<Vec<String>>>,
+    /// What the certificates of servers in Gemini look like: whoever changes it is another one.
+    pub print: Arc<Mutex<u8>>,
+    /// Lines that still have to tell it.
+    prints: BTreeSet<u32>,
     lines: BTreeMap<u32, (Option<TcpStream>, Stage)>,
+    packets: BTreeMap<u32, UdpSocket>,
     last: u32,
 }
 
@@ -79,14 +84,27 @@ impl Net for Sockets {
         }
         // As if there were TLS on it: here it is only about what the shell makes of it.
         let way = match way {
-            Way::Tls { to, .. } if to.ip().octets()[3] == 60 => return Ok(self.failed(Fault::Certificate("its certificate has expired".into()))),
-            Way::Tls { to, .. } if to.ip().octets()[3] == 35 => return Ok(self.failed(Fault::Secure("no https: https.app is missing".into()))),
-            Way::Tls { to, host } => {
+            Way::Tls { to, .. } | Way::Private { to, .. } if to.ip().octets()[3] == 60 => return Ok(self.failed(Fault::Certificate("its certificate has expired".into()))),
+            Way::Tls { to, .. } | Way::Private { to, .. } if to.ip().octets()[3] == 35 => return Ok(self.failed(Fault::Secure("no https: https.app is missing".into()))),
+            Way::Tls { to, host } | Way::Private { to, host } => {
                 self.secure.lock().unwrap().push(host);
+                Way::Tcp(to)
+            }
+            Way::Trust { to, host } => {
+                self.secure.lock().unwrap().push(host);
+                self.prints.insert(self.last + 1);
                 Way::Tcp(to)
             }
             way => way,
         };
+        if let Way::Udp(_) = way {
+            self.last += 1;
+            let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+            socket.set_nonblocking(true).unwrap();
+            self.packets.insert(self.last, socket);
+            self.lines.insert(self.last, (None, Stage::Open(None)));
+            return Ok(LineId(self.last));
+        }
         let Way::Tcp(to) = way else { return Err(Fault::Other("only TCP here".into())) };
         self.last += 1;
         let line = match TcpStream::connect(("127.0.0.1", to.port())) {
@@ -112,6 +130,15 @@ impl Net for Sockets {
     }
 
     fn news(&mut self, line: LineId) -> Option<News> {
+        if let Some(socket) = self.packets.get(&line.0) {
+            let mut data = vec![0; 2000];
+            let Ok((n, from)) = socket.recv_from(&mut data) else {
+                std::thread::sleep(std::time::Duration::from_micros(50));
+                return None;
+            };
+            data.truncate(n);
+            return Some(News::Packet { from: SocketAddrV4::new(Ipv4Addr::new(192, 168, 7, 9), from.port()), data, at: 0 });
+        }
         let (socket, stage) = self.lines.get_mut(&line.0)?;
         if let Some(p) = self.programs.get_mut(&line.0) {
             match p.says.try_recv() {
@@ -125,6 +152,9 @@ impl Net for Sockets {
             }
             return None;
         }
+        if self.prints.remove(&line.0) {
+            return Some(News::Bytes(vec![*self.print.lock().unwrap(); 32], false));
+        }
         let mut data = vec![0; 4096];
         match socket.as_mut()?.read(&mut data) {
             Ok(0) => *stage = Stage::Ended(None),
@@ -135,15 +165,19 @@ impl Net for Sockets {
         None
     }
 
-    fn send_to(&mut self, _: LineId, _: SocketAddrV4, _: &[u8], _: Option<u8>) -> Option<u64> {
-        None
+    fn send_to(&mut self, line: LineId, to: SocketAddrV4, data: &[u8], _: Option<u8>) -> Option<u64> {
+        self.packets.get(&line.0)?.send_to(data, ("127.0.0.1", to.port())).ok().map(|_| 0)
     }
 
     fn echo(&mut self, _: LineId, _: Ipv4Addr, _: u16, _: usize, _: Option<u8>) -> Option<u64> {
         None
     }
 
-    fn finish(&mut self, _: LineId) {}
+    fn finish(&mut self, line: LineId) {
+        if let Some((Some(socket), _)) = self.lines.get(&line.0) {
+            let _ = socket.shutdown(std::net::Shutdown::Write);
+        }
+    }
     fn answer(&mut self, line: LineId, reply: Reply) {
         self.calls.lock().unwrap().push(format!("{reply:?}"));
         if let Some(line) = self.lines.get_mut(&line.0) {
@@ -154,6 +188,7 @@ impl Net for Sockets {
 
     fn close(&mut self, line: LineId) {
         self.lines.remove(&line.0);
+        self.packets.remove(&line.0);
         self.programs.remove(&line.0);
     }
 }

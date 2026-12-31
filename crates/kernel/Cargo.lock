@@ -68,6 +68,7 @@ name = "badline-core"
 version = "0.0.13"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "lz4_flex",
 ]
 
@@ -517,6 +518,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "luneo-beam-a500"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-modem",
+]
 
 [[package]]
 name = "luneo-beam-app"
@@ -530,6 +534,10 @@ dependencies = [
  "getrandom",
  "luneo-beam-usb",
 ]
+
+[[package]]
+name = "luneo-beam-classic"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-control"
@@ -547,6 +555,7 @@ dependencies = [
  "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-modem",
  "luneo-beam-neogeo",
  "luneo-beam-nes",
  "luneo-beam-pc",
@@ -558,6 +567,7 @@ dependencies = [
  "luneo-beam-scene",
  "luneo-beam-systems",
  "luneo-beam-term",
+ "luneo-beam-tty",
  "luneo-beam-tune",
  "luneo-beam-web",
  "luneo-beam-ym2610",
@@ -601,6 +611,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-synth",
+]
 
 [[package]]
 name = "luneo-beam-intro"
@@ -647,6 +660,7 @@ dependencies = [
  "luneo-beam-signal",
  "luneo-beam-smb",
  "luneo-beam-storage",
+ "luneo-beam-synth",
  "luneo-beam-term",
  "luneo-beam-update",
  "luneo-beam-usb",
@@ -676,7 +690,15 @@ dependencies = [
  "luneo-beam-proto",
  "luneo-beam-saves",
  "luneo-beam-signal",
+ "luneo-beam-synth",
  "luneo-beam-usb",
+]
+
+[[package]]
+name = "luneo-beam-modem"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-synth",
 ]
 
 [[package]]
@@ -718,6 +740,7 @@ name = "luneo-beam-pc"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "luneo-beam-opl3",
  "luneo-beam-pc486",
  "lz4_flex",
@@ -808,9 +831,11 @@ version = "0.1.0"
 name = "luneo-beam-shell"
 version = "0.1.0"
 dependencies = [
+ "luneo-beam-classic",
  "luneo-beam-files",
  "luneo-beam-games",
  "luneo-beam-home",
+ "luneo-beam-modem",
  "luneo-beam-sftp",
  "luneo-beam-story",
  "luneo-beam-systems",
@@ -855,6 +880,10 @@ version = "0.1.0"
 dependencies = [
  "luneo-beam-home",
 ]
+
+[[package]]
+name = "luneo-beam-synth"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-systems"

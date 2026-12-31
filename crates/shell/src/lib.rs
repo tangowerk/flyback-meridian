@@ -10,35 +10,52 @@ mod awk;
 mod bar;
 mod bc;
 mod bluetooth;
+mod board;
 mod bootdisk;
 mod bytes;
+mod cable;
 mod calc;
 mod call;
+mod commander;
 mod commands;
 mod complete;
 mod dial;
+mod diff;
 mod disks;
 mod home;
+mod ed;
 mod edit;
 mod expand;
 mod fetch;
 mod filters;
 mod format;
+mod ftp;
+mod gemini;
+mod gopher;
 mod grep;
 mod hdimage;
 mod help;
 mod history;
 mod info;
+mod irc;
 mod keys;
 mod less;
 mod marks;
+mod menus;
 mod more;
 mod net;
+mod news;
+mod notes;
 mod pack;
 mod page;
 mod parse;
+mod outlet;
+mod patch;
 mod path;
+mod phone;
 mod purse;
+mod query;
+mod rare;
 mod regex;
 mod sed;
 mod texts;
@@ -47,6 +64,8 @@ mod scp;
 mod script;
 mod share;
 mod sheet;
+mod slow;
+mod orrery;
 mod ssh;
 mod story;
 mod streams;
@@ -82,7 +101,7 @@ use core::{
 };
 use edit::Editor;
 use keys::Held;
-use luneo_beam_home::{Entry, Guest, Ink, Kind, Part, Place, Point, Transcript, World};
+use luneo_beam_home::{Entry, Event, Guest, Ink, Kind, Limit, Part, Place, Point, Tick, Transcript, World};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -156,6 +175,10 @@ const STOPPED: i32 = 130;
 const LONG: u64 = 500_000;
 /// Lines for a step of the wheel.
 pub const NOTCH: u32 = 3;
+/// From one bell of a story to the next.
+const BELL_US: u64 = 200_000;
+/// A command that was at work for so long, in microseconds, tells that it is over: somebody may have gone to the kitchen meanwhile.
+const LENGTHY: u64 = 10_000_000;
 /// Lines for a key.
 const PAGE: usize = 10;
 
@@ -193,6 +216,10 @@ pub struct Shell {
     unwritten: String,
     waiting: VecDeque<Waiting>,
     wants: Vec<Want>,
+    /// Something to be heard.
+    event: Option<Event>,
+    /// What was typed when a letter of it ticked last, and where the cursor was.
+    ticked: (String, usize),
     listing: Option<Listing>,
     looking: Option<Flow<Listing>>,
     /// Tab waits for the listing; true: backwards.
@@ -242,6 +269,8 @@ impl Shell {
             unwritten: String::new(),
             waiting: VecDeque::new(),
             wants: Vec::new(),
+            event: None,
+            ticked: Default::default(),
             listing: None,
             looking: None,
             tab: None,
@@ -284,8 +313,13 @@ impl Shell {
     /// A command is at work, or waits for an answer. A text that is only open doesn't count, nor waiting for a picture.
     pub fn is_busy(&self) -> bool {
         let port = self.port.borrow();
-        let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle);
+        let waits = port.receiver || port.page.as_ref().is_some_and(page::Page::is_idle) || port.pager.as_ref().is_some_and(less::Pager::is_idle) || port.stage.as_ref().is_some_and(orrery::Stage::is_idle);
         self.job.is_some() && !waits || self.tidy.is_some() || !self.waiting.is_empty()
+    }
+
+    /// How many bytes of the stack scripts may use, for whoever has more or less than the kernel.
+    pub fn set_stack(&mut self, most: usize) {
+        self.port.borrow_mut().stack.most = most;
     }
 
     /// Lines of text on the screen: below the bar, and on all of it.
@@ -335,7 +369,7 @@ impl Shell {
             self.held = Some(self.port.borrow().now);
             return;
         }
-        if !matches!(button, Button::Ok | Button::Back) {
+        if !matches!(button, Button::Ok | Button::Back | Button::More) {
             self.keyboard.hold(Held::Button(button));
         }
         self.push(button);
@@ -362,7 +396,11 @@ impl Shell {
     /// Letters in a line and lines of the terminal of somebody elsewhere who sees the same. Without one nobody is left whom a line from
     /// there could ask: that ends as with Ctrl+C.
     pub fn set_terminal(&mut self, size: Option<(usize, usize)>) {
-        self.port.borrow_mut().terminal = size;
+        {
+            let port = &mut *self.port.borrow_mut();
+            port.terminal = size;
+            port.deserted &= size.is_none();
+        }
         if size.is_some() || !self.job.as_ref().is_some_and(|j| j.far) {
             return;
         }
@@ -373,8 +411,15 @@ impl Shell {
             let others = core::mem::take(&mut self.waiting).into_iter().filter(|w| !w.far).collect();
             self.stop();
             self.waiting = others;
-        } else if let Some(pager) = self.port.borrow_mut().pager.as_mut() {
-            pager.leave();
+        } else {
+            let mut port = self.port.borrow_mut();
+            port.deserted = true;
+            if let Some(pager) = &mut port.pager {
+                pager.leave();
+            }
+            if let Some(stage) = &mut port.stage {
+                stage.leave();
+            }
         }
     }
 
@@ -562,7 +607,7 @@ impl Shell {
         self.touched();
         let held = self.held_keys();
         if let Some(call) = &mut self.port.borrow_mut().call {
-            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse && !call.is_story {
+            if act == MouseAct::Down(MouseButton::Right) && !call.wants_mouse && !call.own {
                 call.menu();
             }
             call.mouse(Some(at), act, held);
@@ -651,6 +696,36 @@ impl Shell {
         }
     }
 
+    /// The device's own screen is a terminal with a slow line: after each `turn` this says how far it shows the transcript, `None`: all of it.
+    /// `speed`: letters in a second, 0: at once, as it also is while nobody sees it. Only the screen waits, nothing else.
+    pub fn slowly(&mut self, speed: u32) -> Option<Limit> {
+        let speed = if self.transcript().starting || self.is_writing() { 0 } else { speed };
+        let now = self.port.borrow().now;
+        self.answers.slowly(self.columns, speed, now)
+    }
+
+    /// What such a terminal ticks for, one at a time: a letter that came, or one that was typed.
+    pub fn take_tick(&mut self) -> Option<Tick> {
+        let bell = {
+            let port = &mut *self.port.borrow_mut();
+            port.bells.truncate(4);
+            let bell = if port.now >= port.bell_at { port.bells.pop_front() } else { None };
+            port.bell_at = if bell.is_some() { port.now + BELL_US } else { port.bell_at };
+            bell
+        };
+        bell.map(Tick::Bell).or_else(|| self.take_letter())
+    }
+
+    fn take_letter(&mut self) -> Option<Tick> {
+        let came = self.answers.slow.take_tick().or_else(|| self.port.borrow_mut().stage.as_mut()?.tick.take());
+        let t = &self.answers.transcript;
+        if (&self.ticked.0, self.ticked.1) == (&t.typing, t.cursor) {
+            return came;
+        }
+        self.ticked = (t.typing.clone(), t.cursor);
+        Some(Tick::Key)
+    }
+
     /// Once per turn of the main loop.
     pub fn turn(&mut self, world: &mut dyn World, columns: usize) {
         self.columns = columns.max(1);
@@ -688,14 +763,29 @@ impl Shell {
         let still = {
             let mut port = self.port.borrow_mut();
             port.asleep = !self.apart && world.guest().is_some_and(|g| !g.frozen);
-            port.asleep && !port.leaving
+            port.asleep && !port.leaving && !port.awake
         };
+        // Waiting for a person isn't work, nor is a program that somebody looks at.
+        if still || self.job.is_none() || self.is_writing() || self.is_reading() || self.answers.is_question() {
+            self.port.borrow_mut().since = 0;
+        } else {
+            let mut port = self.port.borrow_mut();
+            port.since = if port.since == 0 { port.now } else { port.since };
+        }
+        self.port.borrow_mut().stack.begin();
         if let Some(job) = self.job.as_mut().filter(|_| !still) {
-            let done = job.flow.as_mut().poll(context);
+            let mut done = job.flow.as_mut().poll(context);
+            if core::mem::take(&mut self.port.borrow_mut().stack.is_out) && done.is_pending() {
+                done = Poll::Ready(Err(script::TOO_DEEP.into()));
+            }
             self.publish(world);
             if let Poll::Ready(result) = done {
                 self.finish(result);
             }
+        }
+        let own = self.port.borrow_mut().event.take().filter(|_| self.job.as_ref().is_some_and(|j| !j.far && !j.elsewhere));
+        if let Some(event) = self.event.take().or(own) {
+            world.sound(event, false);
         }
         if let Some(flow) = &mut self.tidy
             && flow.as_mut().poll(context).is_ready()
@@ -836,6 +926,12 @@ impl Shell {
                 self.answers.page(id, sight);
             }
         }
+        if let Some(stage) = &mut port.stage {
+            let (columns, rows) = theirs.unwrap_or((self.columns, self.rows.1));
+            if let Some(sight) = stage.look(columns, rows) {
+                self.answers.page(id, sight);
+            }
+        }
         if let Some(page) = &mut port.page
             && let (columns, rows) = theirs.filter(|_| page.is_whole()).unwrap_or((self.columns, if page.is_whole() { self.rows.1 } else { self.rows.0 }))
             && let Some(sight) = page.look(columns, rows)
@@ -857,10 +953,21 @@ impl Shell {
             }
             port.heard.done = Some(if result.is_err() { 2 } else { code });
         }
+        // Whoever works elsewhere doesn't hear it, and others would wonder.
+        if !job.far && !job.elsewhere && !job.startup {
+            let port = self.port.borrow();
+            let is_lengthy = port.since > 0 && port.now >= port.since + LENGTHY;
+            // A busy tone says enough.
+            let is_told = port.phone.as_ref().is_some_and(phone::Phone::rings_on);
+            self.event = if is_told { None } else if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
+        }
         if let Err(why) = result {
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
         }
         self.answers.finish(job.id, job.lead, self.editor.is_empty());
+        for line in core::mem::take(&mut self.port.borrow_mut().follow).into_iter().rev() {
+            self.waiting.push_front(Waiting { line, origin: None, lead: false, elsewhere: false, far: job.far, startup: false });
+        }
         self.clean_up();
         self.look_again = true;
         self.listing = None;
@@ -873,11 +980,16 @@ impl Shell {
         port.reads.clear();
         port.faults.clear();
         port.failure = None;
+        (port.complained, port.since) = (false, 0);
         port.answer = None;
+        port.deserted = false;
         port.optional = false;
         (port.code, port.line) = (None, None);
         (port.reading, port.leaving, port.open) = (false, false, false);
+        port.stage = None;
+        port.bells.clear();
         (port.page, port.pager, port.call, port.secret, port.enough) = (None, None, None, false, None);
+        port.phone = port.phone.take().filter(phone::Phone::rings_on);
         port.scripts.clear();
         port.farewell.clear();
         if core::mem::take(&mut port.pairing) {
@@ -973,7 +1085,12 @@ impl Shell {
     fn start(&mut self, next: Waiting) {
         let typed = if next.startup { format!(". {}", next.line) } else { next.line.clone() };
         let id = self.answers.begin(&path::shown(&self.folder), &typed, next.origin);
+        if next.far || next.elsewhere {
+            // Whoever sees the screen of the device beside their own has read it already.
+            self.answers.slow.hurry(id);
+        }
         let ctx = Ctx { port: self.port.clone(), folder: self.folder.clone(), columns: self.columns, ..Ctx::default() };
+        self.port.borrow_mut().far = next.far;
         let state = self.state.clone();
         let flow: Flow<Res<()>> = match next {
             Waiting { startup: true, line, .. } => Box::pin(script::startup(ctx, state, line)),
@@ -986,8 +1103,10 @@ impl Shell {
     /// Before everything that somebody does.
     fn touched(&mut self) {
         self.anew();
+        self.answers.hurry();
         if let Some(job) = &mut self.job {
             job.far = self.far;
+            self.port.borrow_mut().far = self.far;
         }
     }
 
@@ -1008,7 +1127,8 @@ impl Shell {
 
     /// The same for one that is only looked at.
     fn is_paging(&self) -> bool {
-        self.port.borrow().pager.is_some()
+        let port = self.port.borrow();
+        port.pager.is_some() || port.stage.is_some()
     }
 
     /// The same for the terminal of another computer. It wants a line now and then, too: then the line has them.
@@ -1044,7 +1164,9 @@ impl Shell {
         } else {
             let mut port = self.port.borrow_mut();
             let port = &mut *port;
-            if let Some(pager) = &mut port.pager {
+            if let Some(stage) = &mut port.stage {
+                stage.key(key);
+            } else if let Some(pager) = &mut port.pager {
                 pager.key(key);
             } else if let Some(page) = &mut port.page {
                 page.key(key, self.keyboard.is_shift(), self.keyboard.is_ctrl(), &mut port.clipboard);
@@ -1067,6 +1189,9 @@ impl Shell {
             (Some(q), Some(p)) if (q.block, q.part) == (p.block, p.part) && self.answers.choose(p) => self.ok(p),
             (Some(_), _) => (),
             (None, place) if self.is_paging() => {
+                if let Some(stage) = self.port.borrow_mut().stage.as_mut().filter(|_| place.is_none() || place != self.answers.transcript.focus) {
+                    stage.leave();
+                }
                 if let Some(pager) = self.port.borrow_mut().pager.as_mut().filter(|_| place.is_none() || place != self.answers.transcript.focus) {
                     pager.leave();
                 }
@@ -1083,7 +1208,7 @@ impl Shell {
         if self.is_bar_open() {
             return self.bar_key(key);
         }
-        if self.keep_for_page(key) {
+        if self.keep_for_page(key) || key != Key::Ctrl('c') && phone::skip(&mut self.port.borrow_mut()) {
             return;
         }
         // Any key ends the report of the start; only letters are meant for the line.
@@ -1172,6 +1297,10 @@ impl Shell {
     }
 
     fn push(&mut self, button: Button) {
+        let has_files = self.port.borrow().call.as_ref().is_some_and(|c| c.is_files);
+        if matches!(button, Button::Mark | Button::More) && (!has_files || self.is_bar_open() || self.waits_for_page()) {
+            return;
+        }
         if self.is_bar_open() || self.waits_for_page() {
             return self.press(match button {
                 Button::Up => Key::Up { shift: false },
@@ -1182,6 +1311,7 @@ impl Shell {
                 Button::PageDown => Key::PageDown,
                 Button::Ok => Key::Enter,
                 Button::Back => Key::Escape,
+                Button::Mark | Button::More => return,
             });
         }
         if self.transcript().starting {
@@ -1216,13 +1346,22 @@ impl Shell {
             Button::Right => self.edit(Key::Right { word: false }),
             Button::PageUp => self.page(true),
             Button::PageDown => self.page(false),
+            Button::Mark | Button::More => (),
             Button::Ok | Button::Back => self.enter(true),
         }
         self.sync();
     }
 
     fn write_button(&mut self, button: Button) {
+        if phone::skip(&mut self.port.borrow_mut()) {
+            return;
+        }
+        let has_files = !self.answers.is_question() && self.port.borrow().call.as_ref().is_some_and(|c| c.is_files);
         let key = match button {
+            // The shoulders: a pad has left and right for a page.
+            Button::PageUp | Button::PageDown if has_files => Key::Tab { back: false },
+            Button::Mark => Key::Insert,
+            Button::More => Key::F(9),
             Button::Up => Key::Up { shift: false },
             Button::Down => Key::Down { shift: false },
             Button::Left => Key::Left { word: false },

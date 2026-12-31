@@ -25,6 +25,8 @@ passwords work, too. The other side needs an ed25519 key of its own.
 
 `scp`, `curl` and `wget` bring files, `ping`, `nslookup` and `traceroute` tell whether somebody is there: see [the shell](shell.md#network). `curl` and `wget` know [https](https.md), too; what does the cryptography there is a pre-release that nobody has audited, so don't put a password through it that matters.
 
+FTP and other services from before the web: [classics.md](classics.md).
+
 ## BBS systems
 
 `telnet name port` calls a BBS: 80x25 with the letters and colours of a PC, `-t petscii` a C64 with 40 columns, `-t amiga` an Amiga. If the C64's character set is in `roms/c64`, its own letters are used. F9 (Back on a remote) sends and receives
@@ -32,6 +34,16 @@ files with ZMODEM, YMODEM, XMODEM or Punter, and hangs up; a file sent with ZMOD
 
 `dial` is the list of those one calls again: `dial add` asks for a name and an address, OK on an entry calls it, `dial name` does so without the list. If nobody picks up it calls again until somebody does, if you want. It is a text on the card, `/home/dial.txt`, with lines like
 `My BBS: telnet -t petscii bbs.example 6400`.
+
+**It sounds like a call.** While `telnet` and `dial` make the connection you hear the telephone and two modems: dial tone, the number (a name is typed on the keys with its letters), ringing until somebody is there, then what modems of that speed say to
+each other, after the norms of the ITU: V.21, V.22, V.22bis, V.32bis or V.34. Busy, nobody there and a wrong name have tones of their own. All of it is computed. The connection is made meanwhile, and the other side gets its answers; the screen opens when the
+modems are through. Any key skips the rest, Ctrl+C ends the call.
+
+- `set modem-sound off` is for good, `on` is as usual, `all` is for `ssh`, too. *Modem* on the page *Sound* is the same. With the volume at 0 nothing is played and nobody waits. Scripts, and whoever works over SSH, are never kept waiting.
+- `telnet -b 1200 name` is as slow as such a modem was, from 300 to 115200 bits a second, and sounds like it. Without `-b` a C64's terminal sounds like 2400, an Amiga's like 14400, all others like 33600, and all are as fast as the network. In the list:
+  `Old times: telnet -b 300 bbs.example`. Files come at full speed.
+
+A C64, an Amiga or a PC reaches BBSes with its own terminal program and [a modem](games.md#a-modem), which knows the names in this list, too.
 
 ## Safety
 

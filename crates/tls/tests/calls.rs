@@ -3,6 +3,7 @@
 mod common;
 
 use common::{BOTH, NOW, Pair, ask, engine, server};
+use sha2::{Digest, Sha256};
 use luneo_beam_secure::{MOST_CALLS, PIECE, Stage, What, Why};
 
 #[test]
@@ -56,6 +57,57 @@ fn servers_are_remembered() {
         // Another name of the same server.
         assert!(Pair::new(&mut engine, &config, 3, "x.w.example", NOW).carried + 100 > first);
         assert_eq!(Pair::new(&mut engine, &config, 4, "b.example", NOW).stage, Stage::Failed(Why::WrongName));
+    }
+}
+
+/// A news server that hears of http in the greeting may hang up: it only hears of it if it is one of the web.
+#[test]
+fn http_only_for_the_web() {
+    let mut strict = rustls::ServerConfig::clone(&server("good", "leaf", BOTH));
+    strict.alpn_protocols = vec![b"nntp".to_vec()];
+    let (mut engine, strict) = (engine(), std::sync::Arc::new(strict));
+    for (what, good) in [(What::Open("a.example"), false), (What::Call("a.example"), true)] {
+        let mut server = rustls::ServerConnection::new(strict.clone()).unwrap();
+        let mut said = ask(&mut engine, NOW, 1, what);
+        let mut wrong = None;
+        for _ in 0..6 {
+            let mut rest = &said.send[..];
+            while !rest.is_empty() && wrong.is_none() {
+                server.read_tls(&mut rest).unwrap();
+                wrong = server.process_new_packets().err();
+            }
+            let mut out = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut out).unwrap();
+            }
+            said = ask(&mut engine, NOW, 1, What::Go { heard: &out, say: &[], finish: false });
+        }
+        assert_eq!(wrong, (!good).then_some(rustls::Error::NoApplicationProtocol), "{what:?}");
+        assert_eq!(said.stage == Stage::Open, good, "{what:?}: {:?}", said.stage);
+    }
+}
+
+/// Nobody vouches for these, and some are for another name or too old: they are taken, but their fingerprint comes before all that is said.
+#[test]
+fn whoever_it_is() {
+    for version in BOTH {
+        for name in ["self_signed", "expired", "good", "changed"] {
+            let (mut engine, config) = (engine(), server(name, "leaf", &[version]));
+            for call in 0..2 {
+                let mut pair = Pair::open(&mut engine, &config, call, What::Trust("b.example"), NOW);
+                let print = Sha256::digest(&common::chain(name)[0]);
+                assert_eq!((pair.stage, &pair.client_heard[..]), (Stage::Open, &print[..]), "{name}, {version:?}");
+                pair.say(&mut engine, NOW, b"gemini://b.example/\r\n", false);
+                pair.serve(&mut engine, NOW, b"20 text/gemini\r\n");
+                assert_eq!((&pair.server_heard[..], &pair.client_heard[32..]), (&b"gemini://b.example/\r\n"[..], &b"20 text/gemini\r\n"[..]));
+            }
+            // The others are as strict as before.
+            assert_ne!(Pair::new(&mut engine, &config, 5, "b.example", NOW).stage, Stage::Open, "{name}");
+        }
+        // Somebody who shows the certificate of another one has no key for it.
+        let (mut engine, config) = (engine(), server("self_signed", "other", &[version]));
+        let pair = Pair::open(&mut engine, &config, 1, What::Trust("a.example"), NOW);
+        assert!(matches!(pair.stage, Stage::Failed(_)) && pair.client_heard.is_empty(), "{:?}", pair.stage);
     }
 }
 

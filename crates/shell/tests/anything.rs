@@ -50,7 +50,7 @@ fn anything(seed: u64) {
         "less ~/notes.txt", "less -N /games/list.txt", "seq 3000 | less -S", "yes | less", "man ls", "watch -n 0.1 ls", "/1", "G", "?a", "n", "50%", "q",
         "tree /", "stat *", "file ~/*", "bc", "scale=30; 2/3", "while (1) x += 1", "quit", "echo '2^9999' | bc", "yes | md5sum", "cat ~/x | base64 | base64 -d | xxd | xxd -r | od -c", "cal", "seq 90 | split -l 9 - ~/p.",
         "exec > ~/x; ls; cat ~/none", "exec 2>&1; { exec > ~/y; ls; } | cat; ls", "for ((i = 0; i < 9; i++)); do echo $i; done", "for ((;;)); do :; done", "read -n 2 x; echo $x", "read -s x; read -t 1 y", "ls | read -d , x; echo $x",
-        "case $x in a) ;& *) echo b ;;& c) echo c; esac", "env -i A=1 sh -c 'env'", "declare -i n=1; n+=n; declare", "( trap 'false; echo $?' ERR; false; exec > ~/x; false )", "alias .. 'x=cd ..' x='x x'; x", "cat /dev/zero | head -c 9", "echo a > /dev/tty", "history -c", "let x++ 'y = x / 0'", "printf -v x %q \"$x $x\"",
+        "case $x in a) ;& *) echo b ;;& c) echo c; esac", "env -i A=1 sh -c 'env'", "declare -i n=1; n+=n; declare", "( trap 'false; echo $?' ERR; false; exec > ~/x; false )", "alias .. 'x=cd ..' x='x x'; x", "cat /dev/zero | head -c 9", "echo a > /dev/tty", "history -c", "let x++ 'y = x / 0'", "exec 3> ~/x; ls >&3; exec 3>&-", "while read a <&3; do echo $a; done 3< ~/notes.txt", "ls | awk '{ print | \"sort -r\"; print > \"x\" }'", "ed ~/notes.txt", "1,$p", "a", ".", "w", "diff -u ~/notes.txt ~/x | patch ~/notes.txt", "dd if=/dev/zero of=~/z bs=100 count=9", "sort -k 2n -k 1.2r ~/notes.txt | uuencode x | uudecode -o -", "printf -v x %q \"$x $x\"",
     ];
     const BUTTONS: [Button; 8] = [Button::Up, Button::Down, Button::Left, Button::Right, Button::Ok, Button::Back, Button::PageUp, Button::PageDown];
     let mut random = seed;
@@ -95,7 +95,7 @@ fn anything(seed: u64) {
                 14 | 15 => {
                     let spot = [None, Some(BarSpot::Ground), Some(BarSpot::Title(dice(7))), Some(BarSpot::Entry(dice(12)))][dice(4)];
                     match dice(9) {
-                        0 => d.shell.menu_key(),
+                        0 => d.shell.menu_key(dice(2) == 0),
                         1 => d.shell.set_over(dice(3) == 0),
                         2 => d.shell.call_bar(),
                         3 => d.shell.leave_bar(),

@@ -88,8 +88,12 @@ pub struct Pair {
 
 impl Pair {
     pub fn new(engine: &mut Engine, config: &Arc<ServerConfig>, call: u32, host: &str, now: u64) -> Self {
+        Self::open(engine, config, call, What::Open(host), now)
+    }
+
+    pub fn open(engine: &mut Engine, config: &Arc<ServerConfig>, call: u32, what: What, now: u64) -> Self {
         let mut pair = Self { server: ServerConnection::new(config.clone()).unwrap(), call, stage: Stage::Opening, client_heard: Vec::new(), server_heard: Vec::new(), carried: 0, piece: PIECE };
-        let said = ask(engine, now, call, What::Open(host));
+        let said = ask(engine, now, call, what);
         pair.take(said);
         pair.settle(engine, now);
         pair

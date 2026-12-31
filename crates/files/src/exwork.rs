@@ -1,6 +1,6 @@
 //! The operations on exFAT. They go the same way as those on FAT in work.rs, and promise the same.
 
-use crate::card::{BLOCK, Core, damaged, pause};
+use crate::card::{BLOCK, Core, damaged, in_order, pause};
 use crate::exdir::{Contents, FOLDER, Folder, Item, LOCKED, ORDINARY, Raw, Survey, check_name, make};
 use crate::exfat::{Chain, STRAIGHT, Shape};
 use crate::name;
@@ -233,7 +233,7 @@ impl<D: Device> Core<D> {
             }
             true
         }).await?;
-        Ok(list.into_values().collect())
+        Ok(in_order(list).await)
     }
 
     /// Finds a file, or knows it already.

@@ -297,3 +297,57 @@ pub fn something(random: &mut Random, tree: &Tree, cluster: usize) -> Option<Act
     })
 }
 
+
+/// Several who write the same file in turns and know nothing of each other, as `> x | > x` in a shell would: each goes on where its own last piece
+/// ended. Others grow beside it. Whatever comes of that file, it is what the pieces make of it, one after the other, and the others are whole.
+/// `look`: reads everything without any of the code that is tested, after nothing waits any more.
+pub fn many_writers(card: &Card, files: &mut Files<Card>, random: &mut Random, cluster: usize, look: impl Fn(&str) -> Tree) {
+    // The same file, however it is written.
+    let names = ["/both.txt", "/BOTH.TXT", "/both.txt", "/one.txt", "/two.txt"];
+    let mut tree = Tree::new();
+    let mut writers = [0u64; 5];
+    let (mut gaps, mut short) = (0, 0);
+    for step in 0..600 {
+        // From which size on a piece waits for its folder.
+        card.lazy.set([1, cluster, usize::MAX][random.below(3)]);
+        let who = random.below(names.len());
+        let (path, at) = (names[who], writers[who]);
+        let same = path.to_lowercase();
+        let len = [1 + random.below(700), cluster, cluster * 3 + random.below(500)][random.below(3)];
+        let data = random.data(len);
+        let what = format!("step {step}: {len} bytes at {at} of {path}");
+        let there = tree.get(&same).map(|c: &Option<Vec<u8>>| c.as_ref().unwrap().len() as u64);
+        let done = wait(card, || files.write(path, at, &data));
+        match there {
+            Some(size) if at > size => {
+                assert!(matches!(done, Err(Fault::Other(_))), "{what}: {done:?}");
+                gaps += 1;
+            }
+            None if at > 0 => assert_eq!(done, Err(Fault::NotFound), "{what}"),
+            _ => {
+                assert_eq!(done, Ok(()), "{what}");
+                short += there.is_some_and(|size| at > 0 && at < size) as u32;
+                let content = tree.entry(same.clone()).or_insert(Some(Vec::new())).as_mut().unwrap();
+                content.truncate(at as usize);
+                content.extend(&data);
+            }
+        }
+        writers[who] = match (&done, random.below(12)) {
+            (Ok(()), 1..) => at + len as u64,
+            // The next one begins anew, or behind what is there.
+            (_, 0..6) => 0,
+            _ => tree.get(&same).map_or(0, |c| c.as_ref().unwrap().len() as u64),
+        };
+        // Whoever fails takes away what it made.
+        if done.is_err() && random.below(2) == 0 && tree.remove(&same).is_some() {
+            wait(card, || files.remove(path)).unwrap();
+        }
+        if random.below(10) == 0 {
+            wait(card, || files.settle()).unwrap();
+            let now: Tree = look(&what).into_iter().map(|(k, v)| (k.to_lowercase(), v)).collect();
+            assert!(now == tree, "{what}");
+        }
+    }
+    assert!(gaps > 10 && short > 10, "{gaps} {short}");
+    wait(card, || files.settle()).unwrap();
+}

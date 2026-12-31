@@ -13,6 +13,7 @@ name = "badline-core"
 version = "0.0.13"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "lz4_flex",
 ]
 
@@ -122,6 +123,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-a500"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-modem",
+]
 
 [[package]]
 name = "luneo-beam-emu"
@@ -131,6 +135,7 @@ dependencies = [
  "libm",
  "luneo-beam-a500",
  "luneo-beam-home",
+ "luneo-beam-modem",
  "luneo-beam-neogeo",
  "luneo-beam-nes",
  "luneo-beam-pc",
@@ -142,6 +147,7 @@ dependencies = [
  "luneo-beam-scene",
  "luneo-beam-systems",
  "luneo-beam-term",
+ "luneo-beam-tty",
  "luneo-beam-tune",
  "luneo-beam-web",
  "luneo-beam-ym2610",
@@ -176,6 +182,9 @@ dependencies = [
 [[package]]
 name = "luneo-beam-home"
 version = "0.1.0"
+dependencies = [
+ "luneo-beam-synth",
+]
 
 [[package]]
 name = "luneo-beam-jit"
@@ -196,6 +205,13 @@ dependencies = [
 [[package]]
 name = "luneo-beam-memory"
 version = "0.1.0"
+
+[[package]]
+name = "luneo-beam-modem"
+version = "0.1.0"
+dependencies = [
+ "luneo-beam-synth",
+]
 
 [[package]]
 name = "luneo-beam-neogeo"
@@ -225,6 +241,7 @@ name = "luneo-beam-pc"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "luneo-beam-modem",
  "luneo-beam-opl3",
  "luneo-beam-pc486",
  "lz4_flex",
@@ -274,6 +291,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "luneo-beam-synth"
+version = "0.1.0"
+
+[[package]]
 name = "luneo-beam-systems"
 version = "0.1.0"
 
@@ -284,6 +305,10 @@ dependencies = [
  "luneo-beam-home",
  "luneo-beam-proto",
 ]
+
+[[package]]
+name = "luneo-beam-tty"
+version = "0.1.0"
 
 [[package]]
 name = "luneo-beam-tune"

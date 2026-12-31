@@ -33,6 +33,7 @@ luneo-beam-shell = { path = "../shell" }
 luneo-beam-signal = { path = "../signal" }
 luneo-beam-smb = { path = "../smb" }
 luneo-beam-storage = { path = "../storage" }
+luneo-beam-synth = { path = "../synth" }
 luneo-beam-term = { path = "../term" }
 luneo-beam-update = { path = "../update" }
 luneo-beam-usb = { path = "../usb" }
@@ -94,6 +95,9 @@ opt-level = "s"
 # "z" saves 350 KB against "s". `time_of_a_turn` in its tests, on a PC: most turns as long as before, a few with
 # patterns or very long lines up to 1.6 times (0.4 ms at most), sort shorter.
 [profile.release.package.luneo-beam-shell]
+opt-level = "z"
+
+[profile.release.package.luneo-beam-classic]
 opt-level = "z"
 
 # Text adventures wait for people: what a line sets off takes milliseconds.
@@ -217,3 +221,9 @@ opt-level = "s"
 
 [profile.release.package.luneo-beam-bluetooth]
 opt-level = "z"
+
+[profile.release.package.luneo-beam-modem]
+opt-level = "s"
+
+[profile.release.package.luneo-beam-synth]
+opt-level = "s"

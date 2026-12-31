@@ -7,7 +7,7 @@ use crate::{
     safe::Pen,
     streams::{Batch, Chain, Files, Input, Step, Stream, Tap, Work},
     text,
-    unzip::{is_meant, way},
+    unzip::{Part, is_meant, way},
     walk::{Walk, Way},
     work::{Ctx, Found, Out, Res, pause, says},
 };
@@ -440,13 +440,19 @@ pub struct Take {
     pub keep: bool,
     pub tells: bool,
     pub sure: bool,
+    pub part: Option<Part>,
+    /// Only what is in it, for somebody who looks around there.
+    pub looks: Option<Rc<RefCell<Vec<tar::Member>>>>,
 }
+
+/// Of what is only looked at.
+const MOST_MEMBERS: usize = 20_000;
 
 /// What happens with the bytes of a file.
 enum Goes {
     Nowhere,
     Out,
-    To(Pen),
+    To(Box<Pen>),
 }
 
 pub async fn take(ctx: &Ctx, input: Input, take: Take) -> Res<Input> {
@@ -535,6 +541,7 @@ impl Untaring<'_> {
                         Goes::To(pen) => {
                             pen.add(data).await?;
                             self.done.bytes += data.len() as u64;
+                            self.ctx.port.borrow_mut().progress.bytes = self.done.bytes;
                         }
                     }
                     if self.done.bytes >= self.done.told + TELL {
@@ -570,7 +577,23 @@ impl Untaring<'_> {
     async fn begin(&mut self, m: tar::Member, zone: Zone) -> Res<()> {
         let (ctx, take) = (self.ctx, self.take);
         let path = m.path();
+        if let Some(all) = &take.looks {
+            if let Some(name) = path.filter(|p| !p.is_empty() && matches!(m.kind, Kind::File | Kind::Folder)) {
+                if all.borrow().len() == MOST_MEMBERS {
+                    return Err(format!("more than {MOST_MEMBERS} files are in it"));
+                }
+                all.borrow_mut().push(tar::Member { name, ..m });
+            }
+            return Ok(());
+        }
         let name = path.as_deref().unwrap_or(&m.name);
+        let goes = match &take.part {
+            Some(part) => match part.takes(name) {
+                Some(goes) => goes,
+                None => return Ok(()),
+            },
+            None => name,
+        };
         let mut wanted = take.names.is_empty();
         for (_, used) in take.names.iter().zip(&mut self.used).filter(|(n, _)| is_meant(name, n)) {
             (*used, wanted) = (true, true);
@@ -607,7 +630,7 @@ impl Untaring<'_> {
             }
             return Ok(());
         }
-        let to = path::join(&take.to, name);
+        let to = path::join(&take.to, goes);
         if m.kind == Kind::Folder {
             way(ctx, &to, &mut self.made).await?;
         } else {
@@ -628,7 +651,11 @@ impl Untaring<'_> {
                     return Ok(());
                 }
             };
-            self.goes = Goes::To(Pen::on(ctx, &to, over, piece(&to)).await);
+            {
+                let progress = &mut ctx.port.borrow_mut().progress;
+                (progress.name, progress.files, progress.size) = (path::name(name).into(), self.done.files, 0);
+            }
+            self.goes = Goes::To(Box::new(Pen::on(ctx, &to, over, piece(&to)).await));
         }
         if take.tells {
             self.rows.push(shown);

@@ -4,7 +4,7 @@ use crate::frame::{Bar, Element, Frame, Grid, Kind, Run, Spot, Typed};
 use crate::{Faces, GROUND, Geometry, HOVER, colour, font};
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
-use luneo_beam_home::{Block, Cells, Ink, Item, Letters, Line, Page, Part, Place, Point, Stands, Transcript, grid_columns, item_width, typed_place, typed_rows};
+use luneo_beam_home::{Block, Cells, Ink, Item, Letters, Limit, Line, Page, Part, Place, Point, Stands, Transcript, grid_columns, item_width, typed_place, typed_rows};
 
 /// Columns and rows of a screen that is drawn at all.
 const MOST_CELLS: usize = 500;
@@ -21,6 +21,8 @@ pub struct Pen<'a> {
     pub marked: Option<(Point, Point)>,
     /// What the pointer is on.
     pub hover: Option<Place>,
+    /// The transcript comes in, and ends here.
+    pub limit: Option<Limit>,
     /// Drawing on the ground of a question.
     pub asks: bool,
     /// Where the focus is.
@@ -121,8 +123,22 @@ impl Pen<'_> {
         }
     }
 
+    /// So many letters of this line are there already, if not all of them are.
+    fn limit_of(&self, at: Point) -> Option<usize> {
+        self.limit.filter(|l| (l.block, l.part + 1, l.line) == (at.block, at.part, at.line)).map(|l| l.letters)
+    }
+
     /// The same for letters of the transcript, from this place on: they can be marked. `ends`: nothing of the line follows.
     fn put(&mut self, x: i32, y: i32, text: &[Letter], from: Point, ends: bool) {
+        let (mut text, mut ends) = (text, ends);
+        if let Some(letters) = self.limit_of(from) {
+            let there = letters.saturating_sub(from.at);
+            if there <= text.len() && from.at <= letters && self.sees(y, self.pitch()) {
+                // Where the next one comes. The one of a name may be behind the space before its note.
+                self.frame.cursor = Some((x + self.px(there), y, font::SPACE));
+            }
+            (text, ends) = (&text[..there.min(text.len())], ends && there > text.len());
+        }
         if !self.sees(y, self.pitch()) {
             return;
         }
@@ -151,7 +167,7 @@ impl Pen<'_> {
             self.put(x, y + row * self.pitch(), &text[from..end], Point { at: from, ..at }, next >= text.len());
             row += 1;
             from = next;
-            if from >= text.len() {
+            if from >= text.len() || self.limit_of(at).is_some_and(|letters| letters < from) {
                 return row;
             }
         }
@@ -181,7 +197,11 @@ impl Pen<'_> {
     /// Returns its height. `first`: which line of the transcript the first one is.
     fn lines(&mut self, x: i32, y: i32, width: usize, lines: &[Line], first: Point) -> i32 {
         let mut at = y;
-        for (i, line) in lines.iter().enumerate() {
+        let all = match self.limit {
+            Some(l) if (l.block, l.part + 1) == (first.block, first.part) => l.line.saturating_add(1).saturating_sub(first.line).min(lines.len()),
+            _ => lines.len(),
+        };
+        for (i, line) in lines[..all].iter().enumerate() {
             // Most are short, and most aren't in sight: then there is nothing to do.
             if !(is_short(line, width) && !self.sees(at, self.pitch())) {
                 let text: Vec<Letter> = line.iter().flat_map(|span| letters(&span.text, span.ink)).collect();
@@ -214,6 +234,10 @@ impl Pen<'_> {
 
     /// Returns the block's height.
     pub fn block(&mut self, n: usize, block: &Block, y: i32) -> i32 {
+        if self.limit.is_some_and(|l| n > l.block) {
+            return 0;
+        }
+        let limit = self.limit.filter(|l| l.block == n);
         let mut at = y;
         if let Some(typed) = &block.typed {
             let (rows, ..) = self.typed(at, (&block.folder, typed, ""), 0, Point { block: n, part: 0, line: 0, at: 0 });
@@ -230,6 +254,9 @@ impl Pen<'_> {
         for (part, p) in block.parts.iter().enumerate() {
             if core::mem::take(&mut skip) {
                 continue;
+            }
+            if limit.is_some_and(|l| part > l.part) {
+                break;
             }
             let place = Place { block: n, part, choice: 0 };
             at += match p {
@@ -253,7 +280,7 @@ impl Pen<'_> {
                 Part::Cells(cells) => self.cells(place, cells, at),
             };
         }
-        if block.busy {
+        if block.busy && limit.is_none() {
             if self.sees(at, self.pitch()) {
                 self.frame.busy.push((self.left(), at));
             }
@@ -267,7 +294,11 @@ impl Pen<'_> {
         // The space between two isn't part of either.
         let width = item_width(items, self.g.columns);
         let room = width.saturating_sub(2).max(1);
-        for (i, item) in items.iter().enumerate() {
+        let all = match self.limit {
+            Some(l) if (l.block, l.part) == (place.block, place.part) => l.line.saturating_add(1).min(items.len()),
+            _ => items.len(),
+        };
+        for (i, item) in items[..all].iter().enumerate() {
             let (x, y) = (self.left() + self.px(i % columns * width), y + (i / columns) as i32 * self.pitch());
             let above = (self.pitch() - self.dots(font::DOTS)) / 2;
             let focused = self.spot(x - self.g.side() as i32, y - above, self.px(room) + 2 * self.g.side() as i32, self.pitch(), Place { choice: i, ..place }, None);
@@ -295,7 +326,7 @@ impl Pen<'_> {
             cut(&mut text, room);
             self.put(x, y, &text, point(place, i), false);
         }
-        items.len().div_ceil(columns) as i32 * self.pitch()
+        all.div_ceil(columns) as i32 * self.pitch()
     }
 
     fn slider(&mut self, place: Place, named: usize, name: &str, value: i32, (min, max): (i32, i32), y: i32) -> i32 {
@@ -618,7 +649,7 @@ impl Pen<'_> {
 
     /// The line that is being typed. Returns its height.
     pub fn typing(&mut self, t: &Transcript, y: i32) -> i32 {
-        if t.starting {
+        if t.starting || self.limit.is_some() {
             return 0;
         }
         let columns = self.g.columns;

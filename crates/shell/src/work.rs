@@ -5,11 +5,12 @@
 use crate::{path, text};
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
 use core::{
-    cell::RefCell,
-    future::poll_fn,
-    task::Poll::{self, Pending, Ready},
+    cell::{Cell, RefCell},
+    future::{Future, poll_fn},
+    pin::Pin,
+    task::{Context, Poll::{self, Pending, Ready}},
 };
-use luneo_beam_home::{Answer, Cells, Entry, Fault, Item, Kind, Line, World};
+use luneo_beam_home::{Answer, Cells, Entry, Event, Fault, Item, Kind, Line, World};
 
 /// What is told to a person when something fails.
 pub type Res<T> = Result<T, String>;
@@ -58,12 +59,63 @@ pub struct Heard {
 /// So many of them are kept until they are said.
 const MOST_FAULTS: usize = 100;
 
+/// How far a command that copies or removes has come, for whoever shows more of it than a line.
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    /// The file that has its turn, and how much of it is done.
+    pub name: String,
+    pub at: u64,
+    pub size: u64,
+    /// Of all of them.
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// How much of the stack a turn uses. What runs inside each other in pipes, functions and scripts is only known when it is there: each may be
+/// little, and all of it together too much.
+pub struct Stack {
+    /// Where the turn began.
+    top: usize,
+    pub most: usize,
+    /// Something had to wait because there is no more: whoever can end it does.
+    pub is_out: bool,
+}
+
+/// The kernel has 4 MB. What runs without asking (a command, an error on its way) needs the rest.
+const MOST_STACK: usize = 3 << 20;
+
+impl Default for Stack {
+    fn default() -> Self {
+        Self { top: usize::MAX, most: MOST_STACK, is_out: false }
+    }
+}
+
+impl Stack {
+    #[inline(never)]
+    fn here() -> usize {
+        let mark = 0u8;
+        core::hint::black_box(&raw const mark).addr()
+    }
+
+    pub fn begin(&mut self) {
+        (self.top, self.is_out) = (Self::here(), false);
+    }
+
+    /// Nothing more may begin.
+    pub fn is_short(&self) -> bool {
+        self.top != usize::MAX && self.top.saturating_sub(Self::here()) > self.most
+    }
+}
+
 #[derive(Default)]
 pub struct Port {
+    pub stack: Stack,
     /// Microseconds that only grow.
     pub now: u64,
     /// A game is in front.
     pub asleep: bool,
+    /// The command goes on even then: a line that somebody talks on would be cut.
+    pub awake: bool,
     /// Letters in a line and lines of the terminal that shows the shell, too, if somebody has come in from elsewhere.
     pub terminal: Option<(usize, usize)>,
     /// Letters in a line of the device's own screen.
@@ -92,6 +144,8 @@ pub struct Port {
     pub answer: Option<usize>,
     /// Files that the line reads, so that it doesn't write into them.
     pub reads: Vec<String>,
+    /// Files that the line writes at this moment.
+    pub writes: Vec<alloc::rc::Weak<crate::safe::End>>,
     /// Files that are only written in part: they go away if the command ends now.
     pub unfinished: Vec<String>,
     /// What was said last about pictures from the network, `None`: they are off.
@@ -112,6 +166,10 @@ pub struct Port {
     pub complaints: usize,
     /// Scripts that run, the innermost last: they may want something to be done when they are stopped.
     pub scripts: Vec<crate::script::Env>,
+    /// Something went wrong, and the screen says so.
+    pub complained: bool,
+    /// Since when the command has been at work without anybody doing anything, 0: not at all.
+    pub since: u64,
     /// What a command still has to say if it is stopped now.
     pub farewell: Vec<String>,
     /// Lines into the network that are to be closed.
@@ -122,8 +180,27 @@ pub struct Port {
     pub page: Option<crate::page::Page>,
     /// The text that is only looked at, on the whole screen.
     pub pager: Option<crate::less::Pager>,
+    /// Bells of a story that nobody has heard yet, `true`: a high one, and when the next one may be heard.
+    pub bells: alloc::collections::VecDeque<bool>,
+    pub bell_at: u64,
+    /// Somebody sits at the night desk, and how often that one has lost there since the start.
+    pub stage: Option<crate::orrery::Stage>,
+    pub lessons: usize,
     /// The terminal of another computer that has the screen.
     pub call: Option<crate::call::Call>,
+    pub progress: Progress,
+    /// To be heard, though the command goes on.
+    pub event: Option<Event>,
+    /// Whoever began the command from elsewhere is gone.
+    pub deserted: bool,
+    /// Lines to run when the command has ended, before all others.
+    pub follow: Vec<String>,
+    /// Where the commander was when somebody left it.
+    pub files: Option<crate::commander::Kept>,
+    /// A call that is heard while it is made.
+    pub phone: Option<crate::phone::Phone>,
+    /// Who works here sits elsewhere, and hears nothing.
+    pub far: bool,
 }
 
 impl Port {
@@ -132,6 +209,13 @@ impl Port {
         let Some(mut ask) = port.borrow_mut().ask.take() else { return };
         if !ask(world) {
             port.borrow_mut().ask = Some(ask);
+        }
+    }
+
+    /// Something that goes on beside a command has a port of its own: what it asks goes on from here when nobody else asks.
+    pub fn lend(&mut self, main: &mut Self) {
+        if main.ask.is_none() {
+            main.ask = self.ask.take();
         }
     }
 }
@@ -151,6 +235,8 @@ pub struct Ctx {
     pub before: bool,
     /// The folder it went to.
     pub moved: Rc<RefCell<Option<String>>>,
+    /// For commands that run others.
+    pub inner: Option<crate::outlet::Inner>,
 }
 
 /// What scripts expect everywhere: it takes all and has nothing, or has zeros without end.
@@ -186,34 +272,51 @@ impl Found {
     }
 }
 
+/// A question until it is answered. There are hundreds of them, so this is no `async fn`: each would be a program of its own.
+pub struct Asked<'a, T> {
+    port: &'a RefCell<Port>,
+    ask: Option<Ask>,
+    slot: Rc<Cell<Option<T>>>,
+}
+
+impl<T> Future for Asked<'_, T> {
+    type Output = T;
+
+    fn poll(mut self: Pin<&mut Self>, _: &mut Context) -> Poll<T> {
+        if let Some(value) = self.slot.take() {
+            return Ready(value);
+        }
+        put(self.port, &mut self.ask);
+        Pending
+    }
+}
+
+/// Somebody else's question may still be open.
+#[inline(never)]
+fn put(port: &RefCell<Port>, ask: &mut Option<Ask>) {
+    let mut port = port.borrow_mut();
+    if port.ask.is_none() && ask.is_some() {
+        port.ask = ask.take();
+    }
+}
+
 impl Ctx {
-    pub async fn world<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> Poll<T> + 'static) -> T {
-        let slot = Rc::new(RefCell::new(None));
+    pub fn world<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> Poll<T> + 'static) -> Asked<'_, T> {
+        let slot = Rc::new(Cell::new(None));
         let put = slot.clone();
-        let mut ask: Option<Ask> = Some(Box::new(move |w| match f(w) {
+        let ask: Ask = Box::new(move |w| match f(w) {
             Ready(value) => {
-                *put.borrow_mut() = Some(value);
+                put.set(Some(value));
                 true
             }
             Pending => false,
-        }));
-        poll_fn(move |_| {
-            if let Some(value) = slot.borrow_mut().take() {
-                return Ready(value);
-            }
-            let mut port = self.port.borrow_mut();
-            // Somebody else's question may still be open.
-            if port.ask.is_none() && ask.is_some() {
-                port.ask = ask.take();
-            }
-            Pending
-        })
-        .await
+        });
+        Asked { port: &self.port, ask: Some(ask), slot }
     }
 
     /// For what is answered at once.
-    pub async fn now<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> T + 'static) -> T {
-        self.world(move |w| Ready(f(w))).await
+    pub fn now<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> T + 'static) -> Asked<'_, T> {
+        self.world(move |w| Ready(f(w)))
     }
 
     async fn with<T: 'static>(&self, path: &str, f: fn(&mut dyn World, &str) -> Answer<T>) -> Result<T, Fault> {

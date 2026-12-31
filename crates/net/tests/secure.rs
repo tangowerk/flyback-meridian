@@ -136,6 +136,40 @@ fn there_and_back() {
 }
 
 #[test]
+fn not_the_web() {
+    let mut w = World::new("good");
+    let mut strict = ServerConfig::clone(&w.config);
+    strict.alpn_protocols = vec![b"nntp".to_vec()];
+    w.config = Arc::new(strict);
+    let web = w.call("a.example");
+    w.turns(60);
+    assert_eq!(failed(w.net.lines.stage(web)), Fault::Secure("it refuses https".into()));
+    let (port, socket) = (600, w.net.listener(600));
+    w.served.push(Served { socket, tls: ServerConnection::new(w.config.clone()).unwrap(), heard: Vec::new(), says: b"200 hello\r\n".to_vec() });
+    let news = w.net.lines.open(Way::Private { to: SocketAddrV4::new(FAR, port), host: "a.example".into() }).unwrap();
+    w.turns(60);
+    assert_eq!(w.net.bytes(news), b"200 hello\r\n");
+}
+
+/// Nobody vouches for it: who it is comes first, and it can be told from another one.
+#[test]
+fn whoever_it_is() {
+    let mut prints = Vec::new();
+    for chain in ["self_signed", "self_signed", "expired"] {
+        let mut w = World::new(chain);
+        let (port, socket) = (600, w.net.listener(600));
+        w.served.push(Served { socket, tls: ServerConnection::new(w.config.clone()).unwrap(), heard: Vec::new(), says: b"20 \r\n".to_vec() });
+        let line = w.net.lines.open(Way::Trust { to: SocketAddrV4::new(FAR, port), host: "a.example".into() }).unwrap();
+        w.turns(60);
+        let said = w.net.bytes(line);
+        assert_eq!((said.len(), &said[32..]), (37, &b"20 \r\n"[..]), "{chain}");
+        assert!(w.served[0].heard.is_empty());
+        prints.push(said[..32].to_vec());
+    }
+    assert!(prints[0] == prints[1] && prints[1] != prints[2]);
+}
+
+#[test]
 fn several_at_a_time() {
     let mut w = World::new("good");
     let lines: Vec<_> = (0..8).map(|_| w.call("a.example")).collect();

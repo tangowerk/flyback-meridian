@@ -2,7 +2,8 @@
 
 use crate::{
     path,
-    safe::Writer,
+    regex::Range,
+    safe::{Behind, Writer, is_far},
     streams::{Batch, Input, Lines, Step, Stream},
     text,
     walk::{MOST_FILES, Walk, Way},
@@ -29,20 +30,22 @@ pub struct Uniq {
     only: Option<bool>,
     fold: bool,
     last: Option<(Thing, usize)>,
+    /// Of the number: as scripts know it, or less for a person.
+    width: usize,
 }
 
 impl Uniq {
-    pub fn on(input: Input, options: &str) -> Input {
+    pub fn on(ctx: &Ctx, input: Input, options: &str) -> Input {
         let only = if options.contains('d') { Some(true) } else { options.contains('u').then_some(false) };
-        Box::new(Self { input: Lines::on(input), count: options.contains('c'), only, fold: options.contains('i'), last: None })
+        Box::new(Self { input: Lines::on(input), count: options.contains('c'), only, fold: options.contains('i'), last: None, width: if ctx.screen { 4 } else { 7 } })
     }
 
     fn done(&mut self) -> Option<Thing> {
-        let (thing, n) = self.last.take()?;
+        let ((thing, n), width) = (self.last.take()?, self.width);
         if self.only.is_some_and(|several| several != (n > 1)) {
             return None;
         }
-        Some(if self.count { Thing::Row(vec![text::span(Ink::Dim, format!("{n:4} ")), text::span(Ink::Normal, thing.text())], None) } else { thing })
+        Some(if self.count { Thing::Row(vec![text::span(Ink::Dim, format!("{n:width$} ")), text::span(Ink::Normal, thing.text())], None) } else { thing })
     }
 }
 
@@ -174,23 +177,26 @@ pub struct Tr {
 }
 
 /// `a-z`, `\n`, `[:upper:]`
-fn letters(typed: &str) -> Res<Vec<char>> {
-    const CLASSES: [(&str, &[&str]); 7] = [
-        ("[:upper:]", &["AZ", "ÄÄ", "ÖÖ", "ÜÜ"]), ("[:lower:]", &["az", "ää", "öö", "üü"]), ("[:digit:]", &["09"]), ("[:space:]", &["\t\r", "  "]), ("[:blank:]", &["\t\t", "  "]),
-        ("[:alpha:]", &["AZ", "az", "ÄÄ", "ÖÖ", "ÜÜ", "ää", "öö", "üü", "ßß"]), ("[:alnum:]", &["09", "AZ", "az", "ÄÄ", "ÖÖ", "ÜÜ", "ää", "öö", "üü", "ßß"]),
-    ];
+fn letters(typed: &str, fill: usize) -> Res<Vec<char>> {
+    // One belongs to the other, so they are in the same order.
+    const PAIRS: [(&str, &[Range]); 2] = [("upper", &[('A', 'Z'), ('À', 'Ö'), ('Ø', 'Þ')]), ("lower", &[('a', 'z'), ('à', 'ö'), ('ø', 'þ')])];
     const MOST: usize = 2000;
     let (mut all, mut rest) = (Vec::new(), typed);
     let one = |rest: &mut &str| -> Option<char> {
         let mut chars = rest.chars();
         let c = match chars.next()? {
-            '\\' => match chars.next() {
-                Some('n') => '\n',
-                Some('t') => '\t',
-                Some('r') => '\r',
-                Some(c) => c,
-                None => '\\',
-            },
+            '\\' if chars.as_str().starts_with(|c: char| "abfnrtv01234567".contains(c)) => {
+                let mut text = String::new();
+                let (left, mut behind) = (chars.clone().count().min(3), chars.clone().take(3).peekable());
+                crate::tools::escape(&mut behind, &mut text);
+                for _ in behind.count()..left {
+                    chars.next();
+                }
+                *rest = chars.as_str();
+                // A byte that isn't UTF-8 comes in as this letter.
+                return text.chars().next().map(|c| char::from_u32(u32::from(c) & 0xFF).unwrap_or(c));
+            }
+            '\\' => chars.next().unwrap_or('\\'),
             c => c,
         };
         *rest = chars.as_str();
@@ -200,12 +206,21 @@ fn letters(typed: &str) -> Res<Vec<char>> {
         if all.len() > MOST {
             return Err(format!("tr: more than {MOST} letters"));
         }
-        if let Some((name, ranges)) = CLASSES.iter().find(|c| rest.starts_with(c.0)) {
-            rest = &rest[name.len()..];
-            for r in *ranges {
-                let mut ends = r.chars();
-                all.extend(ends.next().unwrap_or(' ')..=ends.next().unwrap_or(' '));
-            }
+        if let Some((name, behind)) = rest.strip_prefix("[:").and_then(|r| r.split_once(":]")) {
+            let ranges = PAIRS.iter().find(|p| p.0 == name).map(|p| p.1).or_else(|| crate::regex::class(name)).ok_or_else(|| format!("tr: [:{name}:] isn't known"))?;
+            ranges.iter().for_each(|(from, to)| all.extend(*from..=(*to).min('ÿ')));
+            rest = behind;
+            continue;
+        }
+        // `[x*3]`: so many of them, `[x*]`: up to the end.
+        if let Some(mut behind) = rest.strip_prefix('[')
+            && let Some(c) = one(&mut behind)
+            && let Some((n, behind)) = behind.strip_prefix('*').and_then(|r| r.split_once(']'))
+            && let Some(n) = if n.starts_with('0') { usize::from_str_radix(n, 8).ok() } else if n.is_empty() { Some(0) } else { n.parse().ok() }
+        {
+            let n = if n == 0 { fill.saturating_sub(all.len()) } else { n.min(MOST + 1) };
+            all.extend(core::iter::repeat_n(c, n));
+            rest = behind;
             continue;
         }
         let Some(from) = one(&mut rest) else { break };
@@ -237,8 +252,8 @@ impl Tr {
         if !right {
             return Err(format!("tr: which letters? {usage}"));
         }
-        let from = letters(sets[0])?;
-        let second = sets.get(1).map(|s| letters(s)).transpose()?;
+        let from = letters(sets[0], 0)?;
+        let second = sets.get(1).map(|s| letters(s, from.len())).transpose()?;
         let others = has('c') || has('C');
         if second.as_ref().is_some_and(Vec::is_empty) {
             return Err(format!("tr: into which letters? {usage}"));
@@ -305,7 +320,6 @@ impl Stream for Tr {
 
 /// Writes what goes through into files, too.
 pub struct Tee {
-    ctx: Ctx,
     input: Input,
     files: Vec<Target>,
     ended: bool,
@@ -313,8 +327,8 @@ pub struct Tee {
 
 enum Target {
     New(String, Writer),
-    /// Behind what is there, and how much that is.
-    Behind(String, u64),
+    /// Behind what is there.
+    Behind(String, Behind),
 }
 
 impl Tee {
@@ -336,21 +350,24 @@ impl Tee {
                 return Err(why);
             }
             files.push(match found {
-                Some(f) if append => Target::Behind(path, f.entry.size),
+                found if append && (found.is_some() || !is_far(&path)) => match Behind::on(ctx, &path, found.map(|f| f.entry.size)) {
+                    Ok(end) => Target::Behind(path, end),
+                    Err(why) => {
+                        give_up(&mut files).await;
+                        return Err(says(&path, &why));
+                    }
+                },
                 found => Target::New(path.clone(), Writer::on(ctx, &path, found.is_some()).await),
             });
         }
-        Ok(Box::new(Self { ctx: ctx.clone(), input, files, ended: false }))
+        Ok(Box::new(Self { input, files, ended: false }))
     }
 
     async fn write(&mut self, data: &[u8]) -> Res<()> {
         for f in &mut self.files {
             match f {
                 Target::New(path, w) => w.write(data.into()).await.map_err(|why| says(path, &why))?,
-                Target::Behind(path, at) => {
-                    self.ctx.write(path, *at, data.into()).await?;
-                    *at += data.len() as u64;
-                }
+                Target::Behind(path, end) => end.write(data.into()).await.map_err(|why| says(path, &why))?,
             }
         }
         Ok(())
@@ -363,10 +380,13 @@ impl Tee {
         let Some(batch) = self.input.next().await? else {
             self.ended = true;
             for f in &mut self.files {
-                if let Target::New(path, w) = f {
-                    w.finish().await.map_err(|why| says(path, &why))?;
+                match f {
+                    Target::New(path, w) => w.finish().await.map_err(|why| says(path, &why))?,
+                    Target::Behind(path, end) => end.finish().await.map_err(|why| says(path, &why))?,
                 }
             }
+            // Whoever is behind this may write them now.
+            self.files.clear();
             return Ok(None);
         };
         // Entries stay entries on their way.
@@ -383,8 +403,9 @@ impl Tee {
 
 async fn give_up(files: &mut [Target]) {
     for f in files {
-        if let Target::New(_, w) = f {
-            w.give_up().await;
+        match f {
+            Target::New(_, w) => w.give_up().await,
+            Target::Behind(_, end) => end.give_up().await,
         }
     }
 }
@@ -607,10 +628,10 @@ mod tests {
 
     #[test]
     fn sets() {
-        let all = |t: &str| letters(t).unwrap().into_iter().collect::<String>();
+        let all = |t: &str| letters(t, 0).unwrap().into_iter().collect::<String>();
         assert_eq!((all("a-e"), all("a-"), all("\\n-"), all("x[:digit:]y")), ("abcde".into(), "a-".into(), "\n-".into(), "x0123456789y".into()));
-        assert_eq!(letters("[:upper:]").unwrap().len(), letters("[:lower:]").unwrap().len());
-        assert!(letters("z-a").is_err());
+        assert_eq!(letters("[:upper:]", 0).unwrap().len(), letters("[:lower:]", 0).unwrap().len());
+        assert!(letters("z-a", 0).is_err());
         assert_eq!(parts("1,3-5,7-,-2"), Some(vec![(1, 1), (3, 5), (7, usize::MAX), (1, 2)]));
         assert!(["", "0", "a", "3-1", "-", "1,,2"].iter().all(|p| parts(p).is_none()));
     }

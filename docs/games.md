@@ -32,7 +32,7 @@ What isn't in the font is written in plain letters: "Müde" becomes "Muede".
 
 While a game runs, the arrows with the right control key, the keypad, a remote's arrows with OK and a controller are the joystick, and a keyboard is the C64's
 (Escape: RUN/STOP, page up: RESTORE). F11 or Back on a remote freeze the game and go to the shell, F11 goes on. The menu key, F12 or Guide on a
-controller stop it and open its menu in the bar, as a mouse does that is pushed on at the upper edge: save and load a state,
+controller stop it and open its menu at the left edge: save and load a state,
 joystick port, fast forward, ten seconds back, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
 *Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [controller.md](controller.md). *Controllers* in the menu *Beam*, or `pads`, shows live what they send, to try one.
@@ -45,7 +45,7 @@ then the one that wasn't used for longest makes room, and is loaded from its sta
 
 **Ctrl+Alt+Del** is for the machine you sit at. With an imitated one in front it resets only that, as *Reset* in the menu does, and *Undo* in *Load state* takes it back. A PC gets the keys
 itself, and its BIOS starts it again; if it hasn't after a second, because it hangs or its program doesn't care, it is reset like the others. Everywhere else, also in Beam's own apps, the
-keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press F12 first: with the menu bar open they are Beam's, and
+keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press F12 first: with the menu open they are Beam's, and
 *Restart...* is in its menu *Beam*.
 
 ## Going on, and going back
@@ -93,13 +93,37 @@ The disk drives of the C64 and the Amiga can be heard: motor, steps of the head,
 games, as is *Disk drives* on the menu's page *Sound*. A game may differ: `option drive-sound loud`, and `option drive-sound as set` to follow the others again. Both hold at once, without a reset.
 The sounds are recordings of real drives, that of the Amiga the one that WinUAE has. What is loaded faster than it was, as a C64's first program is, stays silent.
 
+## A modem
+
+A C64, an Amiga and a PC can have a modem that reaches BBSes in the network: *Settings* → `modem` on the game's page, or `option modem` in the shell, then `reset`. A terminal program of that time finds it where one was.
+
+| | the setting `modem` | in the terminal program |
+|---|---|---|
+| C64 | `user-port`, up to 2400 bits a second, or `swiftlink`, a cartridge for up to 38400 | a Hayes modem at the user port, or SwiftLink at $DE00 |
+| Amiga | `300`, `2400`, `14400`, `33600`, or `fast`: as fast as the port is set | `serial.device`, unit 0, RTS/CTS |
+| PC | the same | COM1 (3F8, IRQ 4), a 16550A; not for a mouse |
+
+It knows the usual Hayes commands: `ATDT bbs.example 6400` dials, `+++` and `ATH` hang up, `ATI3` says how fast it is. What can be dialled:
+
+- **an address**: `bbs.example`, `bbs.example:6400`, or `192.0.2.7` for a program that takes nothing else also as twelve digits, `192000002007`;
+- **a name from the list of [`dial`](network.md#bbs-systems)**, or its beginning: `ATDT my bbs`;
+- **a number** where a program takes only digits: three or more digits that stand in the name (`BBS 5551234`), the name typed on the keys of a telephone (`BEAM` is 2326), or its place in the list.
+
+**You are asked once for each game** whether it may call, as with apps; `allow` in the shell shows what you said and changes it. A device at home is only reached if you have put its address into the list of `dial`: a program that dials it by itself gets `NO CARRIER`.
+
+- You hear it dial, ring and greet the other modem, as loud as the program wants it (`ATM0` is silent, `ATL0` to `ATL3`). It takes as long as it did, unless the modem is told `ATM0`.
+- `BUSY` says that the other side has refused the call, `NO ANSWER` that nobody is there, `NO CARRIER` that there is no such name or that the connection is over.
+- It speaks telnet with the other side and keeps that from the program. `ATNET0` lets every byte through as it is, `ATNET1` ends that.
+- Beam can't be called, so `ATA` only says `NO CARRIER`.
+- Whoever loads a state or goes back finds the connection gone. A state can be loaded with another `modem` than it was made with.
+
 ## The C64
 
 The core is that of [badline](https://github.com/tangowerk/badline), exact to the clock. Over SCART it has 50.12 pictures a second, as the real one.
 
 ## The Amiga
 
-An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Machine, settings...* in its menu has the usual one with 1 MB, one with 512 KB for early games and one with 1.5 MB for late ones.
+An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Settings...* in its menu has the usual one with 1 MB, one with 512 KB for early games and one with 1.5 MB for late ones.
 
 In an Amiga the Windows keys are the Amiga keys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
 On a keyboard without a right one the menu key does it, pressed last.

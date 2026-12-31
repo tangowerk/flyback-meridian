@@ -14,6 +14,7 @@ mod known;
 mod lock;
 pub mod noise;
 mod provider;
+mod trust;
 
 use alloc::{string::ToString, sync::Arc, vec, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -25,7 +26,8 @@ use rustls::pki_types::{ServerName, UnixTime};
 use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, UnbufferedStatus};
 use rustls::{AlertDescription, CertificateError, ClientConfig, Error, RootCertStore};
-use luneo_beam_secure::{Answer, Ask, MOST_CALLS, MOST_PART, Stage, What, Why};
+use sha2::{Digest, Sha256};
+use luneo_beam_secure::{Answer, Ask, MOST_CALLS, MOST_PART, PRINT, Stage, What, Why};
 
 /// Encrypted bytes that wait for the rest of their record or message. The longest message (a chain of certificates) has 64 KB.
 const MOST_WAITING: usize = 96 << 10;
@@ -53,12 +55,18 @@ struct Call {
     stage: Stage,
     /// We have said goodbye.
     finished: bool,
+    /// The fingerprint still has to be told, before anything else.
+    tells: bool,
 }
 
 /// All connections.
 pub struct Engine {
     clock: Arc<Clock>,
     config: Arc<ClientConfig>,
+    /// The same without a word of http.
+    other: Arc<ClientConfig>,
+    /// Takes every certificate, and remembers nobody: a short greeting would show none.
+    trusting: Arc<ClientConfig>,
     calls: Vec<Call>,
 }
 
@@ -81,13 +89,20 @@ impl Engine {
     pub fn new(roots: &[TrustAnchor<'static>]) -> Self {
         let clock = Arc::new(Clock::default());
         let roots = RootCertStore { roots: roots.to_vec() };
-        let builder = ClientConfig::builder_with_details(Arc::new(provider::provider()), clock.clone());
+        let provider = Arc::new(provider::provider());
+        let anyone = Arc::new(trust::Anyone(provider.signature_verification_algorithms));
+        let builder = ClientConfig::builder_with_details(provider, clock.clone());
         // It only fails for a provider without ciphers for these versions.
         let builder = builder.with_safe_default_protocol_versions().expect("versions of TLS");
+        let mut trusting = builder.clone().dangerous().with_custom_certificate_verifier(anyone).with_no_client_auth();
+        trusting.resumption = Resumption::disabled();
         let mut config = builder.with_root_certificates(roots).with_no_client_auth();
-        config.alpn_protocols = vec![b"http/1.1".to_vec()];
         config.resumption = Resumption::store(Arc::new(known::Known::default()));
-        Self { clock, config: Arc::new(config), calls: Vec::new() }
+        let mut other = config.clone();
+        // Of its own: what the web is told about a server is no use for the others.
+        other.resumption = Resumption::store(Arc::new(known::Known::default()));
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        Self { clock, config: Arc::new(config), other: Arc::new(other), trusting: Arc::new(trusting), calls: Vec::new() }
     }
 
     /// The answer to a question, `None`: it is none that the kernel asks.
@@ -97,7 +112,7 @@ impl Engine {
         self.clock.0.store(now, Relaxed);
         let (mut send, mut plain) = (Vec::new(), Vec::new());
         let stage = match what {
-            What::Open(host) => match self.open(id, host) {
+            What::Open(host) | What::Call(host) | What::Trust(host) => match self.open(id, host, &what) {
                 Ok(()) => self.go(id, &[], &[], false, &mut send, &mut plain),
                 Err(why) => Stage::Failed(why),
             },
@@ -111,7 +126,7 @@ impl Engine {
         Some(())
     }
 
-    fn open(&mut self, id: u32, host: &str) -> Result<(), Why> {
+    fn open(&mut self, id: u32, host: &str, what: &What) -> Result<(), Why> {
         // One that has the same number is of a kernel that has forgotten it.
         self.calls.retain(|c| c.id != id);
         if self.calls.len() >= MOST_CALLS {
@@ -120,8 +135,12 @@ impl Engine {
         // `a.example.` is the same computer, but no certificate says so.
         let host = host.strip_suffix('.').unwrap_or(host).to_string();
         let name = ServerName::try_from(host).map_err(|_| Why::NoName)?;
-        let line = UnbufferedClientConnection::new(self.config.clone(), name).map_err(|e| why(&e))?;
-        self.calls.push(Call { id, line, heard: Vec::new(), stage: Stage::Opening, finished: false });
+        let line = UnbufferedClientConnection::new(match what {
+            What::Trust(_) => &self.trusting,
+            What::Call(_) => &self.other,
+            _ => &self.config,
+        }.clone(), name).map_err(|e| why(&e))?;
+        self.calls.push(Call { id, line, heard: Vec::new(), stage: Stage::Opening, finished: false, tells: matches!(what, What::Trust(_)) });
         Ok(())
     }
 
@@ -211,11 +230,17 @@ impl Call {
             if !more {
                 break;
             }
-            if send.len().max(plain.len()) > MOST_PART {
+            if send.len().max(plain.len() + PRINT) > MOST_PART {
                 return Err(Error::General("too much".to_string()));
             }
         }
         self.heard.drain(..done);
+        // Nothing was said before the greeting is over, so all of it is of this turn.
+        if self.tells && stage != Stage::Opening {
+            let shown = self.line.peer_certificates().and_then(|c| c.first()).ok_or(Error::NoCertificatesPresented)?;
+            plain.splice(..0, Sha256::digest(shown));
+            self.tells = false;
+        }
         Ok(stage)
     }
 }

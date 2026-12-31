@@ -6,7 +6,7 @@ use core::task::Poll;
 use luneo_beam_home::{Entry, Fault, Kind};
 use luneo_beam_proto::{Mode, Sample};
 
-use crate::{DRIVES, Error, MOST, OPTIONS, PIECE, Rom, System, Video, Wish};
+use crate::{DRIVES, Error, MOST, PIECE, Rom, System, Video, WITHIN, Wish};
 
 /// Bytes of a name, a path or a reason.
 pub const MOST_TEXT: usize = 4 << 10;
@@ -367,6 +367,10 @@ impl Answer for Wish {
                 (*port as u32).put(out);
             }
             Wish::Noise => out.push(12),
+            Wish::Dial(number) => {
+                out.push(13);
+                put_slice(&number.as_bytes()[..number.floor_char_boundary(MOST_NAME)], out);
+            }
         }
     }
 
@@ -386,6 +390,7 @@ impl Answer for Wish {
             10 => Wish::HangUp(u32::get(from)?),
             11 => Wish::Secure { host: String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned(), port: u32::get(from)?.try_into().ok()? },
             12 => Wish::Noise,
+            13 => Wish::Dial(String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned()),
             _ => return None,
         })
     }
@@ -424,7 +429,7 @@ pub struct Facts {
     /// The file it is at.
     pub file: Option<String>,
     /// Its options that can be set within.
-    pub options: [Option<usize>; OPTIONS],
+    pub options: [Option<usize>; WITHIN],
 }
 
 impl Answer for Facts {

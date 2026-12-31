@@ -7,7 +7,7 @@ use alloc::{sync::Arc, vec::Vec};
 use crate::{card::{Shelf, User}, println, roms::Finder};
 use core::task::Poll;
 use luneo_beam_games::System;
-use luneo_beam_home::{Bar, BarSpot, Letters, Part, Place, Touch, Transcript};
+use luneo_beam_home::{Bar, BarSpot, Letters, Limit, Part, Place, Touch, Transcript};
 use luneo_beam_proto::{Mode, dither};
 use luneo_beam_term::{Faces, Hit, Screen, depth, menu_place};
 
@@ -31,8 +31,12 @@ pub struct Home {
     pub pointer: Option<(i32, i32)>,
     /// What is under it, if a click does something with it.
     pub hover: Option<Place>,
+    /// The transcript ends here just now.
+    pub limit: Option<Limit>,
     /// The picture is pulled down: the bar stays, and the pointer isn't in the page.
     pub pulled: bool,
+    /// Without a compositor: something lay over the last page, and was drawn into it.
+    blended: bool,
     /// Lines drawn since `take_lines`.
     lines: usize,
 }
@@ -43,13 +47,14 @@ impl Home {
     }
 
     fn with(mode: Mode, large: bool, faces: Arc<Faces>) -> Self {
-        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, hover: None, pulled: false, lines: 0 }
+        Self { screen: Screen::new(mode, large, faces.clone()), faces, mode, large, keys: Default::default(), drawing: None, seq: None, pointer: None, hover: None, limit: None, pulled: false, blended: false, lines: 0 }
     }
 
     /// How it looks behind something else in this mode.
     pub fn still(&self, mode: Mode, t: &Transcript, now: u64) -> Screen {
         let mut screen = Screen::new(mode, self.large, self.faces.clone());
         screen.is_still = true;
+        screen.limit = self.limit;
         screen.show(t, now);
         screen
     }
@@ -128,7 +133,7 @@ impl Home {
     }
 
     fn start(&mut self, mode: Mode, large: bool) {
-        *self = Self { pointer: self.pointer, hover: self.hover, pulled: self.pulled, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
+        *self = Self { pointer: self.pointer, hover: self.hover, limit: self.limit, pulled: self.pulled, blended: self.blended, lines: self.lines, ..Self::with(mode, large, self.faces.clone()) };
     }
 
     /// Drawn since the last call.
@@ -151,10 +156,12 @@ impl Home {
                 }
                 let Some(page) = display.free_page() else { return false };
                 self.seq = Some(display.count());
+                self.screen.limit = self.limit;
                 (self.screen.pointer, self.screen.hover, self.screen.has_bar) = (self.pointer.filter(|_| !self.pulled), self.hover, self.pulled);
                 self.screen.show(t, now);
-                // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time.
-                if !display.has_hardware() && (display.overlay().is_some() || self.pulled) {
+                // Without a compositor (QEMU) the menu is drawn into the page: it needs new ones all the time, and one more once that is gone.
+                let over = !display.has_hardware() && (display.overlay().is_some() || self.pulled);
+                if core::mem::replace(&mut self.blended, over) || over {
                     self.keys = Default::default();
                 }
                 self.keys[page].resize(height, 0);

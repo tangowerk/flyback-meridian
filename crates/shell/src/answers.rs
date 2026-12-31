@@ -2,12 +2,13 @@
 
 use crate::{
     path,
+    slow::{Own, Slow},
     streams::LONGEST,
     text,
     work::{Out, Target},
 };
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
-use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Line, Open, Page, Part, Place, Point, Stands, Transcript, World, grid_columns};
+use luneo_beam_home::{Block, Cells, Guest, Ink, Item, Limit, Line, Open, Page, Part, Place, Point, Stands, Transcript, World, grid_columns};
 
 #[derive(Clone, Debug)]
 pub enum Means {
@@ -81,6 +82,7 @@ pub struct Answers {
     gone: Vec<Block>,
     /// The version that `bound` saw last.
     bounded: u32,
+    pub slow: Slow,
 }
 
 impl Answers {
@@ -246,6 +248,7 @@ impl Answers {
             }
             lines.drain(..old);
             if old > 0 {
+                self.slow.drained(id, self.transcript.blocks[i].parts.len() - 1, old);
                 self.unmark(i);
             }
         }
@@ -472,6 +475,19 @@ impl Answers {
     fn places(&self) -> Vec<Place> {
         let blocks = self.transcript.blocks.iter().enumerate();
         blocks.flat_map(|(block, b)| b.parts.iter().enumerate().filter(|(_, p)| p.choices() > 0).map(move |(part, _)| Place { block, part, choice: 0 })).collect()
+    }
+
+    /// How far the device's own screen shows it, at so many letters a second.
+    pub fn slowly(&mut self, columns: usize, speed: u32, now: u64) -> Option<Limit> {
+        let own: Vec<Own> = self.live.iter().map(|l| Own { id: l.id, status: l.status, cleared: l.cleared }).collect();
+        self.slow.go(&own, &self.transcript.blocks, self.transcript.version, columns, speed, now)
+    }
+
+    /// Somebody has no time for that.
+    pub fn hurry(&mut self) {
+        if let Some(last) = self.live.last().filter(|_| self.slow.is_behind()) {
+            self.slow.hurry(last.id);
+        }
     }
 
     /// The part above or below the one with the focus.

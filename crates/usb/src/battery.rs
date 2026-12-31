@@ -74,6 +74,12 @@ impl Battery {
     }
 }
 
+/// Whether somebody should look for a cable, of what `Battery::report` and `percent` say.
+pub fn is_low(said: &str) -> bool {
+    const LOW: u8 = 10;
+    said == "almost empty" || said.strip_suffix(" %").and_then(|n| n.parse().ok()).is_some_and(|n: u8| n <= LOW)
+}
+
 /// In words; `None`: more than all.
 pub fn percent(value: i64) -> Option<String> {
     (0..=100).contains(&value).then(|| format!("{value} %"))
@@ -115,6 +121,12 @@ mod tests {
         assert_eq!([0x84, 0x85, 0x8A, 0x8B, 0x9A].map(|v| xbox(v).unwrap()), ["almost empty", "low", "medium", "full", "medium, charging"]);
         // By cable, and one that is just going.
         assert_eq!((xbox(0x80), xbox(0x07)), (None, None));
+    }
+
+    #[test]
+    fn low_ones_are_told_apart() {
+        assert!(["almost empty", "10 %", "0 %"].into_iter().all(is_low));
+        assert!(!["almost empty, charging", "low", "11 %", "100 %", ""].into_iter().any(is_low));
     }
 
     #[test]

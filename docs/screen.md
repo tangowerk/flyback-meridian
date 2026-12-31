@@ -1,25 +1,39 @@
 # Screen, menu and sound
 
-## The menu bar
+## The menu
 
-It is always there at the top of the shell, and over a game or the picture of a PC when somebody calls it: with the menu key (F12, in the shell also F1 and F2, Guide on a controller) or with a mouse
-that is pushed on at the upper edge. A game stands still as long.
+One menu, drawn in two ways:
+
+- **The bar** is at the top of the shell, for a keyboard and a mouse: F12, F1 or F2, or a click.
+- **The column** is at the left edge, over whatever is on the screen, for a controller and for games: Guide, or Start and Select together, or the menu key of a remote. It opens in the shell and on the start screen, too, and over a game or an app
+  F12 opens it for everybody. The menus are the symbols at its edge. To the right one sees the game, which stands still, with the picture of its last state; where the picture is narrow there is only the column.
+
+Only a mouse pushed on at the upper edge calls the bar over a game: there the picture can be pulled down.
 
 | Menu | |
 |---|---|
-| *Beam* | about, help, sound with test tones, USB disks, what the controllers send, diagnostics, a lag test, the system (mode at the start, output, processor, the kernel before), whether `autoexec.sh` runs, restart |
+| *Beam* | about, help, sound with test tones, what the controllers send, Bluetooth, USB disks, the network with its shares, the system (mode at the start, output, processor, keyboard, time zone, the kernel before), diagnostics, a lag test, whether `autoexec.sh` runs, restart, switch off |
 | *File* | what can be done with the thing that has the focus, and with the folder |
-| *Edit* | the keys of the editor, or of the line |
+| *Edit* | the keys of the editor, or of the line, and *Letters* to type with a controller |
 | *View* | 40 or 80 columns, pulling the picture down, mode, geometry, shape, effects, test images, whether a new mode is told |
-| *Apps* | games, apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what else is open |
-| the program in front | go on, states, joystick port, reset, end, fast forward and back, disks, its settings, its controller |
+| *Apps* | games, files in [two panes](shell.md#in-two-panes), apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what is open: to go on with it or to end it |
+| the program in front | go on, to the shell, states, back and fast forward, disks, its settings, its controller, joystick port, reset, end |
 
-Left and right go through the menus, up and down through one of them, OK or Enter chooses, Back or Escape closes, a letter goes to the next entry that begins with it. With a mouse: click twice, or hold the button and let it go on what you want.
-Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometry*, 3 *Shape*, 4 *Test images*, 5 *Sound*, 6 *Lag test*, 7 *Diagnostics*, 8 *System*, 9 *Effects*, and in the menu of a game the entry with that number.
+| | The bar | The column |
+|---|---|---|
+| another menu | left and right | left to the edge, there up and down; or LB and RB, Tab on a keyboard |
+| in a menu | up and down, OK or A or Enter chooses, B or Back or Escape closes | the same |
+| a keyboard | a letter goes to the next entry that begins with it | the same |
+| a mouse | click twice, or hold the button and let it go on what you want | the same |
 
-What ends in dots opens a page over the picture; Back leads to the menu again. *Games* is a list: up and down, left and right or page up and down for a whole page, a letter on a keyboard
-jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
+Digits open pages at once: after the menu key 0 is *Games*, 1 *Mode*, 2 *Geometry*, 3 *Shape*, 4 *Test images*, 5 *Sound*, 6 *Lag test*, 7 *Diagnostics*, 8 *System*, 9 *Effects*. In the menu of a game they are 1 *Go on*, 2 *Save state*, 3 *Load state*,
+4 the joystick's port, 5 *Reset*, 6 *End*, 7 *Fast forward*, 8 *Back 10 seconds*, 9 *Disks*.
+
+What ends in dots opens a page over the picture; Back leads to the menu again. `menu` in the shell names all pages, `menu sound` opens one, and whatever they do has a command, too. *Games* is a list: up and down, left and right or page up and down (LB and RB) for a
+whole page, a letter on a keyboard jumps to it, 0 reads the card again. A mode is on trial for 15 seconds: without OK the old one comes back. *Geometry* moves and
 stretches the picture, with an image that shows how many percent the TV set hides; *Shape* straightens its sides. In lists the digits jump. Volume and mute work any time. Settings are kept on the card.
+
+*Letters* in the menu *Edit* is a small keyboard for a controller: the arrows and A type into the line of the shell, LB deletes, RB is a space, *Enter* runs the line. In the files it types a name into the box that asks for one.
 
 ## One output
 
@@ -37,7 +51,7 @@ effects and where the sound goes are for HDMI.
 ## Modes
 
 Over SCART there are 240p, 288p, 480i and 576i with 720 pixels a line, 240p and 288p with 256 and 320, and 240p with 384; and each imitated machine has [a signal of its own](games.md#the-picture). Over HDMI there are 480p60, 576p50, 720p50 and 720p60.
-*View*, *Mode* changes it; `# start 480i60` in `config.txt` or *System*, *Start* in the menu says with which one Beam begins.
+*View*, *Mode* changes it, or `mode 288p50` in the shell (`mode` alone shows all); `# start 480i60` in `config.txt` or *System*, *Start* in the menu says with which one Beam begins.
 
 When the mode has changed, two lines in the upper right corner say for three seconds which one it is now, whoever changed it: a game, an app, the menu, the shell or a PC.
 
@@ -54,10 +68,23 @@ A signal that could harm a TV set is refused, and each one is measured before it
 
 ## Effects
 
-Over HDMI the Pi's graphics chip can make a game look as on a tube: *View*, *Effects* has tube, monitor, scanlines and soft, each with controls, and `set effect 0` is without any. A tube has all of that by itself, so there they are missing.
+Over HDMI the Pi's graphics chip can make a game look as on a tube: *View*, *Effects* has tube, monitor, scanlines and soft, each with controls, and `set effect off` is without any. A tube has all of that by itself, so there they are missing.
 
 ## Sound
 
 The sound comes out of the Pi's jack. With a picture over HDMI the sound comes out of the display and of the jack at the same time. `set sound-out jack` or `hdmi` (or *Goes to* on the page *Sound*) leaves one of them, `both` is as usual. With
 `hdmi` the jack is only silent while the sound really goes there: with a display that takes none, it comes out of the jack as before. With a CRT it is always the jack, and there is no such setting. A display that says nothing about itself gets sound only
 with `hdmi`. [hdmi-sound.md](hdmi-sound.md) tells how to try it.
+
+**What Beam itself sounds like.** Something that happens can be heard: a game or an app that crashes explodes, a USB disk and a controller say that they come and go, a command that fails and one that was at work for more
+than ten seconds and is done now have a sound, and so have a recording that ends, a lost disk or share, a controller's battery that is nearly empty, the start and switching off. All of it is computed, there are no recordings.
+
+- *Beam itself* on the page *Sound*, or `set system-sound off`, `quiet` or `normal`, says how loud they are. The volume and mute hold for them, too.
+- `sound` shows them all, and OK plays one; `sound crash` plays that one, `sound all` one after the other.
+- While a game or music plays only what matters is heard: a crash, a lost disk or share, an empty battery, switching off. Several of the same in a row are one, and what is plugged in when Beam starts says nothing.
+
+**A terminal of the 70s.** What the shell answers comes in at 300 baud, thirty letters a second, and each letter ticks quietly, as does each key.
+
+- Any key, button or turn of the wheel shows the rest at once. `baud off` ends it for good, as does *Terminal* on the page *Sound*; `baud 1200`, `2400` and `9600` are faster. The shell says so once on each card.
+- Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. What fills the screen (`less`, `edit`, `vi`, `top`, a text adventure, a call to another computer) and every question are there at once.
+- It is silent while a game or music sounds, and with `system-sound off`.
