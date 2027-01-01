@@ -525,6 +525,7 @@ dependencies = [
  "flyback-quadra",
  "flyback-ringlet",
  "flyback-scene",
+ "flyback-snes",
  "flyback-systems",
  "flyback-term",
  "flyback-tty",
@@ -866,6 +867,10 @@ dependencies = [
  "hmac",
  "sha2",
 ]
+
+[[package]]
+name = "flyback-snes"
+version = "0.3.0"
 
 [[package]]
 name = "flyback-storage"

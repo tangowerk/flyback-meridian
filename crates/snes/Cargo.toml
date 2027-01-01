@@ -1,0 +1,8 @@
+[package]
+name = "flyback-snes"
+description = "Super Nintendo whose processors, bus and picture run clock by clock, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false

@@ -688,6 +688,41 @@ systems! {
         ],
         layout: &[],
     };
+    // Super Nintendo and Super Famicom, crates/snes.
+    Snes: About {
+        name: "SNES",
+        title: "Super Nintendo",
+        folder: "snes",
+        app: false,
+        alone: false,
+        makes_code: false,
+        draws: false,
+        home: "",
+        // The programs of chips in cartridges.
+        shared: &["/roms/snes/dsp1b.rom", "/roms/snes/dsp1.rom", "/roms/snes/dsp1a.rom", "/roms/snes/dsp2.rom", "/roms/snes/dsp3.rom", "/roms/snes/dsp4.rom", "/roms/snes/st010.rom", "/roms/snes/st011.rom"],
+        options: &[
+            // As the cartridge says.
+            Choice { name: "region", values: &["auto", "ntsc", "pal"], standard: 0 },
+            // In this socket; the first controller is in the other one then.
+            Choice { name: "mouse", values: &["off", "socket 1", "socket 2"], standard: 0 },
+            RUN_AHEAD,
+            INTERLACE,
+        ],
+        endings: &[Ending { name: "SFC", disk: false, whole: true }, Ending { name: "SMC", disk: false, whole: true }],
+        roms: &[],
+        state_kb: 320,
+        zip_kb: 8192,
+        // Always 512 dots: most games use each twice, some have as many, and some do both in one picture.
+        pictures: &[
+            Picture { name: "SNES", width: 512, height: 240, clock: 118_125_000, ticks: 1_965_513 },
+            Picture { name: "SNES-PAL", width: 512, height: 240, clock: 21_281_370, ticks: 425_568 },
+        ],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("b", "B", 4), pad("a", "A", 5), pad("y", "Y", 6), pad("x", "X", 7), pad("l", "L", 8), pad("r", "R", 9),
+            pad("select", "Select", 11), pad("start", "Start", 10), mouse("mouse-left", "Mouse L", 0), mouse("mouse-right", "Mouse R", 1),
+        ],
+        layout: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, draws: false, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
@@ -837,7 +872,7 @@ impl System {
 
     /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !self.is_other() && !matches!(self, System::C64 | System::Amiga | System::Nes | System::NeoGeo | System::Pc | System::Mac | System::Radio | System::Weather | System::Meridian | System::Vectrex)
+        !self.is_other() && !matches!(self, System::C64 | System::Amiga | System::Nes | System::NeoGeo | System::Pc | System::Mac | System::Radio | System::Weather | System::Meridian | System::Vectrex | System::Snes)
     }
 
     /// One that was built in up to 0.2.0: whoever comes from there has never needed a file for it, so nobody may lose it with an update.
@@ -996,7 +1031,7 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
-            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "probe"), "{}", s.name());
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
             assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));

@@ -1,10 +1,11 @@
 # The profiles of the kernel and of the apps
 
 A profile says how often each branch is taken while a machine runs. With it the compiler puts together what runs together: on a Raspberry Pi 4 a
-C64's picture takes 22 % less time, a NES's 15 %, a Neo Geo's 11 %, an Amiga's 9 %, a PC's 3 to 5 %, the player's 4 %, and Ringlet's as long as before (`scripts/bench.py`, 2026-12-30). What
+C64's picture takes 22 % less time, a NES's 15 %, a Neo Geo's 11 %, an Amiga's 9 %, a PC's 3 to 5 %, the player's 4 %, and Ringlet's as long as before (`scripts/bench.py`, 2026-12-30). Of a Super Nintendo it is 5 % for most, 11 and 30 % for
+cartridges with a processor of their own, and nothing where the chips for the picture have as much to do as they can (2027-01-01). What
 has been translated runs as before, and that is most of a PC.
 
-`crates/apps/profile` has one for each app that computes much (`busy` in `scripts/apps.sh`, which uses them): the Amiga, the C64, the Neo Geo, the NES and the PC. The other apps wait or have
+`crates/apps/profile` has one for each app that computes much (`busy` in `scripts/apps.sh`, which uses them): the Amiga, the C64, the Neo Geo, the NES, the PC and the Super Nintendo. The other apps wait or have
 little to do; they are built for size, without one. `kernel.profdata` is for what is left in the kernel: the player, the viewer, Ringlet, and how pictures get to the screen.
 `scripts/build.sh` uses it for every kernel: installed ones, those of the tests, those of CI.
 
@@ -14,7 +15,7 @@ that is in the profile: beside a Neo Geo and a PC hardly anything of a C64 was, 
 ## What it is made from
 
 Only from programs of our own, which are in this repository or made up by `crates/emu-check` (`samples()`), and never from a game: the test programs of the C64,
-the Amiga and the NES, a disk that boots a PC, two programs that keep a PC busy (`crates/emu-check/pc`, `crates/pc/tests`), the songs for the player, the pictures for
+the Amiga and the NES, cartridges for the Super Nintendo that do nothing but work (`crates/emu-check/src/snes.rs`), a disk that boots a PC, two programs that keep a PC busy (`crates/emu-check/pc`, `crates/pc/tests`), the songs for the player, the pictures for
 the viewer, Ringlet, and a cartridge for the Neo Geo that is as busy as a game (`neogeo::busy`). 150 pictures each, with marks to go back to, a few steps back, the picture after the next one, and quickly
 forward, and for the kernel also how core 0 draws them. In the file are names of functions and numbers, nothing else.
 

@@ -17,6 +17,7 @@ pressed on the third.
 | C64 | port 2, where most games want it | port 1 |
 | Amiga | port 2 | port 1, which is the mouse's, too: whoever was used last has it |
 | NES | the first socket | the second one, where a game for the light gun has the gun |
+| Super Nintendo | the first socket | the second one. Where the mouse is, the controller of player 1 has the other one |
 | Vectrex | the first socket | the second one |
 | PC | presses keys, see below | presses the same keys |
 
