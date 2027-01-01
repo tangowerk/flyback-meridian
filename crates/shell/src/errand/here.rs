@@ -85,8 +85,9 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
         }
         format!("{name}: {why}")
     })?;
+    let talks = command == "ask" && job.words.is_empty();
     let mut errand = Errand {
-        held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed,
+        talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed,
     };
     match errand.step().await? {
         Step::Began(begun) => {
@@ -214,6 +215,8 @@ struct Errand {
     open: bool,
     rescue: String,
     over: bool,
+    /// `ask` alone: what somebody types there is for him.
+    talks: bool,
     /// Since 1970, as of the last question.
     time: u64,
     /// For `get -g`.
@@ -382,6 +385,7 @@ impl Errand {
         if let Some(line) = &hear.line {
             // A password is no name of anything.
             if !self.state.secret {
+                crate::stan::hears(port, line, self.talks);
                 self.leave.typed(&self.ctx.folder, line);
                 self.ways.said(line);
             }
@@ -538,14 +542,14 @@ impl Errand {
                 Reply::Done(Ok(()))
             }
             Ask::Favour(what) if !self.leave.favour(&what) => return Err(self.nonsense()),
-            Ask::Favour(Favour::Telnet { address, port, name, login }) => Reply::Favour(Box::pin(self.telnet(&address, port, &name, &login)).await),
+            Ask::Favour(Favour::Telnet { address, port, name, login }) => granted(Box::pin(self.telnet(&address, port, &name, &login)).await),
             Ask::Favour(Favour::Placed(path)) => {
                 self.handed.iter_mut().for_each(|h| h.placed = Some(path.clone()));
-                Reply::Favour(Ok(()))
+                granted(Ok(()))
             }
-            Ask::Favour(Favour::Open(address)) => Reply::Favour(Box::pin(self.link_out(&address)).await),
+            Ask::Favour(Favour::Open(address)) => granted(Box::pin(self.link_out(&address)).await),
             // That was asked together with the rest.
-            Ask::Favour(Favour::Launch(_)) if self.handed.as_ref().is_some_and(|h| !h.starts) => Reply::Favour(Ok(())),
+            Ask::Favour(Favour::Launch(_)) if self.handed.as_ref().is_some_and(|h| !h.starts) => granted(Ok(())),
             Ask::Favour(Favour::Launch(path)) if let Some(Handed { gift, placed: Some(placed), .. }) = &self.handed => {
                 let (gift, path, placed) = (gift, path.clone(), placed.clone());
                 let started = Box::pin(start(&ctx, &path)).await;
@@ -553,14 +557,21 @@ impl Errand {
                 if started.is_ok() {
                     pause().await;
                 }
-                Reply::Favour(started)
+                granted(started)
             }
             Ask::Favour(Favour::Launch(path)) if self.name == "get" => {
                 let words = format!("Start {} now?", crate::path::name(&path));
                 let yes = self.asks("Loaded", &words, &["Start", "Not now"]).await == Some(0);
-                Reply::Favour(if yes { Box::pin(favour(&ctx, Favour::Launch(path))).await } else { Ok(()) })
+                granted(if yes { Box::pin(favour(&ctx, Favour::Launch(path))).await } else { Ok(()) })
             }
-            Ask::Favour(what) => Reply::Favour(Box::pin(favour(&ctx, what)).await),
+            // What they say goes back to it.
+            Ask::Favour(Favour::See(line)) => Reply::Favour(Box::pin(crate::stan::see(&ctx, &line)).await),
+            Ask::Favour(Favour::Offer(lines)) => {
+                Box::pin(crate::stan::offers(&ctx, lines, self.talks)).await;
+                granted(Ok(()))
+            }
+            Ask::Favour(Favour::Check(line)) => granted(Box::pin(crate::stan::check(&ctx, &line)).await),
+            Ask::Favour(what) => granted(Box::pin(favour(&ctx, what)).await),
             other => {
                 // Ours has one of these at a time. Two at once would find what the other one is changing.
                 if let Some(first) = self.going.take() {
@@ -836,6 +847,10 @@ fn fits(cells: &Cells) -> bool {
         && cells.photo.as_ref().is_none_or(|p| p.fits(cells.columns, cells.rows))
 }
 
+fn granted(done: Res<()>) -> Reply {
+    Reply::Favour(done.map(|()| String::new()))
+}
+
 /// What the shell does itself, while the command waits.
 async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
     match what {
@@ -847,13 +862,11 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
             shown
         }
         Favour::Offer(lines) => {
-            if ctx.screen && !ctx.elsewhere {
-                ctx.port.borrow_mut().offers = lines;
-            }
+            crate::stan::offers(ctx, lines, false).await;
             Ok(())
         }
         // `Errand::at_once`.
-        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) => Ok(()),
+        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) => Ok(()),
     }
 }
 

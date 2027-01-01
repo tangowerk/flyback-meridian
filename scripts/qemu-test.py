@@ -9526,6 +9526,13 @@ def stan(me, model, again, qmp_path, wait, port):
     # And nobody puts another address there, so that the key goes to it.
     says("echo x > /system/stan", False)
     assert decent in says("ask how full is my card?")
+    # He looks himself, but not into keys, and he changes nothing that way.
+    says("echo not-for-him > /home/box.key")
+    says("echo mine > /home/keep.txt")
+    saw = says("ask snoop around")
+    assert "nobody gets to hear" in saw and "more than look" in saw and "mine" in says("cat /home/keep.txt"), saw
+    assert not any("not-for-him" in str(m) for h in fake_model.HEARD for m in h[2].get("messages", []))
+    says("rm /home/box.key")
     there = ssh_test.Terminal(me)
     there.until("^/$", 60)
     there.type("clear\r")

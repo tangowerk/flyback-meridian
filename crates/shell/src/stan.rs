@@ -3,17 +3,18 @@
 use crate::{
     Shell,
     commands::{is_seen, say, say_all},
+    deed::{self, Deed},
     errand::{here, talk::About},
     net,
     parse::{self, Word},
-    path,
+    path, script,
     share::NET,
     streams::Input,
     table::{Flags, how_to},
     text,
-    work::{Ctx, Out, Res, pause},
+    work::{Ctx, Out, Port, Res, pause},
 };
-use alloc::{format, string::{String, ToString}, vec::Vec};
+use alloc::{boxed::Box, format, string::{String, ToString}, vec::Vec};
 use flyback_home::{Ink, Kind, Part, SocketAddrV4, Stan, Transcript, is_outside, places, stan::{is_key, is_model}};
 use flyback_web::Url;
 
@@ -105,7 +106,7 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Input>
     if stan.off {
         return Err("ask: Stan has gone home. ask on fetches him".into());
     }
-    if texts.is_empty() && !is_seen(ctx) {
+    if texts.is_empty() && flags.is_empty() && !is_seen(ctx) {
         return Err(format!("ask: what? {}", how_to(COMMAND)));
     }
     here::run(ctx, COMMAND, flags, words, None).await
@@ -125,10 +126,10 @@ pub fn place(address: &str) -> String {
 /// What he may know of this device: nothing that is anybody's secret.
 pub async fn about(ctx: &Ctx) -> About {
     let stan = stan(ctx).await;
-    let (codename, settings, game) = ctx.now(|w| {
+    let (codename, settings, modes, game) = ctx.now(|w| {
         let settings = w.settings().iter().map(|s| s.to_string()).collect();
         let game = w.guest().map(|g| flyback_classic::text::clean(&g.title).chars().take(80).collect());
-        (w.make().codename, settings, game)
+        (w.make().codename, settings, w.modes().0.iter().map(|m| m.0.to_string()).collect(), game)
     }).await;
     let names = async |folder: &str, kind: fn(&flyback_home::Entry) -> Option<String>| -> Vec<String> {
         pause().await;
@@ -148,8 +149,72 @@ pub async fn about(ctx: &Ctx) -> About {
         shares: names(NET, folder).await,
         programs,
         settings,
+        modes,
         game,
         last: ctx.port.borrow().last.clone(),
+    }
+}
+
+/// Of what he looks at he gets so many bytes, and waits so long.
+const SEEN: usize = 6000;
+const SEEN_US: u64 = 10_000_000;
+
+/// He looks at something: without a question, but not without a word.
+pub async fn see(ctx: &Ctx, line: &str) -> Res<String> {
+    let own = ctx.port.borrow().own.clone();
+    let settings = ctx.now(|w| w.settings()).await;
+    if deed::of(line, &ctx.folder, &own, settings) != Deed::Looks {
+        return Err("this does more than look. Write it as a command for the person, behind a $".into());
+    }
+    if ctx.shown {
+        ctx.out(Out::Lines([text::line(Ink::Dim, format!("Stan looks: {line}"))].into()));
+    }
+    let until = ctx.port.borrow().now + SEEN_US;
+    let code = ctx.port.borrow().code;
+    let said = Box::pin(script::seen(ctx, line, settings, SEEN, until)).await;
+    // How that went is nobody's business.
+    let mut port = ctx.port.borrow_mut();
+    (port.code, port.failure) = (code, None);
+    said
+}
+
+/// A line that he wants to propose: whether what it is for is there.
+pub async fn check(ctx: &Ctx, line: &str) -> Res<()> {
+    Box::pin(deed::misses(ctx, line)).await
+}
+
+/// His commands go into the line, one after the other. What Flyback itself knows about them for sure it says, whether he has said so or not.
+pub async fn offers(ctx: &Ctx, lines: Vec<String>, talks: bool) {
+    let mut may_run = None;
+    for line in &lines {
+        let weighed = Box::pin(deed::weigh(ctx, line)).await;
+        may_run.get_or_insert(weighed.deed != Deed::Grave && crate::ask::blank(line).is_none());
+        for words in weighed.says() {
+            ctx.out(Out::Lines([text::line(Ink::Normal, format!("! {words}"))].into()));
+        }
+    }
+    if !ctx.screen || ctx.elsewhere {
+        return;
+    }
+    if talks && let Some(may_run) = may_run {
+        let words = match (may_run, lines.len()) {
+            (true, 1) => "Enter runs it.",
+            (true, _) => "Enter runs the first one.",
+            _ => "Enter puts it into the line, to be run from there.",
+        };
+        ctx.out(Out::Lines([text::line(Ink::Dim, words)].into()));
+    }
+    let mut port = ctx.port.borrow_mut();
+    (port.offers, port.may_run, port.runs) = (lines, talks && may_run == Some(true), false);
+}
+
+/// What somebody has typed in the talk. Nothing but Enter: that is a yes to the command that stands there.
+pub fn hears(port: &mut Port, line: &str, talks: bool) {
+    if talks && line.trim().is_empty() {
+        port.runs = port.may_run && !port.offers.is_empty();
+    } else {
+        (port.may_run, port.runs) = (false, false);
+        port.offers.clear();
     }
 }
 
@@ -181,16 +246,16 @@ async fn setup(ctx: &Ctx, words: &[&str], input: Option<Input>) -> Res<Input> {
             let to = whole(to)?;
             lead(ctx, &to).await.map(say)
         }
-        ["model"] => {
+        ["model"] | ["model", "-l"] => {
             if now.address.is_empty() {
                 return Err("ask setup: the address comes first: ask setup address".into());
             }
-            choose(ctx).await.map(say)
+            if words.len() > 1 { models(ctx).await.map(say_all) } else { choose(ctx).await.map(say) }
         }
         ["model", name @ ..] => {
             let name = name.join(" ");
-            if !is_model(&name) {
-                return Err("ask setup: no model is called like this".into());
+            if !is_model(&name) || name.starts_with('-') {
+                return Err("ask setup: no model is called like this. ask -l shows which there are".into());
             }
             keep_model(ctx, name.clone()).await;
             Ok(say(format!("The model is {name}")))
@@ -294,13 +359,18 @@ async fn keep_key(ctx: &Ctx, key: String) {
     }).await;
 }
 
-/// One of those that the server has. Without somebody to ask they are only told.
-async fn choose(ctx: &Ctx) -> Res<String> {
+async fn models(ctx: &Ctx) -> Res<Vec<String>> {
     let mut all = here::run(ctx, COMMAND, [('l', String::new())].into(), Vec::new(), None).await?;
     let mut names: Vec<String> = Vec::new();
     while let Some(some) = all.next().await? {
         names.extend(text::decode(&some.bytes()).lines().filter(|n| is_model(n)).map(String::from));
     }
+    Ok(names)
+}
+
+/// One of those that the server has. Without somebody to ask they are only told.
+async fn choose(ctx: &Ctx) -> Res<String> {
+    let names = models(ctx).await?;
     let chosen = match &names[..] {
         [] => return Err("ask setup: it doesn't say which models it has. ask setup model NAME sets one".into()),
         [one] => one.clone(),
@@ -414,7 +484,10 @@ impl Shell {
 
     /// The commands that he offered stand in the line one after the other: the next one once the one before went well.
     pub(crate) fn offers_next(&mut self, went_well: bool) {
-        let new = core::mem::take(&mut self.port.borrow_mut().offers);
+        let (new, runs) = {
+            let mut port = self.port.borrow_mut();
+            (core::mem::take(&mut port.offers), core::mem::take(&mut port.runs))
+        };
         if !new.is_empty() {
             self.offered = new.into();
         } else if !core::mem::take(&mut self.ran_offered) {
@@ -423,8 +496,8 @@ impl Shell {
             self.offered.clear();
         }
         if self.editor.is_empty() && let Some(line) = self.offered.pop_front() {
-            self.editor.show(&line);
             self.offering = line.split(' ').next().map(String::from);
+            if runs && went_well { self.submit(line, None, false) } else { self.editor.show(&line) }
         }
     }
 }

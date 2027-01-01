@@ -17,14 +17,18 @@ pub enum Piece {
 }
 
 const LOOK: &str = "LOOK";
+const SEE: &str = "SEE";
+/// So many of them at once.
+const SIGHTS: usize = 4;
 const LEFT_OUT: &str = "(A command of his doesn't work here and was left out.)";
 
 /// Takes his words apart, line by line: most of them can be shown while they come.
 #[derive(Default)]
 pub struct Pieces {
-    /// He may still want to look something up.
+    /// He may still want to look something up, or look at something here.
     looks: bool,
     wanted: Option<String>,
+    sees: Vec<String>,
     /// What may be something else than words.
     line: String,
     /// This one is words.
@@ -51,6 +55,16 @@ impl Pieces {
 
     pub fn wanted(&self) -> Option<String> {
         self.wanted.clone()
+    }
+
+    /// Commands whose words he wants to have.
+    pub fn sees(&self) -> &[String] {
+        &self.sees
+    }
+
+    /// He has something else in mind first.
+    pub fn is_away(&self) -> bool {
+        self.wanted.is_some() || !self.sees.is_empty()
     }
 
     /// What of it can be shown now.
@@ -88,11 +102,12 @@ impl Pieces {
     }
 
     fn keep(&mut self, from: usize, new: Vec<Piece>) -> Vec<Piece> {
-        if self.wanted.is_some() {
+        if self.is_away() {
             return Vec::new();
         }
         self.looks &= new.is_empty();
-        let wrong = new.iter().position(|p| *p == Piece::Wrong);
+        // Whether what a line is for is there, somebody still has to look.
+        let wrong = new.iter().position(|p| matches!(p, Piece::Wrong | Piece::Line(_)));
         let was_held = self.held.is_some();
         if let (None, Some(at)) = (self.held, wrong) {
             self.held = Some(from + at);
@@ -103,7 +118,7 @@ impl Pieces {
 
     fn may_be_more(&self) -> bool {
         let line = self.line.trim_start();
-        line.is_empty() || self.fenced || line.starts_with(['$', '`']) || self.looks && (LOOK.starts_with(line) || line.starts_with(LOOK))
+        line.is_empty() || self.fenced || line.starts_with(['$', '`']) || self.looks && [LOOK, SEE].iter().any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
     }
 
     fn word(&mut self, c: char, new: &mut Vec<Piece>) {
@@ -136,11 +151,18 @@ impl Pieces {
             }
             return new.push(Piece::Words("\n".into()));
         }
-        if let Some(wanted) = words.strip_prefix(LOOK).filter(|_| self.looks) {
+        if let Some(wanted) = words.strip_prefix(LOOK).filter(|w| self.looks && !w.starts_with(char::is_alphabetic)) {
             let wanted = wanted.trim_start_matches(':').trim();
             match &mut self.wanted {
                 Some(all) => *all += &format!(", {wanted}"),
                 None => self.wanted = Some(wanted.into()),
+            }
+            return;
+        }
+        if let Some(line) = words.strip_prefix(SEE).filter(|_| self.looks) {
+            let line = line.trim_start_matches(':').trim().trim_start_matches("$ ").trim_matches('`');
+            if !line.is_empty() && self.sees.len() < SIGHTS && !self.sees.iter().any(|s| s == line) {
+                self.sees.push(line.into());
             }
             return;
         }
@@ -176,6 +198,25 @@ impl Pieces {
         }
     }
 
+    /// What he says instead of a line, if that is something.
+    pub fn words(&self) -> Option<Piece> {
+        let said = self.all().0;
+        (!said.is_empty() && said != "NONE").then(|| Piece::Words(said + "\n"))
+    }
+
+    /// The lines that nobody has looked at yet.
+    pub fn lines(&self) -> Vec<String> {
+        self.all.iter().filter_map(|p| if let Piece::Line(line) = p { Some(line.clone()) } else { None }).collect()
+    }
+
+    /// One of them can't work, after all.
+    pub fn refuse(&mut self, line: &str, why: String) {
+        for piece in self.all.iter_mut().filter(|p| matches!(p, Piece::Line(l) if l == line)) {
+            *piece = Piece::Wrong;
+        }
+        self.wrong.push((line.into(), why));
+    }
+
     /// These stand for the wrong ones.
     pub fn mend(&mut self, mut lines: Vec<Piece>) {
         lines.retain(|l| !self.all.contains(l));
@@ -183,7 +224,7 @@ impl Pieces {
         if lines.is_empty() {
             lines.push(Piece::Note(LEFT_OUT));
         }
-        let Some(at) = self.held else { return };
+        let Some(at) = self.all.iter().position(|p| *p == Piece::Wrong) else { return };
         self.all.splice(at..=at, lines);
         self.all.retain(|p| *p != Piece::Wrong);
     }
@@ -339,8 +380,7 @@ mod tests {
         for piece in 1..90 {
             let (p, shown) = read(said, piece, true);
             // df has a -h or not, that is the table's business.
-            let wanted = "We had less: *.d64 once.\n\n<ls /home><pwd>once more\nCosts $5 now\n";
-            assert_eq!(flat(&shown).replace("<df -h>", "").replace('!', ""), if p.wrong.is_empty() { wanted } else { "We had less: *.d64 once.\n\n" }, "{piece}");
+            assert_eq!((flat(&shown), flat(&p.rest()).replace("<df -h>", "").replace('!', "")), ("We had less: *.d64 once.\n\n".into(), "<ls /home><pwd>once more\nCosts $5 now\n".into()), "{piece}");
         }
         let (p, _) = read("a\n$ df\n$ df\n$ ls\nb", 3, false);
         assert_eq!(p.all(), ("a\n$ df\n$ ls\nb".to_string(), ["df".into(), "ls".into()].into()));
@@ -355,6 +395,11 @@ mod tests {
             let (p, shown) = read("LOOKS good to me", piece, false);
             assert_eq!((p.wanted(), flat(&shown).as_str()), (None, "LOOKS good to me\n"));
         }
+        for piece in 1..30 {
+            let (p, shown) = read("SEE ls /games/C64\nSEE: `find /games -name \"*giana*\"`\nSEE ls /games/C64\nIt is there.", piece, true);
+            assert_eq!((p.sees(), p.is_away(), shown.len()), (&["ls /games/C64".to_string(), "find /games -name \"*giana*\"".into()][..], true, 0), "{piece}");
+            assert_eq!(flat(&read("SEEMS fine", piece, true).1), "SEEMS fine\n");
+        }
         // Only at the beginning.
         assert_eq!(read("first\nLOOK help cp", 4, true).0.wanted(), None);
     }
@@ -368,6 +413,12 @@ mod tests {
             p.mend([Piece::Line("get tetris".into())].into());
             assert_eq!((flat(&p.rest()).as_str(), p.all().0.as_str()), ("<get tetris>two\nthree\n", "one\n$ get tetris\ntwo\nthree"));
         }
+        // What only a look at the card shows.
+        let (mut p, shown) = read("one\n$ run x\n$ ls\ntwo", 5, false);
+        assert_eq!((flat(&shown).as_str(), p.lines()), ("one\n", ["run x".into(), "ls".into()].into()));
+        p.refuse("run x", "there is no x".into());
+        p.mend([Piece::Line("run y".into())].into());
+        assert_eq!(flat(&p.rest()), "<run y><ls>two\n");
         let (mut p, _) = read(said, 5, false);
         p.mend(Vec::new());
         assert_eq!((flat(&p.rest()).as_str(), p.all().1.len()), ("notetwo\nthree\n", 0));

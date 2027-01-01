@@ -9,6 +9,12 @@ ask how do I copy a disk to the stick?
 
 He answers in your language and puts the command for it into the line. `Enter` runs it, `Escape` takes it away.
 
+He also gets things started. He looks for the file himself:
+
+```sh
+ask start giana sisters
+```
+
 ### What he needs
 
 His words come from a language model on a computer of yours at home, for example with Ollama, llama.cpp or vLLM. Without one he stays silent, and everything else works.
@@ -40,8 +46,8 @@ ssh ADDRESS 'ask setup key' < key.txt
 `Escape` or `Ctrl` + `C` stops an answer.
 
 !!! warning
-    He can be wrong. Read a command before you press `Enter`.
+    He can be wrong. Read a command before you press `Enter`. A line that begins with `!` is from Flyback itself: it says what would be lost.
 
 ### What he gets to know
 
-Your question, the talk, the names of your sticks, shares and apps, and with `ask why` the last command and its output. It goes to your own computer and nowhere else: addresses in the internet are refused. [All of it](docs:stan.md)
+Your question, the talk, the names of your sticks, shares and apps, with `ask why` the last command and its output, and what he looks at: names of files and games, sometimes the text of a file. Files called like a key or a password stay shut to him. It goes to your own computer and nowhere else: addresses in the internet are refused. [All of it](docs:stan.md)

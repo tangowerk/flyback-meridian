@@ -2382,6 +2382,70 @@ async fn first_disks(all: Vec<Found>) -> Vec<Found> {
     games.into_iter().map(|(_, f)| f).collect()
 }
 
+/// What `run` means by a name.
+pub(crate) async fn runs(ctx: &Ctx, name: &str) -> Res<Found> {
+    let is_game = |k: Kind| matches!(k, Kind::Game | Kind::State);
+    let whole = ctx.whole(name);
+    Ok(match ctx.look(&whole).await? {
+        // The folder of a machine may have the name of its app.
+        Some(f) if is_game(f.entry.kind) || name.contains('/') => f,
+        other => {
+            // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures, on the card before the sticks and shares.
+            let start = path::name(&whole);
+            let mut games = beginning(ctx, vec![path::parent(&whole).into()], start, false).await?;
+            if games.is_empty() && !name.contains('/') {
+                games = beginning(ctx, vec![APPS.into()], start, false).await.unwrap_or_default();
+                if !games.iter().any(|g| path::same(&g.entry.name, start)) {
+                    games.extend(beginning(ctx, GAMES.map(String::from).into(), start, true).await?);
+                    if games.is_empty() {
+                        let on = |other: &String| GAMES.map(|folder| format!("{other}{folder}"));
+                        games = beginning(ctx, others(ctx).await.iter().flat_map(on).collect(), start, true).await?;
+                    }
+                } else {
+                    games.retain(|g| path::same(&g.entry.name, start));
+                }
+            }
+            match games.len() {
+                0 if other.is_none() && !name.contains('/') => return Err(format!("run: no game, app, song or picture begins with {name}")),
+                0 => other.ok_or_else(|| says(&whole, &Fault::NotFound))?,
+                1 => games.remove(0),
+                n => return Err(format!("{name}: {n} names start like this")),
+            }
+        }
+    })
+}
+
+/// What could be meant by a name that nothing has: whole paths, the best first.
+pub(crate) async fn nearest(ctx: &Ctx, name: &str) -> Vec<String> {
+    const MOST: usize = 5;
+    let words: Vec<String> = name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 1).map(String::from).collect();
+    let mut best: Vec<(usize, String)> = Vec::new();
+    let mut folders: Vec<String> = GAMES.iter().chain(&[APPS, path::HOME]).map(|f| String::from(*f)).collect();
+    let (mut looked, mut far) = (0, others(ctx).await);
+    while looked < 1000 && let Some(folder) = folders.pop() {
+        looked += 1;
+        for e in ctx.list(&folder).await.unwrap_or_default() {
+            let low = e.name.to_lowercase();
+            // Whole words count for more than letters somewhere, and short names for more than long ones.
+            let n = words.iter().filter(|w| low.contains(w.as_str())).count();
+            if n > 0 && !path::is_hidden(&e.name) {
+                let score = n * 1000 + 200 * usize::from(words.iter().any(|w| low.starts_with(w.as_str()))) + 200usize.saturating_sub(low.len());
+                best.push((score, path::join(&folder, &e.name)));
+                best.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                best.truncate(MOST);
+            }
+            if e.kind == Kind::Folder && folders.len() < 1000 {
+                folders.push(path::join(&folder, &e.name));
+            }
+        }
+        // What is here comes first: a share may take its time.
+        if folders.is_empty() && best.is_empty() {
+            folders.extend(far.drain(..).flat_map(|other| GAMES.map(|f| format!("{other}{f}"))));
+        }
+    }
+    best.into_iter().map(|b| b.1).collect()
+}
+
 async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
     // A box for the same reason as below.
     if args.words.len() > 1
@@ -2392,36 +2456,7 @@ async fn start(ctx: &Ctx, args: Args, input: Option<Input>) -> Res<Input> {
     let is_game = |k: Kind| matches!(k, Kind::Game | Kind::State);
     let found = match args.name() {
         None => piped("run", input).await?.into_iter().find(|f| is_game(f.entry.kind)).ok_or_else(|| format!("run: what? {}", args.usage()))?,
-        Some(name) => {
-            let whole = ctx.whole(&name);
-            match ctx.look(&whole).await? {
-                // The folder of a machine may have the name of its app.
-                Some(f) if is_game(f.entry.kind) || name.contains('/') => f,
-                other => {
-                    // The start of a name is enough if only one has it: here, or else an app or anywhere below the games, songs and pictures, on the card before the sticks and shares.
-                    let start = path::name(&whole);
-                    let mut games = beginning(ctx, vec![path::parent(&whole).into()], start, false).await?;
-                    if games.is_empty() && !name.contains('/') {
-                        games = beginning(ctx, vec![APPS.into()], start, false).await.unwrap_or_default();
-                        if !games.iter().any(|g| path::same(&g.entry.name, start)) {
-                            games.extend(beginning(ctx, GAMES.map(String::from).into(), start, true).await?);
-                            if games.is_empty() {
-                                let on = |other: &String| GAMES.map(|folder| format!("{other}{folder}"));
-                                games = beginning(ctx, others(ctx).await.iter().flat_map(on).collect(), start, true).await?;
-                            }
-                        } else {
-                            games.retain(|g| path::same(&g.entry.name, start));
-                        }
-                    }
-                    match games.len() {
-                        0 if other.is_none() && !name.contains('/') => return Err(format!("run: no game, app, song or picture begins with {name}")),
-                        0 => other.ok_or_else(|| says(&whole, &Fault::NotFound))?,
-                        1 => games.remove(0),
-                        n => return Err(format!("{name}: {n} names start like this")),
-                    }
-                }
-            }
-        }
+        Some(name) => runs(ctx, &name).await?,
     };
     if crate::story::is_one(&found) {
         // Not in this one: a command within a command would take its room on the stack as well.

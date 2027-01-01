@@ -47,12 +47,22 @@ As a word of the line (`ask setup key abc`) it isn't taken, because it would sta
 
 Escape or Ctrl+C stops an answer. He answers in the language of the question.
 
-The commands that he names come into the line when he is done, one after the other: Enter runs one, Escape takes them away. He runs nothing himself. Flyback looks at each before you see it: whether there is such a command, with these options, and the folders it names. If not, he has to think again.
-That doesn't make it right. Read before you press Enter; where something is lost for good Flyback asks, as always.
+```
+/ ask start giana sisters for me
+Stan looks: find /games -name "*giana*"
+That one cost me half the nights of a summer. It is in your C64 games.
+  run /games/C64/GIANA.CRT
+```
+
+What changes nothing he looks at himself, without a question: names of files and games, room, settings, the help. A dim line says what it was. Flyback decides what only looks: `ls`, `find`, `df`, `cat`, `grep` and the like, and never anything that writes, starts something or goes into the network.
+He gets at most 6,000 bytes of what such a command says, and nothing out of files whose names say that they are secret (`*.key`, `*password*`, `id_ed25519` ...), nor out of `/system`.
+
+All other commands come into the line when he is done, one after the other: Enter runs one, Escape takes them away. In the talk they stand below his answer, and Enter alone runs the first one. Flyback looks at each before you see it: whether there is such a command, with these options, and whether the game, the files and the folders are there. If not, he gets the nearest names and has to think again.
+That doesn't make it right. Read before you press Enter. Where something would be lost Flyback says so itself, in a line that begins with `!`; then Enter in the talk only puts the command into the line.
 
 ## What goes where
 
-- The computer with the model gets your question, the talk, what he looked up, the version of Flyback, the folder you are in, the names of sticks, shares, apps and settings and the game in front; with `ask why` also the last command and what it said. Files only if their text was printed by that command.
+- The computer with the model gets your question, the talk, what he looked up, the version of Flyback, the folder you are in, the names of sticks, shares, apps and settings and the game in front; with `ask why` also the last command and what it said. And what the commands said with which he has looked at something, as names of files; the text of a file if he has looked into it.
 - Only a computer at home is asked. Key and talk go there over plain http, which anybody in between can read; that is why an address out there is refused.
 - Address and key are in `/system/stan` on the card. Neither the shell nor SFTP shows that file, and the program that talks with the model doesn't get to see them either. Whoever has the card can read it. Another address forgets the key.
 - The talk is in `/home/.stan`, the last 12 questions of it. `ask new` empties it.
