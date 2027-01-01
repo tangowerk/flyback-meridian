@@ -82,6 +82,7 @@ enum Screen {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asked {
     Nothing,
+    Layout,
     Notes,
     Time,
     Note,
@@ -466,6 +467,8 @@ impl Machine for Weather {
         }
         let (asked, wish) = if !self.read {
             (Asked::Notes, Wish::Notes)
+        } else if self.desk.screen == Screen::Search && self.desk.entry.layout.is_none() {
+            (Asked::Layout, Wish::Layout)
         } else if !self.timed || self.desk.pictures.is_multiple_of(LOOK) {
             (Asked::Time, Wish::Time)
         } else if self.desk.settle == 1 || self.over && self.desk.settle > 0 {
@@ -503,6 +506,7 @@ impl Machine for Weather {
                 }
                 self.timed = true;
             }
+            Asked::Layout => self.desk.entry.layout = Some(if let Told::Layout(layout) = answer { *layout } else { Default::default() }),
             Asked::Call => self.caller.told(answer),
             Asked::Note | Asked::Nothing => {}
         }

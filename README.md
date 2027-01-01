@@ -27,7 +27,7 @@ It is for people who still have a CRT TV set, or like a small computer that does
 
 - A Raspberry Pi 4 Model B with 2 GB or more, and an SD card. Other models don't work.
 - For a CRT: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Else a display with HDMI.
-- A USB keyboard, German or US. For games and menus a [controller](docs/controller.md) or a wireless remote will do.
+- A USB keyboard: German, US, British, French, Italian or Spanish. For games and menus a [controller](docs/controller.md) or a wireless remote will do.
 - Ethernet for all that has to do with the network. There is no Wi-Fi.
 - For the C64, the Amiga, the Macintosh, the Neo Geo and the Vectrex their system ROMs, for the Macintosh a system, too, and for the PC a DOS. They are not included, and neither are games, except some free ones for the Vectrex. A NES needs nothing.
 

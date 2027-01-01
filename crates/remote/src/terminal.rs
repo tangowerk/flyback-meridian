@@ -1,7 +1,7 @@
 //! What a terminal sends, as keys.
 
-use alloc::{vec, vec::Vec};
-use flyback_shell::Key;
+use alloc::{string::String, vec, vec::Vec};
+use flyback_shell::{Key, MOST_PASTED};
 
 /// A key, and what is held besides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,16 +12,32 @@ pub struct Press {
     pub alt: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Came {
+    Press(Press),
+    /// Not typed, but from the clipboard of the PC, with line ends as they are here.
+    Paste(String),
+}
+
 /// Escape alone, if nothing follows so soon.
 const ALONE_US: u64 = 50_000;
 /// No sequence is longer.
 const LONGEST: usize = 24;
+/// Around what is pasted, once a terminal was asked for it (`?2004h`).
+const PASTE: &[u8] = b"\x1b[200~";
+const PASTED: &[u8] = b"\x1b[201~";
+/// The end of it can't be so late, or nobody could type any more.
+const LATE_US: u64 = 5_000_000;
 
 /// Bytes come in pieces of any size.
 #[derive(Default)]
 pub struct Decoder {
     /// Another computer has the keys: every one of them means something, also those the shell doesn't know.
     pub raw: bool,
+    /// Whoever has the keys wants to have what is pasted in one piece. Otherwise it comes as if it was typed.
+    pub whole: bool,
+    /// What came of it until now.
+    paste: Option<Vec<u8>>,
     /// What isn't complete.
     begun: Vec<u8>,
     since: u64,
@@ -33,25 +49,54 @@ fn plain(key: Key) -> Press {
     Press { key, shift: false, ctrl: false, alt: false }
 }
 
+/// As a text has it: a terminal sends a carriage return for each line, and nothing in it may be an order.
+fn text(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n").replace('\r', "\n");
+    text.chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect()
+}
+
 impl Decoder {
-    pub fn feed(&mut self, bytes: &[u8], now: u64) -> Vec<Press> {
+    pub fn feed(&mut self, bytes: &[u8], now: u64) -> Vec<Came> {
         let mut out = Vec::new();
         for &b in bytes {
-            self.begun.push(b);
             self.since = now;
+            if let Some(paste) = &mut self.paste {
+                paste.push(b);
+                if paste.ends_with(PASTED) {
+                    paste.truncate(paste.len() - PASTED.len());
+                    out.extend(self.pasted());
+                } else if paste.len() > MOST_PASTED + PASTED.len() {
+                    // Too much for everybody: enough of it stays to see that, and the end.
+                    paste.drain(MOST_PASTED + 1..=MOST_PASTED + 1);
+                }
+                continue;
+            }
+            self.begun.push(b);
+            if self.whole && self.begun == PASTE {
+                self.begun.clear();
+                self.paste = Some(Vec::new());
+                continue;
+            }
             while let Some((used, press)) = self.next() {
                 self.begun.drain(..used);
-                out.extend(press);
+                out.extend(press.map(Came::Press));
             }
         }
         out
     }
 
-    /// Call now and then: an Escape that nothing follows.
-    pub fn time(&mut self, now: u64) -> Option<Press> {
+    fn pasted(&mut self) -> Option<Came> {
+        self.paste.take().map(|p| Came::Paste(text(&p)))
+    }
+
+    /// Call now and then: an Escape that nothing follows, or something pasted without an end.
+    pub fn time(&mut self, now: u64) -> Option<Came> {
+        if self.paste.is_some() && now >= self.since + LATE_US {
+            return self.pasted();
+        }
         if self.begun[..] == *b"\x1b" && now >= self.since + ALONE_US {
             self.begun.clear();
-            return Some(plain(Key::Escape));
+            return Some(Came::Press(plain(Key::Escape)));
         }
         None
     }
@@ -145,13 +190,46 @@ impl Decoder {
 mod tests {
     use super::*;
 
+    fn presses(came: Vec<Came>) -> Vec<Press> {
+        came.into_iter().map(|c| if let Came::Press(p) = c { p } else { panic!("{c:?}") }).collect()
+    }
+
     fn keys(bytes: &[u8]) -> Vec<Key> {
-        let whole: Vec<Press> = Decoder::default().feed(bytes, 0);
+        let whole = Decoder::default().feed(bytes, 0);
         // In pieces it is the same.
         let mut d = Decoder::default();
-        let pieces: Vec<Press> = bytes.iter().flat_map(|b| d.feed(&[*b], 0)).collect();
+        let pieces: Vec<Came> = bytes.iter().flat_map(|b| d.feed(&[*b], 0)).collect();
         assert_eq!(whole, pieces);
-        whole.into_iter().map(|p| p.key).collect()
+        presses(whole).into_iter().map(|p| p.key).collect()
+    }
+
+    #[test]
+    fn what_is_pasted() {
+        let whole = || Decoder { whole: true, ..Decoder::default() };
+        let press = |c| Came::Press(plain(Key::Char(c)));
+        let bytes = "a\x1b[200~if x\r\tü\r\n\n\x1b[31m\x03\0\x1b[201~b".as_bytes();
+        let all = [press('a'), Came::Paste("if x\n\tü\n\n[31m".into()), press('b')];
+        assert_eq!(whole().feed(bytes, 0), all);
+        let mut d = whole();
+        assert_eq!(bytes.iter().flat_map(|b| d.feed(&[*b], 0)).collect::<Vec<_>>(), all);
+        // Who wants only keys gets them, without what is around them.
+        assert_eq!(keys(b"\x1b[200~a\rb\x1b[201~c"), [Key::Char('a'), Key::Enter, Key::Char('b'), Key::Char('c')]);
+        // It begins for one who wants it whole, and stays so.
+        let mut d = whole();
+        assert!(d.feed(b"\x1b[200~x\r", 0).is_empty());
+        d.whole = false;
+        assert_eq!(d.feed(b"y\x1b[201~z", 0), [Came::Paste("x\ny".into()), press('z')]);
+        // Without an end, and an end without a beginning.
+        let mut d = whole();
+        assert!(d.feed(b"\x1b[200~x\x1b", 10).is_empty() && d.time(1_000_000).is_none());
+        assert_eq!((d.time(6_000_000), d.time(7_000_000)), (Some(Came::Paste("x".into())), None));
+        assert_eq!(d.feed(b"\x1b[201~q", 0), [press('q')]);
+        // Far too much: not all of it is kept, but enough to know that it was.
+        let mut d = whole();
+        d.feed(PASTE, 0);
+        d.feed(&vec![b'x'; MOST_PASTED * 2], 0);
+        let [Came::Paste(text)] = &d.feed(PASTED, 0)[..] else { panic!() };
+        assert!(text.len() > MOST_PASTED && text.len() < MOST_PASTED + 100);
     }
 
     #[test]
@@ -166,14 +244,14 @@ mod tests {
         // Unknown ones, damaged letters and answers of the terminal say nothing.
         assert_eq!(keys(b"\x1b[24~\x1b[?1;2c\xffx\xc3(y\x00"), [Key::Char('x'), Key::Char('('), Key::Char('y')]);
         assert_eq!(keys(&[b"\x1b[".as_slice(), &[b'1'; 100], b"xz"].concat()).last(), Some(&Key::Char('z')));
-        assert_eq!(Decoder::default().feed(b"\x1b[1;2A", 0), [Press { key: Key::Up { shift: true }, shift: true, ctrl: false, alt: false }]);
+        assert_eq!(Decoder::default().feed(b"\x1b[1;2A", 0), [Came::Press(Press { key: Key::Up { shift: true }, shift: true, ctrl: false, alt: false })]);
     }
 
     #[test]
     fn all_keys_for_another_computer() {
         let raw = |bytes: &[u8]| {
             let mut d = Decoder { raw: true, ..Decoder::default() };
-            bytes.iter().flat_map(|b| d.feed(&[*b], 0)).collect::<Vec<_>>()
+            presses(bytes.iter().flat_map(|b| d.feed(&[*b], 0)).collect())
         };
         let all = |bytes| raw(bytes).into_iter().map(|p| p.key).collect::<Vec<_>>();
         assert_eq!(all(b"\x1bOP\x1bOS\x1b[15~\x1b[17~\x1b[20~\x1b[21~\x1b[23~\x1b[24~"), [1, 4, 5, 6, 9, 10, 11, 12].map(Key::F));
@@ -186,7 +264,7 @@ mod tests {
     fn escape_alone() {
         let mut d = Decoder::default();
         assert!(d.feed(b"\x1b", 10).is_empty() && d.time(20).is_none());
-        assert_eq!((d.time(60_000), d.time(200_000)), (Some(plain(Key::Escape)), None));
-        assert_eq!(d.feed(b"\x1bx", 0), [plain(Key::Escape), plain(Key::Char('x'))]);
+        assert_eq!((d.time(60_000), d.time(200_000)), (Some(Came::Press(plain(Key::Escape))), None));
+        assert_eq!(presses(d.feed(b"\x1bx", 0)), [plain(Key::Escape), plain(Key::Char('x'))]);
     }
 }

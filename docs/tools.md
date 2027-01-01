@@ -56,6 +56,7 @@ musl with zig, glibc with gcc, and the same file runs on a Raspberry Pi with Lin
 A call that Flyback doesn't know fails with `ENOSYS`.
 
 - **Memory.** All programs that run at one time share 80 MB, at most eight of them. On a Pi with 1 GB they and a [recording](record.md) can't be at once.
+  `sysinfo` says how much there is and how much is free.
 - **Files** are kept in memory while they are open, up to 16 MB of them, and come to the card with `fclose` or at the end: either all of the new file or the old one, also if somebody pulls the plug.
   Larger ones are read and written in pieces, in order.
 - The last 16 MB of the card stay free for Flyback: before that writing fails with `ENOSPC`, "the card is full".
@@ -129,6 +130,7 @@ tcc life.c -lcurses -o /home/life
 
 It needs about a fifth of a second for `hello.c` on a Pi 4. It hardly optimizes: of our two trials one was as fast as from a large compiler, the other a fifth slower. Everything on this page holds for them. `tcc -run` isn't possible here: no program may make code and run it by itself. `n++` and `n += 1`
 on an `_Atomic` variable aren't atomic in it, `atomic_fetch_add` is.
+If a file is too much for it, it names the file and the line: `big.c:17: error: memory full: 12 of 80 MB are free, 65 are needed at once`.
 
 ## Trouble
 

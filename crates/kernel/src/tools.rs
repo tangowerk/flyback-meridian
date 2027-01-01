@@ -140,6 +140,10 @@ impl Host for Room {
         UNITS - USED.load(Relaxed)
     }
 
+    fn all(&self) -> usize {
+        UNITS
+    }
+
     fn bytes(&mut self, unit: u16) -> &mut [u8] {
         // SAFETY: RAM that is only this tool's, which stands still.
         unsafe { core::slice::from_raw_parts_mut(at(unit as usize) as *mut u8, UNIT) }

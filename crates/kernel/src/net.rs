@@ -325,7 +325,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         }
         osd.clock = ota.clock();
         osd.flyback.make.on_trial = ota.on_trial();
-        if osd.flyback.off.is_leaving() {
+        if osd.is_leaving() && front.remote.say_goodbye(time::micros()) {
+            osd.told = true;
             // Whoever is still connected hears that it is over.
             for (_, socket) in sockets.iter_mut() {
                 if let smoltcp::socket::Socket::Tcp(socket) = socket {

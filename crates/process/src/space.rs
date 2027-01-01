@@ -230,8 +230,13 @@ impl Space {
     /// Whether so many places more could all be used, beside those that it may use already but hasn't yet. Without this question a program would hear of it
     /// only when it is too late for it.
     fn has_room(&self, host: &dyn Host, places: usize) -> bool {
-        let promised = |all: &[Page]| all.iter().filter(|p| p.mine && p.unit.is_none() && p.rights.write).count();
-        places + promised(&self.pages[..MAPS.end]) <= host.room()
+        places <= self.room(host)
+    }
+
+    /// Units that it could still order.
+    pub fn room(&self, host: &dyn Host) -> usize {
+        let promised = self.pages[..MAPS.end].iter().filter(|p| p.mine && p.unit.is_none() && p.rights.write).count();
+        host.room().saturating_sub(promised)
     }
 
     /// Whole places of the memory that a tool may order as it likes.

@@ -22,6 +22,8 @@ pub const ENCRYPTS: u32 = 0x40;
 pub const READS: u32 = 0x0012_0089;
 pub const WRITES: u32 = 0x0012_0196;
 pub const MOVES: u32 = 0x0011_0080;
+/// To write, and then to give it its name.
+pub const WRITES_AND_MOVES: u32 = WRITES | MOVES;
 /// Others may do with it: read, everything.
 pub const SHARE_READ: u32 = 1;
 pub const SHARE_ALL: u32 = 7;

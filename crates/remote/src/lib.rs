@@ -28,7 +28,7 @@ use flyback_home::{Door, Known, World};
 use flyback_record::{Answer, Ask};
 use flyback_shell::{Key, Shell};
 use store::Store;
-use terminal::Decoder;
+use terminal::{Came, Decoder};
 use queue::Queue;
 use view::View;
 
@@ -43,6 +43,8 @@ pub const PORT: u16 = 22;
 pub const LINES: usize = 4;
 /// So long to come in.
 const LATE_US: u64 = 30_000_000;
+/// A PC that says nothing any more doesn't hold up a restart.
+const GOODBYE_US: u64 = 150_000;
 /// Least time between two pictures of the transcript.
 const PICTURE_US: u64 = 25_000;
 /// So long the shell may wait for somebody's answer before a line that has to wait for that, too, is sent back.
@@ -81,6 +83,8 @@ pub struct Remote {
     lines: [Option<Line>; LINES],
     /// Those who still have to say something, and then go.
     leaving: [bool; LINES],
+    /// Since when the device is about to go off.
+    goodbye: Option<u64>,
     terminal: Option<Terminal>,
     /// The connection whose line the shell runs.
     command: Option<usize>,
@@ -335,6 +339,15 @@ impl Remote {
         }
     }
 
+    /// The device goes off: whoever has the shell gets their terminal back as it was. True once the connections may be closed.
+    pub fn say_goodbye(&mut self, now: u64) -> bool {
+        if let Some(i) = self.terminal.as_ref().map(|t| t.line) {
+            self.dismiss(i, "Flyback goes off, or starts anew.");
+        }
+        let since = *self.goodbye.get_or_insert(now);
+        now > since + GOODBYE_US || self.lines.iter().zip(self.leaving).all(|(l, leaving)| l.is_none() || !leaving)
+    }
+
     fn dismiss(&mut self, i: usize, why: &str) {
         let shown = self.terminal.as_ref().is_some_and(|t| t.line == i);
         if shown {
@@ -438,12 +451,21 @@ impl Remote {
             return;
         };
         let input = core::mem::take(&mut line.input);
-        t.decoder.raw = shell.is_calling();
-        let mut presses = t.decoder.feed(&input, now);
-        presses.extend(t.decoder.time(now));
+        (t.decoder.raw, t.decoder.whole) = (shell.is_calling(), shell.takes_pasted());
+        let mut all = t.decoder.feed(&input, now);
+        all.extend(t.decoder.time(now));
         let mut leaves = false;
-        self.used |= !presses.is_empty();
-        for p in presses {
+        self.used |= !all.is_empty();
+        for came in all {
+            let p = match came {
+                Came::Press(p) => p,
+                Came::Paste(text) => {
+                    if !asked {
+                        shell.paste_text(&text);
+                    }
+                    continue;
+                }
+            };
             if asked && p.key != Key::Ctrl('c') {
                 continue;
             }

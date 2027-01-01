@@ -101,6 +101,7 @@ impl Air {
             let Some(wish) = self.app.wants() else { continue };
             let told = match wish {
                 Wish::Notes => Told::Notes(self.notes.clone()),
+                Wish::Layout => Told::Layout(Default::default()),
                 Wish::Note(text) => {
                     self.notes = text;
                     Told::Written

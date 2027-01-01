@@ -81,7 +81,7 @@ mod crew {
     pub use flyback_app::{Alone, Chip, Crew, DRAWS, Draw, Job};
 }
 mod input {
-    pub use flyback_app::{Input, Keys, Mouse, Pad};
+    pub use flyback_app::{Input, Keys, Layout, Mouse, Pad, with_accent};
 }
 mod wish {
     pub use flyback_app::{Calling, DATA, JOURNAL, MOST, MOST_ENDINGS, MOST_FROM, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};

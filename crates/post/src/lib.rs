@@ -146,14 +146,12 @@ impl Memory {
 }
 
 /// What the keyboard, mouse or remote is for people.
-pub fn functions(keyboard: bool, mouse: bool, us: bool) -> &'static str {
-    match (keyboard, mouse, us) {
-        (true, false, false) => "keyboard (German)",
-        (true, false, true) => "keyboard (US)",
-        (true, true, false) => "keyboard (German), mouse",
-        (true, true, true) => "keyboard (US), mouse",
-        (false, true, _) => "mouse",
-        (false, false, _) => "remote",
+pub fn functions(keyboard: bool, mouse: bool, layout: &str) -> String {
+    match (keyboard, mouse) {
+        (true, false) => format!("keyboard ({layout})"),
+        (true, true) => format!("keyboard ({layout}), mouse"),
+        (false, true) => "mouse".into(),
+        (false, false) => "remote".into(),
     }
 }
 
@@ -161,16 +159,16 @@ pub fn functions(keyboard: bool, mouse: bool, us: bool) -> &'static str {
 pub const AWAY: &str = "paired, not connected";
 
 /// A keyboard or mouse by radio, with maker and product if they are known. Never what it calls itself: many have the name of their owner in it, and everybody sees this.
-pub fn by_radio(keyboard: bool, mouse: bool, (vendor, product): (u16, u16), here: bool, us: bool) -> Row {
+pub fn by_radio(keyboard: bool, mouse: bool, (vendor, product): (u16, u16), here: bool, layout: &str) -> Row {
     let mut name = String::from(if keyboard { "Keyboard" } else { "Mouse" });
     if vendor != 0 {
         name += &format!(" {vendor:04x}:{product:04x}");
     }
     let (words, short) = match here {
-        true => (functions(keyboard, mouse, us), if keyboard { "keyboard" } else { "mouse" }),
-        false => (AWAY, "paired"),
+        true => (functions(keyboard, mouse, layout), if keyboard { "keyboard" } else { "mouse" }),
+        false => (AWAY.into(), "paired"),
     };
-    Row::hand(Link::Bluetooth, name, words.into(), short)
+    Row::hand(Link::Bluetooth, name, words, short)
 }
 
 #[cfg(test)]
@@ -218,22 +216,22 @@ mod tests {
 
     #[test]
     fn says_what_a_device_does() {
-        assert_eq!(functions(true, true, false), "keyboard (German), mouse");
-        assert_eq!(functions(true, false, true), "keyboard (US)");
-        assert_eq!(functions(false, true, false), "mouse");
-        assert_eq!(functions(false, false, false), "remote");
+        assert_eq!(functions(true, true, "German"), "keyboard (German), mouse");
+        assert_eq!(functions(true, false, "US"), "keyboard (US)");
+        assert_eq!(functions(false, true, "US"), "mouse");
+        assert_eq!(functions(false, false, "US"), "remote");
     }
 
     #[test]
     fn keyboards_by_radio() {
-        assert_eq!(by_radio(true, false, (0x4C, 0x321), true, false).log(), "Bluetooth | Keyboard 004c:0321 | keyboard (German)");
-        assert_eq!(by_radio(true, true, (0x4C, 0x321), true, true).log(), "Bluetooth | Keyboard 004c:0321 | keyboard (US), mouse");
-        assert_eq!(by_radio(true, false, (0x4C, 0x321), false, false).log(), "Bluetooth | Keyboard 004c:0321 | paired, not connected");
-        assert_eq!(by_radio(true, false, (0, 0), false, false).log(), "Bluetooth | Keyboard | paired, not connected");
-        assert_eq!(by_radio(false, true, (1, 2), true, false).log(), "Bluetooth | Mouse 0001:0002 | mouse");
+        assert_eq!(by_radio(true, false, (0x4C, 0x321), true, "German").log(), "Bluetooth | Keyboard 004c:0321 | keyboard (German)");
+        assert_eq!(by_radio(true, true, (0x4C, 0x321), true, "US").log(), "Bluetooth | Keyboard 004c:0321 | keyboard (US), mouse");
+        assert_eq!(by_radio(true, false, (0x4C, 0x321), false, "US").log(), "Bluetooth | Keyboard 004c:0321 | paired, not connected");
+        assert_eq!(by_radio(true, false, (0, 0), false, "US").log(), "Bluetooth | Keyboard | paired, not connected");
+        assert_eq!(by_radio(false, true, (1, 2), true, "German").log(), "Bluetooth | Mouse 0001:0002 | mouse");
         // On a television in 40 columns, and with others.
         for (width, most) in [(71, 9), (31, 9), (31, 3), (71, 3)] {
-            let mut rows = [(); 3].map(|()| by_radio(true, false, (0x4C, 0x321), false, false));
+            let mut rows = [(); 3].map(|()| by_radio(true, false, (0x4C, 0x321), false, "US"));
             let all = section(&mut rows, width, most);
             assert!(all.len() == 3 && all.iter().all(|(text, good)| *good && text.contains("Keyboard") && text.lines().all(|l| len(l) <= width)), "{all:?}");
         }

@@ -253,6 +253,42 @@ fn into_a_question() {
     assert!(d.last().ends_with("<one>"), "{}", d.last());
 }
 
+/// From the clipboard of a PC: nothing runs before Enter, also with a line end behind it.
+#[test]
+fn from_a_terminal() {
+    let mut d = desk();
+    d.run("echo mine | clip");
+    d.shell.paste_text("echo one\necho two\n");
+    d.settle();
+    assert_eq!(d.typing(), "echo one\necho two");
+    d.press(ENTER);
+    assert_eq!((d.last().as_str(), d.clip().trim()), ("one\ntwo", "mine"));
+    d.shell.paste_text(&"x".repeat(5000));
+    d.settle();
+    assert!(d.typing().is_empty() && d.last().contains("Too long for the line. edit"), "{}", d.last());
+    // A command that reads lines gets one after the other, and what is left runs only with Enter.
+    d.run("read name; read more; echo \"$more, $name\"");
+    d.shell.paste_text("1 a\n2\tb\necho c\necho d\n");
+    d.settle();
+    assert_eq!((d.last().lines().last(), d.typing()), (Some("2 b, 1 a"), "echo c\necho d"));
+    d.press(ENTER);
+    assert_eq!(d.last(), "c\nd");
+    d.run("for i in $(seq 300); do read line; echo $line; done > /home/lines.txt");
+    d.shell.paste_text(&"a line\n".repeat(300));
+    d.settle();
+    d.run("wc -l < /home/lines.txt");
+    assert_eq!(d.last().trim(), "300");
+    // Ctrl+C is the end of all of it.
+    d.run("read name; sleep 100");
+    d.shell.paste_text("a\necho b\n");
+    d.turn();
+    d.shell.key(CTRL, true);
+    d.press(C);
+    d.shell.key(CTRL, false);
+    d.settle();
+    assert_eq!(d.typing(), "");
+}
+
 #[test]
 fn into_a_text() {
     let mut d = desk();

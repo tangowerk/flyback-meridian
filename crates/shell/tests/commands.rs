@@ -1822,12 +1822,12 @@ fn a_zip_that_wants_harm() {
     assert!(!d.world.has("/home/b.txt.new~"));
 }
 
-/// The first start with a keyboard asks which one it is. With keys that are the same on both, or a pad; and nobody has to answer.
+/// The first start with a keyboard asks which one it is. With keys that are the same on all of them, or a pad; and nobody has to answer.
 #[test]
 fn asks_for_the_keyboard() {
     let desk = || {
         let mut w = Fake::new();
-        w.values.insert("keyboard", Setting { value: 1, min: 1, max: 2, words: &[] });
+        w.values.insert("keyboard", Setting { value: 1, min: 1, max: 6, words: &[] });
         let mut d = Desk::new(w, "/", 40);
         d.shell.ask_keyboard();
         d.settle();
@@ -1838,18 +1838,23 @@ fn asks_for_the_keyboard() {
     let mut d = desk();
     d.push(Button::Ok);
     d.settle();
-    assert_eq!((d.world.values["keyboard"].value, d.last().contains("keyboard US makes it a US one")), (1, true), "{}", d.last());
+    assert_eq!((d.world.values["keyboard"].value, d.last().contains("The German one. keyboard ask asks again.")), (1, true), "{}", d.last());
     // To the right, then OK.
     let mut d = desk();
     d.push(Button::Right);
     d.push(Button::Ok);
     d.settle();
     assert_eq!(d.world.values["keyboard"].value, 2);
-    // By its letter, which is where it is on both.
+    // By its letter, which is where it is on all of them.
+    for (usage, value) in [(0x0A, 1), (0x18, 2), (0x05, 3), (0x09, 4), (0x0C, 5), (0x16, 6)] {
+        let mut d = desk();
+        d.press(usage);
+        d.settle();
+        assert_eq!(d.world.values["keyboard"].value, value);
+    }
     let mut d = desk();
     d.press(0x18);
     d.settle();
-    assert_eq!(d.world.values["keyboard"].value, 2);
     assert!(!d.shell.is_busy());
     // Another line instead, Back, and a line from the network: all of them go on, and nothing was said about the keyboard.
     let mut d = desk();
