@@ -71,6 +71,20 @@ fn a_network_is_joined_and_kept() {
     assert_eq!((d.run("wifi off"), d.world.values["wifi"].value), ("Wi-Fi is off".into(), 0));
 }
 
+/// Its password is another one now: whoever only hears that it doesn't fit has nowhere to type the new one.
+#[test]
+fn a_kept_password_that_is_wrong_can_be_replaced() {
+    let mut d = desk();
+    d.world.door.wifi.keep("Light House", "the old one");
+    line(&mut d, "wifi join Light House", 20);
+    d.world.door.wifi.works = true;
+    (0..20).for_each(|_| d.turn());
+    assert!(matches!(d.world.door.wifi.tune.take(), Some(Tune::Join(_))));
+    d.world.door.wifi.why = Some(("Light House".into(), "it doesn't let us in".into()));
+    d.settle();
+    assert!(d.last().contains("it doesn't let us in") && d.last().contains("after wifi remove it asks"), "{}", d.last());
+}
+
 #[test]
 fn what_does_not_work_is_said() {
     let mut d = desk();
@@ -91,6 +105,23 @@ fn what_does_not_work_is_said() {
     d.settle();
     assert!(d.last().contains("wifi: Wi-Fi needs a file"), "{}", d.last());
     assert!(d.run("wifi remove").contains("wifi [on|off|scan|join [name]|remove name]"), "{}", d.last());
+}
+
+/// The files of the chip came after somebody had switched it on: then `wifi on` looks for them once more.
+#[test]
+fn on_tries_once_more_what_did_not_work() {
+    let mut d = desk();
+    d.run("wifi on");
+    for text in ["wifi on", "wifi scan"] {
+        d.world.door.wifi.state = "needs a file from the maker of the radio's chip: x, see help wifi".into();
+        line(&mut d, text, 20);
+        // So the radio hears of it.
+        assert!(d.world.door.wifi.state.is_empty() && d.world.values["wifi"].value == 1, "{text}");
+        for (key, down) in [(0xE0, true), (0x06, true), (0x06, false), (0xE0, false)] {
+            d.shell.key(key, down);
+        }
+        d.settle();
+    }
 }
 
 #[test]

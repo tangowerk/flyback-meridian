@@ -104,3 +104,40 @@ fn both(cartridge: &[u8], (at, says): (usize, u16), counter: usize, each: u32) {
     run(&mut e, 3, None);
     assert!(e.save_state() == later);
 }
+
+/// The large chips have the memory with the battery in themselves, and they aren't there before their program is: what was kept has to wait for that.
+#[test]
+fn a_chip_keeps_what_its_battery_has() {
+    for ram in [0, 2] {
+        let mut rom = vec![0; 0x8000];
+        rom[..7].copy_from_slice(&[0x78, 0xAF, 1, 0, 0x60, 0x80, 0xFA]); // sei / lda 600001 / bra
+        rom[0x7FBF] = 1;
+        rom[0x7FC0..0x7FD5].copy_from_slice(b"A GAME OF OUR OWN    ");
+        rom[0x7FD5..0x7FDA].copy_from_slice(&[0x30, 0xF6, 9, ram, 1]);
+        rom[0x7FDC..0x7FE0].copy_from_slice(&[0xCB, 0xED, 0x34, 0x12]);
+        rom[0x7FFC..0x7FFE].copy_from_slice(&[0, 0x80]);
+        // The one program writes 1234 to its memory and stops, the other one only stops.
+        let program = |code: &[u32]| {
+            let mut file = vec![0; 53_248];
+            code.iter().enumerate().for_each(|(i, op)| file[i * 3..][..3].copy_from_slice(&op.to_le_bytes()[..3]));
+            file
+        };
+        let (writes, stops) = (program(&[3 << 22 | 0x1234 << 6 | 15, 2 << 22 | 0x100 << 13 | 1 << 2]), program(&[2 << 22 | 0x100 << 13]));
+        let start = |changes: Option<&[u8]>, program: &[u8]| {
+            let known = |system| (system == System::Snes).then_some(Core::SNES);
+            let mut e = Emulator::load_known(known, System::Snes, &Game { name: "a.sfc", disks: &[&rom], first: 0, options: &[] }, &Roms::default(), 48_000, changes)?;
+            while let Some(Wish::Read { file, from, len }) = e.wants() {
+                assert_eq!(file, "/roms/snes/st011.rom");
+                e.told(&Told::Read(program[from as usize..][..len].to_vec()));
+            }
+            e.run_frame(&Input::default(), &mut Vec::new());
+            Ok::<_, flyback_emu::Error>(e)
+        };
+        let kept = start(None, &writes).unwrap().save_changes().expect("it has written");
+        let mut later = start(Some(&kept), &stops).expect("it starts again");
+        let state = later.save_state();
+        assert!(Emulator::changes_in(System::Snes, &state) == Some(&kept[..]), "{ram}: what was kept is lost");
+        // What isn't from this chip is refused, if later.
+        assert!(start(Some(&kept[1..]), &stops).is_err());
+    }
+}

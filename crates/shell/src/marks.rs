@@ -240,14 +240,23 @@ impl Shell {
             return;
         }
         if self.is_reading() {
-            while self.is_reading()
-                && let Some(c) = self.pasted.pop_front()
-            {
-                self.press(match c {
-                    '\n' => Key::Enter,
-                    '\t' => Key::Char(' '),
-                    c => Key::Char(c),
-                });
+            // At once as far as the next line end: letter by letter a long one would take seconds, in which nothing else happens here.
+            while self.is_reading() && !self.pasted.is_empty() {
+                let end = self.pasted.iter().position(|c| *c == '\n');
+                let mut line = self.pasted.drain(..end.unwrap_or(self.pasted.len()));
+                let start: String = line.by_ref().take(self.editor.room()).collect();
+                let is_cut = line.next().is_some();
+                drop(line);
+                if !start.is_empty() {
+                    self.put_in(&start, "");
+                }
+                if is_cut {
+                    self.answers.say(text::line(Ink::Normal, "Too long for one line: the rest of it isn't there."));
+                }
+                if end.is_some() {
+                    self.pasted.pop_front();
+                    self.press(Key::Enter);
+                }
             }
         } else if self.job.is_none() && self.waiting.is_empty() {
             let rest: String = core::mem::take(&mut self.pasted).into_iter().collect();

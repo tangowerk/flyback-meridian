@@ -41,6 +41,8 @@ async fn serve(bus: Bus, files: Files, desk: &Rc<RefCell<Desk>>) -> Result<core:
     desk.borrow_mut().tell(News::Ready(about));
     // When it goes into a network by itself, and how often that went wrong.
     let (mut next, mut tries) = (0, 0);
+    // How many didn't let us in since it was in one.
+    let mut refused = 0;
     loop {
         talk.hear().await?;
         while talk.send_next().await? {}
@@ -74,7 +76,7 @@ async fn serve(bus: Bus, files: Files, desk: &Rc<RefCell<Desk>>) -> Result<core:
             }
             None if !desk.borrow().is_up && talk.bus.now() >= next && !desk.borrow().known.is_empty() => {
                 scan(&mut talk).await?;
-                let to = choose(&desk.borrow());
+                let to = choose(&desk.borrow(), refused);
                 if to.is_none() {
                     (next, tries) = later(&talk, tries);
                 }
@@ -92,13 +94,14 @@ async fn serve(bus: Bus, files: Files, desk: &Rc<RefCell<Desk>>) -> Result<core:
                 let mut desk = desk.borrow_mut();
                 desk.up(true);
                 desk.tell(News::Joined(to.name.clone()));
-                tries = 0;
+                (tries, refused) = (0, 0);
             }
             Err(why) => {
                 // Or it goes on trying.
                 leave(&mut talk).await?;
                 desk.borrow_mut().tell(News::NotJoined(to.name.clone(), why));
                 (next, tries) = later(&talk, tries);
+                refused += 1;
             }
         }
     }
@@ -108,9 +111,11 @@ fn later(talk: &Talk, tries: usize) -> (u64, usize) {
     (talk.bus.now() + AGAIN_US[tries.min(AGAIN_US.len() - 1)], tries + 1)
 }
 
-/// The first of those that are known and here.
-fn choose(desk: &Desk) -> Option<Known> {
-    desk.known.iter().find(|k| desk.found.iter().any(|f| f.name == k.name && f.lock.is_ours() && (f.lock == Lock::Open) == k.password.is_empty())).cloned()
+/// The first of those that are known and here; after one that didn't let us in the next one, and then the first one again.
+fn choose(desk: &Desk, refused: usize) -> Option<Known> {
+    let is_here = |k: &&Known| desk.found.iter().any(|f| f.name == k.name && f.lock.is_ours() && (f.lock == Lock::Open) == k.password.is_empty());
+    let here = || desk.known.iter().filter(is_here);
+    here().nth(refused.checked_rem(here().count())?).cloned()
 }
 
 /// The network is gone, or we are out of it.

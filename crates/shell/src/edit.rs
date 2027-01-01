@@ -47,10 +47,15 @@ impl Editor {
         self.older = None;
     }
 
+    /// For so many letters more.
+    pub fn room(&self) -> usize {
+        LONGEST.saturating_sub(self.line.len())
+    }
+
     /// Where the cursor is, breaks and all. False: it would be too long, and nothing of it is there.
     pub fn paste(&mut self, text: &str) -> bool {
         let new = text.chars().count();
-        let fits = self.line.len() + new <= LONGEST;
+        let fits = new <= self.room();
         if fits {
             self.line.splice(self.cursor..self.cursor, text.chars());
             self.cursor += new;

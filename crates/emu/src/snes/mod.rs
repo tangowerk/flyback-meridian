@@ -19,6 +19,9 @@ const STATE: &[u8; 4] = b"LBS1";
 /// Of what the battery keeps.
 const BATTERY: &[u8; 4] = b"LBSB";
 
+/// Of the large chips, which have the memory with the battery themselves.
+const CHIP_MEMORY: usize = 4096;
+
 /// Places of `System::Snes.options()`.
 const REGION: usize = 0;
 const MOUSE: usize = 1;
@@ -34,6 +37,8 @@ struct Asks {
     others: &'static [&'static str],
     file: &'static str,
     data: Vec<u8>,
+    /// What its battery kept, if the memory for that is in the chip itself.
+    kept: Option<Vec<u8>>,
     /// A state that came meanwhile.
     state: Option<Vec<u8>>,
 }
@@ -93,16 +98,19 @@ impl Snes {
         let option = |i: usize| game.option(System::Snes, i);
         let region = [None, Some(Region::Ntsc), Some(Region::Pal)][option(REGION).min(2)];
         let mut core = Core::new(data, region).map_err(Error::Game)?;
-        let id = sum(data);
+        let (id, chip) = (sum(data), core.cart().header.chip);
+        let mut waits = None;
         if let Some(changes) = changes {
             let kept = state::open(changes, BATTERY, id).map_err(|_| Error::Changes)?;
-            if !core.set_battery(kept) {
+            if matches!(chip, Chip::St(_)) && kept.len() == CHIP_MEMORY {
+                waits = Some(kept.to_vec());
+            } else if !core.set_battery(kept) {
                 return Err(Error::Changes);
             }
         }
         let free = region.is_none().then(|| data.into());
-        let (chip, timed) = (core.cart().header.chip, !core.has_clock());
-        let asks = chip.file().map(|(file, size)| Asks { chip, others: if file == "dsp1b.rom" { &["dsp1.rom", "dsp1a.rom"] } else { &[] }, file, data: Vec::with_capacity(size), state: None });
+        let timed = !core.has_clock();
+        let asks = chip.file().map(|(file, size)| Asks { chip, others: if file == "dsp1b.rom" { &["dsp1.rom", "dsp1a.rom"] } else { &[] }, file, data: Vec::with_capacity(size), kept: waits, state: None });
         let progress = if asks.is_some() { Progress::Starting } else { Progress::Running };
         Ok(Self { core, progress, asks, program: None, id, free, mouse: option(MOUSE).checked_sub(1).map(|n| n & 1), timed, loaded: false, fetched: 0, rate: 0, waits: Vec::new(), resampler: Rate::new((SOUND, 1)) })
     }
@@ -120,6 +128,9 @@ impl Snes {
                 if self.core.set_program(&asks.data) {
                     self.program = Some(asks.data[..].into());
                     self.progress = Progress::Running;
+                    if let Some(kept) = &asks.kept {
+                        self.core.set_battery(kept);
+                    }
                     // One that doesn't fit is the same as none: there was nothing else that it could have been told.
                     if let Some(state) = self.asks.take().and_then(|a| a.state) {
                         _ = self.load_state(&state);
