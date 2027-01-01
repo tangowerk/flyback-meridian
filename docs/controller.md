@@ -19,6 +19,7 @@ pressed on the third.
 | NES | the first socket | the second one, where a game for the light gun has the gun |
 | Super Nintendo | the first socket | the second one. Where the mouse is, the controller of player 1 has the other one |
 | Vectrex | the first socket | the second one |
+| Atari 2600 | the left socket; with paddles the first one of a pair | the right socket; the second paddle |
 | PC | presses keys, see below | presses the same keys |
 
 *Joystick in port 2*, or *You are player 1* where there are no numbered ports, in the menu of a game swaps the two, for games that want it the other way round. It is for this
