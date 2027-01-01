@@ -9,9 +9,9 @@ use std::process::Command;
 use std::sync::mpsc;
 
 /// All that come with a kernel.
-const SHIPPED: [&str; 17] = ["a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "vectrex", "viewer", "weather"];
+const SHIPPED: [&str; 18] = ["a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "spectrum", "vectrex", "viewer", "weather"];
 /// These, and then the kernel.
-const ALL: [&str; 18] = ["a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "vectrex", "viewer", "weather", "kernel"];
+const ALL: [&str; 19] = ["a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "spectrum", "vectrex", "viewer", "weather", "kernel"];
 
 fn made(name: &str, build: u64) -> Vec<u8> {
     write(&Parts { name, title: "Test", version: "1", build, picture: &[], picture_size: (0, 0), licence: "", about: "", code: &[0; 64], constants: &[], data: &[], zeros: 0, entry: 0, makes_code: false, needs: 0, own: 0 }).unwrap()
@@ -27,7 +27,7 @@ impl Desk {
         std::fs::create_dir_all(folder.join("apps")).unwrap();
         std::fs::write(folder.join("key"), "07".repeat(32)).unwrap();
         std::fs::write(folder.join("kernel"), [7; 1000]).unwrap();
-        for app in ["a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "meridian", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "vectrex", "viewer", "weather"] {
+        for app in ["a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "meridian", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "spectrum", "vectrex", "viewer", "weather"] {
             std::fs::write(folder.join(format!("apps/{app}.app")), made(&app.to_uppercase(), 5)).unwrap();
         }
         Self(folder)
@@ -108,7 +108,7 @@ fn apps_come_before_the_kernel() {
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good, "{said}");
     // Those that come with each, and one that is there.
-    assert_eq!(sent(&told), ["a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "meridian", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "vectrex", "viewer", "weather", "kernel"], "{said}");
+    assert_eq!(sent(&told), ["a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "meridian", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "spectrum", "vectrex", "viewer", "weather", "kernel"], "{said}");
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --no-apps {address}"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
     // Until the next start only a kernel is wanted.
@@ -122,12 +122,12 @@ fn an_old_receiver_gets_them_after_it() {
     let (address, told) = receiver(1, "", false);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good, "{said}");
-    assert_eq!(sent(&told), ["kernel", "a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "vectrex", "viewer", "weather"], "{said}");
+    assert_eq!(sent(&told), ["kernel", "a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "spectrum", "vectrex", "viewer", "weather"], "{said}");
     // Its new kernel only stays with them: they come while it is on trial, and once.
     let (address, told) = receiver_that(true, 1, "", false);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good, "{said}");
-    assert_eq!(sent(&told), ["kernel", "a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "vectrex", "viewer", "weather"], "{said}");
+    assert_eq!(sent(&told), ["kernel", "a2600", "amiga", "badapple", "c64", "commands", "https", "mac", "neogeo", "nes", "pc", "player", "radio", "ringlet", "snes", "spectrum", "vectrex", "viewer", "weather"], "{said}");
     // Nobody waits for it: then that is said.
     let (address, told) = receiver(9, "", false);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address} --no-wait"));
@@ -168,12 +168,12 @@ fn a_kernel_without_its_apps_stays_here() {
     let (address, told) = receiver(0, " pc radio", true);
     let install = format!("install --key key --kernel kernel --apps apps {address}");
     let (good, said) = desk.run(&install);
-    assert!(!good && said.contains("neogeo is left out: receiver: ERROR no room for neogeo.app") && said.contains("would be missing: a2600, amiga, c64, commands, https, mac, neogeo, nes, player, ringlet, snes, vectrex, viewer, weather."), "{said}");
+    assert!(!good && said.contains("neogeo is left out: receiver: ERROR no room for neogeo.app") && said.contains("would be missing: a2600, amiga, c64, commands, https, mac, neogeo, nes, player, ringlet, snes, spectrum, vectrex, viewer, weather."), "{said}");
     assert!(sent(&told).is_empty());
     let (good, said) = desk.run(&install.replace("--apps apps", "--no-apps"));
-    assert!(good && sent(&told) == ["kernel"] && said.contains("not on the card: a2600, amiga, c64, commands, https, mac, neogeo, nes, player, ringlet, snes, vectrex, viewer, weather. They won't run"), "{said}");
+    assert!(good && sent(&told) == ["kernel"] && said.contains("not on the card: a2600, amiga, c64, commands, https, mac, neogeo, nes, player, ringlet, snes, spectrum, vectrex, viewer, weather. They won't run"), "{said}");
     // An older file of each is there: it still runs.
-    let (address, told) = receiver(0, " a2600 amiga badapple c64 commands https mac neogeo nes pc player radio ringlet snes vectrex viewer weather", true);
+    let (address, told) = receiver(0, " a2600 amiga badapple c64 commands https mac neogeo nes pc player radio ringlet snes spectrum vectrex viewer weather", true);
     let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
     // Nothing goes along at all, or not all of them: that is known before anything is sent.
@@ -213,10 +213,10 @@ fn packages_of_a_release() {
     assert!(good && sent(&told) == ["neogeo"], "{said}");
     // The kernel alone would leave somebody without them.
     let (good, said) = desk.run(&format!("send beam.update {address} --no-wait"));
-    assert!(!good && said.contains("would be missing: a2600, amiga, c64, commands, https, mac, neogeo, nes, pc, player, radio, ringlet, snes, vectrex, viewer, weather.") && sent(&told).is_empty(), "{said}");
+    assert!(!good && said.contains("would be missing: a2600, amiga, c64, commands, https, mac, neogeo, nes, pc, player, radio, ringlet, snes, spectrum, vectrex, viewer, weather.") && sent(&told).is_empty(), "{said}");
     let (good, said) = desk.run(&format!("send beam.update {address} --no-wait --no-apps"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
-    let (address, told) = receiver(0, " a2600 amiga badapple c64 commands https mac neogeo nes pc player radio ringlet snes vectrex viewer weather", false);
+    let (address, told) = receiver(0, " a2600 amiga badapple c64 commands https mac neogeo nes pc player radio ringlet snes spectrum vectrex viewer weather", false);
     let (good, said) = desk.run(&format!("send beam.update {address}"));
     assert!(good && sent(&told) == ["kernel"], "{said}");
     // An app alone, to one that doesn't know them.

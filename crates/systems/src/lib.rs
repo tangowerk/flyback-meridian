@@ -783,7 +783,7 @@ systems! {
         options: &[
             // By the file, or its name: "(128K)". A snapshot is always of the one it was made on.
             Choice { name: "model", values: &["auto", "48k", "128k"], standard: 0 },
-            // Of the first controller. A Kempston for a program that asks for it, or else Sinclair's.
+            // Of the first controller. A Kempston for a program that asks for it, or else Sinclair's, and in BASIC the keys of the cursor.
             Choice { name: "joystick", values: &["auto", "kempston", "sinclair", "cursor"], standard: 0 },
             // Real: with the time it took, the stripes and the noise.
             Choice { name: "loading", values: &["fast", "real"], standard: 0 },

@@ -130,6 +130,8 @@ pub struct Board {
     issue2: bool,
     /// Pictures since somebody has asked for the Kempston joystick.
     pub stick_asked: u8,
+    /// And since a program has looked at the keys by itself, and not the ROM for it.
+    pub keys_asked: u8,
 }
 
 #[derive(Clone)]
@@ -147,7 +149,7 @@ impl Board {
         let timing = model.timing();
         let mut new = Self {
             model, timing, delays: delays(timing), rom, ram: alloc::vec![0; RAM], banks: [0; 4], slow: [false; 4], paging: 0, now: 0, screen: Screen::default(), port: 0, psg: Psg::default(), sound: Sound::new(timing.clock), steps_at: if model == Model::K128 { STEP } else { NEVER }, edge_at: NEVER,
-            heard_at: 0, tape: None, recorder: Recorder::default(), looks: false, hold: Hold::default(), issue2, stick_asked: u8::MAX,
+            heard_at: 0, tape: None, recorder: Recorder::default(), looks: false, hold: Hold::default(), issue2, stick_asked: u8::MAX, keys_asked: u8::MAX,
         };
         new.page(0);
         new
@@ -506,6 +508,9 @@ impl Spectrum {
         }
         self.cpu.step(&mut self.board);
         if self.board.looks {
+            if self.cpu.pc >= PAGE as u16 {
+                self.board.keys_asked = 0;
+            }
             let b = self.cpu.r[0];
             self.board.looked(b);
         }
@@ -546,6 +551,7 @@ impl Spectrum {
         }
         board.screen.next();
         board.stick_asked = board.stick_asked.saturating_add(1);
+        board.keys_asked = board.keys_asked.saturating_add(1);
         board.listen();
         board.sound.take(sound);
     }
@@ -638,7 +644,7 @@ impl Keep for Spectrum {
     fn keep(&mut self, k: &mut Keeper) {
         // What is held is said anew before every picture, and how fast tapes load is a setting.
         let Self { cpu, board, asked, quick: _ } = self;
-        let Board { model, timing: _, delays: _, rom: _, ram, banks: _, slow: _, paging, now, screen, port, psg, sound, steps_at, edge_at, heard_at, tape, recorder, looks: _, hold: _, issue2: _, stick_asked } = board;
+        let Board { model, timing: _, delays: _, rom: _, ram, banks: _, slow: _, paging, now, screen, port, psg, sound, steps_at, edge_at, heard_at, tape, recorder, looks: _, hold: _, issue2: _, stick_asked, keys_asked } = board;
         let mut bytes = cpu.to_bytes();
         k.bytes(&mut bytes);
         *cpu = Z80::from_bytes(&bytes);
@@ -652,7 +658,7 @@ impl Keep for Spectrum {
             None => k.refuse_if(true),
         }
         sound.keep(k);
-        (paging.keep(k), now.keep(k), port.keep(k), steps_at.keep(k), edge_at.keep(k), heard_at.keep(k), stick_asked.keep(k));
+        (paging.keep(k), now.keep(k), port.keep(k), steps_at.keep(k), edge_at.keep(k), heard_at.keep(k), stick_asked.keep(k), keys_asked.keep(k));
         (screen.border.keep(k), screen.pictures.keep(k));
         recorder.keep(k);
         tape.iter_mut().for_each(|t| t.keep(k));

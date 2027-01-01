@@ -43,7 +43,7 @@ const TYPED: [&[&[char]]; 2] = [&[&['j'], &[SYMBOL, 'p'], &[SYMBOL, 'p'], &[ENTE
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Joystick {
-    /// A Kempston for whoever asks for it, or else Sinclair's.
+    /// A Kempston for whoever asks for it, or else Sinclair's; where the ROM itself looks at the keys, as in BASIC, those that move the cursor.
     Auto,
     Kempston,
     Sinclair,
@@ -53,6 +53,8 @@ enum Joystick {
 /// Left, right, down, up, fire, by the keys that they press.
 const SINCLAIR: [[char; 5]; 2] = [['6', '7', '8', '9', '0'], ['1', '2', '3', '4', '5']];
 const CURSOR: [char; 5] = ['5', '8', '6', '7', '0'];
+/// The same in BASIC and in the menus of a 128K, with Caps Shift but for the last one.
+const EDITOR: [char; 5] = ['5', '8', '6', '7', ENTER];
 
 #[derive(Clone)]
 pub struct Spectrum {
@@ -221,6 +223,12 @@ impl Spectrum {
             Joystick::Auto => Joystick::Sinclair,
             kind => kind,
         };
+        if self.joystick == Joystick::Auto && !asked && self.core.board.keys_asked >= ASKED {
+            for (c, _) in EDITOR.iter().zip(ways(input.pads[0] | input.pads[1])).filter(|(_, is)| *is) {
+                keys.press_all(&[*c, if *c == ENTER { ENTER } else { CAPS }]);
+            }
+            return Hold { keys, kempston: Some(0) };
+        }
         let mut press = |pad: Pad, as_keys: &[char; 5]| as_keys.iter().zip(ways(pad)).filter(|(_, is)| *is).for_each(|(c, _)| keys.press_all(&[*c]));
         match kind {
             // The other one has Sinclair's first then: nobody had two of Kempston's.
@@ -362,6 +370,27 @@ mod tests {
     fn joysticks() {
         assert_eq!(kempston(Pad::LEFT | Pad::UP | Pad::FIRE), stick::LEFT | stick::UP | stick::FIRE);
         assert_eq!(kempston(Pad::LEFT | Pad::RIGHT), 0);
+    }
+
+    #[test]
+    fn the_right_joystick_by_itself() {
+        let core = Core::new(Model::K48, flyback_spectrum::made::rom(Model::K48).into(), false);
+        let mut m = Spectrum { core, id: 0, colours: ula::colours(), joystick: Joystick::Auto, fast: true, layout: Layout::default(), asks: false, types: 0, held: [false; 2] };
+        let input = Input { pads: [Pad::LEFT, Pad::default()], ..Input::default() };
+        let fires = Input { pads: [Pad::FIRE, Pad::default()], ..Input::default() };
+        let told = |m: &Spectrum, input: &Input| {
+            let hold = m.holds(input);
+            (hold.keys, hold.kempston)
+        };
+        // In BASIC.
+        assert_eq!((told(&m, &input), told(&m, &fires)), ((pressed(&[CAPS, '5']), Some(0)), (pressed(&[ENTER]), Some(0))));
+        // A program that looks at the keys, and one that asks for a joystick.
+        m.core.board.keys_asked = 0;
+        assert_eq!((told(&m, &input), told(&m, &fires)), ((pressed(&['6']), Some(0)), (pressed(&['0']), Some(0))));
+        m.core.board.stick_asked = 0;
+        assert_eq!(told(&m, &input), (Matrix::default(), Some(stick::LEFT)));
+        m.joystick = Joystick::Cursor;
+        assert_eq!(told(&m, &input), (pressed(&['5']), None));
     }
 
     #[test]

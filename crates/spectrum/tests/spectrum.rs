@@ -245,7 +245,10 @@ fn keys_and_joysticks_arrive() {
     let sound = run(&mut m, 10);
     let rows: Vec<u8> = (0x9000..0x9009).map(|at| m.board.peek(at)).collect();
     assert_eq!(rows, [0x1F, 0x1E, 0x1F, 0x1F, 0x1F, 0x1E, 0x1F, 0x1E, 0x12]);
-    assert_eq!((m.board.screen.border, m.board.stick_asked), (2, 1));
+    assert_eq!((m.board.screen.border, m.board.stick_asked, m.board.keys_asked), (2, 1, 1));
+    let mut waits = Spectrum::new(Model::K48, made::rom(Model::K48).into(), false);
+    run(&mut waits, 50);
+    assert_eq!(waits.board.keys_asked, u8::MAX);
     // 440 Hz, both ways through the middle.
     let late = &sound[sound.len() / 2..];
     let turns = late.windows(2).filter(|w| (w[0][0] < 0) != (w[1][0] < 0)).count();
