@@ -48,6 +48,46 @@ fn after(text: &str, typed: &str) -> (String, usize, usize) {
     (d.world.data("/home/x"), row, column)
 }
 
+/// What a PC pastes stays as it is; what is typed has the indentation of the line before.
+#[test]
+fn pasted_text_stays_as_it_is() {
+    const CODE: &str = "int main()\n{\n    if (x)\n\tputs(\"a\");\n}\n";
+    for command in ["vi", "edit"] {
+        let mut d = open("  top\n");
+        if command == "vi" {
+            // Not as commands.
+            d.shell.paste_text("ddx:q!\n");
+            (0..3).for_each(|_| d.turn());
+            assert!(is_open(&d) && page(&d).rows[0].line[0].text.starts_with("  top"));
+            keys(&mut d, "A⏎");
+        } else {
+            keys(&mut d, ":q⏎");
+            d.run("edit x");
+            d.shell.press_key(Key::End, false, false, false);
+            d.shell.press_key(Key::Enter, false, false, false);
+        }
+        d.shell.paste_text(CODE);
+        assert!(d.shell.takes_pasted());
+        if command == "vi" {
+            // One step for `u`, with what was typed before it.
+            keys(&mut d, "⎋:w⏎");
+            d.settle();
+            assert_eq!(d.world.data("/home/x"), format!("  top\n  {CODE}\n"));
+            keys(&mut d, "u:w⏎");
+            d.settle();
+            assert_eq!(d.world.data("/home/x"), "  top\n");
+            // Into the line below the text, one line of it.
+            keys(&mut d, "/");
+            d.shell.paste_text("op\nx");
+            keys(&mut d, "⏎x:wq⏎");
+        } else {
+            d.shell.press_key(Key::Ctrl('s'), false, true, false);
+        }
+        d.settle();
+        assert_eq!(d.world.data("/home/x"), if command == "vi" { "  tp\n".into() } else { format!("  top\n  {CODE}\n") });
+    }
+}
+
 /// Lines with text, keys, text afterwards, row, column. Returns those that are different.
 fn compare(cases: &str) -> Vec<String> {
     let plain = |t: &str| t.replace('␤', "\n");

@@ -118,6 +118,7 @@ use work::{Ctx, Port, Res, Target, pause};
 pub use aside::{MOST as MOST_ASIDE, Seat, Standing, next as next_seat};
 pub use keys::{Button, Key, Keyboard, Layout};
 pub use luneo_beam_tty::{MouseAct, MouseButton};
+pub use marks::MOST as MOST_PASTED;
 pub use text::size;
 pub use work::Heard;
 
@@ -227,6 +228,8 @@ pub struct Shell {
     past: Past,
     /// Lines that the card doesn't have yet.
     unwritten: String,
+    /// Came from a terminal while a command reads lines, and wasn't read yet.
+    pasted: VecDeque<char>,
     waiting: VecDeque<Waiting>,
     wants: Vec<Want>,
     /// Something to be heard.
@@ -281,6 +284,7 @@ impl Shell {
             tidy: None,
             past: Past::Unread,
             unwritten: String::new(),
+            pasted: VecDeque::new(),
             waiting: VecDeque::new(),
             wants: Vec::new(),
             event: None,
@@ -844,6 +848,7 @@ impl Shell {
         if is_next && let Some(next) = self.waiting.pop_front() {
             self.start(next);
         }
+        self.tell_pasted();
         aside::drop_lines(&self.port, world);
         self.keep(context);
         self.look(context);
@@ -1038,6 +1043,7 @@ impl Shell {
             self.port.borrow_mut().heard.done = Some(STOPPED);
         }
         self.waiting.clear();
+        self.pasted.clear();
         if let Some(job) = self.job.take() {
             if job.startup {
                 self.state.borrow_mut().started();

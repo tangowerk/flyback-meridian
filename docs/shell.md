@@ -38,7 +38,7 @@ Any USB mouse will do. What lights up under the pointer does something.
 | middle button on a name | F2, *Take name* | puts the name into the line, with quotes if it needs them, unless something is marked |
 | wheel | Page up and down | back through the answers |
 
-Several lines that are pasted stay several, and none of them runs before Enter. In `edit` they go to the cursor, in `vi` only while letters are typed (`i` first). Ctrl+Shift+C copies again what is
+Several lines that are pasted stay several, and none of them runs before Enter. In `edit` they go to the cursor, in `vi` only while letters are typed (`i` first). What is pasted in the terminal of another computer, over SSH, is treated the same, and `edit` and `vi` don't indent it further. Ctrl+Shift+C copies again what is
 marked. `ls | clip` copies what a command says, `clip` alone says what was copied, and `clip > file` keeps it.
 
 ### Several programs

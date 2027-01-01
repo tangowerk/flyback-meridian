@@ -28,7 +28,7 @@ use luneo_beam_home::{Door, Known, World};
 use luneo_beam_record::{Answer, Ask};
 use luneo_beam_shell::{Key, Shell};
 use store::Store;
-use terminal::Decoder;
+use terminal::{Came, Decoder};
 use queue::Queue;
 use view::View;
 
@@ -438,12 +438,21 @@ impl Remote {
             return;
         };
         let input = core::mem::take(&mut line.input);
-        t.decoder.raw = shell.is_calling();
-        let mut presses = t.decoder.feed(&input, now);
-        presses.extend(t.decoder.time(now));
+        (t.decoder.raw, t.decoder.whole) = (shell.is_calling(), shell.takes_pasted());
+        let mut all = t.decoder.feed(&input, now);
+        all.extend(t.decoder.time(now));
         let mut leaves = false;
-        self.used |= !presses.is_empty();
-        for p in presses {
+        self.used |= !all.is_empty();
+        for came in all {
+            let p = match came {
+                Came::Press(p) => p,
+                Came::Paste(text) => {
+                    if !asked {
+                        shell.paste_text(&text);
+                    }
+                    continue;
+                }
+            };
             if asked && p.key != Key::Ctrl('c') {
                 continue;
             }

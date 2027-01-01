@@ -1,8 +1,8 @@
 //! Copying and pasting. With the left button held text is marked, wherever it stands, and letting go copies it. What a click does with a
 //! thing is done when the button is let go, as nobody knows before whether it becomes a mark.
 
-use crate::{Shell, sheet, text};
-use alloc::{string::String, vec::Vec};
+use crate::{Key, Shell, sheet, text};
+use alloc::{format, string::String, vec::Vec};
 use luneo_beam_home::{Ink, Part, Place, Point, Touch, Transcript};
 
 /// Two clicks, or three, so many microseconds one after the other at most.
@@ -208,7 +208,56 @@ impl Shell {
 
     /// Puts what was copied where the cursor is. Several lines stay several, and nothing runs before Enter.
     pub fn paste(&mut self) {
-        if self.transcript().starting || self.is_calling() || self.answers.is_question() || !self.has_clipboard() {
+        let text = core::mem::take(&mut self.port.borrow_mut().clipboard);
+        self.put_in(&text, "clip > file writes it down.");
+        self.port.borrow_mut().clipboard = text;
+    }
+
+    /// Whether `paste_text` is for whoever has the keys now. A program and another computer get it as if it was typed.
+    pub fn takes_pasted(&self) -> bool {
+        !self.is_calling()
+    }
+
+    /// The same as `paste` with what is in the clipboard of a PC, whose terminal says that it wasn't typed.
+    pub fn paste_text(&mut self, text: &str) {
+        if self.is_reading() || !self.pasted.is_empty() {
+            let room = MOST.saturating_sub(self.pasted.len());
+            self.pasted.extend(text.chars().take(room));
+            return;
+        }
+        self.far = true;
+        if self.is_bar_open() {
+            self.close_bar();
+        }
+        self.beside_page(|shell| shell.put_in(text, "edit takes it."));
+        self.far = false;
+    }
+
+    /// A command that reads lines gets one after the other, each when it asks for it, as from every terminal. What it doesn't want goes to the line, and
+    /// doesn't run by itself.
+    pub(crate) fn tell_pasted(&mut self) {
+        if self.pasted.is_empty() || self.is_writing() || self.answers.is_question() {
+            return;
+        }
+        if self.is_reading() {
+            while self.is_reading()
+                && let Some(c) = self.pasted.pop_front()
+            {
+                self.press(match c {
+                    '\n' => Key::Enter,
+                    '\t' => Key::Char(' '),
+                    c => Key::Char(c),
+                });
+            }
+        } else if self.job.is_none() && self.waiting.is_empty() {
+            let rest: String = core::mem::take(&mut self.pasted).into_iter().collect();
+            self.put_in(&rest, "edit takes it.");
+        }
+    }
+
+    /// `other`: what else can be done with a long one.
+    fn put_in(&mut self, new: &str, other: &str) {
+        if self.transcript().starting || self.is_calling() || self.answers.is_question() || new.is_empty() {
             return;
         }
         self.touched();
@@ -216,14 +265,14 @@ impl Shell {
             let mut port = self.port.borrow_mut();
             let port = &mut *port;
             if let Some(pager) = &mut port.pager {
-                pager.paste(&port.clipboard);
+                pager.paste(new);
             } else if let Some(page) = &mut port.page {
-                page.paste(&port.clipboard);
+                page.paste(new);
             }
             return;
         }
         let is_reading = self.is_reading();
-        let text = match &*self.port.borrow().clipboard {
+        let text = match new {
             // It wants one line.
             all if is_reading => all.lines().next().map(for_line),
             // Far too long: no need to look at all of it.
@@ -231,7 +280,7 @@ impl Shell {
         };
         self.leave();
         if !text.is_some_and(|text| self.editor.paste(&text)) {
-            self.answers.say(text::line(Ink::Normal, "Too long for the line. clip > file writes it down."));
+            self.answers.say(text::line(Ink::Normal, format!("Too long for the line. {other}")));
         }
         self.sync();
     }

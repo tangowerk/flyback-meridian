@@ -20,9 +20,10 @@ const BAR: usize = 20;
 /// Rows of a screen of cells.
 const MOST_CELLS: usize = 500;
 
-const ENTER: &str = "\x1b[?1049h\x1b[0m\x1b[2J";
+/// Another screen, and the terminal is to say what is pasted.
+const ENTER: &str = "\x1b[?1049h\x1b[?2004h\x1b[0m\x1b[2J";
 /// Gives the terminal back as it was.
-pub const LEAVE: &str = "\x1b[0m\x1b[?25h\x1b[?1049l";
+pub const LEAVE: &str = "\x1b[0m\x1b[?2004l\x1b[?25h\x1b[?1049l";
 
 /// What a file or a name has in it must not reach the terminal as an order, nor be wider than one letter.
 fn clean(c: char) -> char {
