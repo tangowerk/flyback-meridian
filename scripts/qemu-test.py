@@ -648,7 +648,7 @@ def test_bring():
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps", ignore=shutil.ignore_patterns("flash.app"))
         # One that is larger than a kernel may be, as the browser is, which nobody builds for this.
-        (tmp / "apps/badapple.app").write_bytes(with_data(app("badapple"), random.Random(5).randbytes(9 << 20)))
+        (tmp / "apps/badapple.app").write_bytes(large := with_data(app("badapple"), random.Random(5).randbytes(9 << 20)))
         # This kernel doesn't know it: it was built later.
         (tmp / "apps/weather.app").write_bytes(later := changed_app("weather", build=8000000000))
 
@@ -663,8 +663,8 @@ def test_bring():
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(BRING_CARD)
         assert names() == all_of_it and all(content(f"apps/{name}") == (tmp / "apps" / name).read_bytes() for name in all_of_it), names()
-        # But it came with an update that is signed: from now on it is Flyback's own.
-        assert content("system/programs").decode() == f"WEATHER {program_sum(later)}\n", content("system/programs")
+        # But they came with an update that is signed: from now on they are Flyback's own.
+        assert set(content("system/programs").decode().splitlines()) == {f"BADAPPLE {program_sum(large)}", f"WEATHER {program_sum(later)}"}, content("system/programs")
 
         # One for another Flyback waits beside the one that this one has, and goes when its kernel doesn't come.
         (tmp / "other.app").write_bytes(other := changed_app("neogeo", contract=1000, build=9000000000))
