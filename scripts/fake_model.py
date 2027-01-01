@@ -66,6 +66,16 @@ def answer(talk):
     last, first = asked[-1], next((a for a in reversed(asked) if not a.startswith(("[", "These lines", "Nothing is written"))), "").split("\n\nYou have looked")[0]
     if "What the person wants: " in first:
         first = first.split("What the person wants: ")[1].split("\nIs something still")[0]
+    if last.startswith("Nothing is written") and "The person wants: " in last:
+        first = last.split("The person wants: ")[1].split("\n")[0]
+    if "countdown" in first and "That has run now" not in last:
+        text = "#!/bin/sh\nfor n in 2 1 liftoff; do\n    echo $n\ndone\nEND"
+        if "clumsy" in first:
+            # Once wrong, once with the same again, and only from the beginning right.
+            return f"FILE /home/count.sh\n{text}" if "What doesn't work: " in last and len(talk) == 2 else f"Here it is:\n{text}"
+        return f"$ cat > /home/count.sh <<'END'\n{text}\n$ cp /dev/null /home/count.sh\n$ sh /home/count.sh"
+    if "countdown" in first:
+        return "It counts."
     if "the web" in first and not last.startswith("These lines"):
         return surfs(first, last)
     hello = "FILE /home/bin/hello.sh\n# says hello\nfor i in 1 2; do\n    echo Hello $i\ndone\nEND\n$ sh /home/bin/hello.sh\nMORE"

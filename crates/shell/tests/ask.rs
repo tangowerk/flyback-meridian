@@ -622,6 +622,22 @@ fn a_script_that_was_never_written() {
     assert!(!d.last().contains("is at") && !d.world.has("/home/zaehlen.sh"), "{}", d.last());
 }
 
+/// The text behind `<<` is the file's and not for the person, and nothing empties the file behind it.
+#[test]
+fn a_script_behind_arrows() {
+    for asked in ["write me a countdown script", "write me a clumsy countdown script"] {
+        let (servers, mut d) = start();
+        lead(&mut d, &servers, "");
+        begin(&mut d, &format!("ask {asked}"));
+        until(&mut d, "the end", |d| all(d).contains("It counts.") && rests(d));
+        assert!(all(&d).contains("Stan writes ~/count.sh\n~ sh /home/count.sh\n2\n1\nliftoff\nIt counts."), "{}", all(&d));
+        for words in ["END", "#!/", "done", "/dev/null", "written nothing"] {
+            assert!(!all(&d).contains(words), "{words}: {}", all(&d));
+        }
+        assert!(d.world.data("/home/count.sh").starts_with("#!/bin/sh\nfor n"));
+    }
+}
+
 /// A name that is taken is another one's, and a script isn't made with an arrow.
 #[test]
 fn a_script_beside_another() {
