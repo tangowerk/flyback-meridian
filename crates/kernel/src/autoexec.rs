@@ -109,7 +109,8 @@ impl Autoexec {
             Step::Wait if plays => self.step = Step::Over,
             Step::Wait if shift && self.quiet => self.step = Step::Clean,
             Step::Wait if shift => self.skip(Step::Over, "autoexec.sh is left out: Shift was held"),
-            Step::Wait if ready && (usb::is_settled() || now > self.began + KEYBOARD_US) => {
+            // The self test only comes with the shell, which nobody may call for hours.
+            Step::Wait if (ready || self.quiet) && (usb::is_settled() || now > self.began + KEYBOARD_US) => {
                 if !self.quiet {
                     self.step = Step::Note;
                 } else {
@@ -141,6 +142,8 @@ impl Autoexec {
             }
             Step::Clean => {
                 if let Poll::Ready(done) = shelf.note_begun(false) {
+                    // The card's own note of how much is free comes after that.
+                    shelf.settle_later();
                     if !self.quiet {
                         println!("autoexec: noted that it is over: {done:?}");
                     }
