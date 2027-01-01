@@ -5073,7 +5073,8 @@ def spectrum(turn, qmp_path, wait, port):
             assert time.monotonic() < end, f"{what}: {answers[-1:]}"
             time.sleep(0.3)
 
-    has = lambda **rows: lambda text: text[:16] == "".join(f"{rows.get(f'r{i}', 0x1F):02x}" for i in range(8)) and int(text[16:18], 16) == rows.get("stick", 0)
+    # `stick` None: no Kempston is there, and the port says whatever is on the bus.
+    has = lambda stick=0, **rows: lambda text: text[:16] == "".join(f"{rows.get(f'r{i}', 0x1F):02x}" for i in range(8)) and stick in (None, int(text[16:18], 16))
     if turn == 0:
         ask(f"start|{tape}", 'Err(Other("spectrum.app is missing: update Flyback again, or copy it into /apps"))')
         return
@@ -5123,9 +5124,9 @@ def spectrum(turn, qmp_path, wait, port):
     press("^2:")
     ask("option|joystick|3", 'Ok("done")')
     ask("reset|", 'Ok("done")')
-    sees("after a reset", shown, has())
+    sees("after a reset", shown, has(None))
     press("^left")
-    sees("the keys of the cursor", shown, has(r3=0x0F))
+    sees("the keys of the cursor", shown, has(None, r3=0x0F))
     press("^")
     ask("option|joystick|0", 'Ok("done")')
     ask("reset|", 'Ok("done")')
