@@ -63,7 +63,7 @@ footer { margin-top: 3rem; padding-block: 1.25rem 2.5rem; border-top: 1px solid 
 }
 
 /* Too narrow for a table: each machine is a block. */
-@media (max-width: 74rem) {
+@media (max-width: 78rem) {
   table, tbody, tr, th, td { display: block }
   thead { display: none }
   tbody tr { padding: 1rem 0; border-bottom: 1px solid var(--line) }
