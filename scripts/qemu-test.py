@@ -323,7 +323,7 @@ def dithered(pixels, width, interlaced):
 
 
 def shows_shell(qmp_path, name):
-    """Waits for a dark screen with a few amber letters: more red than green, and hardly any blue."""
+    """Waits for a dark screen with a few amber letters: more red than green, and hardly any blue. The bar and the status line have a ground that is less dark."""
     end = time.monotonic() + 15
     while time.monotonic() < end:
         time.sleep(0.2)
@@ -331,7 +331,7 @@ def shows_shell(qmp_path, name):
         data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)[3]
         pixels = [data[i:i + 3] for i in range(0, len(data), 3)]
         amber = sum(p[0] > 90 and p[0] > p[1] > p[2] + 20 for p in pixels)
-        if 50 < amber < len(pixels) // 10 and sum(max(p) < 24 for p in pixels) > len(pixels) * 0.8:
+        if 50 < amber < len(pixels) // 10 and sum(max(p) < 24 for p in pixels) > len(pixels) * 0.7:
             return
     raise AssertionError("no shell")
 
@@ -5688,6 +5688,9 @@ def pull(qmp_path, wait, port):
     def grip():
         press("~0,6", "@0.1", "~0,0,1", "@0.1")
 
+    # The status line has such a line above it, too: one near the bottom, and it goes with the setting.
+    seen(lambda at, height: len(at) == 2 and at[1] > height * 0.85, "no bar and status line in the shell")
+    press(*typed("status off"), ENTER)
     # Behind the shell is nothing.
     seen(lambda at, _: len(at) == 1, "no bar in the shell")
     corner()
@@ -6094,7 +6097,7 @@ def player(again, qmp_path, wait, port):
     press(*typed("freeze"), ENTER)
     now(True)
     until_said("read|/player/song/paused", 'Ok("1 \\"0')
-    press(*typed("go player"), ENTER)
+    press(*typed("go"), ENTER)
     until_said("playing|", 'Ok("None')
     press("=29")
     until_said("guest|", 'Ok("None')

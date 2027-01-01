@@ -46,7 +46,7 @@ marked. `ls | clip` copies what a command says, `clip` alone says what was copie
 The line below the text says where you are, so the prompt only has the name of the folder. To the right of it stands what there is to say just now, and then the time:
 
 - **What plays.** Music goes on when you go from the music player or the radio to the shell with Super+Escape: its name stands here, with a bar that says how far it is. A click on the sign before it pauses the music or lets it go on, as does the play key of a
-  remote or a keyboard; a click on the name leads to the player, as does `go player`. Without a mouse `freeze` makes it quiet, and `echo 2 > /player/song/number` plays the second song of the folder. A game that is started ends the music.
+  remote or a keyboard; a click on the name leads to the player, as does `go`. Without a mouse `freeze` makes it quiet, and `echo 2 > /player/song/number` plays the second song of the folder. A game that is started ends the music.
 - `exit 1`: the last line ended with that, until one goes well. It is the same as `$?`.
 - `warm`, `slowed down` or `too little voltage`: why the processor is slower than it could be. Most devices never show that.
 - `2 open`: so many games and programs stand still. `open` lists them.
