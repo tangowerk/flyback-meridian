@@ -5,14 +5,14 @@ A new version of Beam comes over the network, from a PC with Linux. It is signed
 ## Send one
 
 ```sh
-beam-update send luneo-beam.update *.app.update ADDRESS   # from the release
-beam-update log ADDRESS                                   # what the receiver has to say, also after a crash
+flyback update send luneo-beam.update *.app.update ADDRESS   # from the release
+flyback update log ADDRESS                                   # what the receiver has to say, also after a crash
 ```
 
 PC and device have to be in the same network, and nothing has to be paired. The new version starts on trial: once it has an address from the network it stays, else the old one is back after about a minute.
-`beam-update status ADDRESS` says `card` or `confirmed` when all is well, and `trial` meanwhile. Games, states and settings stay as they are.
+`flyback update status ADDRESS` says `card` or `confirmed` when all is well, and `trial` meanwhile. Games, states and settings stay as they are.
 
-If Beam runs from a USB disk, it has the disk stop and start after writing, about 3 seconds, and reads the new version and what else the next start needs again. If anything differs, `beam-update` says that this disk
+If Beam runs from a USB disk, it has the disk stop and start after writing, about 3 seconds, and reads the new version and what else the next start needs again. If anything differs, `flyback update` says that this disk
 doesn't keep what is written to it, nothing is restarted, and the old version goes on. This can't find everything: a cheap stick may still lose its last blocks when its power goes. A good stick or an SSD is the better place for a system.
 The new version is also started with the firmware's watchdog (`kernel_watchdog_timeout`), which restarts the Pi if it hangs before it looks after itself.
 
@@ -21,20 +21,24 @@ the new kernel has proved itself; if that goes back, so do they. If the card has
 the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.
 
 Up to version 0.2.0 the C64, the Amiga and the NES were in the kernel. A newer one that comes to such a receiver looks for `c64.app`, `amiga.app` and `nes.app` before it stays: if one of them is missing or damaged it waits 20 seconds for
-`beam-update` to bring it, and then the old kernel is back; `beam-update log ADDRESS` says why. Whoever removes one of them later has decided that, and later updates don't mind.
+`flyback update` to bring it, and then the old kernel is back; `flyback update log ADDRESS` says why. Whoever removes one of them later has decided that, and later updates don't mind.
 Who copies `kernel8.img` onto the card by hand has to copy these files, too: `apps.zip` beside the release has them, they go into the folder `apps`. Without them Beam says so after the start.
 
-## beam-update
+## flyback, the program for the PC
 
-`beam-update` runs on a PC with Linux. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM), together with `beam-app`, `beam-mcp` and `beam-record`. They need nothing installed to start:
+`flyback` runs on a PC with Linux, and its first word says what it does: `flyback update` is this here, [`flyback app`](apps.md) makes apps, [`flyback mcp`](mcp.md) lets an AI at the keys, [`flyback record`](record.md) makes videos.
+`flyback help update` lists all options, `flyback --version` says which release it is of. Each release has it in `beam-tools-x86_64-linux.tar.gz` (`aarch64` for ARM). It needs nothing installed to start:
 
 ```sh
 tar xzf beam-tools-x86_64-linux.tar.gz
-beam-tools-x86_64-linux/beam-update status ADDRESS      # or copy them to a folder of your PATH, ~/.local/bin for example
+beam-tools-x86_64-linux/flyback update status ADDRESS   # or copy it to a folder of your PATH, ~/.local/bin for example
 ```
 
-Whoever has [Rust](https://rustup.rs) builds them from this repository: `cargo build --release -p luneo-beam-tool -p luneo-beam-mcp -p luneo-beam-video`, then they are in `target/release`. For Windows and
-macOS there are none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card in a PC, as `kernel8.img` and with what is in `apps.zip` in the folder `apps`. The release has both.
+Until version 0.2.0 these were four programs: `beam-update`, `beam-app`, `beam-mcp`, `beam-record`. In the archive these names are links to `flyback`, and it does the same when it is called by one of them, so scripts
+and settings go on. That stays until version 1.0. Whoever copies only `flyback` makes the links anew where they are needed: `ln -s flyback beam-update`.
+
+Whoever has [Rust](https://rustup.rs) builds it from this repository: `cargo build --release -p luneo-beam-tool`, then it is `target/release/flyback`. For Windows and
+macOS there is none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card in a PC, as `kernel8.img` and with what is in `apps.zip` in the folder `apps`. The release has both.
 
 ## Back to an older kernel
 
@@ -47,7 +51,8 @@ doesn't look by itself: there they start with their path.
 
 The receiver only takes updates signed with the key in `update.pub` on its card. In the image that is the project's; an empty file refuses all updates. For kernels of your own:
 
-1. `beam-update keygen ~/my.key update.pub` makes a key. Keep `~/my.key` to yourself, outside of the repository.
+1. `flyback update keygen ~/my.key update.pub` makes a key. Keep `~/my.key` to yourself, outside of the repository.
 2. Switch off, copy `update.pub` to the card in a PC, over the one that is there. Over the network that isn't possible: whoever is let in shall not be able to change it. From now on the
    project's updates are refused (`wrong signature`), until its [update.pub](../boot/update.pub) is back.
-3. `LUNEO_BEAM_UPDATE_KEY=~/my.key scripts/ota.sh run ADDRESS` builds a kernel and starts it until the next restart, `install` instead of `run` for good.
+3. `FLYBACK_UPDATE_KEY=~/my.key scripts/ota.sh run ADDRESS` builds a kernel and starts it until the next restart, `install` instead of `run` for good. Without the variable it takes `~/.config/flyback/update.key`.
+   (`LUNEO_BEAM_UPDATE_KEY` and `~/.config/luneo-beam/update.key`, as they were called until version 0.2.0, still count after those.)

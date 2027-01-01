@@ -7,20 +7,23 @@ For something that reads and writes text in the shell a [program in C or Rust](t
 
 ## In five minutes
 
-You need a PC with Linux, [Rust](https://rustup.rs), and from the [release](https://github.com/tangowerk/luneo-beam/releases) `beam-app`, one of the programs in
-`beam-tools-x86_64-linux.tar.gz` (or `cargo run -p luneo-beam-tool --bin beam-app` in Beam's repository).
+You need a PC with Linux, [Rust](https://rustup.rs), and from the [release](https://github.com/tangowerk/luneo-beam/releases) `flyback`, the program in
+`beam-tools-x86_64-linux.tar.gz` (or `cargo run -p luneo-beam-tool --` in Beam's repository).
 
 ```sh
-beam-app new hello                       # a folder with a small app
+flyback app new hello                    # a folder with a small app
 cd hello
 cargo run                                # a window: the app as it will be on the TV set
 rustup target add aarch64-unknown-none   # once: Rust for the Pi
-beam-app build                           # hello.app
+flyback app build                        # hello.app
 ```
 
-If `qemu-aarch64` is there (package `qemu-user`), `beam-app build` also starts the program for the Pi as Beam would, and says what goes wrong. `beam-app check hello.app --shots
+If `qemu-aarch64` is there (package `qemu-user`), `flyback app build` also starts the program for the Pi as Beam would, and says what goes wrong. `flyback app check hello.app --shots
 FOLDER 1,50` writes what it shows in these pictures. `cargo run -- --shots FOLDER 1,50 --press 10=28,30=fire+left` does so on the PC, without a window, and presses keys and
 buttons of a controller meanwhile; `cargo run -- --help` has all of it.
+
+The folder's `Cargo.toml` takes the crate `beam-app` from the release that `flyback` is of. For a version that isn't released yet there is no such tag in the repository, and cargo says so:
+`flyback app new --local PATH/crates/beam-app hello` takes it from a folder with Beam's source instead, and so does that path in a `Cargo.toml` that is there already.
 
 Copy the file to `/apps` on the card (`scp hello.app beam:/apps/`, or put the card into a PC). It is there at once: in the menu, and in the shell as `/apps/hello`. A newer file with the
 same name takes its place. `cat /hello/bounces` reads one of its values while it runs, which is the best way to look into an app on a real Pi.
@@ -70,7 +73,7 @@ letters.
 | `a.txt` | beside the file that the app was started with (`run a.txt`) |
 | `./a.txt` | the app's own folder, `/home/apps/NAME` |
 | `/music/a.xm` | anywhere; needs `uses: files` |
-| `DATA` | data that the app has brought: `beam-app build --data FILE`, of any size, read in pieces |
+| `DATA` | data that the app has brought: `flyback app build --data FILE`, of any size, read in pieces |
 
 An app sees its own folder and the file that somebody has given it, to read it and to write to it. For everything else Beam asks the person in front of the TV set, once, and keeps the
 answer. `allow` in the shell shows what each app may, and `allow hello files no` changes it; *What apps may do* in the menu is the same. In the window the question comes in the terminal
@@ -146,7 +149,7 @@ A new app can't have the name of one of Beam's. Up to 16 apps by others have a p
 
 ## Another language, another linker
 
-`beam-app pack FOLDER PROGRAM` takes any ELF program for 64 bit ARM that is linked with `beam-app link > link.ld`. How it is called and what it answers is in
+`flyback app pack FOLDER PROGRAM` takes any ELF program for 64 bit ARM that is linked with `flyback app link > link.ld`. How it is called and what it answers is in
 [`guest.rs`](../crates/beam-app/src/guest.rs), [`ask.rs`](../crates/beam-app/src/ask.rs) and [`answer.rs`](../crates/beam-app/src/answer.rs).
 
 ## What stays

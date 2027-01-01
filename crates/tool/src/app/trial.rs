@@ -11,7 +11,7 @@ use beam_app::answer::{Bytes, Report};
 use beam_app::ask::{Ask, Start};
 use luneo_beam_app::{BASE, BLOCK, PICTURE, PICTURES, Parts, Plan, ROOM, about::About};
 
-use crate::Result;
+use super::Result;
 
 const QEMU: &str = "qemu-aarch64";
 /// For all of it.

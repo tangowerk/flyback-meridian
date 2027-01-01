@@ -17,8 +17,8 @@ use std::time::Duration;
 
 type Result<T> = std::result::Result<T, String>;
 
-const USAGE: &str = "usage: beam-record [-F FILE] [-i KEY] [-o OPTION]... ADDRESS VIDEO [options]
-       beam-record --from RECORDING VIDEO [options]
+pub const USAGE: &str = "usage: {me} [-F FILE] [-i KEY] [-o OPTION]... ADDRESS VIDEO [options]
+       {me} --from RECORDING VIDEO [options]
 
 Records pictures and sound of the luneo-beam at ADDRESS until Ctrl+C, and makes VIDEO of it (.mkv or .mp4). The PC has to be
 paired: `ssh pair` at the device, then `ssh ADDRESS` here. -F, -i and -o are those of ssh. Needs ffmpeg.
@@ -64,35 +64,36 @@ fn listen_for_ctrl_c() {
     unsafe { signal(SIGINT, stop) };
 }
 
-fn main() {
-    let mut args = std::env::args().skip(1).collect::<Vec<_>>().into_iter();
+/// `me`: how it was called. Returns what the program ends with.
+pub fn main(me: &str, args: Vec<String>) -> i32 {
+    let mut args = args.into_iter();
     let (mut options, mut words) = (Vec::new(), Vec::new());
     let mut look = Look { video: PathBuf::new(), size: None, fps: None, lossless: false, raw: false };
     let (mut ask, mut seconds, mut script, mut port, mut keep, mut from) = (Ask::Now, None, None, PORT, false, None);
     while let Some(arg) = args.next() {
-        let mut value = || args.next().unwrap_or_else(|| usage(&format!("{arg} needs a value")));
+        let mut value = || args.next().unwrap_or_else(|| usage(me, &format!("{arg} needs a value")));
         match &arg[..] {
             "-F" | "-i" | "-o" => {
                 let value = value();
                 options.extend([arg, value]);
             }
-            "--seconds" => seconds = Some(number(&arg, &value())),
+            "--seconds" => seconds = Some(number(me, &arg, &value())),
             "--restart" => ask = Ask::Restart,
             "--next" => ask = Ask::Next,
             "--script" => script = Some(value()),
             "--size" => {
                 let value = value();
-                let size = value.split_once('x').map(|(w, h)| (number(&arg, w) as usize, number(&arg, h) as usize));
+                let size = value.split_once('x').map(|(w, h)| (number(me, &arg, w) as usize, number(me, &arg, h) as usize));
                 // yuv420p wants even ones.
-                look.size = Some(size.filter(|(w, h)| (64..=7680).contains(w) && (64..=4320).contains(h) && w % 2 + h % 2 == 0).unwrap_or_else(|| usage("--size wants two even numbers, as 1440x1080")));
+                look.size = Some(size.filter(|(w, h)| (64..=7680).contains(w) && (64..=4320).contains(h) && w % 2 + h % 2 == 0).unwrap_or_else(|| usage(me, "--size wants two even numbers, as 1440x1080")));
             }
-            "--fps" => look.fps = Some(number(&arg, &value()).clamp(1, 240)),
+            "--fps" => look.fps = Some(number(me, &arg, &value()).clamp(1, 240)),
             "--lossless" => look.lossless = true,
             "--raw" => look.raw = true,
             "--keep" => keep = true,
-            "--port" => port = number(&arg, &value()) as u16,
+            "--port" => port = number(me, &arg, &value()) as u16,
             "--from" => from = Some(PathBuf::from(value())),
-            _ if arg.starts_with('-') => usage(&format!("there is no option {arg}")),
+            _ if arg.starts_with('-') => usage(me, &format!("there is no option {arg}")),
             _ => words.push(arg),
         }
     }
@@ -105,25 +106,24 @@ fn main() {
             look.video = video.into();
             Some(address.clone())
         }
-        _ => usage("an address and a file for the video, please"),
+        _ => usage(me, "an address and a file for the video, please"),
     };
     let result = render::check(&look).and_then(|()| match (address, from) {
         (Some(address), _) => record(Beam::new(address, options), &look, ask, seconds, script, port, keep),
         (None, Some(from)) => render::render(&from, &look),
         (None, None) => unreachable!("one of both"),
     });
-    if let Err(why) = result {
-        eprintln!("beam-record: {why}");
-        exit(1);
-    }
+    let Err(why) = result else { return 0 };
+    eprintln!("{me}: {why}");
+    1
 }
 
-fn number(name: &str, text: &str) -> u32 {
-    text.parse().unwrap_or_else(|_| usage(&format!("{name} wants a number")))
+fn number(me: &str, name: &str, text: &str) -> u32 {
+    text.parse().unwrap_or_else(|_| usage(me, &format!("{name} wants a number")))
 }
 
-fn usage(why: &str) -> ! {
-    eprintln!("beam-record: {why}\n\n{USAGE}");
+fn usage(me: &str, why: &str) -> ! {
+    eprintln!("{me}: {why}\n\n{}", USAGE.replace("{me}", me));
     exit(2);
 }
 

@@ -4,18 +4,18 @@
 # brings the kernel and the apps. The games have a folder of their own, so that nobody's files are replaced.
 set -eu
 cd "$(dirname "$0")/.."
-BEAM_CC=${BEAM_CC:-$(scripts/zig.sh)}
-export BEAM_CC
-cargo build --quiet --release --locked --package luneo-beam-tool --bin beam-app
+FLYBACK_CC=${FLYBACK_CC:-${BEAM_CC:-$(scripts/zig.sh)}}
+export FLYBACK_CC
+cargo build --quiet --release --locked --package luneo-beam-tool
 scripts/tcc/build.sh > /dev/null
 rm -rf target/programs target/programs.zip
 mkdir -p target/programs/home/tools/rogue
 cp -r target/tcc/card/home target/programs/
-target/release/beam-app build vendor/rogue --out target/programs/home/bin/rogue > /dev/null
+target/release/flyback app build vendor/rogue --out target/programs/home/bin/rogue > /dev/null
 cp vendor/rogue/LICENSE.TXT target/programs/home/tools/rogue/licence.txt
 mkdir -p target/programs/games/vectrex
 cp -r boot/card/games/vectrex/Homebrew target/programs/games/vectrex/
-for program in rogue tcc; do target/release/beam-app check "target/programs/home/bin/$program" > /dev/null; done
+for program in rogue tcc; do target/release/flyback app check "target/programs/home/bin/$program" > /dev/null; done
 # Who has built it is nobody's business.
 if grep -rlF "$HOME/" target/programs; then echo "a path of this PC is in there" >&2; exit 1; fi
 python3 - <<END

@@ -34,7 +34,7 @@ one; files can be copied beside it. `ssh` alone tells who may come in, `ssh remo
 
 A device without a screen: put the public key of the PC into the file `system/ssh/authorized_keys` on the card.
 
-On a paired PC there are two more programs: [`beam-mcp`](mcp.md) lets an AI see and control the device, [`beam-record`](record.md) makes videos.
+On a paired PC [`flyback mcp`](mcp.md) lets an AI see and control the device, [`flyback record`](record.md) makes videos.
 
 ## To other computers
 
@@ -67,7 +67,7 @@ A C64, an Amiga or a PC reaches BBSes with its own terminal program and [a modem
 
 - **The shell** opens only to PCs with a key that somebody at the device said yes to. There are no passwords.
 - **Updates** are taken only with the right [signature](updates.md#your-own-kernels).
-- **The log** can be read by anybody in the network, with `beam-update log ADDRESS`.
+- **The log** can be read by anybody in the network, with `flyback update log ADDRESS`.
 - **Apps** never get a connection of their own, see [Apps in the network](programs.md#apps-in-the-network).
 - **Pictures**: as long as Beam receives them, which is off at first, anybody in the network can send one while nobody else does. That needs no pairing and has no encryption.
 

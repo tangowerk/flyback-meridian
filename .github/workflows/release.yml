@@ -18,6 +18,8 @@ jobs:
           for f in Cargo.toml crates/kernel/Cargo.toml; do
             grep -qx "version = \"${GITHUB_REF_NAME#v}\"" "$f" || { echo "$f has another version" >&2; exit 1; }
           done
+          # Apps that people begin with this release take the kit from it.
+          grep -q "tag = \"$GITHUB_REF_NAME\"" examples/hello-app/Cargo.toml || { echo "examples/hello-app names another release" >&2; exit 1; }
       - run: scripts/ci.sh image out
       # A draft: it is tried on a real Raspberry Pi, signed and published by scripts/publish.sh.
       - name: Draft

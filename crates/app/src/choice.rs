@@ -161,7 +161,7 @@ impl Choice {
             Error::Damaged => "is damaged: copy it again",
             Error::TooLarge => "is too large",
             Error::Other => "has another app in it",
-            Error::Silent => "doesn't say what it is: make it with beam-app",
+            Error::Silent => "doesn't say what it is: make it with flyback app",
             Error::Taken => "is by others and has a name of Beam's: it needs another one",
             Error::Many => "is one too many, or was changed too often: start Beam again",
             Error::Room => "needs a Pi with 2 GB or more",

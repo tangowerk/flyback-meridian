@@ -17,7 +17,7 @@ names="--cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
 mkdir -p target/apps
 begun=target/said-begun.txt
 : > "$begun"
-# Of two files of an app Beam takes the one with the higher number: the time, as beam-update has it for a kernel.
+# Of two files of an app Beam takes the one with the higher number: the time, as `flyback update` has it for a kernel.
 build=$(date +%s)
 # Folder of the system, version: raise it with every change that people get to see. "small": a Pi with 1 GB has enough memory for it, too.
 list='ringlet 1.0 small
@@ -44,7 +44,7 @@ app() {
         return ;;
     badapple)
         # A fan work in a folder of its own, whose app.txt has its version: built as anybody builds an app.
-        cargo run --quiet --release -p luneo-beam-tool --bin beam-app -- build fan/badapple --out target/apps/badapple.app >&2
+        cargo run --quiet --release -p luneo-beam-tool -- app build fan/badapple --out target/apps/badapple.app >&2
         return ;;
     esac
     case " $busy " in
@@ -78,7 +78,7 @@ fi
 # With names of apps: only these.
 only=$(printf '%s\n' "$@")
 if [ "${1-}" = shipped ]; then
-    only=$(cargo run --quiet --release --package luneo-beam-tool --bin beam-update -- apps)
+    only=$(cargo run --quiet --release --package luneo-beam-tool -- update apps)
     echo "$only"
 fi
 while read -r name version needs; do

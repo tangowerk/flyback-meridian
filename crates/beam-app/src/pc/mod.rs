@@ -39,7 +39,7 @@ const PLAYERS: [&str; 3] = [
     "aplay -q -t raw -f S16_LE -c 2 -r 48000 --buffer-time=60000",
 ];
 
-/// Lines of app.txt that matter here. Whether all of it is right says `beam-app check`.
+/// Lines of app.txt that matter here. Whether all of it is right says `flyback app check`.
 struct About {
     name: String,
     title: String,

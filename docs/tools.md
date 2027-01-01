@@ -5,13 +5,13 @@ every Unix, so it works in pipes, redirections and scripts like a command of the
 
 ## Hello in five minutes
 
-You need a PC with Linux, a C compiler for ARM, and `beam-app`, one of the programs in `beam-tools-x86_64-linux.tar.gz` of the
-[release](https://github.com/tangowerk/luneo-beam/releases) (or `cargo run -p luneo-beam-tool --bin beam-app` in Beam's repository). The compiler is one package:
+You need a PC with Linux, a C compiler for ARM, and `flyback`, the program in `beam-tools-x86_64-linux.tar.gz` of the
+[release](https://github.com/tangowerk/luneo-beam/releases) (or `cargo run -p luneo-beam-tool --` in Beam's repository). The compiler is one package:
 [zig](https://ziglang.org/download/), which has a complete C compiler in it, or `gcc-aarch64-linux-gnu` (Debian, Ubuntu), `aarch64-linux-gnu-gcc` (Arch).
 
 ```sh
-beam-app new --c hello          # a folder with hello.c
-beam-app build hello            # hello/hello, the program
+flyback app new --c hello       # a folder with hello.c
+flyback app build hello         # hello/hello, the program
 scp hello/hello beam:/home/bin/ # or put the card into the PC
 ```
 
@@ -24,10 +24,11 @@ ls | hello -
 
 If `qemu-aarch64` is there (package `qemu-user`), `qemu-aarch64 hello/hello Kim` runs the same file on the PC.
 
-`beam-app new --rust hello` makes the same in Rust, with all of its standard library but threads and the network; once before it: `rustup target add aarch64-unknown-linux-musl`.
+`flyback app new --rust hello` makes the same in Rust, with all of its standard library but threads and the network; once before it: `rustup target add aarch64-unknown-linux-musl`.
 
-`beam-app build FOLDER` compiles all `.c` files of the folder. What else the compiler is to be told stands in `flags.txt`. A larger project with a makefile of its own takes
-`beam-app cc` for its compiler: `make CC="beam-app cc"`. It takes the words of every other one and adds what Beam needs. `BEAM_CC` names another compiler. Without `beam-app` it is
+`flyback app build FOLDER` compiles all `.c` files of the folder. What else the compiler is to be told stands in `flags.txt`. A larger project with a makefile of its own takes
+`flyback app cc` for its compiler: `make CC="flyback app cc"`. It takes the words of every other one and adds what Beam needs. `FLYBACK_CC` names another compiler (until 0.2.0 that was `BEAM_CC`, which still
+counts). Without `flyback` it is
 
 ```sh
 aarch64-linux-gnu-gcc -static-pie -O2 -s hello.c -o hello
@@ -101,7 +102,7 @@ What a program says are lines in the shell, with a question at the end if there 
 every key by itself (`tcsetattr` without `ICANON`) or puts letters somewhere (`ESC [ row ; column H`), it gets the whole screen: 80 columns and 25 rows, or what fits into the window over SSH, as an `xterm` with 256
 colours, UTF-8 and a mouse. F9 is for Beam: it ends the program. A TV set shows no more than about 25 rows well, and letters on black are easier to read than dark blue.
 
-The kit has a small curses for this: `#include <curses.h>`, and `-lcurses` for `beam-app cc` (`build` sees it by itself). Windows, colours, keys, `printw`, boxes; no pads, no terminfo. With a controller
+The kit has a small curses for this: `#include <curses.h>`, and `-lcurses` for `flyback app cc` (`build` sees it by itself). Windows, colours, keys, `printw`, boxes; no pads, no terminfo. With a controller
 the cross gives arrows and the first button Enter; the second opens the menu that ends the program.
 
 ```c
@@ -138,4 +139,4 @@ on an `_Atomic` variable aren't atomic in it, `atomic_fetch_add` is.
 | a program for another processor | the compiler was the PC's own |
 | no such command | it isn't in `/home/bin`, or a command of the shell has that name: those go first, `./name` means yours |
 
-`beam-app check FILE` tells the same on the PC.
+`flyback app check FILE` tells the same on the PC.

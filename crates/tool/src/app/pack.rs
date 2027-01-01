@@ -11,7 +11,7 @@ use luneo_beam_app::{Head, MOST_LICENCE, Parts, about::About, elf, write};
 use luneo_beam_pictures::{Decoder, Goal};
 use serde_json::Value;
 
-use crate::{Result, TARGET, cargo, is_free};
+use super::{Result, TARGET, cargo, is_free};
 
 /// Of the picture in the file: 4:3, as on a TV set.
 const SIZE: (usize, usize) = (128, 96);

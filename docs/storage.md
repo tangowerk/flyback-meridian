@@ -105,7 +105,7 @@ spoken. The server is a name or an address, `//nas:4450/music` has another port.
 
 **How safe that is.** With a password everything is signed: nobody on the way can change it, and a server that doesn't know the password is refused. It is encrypted only if the server
 demands it (Samba: `server smb encrypt = required`); else whoever listens in the network can read the files, and try passwords against what they heard of the login: a long one is what helps. As a guest there are neither signatures nor
-encryption. For a share that is kept, what opens the server lies in `/system/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `beam-mcp` gets to
+encryption. For a share that is kept, what opens the server lies in `/system/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `flyback mcp` gets to
 read it, but it isn't encrypted: **whoever takes the card out has it.** So give Beam a user of its own that may do nothing else on the server.
 
 Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). States and settings of games are never kept there.

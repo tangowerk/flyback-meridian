@@ -294,9 +294,9 @@ def test_card_key():
             if allowed:
                 # Packed and sent apart from each other, as a release is.
                 file = ROOT / "target/test-key.update"
-                tool = ROOT / "target/release/beam-update"
-                subprocess.run([tool, "pack", "--key", ROOT / f"target/{allowed}.key", file, "--kernel", ROOT / "target/test-card.img"], check=True)
-                out = subprocess.run([tool, "send", file, f"127.0.0.1:{port}", "--no-wait", "--no-apps"], check=True, stdout=subprocess.PIPE, text=True).stdout
+                tool = (ROOT / "target/release/flyback", "update")
+                subprocess.run([*tool, "pack", "--key", ROOT / f"target/{allowed}.key", file, "--kernel", ROOT / "target/test-card.img"], check=True)
+                out = subprocess.run([*tool, "send", file, f"127.0.0.1:{port}", "--no-wait", "--no-apps"], check=True, stdout=subprocess.PIPE, text=True).stdout
                 assert "OK installed" in out, out
         return go
 
@@ -394,7 +394,7 @@ def reload_after_fault():
 
 
 def update(port, action, key, kernel, *args):
-    r = subprocess.run([ROOT / "target/release/beam-update", action, "--key", key, "--kernel", ROOT / f"target/test-{kernel}.img",
+    r = subprocess.run([ROOT / "target/release/flyback", "update", action, "--key", key, "--kernel", ROOT / f"target/test-{kernel}.img",
                         "--no-wait", *([] if "--apps" in args else ["--no-apps"]), *args, f"127.0.0.1:{port}"],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
     print("update:", r.stdout.strip())
@@ -427,7 +427,7 @@ def updates(_, wait, port):
     end = time.monotonic() + 30
     while True:
         time.sleep(1.5)
-        r = subprocess.run([ROOT / "target/release/beam-update", "log", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, text=True, timeout=10)
+        r = subprocess.run([ROOT / "target/release/flyback", "update", "log", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, text=True, timeout=10)
         if r.returncode == 0:
             break
         assert time.monotonic() < end, "the new kernel never answers"
@@ -440,7 +440,7 @@ def updates(_, wait, port):
 def for_qemu(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     assert "built for QEMU" in update(port, "run", ROOT / "target/test.key", "card"), "taken on what looks like a Pi"
-    r = subprocess.run([ROOT / "target/release/beam-update", "run", "--key", ROOT / "target/test.key", "--kernel", ROOT / "target/test-card.img", "192.0.2.1"],
+    r = subprocess.run([ROOT / "target/release/flyback", "update", "run", "--key", ROOT / "target/test.key", "--kernel", ROOT / "target/test-card.img", "192.0.2.1"],
                        capture_output=True, text=True, timeout=10)
     assert "built for QEMU" in r.stderr, "sent to a Pi"
 
@@ -652,7 +652,7 @@ def test_bring():
         def for_another(_, wait, port):
             assert wait("address 10.0.2.15/24"), "no address from DHCP"
             _, ask = asker(wait, port)
-            said = subprocess.run([ROOT / "target/release/beam-update", "send", tmp / "other.update", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
+            said = subprocess.run([ROOT / "target/release/flyback", "update", "send", tmp / "other.update", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
             assert "neogeo.app is on the card, for the kernel that comes next" in said, said
             ask("remarks|/apps", 'Ok("")')
             ask("list|/apps", 'Ok("')
@@ -767,11 +767,11 @@ def test_left():
         image("mcopy", "-D", "o", new, "::")
         packed = [pathlib.Path(tmp, f"{name}.update") for name in LEFT]
         for name, to in zip(LEFT, packed):
-            subprocess.run([ROOT / "target/release/beam-update", "pack", "--key", ROOT / "target/test.key", to, "--app", ROOT / f"target/apps/{name}.app"], check=True)
+            subprocess.run([ROOT / "target/release/flyback", "update", "pack", "--key", ROOT / "target/test.key", to, "--app", ROOT / f"target/apps/{name}.app"], check=True)
 
         def late(_, wait, port):
             assert wait(f"trial: {are}"), "it doesn't wait for them"
-            said = subprocess.run([ROOT / "target/release/beam-update", "send", *packed, f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
+            said = subprocess.run([ROOT / "target/release/flyback", "update", "send", *packed, f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
             assert said.count("is on the card") == len(LEFT), said
             stays(_, wait, port)
 
@@ -6194,7 +6194,7 @@ def mcp(me, other, qmp_path, wait, port):
     """An AI on a PC sees the screen and has the keys, as soon as that PC may come in, and a person at the TV set goes first."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
-    program = ROOT / "target/release/beam-mcp"
+    program = (ROOT / "target/release/flyback", "mcp")
     for pc in (me, other):
         pc.call(ssh_ports[port])
     press("=2c")
@@ -6409,7 +6409,7 @@ def record(folder, me, qmp_path, wait, port):
     assert wait("record: over: that PC isn't let in any more"), "it goes on for a PC that may not come in"
     press(*typed("ssh on"), ENTER)
     time.sleep(6)
-    program = [ROOT / "target/release/beam-record", *me.options, "--port", str(record_ports[port]), me.host]
+    program = [ROOT / "target/release/flyback", "record", *me.options, "--port", str(record_ports[port]), me.host]
     script = pathlib.Path(folder, "script")
     script.write_text(RECORD_SCRIPT)
     recorder = subprocess.Popen([*program, f"{folder}/rec.mkv", "--restart", "--raw", "--keep", "--script", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -6453,7 +6453,7 @@ def record(folder, me, qmp_path, wait, port):
     print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
     assert "720x480 interlaced" in said and "mode 480i60 after" in wait.log(), "no interlaced mode"
     # The same as a video: as long as the sound, and all modes in one.
-    subprocess.run([ROOT / "target/release/beam-record", "--from", f"{folder}/rec.beam", f"{folder}/all.mp4"], check=True, stdin=subprocess.DEVNULL, timeout=600)
+    subprocess.run([ROOT / "target/release/flyback", "record", "--from", f"{folder}/rec.beam", f"{folder}/all.mp4"], check=True, stdin=subprocess.DEVNULL, timeout=600)
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,pix_fmt,width,height,r_frame_rate,duration", "-of", "json", f"{folder}/all.mp4"], check=True, stdout=subprocess.PIPE).stdout
     video, sound = json.loads(probe)["streams"]
     assert (video["codec_name"], video["pix_fmt"], video["width"], video["height"], video["r_frame_rate"], sound["codec_name"]) == ("h264", "yuv420p", 1440, 1080, "60/1", "aac"), probe
@@ -7416,12 +7416,12 @@ CALLER = """
 
 
 def app_of_others(name, *changes, text=()):
-    """`beam-app new`, some changes, `beam-app build`: the file."""
+    """`flyback app new`, some changes, `flyback app build`: the file."""
     folder = OTHERS / name
     shutil.rmtree(folder, ignore_errors=True)
-    tool = ROOT / "target/release/beam-app"
+    tool = (ROOT / "target/release/flyback", "app")
     env = os.environ | {"CARGO_TARGET_DIR": str(OTHERS / "target"), "CARGO_NET_OFFLINE": "true"}
-    subprocess.run([tool, "new", name, "--local", ROOT / "crates/beam-app"], cwd=OTHERS, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([*tool, "new", name, "--local", ROOT / "crates/beam-app"], cwd=OTHERS, check=True, stdout=subprocess.DEVNULL)
     for file, all_changes in (("src/main.rs", changes), ("app.txt", text)):
         words = (folder / file).read_text()
         for old, new in all_changes:
@@ -7431,7 +7431,7 @@ def app_of_others(name, *changes, text=()):
     shutil.copy(ROOT / "scripts/app_test.png", folder / "picture.png")
     # The versions that are here: one that was published since can't be fetched, and shall not decide about our tests.
     shutil.copy(ROOT / "Cargo.lock", folder)
-    subprocess.run([tool, "build", name], cwd=OTHERS, env=env, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([*tool, "build", name], cwd=OTHERS, env=env, check=True, stdout=subprocess.DEVNULL)
     return folder / f"{name}.app"
 
 
@@ -9093,13 +9093,13 @@ def test_tools():
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
-    tool = ROOT / "target/release/beam-app"
-    subprocess.run([tool, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", folder / "trial"], check=True)
+    tool = (ROOT / "target/release/flyback", "app")
+    subprocess.run([*tool, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", folder / "trial"], check=True)
     for name, source in (("life", "life"), ("hello", "hello-rust")):
-        subprocess.run([tool, "build", ROOT / "examples" / source, "--out", folder / name], env={**os.environ, "CARGO_TARGET_DIR": str(folder / "rust")}, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([*tool, "build", ROOT / "examples" / source, "--out", folder / name], env={**os.environ, "CARGO_TARGET_DIR": str(folder / "rust")}, check=True, stdout=subprocess.DEVNULL)
     if GNU:
         # Another C library asks for other things.
-        subprocess.run([tool, "cc", ROOT / "examples/life/life.c", "-lcurses", "-o", folder / "lifegnu"], env={**os.environ, "BEAM_CC": "aarch64-linux-gnu-gcc"}, check=True)
+        subprocess.run([*tool, "cc", ROOT / "examples/life/life.c", "-lcurses", "-o", folder / "lifegnu"], env={**os.environ, "FLYBACK_CC": "aarch64-linux-gnu-gcc"}, check=True)
     (folder / "short").write_bytes((folder / "trial").read_bytes()[:5000])
     make_card(TOOLS_CARD)
     add_commands(TOOLS_CARD)
@@ -10182,7 +10182,7 @@ def test_output():
 def make_key(name):
     for file in (f"{name}.key", f"{name}.pub"):
         (ROOT / "target" / file).unlink(missing_ok=True)
-    subprocess.run([ROOT / "target/release/beam-update", "keygen", ROOT / f"target/{name}.key", ROOT / f"target/{name}.pub"],
+    subprocess.run([ROOT / "target/release/flyback", "update", "keygen", ROOT / f"target/{name}.key", ROOT / f"target/{name}.pub"],
                    check=True)
 
 
@@ -10253,7 +10253,7 @@ if forgotten := [name for name, value in list(globals().items()) if name.startsw
     sys.exit(f"not in TESTS: {', '.join(forgotten)}")
 
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
                 "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 make_key("other")

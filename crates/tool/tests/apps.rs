@@ -1,4 +1,4 @@
-//! Apps and kernels to receivers of all ages: what `beam-update` sends, in which order, and what it says.
+//! Apps and kernels to receivers of all ages: what `flyback update` sends, in which order, and what it says.
 
 use luneo_beam_app::{Parts, write};
 use luneo_beam_update::{APPS_REQUEST, MAX_PACKAGE, app, build};
@@ -22,7 +22,7 @@ struct Desk(PathBuf);
 
 impl Desk {
     fn new(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("beam-update-{name}-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("flyback-update-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join("apps")).unwrap();
         std::fs::write(folder.join("key"), "07".repeat(32)).unwrap();
@@ -34,7 +34,7 @@ impl Desk {
     }
 
     fn run(&self, line: &str) -> (bool, String) {
-        let done = Command::new(env!("CARGO_BIN_EXE_beam-update")).args(line.split(' ')).current_dir(&self.0).output().unwrap();
+        let done = Command::new(env!("CARGO_BIN_EXE_flyback")).arg("update").args(line.split(' ')).current_dir(&self.0).output().unwrap();
         (done.status.success(), String::from_utf8_lossy(&[done.stdout, done.stderr].concat()).into())
     }
 }

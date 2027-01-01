@@ -30,7 +30,7 @@
 //! ```
 //!
 //! `app!(Square);` makes a program of it: for Beam, or for a PC, where it opens a window. `docs/apps.md` in Beam's repository begins at the
-//! beginning, with a folder to copy and the tool `beam-app`, which builds and packs.
+//! beginning, with a folder to copy and the tool `flyback app`, which builds and packs.
 //!
 //! An app has no operating system below it: no threads, no files, no sockets. It never waits. Whatever it wants of Beam it asks for with
 //! [`Beam::ask`], and hears of it in [`App::told`] some pictures later.
