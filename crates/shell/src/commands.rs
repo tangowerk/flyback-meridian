@@ -1113,7 +1113,7 @@ async fn one(ctx: &Ctx, w: &Word) -> Res<Vec<Found>> {
     }
     let fitting = ctx.list(folder).await?.into_iter().filter(|e| path::fits(pattern, &e.name) && (pattern.starts_with('.') || !path::is_hidden(&e.name)));
     let all: Vec<_> = fitting.take(MOST_FILES + 1).map(|e| Found::new(path::join(folder, &e.name), e)).collect();
-    if all.is_empty() { Err(format!("{}: nothing fits", w.text)) } else { Ok(all) }
+    if all.is_empty() { Err(format!("{}: nothing fits in {folder}", w.text)) } else { Ok(all) }
 }
 
 /// What a command works on: files that were named, or else what comes through the pipe.

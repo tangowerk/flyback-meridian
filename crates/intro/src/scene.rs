@@ -568,8 +568,8 @@ impl Scene {
             return;
         }
         let length = SCROLLER.len() as u32 * 8 * SIZE as u32;
-        // Begins at the right edge.
-        let start = self.frame % (length + self.width as u32);
+        // Begins at the right edge, each time the screen comes.
+        let start = self.since % (length + self.width as u32);
         for x in 0..self.width {
             let row = y - base - self.columns[x as usize].swing as i32;
             let at = start as i32 - self.width + x;

@@ -468,7 +468,7 @@ def make_card(card=CARD, mb=64, apps=LEFT):
 
 
 def free_bytes(card):
-    """Counted in the table. The card's own note of it may be older if QEMU was ended before it was written, and mtools believes it: so that goes first."""
+    """Counted in the table. The card's own note of it may be older if QEMU was ended before it was written, and mtools believes it: so it is made anew."""
     with card.open("r+b") as f:
         f.seek((1 << 20) + 512)
         info = f.read(512)
@@ -477,6 +477,10 @@ def free_bytes(card):
         f.write(b"\xff" * 4)
     said = subprocess.run(["mdir", "-i", f"{card}@@1048576", "::"], check=True, stdout=subprocess.PIPE, text=True).stdout
     free = int(re.sub(r"\D", "", re.search(r"([\d ]+) bytes free", said)[1]))
+    # And the right number into the note, in clusters of one block.
+    with card.open("r+b") as f:
+        f.seek((1 << 20) + 512 + 488)
+        f.write((free >> 9).to_bytes(4, "little"))
     print(f"{free >> 10} KB free on the card, its note says {int.from_bytes(info[488:492], 'little') >> 1}")
     return free
 
