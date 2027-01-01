@@ -282,7 +282,7 @@ impl Sim {
         // From here to the last hole, or so long.
         let whole = if holes > 0 { turn - from + turn * u64::from(holes - 1) + 36_000 } else { u64::from(ticks) };
         let all = if self.trouble.empty || !self.motor { None } else { self.disk.get(&self.place()).cloned() };
-        let noise = if self.trouble.noise > 0 && (self.trouble.noisy > 0 || self.trouble.noisy == 0) { self.trouble.noise } else { 0 };
+        let noise = self.trouble.noise;
         if self.trouble.noisy > 0 {
             self.trouble.noisy -= 1;
             if self.trouble.noisy == 0 {

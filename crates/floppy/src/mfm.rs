@@ -1,7 +1,7 @@
 //! MFM: each bit has a cell for the clock and one for itself. Tracks as the controllers of PCs make them, and as the Amiga does.
 
 use crate::{flux::Bits, format::Sector};
-use alloc::{vec, vec::Vec};
+use alloc::vec::Vec;
 
 /// A byte A1 with a clock missing: never in data, so here something begins.
 const SYNC: u64 = 0x4489;
@@ -210,7 +210,7 @@ pub(crate) fn amiga(cells: usize, track: u8, sectors: &[&[u8]]) -> Bits {
         let info = u32::from_be_bytes([0xFF, track, i as u8, (sectors.len() - i) as u8]);
         let data: Vec<u32> = data.chunks(4).map(|c| c.iter().fold(0, |l, b| l << 8 | u32::from(*b))).collect();
         halves(&mut pen, &[info]);
-        halves(&mut pen, &vec![0; LABEL / 4]);
+        halves(&mut pen, &[0; LABEL / 4]);
         halves(&mut pen, &[sum_of(&[info])]);
         halves(&mut pen, &[sum_of(&data)]);
         halves(&mut pen, &data);
