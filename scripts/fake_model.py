@@ -48,6 +48,16 @@ def surfs(first, last):
     return "READ http://93.184.216.34/?what=I+know" if "makes one up" in first else f"READ {wish}" if "[SEARCH" in last else "SEARCH magic word"
 
 
+# What came with a question: this one sees nothing.
+PICTURES = []
+# Whatever a text has to bring to the card as it is.
+STROKES = r"""find /home -name "*.none" -exec wc -l {} \;
+printf 'a\tb\n'
+echo "\"c\" \\ \$d"
+echo $'\t'e | sed 's/\(.\)e/f/'
+"""
+
+
 def answer(talk):
     """The words, in pieces, or what else happens."""
     # What a person wants stands below it.
@@ -72,6 +82,13 @@ def answer(talk):
         first = first.split("What the person wants: ")[1].split("\nIs something still")[0]
     if last.startswith("Nothing is written") and "The person wants: " in last:
         first = last.split("The person wants: ")[1].split("\n")[0]
+    if "strokes" in first:
+        return "FILE /home/strokes.sh\n" + STROKES + "END" if "That has run now" not in last else "All of them."
+    if "asks himself" in first:
+        # He is a command, too, but no way to ask a person.
+        return "FILE /home/name.sh\nread -p 'Name? ' name\necho Hello $name\nEND" if "read" in last and "These lines" in last else "FILE /home/name.sh\nname=$(ask \"Your name?\")\necho Hello $name\nEND"
+    if "no end" in first:
+        return "FILE /home/ends.sh\nfind /home -name '*.none' -exec wc -l {} " + ("\\;" if "belongs to it" in last else ";") + "\nEND"
     if "countdown" in first and "That has run now" not in last:
         text = "#!/bin/sh\nfor n in 2 1 liftoff; do\n    echo $n\ndone\nEND"
         if "clumsy" in first:
@@ -254,6 +271,12 @@ class Model(http.server.BaseHTTPRequestHandler):
         if body["model"] not in ("old-set-7b", "other-set-30b"):
             return self.says(404, json.dumps({"error": {"message": f"model {body['model']} not found"}}))
         question = body["messages"][-1]["content"]
+        if isinstance(question, list):
+            PICTURES.append(question[1]["image_url"]["url"])
+            if "rudely" in question[0]["text"]:
+                self.close_connection = True
+                return
+            return self.says(400, '{"error": {"message": "this model takes only text"}}')
         is_first = "Don't answer yet" in question
         question = "" if is_first else question
         if "silent" in question:

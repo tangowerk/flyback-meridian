@@ -146,7 +146,7 @@ impl Talk<'_> {
         }).collect();
         let wanted = self.wanted();
         let wrote = if self.about.wrote.is_empty() { String::new() } else { format!("Written in this task: {}\n", self.about.wrote.join(", ")) };
-        format!("That has run now:\n{ran}\nWhat the person wants: {wanted}\n{wrote}Is something still to be done for that? Then write the next line, nothing else. Is it done? Then say in one short sentence what came of it, without a command, without a joke, and without what the person has just seen there. Did it fail? Then try another way, or say plainly what is wrong.")
+        format!("That has run now:\n{ran}\nWhat the person wants: {wanted}\n{wrote}Is something still to be done for that? Then write the next line, nothing else. Is it done? Then say in one short sentence what came of it, without a command, without a joke, and without what the person has just seen there. Did it fail? Then try another way, or say plainly what is wrong. That the person gave an empty answer to a script is no fault of it.")
     }
 
     /// One question, and its answer: on the screen word by word, for everybody else at the end.

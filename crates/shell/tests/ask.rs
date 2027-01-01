@@ -622,6 +622,37 @@ fn a_script_that_was_never_written() {
     assert!(!d.last().contains("is at") && !d.world.has("/home/zaehlen.sh"), "{}", d.last());
 }
 
+/// A stroke that is lost on the way makes another script of it, through both forms and in small pieces.
+#[test]
+fn strokes_reach_the_card() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    begin(&mut d, "ask write me a script with strokes");
+    until(&mut d, "the script", |d| d.world.has("/home/strokes.sh") && d.shell.question().is_some());
+    let text = "find /home -name \"*.none\" -exec wc -l {} \\;\nprintf 'a\\tb\\n'\necho \"\\\"c\\\" \\\\ \\$d\"\necho $'\\t'e | sed 's/\\(.\\)e/f/'\n";
+    assert_eq!(d.world.data("/home/strokes.sh"), text);
+}
+
+/// `ask` in a script of his asks him, and not the person.
+#[test]
+fn he_does_not_ask_himself() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    begin(&mut d, "ask write me a script that asks himself");
+    until(&mut d, "the script", |d| d.world.has("/home/name.sh"));
+    assert!(d.world.data("/home/name.sh").starts_with("read -p"), "{}", all(&d));
+}
+
+/// Without its stroke the line is another one, and it goes back to him.
+#[test]
+fn an_exec_without_an_end() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    begin(&mut d, "ask write me a script with no end");
+    until(&mut d, "the script", |d| d.world.has("/home/ends.sh"));
+    assert!(d.world.data("/home/ends.sh").contains("{} \\;"), "{}", all(&d));
+}
+
 /// The other name that he has found, and a size that nobody has told him.
 #[test]
 fn what_he_makes_up() {

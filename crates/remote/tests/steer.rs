@@ -261,6 +261,18 @@ fn what_is_on_the_screen() {
     assert!(r.all().contains("In front: the shell") && r.all().contains("NEW GAME Options") && r.d.shell.question().is_none(), "{}", r.all());
 }
 
+/// A model that sees nothing says so, or hangs up. Then the words alone have to do, and nobody hears of it.
+#[test]
+fn a_picture_that_nobody_takes() {
+    for how in ["", " Say it rudely"] {
+        let mut r = Room::new();
+        r.tv.words = "";
+        r.begin(&format!("ask what is on the screen?{how}"));
+        r.until("the end", |r| r.rests());
+        assert!(r.all().contains("I see: In front: the shell No words can be read in the picture") && !r.all().contains("hung up"), "{}", r.all());
+    }
+}
+
 #[test]
 fn the_second_disk() {
     let mut r = Room::new();

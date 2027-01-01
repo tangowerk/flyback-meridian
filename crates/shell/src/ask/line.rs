@@ -76,6 +76,8 @@ pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], picture: &mu
                 }
             } else if is_over || body.len() > MOST {
                 match status {
+                    // Some don't even say that they take no pictures.
+                    None if picture.take().is_some() => break,
                     None => return Err(cable.says("it hung up without an answer. Is that the computer with the model? ask setup leads to another one")),
                     Some(400 | 404 | 413 | 415 | 422 | 500 | 501) if picture.take().is_some() => break,
                     // It doesn't know what only some of them do.
