@@ -8,6 +8,7 @@ extern crate alloc;
 mod module;
 mod scene;
 
+use flyback_zip::inflate::{Inflate, Source};
 pub use flyback_tune::{BARS, Bar, Spectrum};
 pub use module::{Module, VOICES};
 pub use scene::{Scene, Sound};
@@ -20,7 +21,13 @@ pub fn release() -> &'static str {
     env!("CARGO_PKG_VERSION_MAJOR").parse().ok().and_then(|n: usize| NAMES.get(n)).copied().unwrap_or("Mostly Harmless")
 }
 
-static SONG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/song.xm"));
+/// Packed by build.rs.
+static SONG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/song"));
+
+const SONG_SIZE: usize = match usize::from_str_radix(env!("SONG_SIZE"), 10) {
+    Ok(n) => n,
+    Err(_) => panic!(),
+};
 
 /// What plays: "Digital Rendezvous" by Drozerix, or a song given at build time (build.rs).
 pub struct Music(Module);
@@ -33,7 +40,10 @@ impl Music {
 
     /// From the beginning; silent if the song is of no use.
     pub fn restart(&mut self) {
-        let _ = self.0.load(SONG);
+        let mut packed = Source { data: SONG, at: 0, end: SONG.len() };
+        if let Ok(song) = Inflate::raw().take(SONG_SIZE, &mut packed) {
+            let _ = self.0.load(song);
+        }
     }
 
     pub fn levels(&self) -> [u8; VOICES] {

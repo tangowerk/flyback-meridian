@@ -625,6 +625,8 @@ name = "flyback-intro"
 version = "0.3.0"
 dependencies = [
  "flyback-tune",
+ "flyback-zip",
+ "miniz_oxide",
 ]
 
 [[package]]

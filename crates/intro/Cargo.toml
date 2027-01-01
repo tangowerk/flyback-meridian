@@ -9,3 +9,7 @@ publish = false
 
 [dependencies]
 flyback-tune = { path = "../tune" }
+flyback-zip = { path = "../zip" }
+
+[build-dependencies]
+miniz_oxide = { version = "0.9", features = ["with-alloc"] }

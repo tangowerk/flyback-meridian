@@ -57,8 +57,17 @@ impl Default for Module {
 #[cfg(test)]
 mod tests {
     use crate::Music;
+    use flyback_zip::inflate::{Inflate, Source};
 
     /// The song is there, is heard from the first second to the last, moves the picture, and goes on after its end.
+    #[test]
+    fn the_song_comes_out_as_it_went_in() {
+        if option_env!("FLYBACK_SONG").is_none_or(str::is_empty) {
+            let mut packed = Source { data: crate::SONG, at: 0, end: crate::SONG.len() };
+            assert!(Inflate::raw().take(crate::SONG_SIZE, &mut packed).unwrap() == include_bytes!("digital-rendezvous.xm"));
+        }
+    }
+
     #[test]
     fn the_song_never_ends() {
         let mut music = Music::new();

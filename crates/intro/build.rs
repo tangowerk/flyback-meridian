@@ -8,6 +8,9 @@ fn main() {
         _ => ("src/digital-rendezvous.xm".into(), "DIGITAL RENDEZVOUS BY DROZERIX".into()),
     };
     println!("cargo:rerun-if-changed={path}");
-    std::fs::copy(&path, format!("{}/song.xm", std::env::var("OUT_DIR").unwrap())).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let song = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    // A quarter of it is left, and the kernel can unpack anyway.
+    std::fs::write(format!("{}/song", std::env::var("OUT_DIR").unwrap()), miniz_oxide::deflate::compress_to_vec(&song, 10)).unwrap();
+    println!("cargo:rustc-env=SONG_SIZE={}", song.len());
     println!("cargo:rustc-env=MUSIC_CREDIT={}", credit.trim().to_uppercase());
 }
