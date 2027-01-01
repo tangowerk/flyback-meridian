@@ -2,7 +2,7 @@
 //!
 //! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
-use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
+use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, rest, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
 use alloc::{borrow::Cow, boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::{cell::RefCell, task::{Poll, ready}};
 use luneo_beam_app::{self as app, choice::Step};
@@ -1408,6 +1408,16 @@ impl World for Turn<'_> {
 #[cfg(feature = "test-keys")]
 pub static PARTS: [core::sync::atomic::AtomicU64; 6] = [const { core::sync::atomic::AtomicU64::new(0) }; 6];
 
+/// Since somebody asked: the longest part of a turn, whichever it was, and the longest sleep between two turns. In microseconds.
+#[cfg(feature = "test-keys")]
+pub static LONGEST: Longest = Longest(core::cell::Cell::new((0, "")), core::cell::Cell::new(0));
+
+#[cfg(feature = "test-keys")]
+pub struct Longest(core::cell::Cell<(u64, &'static str)>, core::cell::Cell<u64>);
+// SAFETY: only for core 0, which has no interrupts.
+#[cfg(feature = "test-keys")]
+unsafe impl Sync for Longest {}
+
 /// What a turn of the main loop spends its time with: the part that took longest. A game's pictures leave little time for a long one.
 #[derive(Default)]
 pub struct Parts {
@@ -1424,8 +1434,14 @@ impl Parts {
         self.done(Part::Kernel, "the rest");
         self.meter.turn();
         #[cfg(feature = "test-keys")]
+        let before = time::micros();
+        if rest::rest() {
+            self.meter.skip();
+        }
+        #[cfg(feature = "test-keys")]
         {
             const LONG_US: u64 = 1500;
+            LONGEST.1.set(LONGEST.1.get().max(time::micros() - before));
             let (all, (us, name)) = (self.now.1 - self.now.0, core::mem::take(&mut self.longest));
             // In QEMU they are all long.
             if self.now.0 > 0 && all > LONG_US && !cfg!(feature = "qemu-card") {
@@ -1441,7 +1457,9 @@ impl Parts {
         #[cfg(feature = "test-keys")]
         {
             let now = time::micros();
-            self.longest = self.longest.max((now - core::mem::replace(&mut self.now.1, now), _name));
+            let this = (now - core::mem::replace(&mut self.now.1, now), _name);
+            self.longest = self.longest.max(this);
+            LONGEST.0.set(LONGEST.0.get().max(this));
         }
     }
 }
@@ -1668,12 +1686,20 @@ impl Test {
             // The longest turns, and how often the sound had nothing to play: that of the system, and that of the game.
             "turns" => {
                 let [all, net, game, shell, usb, radio] = PARTS.each_ref().map(|n| n.swap(0, core::sync::atomic::Ordering::Relaxed));
-                Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, radio {radio}, sound away {}, gaps {}", w.audio.away(), w.audio.gaps())))
+                let ((part, name), sleep) = (LONGEST.0.take(), LONGEST.1.take());
+                Poll::Ready(Ok(format!("{all} us, net {net}, game {game}, shell {shell}, usb {usb}, radio {radio}, sound away {}, gaps {}, sleep {sleep}, {part} for {name}", w.audio.away(), w.audio.gaps())))
             }
             // What the overlay tells, in thousandths of a picture a second.
             "overlay" => {
                 let (m, tell) = (&w.menu.meter, |n: Option<u32>| n.map_or("-".to_string(), |n| n.to_string()));
                 Poll::Ready(Ok(format!("{}, vsyncs {}, made {}, fresh {}, load {:?}, trouble {:?}, look {}", if w.menu.overlay { "on" } else { "off" }, tell(m.vsyncs()), tell(m.made()), tell(m.fresh()), m.load(), m.trouble(), m.number)))
+            }
+            // `rest|0`: core 0 never sleeps, `rest|11`: as always (rest.rs). Without a number nothing changes. How long it has slept.
+            "rest" => {
+                if let Ok(bit) = path.parse() {
+                    rest::set(bit);
+                }
+                Poll::Ready(Ok(format!("{} of {} us", rest::asleep(), time::micros())))
             }
             "memory" => Poll::Ready(Ok(format!("{} KB", heap::kernel_used() >> 10))),
             "output" => {

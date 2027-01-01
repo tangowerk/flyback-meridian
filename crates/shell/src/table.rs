@@ -477,10 +477,10 @@ const NETWORK: &[Command] = &[
     row("tftp", "tftp name get|put file [as]", "one file from or to a small server").words("get put")
         .examples("tftp nas get boot.img\ntftp nas put notes.txt")
         .more(&["No names, no lists, no encryption: network devices are fed like this. Only put needs a file that is there, get asks before it replaces one here.", "Packets that got lost are sent again, for about 20 seconds."]),
-    row("art", "art [-r] [-o] [-p] [file | address]", "a picture made of letters, another one each day")
-        .options("-r  any other one\n-o  one of Beam's own, without the network\n-p  letters without colours, as in a pipe")
-        .examples("art\nart -r")
-        .more(&["The one of the day is a painting of the Cleveland Museum of Art, which gives away the pictures of its old works (CC0). It says who has painted it, and where there is more about it. The museum hears which painting is wanted, and nothing about you. Without the network one of Beam's own is there.", "art FILE makes letters of a picture (JPEG, PNG, GIF, BMP, IFF), or shows a drawing for terminals in its colours (.ans, .asc). An address takes one from the web: art https://example.org/cat.jpg"]),
+    row("art", "art [-d] [-o] [-p] [file | address]", "a picture made of letters, another one each time")
+        .options("-d  the one of the day\n-o  one of Beam's own, without the network\n-p  letters without colours, as in a pipe")
+        .examples("art\nart -d")
+        .more(&["It is a painting of the Cleveland Museum of Art, which gives away the pictures of its old works (CC0). It says who has painted it, and where there is more about it. The museum hears which painting is wanted, and nothing about you. Without the network one of Beam's own is there.", "art FILE makes letters of a picture (JPEG, PNG, GIF, BMP, IFF), or shows a drawing for terminals in its colours (.ans, .asc). An address takes one from the web: art https://example.org/cat.jpg"]),
     row("get", "get [-l] [-n number] [-s source] [-c] [-f] [-t system] [-o file] [words | address]", "find programs in the network and load them").how(NO_FILES)
         .options("-l  only the list, as text\n-p page  the next ones of a long list\n-n number  loads this one of the list\n-s source  archive, csdb, or one of your own\n-c  only what names a licence\n-f  replaces and loads large files without asking\n-t system  puts it into the folder of c64, amiga, pc and so on\n-o file  puts it there, as it is\n!-g file")
         .examples("get tetris\nget -l -c draughts")

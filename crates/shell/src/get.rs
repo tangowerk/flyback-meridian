@@ -519,7 +519,9 @@ impl Loader<'_, '_> {
         let pc = System::of_folder("pc");
         // Programs for DOS have files with any ending beside them.
         let is_meant = |h: &System| is_whole(h) || Some(*h) == pc && is_program || all.iter().any(|e| h.can_load(&e.name));
-        let system = match self.told.system.or(self.hint.filter(is_meant)) {
+        // One file for each chip, and none of them is a game: whatever a source calls it.
+        let cartridge = System::of_folder("neogeo").filter(|_| luneo_beam_games::is_cartridge(all.iter().map(|e| e.name.as_str())));
+        let system = match self.told.system.or(cartridge).or(self.hint.filter(is_meant)) {
             Some(system) => Some(system),
             None => match games.iter().find(|s| !s.about().app) {
                 Some(first) => {

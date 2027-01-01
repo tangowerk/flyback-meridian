@@ -4,7 +4,7 @@ use crate::{audio::Audio, card, date, display::Display, heat::Heat, mailbox, pic
 use alloc::{boxed::Box, format, string::String};
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-use luneo_beam_intro::{Scene, Sound};
+use luneo_beam_intro::Scene;
 use luneo_beam_proto::{Mode, PORT, VERSION, dither};
 use luneo_beam_saver::{Moment, Saver, Stage, TURN, Time};
 use smoltcp::wire::Ipv4Address;
@@ -45,8 +45,8 @@ pub struct Status {
     first: Option<u32>,
     /// The page being drawn: page, next line, frame, and the mode it is for.
     drawing: Option<(usize, usize, u32, Mode)>,
-    /// What the music did when it was begun.
-    sound: Sound,
+    /// The start screen on it.
+    scene: Option<Box<Scene>>,
     /// Drawn since `take_frames`.
     frames: u32,
     last_sender: Option<Ipv4Address>,
@@ -73,7 +73,7 @@ pub fn when(seconds: u64) -> String {
 
 impl Status {
     pub fn new() -> Self {
-        Self { saver: Saver::Intro, stage: None, turned: 0, pace: Pace::default(), from: 0, first: None, drawing: None, sound: Sound::default(), frames: 0, last_sender: None, other: None, refused: None, build: card::build().ok() }
+        Self { saver: Saver::Intro, stage: None, turned: 0, pace: Pace::default(), from: 0, first: None, drawing: None, scene: None, frames: 0, last_sender: None, other: None, refused: None, build: card::build().ok() }
     }
 
     /// When the kernel on the card was built.
@@ -163,15 +163,16 @@ impl Status {
     /// How it goes with the saver, since the last time.
     pub fn tell_saver(&mut self) {
         let Pace { pictures, late, took, longest } = core::mem::take(&mut self.pace);
-        if let Some(stage) = self.stage.as_ref().filter(|_| pictures > 0) {
-            println!("saver {}: {pictures} pictures, {late} late, {} us each, longest piece {longest} us", stage.saver.name(), took / pictures as u64);
+        if pictures > 0 {
+            let name = self.stage.as_ref().map_or("start", |s| s.saver.name());
+            println!("saver {name}: {pictures} pictures, {late} late, {} us each, longest piece {longest} us", took / pictures as u64);
         }
     }
 
     /// Somebody else draws from now on.
     pub fn stop(&mut self) {
         self.tell_saver();
-        self.stage = None;
+        (self.stage, self.scene) = (None, None);
         (self.first, self.drawing) = (None, None);
     }
 
@@ -220,7 +221,10 @@ impl Status {
         self.drawing = display.free_page().map(|page| (page, 0, seq, display.mode()));
         match (&self.drawing, &mut self.stage) {
             (None, _) => self.pace.late += 1,
-            (Some(_), None) => self.sound = audio.look(),
+            (Some(_), None) => {
+                let since = seq.wrapping_sub(self.first.unwrap_or(seq));
+                self.scene = Some(Box::new(Scene::new((display.fb.width, display.fb.height), seq, since, audio.look())));
+            }
             (Some((.., mode)), Some(stage)) => {
                 let before = time::micros();
                 let frame = seq.wrapping_sub(self.turned);
@@ -233,13 +237,12 @@ impl Status {
 
     /// Call in every turn of the main loop: draws the next lines.
     pub fn poll(&mut self, display: &mut Display, picture: &mut Picture) {
-        let (width, height, mode) = (display.fb.width, display.fb.height, display.mode());
+        let (height, mode) = (display.fb.height, display.mode());
         // The menu may have changed the mode since: the page is another one then, perhaps a smaller.
         self.drawing.take_if(|d| d.3 != mode);
         let Some((page, first, frame, _)) = self.drawing else { return };
         let lines = LINES.min(height - first);
         let before = time::micros();
-        let scene = self.stage.is_none().then(|| Scene::new((width, height), frame, frame.wrapping_sub(self.first.unwrap_or(frame)), self.sound));
         let mut end = first + lines;
         for y in first..first + lines {
             if self.stage.is_some() && y.is_multiple_of(4) && y > first && time::micros() > before + PIECE_US {
@@ -247,9 +250,9 @@ impl Status {
                 break;
             }
             let line = display.fb.line(page, y);
-            match (&scene, &self.stage) {
-                (Some(scene), _) => scene.draw(y, core::iter::once(&mut *line)),
-                (None, Some(stage)) => stage.draw(y, line),
+            match (&self.stage, &mut self.scene) {
+                (Some(stage), _) => stage.draw(y, line),
+                (None, Some(scene)) => scene.draw(y, core::iter::once(&mut *line)),
                 (None, None) => (),
             }
             // The SCART output only has the upper 6 bits per colour.

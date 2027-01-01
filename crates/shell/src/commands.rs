@@ -2435,8 +2435,23 @@ fn outside(ctx: &Ctx, args: Args, input: Option<Input>) -> Pin<Box<dyn Future<Ou
     Box::pin(crate::errand::here::run(ctx, args.command, args.flags, args.words, input))
 }
 
+/// A cartridge for the Neo Geo is only known by its folder. Anywhere else its .zip would be one with nothing in it. In a box, as `outside`.
+#[inline(never)]
+fn astray<'a>(ctx: &'a Ctx, found: &'a Found) -> Pin<Box<dyn Future<Output = Option<String>> + 'a>> {
+    Box::pin(async move {
+        let all = crate::unzip::look(ctx, found).await.ok()?;
+        let path = path::shown(&found.path);
+        luneo_beam_games::is_cartridge(all.iter().map(|e| e.name.as_str()))
+            .then(|| format!("{path} is a game for the Neo Geo and belongs into its folder: mv {} /games/neogeo", crate::parse::quote(&path, false)))
+    })
+}
+
 /// A game or a state, in front of everything, or an app with words behind its name.
 pub(crate) async fn launch(ctx: &Ctx, found: Found, words: Option<String>) -> Res<Input> {
+    let is_astray = luneo_beam_systems::is_zip(&found.path) && !found.path.to_ascii_lowercase().contains("/games/neogeo/");
+    if is_astray && let Some(why) = astray(ctx, &found).await {
+        return Err(why);
+    }
     let p = found.path.clone();
     ctx.port.borrow_mut().leaving = true;
     let started = ctx.world(move |w| match &words {

@@ -2,7 +2,7 @@
 //!
 //! Register layout and order of steps follow the drivers in Linux, U-Boot and Circle.
 
-use crate::{global::Global, mmu, println, time};
+use crate::{global::Global, mmu, println, rest, time};
 use core::ptr::{read_volatile, write_volatile};
 use smoltcp::phy::{self, DeviceCapabilities, Medium};
 use smoltcp::time::Instant;
@@ -98,6 +98,8 @@ const RX_OFFSET: usize = STATUS_BLOCK + 2;
 const STATUS_BLOCK: usize = 64;
 const MIN_FRAME: usize = 60;
 const MTU: usize = 1514;
+/// After a frame came: the next one, or the answer to ours, is often there within this time.
+const AWAKE_US: u64 = 2000;
 
 #[repr(C, align(64))]
 struct Buffers<const N: usize>([[u8; BUFFER]; N]);
@@ -391,6 +393,7 @@ pub struct RxToken<'a>(&'a mut Receiver);
 impl phy::RxToken for RxToken<'_> {
     fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
         let rx = self.0;
+        rest::not_for(AWAKE_US);
         if let Some(frame) = rx.introduction.take() {
             return f(&frame);
         }

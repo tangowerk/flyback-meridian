@@ -254,6 +254,8 @@ pub struct Ctx {
     pub columns: usize,
     /// What the command says goes to the screen, and there is somebody in front of it: not into a file, a pipe or a variable.
     pub screen: bool,
+    /// The same, but nobody has to be there: a script, or the file that runs with the start. Colours may be there, questions may not.
+    pub shown: bool,
     /// The line came over SSH, by itself: who sent it sees only its words.
     pub elsewhere: bool,
     /// Nobody is asked before something is replaced or removed.

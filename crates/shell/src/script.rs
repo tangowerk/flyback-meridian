@@ -438,7 +438,7 @@ impl Env {
 
     pub fn ctx(&self) -> Ctx {
         let s = self.state.borrow();
-        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, before: false, elsewhere: self.elsewhere, sure: s.sure, moved: Rc::default(), inner: None }
+        Ctx { port: self.port.clone(), folder: s.folder.clone(), columns: self.columns, screen: false, shown: false, before: false, elsewhere: self.elsewhere, sure: s.sure, moved: Rc::default(), inner: None }
     }
 
     /// Changes in there stay in there.
@@ -941,9 +941,10 @@ fn runs(env: &Env) -> Runs {
 }
 
 /// One of the shell's own commands, and what it changed.
-async fn stream(env: &Env, words: Vec<parse::Word>, input: Option<Input>, last: bool, screen: bool) -> Res<Input> {
+async fn stream(env: &Env, words: Vec<parse::Word>, input: Option<Input>, last: bool, shown: bool) -> Res<Input> {
     let inner = (words[0].text == "awk").then(|| Inner { runs: runs(env), exported: exported(env, true) });
-    let ctx = Ctx { screen, before: !last, inner, ..env.ctx() };
+    let ctx = env.ctx();
+    let ctx = Ctx { screen: shown && !ctx.sure, shown, before: !last, inner, ..ctx };
     let result = commands::stage(&ctx, words, input, last).await;
     if let Some(folder) = ctx.moved.take() {
         let old = core::mem::replace(&mut env.state.borrow_mut().folder, folder.clone());
@@ -1845,9 +1846,9 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
     };
     env.port.borrow_mut().code = None;
     let input = input.or_else(|| shared(env, first));
-    let screen = out.is_none() && env.sink.is_none() && !env.state.borrow().sure;
+    let shown = out.is_none() && env.sink.is_none();
     let known = table::find(first);
-    let said = Box::pin(stream(env, words, input, true, screen)).await?;
+    let said = Box::pin(stream(env, words, input, true, shown)).await?;
     let mut faults = false;
     if let Some(known) = known {
         faults = Box::pin(told(env, known)).await;

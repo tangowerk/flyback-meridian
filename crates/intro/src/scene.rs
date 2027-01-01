@@ -86,6 +86,21 @@ pub struct Scene {
     /// Lines that taller screens have more, above everything.
     top: i32,
     stars: [Star; STARS],
+    columns: [Column; MAX_WIDTH],
+    /// The line of large pixels that was drawn last.
+    drawn: Option<usize>,
+    large: [u32; MAX_WIDTH],
+}
+
+/// What is the same in all lines of a frame: every line would take its sines and divisions anew.
+#[derive(Clone, Copy, Default)]
+struct Column {
+    /// The lower edge of the aurora, and how bright it is.
+    edge: i16,
+    folds: i16,
+    mountain: i16,
+    /// Where the scroller swings to.
+    swing: i16,
 }
 
 /// A way that begins fast and comes to rest after 64 frames, `FAR` long: a star is where it was then.
@@ -107,28 +122,31 @@ impl Scene {
         // Room for multiples; the jump every 51 days at 60 Hz doesn't matter.
         let frame = frame % (1 << 28);
         let age = since.min(1 << 16) as i32;
-        let mut scene = Self { frame, age, since, levels, bars, scale, width, top: (height - 240) / 2, stars: [Star::default(); STARS] };
+        let mut scene = Self { frame, age, since, levels, bars, scale, width, top: (height - 240) / 2, stars: [Star::default(); STARS], columns: [Column::default(); MAX_WIDTH], drawn: None, large: [0; MAX_WIDTH] };
         for i in 0..STARS {
             scene.stars[i] = scene.star(i as u32);
+        }
+        for x in 0..scene.width as u32 {
+            scene.columns[x as usize] = scene.column(x);
         }
         scene
     }
 
     /// Draws the lines from `first` on, as many as `lines` yields.
-    pub fn draw<'l>(&self, first: usize, lines: impl Iterator<Item = &'l mut [u32]>) {
-        let mut large = [0; MAX_WIDTH];
-        let large = &mut large[..self.width as usize];
-        let mut drawn = None;
+    pub fn draw<'l>(&mut self, first: usize, lines: impl Iterator<Item = &'l mut [u32]>) {
         for (i, line) in lines.enumerate() {
             let y = (first + i) / self.scale.1;
-            if drawn != Some(y) {
-                self.line(y as i32, large);
-                drawn = Some(y);
+            // The one before is the same in most cases, also for whoever wants one line at a time.
+            if self.drawn != Some(y) {
+                let mut large = [0; MAX_WIDTH];
+                self.line(y as i32, &mut large[..self.width as usize]);
+                (self.drawn, self.large) = (Some(y), large);
             }
-            line.fill(0);
-            for (to, &color) in line.chunks_mut(self.scale.0).zip(&*large) {
+            let (whole, rest) = line.split_at_mut((self.width as usize * self.scale.0).min(line.len()));
+            for (to, &color) in whole.chunks_mut(self.scale.0).zip(&self.large) {
                 to.fill(color);
             }
+            rest.fill(0);
         }
     }
 
@@ -180,22 +198,26 @@ impl Scene {
         Star { from: at(z + speed as i32), to: at(z), color: bright }
     }
 
+    fn column(&self, x: u32) -> Column {
+        let peak = |i: u32| 3 + (hash(i.wrapping_mul(2)) >> 20) as i32 % 40;
+        let at = x + self.frame / 24;
+        let mountain = (peak(at / 20) * (20 - at % 20) as i32 + peak(at / 20 + 1) * (at % 20) as i32) / 20 * self.age.min(50) / 50;
+        let edge = HORIZON - 26 + sine(x + self.frame / 5, 13) + sine((x * 2).wrapping_sub(self.frame / 7), 6);
+        let folds = 150 + sine(x * 3 + self.frame / 4, 55) + sine((x * 7).wrapping_sub(self.frame / 3), 40);
+        Column { edge: edge as i16, folds: folds as i16, mountain: mountain as i16, swing: sine(x + self.frame * 3, 6) as i16 }
+    }
+
     /// Far away; the music's bars are in front of them.
     fn mountains(&self, y: i32, line: &mut [u32]) {
         let above = self.horizon() - y;
         if above > 44 {
             return;
         }
-        let grown = self.age.min(50);
-        let (fill, edge, way) = (0x1A_0A38, 0x70_38B8, self.frame / 24);
-        let height = |x: i32| {
-            let x = x as u32 + way;
-            let peak = |i: u32| 3 + (hash(i.wrapping_mul(2)) >> 20) as i32 % 40;
-            (peak(x / 20) * (20 - x % 20) as i32 + peak(x / 20 + 1) * (x % 20) as i32) / 20 * grown / 50
-        };
-        let mut before = height(0);
-        for (x, p) in line.iter_mut().enumerate() {
-            let next = height(x as i32 + 1);
+        let (fill, edge) = (0x1A_0A38, 0x70_38B8);
+        let last = self.column(self.width as u32);
+        let mut before = self.columns[0].mountain as i32;
+        for (p, next) in line.iter_mut().zip(self.columns[1..self.width as usize].iter().chain([&last])) {
+            let next = next.mountain as i32;
             if above <= before {
                 let steep = (next - before).abs().max(1);
                 *p = if above > before - steep { edge } else { mix(fill, edge, (above * 2 - before).max(0), before.max(1) * 5) };
@@ -231,22 +253,32 @@ impl Scene {
     /// Faint curtains of light over the mountains, that move slowly: nothing there takes the eyes off the text.
     fn aurora(&self, y: i32, line: &mut [u32]) {
         const HEIGHT: i32 = 74;
+        /// From its lower edge up.
+        const COLORS: [u32; HEIGHT as usize] = {
+            let mut colors = [0; HEIGHT as usize];
+            let mut up = 0;
+            while up < HEIGHT {
+                colors[up as usize] = mix(0x10_8070, 0x50_2090, up, HEIGHT);
+                up += 1;
+            }
+            colors
+        };
         if !(HORIZON - 50 - HEIGHT..HORIZON).contains(&y) {
             return;
         }
         let shown = (self.age - 40).clamp(0, 120);
-        for (x, p) in line.iter_mut().enumerate() {
-            let x = x as u32;
+        if shown == 0 {
+            return;
+        }
+        for (p, column) in line.iter_mut().zip(&self.columns) {
             // Its lower edge is the bright one.
-            let edge = HORIZON - 26 + sine(x + self.frame / 5, 13) + sine((x * 2).wrapping_sub(self.frame / 7), 6);
-            let up = edge - y;
+            let up = column.edge as i32 - y;
             if !(-6..HEIGHT).contains(&up) {
                 continue;
             }
             let high = if up < 0 { (6 + up) * HEIGHT / 6 } else { HEIGHT - up };
-            let folds = 150 + sine(x * 3 + self.frame / 4, 55) + sine((x * 7).wrapping_sub(self.frame / 3), 40);
-            let light = high * folds / 256 * shown / 120;
-            *p = add(*p, mix(0, mix(0x10_8070, 0x50_2090, up.max(0), HEIGHT), light, HEIGHT));
+            let light = high * column.folds as i32 / 256 * shown / 120;
+            *p = add(*p, mix(0, COLORS[up.max(0) as usize], light, HEIGHT));
         }
     }
 
@@ -405,9 +437,11 @@ impl Scene {
         self.sky(self.horizon() - 1 - depth * 3, mirror);
         let bend = sine((depth * 14) as u32 + self.frame * 3, 1 + depth / 12);
         let across = far(depth) != far(depth + 1);
-        let column = |x: i32| ((x - self.width / 2) * 12).div_euclid(depth + 6);
+        let column = |x: i32| ((x - self.width / 2) * 12).div_euclid(depth + 6) / 8;
+        let mut here = column(0);
         for (x, p) in line.iter_mut().enumerate() {
-            let along = column(x as i32) / 8 != column(x as i32 + 1) / 8;
+            let next = column(x as i32 + 1);
+            let along = core::mem::replace(&mut here, next) != next;
             *p = if across || along {
                 color
             } else {
@@ -427,7 +461,7 @@ impl Scene {
         // Begins at the right edge.
         let start = self.frame % (length + self.width as u32);
         for x in 0..self.width {
-            let row = y - base - sine(x as u32 + self.frame * 3, 6);
+            let row = y - base - self.columns[x as usize].swing as i32;
             let at = start as i32 - self.width + x;
             if !(0..8 * SIZE + 1).contains(&row) || !(0..length as i32).contains(&at) {
                 continue;
@@ -488,11 +522,12 @@ fn add(a: u32, b: u32) -> u32 {
 }
 
 /// From `a` to `b` by `part`/`of`.
-fn mix(a: u32, b: u32, part: i32, of: i32) -> u32 {
-    [16, 8, 0].iter().fold(0, |color, shift| {
+const fn mix(a: u32, b: u32, part: i32, of: i32) -> u32 {
+    const fn one(a: u32, b: u32, shift: u32, part: i32, of: i32) -> u32 {
         let (a, b) = ((a >> shift & 255) as i32, (b >> shift & 255) as i32);
-        color | ((a + (b - a) * part / of) as u32) << shift
-    })
+        ((a + (b - a) * part / of) as u32) << shift
+    }
+    one(a, b, 16, part, of) | one(a, b, 8, part, of) | one(a, b, 0, part, of)
 }
 
 /// A round of warm colours, 256 steps.
@@ -532,7 +567,7 @@ mod tests {
     #[test]
     fn slices_join() {
         let (width, height) = (720, 576);
-        let scene = Scene::new((width, height), 500, 500, Sound { levels: [100; VOICES], bars: [Bar { now: 100, peak: 150 }; BARS] });
+        let mut scene = Scene::new((width, height), 500, 500, Sound { levels: [100; VOICES], bars: [Bar { now: 100, peak: 150 }; BARS] });
         let mut whole = vec![0; width * height];
         scene.draw(0, whole.chunks_mut(width));
         let mut parts = vec![0; width * height];

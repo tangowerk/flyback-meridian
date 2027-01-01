@@ -375,7 +375,7 @@ pub fn run(wire: &mut dyn Wire) {
     let first = Say { tells: Vec::new(), state: None, ask: Some((Ask::Job(VERSION), true)), step: Step::Works { us: 0 } };
     let Some(Hear { reply: Some(Reply::Job(job)), .. }) = world.say(&first) else { return };
     world.zone = job.zone;
-    let ctx = Ctx { folder: job.folder.clone(), columns: job.columns, screen: job.screen, elsewhere: job.elsewhere, sure: job.sure, before: job.before, ..Ctx::default() };
+    let ctx = Ctx { folder: job.folder.clone(), columns: job.columns, screen: job.screen && !job.sure, shown: job.screen, elsewhere: job.elsewhere, sure: job.sure, before: job.before, ..Ctx::default() };
     ctx.port.borrow_mut().reads = job.reads.clone();
     let mut desk = Desk { state: State::default(), reads: !job.reads.is_empty(), more: VecDeque::new(), ctx: ctx.clone(), world, idle: 0, looked: 0 };
     let Some(begun) = desk.drive(begin(ctx, job)) else { return };

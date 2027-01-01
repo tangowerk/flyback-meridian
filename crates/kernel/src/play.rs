@@ -13,7 +13,7 @@ mod rewind;
 mod tally;
 
 use crate::v3d::{Gpu, Progress as Drawn};
-use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, record, roms, sweep::{self, Sweep}, time, zipped::Packed};
+use crate::{audio::Audio, card::{self, Reading, Shelf, User}, cores, date, display::Display, heap, osd::Keys, picture::Picture, println, record, rest, roms, sweep::{self, Sweep}, time, zipped::Packed};
 use crate::bench::{Part, timed};
 use alloc::{borrow::Cow, boxed::Box, format, string::{String, ToString}, sync::Arc, vec, vec::Vec};
 use core::any::Any;
@@ -3612,6 +3612,8 @@ impl Play {
             self.seen(page, display, picture);
             #[cfg(feature = "test-keys")]
             self.lag.shown(self.drawn.0.pixels(), display.count(), display.period_ns() / 1000 - display.since_vsync().min(display.period_ns() / 1000));
+        } else {
+            rest::not_for(rest::STEP_US);
         }
         self.compare();
     }
