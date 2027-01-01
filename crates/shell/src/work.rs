@@ -122,6 +122,8 @@ pub struct Port {
     pub screen: usize,
     /// The command that started one still comes to its end.
     pub leaving: bool,
+    /// A program with the whole screen has opened a link, and goes on once the app isn't in front any more.
+    pub away: bool,
     /// The last line goes on with the next words.
     pub open: bool,
     /// How the last command went, if it isn't 0.

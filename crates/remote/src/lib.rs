@@ -434,7 +434,7 @@ impl Remote {
                 (self.command, self.used) = (Some(i), true);
                 return;
             }
-            if shell.is_writing() {
+            if shell.is_taken() {
                 line.complain(b"Something is open in the shell and has to be closed first. ssh without a command shows it; F9 ends a program.\n");
                 line.end(1);
             } else if is_stuck {

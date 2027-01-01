@@ -605,8 +605,12 @@ impl Errand {
         let answers: Vec<&str> = answers.iter().map(String::as_str).collect();
         let Some(answer) = self.asks("A link", &words, &answers).await else { return Ok(()) };
         found.open(&ctx, answer).await?;
-        ctx.port.borrow_mut().leaving = false;
+        {
+            let port = &mut *ctx.port.borrow_mut();
+            (port.leaving, port.away) = (false, true);
+        }
         pause().await;
+        ctx.port.borrow_mut().away = false;
         Ok(())
     }
 

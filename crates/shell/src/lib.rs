@@ -485,7 +485,7 @@ impl Shell {
     /// Runs a line for somebody elsewhere, after those that wait. `hear` tells what it says; one at a time. False: not now.
     pub fn exec(&mut self, line: &str) -> bool {
         let elsewhere = |w: &Waiting| w.elsewhere;
-        if self.transcript().starting || self.is_writing() || self.waiting.len() >= MOST_WAITING || self.job.as_ref().is_some_and(|j| j.elsewhere) || self.waiting.iter().any(elsewhere) {
+        if self.transcript().starting || self.is_taken() || self.waiting.len() >= MOST_WAITING || self.job.as_ref().is_some_and(|j| j.elsewhere) || self.waiting.iter().any(elsewhere) {
             return false;
         }
         {
@@ -1185,7 +1185,12 @@ impl Shell {
         self.is_paging() || self.port.borrow().page.is_some() || self.is_calling()
     }
 
-    /// The same for one that is only looked at.
+    /// Nothing else begins before somebody has closed what is open.
+    pub fn is_taken(&self) -> bool {
+        self.is_writing() || self.port.borrow().away
+    }
+
+    /// The same as `is_writing` for one that is only looked at.
     fn is_paging(&self) -> bool {
         let port = self.port.borrow();
         port.pager.is_some() || port.stage.is_some()
