@@ -2388,7 +2388,7 @@ def sticks(all, big, qmp_path, wait, port):
     assert wait("post: over"), "the start was never told to its end"
     time.sleep(0.5)
     # The third one is made new: the shell asks twice. It leaves by the menu.
-    line("format 3 exfat Fresh")
+    line("format -t exfat -n Fresh 3")
     # Each question comes when the stick was looked at, and a turn may take a second where many tests run.
     question(ask, wait, "ALL OF IT WILL BE ERASED")
     keys.press("127.0.0.1", "=4f", "=28", port=port)
@@ -2809,7 +2809,7 @@ def test_bootdisk():
         def moves(qmp_path, wait, port):
             up(wait, port)
             by(asker(wait, port)[0], "list|/usb", 'Ok("SYS:Folder:0 | T7:Folder:0")')
-            line(port, "home T7")
+            line(port, "home set T7")
             assert wait("card: all written", timeout=90), "no restart"
             time.sleep(1)
             all.fetch(qmp_path, 0)
@@ -2952,7 +2952,7 @@ def one_disk(two):
         def formats(answered, wait, port):
             """Asked for twice, the second time by the name of the device."""
             begun = time.monotonic()
-            line(wait, port, "format 1 system T7")
+            line(wait, port, "format -t system -n T7 1")
             keys.press("127.0.0.1", "@1", *typed("made up stick of nothing"), "=28", port=port)
             by(answered, "list|/usb", f'Ok("{volumes}")')
             print(f"    formatted in {time.monotonic() - begun:.1f} s", flush=True)
@@ -2963,7 +2963,7 @@ def one_disk(two):
                 formats(asker(wait, port)[0], wait, port)
             by(asker(wait, port)[0], "list|/usb", f'Ok("{volumes}")')
             plays(wait, port, 0, 15)
-            line(wait, port, "home T7")
+            line(wait, port, "home set T7")
             restarts(qmp_path, wait)
 
         def copies(qmp_path, wait, port):
@@ -3050,7 +3050,7 @@ def one_disk(two):
             (tmp / "copy/files/home/first.txt").write_text("TEXT")
             copy_disk("check", tmp / "copy", good=False)
             (tmp / "copy/files/home/first.txt").write_text("text")
-            line(wait, port, "home card")
+            line(wait, port, "home set card")
             restarts(qmp_path, wait)
 
         def copy_disk(what, folder, good=True):
@@ -3065,7 +3065,7 @@ def one_disk(two):
             by(asker(wait, port)[0], "list|/usb", f'Ok("{volumes}")')
             me.call(ssh_ports[port])
             copy_disk("back", tmp / "copy")
-            line(wait, port, "home T7")
+            line(wait, port, "home set T7")
             restarts(qmp_path, wait)
 
         def again(qmp_path, wait, port):
@@ -3376,7 +3376,7 @@ def classics(qmp_path, wait, port):
     assert says(f"curl -s ftp://10.0.2.2:{ports['ftp']}/pub/big.bin | sha256sum", 120).split()[0] == hashlib.sha256(big).hexdigest(), "curl: another file"
     assert "hello" in says(f"wget -q ftp://10.0.2.2:{ports['ftp']}/readme.txt -O hello.txt; cat hello.txt", 60)
     assert says(f"curl -s ftp://10.0.2.2:{ports['ftp']}/none; echo code $?", 60).split()[-2:] == ["code", "78"]
-    says(f"tftp 10.0.2.2:{ports['tftp']} get lossy/even.bin", 120)
+    says(f"tftp get 10.0.2.2:{ports['tftp']} lossy/even.bin", 120)
     assert says("sha256sum even.bin").split()[0] == hashlib.sha256(big[:4096]).hexdigest(), "tftp: another file"
     said = says(f"gopher -p gopher://10.0.2.2:{ports['gopher']}/")
     assert "Weather and tides" in said, said
@@ -4245,7 +4245,7 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("with changes on its disk", changed + 2, timeout=30), "the other machine doesn't start"
         leave()
         # Empty ones, by the shell.
-        press(*typed("mkdisk /new.adf Games; mkdisk /new.hdf 1M"), "=28")
+        press(*typed("mkdisk -n Games /new.adf; mkdisk -s 1M /new.hdf"), "=28")
         end = time.monotonic() + 60
         while not (answered("entry|/new.adf", "Ok", timeout=1) and answered("room|/", "Ok", timeout=1) and answered("entry|/new.hdf", 'Ok("Entry { name: \\"new.hdf\\", kind: Game, size: 1048576', timeout=1)):
             assert time.monotonic() < end, "no empty disks"
@@ -4442,14 +4442,14 @@ def housed(folder, all, step, qmp_path, wait, port):
         until(20)
         leave()
         # Pulled out while it copies: the card stays the home, and the next time it goes on.
-        line("home T7")
+        line("home set T7")
         yes()
         ask("pull|0", "Ok(")
         time.sleep(2)
         by("home|", 'Ok("Card")')
         ask(plug, 'Ok("done")')
         by("list|/usb", 'Ok("T7:Folder:0")')
-        line("home T7")
+        line("home set T7")
         yes()
         assert wait("home: /usb/T7, with the next start", timeout=90), "not copied"
         restarts()
@@ -4535,7 +4535,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         assert wait("It counts from the next start on"), "nobody says that it came late"
         ask("home|", 'Ok("Missed(\\"T7\\", true)')
         ask("may format|1", 'Err(Other("it is Flyback\'s home')
-        line("home card")
+        line("home set card")
         yes()
         assert wait("home: the card, with the next start"), "it doesn't go back"
         restarts()
@@ -8908,7 +8908,7 @@ def shell(again, qmp_path, wait, port):
     seen("no shell after the start screen", lambda n: n <= few)
     line("ls /c64")
     line("ls /c64/states", 1.5)
-    line("hex /c64/memory | from $0800 | head 3", 1.5)
+    line("hex /c64/memory | from $0800 | head -n 3", 1.5)
     line("/c64/video/background = 5")
     look("guest")
 
@@ -9436,7 +9436,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     second = ssh_test.Terminal(me)
     second.until(r"^/$")
     assert terminal.ends() == 1 and b"works here now" in terminal.raw
-    second.type("ssh forget 1\r")
+    second.type("ssh remove 1\r")
     assert second.ends() == 1 and me.run("ls").returncode == 255
     # Switched off before that, the two copies of the table may differ.
     assert wait("ssh: who may come in is on the card"), "forgotten, but not on the card"
@@ -9512,8 +9512,8 @@ def tools(me, wait, port):
                             break
         threading.Thread(target=serve, daemon=True).start()
         there = server.getsockname()[1]
-        said(f"trial call 10.0.2.2 {there} hello", errors=f"trial: may not call 10.0.2.2:{there}: allow trial internet yes\n.*Permission denied\n", code=1)
-        said("allow trial internet yes | grep trial", "trial     internet  yes\n")
+        said(f"trial call 10.0.2.2 {there} hello", errors=f"trial: may not call 10.0.2.2:{there}: allow set trial internet yes\n.*Permission denied\n", code=1)
+        said("allow set trial internet yes | grep trial", "trial     internet  yes\n")
         said(f"printf 'more\\nend\\n' | trial call 10.0.2.2 {there} hello", "HELLO\nMORE\nEND\n")
     # What goes wrong is told, and only the program ends.
     for does, code, why in (("null", 139, "wrote at 0x[01].*"), ("kernel", 139, "read at 0x80000.*"), ("deep", 139, "wrote at.*"), ("code", 132, "an instruction.*"), ("system", 132, "an instruction.*"), ("abort", 134, "gave up.*")):
@@ -10689,6 +10689,16 @@ def test_menu_part():
     put(file.removesuffix(own))
     log, after = start("nothing but the part", same(volume, only_part))
     assert after == file.removesuffix(own) and "noted that" not in log and not has("system/begun.txt")
+
+    # What 0.3.0 has written is written as it is typed now, before it runs.
+    put(file.removesuffix(own).replace(end, b"mode start 288p50\r\n" + end))
+
+    def renewed(wait, press, ask):
+        assert wait(only_part, timeout=60), "it doesn't run"
+        assert written in wait.log(), "it runs before it is written anew"
+        is_set(ask, volume)
+    log, after = start("from 0.3.0", renewed)
+    assert after == file.removesuffix(own).replace(end, b"mode -s 288p50\r\n" + end), after
 
     # Half a part is nobody's to mend.
     damaged = file.replace(end + b"\r\n", b"")

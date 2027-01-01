@@ -83,7 +83,7 @@ pub async fn bootdisk(ctx: &Ctx, word: Option<String>) -> Res<Input> {
         Where::Disk(n) if *n == name => (true, "Games and states are on it already.".to_string()),
         Where::Disk(n) if beside.contains(n) => (false, format!("Flyback's home is on the same disk, as /usb/{n}: nothing else has to be plugged in.")),
         Where::Disk(n) => (false, format!("Flyback's home stays the disk {n}: leave that plugged in, too.")),
-        Where::Card => (false, format!("Games and states stay on the card. If they are to come along, choose Not now and use home /usb/{name} first.")),
+        Where::Card => (false, format!("Games and states stay on the card. If they are to come along, choose Not now and use home set /usb/{name} first.")),
         Where::Looks(_) | Where::Missed(..) | Where::Gone(_) => return Err("bootdisk: Flyback's home isn't there: plug it in and restart first".into()),
     };
 

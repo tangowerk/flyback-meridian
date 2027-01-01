@@ -3,11 +3,11 @@
 
 use super::{
     Act, Commander,
-    dialog::{Dialog, cut, wrap},
+    dialog::{Dialog, wrap},
     jobs::{Job, Sum, What},
     pane::{Look, Pane, Sort, UP, kind},
 };
-use crate::{path, text};
+use crate::{fit::middle as cut, path, text};
 use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 use flyback_home::{Cell, Cells, Entry, Kind, Zone};
 

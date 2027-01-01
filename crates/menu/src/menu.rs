@@ -1637,8 +1637,8 @@ impl Menu {
                         self.tell(format_args!("Nothing on it is in use: it can be pulled out"), now);
                         None
                     }
-                    Pick::Row(3) if facts.usb[at].name == facts.around.home => self.shell(line(format_args!("home card")), now),
-                    Pick::Row(row @ (3 | 4)) => self.shell(line(format_args!("{} {}", ["home", "bootdisk"][row - 3], Quoted(&alloc::format!("/usb/{}", facts.usb[at].name)))), now),
+                    Pick::Row(3) if facts.usb[at].name == facts.around.home => self.shell(line(format_args!("home set card")), now),
+                    Pick::Row(row @ (3 | 4)) => self.shell(line(format_args!("{} {}", ["home set", "bootdisk"][row - 3], Quoted(&alloc::format!("/usb/{}", facts.usb[at].name)))), now),
                     Pick::Row(row) => {
                         self.page = Page::Closed;
                         Some(if row == 0 { Action::Eject(number) } else { Action::Format { number, exfat: row == 2 } })
@@ -3786,7 +3786,7 @@ mod tests {
             (Sheet::Open, &[Ok, Ok][..], "go Gal"), (Sheet::Open, &[Down, Ok, Down, Ok], "stop 'Kim'\\''s Game; rm x'"), (Sheet::Open, &[Ok, Up, Ok], "kill Gal"),
             (Sheet::Network, &[Digit(2)], "ssh pair"), (Sheet::Network, &[Digit(8), Ok], "mount -k 'a b'"), (Sheet::Network, &[Digit(7), Down, Ok], "umount music"),
             (Sheet::Bluetooth, &[Digit(2)], "bluetooth pair"), (Sheet::Bluetooth, &[Digit(4), Down, Ok], "bluetooth remove 2"),
-            (Sheet::Usb, &[Ok, Digit(4)], "home card"), (Sheet::Usb, &[Digit(2), Digit(4)], "home '/usb/MY DISK'"), (Sheet::Usb, &[Ok, Digit(5)], "bootdisk /usb/STICK"),
+            (Sheet::Usb, &[Ok, Digit(4)], "home set card"), (Sheet::Usb, &[Digit(2), Digit(4)], "home set '/usb/MY DISK'"), (Sheet::Usb, &[Ok, Digit(5)], "bootdisk /usb/STICK"),
         ] {
             assert_eq!((open(&mut m, S, &f, sheet, keys), m.is_open()), (runs(line), false), "{line}");
         }

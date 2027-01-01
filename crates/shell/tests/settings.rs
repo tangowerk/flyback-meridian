@@ -93,7 +93,7 @@ fn every_command_is_asked_and_misused_in_the_same_way() {
 fn the_code_says_whose_fault_it_is() {
     let mut d = real(Settings::default(), "288p50");
     for line in [
-        "volume loud", "volume 101", "volume 1 2", "tick loud", "tick beep loud", "tick beep volume", "tick beep volume 101", "keyboard Finnish", "set nothing", "set volume x", "set -p x", "mode nothing", "mode start nothing", "geometry nothing", "geometry x", "geometry x 2 y",
+        "volume loud", "volume 101", "volume 1 2", "tick loud", "tick beep loud", "tick beep volume", "tick beep volume 101", "keyboard Finnish", "set nothing", "set volume x", "set -p x", "mode nothing", "mode -s nothing", "geometry nothing", "geometry x", "geometry x 2 y",
         "shape left x", "menu nothing", "sound nothing", "saver nothing", "overlay x", "columns 50", "zone x", "zone cet uk", "pwd x", "clear x", "rmdir", "pathchk", "realpath", "readlink", "type", "which", "unalias", "time", "seq x", "history x", "dd x", "cal x", "break x",
         "cat", "cp a", "sleep", "sleep x", "hostname a b", "reboot x", "ssh pair x y",
     ] {
@@ -107,7 +107,7 @@ fn the_code_says_whose_fault_it_is() {
         assert_eq!((code(&mut d).as_str(), said.is_empty()), ("1", false), "{line}: {said}");
     }
     let mut d = with_a_game();
-    for line in ["port 3", "fast x", "rewind x", "disk 9", "disk 1 9", "option nothing", "option floppy x", "option -a floppy fast", "option machine 9", "button nothing", "button a nonsense", "button a up b", "button a up auto x", "output x", "cpu 3000", "reset x"] {
+    for line in ["port 3", "fast x", "rewind x", "disk 9", "disk -d 9 1", "disk 9 1", "option nothing", "option floppy x", "option -a floppy fast", "option machine 9", "button nothing", "button a nonsense", "button a up b", "button -r x a up", "button -r 3 a", "output x", "cpu 3000", "reset x"] {
         let said = d.run(line);
         assert_eq!(code(&mut d), "2", "{line}: {said}");
     }
@@ -137,7 +137,7 @@ fn what_it_says_can_be_typed() {
         assert_eq!(d.run(&zone), zone);
     }
     let mut d = with_a_game();
-    for (command, first) in [("port", "port 2  # "), ("disk", "disk 1 1  # of 3, in drive 1\ndisk none 2  # "), ("option", "option floppy normal  # or fast\noption run-ahead as set  # or off, 1, 2; that is off now\noption machine 1  # A500 1 MB, as usual, now\n"), ("option -a", "option -a run-ahead off  # or 1, 2"), ("button", "button up nothing\n"), ("output", "output auto  # or crt, hdmi"), ("cpu", "cpu 1500  # or 1800; in MHz")] {
+    for (command, first) in [("port", "port 2  # "), ("disk", "disk -d 1 1  # of 3, in drive 1\ndisk -d 2 -e  # "), ("option", "option floppy normal  # or fast\noption run-ahead as set  # or off, 1, 2; that is off now\noption machine 1  # A500 1 MB, as usual, now\n"), ("option -a", "option -a run-ahead off  # or 1, 2"), ("button", "button up nothing\n"), ("output", "output auto  # or crt, hdmi"), ("cpu", "cpu 1500  # or 1800; in MHz")] {
         let said = d.run(command);
         assert!(said.starts_with(first), "{command}: {said}");
         // The other machine is what one could choose.
@@ -345,7 +345,7 @@ fn line_for(action: &Action) -> Result<String, &'static str> {
         Action::Pass { may, .. } => Ok(format!("allow ringlet {}", may.map_or("ask", |m| if m { "yes" } else { "no" }))),
         Action::Files(_) | Action::FolderUp => line("ls .."),
         Action::OpenItem(_) => line("run Galaga.d64"),
-        Action::ResetGame { new_disk } => line(if new_disk { "reset new" } else { "reset" }),
+        Action::ResetGame { new_disk } => line(if new_disk { "reset -n" } else { "reset" }),
         Action::SaveState(n) => Ok(format!("save {n}")),
         Action::LoadState(0) => line("load before"),
         Action::LoadState(n) => Ok(format!("load {n}")),
@@ -355,7 +355,7 @@ fn line_for(action: &Action) -> Result<String, &'static str> {
         Action::SetOption { .. } => line("option floppy fast"),
         Action::SetMachine(n) => Ok(format!("option machine {}", n + 1)),
         Action::SetForAll { .. } => line("option -a run-ahead 1"),
-        Action::Bind { all, .. } => line(if all { "button -a a fire auto 3" } else { "button a key-2c" }),
+        Action::Bind { all, .. } => line(if all { "button -a -r 3 a fire" } else { "button a key-2c" }),
         Action::ResetButtons { all } => line(if all { "button -a reset" } else { "button reset" }),
         Action::Line(_) => Err("that is one"),
         Action::LetIn(on) => line(if on { "ssh on" } else { "ssh off" }),

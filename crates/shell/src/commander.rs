@@ -818,7 +818,7 @@ impl Commander {
         let job = self.jobs.all.front()?;
         let mut words = job_words(job, self.plan.columns.min(60) - 8);
         for job in self.jobs.all.iter().skip(1).take(5) {
-            words.push(format!("then: {} {}", job.what.name(), dialog::cut(&job.title, 24)));
+            words.push(format!("then: {} {}", job.what.name(), crate::fit::middle(&job.title, 24)));
         }
         let at = self.dialog.as_ref().filter(|d| d.then == Then::Jobs).map_or(0, |d| d.at);
         let mut dialog = Dialog::new("What goes on", "", &["Go on beside", if job.paused { "Continue" } else { "Pause" }, "Stop"], Then::Jobs);

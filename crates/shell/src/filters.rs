@@ -1,7 +1,7 @@
 //! More of what stands in a pipe: `uniq`, `cut`, `tr`, `tee`; and `find` and `du`, which go through folders.
 
 use crate::{
-    path,
+    fit, path,
     regex::Range,
     safe::{Behind, Writer, is_far},
     streams::{Batch, Input, Lines, Step, Stream},
@@ -565,7 +565,8 @@ pub async fn du(ctx: &Ctx, starts: Vec<Found>, how: Shows) -> Res<Vec<Thing>> {
         folders: VecDeque<Found>,
     }
     let size = |n: u64| if how.kilobytes { format!("{}", n.div_ceil(1024)) } else { text::size(n) };
-    let row = |sum: u64, name: &str| Thing::Row(vec![text::span(Ink::Normal, format!("{:>6}  ", size(sum))), text::span(Ink::Normal, name)], None);
+    let most = ctx.width().map_or(usize::MAX, |room| room.saturating_sub(8).max(8));
+    let row = |sum: u64, name: &str| Thing::Row(vec![text::span(Ink::Normal, format!("{:>6}  ", size(sum))), text::span(Ink::Normal, fit::middle(name, most))], None);
     let mut rows = Vec::new();
     let many = || format!("du: more than {MOST_FILES} files and folders");
     let mut total = 0;

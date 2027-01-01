@@ -1,7 +1,7 @@
 //! `mount` and `umount`: storage of other computers in the network, as folders in /net.
 
-use crate::{path, table::how_to, text, work::{Ctx, Out, Res}};
-use alloc::{format, string::{String, ToString}, vec::Vec};
+use crate::{fit::{self, Column}, path, table::how_to, text, work::{Ctx, Out, Res}};
+use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use flyback_home::{Fault, Ink, Mount, Mounted};
 
 /// The folder with all of them.
@@ -47,10 +47,14 @@ pub async fn mount(ctx: &Ctx, user: Option<String>, keeps: bool, plain: Vec<Stri
         if all.is_empty() {
             return Ok(Vec::from([format!("Nothing is mounted. {}", how_to("mount"))]));
         }
-        return Ok(all.into_iter().map(|m| {
-            let who = m.user.map_or("as a guest".to_string(), |u| format!("as {u}"));
-            format!("{}  {} {who}{}: {}", path::shown(&path::join(NET, &m.name)), m.from, if m.kept { ", kept" } else { "" }, m.state)
-        }).collect());
+        let place = |m: &Mounted| path::shown(&path::join(NET, &m.name));
+        let who = |m: &Mounted| m.user.as_ref().map_or("as a guest".to_string(), |u| format!("as {u}"));
+        let full = all.iter().map(|m| format!("{}  {} {}{}: {}", place(m), m.from, who(m), if m.kept { ", kept" } else { "" }, m.state)).collect();
+        // Where it is and how it goes; the address is known to whoever has typed it.
+        return Ok(fit::table(ctx, full, &[Column::Name, Column::Extra(2), Column::Extra(3), Column::Extra(1), Column::Words], 18, |i| {
+            let m = &all[i];
+            vec![place(m), m.from.clone(), who(m), if m.kept { "kept".into() } else { String::new() }, m.state.clone()]
+        }));
     };
     if keeps && plain.len() == 1 && user.is_none() && !first.contains("//") && !first.contains("\\\\") {
         let name = path::name(first.trim_end_matches('/')).to_string();

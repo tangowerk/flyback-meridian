@@ -366,6 +366,6 @@ fn what_is_in_front_by_name() {
     assert_eq!(d.run("port"), "port 1  # which player the first controller is");
     let before = d.world.resets;
     assert_eq!((d.run("reset").as_str(), d.world.resets), ("", before + 1));
-    assert_eq!((d.run("reset new").as_str(), d.world.resets), ("", before + 101));
-    assert!(d.run("reset old").starts_with("reset: only new"));
+    assert_eq!((d.run("reset -n").as_str(), d.world.resets), ("", before + 101));
+    assert!(d.run("reset old").starts_with("reset: too many words") && d.run("reset new") == "reset: that is now reset -n");
 }

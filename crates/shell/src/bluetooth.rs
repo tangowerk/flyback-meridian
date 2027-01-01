@@ -1,7 +1,7 @@
 //! `bluetooth`: controllers, keyboards and mice without a cable.
 
-use crate::work::{Ctx, Res, pause};
-use alloc::{format, string::String, vec::Vec};
+use crate::{fit::{self, Column}, work::{Ctx, Res, pause}};
+use alloc::{format, string::String, vec, vec::Vec};
 use flyback_home::{Air, Seek};
 
 const SECONDS: u8 = 60;
@@ -25,14 +25,14 @@ async fn set(ctx: &Ctx, on: bool) -> Res<()> {
 
 pub async fn bluetooth(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
     match words {
-        [] => {}
+        [] | ["list"] => {}
         ["on"] => set(ctx, true).await?,
         ["off"] => {
             set(ctx, false).await?;
             return Ok(Vec::from(["Bluetooth is off".into()]));
         }
         ["pair"] => return pair(ctx).await.map(|name| Vec::from([format!("{name} is paired. It comes back by itself when it is switched on.")])),
-        ["remove" | "forget", number] => {
+        ["remove", number] => {
             let count = air(ctx, |a| a.paired.len()).await;
             let place = number.parse::<usize>().ok().filter(|n| (1..=count).contains(n)).ok_or("bluetooth: remove which one? bluetooth shows their numbers")? - 1;
             let name = air(ctx, move |a| {
@@ -44,10 +44,14 @@ pub async fn bluetooth(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
         _ => return Err(format!("bluetooth: {}: what about it? {}", words.join(" "), crate::table::how_to("bluetooth"))),
     }
     let (state, paired) = air(ctx, |a| (a.state.clone(), a.paired.iter().map(|p| (p.name.clone(), p.here, p.battery.clone())).collect::<Vec<_>>())).await;
-    let mut said = Vec::from([format!("Bluetooth {}", if !state.is_empty() { &state } else if words.is_empty() { "is off" } else { "starts" })]);
-    said.extend(paired.iter().enumerate().map(|(i, (name, here, battery))| {
+    let mut said = Vec::from([format!("Bluetooth {}", if !state.is_empty() { &state } else if !words.contains(&"on") { "is off" } else { "starts" })]);
+    let full = paired.iter().enumerate().map(|(i, (name, here, battery))| {
         let battery = battery.as_ref().map_or(String::new(), |b| format!(", battery {b}"));
         format!("{}  {name}{}{battery}", i + 1, if *here { ", here" } else { "" })
+    });
+    said.extend(fit::table(ctx, full.collect(), &[Column::Right, Column::Name, Column::Left, Column::Extra(1)], 16, |i| {
+        let (name, here, battery) = paired[i].clone();
+        vec![format!("{}", i + 1), name, if here { "here".into() } else { String::new() }, battery.unwrap_or_default()]
     }));
     if paired.is_empty() {
         said.push("Nothing is paired. bluetooth pair does it".into());

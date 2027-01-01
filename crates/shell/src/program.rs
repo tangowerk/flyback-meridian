@@ -636,7 +636,7 @@ impl Tool {
             return Some(Reply::No(errno::ACCES));
         }
         if self.online.is_none() {
-            let short = format!("may not call {place}: allow {} internet yes", self.name);
+            let short = format!("may not call {place}: allow set {} internet yes", self.name);
             let long = format!("{} wants to call {place}. May it use the internet, now and later?", self.name);
             self.online = self.ask(Use::Internet, short, long).await;
         }
@@ -950,7 +950,7 @@ impl Tool {
         if self.may.is_none() {
             let does = if write { "write to" } else { "read" };
             let shown = brief(&path::shown(path));
-            let short = format!("may not {does} {shown}: name the file on its command line, or: allow {} yes", self.name);
+            let short = format!("may not {does} {shown}: name the file on its command line, or: allow set {} yes", self.name);
             let long = format!("{} wants to {does} {shown}, which you haven't given it. May it use all your files, now and later?", self.name);
             self.may = self.ask(Use::Files, short, long).await;
         }

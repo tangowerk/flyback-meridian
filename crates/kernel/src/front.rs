@@ -155,8 +155,11 @@ impl Front {
             [true, false].into_iter().for_each(|down| self.shell.key(usage, down));
         }
         // The shell comes by itself then: nobody has to press a key first.
-        if self.auto.poll(now, osd.starts_file(), self.post.is_over(), picture.playing, keys.had_shift(), shelf, &mut self.shell) && !self.started {
+        if self.auto.poll(now, osd.starts_file(), self.post.is_over(), osd.is_filed(), picture.playing, keys.had_shift(), shelf, &mut self.shell) && !self.started {
             (self.started, self.used, self.intro) = (true, now, false);
+        }
+        if core::mem::take(&mut self.auto.renews) {
+            osd.renew_file();
         }
         // Nobody may be there to say it, and the file would wait for that.
         let facts = Facts { is_new: facts.is_new && !self.auto.is_coming(), ..facts };

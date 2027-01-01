@@ -458,7 +458,7 @@ impl Taking {
             Kind::Link => ("link".into(), name),
             Kind::Other => ("device".into(), name),
         };
-        self.rows.push(if self.tells { format!("{size:>6}  {} {}  {name}", text::date(time), text::clock(time)) } else { name });
+        self.rows.push(if self.tells { crate::fit::member(&self.ctx, &size, time, &name) } else { name });
     }
 
     async fn begin(&mut self, m: &Member) -> Res<Option<Place>> {

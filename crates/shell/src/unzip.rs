@@ -2,7 +2,7 @@
 
 use crate::{
     commands::{Done, May, may_replace, none, piece, say, say_all},
-    path,
+    fit, path,
     safe::Pen,
     streams::Input,
     text,
@@ -88,7 +88,8 @@ fn sum(all: &[Entry]) -> u64 {
 
 pub async fn list(ctx: &Ctx, file: &Found, names: Vec<String>) -> Res<Input> {
     let all = chosen(look(ctx, file).await?, &names)?;
-    let mut lines: Vec<String> = all.iter().map(|e| format!("{:>6}  {}", text::size(e.size as u64), e.name)).collect();
+    let most = ctx.width().map_or(usize::MAX, |room| room.saturating_sub(8).max(8));
+    let mut lines: Vec<String> = all.iter().map(|e| format!("{:>6}  {}", text::size(e.size as u64), fit::middle(&e.name, most))).collect();
     lines.push(format!("{:>6}  {}", text::size(sum(&all)), text::count(all.len(), "file")));
     Ok(say_all(lines))
 }

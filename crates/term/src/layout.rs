@@ -64,6 +64,16 @@ fn cut(text: &mut Vec<Letter>, width: usize) {
     }
 }
 
+/// The same for a name: what its ending says is still to be read.
+fn shorten(text: &mut Vec<Letter>, width: usize) {
+    let tail = width.saturating_sub(1) * 2 / 5;
+    if text.len() > width && tail > 0 {
+        text.drain(width - tail..text.len() - tail);
+        text[width - tail - 1].0 = font::index('…');
+    }
+    cut(text, width);
+}
+
 fn is_short(line: &Line, width: usize) -> bool {
     line.iter().map(|span| span.text.len()).sum::<usize>() <= width || line.iter().map(|span| span.text.chars().count()).sum::<usize>() <= width
 }
@@ -334,7 +344,7 @@ impl<'a> Pen<'a> {
                 }
                 text.truncate(name);
             }
-            cut(&mut text, room);
+            shorten(&mut text, room);
             self.put(x, y, &text, point(place, i), false);
         }
         all.div_ceil(columns) as i32 * self.pitch()

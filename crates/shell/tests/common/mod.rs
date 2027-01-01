@@ -96,6 +96,8 @@ pub struct Fake {
     pub zone: Zone,
     /// Names of sticks: `/usb/NAME`. What was written there and isn't stored yet.
     pub sticks: Vec<String>,
+    /// What all sticks call themselves.
+    pub maker: &'static str,
     pub unstored: Vec<String>,
     /// How often all was stored.
     pub synced: usize,
@@ -454,6 +456,7 @@ impl Fake {
             size: (1, 1),
             zone: Zone::Utc,
             sticks: Vec::new(),
+            maker: "Maker Stick",
             unstored: Vec::new(),
             synced: 0,
             make: Make::default(),
@@ -842,18 +845,18 @@ impl World for Fake {
     }
 
     fn volumes(&self) -> Vec<Volume> {
-        let good = self.sticks.iter().map(|n| Volume { name: n.clone(), device: "Maker Stick".into(), kind: if self.exfat.contains(n) { "exFAT" } else { "FAT32" }.into(), bytes: 32 << 30, why: String::new() });
+        let good = self.sticks.iter().map(|n| Volume { name: n.clone(), device: self.maker.into(), kind: if self.exfat.contains(n) { "exFAT" } else { "FAT32" }.into(), bytes: 32 << 30, why: String::new() });
         let other = Volume { name: String::new(), device: "Maker Disk".into(), kind: "exFAT".into(), bytes: 64 << 30, why: "can't be read yet".into() };
         good.chain((!self.sticks.is_empty()).then_some(other)).collect()
     }
 
     fn devices(&self) -> (Vec<Device>, u32) {
-        (self.sticks.iter().map(|_| Device { name: "Maker Stick".into(), speed: "USB 3", milliamperes: 800 }).collect(), 1200)
+        (self.sticks.iter().map(|_| Device { name: self.maker.into(), speed: "USB 3", milliamperes: 800 }).collect(), 1200)
     }
 
     fn media(&self) -> Vec<Media> {
-        let volume = |n: &String| Volume { name: n.clone(), device: "Maker Stick".into(), kind: "FAT32".into(), bytes: 32 << 30, why: String::new() };
-        self.sticks.iter().zip(4..).map(|(n, number)| Media { number, name: "Maker Stick".into(), bytes: 32 << 30, protected: false, volumes: vec![volume(n)] }).collect()
+        let volume = |n: &String| Volume { name: n.clone(), device: self.maker.into(), kind: "FAT32".into(), bytes: 32 << 30, why: String::new() };
+        self.sticks.iter().zip(4..).map(|(n, number)| Media { number, name: self.maker.into(), bytes: 32 << 30, protected: false, volumes: vec![volume(n)] }).collect()
     }
 
     fn is_from_usb(&self) -> bool {

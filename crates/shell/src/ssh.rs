@@ -1,11 +1,12 @@
 //! The command for whoever comes in from the network. Letting somebody in is done at the device, where a person sees who asks.
 
 use crate::{
+    fit,
     streams::{Fixed, Input},
     text,
     work::{Ctx, Out, Res, Thing, pause},
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use flyback_home::{Door, Ink, Line};
 
 /// So long anybody may ask.
@@ -15,6 +16,15 @@ const LET_IN: &[&str] = &["Let in", "No"];
 
 fn row(name: &str, value: impl Into<String>) -> Line {
     [text::span(Ink::Dim, format!("{name:<10}")), text::span(Ink::Normal, value)].into()
+}
+
+/// Prints are compared with others: all of one has to be there, also on a narrow screen.
+fn whole(ctx: &Ctx, lines: Vec<Line>, indent: usize) -> Vec<Line> {
+    let Some(room) = ctx.width() else { return lines };
+    lines.into_iter().flat_map(|line| {
+        let flat = text::flat(&line);
+        if flat.chars().count() <= room { vec![line] } else { fit::hanging(ctx, flat, indent).into_iter().map(|l| text::line(Ink::Normal, l)).collect() }
+    }).collect()
 }
 
 fn state(door: &Door) -> Vec<Line> {
@@ -41,13 +51,13 @@ fn rows(lines: Vec<Line>) -> Input {
 
 pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     match words {
-        [] => (),
+        [] | ["list"] => (),
         ["pair"] => return pair(ctx).await,
         ["on" | "off"] => {
             let off = words == ["off"];
             ctx.now(move |w| (w.door().off, w.door().changed) = (off, true)).await;
         }
-        ["remove" | "forget", who] => {
+        ["remove", who] => {
             let who = String::from(*who);
             let gone = ctx.now(move |w| {
                 let door = w.door();
@@ -63,9 +73,9 @@ pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
             if hosts.is_empty() {
                 return Ok(Fixed::row(text::line(Ink::Normal, "No other computer is known yet.")));
             }
-            return Ok(rows(hosts.into_iter().map(|(name, print)| [text::span(Ink::Normal, format!("{name}  ")), text::span(Ink::Dim, print)].into()).collect()));
+            return Ok(rows(whole(ctx, hosts.into_iter().map(|(name, print)| [text::span(Ink::Normal, format!("{name}  ")), text::span(Ink::Dim, print)].into()).collect(), 2)));
         }
-        ["hosts", "remove" | "forget", name] => {
+        ["forget", name] => {
             let who = String::from(*name);
             let gone = ctx.now(move |w| {
                 let door = w.door();
@@ -75,12 +85,13 @@ pub async fn ssh(ctx: &Ctx, words: &[&str]) -> Res<Input> {
                 door.hosts_changed |= gone;
                 gone
             });
-            return if gone.await { Ok(Fixed::row(text::line(Ink::Normal, format!("{name} is asked for its key again.")))) } else { Err(format!("ssh: {name} isn't known. ssh hosts shows them")) };
+            return if gone.await { Ok(Fixed::row(text::line(Ink::Normal, format!("{name} is asked for its key again.")))) } else { Err(format!("ssh: {name} isn't known. ssh hosts shows them. Who may come in goes with ssh remove")) };
         }
         ["key"] => return key(ctx).await,
         _ => return Err(format!("ssh: {}: what about it? {}", words.join(" "), crate::table::how_to("ssh"))),
     }
-    Ok(rows(ctx.now(|w| state(w.door())).await))
+    let lines = ctx.now(|w| state(w.door())).await;
+    Ok(rows(whole(ctx, lines, 10)))
 }
 
 /// The line for `authorized_keys` of another computer. The first time the key is made.

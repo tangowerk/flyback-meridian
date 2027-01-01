@@ -12,7 +12,7 @@ System 7.1 to Mac OS 8.1 run on it. No system is included.
 
 ### Put a system on an empty disk
 
-1. Make a folder, and an empty disk in it: `mkdisk /games/mac/os/disk.img 500M`.
+1. Make a folder, and an empty disk in it: `mkdisk -s 500M /games/mac/os/disk.img` {next}, before that `mkdisk /games/mac/os/disk.img 500M`.
 2. Copy the image of the system's CD beside it, as ISO, TOAST or CDR.
 3. Start `disk.img`. As long as nothing is on the disk, the Macintosh starts from the CD.
 4. Prepare the disk with *Drive Setup* or *HD SC Setup*, then install the system.

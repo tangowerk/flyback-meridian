@@ -537,19 +537,20 @@ fn apps_get_rights_by_a_word() {
     let wants = |app: &str, uses: &[Use], is_other| Wants { app: app.into(), uses: uses.into(), is_other };
     d.world.door.passes.apps = vec![wants("weather", &[Use::Internet], false), wants("notes", &Use::ALL, true)];
     assert_eq!(d.run("allow"), "weather   internet  it asks the first time\nnotes     internet  it asks the first time\nnotes     files     it asks the first time");
-    assert!(d.run("allow Weather yes").starts_with("weather   internet  yes\n") && d.world.door.passes.changed);
-    assert!(d.run("allow notes files yes").contains("start it, then it asks"));
+    assert!(d.run("allow set Weather yes").starts_with("weather   internet  yes\n") && d.world.door.passes.changed);
+    assert!(d.run("allow set notes files yes").contains("start it, then it asks"));
     d.world.door.passes.enter(&Caller { app: "notes".into(), title: "Notes".into(), by: Some(Author { name: "A".into(), sum: [7; 32] }) });
-    assert!(d.run("allow notes files yes").ends_with("notes     internet  it asks the first time\nnotes     files     yes"));
-    assert!(d.run("allow notes no").ends_with("notes     internet  no\nnotes     files     no"));
-    assert!(d.run("allow weather ask").starts_with("weather   internet  it asks"));
-    for (line, why) in [("gal yes", "no app or program gal that wants to do anything"), ("weather files yes", "no app or program weather that wants to do this"), ("weather perhaps", "allow [app"), ("weather wings yes", "allow [app"), ("weather", "allow [app")] {
-        assert!(d.run(&format!("allow {line}")).contains(why), "{line}");
+    assert!(d.run("allow set notes files yes").ends_with("notes     internet  it asks the first time\nnotes     files     yes"));
+    assert!(d.run("allow set notes no").ends_with("notes     internet  no\nnotes     files     no"));
+    assert!(d.run("allow set weather ask").starts_with("weather   internet  it asks"));
+    for (line, why) in [("gal yes", "no app or program gal that wants to do anything"), ("weather files yes", "no app or program weather that wants to do this"), ("weather perhaps", "set app ["), ("weather wings yes", "set app ["), ("weather", "set app [")] {
+        assert!(d.run(&format!("allow set {line}")).contains(why), "{line}");
     }
+    assert_eq!((d.run("allow list"), d.run("allow weather no")), (d.run("allow"), "allow: that is now allow set APP internet yes".into()));
     // A game whose modem has dialled is there as soon as somebody has said something.
     d.world.door.passes.read("c64/term yes\n");
-    assert!(d.run("allow C64/term no").ends_with("\nc64/term  internet  no"));
-    assert!(!d.run("allow c64/term ask").contains("c64"));
+    assert!(d.run("allow set C64/term no").ends_with("\nc64/term  internet  no"));
+    assert!(!d.run("allow set c64/term ask").contains("c64"));
 }
 
 #[test]
@@ -558,8 +559,8 @@ fn hosts_and_the_own_key() {
     assert_eq!(d.run("ssh hosts"), "No other computer is known yet.");
     d.world.door.hosts.push(Host { name: "far.example".into(), key: [1; 32], print: "SHA256:abc".into() });
     assert_eq!(d.run("ssh hosts"), "far.example  SHA256:abc");
-    assert!(d.run("ssh hosts remove near.example").contains("isn't known"));
-    assert_eq!(d.run("ssh hosts forget far.example"), "far.example is asked for its key again.");
+    assert!(d.run("ssh forget near.example").contains("isn't known"));
+    assert_eq!(d.run("ssh forget far.example"), "far.example is asked for its key again.");
     assert!(d.world.door.hosts.is_empty() && d.world.door.hosts_changed);
     d.shell.text("ssh key\n");
     turns(&mut d, 20);

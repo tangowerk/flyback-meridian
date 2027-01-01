@@ -1,7 +1,7 @@
 //! `wifi`: the network without a cable.
 
-use crate::work::{Ctx, Res, pause};
-use alloc::{format, string::String, vec::Vec};
+use crate::{fit::{self, Column}, work::{Ctx, Res, pause}};
+use alloc::{format, string::String, vec, vec::Vec};
 use flyback_home::{Tune, Wave, Wifi, wifi::{Kept, is_password}};
 
 /// The chip gets its firmware first.
@@ -41,7 +41,7 @@ fn is_starting(state: &str) -> bool {
 
 pub async fn wifi(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
     match words {
-        [] => {}
+        [] | ["list"] => {}
         ["on"] => set(ctx, true).await?,
         ["off"] => {
             set(ctx, false).await?;
@@ -52,7 +52,8 @@ pub async fn wifi(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
             if near.is_empty() {
                 return Err("wifi: there is no network around".into());
             }
-            return Ok(near.iter().map(|n| format!("{:7} {:13} {}", strength(n.strength), n.lock, n.name)).collect());
+            let full = near.iter().map(|n| format!("{:7} {:13} {}", strength(n.strength), n.lock, n.name)).collect();
+            return Ok(fit::table(ctx, full, &[Column::Left, Column::Left, Column::Name], 16, |i| vec![strength(near[i].strength).into(), near[i].lock.into(), near[i].name.clone()]));
         }
         ["join"] => {
             let name = choose(ctx).await?;
@@ -60,7 +61,7 @@ pub async fn wifi(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
         }
         // A name with spaces does without quotes, too.
         ["join", name @ ..] => return join(ctx, name.join(" ")).await,
-        ["remove" | "forget", name @ ..] if !name.is_empty() => {
+        ["remove", name @ ..] if !name.is_empty() => {
             let name = name.join(" ");
             let wanted = name.clone();
             let was = air(ctx, move |w| {
@@ -77,7 +78,7 @@ pub async fn wifi(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
     let mut said = Vec::from([match &inside {
         None if works && is_wired(ctx).await => "Wi-Fi is on and rests as long as the cable is plugged in: so Bluetooth has the antenna for itself".into(),
         Some(name) => format!("Wi-Fi is on, in {name}"),
-        None => format!("Wi-Fi {}", if !state.is_empty() { &state } else if words.is_empty() { "is off" } else { "starts" }),
+        None => format!("Wi-Fi {}", if !state.is_empty() { &state } else if !words.contains(&"on") { "is off" } else { "starts" }),
     }]);
     if kept.is_empty() {
         said.push("No network is kept. wifi scan shows those around, wifi join NAME goes to one".into());

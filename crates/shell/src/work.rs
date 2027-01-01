@@ -500,6 +500,11 @@ impl Ctx {
         path::whole(&self.folder, typed)
     }
 
+    /// Letters in a line, if what is said is for a person in front of a screen. `None`: a pipe, a file, a value or somebody elsewhere gets all there is.
+    pub fn width(&self) -> Option<usize> {
+        (self.shown && !self.elsewhere).then_some(self.columns).filter(|n| *n > 0)
+    }
+
     pub fn out(&self, mut out: Out) {
         let mut port = self.port.borrow_mut();
         if let Out::Lines(lines) = &mut out

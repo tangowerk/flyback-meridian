@@ -1136,7 +1136,7 @@ impl Osd {
             Action::Format { number, exfat } => {
                 self.play.freeze();
                 self.flyback.receive(false);
-                self.type_in = Some(format!("format {number} {}", if exfat { "exfat" } else { "fat32" }));
+                self.type_in = Some(format!("format -t {} {number}", if exfat { "exfat" } else { "fat32" }));
             }
             Action::Line(line) => {
                 self.play.freeze();
@@ -1281,6 +1281,16 @@ impl Osd {
         if let Some(words) = said.words {
             self.menu.tell(format_args!("{words}"), time::micros());
         }
+    }
+
+    /// The menu's part of autoexec.sh is from an older Flyback, and comes before it runs.
+    pub fn renew_file(&mut self) {
+        self.filing.renew(self.menu.settings);
+    }
+
+    /// Nothing is on its way into autoexec.sh.
+    pub fn is_filed(&self) -> bool {
+        self.filing.is_done()
     }
 
     /// Call before and after each turn of the shell while autoexec.sh runs.

@@ -98,7 +98,7 @@ else. It needs the helper `https.app` on the card, of 0.2.0 or later (an update 
 
 - `finger kim@host`, `finger @host`: who somebody is there.
 - `whois example.org`: whom a name or an address belongs to. It begins at whois.iana.org and goes on to the one that knows more.
-- `tftp host get file`, `tftp host put file`: one file in packets, as routers and other devices are fed. It has no names and no lists.
+- `tftp get host file`, `tftp put host file`: one file in packets, as routers and other devices are fed. It has no names and no lists.
 
 ## FTP
 

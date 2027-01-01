@@ -198,7 +198,7 @@ fn in_a_pipe() {
     let (servers, mut d) = (Servers::start(), desk(80));
     let at = format!("192.168.7.9:{}", servers.port("gopher"));
     assert_eq!(run(&mut d, &format!("gopher -p {at}/0/day/7 | tr -d '\\r'")), "Day 7");
-    assert_eq!(run(&mut d, &format!("gopher -p '{at}/7/find%09sea' | tail 1")), format!("All about sea  gopher://{at}/0/about.txt"));
+    assert_eq!(run(&mut d, &format!("gopher -p '{at}/7/find%09sea' | tail -n 1")), format!("All about sea  gopher://{at}/0/about.txt"));
     assert_eq!(run(&mut d, &format!("gopher -o x.zip {at}/9/all.zip; wc -c < x.zip")).lines().last(), Some("1000003"));
     assert!(run(&mut d, "gopher -p").contains("which address?"));
 }
@@ -294,7 +294,7 @@ fn who_is_trusted() {
     d.shell.text("q");
     until(&mut d, "over", |d| !d.shell.is_busy());
     // Nobody can be asked in a pipe.
-    assert_eq!(run(&mut d, &format!("gemini -p {at}/about.gmi | head 1")), "# About");
+    assert_eq!(run(&mut d, &format!("gemini -p {at}/about.gmi | head -n 1")), "# About");
     *print.lock().unwrap() = 1;
     let said = run(&mut d, &format!("gemini -p {at}/about.gmi"));
     assert!(said.starts_with("gemini: 9.9.9.9:") && said.contains("another certificate") && d.world.data("/home/.gemini") == line(0xAB), "{said}");

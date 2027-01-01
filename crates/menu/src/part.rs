@@ -9,6 +9,9 @@ use alloc::{format, string::String, vec::Vec};
 use flyback_home::{PLACE, SHAPE};
 use flyback_proto::Mode;
 
+/// How the mode at the start was typed up to 0.3.0: what stands so in the menu's part is written anew, see `modern`.
+const OLD_START: &str = "mode start";
+
 pub const BEGIN: &str = "# --- settings from the menu ---";
 pub const END: &str = "# --- end of the menu's settings ---";
 /// For whoever reads the file.
@@ -82,7 +85,9 @@ impl<'a> Sets<'a> {
         let (first, rest) = words.split_first()?;
         let key: String = match (*first, rest) {
             ("zone", [_]) if !set => "zone".into(),
-            ("mode", ["start", _]) if !set => "mode start".into(),
+            ("mode", ["-s", _]) if !set => OLD_START.into(),
+            // Up to 0.3.0 it was typed so.
+            ("mode", ["start", _]) if !set => OLD_START.into(),
             ("geometry" | "shape", [mode, pairs @ ..]) if !set && !pairs.is_empty() && pairs.len() % 2 == 0 && !PLACE.contains(mode) && !SHAPE.contains(mode) => format!("{first} {mode}"),
             (_, []) | (_, ["ask"]) => return None,
             (name, [word, ..]) => {
@@ -183,6 +188,19 @@ pub fn is_alone(file: &[u8]) -> bool {
     lines.iter().enumerate().all(|(i, line)| is_empty(line) || (begin..end).contains(&i) && sets(line).is_some())
 }
 
+/// The line as it is typed now, if the menu wrote it as it was typed up to 0.3.0.
+fn renewed(line: &[u8]) -> Option<Vec<u8>> {
+    sets(line).filter(|s| s.words.starts_with(&["mode", "start"]))?;
+    let text = core::str::from_utf8(line).ok()?;
+    Some(text.replacen("start", "-s", 1).into_bytes())
+}
+
+/// Whether the menu's part has lines that no longer work: then `update` writes them anew, also if nothing was changed.
+pub fn is_old(file: &[u8]) -> bool {
+    let Ok(lines) = split(file) else { return false };
+    matches!(find(&lines), Ok(Some((begin, end))) if lines[begin..end].iter().any(|l| renewed(l).is_some()))
+}
+
 /// What of them stands in the file. The switch of the file itself isn't there: switched off it wouldn't run to say so.
 fn wanted(now: &Settings) -> Vec<(String, String)> {
     now.lines(true).into_iter().filter_map(|line| Some((Sets::read(&line)?.key, line))).collect()
@@ -236,7 +254,7 @@ pub fn update(file: Option<&[u8]>, now: &Settings, keys: &[String]) -> Result<Up
     };
     lines[..=begin].iter().for_each(|l| new.extend_from_slice(l));
     // Each line of the part as it will be, and what it sets.
-    let mut inner: Vec<(Option<String>, Vec<u8>)> = lines[begin + 1..last].iter().map(|l| (sets(l).map(|s| s.key), l.to_vec())).collect();
+    let mut inner: Vec<(Option<String>, Vec<u8>)> = lines[begin + 1..last].iter().map(|l| (sets(l).map(|s| s.key), renewed(l).unwrap_or_else(|| l.to_vec()))).collect();
     let rank = |key: &str| wanted.iter().position(|w| w.0 == key);
     for key in keys {
         let mut fresh: Vec<String> = wanted.iter().filter(|w| w.0 == *key).map(|w| w.1.clone()).collect();

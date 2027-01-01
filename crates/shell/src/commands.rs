@@ -7,7 +7,7 @@ use crate::{
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
     menus,
-    bytes, history, info, less, marks, more,
+    bytes, fit::{self, Column}, history, info, less, marks, more,
     pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
     path, program, rare,
@@ -77,7 +77,7 @@ impl Args {
     }
 
     /// Of an option that takes one: the last counts.
-    fn value(&self, option: char) -> Option<&str> {
+    pub fn value(&self, option: char) -> Option<&str> {
         self.flags.iter().rfind(|f| f.0 == option).map(|f| f.1.as_str())
     }
 
@@ -103,7 +103,7 @@ impl Args {
         if self.words.len() > n { Err(format!("{}: too many words. {}", self.command, self.usage())) } else { Ok(()) }
     }
 
-    /// A number in front (also as `-3`), as `head 3 file` has it.
+    /// A number in front (also as `-3`), as `from 3 file` has it.
     fn number(&mut self) -> Option<u64> {
         let word = self.words.first().filter(|w| !w.quoted)?;
         let n = text::number(word.text.strip_prefix('-').unwrap_or(&word.text))?;
@@ -379,8 +379,8 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(if args.has('d') { sums::decode(input, args.has('i')) } else { sums::encode(input, width) })
         }
         "strings" => bytes::strings(read_from(ctx, &args, input).await?, &args.flags),
-        "xxd" => bytes::xxd(read_from(ctx, &args, input).await?, &args.flags),
-        "od" => bytes::od(read_from(ctx, &args, input).await?, &args.flags),
+        "xxd" => bytes::xxd(read_from(ctx, &args, input).await?, &args.flags, ctx.width()),
+        "od" => bytes::od(read_from(ctx, &args, input).await?, &args.flags, ctx.width()),
         "yes" => Ok(bytes::yes(&args.texts())),
         "join" => {
             let mut both = each(ctx, &args, input, 2).await?.into_iter();
@@ -425,7 +425,8 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "head" | "tail" => {
             // Both also as POSIX has them: -n 5, tail -n +5, -c 100.
             let asked = args.flags.iter().rfind(|f| matches!(f.0, 'n' | 'c')).cloned();
-            let old = if asked.is_none() { args.number() } else { None };
+            // -5, as it was before POSIX.
+            let old = if asked.is_none() && args.words.first().is_some_and(|w| w.text.starts_with('-')) { args.number() } else { None };
             let bytes = asked.as_ref().is_some_and(|f| f.0 == 'c');
             let count = asked.map(|f| f.1).or(old.map(|n| format!("{n}"))).unwrap_or("10".into());
             let n = text::number(count.trim_start_matches(['+', '-'])).ok_or_else(|| format!("{command}: {count} isn't a number"))?;
@@ -498,21 +499,19 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             if has('b') {
                 all.from = (1, 1, true);
             }
-            let by = match args.words.first().filter(|w| !w.quoted && input.is_some()).map(|w| w.text.as_str()) {
-                Some("size") => Some(By::Size),
-                Some("time") => Some(By::Time),
-                Some("name") => Some(By::Name),
-                _ => None,
-            };
-            if by.is_some() {
-                args.words.remove(0);
-            }
-            if all.by == By::Name {
-                all.by = by.unwrap_or(By::Name);
-            }
             let mut keys = Vec::new();
             for (_, key) in flags.iter().filter(|f| f.0 == 'k').take(20) {
-                keys.push(Key::read(key, &all).ok_or_else(|| format!("sort: -k {key} isn't like 2, 2,3 or 2.1,2.5n"))?);
+                // What ls and the like show is known by its name, too.
+                let by = match key.as_str() {
+                    "size" => Some(By::Size),
+                    "time" => Some(By::Time),
+                    "name" => Some(By::Name),
+                    _ => None,
+                };
+                keys.push(match by {
+                    Some(by) => Key { by, ..all },
+                    None => Key::read(key, &all).ok_or_else(|| format!("sort: -k {key} isn't name, size or time, nor like 2, 2,3 or 2.1,2.5n"))?,
+                });
             }
             if keys.is_empty() {
                 keys.push(all);
@@ -738,17 +737,24 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             let others = if args.words.is_empty() { others(ctx).await } else { Vec::new() };
             if others.is_empty() {
-                return Ok(say(room(ctx, ctx.whole(args.words.first().map_or("", |w| &w.text))).await?));
+                return Ok(say(room(ctx, ctx.whole(args.words.first().map_or("", |w| &w.text))).await?.join(" ")));
             }
-            let mut all = vec![format!("{}  /", room(ctx, "/".into()).await?)];
+            let mut all = vec![(room(ctx, "/".into()).await?, String::from("/"))];
+            let mut silent = Vec::new();
             for path in others {
                 // One that doesn't answer says nothing about the others.
-                all.push(match room(ctx, path.clone()).await {
-                    Ok(room) => format!("{room}  {}", path::shown(&path)),
-                    Err(why) => why,
-                });
+                match room(ctx, path.clone()).await {
+                    Ok(room) => all.push((room, path::shown(&path))),
+                    Err(why) => silent.push(why),
+                }
             }
-            Ok(say_all(all))
+            let full = all.iter().map(|(room, path)| format!("{}  {path}", room.join(" "))).collect();
+            let mut lines = fit::table(ctx, full, &[Column::Left, Column::Extra(1), Column::Name], 20, |i| {
+                let ([free, of], path) = all[i].clone();
+                vec![free, of, path]
+            });
+            lines.extend(silent);
+            Ok(say_all(lines))
         }
         "usb" => {
             args.at_most(0)?;
@@ -756,17 +762,15 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "eject" => eject(ctx, args.name()).await,
         "format" => {
-            args.at_most(3)?;
-            let words = args.words.iter().map(|w| w.text.clone()).collect();
-            crate::disks::format(ctx, words).await
+            args.at_most(1)?;
+            crate::disks::format(ctx, args.name(), args.value('t').map(String::from), args.value('n').map(String::from)).await
         }
         "mount" => Ok(say_all(crate::share::mount(ctx, args.value('u').map(String::from), args.has('k'), args.words.into_iter().map(|w| w.text).collect()).await?)),
         "umount" => {
             Ok(say(crate::share::umount(ctx, args.name()).await?))
         }
         "home" => {
-            args.at_most(1)?;
-            crate::home::home(ctx, args.name()).await
+            crate::home::home(ctx, &args.texts()).await
         }
         "bootdisk" => {
             args.at_most(1)?;
@@ -810,33 +814,33 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             frozen.map(|()| none()).map_err(|_| "freeze: nothing is running".into())
         }
         "disk" => {
-            args.at_most(2)?;
+            args.at_most(if args.has('e') { 0 } else { 1 })?;
             let guest = ctx.now(|w| w.guest()).await.ok_or("disk: nothing is running")?;
             let Disks { count, drives } = ctx.now(|w| w.disks()).await.ok_or_else(|| format!("disk: {} has nothing to change", guest.title))?;
             let name = |i: usize| if drives.len() > 1 { format!("drive {}", i + 1) } else { "the drive".into() };
-            let Some(number) = args.words.first().map(|w| w.text.clone()) else {
+            let number = args.name();
+            if number.is_none() && !args.has('e') {
+                if args.has('d') {
+                    return Err(format!("disk: which one into it? {}", args.usage()));
+                }
                 let line = |(i, d): (usize, &Option<usize>)| {
-                    let (disk, why) = d.map_or(("none".into(), "empty".into()), |d| (format!("{}", d + 1), format!("of {count}")));
-                    if drives.len() > 1 { format!("disk {disk} {}  # {why}, in drive {}", i + 1, i + 1) } else { format!("disk {disk}  # {why}") }
+                    let (disk, why) = d.map_or(("-e".into(), "empty".into()), |d| (format!("{}", d + 1), format!("of {count}")));
+                    if drives.len() > 1 { format!("disk -d {} {disk}  # {why}, in drive {}", i + 1, i + 1) } else { format!("disk {disk}  # {why}") }
                 };
                 return Ok(say_all(drives.iter().enumerate().map(line)));
-            };
-            let drive = args.words.get(1).map_or(Some(1), |w| w.text.parse().ok()).filter(|n| (1..=drives.len()).contains(n)).map_or_else(|| ctx.misused(format!("disk: a drive from 1 to {}", drives.len())), Ok)? - 1;
-            if number == "none" {
+            }
+            let drive = args.value('d').map_or(Some(1), |d| d.parse().ok()).filter(|n| (1..=drives.len()).contains(n)).map_or_else(|| ctx.misused(format!("disk: a drive from 1 to {}", drives.len())), Ok)? - 1;
+            let Some(number) = number else {
                 ctx.now(move |w| w.insert_disk(drive, None)).await.map_err(|_| format!("disk: {} can't be empty", name(drive)))?;
                 return Ok(say(format!("Nothing is in {}", name(drive))));
-            }
+            };
             let wanted = number.parse::<usize>().ok().filter(|n| (1..=count).contains(n)).map_or_else(|| ctx.misused(format!("disk: a number from 1 to {count}")), Ok)?;
             ctx.now(move |w| w.insert_disk(drive, Some(wanted - 1))).await.map_err(|f| format!("disk: {f}"))?;
             Ok(say(format!("Disk {wanted} of {count} is in {}", name(drive))))
         }
         "reset" => {
-            args.at_most(1)?;
-            let new_disk = match args.name().as_deref() {
-                None => false,
-                Some("new") => true,
-                Some(_) => return Err(format!("reset: only new can stand behind it. {}", args.usage())),
-            };
+            args.at_most(0)?;
+            let new_disk = args.has('n');
             ctx.now(move |w| w.reset(new_disk)).await.map_err(|_| "reset: nothing is running")?;
             Ok(none())
         }
@@ -861,10 +865,14 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "open" => {
             let open = ctx.now(|w| w.opened()).await;
-            let programs: Vec<String> = ctx.port.borrow().rack.borrow().all.iter().rev().map(|o| format!("{}: {}, go {}", o.title, o.state(), o.number)).collect();
+            let programs: Vec<(String, String, String)> = ctx.port.borrow().rack.borrow().all.iter().rev().map(|o| (o.title.clone(), o.state().into(), format!("go {}", o.number))).collect();
             if open.is_empty() && programs.is_empty() {
                 return Ok(say("Nothing is open. run starts a game or an app."));
             }
+            let programs = fit::table(ctx, programs.iter().map(|(title, state, n)| format!("{title}: {state}, {n}")).collect(), &[Column::Name, Column::Extra(1), Column::Left], 16, |i| {
+                let (title, state, n) = programs[i].clone();
+                vec![title, state, n]
+            });
             let programs = programs.into_iter().map(|p| Thing::Row(text::line(Ink::Normal, p), None));
             Ok(Fixed::of(open.into_iter().map(|o| {
                 let entry = Entry { name: path::name(&o.folder).into(), kind: Kind::Folder, size: 0, time: 0 };
@@ -1284,7 +1292,7 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         all.below(&title, &path, inside).map_err(named_ls)?;
     }
     if long {
-        all.long(ctx.columns.saturating_sub(26).max(12), ctx.now(|w| w.zone()).await);
+        all.long(ctx.width(), ctx.now(|w| w.zone()).await);
     }
     if long || deep || !sorted {
         return Ok(all.on());
@@ -1447,10 +1455,11 @@ async fn sticks(ctx: &Ctx) -> Vec<String> {
     ctx.now(|w| w.volumes()).await.into_iter().map(|v| v.name).filter(|n| !n.is_empty()).collect()
 }
 
-async fn room(ctx: &Ctx, path: String) -> Res<String> {
+/// What is free, and of how much.
+async fn room(ctx: &Ctx, path: String) -> Res<[String; 2]> {
     let p = path.clone();
     let room = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
-    Ok(format!("{}{} free of {}", if room.about { "about " } else { "" }, text::size(room.free), text::size(room.all)))
+    Ok([format!("{}{} free", if room.about { "about " } else { "" }, text::size(room.free)), format!("of {}", text::size(room.all))])
 }
 
 async fn usb(ctx: &Ctx) -> Res<Input> {
@@ -1459,18 +1468,21 @@ async fn usb(ctx: &Ctx) -> Res<Input> {
         return Ok(say("Nothing is plugged in."));
     }
     let sum: u32 = devices.iter().map(|d| d.milliamperes).sum();
-    let mut lines: Vec<String> = devices.into_iter().map(|d| {
+    let name = |d: &flyback_home::Device| if d.name.is_empty() { "(without a name)".into() } else { d.name.clone() };
+    let full = devices.iter().map(|d| {
         let takes = if d.milliamperes > 0 { format!(", up to {} mA", d.milliamperes) } else { String::new() };
-        format!("{}: {}{takes}", if d.name.is_empty() { "(without a name)" } else { &d.name }, d.speed)
+        format!("{}: {}{takes}", name(d), d.speed)
     }).collect();
+    let mut lines = fit::table(ctx, full, &[Column::Name, Column::Extra(2), Column::Extra(1)], 20, |i| vec![name(&devices[i]), devices[i].speed.into(), format!("{} mA", devices[i].milliamperes)]);
     if sum > most {
         lines.push(format!("Together they may take {sum} mA, the sockets deliver {most} mA: use a hub with a power supply."));
     }
-    lines.extend(volumes.into_iter().map(|v| {
-        let place = if v.name.is_empty() { v.device } else { path::shown(&path::join(STICKS, &v.name)) };
-        let why = if v.why.is_empty() { v.why } else { format!(": {}", v.why) };
-        format!("{place}  {} {}{why}", text::size(v.bytes), v.kind)
-    }));
+    let place = |v: &flyback_home::Volume| if v.name.is_empty() { v.device.clone() } else { path::shown(&path::join(STICKS, &v.name)) };
+    // Why one can't be used is for reading, not for a column.
+    let (good, bad): (Vec<_>, Vec<_>) = volumes.into_iter().partition(|v| v.why.is_empty());
+    let full = good.iter().map(|v| format!("{}  {} {}", place(v), text::size(v.bytes), v.kind)).collect();
+    lines.extend(fit::table(ctx, full, &[Column::Name, Column::Left, Column::Extra(1)], 20, |i| vec![place(&good[i]), text::size(good[i].bytes), good[i].kind.clone()]));
+    lines.extend(bad.iter().flat_map(|v| fit::hanging(ctx, format!("{}  {} {}: {}", place(v), text::size(v.bytes), v.kind, v.why), 2)));
     Ok(say_all(lines))
 }
 
@@ -1521,15 +1533,15 @@ async fn sync(ctx: &Ctx, words: &[Word]) -> Res<Input> {
 async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     let usage = || Err(format!("allow: which app, and may it? {}", table::how_to("allow")));
     let (app, what, said) = match *words {
-        [] => ("", None, ""),
-        [app, said] => (app, None, said),
-        [app, what, said] => match Use::ALL.into_iter().find(|u| u.word() == what) {
+        [] | ["list"] => ("", None, ""),
+        ["set", app, said] => (app, None, said),
+        ["set", app, what, said] => match Use::ALL.into_iter().find(|u| u.word() == what) {
             Some(what) => (app, Some(what), said),
             None => return usage(),
         },
         _ => return usage(),
     };
-    if !words.is_empty() {
+    if !app.is_empty() {
         let may = match said {
             "yes" => Some(true),
             "no" => Some(false),
@@ -1564,14 +1576,19 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
         return Ok(say("No app wants the internet or your files."));
     }
     let width = all.iter().map(|a| &a.0).chain(openers.iter().map(|o| &o.1)).map(|a| a.chars().count() + 2).max().unwrap_or(0).max(10);
+    let most = ctx.width().unwrap_or(usize::MAX);
+    // What an app is asked for and the longest answer stand behind its name.
+    let width = width.min(most.saturating_sub(10 + 12)).max(10);
+    let asks = if most < width + 10 + 22 { "asks first" } else { "it asks the first time" };
+    let row = |app: String, what: &str, may: String| Thing::Row([text::span(Ink::Normal, format!("{:<width$}{what:<10}", fit::middle(&app, width - 2))), text::span(Ink::Dim, may)].into(), None);
     Ok(Fixed::of(all.into_iter().map(|(app, what, may)| {
         let may = match may {
             Some(true) => "yes",
             Some(false) => "no",
-            None => "it asks the first time",
+            None => asks,
         };
-        Thing::Row([text::span(Ink::Normal, format!("{app:<width$}{:<10}", what.word())), text::span(Ink::Dim, may)].into(), None)
-    }).chain(openers.into_iter().map(|(kind, app)| Thing::Row([text::span(Ink::Normal, format!("{app:<width$}{:<10}", "opens")), text::span(Ink::Dim, format!("{kind} links"))].into(), None)))))
+        row(app, what.word(), may.into())
+    }).chain(openers.into_iter().map(|(kind, app)| row(app, "opens", format!("{kind} links"))))))
 }
 
 /// The stick, the share or machine that a path belongs to, `None`: the card. Nothing can be renamed from one to the other.
@@ -2153,15 +2170,21 @@ async fn hard_disk(ctx: &Ctx, args: Args) -> Res<Input> {
 
 async fn make_disk(ctx: &Ctx, args: Args) -> Res<Input> {
     let sure = args.has('f') || ctx.sure;
-    args.at_most(2)?;
+    args.at_most(1)?;
     let Some(file) = args.words.first() else { return Err(format!("mkdisk: which name? {}", args.usage())) };
-    let (to, word) = (ctx.whole(&file.text), args.words.get(1).map(|w| w.text.clone()));
+    let (to, name, size) = (ctx.whole(&file.text), args.value('n').map(String::from), args.value('s'));
     // The whole of it, or only its size: then it is full of zeros.
     let (size, mut data) = if [".hdf", ".img"].iter().any(|e| to.to_lowercase().ends_with(e)) {
-        let size = word.as_deref().and_then(disk_size).ok_or_else(|| format!("mkdisk: how large, 256k to 2000M? {}", args.usage()))?;
+        if name.is_some() {
+            return Err(format!("mkdisk: {} gets its name where it is formatted", path::name(&to)));
+        }
+        let size = size.and_then(disk_size).ok_or_else(|| format!("mkdisk: how large, -s 256k to 2000M? {}", args.usage()))?;
         (size, Vec::new())
     } else {
-        let (p, name) = (to.clone(), word);
+        if size.is_some() {
+            return Err(format!("mkdisk: {} has one size only", path::name(&to)));
+        }
+        let p = to.clone();
         let data = ctx.now(move |w| w.blank_disk(&p, name.as_deref())).await.ok_or_else(|| format!("mkdisk: d64, adf, hdf or img? {}", args.usage()))?;
         (data.len() as u64, data)
     };
@@ -2266,7 +2289,9 @@ async fn wc(ctx: &Ctx, args: Args, input: Option<Input>, last: bool) -> Res<Inpu
     let width = if lone { 1 } else if files.is_empty() { 7 } else { format!("{bytes}").len() };
     let row = |c: &streams::Count, name: &str| {
         let numbers: Vec<String> = c.numbers(&only).iter().map(|n| format!("{n:width$}")).collect();
-        format!("{}{}{name}", numbers.join(" "), if name.is_empty() { "" } else { " " })
+        let numbers = numbers.join(" ");
+        let name = fit::middle(name, ctx.width().map_or(usize::MAX, |room| room.saturating_sub(numbers.len() + 1).max(8)));
+        format!("{numbers}{}{name}", if name.is_empty() { "" } else { " " })
     };
     let said = only.is_empty() && last && ctx.screen;
     if files.is_empty() {

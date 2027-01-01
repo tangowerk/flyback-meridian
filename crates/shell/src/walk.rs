@@ -1,6 +1,7 @@
 //! Names of files in large numbers: a folder of a card can have more than 60000.
 
 use crate::{
+    fit::{self, Column},
     path,
     streams::{Batch, Input, Step, Stream},
     text,
@@ -67,6 +68,21 @@ impl<T> Walk<T> {
     }
 }
 
+/// Name, size, day and time.
+pub const LONG: [Column; 4] = [Column::Name, Column::Right, Column::Extra(1), Column::Extra(2)];
+/// Letters of a name that tell one from the other, most of the time.
+const ENOUGH: usize = 20;
+
+/// The last three of them.
+fn cells(e: &Entry, zone: Zone) -> [String; 4] {
+    let size = if e.kind == Kind::Folder { "folder".into() } else { text::size(e.size) };
+    let (day, clock) = match zone.local(e.time) {
+        0 => Default::default(),
+        time => (text::date(time), text::clock(time)),
+    };
+    [String::new(), size, day, clock]
+}
+
 /// What `ls` shows: folders and what of them.
 #[derive(Default)]
 pub struct Listed {
@@ -75,8 +91,10 @@ pub struct Listed {
     /// Something was said already.
     begun: bool,
     n: usize,
-    /// How wide the names are, for sizes and times behind them.
-    long: Option<(usize, Zone)>,
+    /// How wide name, size, day and time are, where there is a size and a time.
+    long: Option<(Vec<usize>, Zone)>,
+    /// Letters in a line, if somebody looks at it: then all stand below each other. Through a pipe goes every name.
+    room: Option<usize>,
     /// Lines behind all of it.
     pub remarks: Vec<String>,
 }
@@ -100,9 +118,16 @@ impl Listed {
         Ok(())
     }
 
-    pub fn long(&mut self, most: usize, zone: Zone) {
-        let names = self.all.iter().flat_map(|(_, _, some)| some.as_slice()).map(|e| e.name.chars().count());
-        self.long = Some((names.max().unwrap_or(0).min(most), zone));
+    /// `room`: letters in a line, if somebody looks at it.
+    pub fn long(&mut self, room: Option<usize>, zone: Zone) {
+        let mut longest = [0; 4];
+        for e in self.all.iter().flat_map(|(_, _, some)| some.as_slice()) {
+            let [_, size, day, time] = cells(e, zone);
+            let wide = [e.name.chars().count(), size.len(), day.len(), time.len()];
+            longest.iter_mut().zip(wide).for_each(|(w, n)| *w = n.max(*w));
+        }
+        self.room = room;
+        self.long = Some((fit::widths(&LONG, &longest, 2, room.unwrap_or(usize::MAX), ENOUGH), zone));
     }
 
     pub fn on(self) -> Input {
@@ -120,6 +145,10 @@ impl Stream for Listed {
                     if self.begun {
                         out.push(Thing::Row(Vec::new(), None));
                     }
+                    let title = match self.room {
+                        Some(room) => fit::middle(title.trim_end_matches(':'), room.saturating_sub(1)) + ":",
+                        None => title,
+                    };
                     out.push(Thing::Row(text::line(Ink::Dim, title), None));
                     self.begun = true;
                 }
@@ -133,11 +162,13 @@ impl Stream for Listed {
                     None if e.name.contains('/') || matches!(e.name.as_str(), "." | ".." | "~") => Thing::Entry(Found::new(path::whole(folder, &e.name), e)),
                     None => Thing::Entry(Found::new(path::join(folder, &e.name), e)),
                     // A line each, so that the columns stand below each other.
-                    Some((longest, zone)) => {
-                        let time = zone.local(e.time);
-                        let time = if time == 0 { String::new() } else { format!("  {} {}", text::date(time), text::clock(time)) };
-                        let size = if e.kind == Kind::Folder { "folder".into() } else { text::size(e.size) };
-                        Thing::Row(vec![text::span(Ink::Normal, format!("{:longest$}  ", e.name)), text::span(Ink::Dim, format!("{size}{time}"))], Some(Tag::File { size: e.size, time: e.time }))
+                    Some((ref wide, zone)) => {
+                        let (name, [_, size, day, clock]) = (wide[0], cells(&e, zone));
+                        let mut rest = if self.room.is_some() { format!("{size:>0$}", wide[1]) } else { size };
+                        for (part, _) in [(format!("  {day}"), wide[2]), (format!(" {clock}"), wide[3])].iter().filter(|(_, w)| !day.is_empty() && *w > 0) {
+                            rest += part;
+                        }
+                        Thing::Row(vec![text::span(Ink::Normal, format!("{:name$}  ", fit::middle(&e.name, name))), text::span(Ink::Dim, String::from(rest.trim_end()))], Some(Tag::File { size: e.size, time: e.time }))
                     }
                 });
             }
