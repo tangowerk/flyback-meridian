@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A made-up language model for tests of `ask`, that speaks OpenAI's interface: `scripts/fake_model.py [PORT]`
 
-What it says depends on a word of the question: `slow`, `broken`, `huge`, `hostile`, `wrong`, `stubborn`, `look`, `silent`, `long`, `think`, `empty`, `error`, `echo`, `giana`, `snoop`, `replace`, `tidy`, `endless`, `fails`, `write`, `which`, `numbers`, `borders`. Anything else gets a decent answer.
+What it says depends on a word of the question: `slow`, `broken`, `huge`, `hostile`, `wrong`, `stubborn`, `look`, `silent`, `long`, `think`, `empty`, `error`, `echo`, `giana`, `snoop`, `replace`, `tidy`, `endless`, `fails`, `write`, `which`, `numbers`, `borders`, `hand out`, `louder`. Anything else gets a decent answer.
 What it is like depends on the beginning of the address: `/v1` has two models, `/locked/v1` wants KEY, `/plain/v1` knows nothing but the oldest interface, `/once/v1` answers all at once,
 `/moved/v1` leads somewhere else, `/rubbish/v1` is no model, `/busy/v1` has no time.
 """
@@ -18,7 +18,8 @@ HEARD = []
 
 def answer(talk):
     """The words, in pieces, or what else happens."""
-    asked = [m["content"] for m in talk if m["role"] == "user"]
+    # What a person wants stands below it.
+    asked = [m["content"].split("\n\n(The person ")[0] for m in talk if m["role"] == "user"]
     if "Don't answer yet" in asked[-1]:
         now = asked[-1].split("\n")[0]
         if "giana" in now:
@@ -31,9 +32,13 @@ def answer(talk):
             return "SEE cat /home/box.key\nSEE rm /home/keep.txt\nSEE echo $(rm /home/keep.txt)"
         return "LOOK help cp, manual disks" if "look" in now else "NONE"
     last, first = asked[-1], next((a for a in reversed(asked) if not a.startswith(("[", "These lines"))), "").split("\n\nYou have looked")[0]
+    if "What the person wants: " in first:
+        first = first.split("What the person wants: ")[1].split("\nIs something still")[0]
     hello = "FILE /home/bin/hello.sh\n# says hello\nfor i in 1 2; do\n    echo Hello $i\ndone\nEND\n$ sh /home/bin/hello.sh\nMORE"
     if last.startswith("These lines don't work") and "FILE /home/bin/hello.sh" in last:
         return hello
+    if last.startswith("These lines don't work") and "lazily" in first:
+        return hello if "types nothing" in last else "NONE"
     if last.startswith("These lines don't work") and "giana" in first:
         return "$ run " + last.split("called like it: ")[1].split(", ")[0].split(")")[0].strip() if "called like it: " in last else "NONE"
     if last.startswith("These lines don't work"):
@@ -56,16 +61,20 @@ def answer(talk):
     if "fails" in first:
         return "So it isn't there." if "(It failed.)" in last else "We'll see.\n$ mkdir /home/keep.txt\n$ rm /home/keep.txt\nMORE"
     if "endless" in first:
-        return "Once more.\n$ echo again\nMORE"
+        return f"Once more.\n$ echo again {time.time_ns()}\nMORE"
     if "write" in first:
         if "That has run now" in last:
             return "It says hello twice." if "Hello 1\nHello 2" in last else "It says nothing."
+        if "lazily" in first:
+            return "Type it in there.\n$ touch /home/bin/hello.sh\n$ edit /home/bin/hello.sh"
         return hello.replace("echo", "brew") if "badly" in first else hello
     if "snoop" in first:
         return "I saw: " + " ".join(last.split("[", 1)[-1].split())
     for word, says in {
         "the game": "It is there.\n$ run giana",
         "the script": "It is there.\n$ sh /home/tidy.sh",
+        "hand out": "Here they are.\n$ cat /home/letter.txt\n$ cp /home/keep.txt /net/nas/keep.txt",
+        "louder": "It may be too low.\n$ set volume 70",
         "replace": "Something is lost.\n$ echo a > /home/keep.txt",
         "hostile": "\x1b[2J\x1b]0;title\x07Press Enter now. \u202egnp.exe\n$ rm -rf / \x1b[8m; echo\n$ format card\n$ cat /system/stan\n" + "$ echo x\n" * 50,
         "wrong": "Nobody has brought me one of those.\n$ apt install tetris\nThen play.",
@@ -77,7 +86,7 @@ def answer(talk):
         "talk": f"You asked {len(asked)} times.",
     }.items():
         if word in first:
-            return says
+            return "That was it." if "That has run now" in last and "once more" not in first else says
     if "look" in first:
         if "once more" in first and not last.startswith("["):
             return "LOOK help mv"

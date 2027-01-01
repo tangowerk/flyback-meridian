@@ -9562,14 +9562,16 @@ def stan(me, model, again, qmp_path, wait, port):
     there.until(r"(free|used|GB|MB)", 20)
     there.type("\x15clear\r")
     there.until(r"\A/\Z")
-    # A task: the script is shown and written, it runs, and he hears what it said. Each with a yes, and for a script that isn't the first button.
+    # A task without a question: the script is written, it runs, and he hears what it said.
     there.type("ask write it\r")
-    for asked, buttons in ((r"Stan wants to write ~/bin/hello\.sh", "\r"), (r"Stan wants to run: sh /home/bin/hello\.sh", "\x1b[C\r")):
-        there.until(asked, 30)
-        # Nobody reads as quickly as that.
-        time.sleep(1)
-        there.type(buttons)
-    there.until(r"^It says hello twice\.$", 30)
+    there.until(r"^Stan writes ~/bin/hello\.sh\n(.*\n)*It says hello twice\.$", 60)
+    # The second time it would replace the first, and Enter alone isn't a yes to that.
+    there.type("ask write it\r")
+    there.until(r"Stan wants to write ~/bin/hello\.sh", 30)
+    # Nobody reads as quickly as that.
+    time.sleep(1)
+    there.type("\r")
+    there.until(r"^Left as it is", 30)
     there.type("rm /home/bin/hello.sh\r")
     there.until(r"Remove hello\.sh\?", 20)
     time.sleep(1)

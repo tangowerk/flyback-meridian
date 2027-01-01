@@ -327,6 +327,8 @@ impl Pieces {
 pub struct Paper {
     ctx: Ctx,
     shown: bool,
+    /// His commands run now, and stand there then.
+    pub hides: bool,
     width: usize,
     /// Letters of the line that goes on.
     at: usize,
@@ -339,7 +341,7 @@ pub struct Paper {
 
 impl Paper {
     pub fn new(ctx: &Ctx, shown: bool) -> Self {
-        Self { ctx: ctx.clone(), shown, width: if shown { ctx.columns.max(20) } else { usize::MAX }, at: 0, word: String::new(), more: String::new(), open: false, rows: Vec::new() }
+        Self { ctx: ctx.clone(), shown, hides: false, width: if shown { ctx.columns.max(20) } else { usize::MAX }, at: 0, word: String::new(), more: String::new(), open: false, rows: Vec::new() }
     }
 
     pub fn put(&mut self, piece: &Piece) {
@@ -354,6 +356,7 @@ impl Paper {
                 }
                 self.flush();
             }
+            Piece::Line(_) if self.hides => self.ends_line(),
             Piece::Line(line) => self.alone(text::line(Ink::Bright, format!("  {line}"))),
             // To a person the shell shows it, who then asks.
             Piece::File(..) if self.ctx.screen && !self.ctx.elsewhere => (),
@@ -489,8 +492,8 @@ mod tests {
             assert_eq!((p.wanted(), flat(&shown).as_str()), (None, "LOOKS good to me\n"));
         }
         for piece in 1..30 {
-            let (p, shown) = read("SEE ls /games/C64\nSEE: `find /games -name \"*giana*\"`\nSEE ls /games/C64\nIt is there.", piece, true);
-            assert_eq!((p.sees(), p.is_away(), shown.len()), (&["ls /games/C64".to_string(), "find /games -name \"*giana*\"".into()][..], true, 0), "{piece}");
+            let (p, shown) = read("SEE ls /games/c64\nSEE: `find /games -name \"*giana*\"`\nSEE ls /games/c64\nIt is there.", piece, true);
+            assert_eq!((p.sees(), p.is_away(), shown.len()), (&["ls /games/c64".to_string(), "find /games -name \"*giana*\"".into()][..], true, 0), "{piece}");
             assert_eq!(flat(&read("SEEMS fine", piece, true).1), "SEEMS fine\n");
         }
         // Only at the beginning.

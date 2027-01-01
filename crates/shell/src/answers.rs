@@ -182,6 +182,11 @@ impl Answers {
         self.push(Block { folder: folder.into(), typed: Some(line.into()), parts: vec![], busy: true }, origin)
     }
 
+    /// The same for what nobody has typed.
+    pub fn goes_on(&mut self) -> u32 {
+        self.push(Block { busy: true, ..Block::default() }, None)
+    }
+
     /// The system says something by itself.
     pub fn say(&mut self, line: Line) {
         self.push(Block { parts: vec![Part::Text(vec![line])], ..Block::default() }, None);

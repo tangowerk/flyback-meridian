@@ -61,6 +61,8 @@ struct Talk<'a> {
     plan: Plan,
     /// What he has wanted to know has run.
     is_next: bool,
+    /// He writes, and not the person.
+    writes: bool,
     /// Names that he has found for this question.
     list: Vec<String>,
 }
@@ -76,7 +78,7 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>
         return Ok(say("A new talk. What was said is gone."));
     }
     let known = Known::new(&about);
-    let mut talk = Talk { ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false, list: Vec::new() };
+    let mut talk = Talk { ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false, writes: false, list: Vec::new() };
     if asked == "why" {
         let Some((question, short, reads)) = talk.why() else { return Err("ask why: nothing was run here yet".into()) };
         return talk.once(question, short, reads).await;
@@ -125,7 +127,7 @@ impl Talk<'_> {
             format!("[{}]\n<output>\n{}\n</output>\n", clean(line), if said.is_empty() { "(it printed nothing)" } else { said })
         }).collect();
         let wanted = self.kept.said().filter(|s| !s.0.starts_with("ask ")).last().map_or("", |s| s.0);
-        format!("That has run now:\n{ran}\nWhat the person wants: {wanted}\nIs something still to be done for that? Then go on with the next command, and MORE behind it if you need to see what it says. Is it done? Then say in one or two short sentences what came of it, without a command.")
+        format!("That has run now:\n{ran}\nWhat the person wants: {wanted}\nIs something still to be done for that? Then write the next line, nothing else. Is it done? Then say in one short sentence what came of it, without a command, without a joke, and without what the person has just seen there. Did it fail? Then try another way, or say plainly what is wrong.")
     }
 
     /// One question, and its answer: on the screen word by word, for everybody else at the end.
@@ -204,7 +206,14 @@ impl Talk<'_> {
         let is_next = core::mem::take(&mut self.is_next);
         let is_german = self.kept.is_german() && !self.kept.is_empty();
         let is_german = if is_next { is_german } else { words::is_still_german(&question, is_german) };
-        let system = words::system(&self.about, self.books, is_german, &self.kept.said().map(|s| s.1).collect::<String>());
+        let system = words::system(&self.about, self.books, is_german);
+        // Where nobody can be asked nothing runs, and he shouldn't say so.
+        let does = self.ctx.screen && !self.ctx.elsewhere && reads.is_none() && !short.starts_with("ask why") && (is_next || words::wants_it_done(short, !self.kept.is_empty()));
+        paper.hides = does;
+        // An editor leaves the work to whoever has asked for it.
+        self.writes = does && !words::wants_to_write(short);
+        let said: String = self.kept.said().map(|s| s.1).collect();
+        let kind = words::kind(short, is_german, does, &said, self.kept.said().count());
         let mut all: Vec<(&str, String)> = [("system", system)].into();
         all.extend(self.kept.said().flat_map(|(q, a)| [("user", q.into()), ("assistant", a.into())]));
         self.plan = Plan::default();
@@ -224,7 +233,7 @@ impl Talk<'_> {
         let wanted = pieces.wanted().into_iter().chain(reads.map(|name| format!("help {name}"))).collect::<Vec<_>>().join(", ");
         let found = self.finds(&wanted, pieces.sees()).await;
         let found = if found.is_empty() { found } else { format!("\n\nYou have looked this up, and the person hasn't seen it:\n{found}") };
-        all.push(("user", question + &found));
+        all.push(("user", if is_next { question } else { format!("{question}{found}\n\n{kind}") }));
         let mut is_left = false;
         for round in 0.. {
             pieces = Pieces::new(round < LOOKS);
@@ -253,7 +262,11 @@ impl Talk<'_> {
             paper.put(&piece);
         }
         paper.end();
-        let (said, lines) = pieces.all();
+        let (said, mut lines) = pieces.all();
+        // What he writes needn't be made first.
+        if let Some((path, _)) = pieces.file() {
+            lines.retain(|line| line.strip_prefix("touch ").is_none_or(|p| p != path));
+        }
         if is_left && said.trim().is_empty() {
             return Ok(());
         }
@@ -262,7 +275,7 @@ impl Talk<'_> {
         }
         // Stopped in the middle he proposes nothing. And whoever is at it wants to know how the next one went, whether he says so or not.
         if !is_left {
-            self.plan = Plan { file: pieces.file(), more: (pieces.more || is_next) && !(lines.is_empty() && pieces.file().is_none()), lines };
+            self.plan = Plan { file: pieces.file(), more: (pieces.more || is_next) && !(lines.is_empty() && pieces.file().is_none()), lines, does };
         }
         self.kept.add(short, &said);
         self.kept.save(self.ctx).await;
@@ -300,6 +313,11 @@ impl Talk<'_> {
     /// Games and files that he names have to be there: the shell looks. The first line may bring what the others want.
     async fn checks(&self, pieces: &mut Pieces) {
         let file = pieces.file();
+        for line in pieces.lines() {
+            if self.writes && matches!(line.split(' ').next(), Some("edit" | "vi" | "nano")) {
+                pieces.refuse(&line, "the person types nothing: write the whole text yourself, FILE and its path, the text, END".into());
+            }
+        }
         for line in pieces.lines().into_iter().take(1) {
             // That comes only now.
             if file.as_ref().is_some_and(|(path, _)| line.contains(&**path)) {
@@ -393,7 +411,7 @@ mod tests {
             return println!("{}", look::up(&wanted, &books));
         }
         let Ok(said) = env::var("STAN_SAID") else {
-            return println!("{}", words::system(&about(), &books, env::var("STAN").is_ok_and(|s| s == "de"), ""));
+            return println!("{}", words::system(&about(), &books, env::var("STAN").is_ok_and(|s| s == "de")));
         };
         let (known, mut count) = (Known::new(&about()), [0; 4]);
         for part in fs::read_to_string(said).unwrap().split("=== ").filter(|p| !p.trim().is_empty()) {

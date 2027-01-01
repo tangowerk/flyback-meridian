@@ -48,11 +48,13 @@ As a word of the line (`ask setup key abc`) it isn't taken, because it would sta
 
 Escape or Ctrl+C stops an answer. He answers in the language of the question.
 
+Ask him to do something and he does it. Ask him how it is done and he tells you, and the command waits in the line.
+
 ```
 / ask start giana sisters for me
 Stan looks: find /games -name "*giana*"
-That one cost me half the nights of a summer. It is in your C64 games.
-  run /games/C64/GIANA.CRT
+Giana Sisters, the C64 one.
+/ run "/games/c64/Giana Sisters.d64"
 ```
 
 What changes nothing he looks at himself, without a question: names of files and games, room, settings, the help. A dim line says what it was. Flyback decides what only looks: `ls`, `find`, `df`, `cat`, `grep` and the like, and never anything that writes, starts something or goes into the network.
@@ -60,27 +62,43 @@ He gets at most 6,000 bytes of what such a command says, and nothing out of file
 
 He isn't good at numbers, so Flyback counts for him: how many names there are, how many percent are free and on which disk games and states are, and what of the picture's place you have chosen yourself. A list of what you have is written by Flyback, up to 60 names.
 
-All other commands come into the line when he is done, one after the other: Enter runs one, Escape takes them away. In the talk they stand below his answer, and Enter alone runs the first one. Flyback looks at each before you see it: whether there is such a command, with these options, and whether the game, the files and the folders are there. If not, he gets the nearest names and has to think again.
-That doesn't make it right. Read before you press Enter. Where something would be lost Flyback says so itself, in a line that begins with `!`; then Enter in the talk only puts the command into the line.
+### What he does at once
 
-### Tasks
-
-What takes several steps he does one after the other, and looks at what each one said:
+Whatever destroys nothing, if you ask for it: he starts games, music and apps, writes new files and scripts, makes folders, copies to where nothing is yet, and changes settings. A setting says what it was before, in a line that begins with `!`.
 
 ```
-/ ask unpack games.zip and tell me what was in it
-  unzip /home/games.zip -d /home/games
-  ls /home/games
-Stan wants to run: unzip /home/games.zip -d /home/games
-[Run it] [All of this task] [No]
+/ ask write me a script that counts my games
+Stan writes ~/count.sh
+/ sh /home/count.sh
+214 games
+The script is /home/count.sh, and it counts all folders below /games.
 ```
 
-- *All of this task* is a yes to everything in it that loses nothing. What would delete or replace something, goes into the network, starts a script or an app, or changes what runs at a start is asked about each time; where something could be lost *No* is the first button. What only looks runs without a question.
-- *No*, Ctrl+C, Escape or another line ends the task. What has run stays as it is.
-- If a step fails the ones behind it don't run: he hears what it said and has to think again.
-- After 12 steps he stops, `ask next` goes on. A game ends the task, as it has the screen then.
+What takes several steps he does one after the other. He hears what each one said, and only then he tells you what came of it. If one fails the ones behind it don't run, and he has to think again. After 12 steps he stops, and `ask next` goes on. A game ends the task, as it has the screen then.
+Escape, Ctrl+C or another line stops him at once. What has run stays as it is.
 
-He can also write a text or a script, below `/home` or `/tmp`, up to 150 lines. Flyback checks the commands in a script, shows all of it and asks *Write it* or *No*. Running it is a question of its own.
+### What Flyback asks you first
+
+Flyback decides this, and not Stan:
+
+- what deletes, overwrites or moves onto something that is there; `!` says what would be lost, and *No* is the first button
+- formatting, restarting, switching off, installing, keys and pairing
+- programs that talk with other computers, and what runs by itself at a start, such as `autoexec.sh`
+- scripts that do more than look, make folders and write new files; Flyback reads them first
+- everything it doesn't know
+
+A text that he has read may have been written by somebody who wants something from him. So once he has looked into a file or seen what a script or an app printed, Flyback also asks before something is copied to a stick or a drive in the network, before an app or a script starts, and before a new command is put into `/home/bin`. This ends with your next question.
+
+*No* ends the task.
+
+### When you only want to know
+
+To a question such as *how do I copy a disk?* the commands come into the line when he is done, one after the other: Enter runs one, Escape takes them away. In the talk they stand below his answer, and Enter alone runs the first one. Where something would be lost Enter in the talk only puts the command into the line.
+He knows by the words which of the two you want, in English and German. In another language the commands always wait for you, unless the sentence begins with an English or German word for doing something.
+
+Flyback looks at each command before you see it: whether there is such a command, with these options, and whether the game, the files and the folders are there. If not, he gets the nearest names and has to think again. That doesn't make it right.
+
+A text or a script goes below `/home` or `/tmp` and has up to 150 lines. Flyback checks the commands in a script. If the file is there already you see all of the new one, and the question is *No* or *Write it*.
 
 Without somebody in front of it (`ask "..." | cat`, `ssh ADDRESS ask ...`) his commands and texts are only words.
 

@@ -118,7 +118,8 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Input>
             return Ok(none());
         }
     } else {
-        ctx.port.borrow_mut().task = None;
+        let mut port = ctx.port.borrow_mut();
+        (port.task, port.foreign) = (None, false);
     }
     here::run(ctx, COMMAND, flags, words, None).await
 }
@@ -194,6 +195,7 @@ pub async fn see(ctx: &Ctx, line: &str) -> Res<String> {
         let mut port = ctx.port.borrow_mut();
         (port.code, port.failure) = (code, None);
     }
+    ctx.port.borrow_mut().foreign |= deed::is_foreign(line, &ctx.folder);
     let seen = said?;
     Ok(Box::pin(facts(ctx, line, seen)).await)
 }
@@ -255,7 +257,7 @@ fn share(line: &str) -> Option<u64> {
 
 /// What is known of a line for sure, each in a line of its own.
 pub async fn knows(ctx: &Ctx, line: &str) -> String {
-    Box::pin(deed::weigh(ctx, line)).await.says().map(|words| format!("! {words}\n")).collect()
+    Box::pin(deed::weigh(ctx, line, false)).await.says().map(|words| format!("! {words}\n")).collect()
 }
 
 /// A line that he wants to propose: whether what it is for is there.
@@ -266,8 +268,8 @@ pub async fn check(ctx: &Ctx, line: &str) -> Res<()> {
 /// What he has still to do: each step is a line of the shell like any other, and `ask next` comes behind it.
 #[derive(Default)]
 pub struct Task {
-    /// A person has said yes to all of it that loses nothing.
-    all: bool,
+    /// It is to be done: what loses nothing needs no yes.
+    does: bool,
     talks: bool,
     steps: usize,
     plan: Plan,
@@ -286,6 +288,7 @@ async fn goes_on(ctx: &Ctx) -> Res<bool> {
     let Some(mut task) = ctx.port.borrow_mut().task.take() else { return Err("ask next: he isn't in the middle of anything. ask, and then what you want, begins something".into()) };
     let (last, failed) = (ctx.port.borrow().last.clone(), ctx.port.borrow().last_failed);
     if let Some(line) = task.runs.take() {
+        ctx.port.borrow_mut().foreign |= deed::is_foreign(&line, &ctx.folder);
         let said = last.filter(|l| l.0 == line).map_or(String::new(), |l| l.1);
         task.done.push((line, if failed { format!("{said}(It failed.)") } else { said }));
         // What was to come behind it may make no sense any more.
@@ -294,7 +297,7 @@ async fn goes_on(ctx: &Ctx) -> Res<bool> {
         }
     }
     if task.plan.lines.is_empty() && task.plan.file.is_none() {
-        let more = task.plan.more;
+        let more = task.plan.more || task.does;
         ctx.port.borrow_mut().task = more.then_some(task);
         return Ok(more);
     }
@@ -314,14 +317,14 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     }
     task.steps += 1;
     if let Some((path, words)) = task.plan.file.take() {
-        if !writes(ctx, &path, &words).await? {
+        if !writes(ctx, &path, &words, task.does).await? {
             left(ctx);
             return Ok(false);
         }
         task.done.push((format!("FILE {path}"), "It is written.".into()));
     }
     if task.plan.lines.is_empty() {
-        let more = task.plan.more;
+        let more = task.plan.more || task.does;
         if more {
             let mut port = ctx.port.borrow_mut();
             (port.follow, port.task) = ([format!("{COMMAND} {NEXT}")].into(), Some(task));
@@ -329,7 +332,8 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
         return Ok(more);
     }
     let line = task.plan.lines.remove(0);
-    let weighed = Box::pin(deed::weigh(ctx, &line)).await;
+    let foreign = ctx.port.borrow().foreign;
+    let weighed = Box::pin(deed::weigh(ctx, &line, foreign)).await;
     tells(ctx, &weighed);
     // Only a person knows what belongs there.
     if crate::ask::blank(&line).is_some() {
@@ -338,20 +342,17 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
         return Ok(false);
     }
     // After a game nobody waits for him.
-    let goes_on = !weighed.leaves && (task.plan.more || !task.plan.lines.is_empty());
-    if weighed.deed == Deed::Grave || weighed.deed == Deed::Changes && !task.all {
-        let buttons: &[&str] = match weighed.deed {
-            _ if !weighed.losses.is_empty() => &["No", "Run it"],
-            Deed::Changes if goes_on => &["Run it", "All of this task", "No"],
-            _ => &["Run it", "No"],
-        };
-        match buttons[ctx.ask(format!("Stan wants to run: {line}"), buttons).await] {
-            "No" => {
-                left(ctx);
-                return Ok(false);
-            }
-            "All of this task" => task.all = true,
-            _ => (),
+    let goes_on = !weighed.leaves && (task.does || task.plan.more || !task.plan.lines.is_empty());
+    let mut line = line;
+    if weighed.deed == Deed::Grave || weighed.deed == Deed::Changes && !task.does {
+        let buttons = if weighed.losses.is_empty() && !foreign { ["Run it", "No"] } else { ["No", "Run it"] };
+        if buttons[ctx.ask(format!("Stan wants to run: {line}"), &buttons).await] == "No" {
+            left(ctx);
+            return Ok(false);
+        }
+        // It would ask the same once more.
+        if let Some(what) = weighed.asks_again.then(|| line.strip_prefix("rm ")).flatten() {
+            line = format!("rm -f {what}");
         }
     }
     let mut port = ctx.port.borrow_mut();
@@ -365,10 +366,16 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
 }
 
 /// A text of his. The person sees all of it here, and not what he says about it.
-async fn writes(ctx: &Ctx, path: &str, words: &str) -> Res<bool> {
+async fn writes(ctx: &Ctx, path: &str, words: &str, does: bool) -> Res<bool> {
+    let there = deed::is_there(ctx, path).await;
+    // A new one harms nobody, unless it has the name of a command or runs by itself.
+    let is_quiet = !deed::is_kept(path) || path::inside(path, places::BIN).is_some() && !ctx.port.borrow().foreign;
+    if does && there.is_none() && is_quiet {
+        ctx.out(Out::Lines([text::line(Ink::Dim, format!("Stan writes {}", path::shown(path)))].into()));
+        return stores(ctx, path, words, false).await.map(|()| true);
+    }
     let mut lines = Vec::from([text::line(Ink::Bright, path::shown(path))]);
     lines.extend(words.lines().map(|l| text::line(Ink::Normal, format!("  {l}"))));
-    let there = deed::is_there(ctx, path).await;
     if let Some(name) = &there {
         lines.push(text::line(Ink::Normal, format!("! {name} is there already: what is in it is gone then.")));
     }
@@ -380,11 +387,15 @@ async fn writes(ctx: &Ctx, path: &str, words: &str) -> Res<bool> {
     if buttons[ctx.ask(format!("Stan wants to write {}", path::shown(path)), &buttons).await] == "No" {
         return Ok(false);
     }
+    stores(ctx, path, words, there.is_some()).await.map(|()| true)
+}
+
+async fn stores(ctx: &Ctx, path: &str, words: &str, over: bool) -> Res<()> {
     // If one can't be made the writing tells.
     for folder in [path::HOME, path::parent(path)] {
         let _ = ctx.make_folder(folder).await;
     }
-    let mut writer = Writer::on(ctx, path, there.is_some()).await;
+    let mut writer = Writer::on(ctx, path, over).await;
     let mut done = writer.write(words.as_bytes().to_vec()).await;
     if done.is_ok() {
         done = writer.finish().await;
@@ -392,11 +403,16 @@ async fn writes(ctx: &Ctx, path: &str, words: &str) -> Res<bool> {
     if done.is_err() {
         writer.give_up().await;
     }
-    done.map(|()| true).map_err(|f| format!("ask: {}", says(path, &f)))
+    done.map_err(|f| format!("ask: {}", says(path, &f)))
 }
 
 fn tells(ctx: &Ctx, weighed: &Weighed) {
     weighed.says().for_each(|words| ctx.out(Out::Lines([text::line(Ink::Normal, format!("! {words}"))].into())));
+}
+
+/// Whether this line is only the turn that he takes in the middle of a task: nobody has typed it.
+pub fn is_turn(port: &Port, line: &str) -> bool {
+    port.task.is_some() && line.split(' ').eq([COMMAND, NEXT])
 }
 
 /// What he proposes: a task, step by step, or commands for the line, one after the other. What Flyback itself knows about them for sure it says, whether he has said so or
@@ -407,12 +423,17 @@ pub async fn offers(ctx: &Ctx, plan: Plan, talks: bool) -> Res<bool> {
         port.follow.clear();
         port.task.take()
     };
-    if ctx.screen && !ctx.elsewhere && (old.is_some() || plan.more || plan.file.is_some()) {
-        if plan == Plan::default() {
+    if ctx.screen && !ctx.elsewhere && (old.is_some() || plan.does || plan.more || plan.file.is_some()) {
+        if plan.lines.is_empty() && plan.file.is_none() {
             return Ok(false);
         }
-        let (all, steps) = old.map_or((false, 0), |t| (t.all, t.steps));
-        return step(ctx, Task { all, steps, talks, plan, ..Task::default() }).await;
+        let old_line = old.as_ref().and_then(|t| t.done.last()).map(|l| l.0.clone());
+        let (does, steps) = old.map_or((plan.does, 0), |t| (t.does || plan.does, t.steps));
+        // The same once more: he has nothing new, and would never come to an end.
+        if old_line.is_some_and(|l| plan.file.is_none() && plan.lines.first() == Some(&l)) {
+            return Ok(false);
+        }
+        return step(ctx, Task { does, steps, talks, plan, ..Task::default() }).await;
     }
     // It asks with `knows`.
     if !ctx.screen || ctx.elsewhere {
@@ -421,7 +442,7 @@ pub async fn offers(ctx: &Ctx, plan: Plan, talks: bool) -> Res<bool> {
     let lines = plan.lines;
     let mut may_run = None;
     for line in &lines {
-        let weighed = Box::pin(deed::weigh(ctx, line)).await;
+        let weighed = Box::pin(deed::weigh(ctx, line, false)).await;
         may_run.get_or_insert(weighed.deed != Deed::Grave && crate::ask::blank(line).is_none());
         tells(ctx, &weighed);
     }
@@ -443,7 +464,7 @@ pub fn hears(port: &mut Port, line: &str, talks: bool) {
     if talks && line.trim().is_empty() {
         port.runs = port.may_run && !port.offers.is_empty();
     } else {
-        (port.may_run, port.runs, port.task) = (false, false, None);
+        (port.may_run, port.runs, port.task, port.foreign) = (false, false, None, false);
         port.offers.clear();
     }
 }

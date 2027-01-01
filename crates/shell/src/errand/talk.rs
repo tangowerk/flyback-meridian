@@ -217,7 +217,7 @@ as_apps_say_it!(Entry Fault);
 structs! {
     Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone, about }
     About { place, model, version, folder, tops, sticks, shares, programs, settings, modes, game, last, done, talks }
-    Plan { file, lines, more }
+    Plan { file, lines, more, does }
     State { reading, secret, awake, open, escape, call, failure, has_read, unfinished, farewell }
     Say { tells, state, ask, step }
     Hear { now, time, asleep, screen, terminal, dressed, did, line, answer, escape, reply }

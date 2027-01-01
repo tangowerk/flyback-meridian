@@ -158,6 +158,8 @@ pub struct Port {
     /// The line before this one that wasn't for him, what it said, and where that was.
     pub last: Option<(String, String, String)>,
     pub last_failed: bool,
+    /// Since somebody has said something to him he has read what others wrote.
+    pub foreign: bool,
     /// What came for a line from elsewhere.
     pub piped: crate::stan::Piped,
     pub line: Option<String>,

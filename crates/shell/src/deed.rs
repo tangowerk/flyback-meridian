@@ -9,7 +9,7 @@ use crate::{
     table::{self, Flags},
     work::{Ctx, NULL},
 };
-use alloc::{format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use flyback_home::{Kind, places};
 use flyback_systems::System;
 
@@ -32,6 +32,12 @@ const CHANGES: &str = " cp mv mkdir touch zip gzip gunzip unzip mkdisk hdimage s
 const LINES: [&str; 2] = ["wifi", "bluetooth"];
 /// So many words of a line are looked at on the card.
 const SOME: usize = 6;
+/// What a script may do besides looking, without a person who has read it: in there nobody is asked before something is replaced.
+const IN_SCRIPTS: &str = " mkdir touch clear ";
+/// Of a longer one nobody wants to answer for.
+const SCRIPT: u64 = 16 << 10;
+/// What these say is made by Flyback, and no stranger's text: names, numbers, settings.
+const OURS: &str = " ls pwd cd du df tree stat file free ps uptime uname ver cal date basename dirname seq expr true false test [ : help mkdir touch cp mv rm run set geometry shape mode option button port disk save load eject zone columns ";
 
 fn is_in(list: &str, name: &str) -> bool {
     !name.is_empty() && list.split(' ').any(|n| n == name)
@@ -107,6 +113,10 @@ struct Reader<'a> {
     to: Vec<(Word, bool)>,
     /// What `run` is to start, where only a look at the card tells what that is.
     runs: Vec<String>,
+    /// Scripts that are to run.
+    scripts: Vec<String>,
+    /// Settings that get another value.
+    sets: Vec<String>,
     worst: Option<Deed>,
 }
 
@@ -213,11 +223,15 @@ impl Reader<'_> {
         let Some(known) = table::resolve(&mut words, true) else {
             // volume, volume 40 and volume = 40.
             let is_setting = self.settings.iter().any(|s| path::same(s, &first.text));
-            return self.is(match words.len() {
+            let deed = match words.len() {
                 1 if is_setting => Deed::Looks,
-                _ if is_setting && !LINES.iter().any(|l| path::same(l, &first.text)) => Deed::Changes,
+                _ if is_setting && !LINES.iter().any(|l| path::same(l, &first.text)) => {
+                    self.sets.push(first.text.clone());
+                    Deed::Changes
+                }
                 _ => Deed::Grave,
-            });
+            };
+            return self.is(deed);
         };
         let Ok((flags, words)) = known.take(words.split_off(1)) else { return self.is(Deed::Grave) };
         let one = Simple { name: known.name, flags, words };
@@ -226,7 +240,13 @@ impl Reader<'_> {
         if deed == Deed::Changes && one.words.iter().map(|w| &w.text).chain(one.flags.iter().map(|f| &f.1).filter(|f| !f.is_empty())).any(|w| is_kept(&path::whole(self.folder, w))) {
             deed = Deed::Grave;
         }
-        if deed == Deed::Grave && one.name == "run" && one.flags.is_empty() && !one.words.is_empty() && !one.words.iter().any(is_open) {
+        if deed == Deed::Changes && one.name == "set" {
+            self.sets.push(one.words[0].text.clone());
+        }
+        let is_script = |w: &Word| !is_open(w) && w.text.to_ascii_lowercase().ends_with(".sh");
+        if deed == Deed::Grave && matches!(one.name, "run" | "sh" | ".") && one.flags.is_empty() && matches!(&one.words[..], [w] if is_script(w)) {
+            self.scripts.push(path::whole(self.folder, &one.words[0].text));
+        } else if deed == Deed::Grave && one.name == "run" && one.flags.is_empty() && !one.words.is_empty() && !one.words.iter().any(is_open) {
             self.runs.push(one.name_of_all());
         } else {
             self.is(deed);
@@ -250,7 +270,7 @@ pub fn is_secret(path: &str) -> bool {
 
 /// By the line alone.
 pub fn of(line: &str, folder: &str, own: &[String], settings: &[&'static str]) -> Deed {
-    read(line, folder, own, settings).filter(|r| r.runs.is_empty()).map_or(Deed::Grave, |r| r.worst.unwrap_or(Deed::Looks))
+    read(line, folder, own, settings).filter(|r| r.runs.is_empty() && r.scripts.is_empty()).map_or(Deed::Grave, |r| r.worst.unwrap_or(Deed::Looks))
 }
 
 fn read<'a>(line: &str, folder: &'a str, own: &'a [String], settings: &'a [&'static str]) -> Option<Reader<'a>> {
@@ -269,6 +289,8 @@ pub struct Weighed {
     pub notes: Vec<String>,
     /// Something else has the screen after it.
     pub leaves: bool,
+    /// It is `rm` alone, which asks whoever is there.
+    pub asks_again: bool,
 }
 
 impl Weighed {
@@ -277,17 +299,80 @@ impl Weighed {
     }
 }
 
-/// With what is there now.
-pub async fn weigh(ctx: &Ctx, line: &str) -> Weighed {
+/// Whether what a line says may be somebody else's words: then whoever reads them may have been told something.
+pub fn is_foreign(line: &str, folder: &str) -> bool {
+    read(line, folder, &[], &[]).is_none_or(|r| r.all.iter().any(|one| !is_in(OURS, one.name)) || !r.scripts.is_empty())
+}
+
+/// A script that only looks, or makes what wasn't there before: it may run without a person who has read it.
+async fn is_harmless(ctx: &Ctx, path: &str, own: &[String], settings: &[&'static str]) -> bool {
+    let Ok(Some(found)) = ctx.look(path).await else { return false };
+    if found.is_folder() || found.entry.size > SCRIPT {
+        return false;
+    }
+    let Ok(text) = ctx.read(path, 0, SCRIPT as usize).await else { return false };
+    let text = crate::text::decode(&text);
+    let Some(reader) = read(&text, &ctx.folder, own, settings) else { return false };
+    let may = |one: &Simple| one.deed(settings) == Deed::Looks || is_in(IN_SCRIPTS, one.name);
+    if reader.worst.is_some_and(|w| w > Deed::Changes) || !reader.runs.is_empty() || !reader.scripts.is_empty() || !reader.all.iter().all(may) {
+        return false;
+    }
+    // Where that leads is only right if it goes nowhere else before.
+    if reader.all.iter().any(|one| one.name == "cd") && !reader.to.is_empty() {
+        return false;
+    }
+    for (to, behind) in &reader.to {
+        if !behind && there(ctx, to).await.is_some() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether it takes something out of this device, or starts what nobody knows here. He may have been talked into that.
+fn is_lure(one: &Simple, folder: &str) -> bool {
+    let leads_out = |w: &Word| is_open(w) || ["/net", "/usb"].iter().any(|f| path::inside(&path::whole(folder, &w.text), f).is_some());
+    !is_in(LOOKS, one.name) && (one.words.iter().any(leads_out) || one.flags.iter().any(|f| f.1.contains('/')))
+}
+
+/// With what is there now. `foreign`: he has read somebody else's words on the way to this line.
+pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
     let own = ctx.port.borrow().own.clone();
     let settings = ctx.now(|w| w.settings()).await;
-    let mut all = Weighed { deed: Deed::Grave, losses: Vec::new(), notes: Vec::new(), leaves: false };
+    let mut all = Weighed { deed: Deed::Grave, losses: Vec::new(), notes: Vec::new(), leaves: false, asks_again: false };
     let Some(reader) = read(line, &ctx.folder, &own, settings) else { return all };
     all.deed = reader.worst.unwrap_or(Deed::Looks);
+    // What stands behind a cd means another folder than the one that is looked at here. And of very many nobody looks at the last ones.
+    let goes = reader.all.iter().any(|one| one.name == "cd") && (all.deed != Deed::Looks || !reader.runs.is_empty() || !reader.scripts.is_empty());
+    if goes || reader.to.len() > SOME || reader.all.len() > SOME && all.deed != Deed::Looks {
+        all.deed = Deed::Grave;
+    }
+    all.asks_again = line.starts_with("rm ") && matches!(&reader.all[..], [one] if one.name == "rm" && !one.has('i'));
     all.leaves = reader.all.iter().any(|one| one.name == "run");
     for name in &reader.runs {
-        let is_one = crate::commands::runs(ctx, name).await.is_ok_and(|found| is_game(&found.path));
-        all.deed = all.deed.max(if is_one { Deed::Changes } else { Deed::Grave });
+        let found = crate::commands::runs(ctx, name).await.map(|f| f.path).unwrap_or_default();
+        // An app of this device, by its name alone.
+        let is_app = path::inside(&found, "/apps").is_some() && found.to_ascii_lowercase().ends_with(".app");
+        all.deed = all.deed.max(if is_game(&found) || is_app && !foreign { Deed::Changes } else { Deed::Grave });
+    }
+    for path in &reader.scripts {
+        // It may be somewhere else: then it is looked for.
+        if foreign || !is_harmless(ctx, path, &own, settings).await {
+            all.deed = Deed::Grave;
+            all.losses.push("In a script nobody is asked before something is replaced or removed.".into());
+        }
+    }
+    all.leaves &= reader.scripts.is_empty();
+    if foreign && (reader.all.iter().any(|one| is_lure(one, &ctx.folder)) || reader.to.iter().any(|t| ["/net", "/usb"].iter().any(|f| path::inside(&ctx.whole(&t.0.text), f).is_some()))) {
+        all.deed = Deed::Grave;
+        all.notes.push("He has read something that isn't yours before this, and it takes something out of this device.".into());
+    }
+    for name in reader.sets.iter().take(SOME) {
+        let until = ctx.port.borrow().now + 1_000_000;
+        if let Ok(seen) = Box::pin(crate::script::seen(ctx, &format!("set {name}"), settings, 200, until)).await {
+            let old = seen.said.trim().lines().next().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+            all.notes.extend((!old.is_empty()).then(|| format!("Until now: {old}")));
+        }
     }
     for (to, behind) in reader.to.iter().filter(|t| !is_open(&t.0)).take(SOME) {
         if !behind && let Some(name) = there(ctx, to).await {
@@ -331,6 +416,7 @@ async fn loses(ctx: &Ctx, one: &Simple, all: &mut Weighed) {
             }
             ""
         }
+        ("mv", _) if one.words.last().is_some_and(|w| path::inside(&ctx.whole(&w.text), "/tmp").is_some()) => "What is in /tmp is gone when the power goes off.",
         ("format", disk) if !disk.is_empty() => "All that is on that disk is gone then, and nobody brings it back.",
         ("ask", "new") => "The talk until now is gone then.",
         ("history", _) if one.has('c') => "All lines from before are gone then.",
@@ -340,7 +426,6 @@ async fn loses(ctx: &Ctx, one: &Simple, all: &mut Weighed) {
         ("wifi" | "ssh" | "dial" | "bluetooth", "remove" | "forget") => "It is forgotten then, and has to be set up anew.",
         ("ip", "set" | "dhcp") => "The address changes: whoever is connected now is cut off.",
         ("find", _) if one.words.iter().any(|w| w.text == "-delete") => "All that it finds is gone then, and nobody brings it back.",
-        ("run" | "sh" | ".", _) if text(0).ends_with(".sh") => "In a script nobody is asked before something is replaced or removed.",
         ("patch" | "split" | "dd", _) => "It writes over files that are there, without asking.",
         ("tar" | "gunzip" | "gzip" | "unzip" | "cp" | "mv", _) if one.is_rash() => "It replaces files that are there, without asking.",
         _ => "",

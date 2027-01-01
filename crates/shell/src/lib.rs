@@ -1161,7 +1161,11 @@ impl Shell {
         self.waiting.clear();
         self.pasted.clear();
         self.offered.clear();
-        self.port.borrow_mut().offers.clear();
+        {
+            let mut port = self.port.borrow_mut();
+            port.offers.clear();
+            port.task = None;
+        }
         if let Some(job) = self.job.take() {
             if job.startup {
                 self.state.borrow_mut().started();
@@ -1247,7 +1251,8 @@ impl Shell {
             (port.last, port.last_failed, port.own) = (last, self.status.code != 0, own);
         }
         let next = Waiting { line: stan::as_typed(&next.line).filter(|_| !next.startup).unwrap_or(next.line), ..next };
-        let id = self.answers.begin(&path::shown(&self.folder), &typed, next.origin);
+        let is_turn = stan::is_turn(&self.port.borrow(), &next.line);
+        let id = if is_turn { self.answers.goes_on() } else { self.answers.begin(&path::shown(&self.folder), &typed, next.origin) };
         if next.far || next.elsewhere {
             // Whoever sees the screen of the device beside their own has read it already.
             self.answers.slow.hurry(id);
@@ -1755,6 +1760,10 @@ impl Shell {
                 port.escape = Some(true);
                 return;
             }
+        }
+        // One of Stan's steps: with it ends the task.
+        if self.port.borrow().task.is_some() && self.job.is_some() {
+            return self.stop();
         }
         let again = core::mem::replace(&mut self.went_back, true);
         match self.answers.transcript.focus {

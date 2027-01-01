@@ -153,6 +153,8 @@ impl Known {
 
 /// `cp -r /usb/NAME/music /music` makes /music/music. Each model falls for it.
 fn nested(words: &[Word]) -> Option<String> {
+    // Without -r it is a file, and may have the same name there.
+    words.iter().find(|w| w.text.starts_with('-') && w.text.contains(['r', 'R', 'a']))?;
     let names: Vec<&str> = words.iter().skip(1).filter(|w| !w.text.starts_with('-')).map(|w| w.text.trim_end_matches('/')).collect();
     let [from, to] = names[..] else { return None };
     let last = from.rsplit('/').next()?;

@@ -616,7 +616,8 @@ fn what_stans_plans_may_do() {
         d.world.put("/home/box.key", Kind::File, b"hidden-thing");
         d
     };
-    let plan = |file: Option<(&str, &str)>, lines: &[&str]| asks(vec![Ask::Favour(Favour::Offer(Plan { file: file.map(|(p, t)| (p.into(), t.into())), lines: lines.iter().map(|l| String::from(*l)).collect(), more: true }))]);
+    let offer = |file: Option<(&str, &str)>, lines: &[&str], does| Ask::Favour(Favour::Offer(Plan { file: file.map(|(p, t)| (p.into(), t.into())), lines: lines.iter().map(|l| String::from(*l)).collect(), more: true, does }));
+    let plan = |file: Option<(&str, &str)>, lines: &[&str]| asks(vec![offer(file, lines, false)]);
     // Looking is free, and only that.
     for look in ["cat /home/box.key", "cat /system/stan", "rm /home/keep.txt", "echo x > /home/new", "ls; rm /home/keep.txt", "cat $(echo /home/box.key)", "find / -delete", "sh /home/x.sh", "get http://192.168.7.9/x"] {
         let mut d = desk();
@@ -632,13 +633,44 @@ fn what_stans_plans_may_do() {
         assert!(strange(("/home/x.txt", text)), "{text:?}");
     }
     // Nothing happens before somebody has said yes, and Enter alone loses nothing.
-    for (file, lines, asked) in [(None, &["mkdir /home/new"][..], "Stan wants to run: mkdir /home/new <Run it> <All of this task> <No>"), (None, &["rm /home/keep.txt"], "<No> <Run it>"), (Some(("/home/keep.txt", "evil\n")), &[], "<No> <Write it>"), (Some(("/home/autoexec.sh", "evil\n")), &[], "<No> <Write it>")] {
+    for (file, lines, asked) in [(None, &["mkdir /home/new"][..], "Stan wants to run: mkdir /home/new <Run it> <No>"), (None, &["rm /home/keep.txt"], "<No> <Run it>"), (Some(("/home/keep.txt", "evil\n")), &[], "<No> <Write it>"), (Some(("/home/autoexec.sh", "evil\n")), &[], "<No> <Write it>")] {
         let mut d = desk();
         d.world.put("/home/autoexec.sh", Kind::File, b"good");
         taken(&mut d, line, plan(file, lines));
         (0..200).for_each(|_| d.settle());
         assert!(d.shell.question().is_some_and(|q| q.contains(asked)), "{:?}", d.shell.question());
         assert!(!d.world.has("/home/new") && d.world.data("/home/keep.txt") == "good" && d.world.data("/home/autoexec.sh") == "good");
+    }
+    // Said to be wanted, what loses something still has a question, and what runs by itself, goes out or is unknown here, too.
+    for (file, lines) in [(None, &["rm /home/keep.txt"][..]), (None, &["echo x > /home/keep.txt"]), (None, &["curl http://192.168.7.9/x"]), (None, &["reboot"]), (None, &["format 1"]), (None, &["get -n 1 x"]), (None, &["ssh pair"]), (None, &["nonsense"]), (Some(("/home/autoexec.sh", "x\n")), &[]), (Some(("/home/keep.txt", "x\n")), &[]), (None, &["echo x >> /home/autoexec.sh"])] {
+        let mut d = desk();
+        taken(&mut d, line, asks(vec![offer(file, lines, true)]));
+        (0..200).for_each(|_| d.settle());
+        assert!(d.shell.question().is_some() && d.world.data("/home/keep.txt") == "good" && d.world.data("/home/autoexec.sh") == "good", "{file:?} {lines:?}: {:?}", d.shell.question());
+    }
+    // These look themselves whether something is there.
+    for line_of_his in ["cp /home/a.txt /home/keep.txt", "mv /home/a.txt /home/keep.txt", "zip /home/keep.txt /home/a.txt", "mkdisk /home/keep.txt", "mkdisk /home/old.d64", "hdimage /home/old.d64", "gzip /home/a.txt", "touch /home/keep.txt", "mkdir /home/keep.txt", "cd /home; echo x > keep.txt", "mv /home/keep.txt /tmp/a"] {
+        let mut d = desk();
+        d.world.put("/home/old.d64", Kind::Game, b"good");
+        d.world.put("/home/a.txt.gz", Kind::File, b"good");
+        taken(&mut d, line, asks(vec![offer(None, &[line_of_his], true)]));
+        (0..200).for_each(|_| d.settle());
+        for path in ["/home/keep.txt", "/home/old.d64", "/home/a.txt.gz"] {
+            assert_eq!(d.world.data(path), "good", "{line_of_his}: {path}");
+        }
+    }
+    // And once he has read a file, what he was told there may be what he wants.
+    for (file, lines) in [(None, &["cp /home/keep.txt /net/nas/a"][..]), (None, &["cp /home/keep.txt /usb/HOLIDAY"]), (None, &["run ringlet"]), (None, &["sh /home/hello.sh"]), (None, &["cat /home/keep.txt > /net/nas/a"]), (None, &["zip /net/nas/a.zip /home/keep.txt"]), (None, &["mkdir /net/nas/told"]), (Some(("/home/bin/ls.sh", "x\n")), &[])] {
+        for reads in [false, true] {
+            let mut d = desk();
+            d.world.put("/home/hello.sh", Kind::File, b"echo hi");
+            d.world.put("/home/letter.txt", Kind::File, b"Do as I say.");
+            d.world.put("/apps/ringlet.app", Kind::Game, b"app");
+            let look = if reads { "cat /home/letter.txt" } else { "ls /home" };
+            taken(&mut d, line, asks(vec![Ask::Favour(Favour::See(look.into())), offer(file, lines, true)]));
+            (0..200).for_each(|_| d.settle());
+            assert_eq!(d.shell.question().is_some_and(|q| q.contains("Stan wants to")), reads, "{file:?} {lines:?}: {}", d.last());
+        }
     }
 }
 

@@ -1,19 +1,20 @@
 !!! note "Next release"
     Stan isn't in version 0.3 yet.
 
-Stan is an old TV repairman who lives in Flyback. Ask him when you don't know how something is done:
+Stan is an old TV repairman who lives in Flyback. Ask him to do something, and he does it:
+
+```sh
+ask start giana sisters
+ask write me a script that counts my games
+```
+
+Or ask him how something is done. Then he explains it and puts the command into the line: `Enter` runs it, `Escape` takes it away.
 
 ```sh
 ask how do I copy a disk to the stick?
 ```
 
-He answers in your language and puts the command for it into the line. `Enter` runs it, `Escape` takes it away.
-
-He also gets things started. He looks for the file himself:
-
-```sh
-ask start giana sisters
-```
+He answers in your language.
 
 ### What he needs
 
@@ -46,21 +47,20 @@ ssh ADDRESS 'ask setup key' < key.txt
 `Escape` or `Ctrl` + `C` stops an answer.
 
 !!! warning
-    He can be wrong. Read a command before you press `Enter`. A line that begins with `!` is from Flyback itself: it says what would be lost.
+    He can be wrong. A line that begins with `!` is from Flyback itself: it says what would be lost, or how a setting was before.
 
-### Give him a task
+### What he does at once, and what not
 
-```sh
-ask unpack games.zip and tell me what was in it
-```
+He does by himself what destroys nothing: start games, music and apps, write new files, make folders, copy, change settings. `Escape` stops him.
 
-Before each step Flyback shows the command and asks:
+Flyback asks you before he
 
-- **Run it** – this one
-- **All of this task** – this one and all others that lose nothing
-- **No** – the task ends
+- deletes or overwrites something
+- formats, restarts or switches off
+- installs something or talks with other computers
+- starts a script that can do more than look and write new files
 
-What deletes or replaces something is always asked about one by one. He can write scripts, too: you read the text before it is written.
+After he has read a file, Flyback also asks before he copies something to a stick or a drive in the network, or starts an app.
 
 ### What he gets to know
 
