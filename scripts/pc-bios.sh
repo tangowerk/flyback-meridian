@@ -31,7 +31,8 @@ build() {
     done
 } >.config
 build out bios.bin
-printf 'CONFIG_QEMU=y\nCONFIG_BUILD_VGABIOS=y\nCONFIG_VGA_STANDARD_VGA=y\nCONFIG_VGA_PCI=n\nCONFIG_VGA_VBE=n\nCONFIG_VGA_FIXUP_ASM=n\nCONFIG_VGA_ALLOCATE_EXTRA_STACK=n\nCONFIG_DEBUG_LEVEL=0\n' >.config
+# With VESA's modes of 256 colours: it asks the card (crates/pc/src/high.rs) how large they may be.
+printf 'CONFIG_QEMU=y\nCONFIG_BUILD_VGABIOS=y\nCONFIG_VGA_BOCHS=y\nCONFIG_VGA_PCI=n\nCONFIG_VGA_FIXUP_ASM=n\nCONFIG_VGA_ALLOCATE_EXTRA_STACK=n\nCONFIG_DEBUG_LEVEL=0\n' >.config
 build outv vgabios.bin
 if strings "$OUT"/*.bin | grep -F "$(uname -n)"; then echo "the name of this computer is in it" >&2; exit 1; fi
 cp COPYING.LESSER "$OUT/"

@@ -7,12 +7,13 @@ use flyback_pc486::{Bus, Map, Planes, kept};
 use crate::clock::{self, Clock};
 use crate::disk::Disk;
 use crate::dma::Dma;
+use crate::high;
 use crate::interrupts::Interrupts;
 use crate::keyboard::Keyboard;
 use crate::serial::{self, Serial};
 use crate::sound::Sound;
 use crate::timer::{Timer, Wave};
-use crate::vga::{self, Vga};
+use crate::vga::Vga;
 use crate::{Config, ROMS};
 
 /// How long the processor works at most before somebody looks at the devices, in ticks of the timer: some 200 µs.
@@ -266,13 +267,14 @@ impl Bus for Board {
         const FIRST: u32 = 0x10_0000 - (ROMS >> 12) as u32;
         match page {
             0..0xA0 => Map::Ram(page << 12),
-            0xA0..0xC0 => if self.vga.is_plain(page) { Map::Ram(page << 12) } else { Map::Bus },
+            0xA0..0xC0 if self.vga.is_plain(page) => Map::Ram(page << 12),
+            0xA0..0xC0 => self.high_page(page),
             // The ROM of the graphics card; above it there is room for others and for memory managers.
-            0xC0..0xC8 | 0xE0..0x100 => Map::Ram(page << 12),
-            0xC8..0xE0 => Map::Bus,
+            0xC0..0xC9 | 0xE0..0x100 => Map::Ram(page << 12),
+            0xC9..0xE0 => Map::Bus,
             _ if page < self.ram >> 12 => Map::Ram(page << 12),
-            _ if page >= FIRST => Map::Rom(self.ram + vga::SIZE as u32 + ((page - FIRST) << 12)),
-            _ => Map::Bus,
+            _ if page >= FIRST => Map::Rom(self.ram + high::MEMORY as u32 + ((page - FIRST) << 12)),
+            _ => self.high_page(page),
         }
     }
 
@@ -291,6 +293,9 @@ impl Bus for Board {
 
     fn input(&mut self, port: u16, size: u8, now: &mut u64) -> u32 {
         *now += self.wait(port);
+        if matches!(port, 0x1CE | 0x1CF) && size == 1 {
+            return self.vga.high.input(port) as u32;
+        }
         if port == 0x1F0 && size > 0 && self.has_disk {
             self.disk.advance(self.micros(*now));
             return self.disk.read_data(1 << size);
@@ -317,6 +322,9 @@ impl Bus for Board {
             self.disk.write_data(value, 1 << size);
             return self.disk.asked().is_some();
         }
+        if matches!(port, 0x1CE | 0x1CF) && size == 1 {
+            return self.vga.output_high(mem, port, value as u16, *now);
+        }
         (0..1u16 << size).fold(false, |look, i| {
             let (port, v) = (port.wrapping_add(i), (value >> (8 * i)) as u8);
             look | if (0x3B0..0x3E0).contains(&port) { self.write_vga(mem, port, v, *now) } else { self.write_port(port, v, *now) }
@@ -329,6 +337,11 @@ impl Bus for Board {
 }
 
 impl Board {
+    /// A page of the graphics card's memory, if a large picture is shown.
+    fn high_page(&self, page: u32) -> Map {
+        self.vga.high.page(page).map_or(Map::Bus, |at| Map::Ram(self.vga.planes as u32 + at))
+    }
+
     fn write_vga(&mut self, mem: &[u8], port: u16, v: u8, now: u64) -> bool {
         if self.vga.is_seen(port, v) {
             self.vga.catch_up(mem, now);

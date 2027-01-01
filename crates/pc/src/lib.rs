@@ -16,6 +16,7 @@ mod clock;
 mod disk;
 mod dma;
 mod draw;
+mod high;
 mod interrupts;
 mod keyboard;
 mod serial;
@@ -93,7 +94,7 @@ impl Pc {
     pub fn new(config: &Config) -> Self {
         // RAM; the row of mode 13h lies in it, where programs see it. Then the planes and the ROMs as nobody can change them: the BIOS
         // takes the one of the graphics card from there.
-        let mem = flyback_pc486::memory(Self::ram(config) + vga::SIZE + ROMS);
+        let mem = flyback_pc486::memory(Self::ram(config) + high::MEMORY + ROMS);
         Self::with(config, mem)
     }
 
@@ -104,7 +105,7 @@ impl Pc {
     /// The memory is all zero.
     fn with(config: &Config, mut mem: Vec<u8>) -> Self {
         let size = Self::ram(config);
-        let rom = size + vga::SIZE;
+        let rom = size + high::MEMORY;
         let unpack = |packed, to: &mut [u8]| assert_eq!(decompress_into(packed, to).ok(), Some(to.len()), "a ROM that build.rs has packed");
         unpack(VGA_BIOS, &mut mem[rom..rom + VGA_BIOS_LEN]);
         unpack(BIOS, &mut mem[rom + ROMS - BIOS_LEN..]);
@@ -119,7 +120,7 @@ impl Pc {
         self.cpu.bus.vga.picture.give_back();
         mem.fill(0);
         // Nothing the first time but a little less or more.
-        mem.resize(Self::ram(config) + vga::SIZE + ROMS, 0);
+        mem.resize(Self::ram(config) + high::MEMORY + ROMS, 0);
         *self = Self::with(config, mem);
         if let Some(zone) = zone {
             self.cpu.translate_into(zone);
@@ -162,7 +163,7 @@ impl Pc {
             if anew {
                 // The BIOS of a real one counts its memory then, and nothing is left in it. Drivers for the memory above 1 MB look there whether
                 // another one has it already.
-                let end = cpu.mem.len() - ROMS - vga::SIZE;
+                let end = cpu.mem.len() - ROMS - high::MEMORY;
                 cpu.mem[1 << 20..end].fill(0);
             }
         }
@@ -174,36 +175,60 @@ impl Pc {
         cpu.intr = cpu.bus.interrupts.wanted();
     }
 
+    /// Whether its state has what belongs to large pictures. One that has never shown any is as it was before there were such.
+    pub fn is_high(&self) -> bool {
+        self.cpu.bus.vga.high.used
+    }
+
+    /// Of its memory, what is in a state.
+    fn kept(&self, high: bool) -> usize {
+        self.cpu.mem.len() - ROMS - high::MEMORY + if high { high::MEMORY } else { vga::SIZE }
+    }
+
     /// The whole machine but for its ROMs and the sectors of its disk, behind what is in `out`.
     pub fn save(&mut self, out: Vec<u8>) -> Vec<u8> {
         let mut k = Keeper::writer(out);
-        self.keep(&mut k);
-        let end = self.cpu.mem.len() - ROMS;
+        let high = self.is_high();
+        self.keep(&mut k, high);
+        let end = self.kept(high);
         k.memory(&mut self.cpu.mem[..end]);
         k.written()
     }
 
     /// All but the memory.
-    fn keep(&mut self, k: &mut Keeper) {
+    fn keep(&mut self, k: &mut Keeper, high: bool) {
         self.cpu.keep_state(k);
         self.cpu.bus.keep(k);
         self.voice.keep(k);
+        if high {
+            self.cpu.bus.vga.high.keep(k);
+        }
     }
 
-    /// Goes on as the one that was saved, if this one is of the same kind. False: that isn't one, or a damaged one, and nothing has changed.
-    /// There is never a second machine: the memory of a small computer may have no room for it.
-    pub fn restore(&mut self, state: &[u8]) -> bool {
+    /// Goes on as the one that was saved, if this one is of the same kind; `high` is what it said of itself then. False: that isn't one, or a
+    /// damaged one, and nothing has changed. There is never a second machine: the memory of a small computer may have no room for it.
+    pub fn restore(&mut self, state: &[u8], high: bool) -> bool {
         let kind = |b: &Board| (b.speed, b.ram, b.disk.sectors, b.has_disk);
-        let (before, end) = (kind(&self.cpu.bus), self.cpu.mem.len() - ROMS);
-        let mut old = Keeper::writer(Vec::new());
-        self.keep(&mut old);
+        let (before, end) = (kind(&self.cpu.bus), self.kept(high));
+        let (mut old, was_high) = (Keeper::writer(Vec::new()), self.is_high());
+        self.keep(&mut old, true);
         let mut k = Keeper::reader(state);
-        self.keep(&mut k);
+        self.keep(&mut k, high);
         let fits = kind(&self.cpu.bus) == before && self.cpu.bus.vga.is_possible() && self.cpu.bus.sound.is_possible(self.rate()) && self.voice.is_possible() && k.is_memory(end);
         if fits {
             k.memory(&mut self.cpu.mem[..end]);
+            if high {
+                self.cpu.bus.vga.high.fit();
+                self.cpu.bus.vga.high.used = true;
+            } else {
+                self.cpu.bus.vga.high = Default::default();
+            }
+            if was_high && !high {
+                let all = self.kept(true);
+                self.cpu.mem[end..all].fill(0);
+            }
         } else {
-            self.keep(&mut Keeper::reader(&old.written()));
+            self.keep(&mut Keeper::reader(&old.written()), true);
         }
         fits
     }

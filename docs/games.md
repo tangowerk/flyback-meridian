@@ -182,9 +182,12 @@ Games for the light guns and the adapter for five controllers don't find these.
 
 ## The PC
 
-The PC has a 486, 16 MB, VGA, a Sound Blaster 16 and one hard disk, the image of which (`.img`) is the game: it goes into `games/pc`. `hdimage game.zip` makes one from a DOS game. For that the
+The PC has a 486, 16 MB, VGA with VESA, a Sound Blaster 16 and one hard disk, the image of which (`.img`) is the game: it goes into `games/pc`. `hdimage game.zip` makes one from a DOS game. For that the
 image of a hard disk with DOS has to be in `roms/pc`, 32 to 500 MB with FAT16: DOS isn't included, [FreeDOS](https://www.freedos.org) is free. *Settings*: `speed` (`286`, `386`, `486`, `full`) for games
 that are as fast as the processor, and `refresh`. It has no joystick: a controller presses the keys that most games use.
+
+The graphics card also has pictures of up to 640 by 480 with 256 colours by VESA's BIOS (VBE 2.0, 1 MB), no larger ones and none with more colours. Many games want a mouse driver, which DOS has to load at its start (`AUTOEXEC.BAT` of the
+image in `roms/pc`): one that seems to stay in its title picture may just wait for a click. Those that want EMS need a memory manager such as EMM386 or JEMM386 in its `CONFIG.SYS`.
 
 ## The Macintosh
 

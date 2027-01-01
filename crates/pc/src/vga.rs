@@ -2,11 +2,12 @@
 //!
 //! The memory is kept as one number of 32 bits for each address, a byte for each plane. Only in the mode with 256 colours that every program
 //! knows (13h, "chain 4") a program sees it as one row of 64 KB. That row has a place of its own, so that the processor can write to it as to
-//! any memory; it is brought back to the planes when the mode ends.
+//! any memory; it is brought back to the planes when the mode ends. Larger pictures with 256 colours are another matter: `high.rs`.
 
 use flyback_pc486::{Planes, kept};
 
 use crate::draw::{HEIGHT, Picture, WIDTH};
+use crate::high::High;
 
 /// Of all four planes.
 pub const SIZE: usize = 256 << 10;
@@ -57,12 +58,15 @@ pub struct Vga {
     /// How long a program waits for a byte that it writes or reads.
     pub waits: [u64; 2],
     pub picture: Picture,
+    pub high: High,
+    /// Its window is somewhere else, or there is none any more.
+    moved: bool,
 }
 
-// Another machine has its memory in the same places and waits as long.
+// Another machine has its memory in the same places and waits as long. Whether a state has `high` says its version.
 kept!(Vga {
     misc seq seq_at gfx gfx_at crtc crtc_at attr attr_at attr_data dac dac_mask dac_at dac_reads latch chained plain changed origin period picture;
-    planes row waits
+    planes row waits high moved
 });
 
 impl Vga {
@@ -92,6 +96,8 @@ impl Vga {
             period,
             waits,
             picture: Picture::new(),
+            high: High::default(),
+            moved: false,
         }
     }
 
@@ -217,7 +223,7 @@ impl Vga {
     /// After `changed`: whether the memory looks different to programs now.
     pub fn settle(&mut self, mem: &mut [u8]) -> bool {
         self.changed = false;
-        let chained = self.seq[4] & 8 != 0;
+        let chained = self.seq[4] & 8 != 0 && !self.high.on();
         if chained != self.chained {
             // Byte n of the row is in plane n % 4, at address n without its last two bits.
             for n in (0..PLANE).step_by(4) {
@@ -227,7 +233,7 @@ impl Vga {
             self.chained = chained;
         }
         let plain = chained && self.seq[2] & 15 == 15 && self.gfx[6] >> 2 & 3 <= 1;
-        core::mem::replace(&mut self.plain, plain) != plain
+        (core::mem::replace(&mut self.plain, plain) != plain) | core::mem::take(&mut self.moved)
     }
 
     /// Four bytes as the picture gets them.
@@ -242,6 +248,9 @@ impl Vga {
 
     /// Lines of a whole picture, and those that are seen.
     pub fn lines(&self) -> u32 {
+        if self.high.on() {
+            return self.high.lines() * 35 / 32;
+        }
         (self.crtc[6] as u32 | self.overflow(0, 8) | self.overflow(5, 9)) + 2
     }
 
@@ -250,11 +259,17 @@ impl Vga {
     }
 
     pub fn seen(&self) -> u32 {
+        if self.high.on() {
+            return self.high.lines();
+        }
         ((self.crtc[0x12] as u32 | self.overflow(1, 8) | self.overflow(6, 9)) + 1).min(self.lines())
     }
 
     /// Where the picture's end begins, which programs wait for.
     fn end(&self) -> u32 {
+        if self.high.on() {
+            return self.high.lines() * 49 / 48;
+        }
         (self.crtc[0x10] as u32 | self.overflow(2, 8) | self.overflow(7, 9)).clamp(self.seen(), self.lines().max(self.seen() + 1) - 1)
     }
 
@@ -376,7 +391,7 @@ impl Vga {
             0x3C9 => {
                 let at = self.dac_at[0] as usize;
                 self.dac_at[0] = (at as u16 + 1) % 768;
-                self.dac[at / 3][at % 3] = v & 63;
+                self.dac[at / 3][at % 3] = if self.high.fine() { v } else { v & 63 };
                 self.picture.recolour = true;
             }
             0x3CE => self.gfx_at = v,
@@ -399,6 +414,23 @@ impl Vga {
             }
             _ => {}
         }
+    }
+
+    /// Ports 1CEh and 1CFh. True: somebody has to look at the memory.
+    pub fn output_high(&mut self, mem: &mut [u8], port: u16, v: u16, now: u64) -> bool {
+        if port & 1 != 0 && !self.high.is_window() {
+            self.catch_up(mem, now);
+        }
+        let (empty, moved) = self.high.output(port, v);
+        if empty > 0 {
+            // The row of mode 13h goes back first, or it would come over what is empty now.
+            self.settle(mem);
+            mem[self.planes..][..empty].fill(0);
+        }
+        self.picture.recolour |= moved;
+        self.moved |= moved;
+        self.changed |= moved;
+        moved
     }
 
     pub fn attr_on(&self) -> bool {
