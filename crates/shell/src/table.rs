@@ -680,6 +680,14 @@ const DEVICE: &[Command] = &[
     row("menu", "menu [page]", "a page of the menu, or which there are").how(NO_FILES)
         .words("sound pads bluetooth usb network stan system diagnostics lag restart off letters mode geometry shape effects images terminal saver games open apps save load disks settings controller reset")
        .examples("menu\nmenu sound"),
+    row("screen", "screen [-w seconds]", "what is on the screen, in words").how(NO_FILES)
+        .options("-w seconds  waits until it stands still, but no longer")
+        .examples("screen\nscreen -w 10")
+        .more(&["It reads what Flyback itself has written: the shell, the menu, its apps. What a game paints nobody can read here: then it only says which one it is. Stan looks with this."]),
+    row("press", "press [-d seconds] key ... | -t text | -p button ... | -m x,y [click]", "keys, text, controller and mouse, for Stan").how(NO_FILES)
+        .options("-t  types the words\n-p  buttons of the first controller\n-2  of the second one\n-m x,y  the mouse, so many steps to the right and down\n-d seconds  holds each so long")
+        .examples("press down enter\npress -p start")
+        .more(&["Only Stan has it, for something that you have asked him to do and after you have let him. He gets the keys for that alone, for five minutes at most, and any key of yours takes them back.", "Keys have names like enter, escape, up, f1, ctrl+c. Buttons are up, down, left, right, fire, a, b, x, y, l, r, start, select, two at once a+b. Behind -m stands click, double or right.", "What he presses goes into games, apps and harmless pages of the menu, never into the shell, and never where something is allowed, paired, deleted or switched off."]),
     row("mode", "mode [-s] [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES)
         .options("-s  the one that comes with the power; none: whichever did before")
         .examples("mode 288p50\nmode -s 576i50")

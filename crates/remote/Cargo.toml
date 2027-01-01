@@ -21,4 +21,5 @@ sunset = { path = "../../vendor/sunset", features = ["alloc"] }
 flyback-package = { path = "../app" }
 flyback-menu = { path = "../menu" }
 flyback-proto = { path = "../proto" }
+flyback-tty = { path = "../tty" }
 sunset = { path = "../../vendor/sunset", features = ["std"] }

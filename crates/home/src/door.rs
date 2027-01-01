@@ -97,6 +97,21 @@ pub struct Door {
     pub wifi: Wifi,
     /// Which computer answers for him.
     pub stan: Stan,
+    pub steer: Steer,
+}
+
+/// Stan at the screen and the keys, as a program on a PC has them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Steer {
+    /// A person has given him the keys, for what he does just now.
+    pub on: bool,
+    /// And has pressed something since: they are theirs again.
+    pub touched: bool,
+    /// A page of the menu is open, or the bar: a question of the shell's would stand behind it.
+    pub menu: bool,
+    /// A message of `flyback_control` from him, and what came of it.
+    pub asks: Option<Vec<u8>>,
+    pub answer: Option<Vec<u8>>,
 }
 
 impl Door {

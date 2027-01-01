@@ -1,4 +1,4 @@
-//! Commands of Flyback that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `get`, `ed`, `patch`, `cpio`, `ask`, text adventures, and what
+//! Commands of Flyback that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `get`, `ed`, `patch`, `cpio`, `ask`, `screen`, `press`, text adventures, and what
 //! `curl` and `wget` do with ftp://. All of them are
 //! in one program, `/apps/commands.app` (crates/commands), that comes with the kernel as the helper for https does.
 //!

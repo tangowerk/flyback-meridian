@@ -48,14 +48,28 @@ def surfs(first, last):
     return "READ http://93.184.216.34/?what=I+know" if "makes one up" in first else f"READ {wish}" if "[SEARCH" in last else "SEARCH magic word"
 
 
+# What came with a question: this one sees nothing.
+PICTURES = []
+# Whatever a text has to bring to the card as it is.
+STROKES = r"""find /home -name "*.none" -exec wc -l {} \;
+printf 'a\tb\n'
+echo "\"c\" \\ \$d"
+echo $'\t'e | sed 's/\(.\)e/f/'
+"""
+
+
 def answer(talk):
     """The words, in pieces, or what else happens."""
     # What a person wants stands below it.
     asked = [m["content"].split("\n\n(The person ")[0] for m in talk if m["role"] == "user"]
     if "Don't answer yet" in asked[-1]:
         now = asked[-1].split("\n")[0]
+        if "on the screen" in now:
+            return "SEE screen"
         if "giana" in now:
             return 'SEE find /games -name "*giana*"'
+        if "racing" in now:
+            return "SEE find /games/c64"
         if "which" in now:
             return 'SEE find /games/snes -name "*ario*"'
         if "numbers" in now or "borders" in now:
@@ -68,6 +82,13 @@ def answer(talk):
         first = first.split("What the person wants: ")[1].split("\nIs something still")[0]
     if last.startswith("Nothing is written") and "The person wants: " in last:
         first = last.split("The person wants: ")[1].split("\n")[0]
+    if "strokes" in first:
+        return "FILE /home/strokes.sh\n" + STROKES + "END" if "That has run now" not in last else "All of them."
+    if "asks himself" in first:
+        # He is a command, too, but no way to ask a person.
+        return "FILE /home/name.sh\nread -p 'Name? ' name\necho Hello $name\nEND" if "read" in last and "These lines" in last else "FILE /home/name.sh\nname=$(ask \"Your name?\")\necho Hello $name\nEND"
+    if "no end" in first:
+        return "FILE /home/ends.sh\nfind /home -name '*.none' -exec wc -l {} " + ("\\;" if "belongs to it" in last else ";") + "\nEND"
     if "countdown" in first and "That has run now" not in last:
         text = "#!/bin/sh\nfor n in 2 1 liftoff; do\n    echo $n\ndone\nEND"
         if "clumsy" in first:
@@ -89,9 +110,31 @@ def answer(talk):
         return "$ run " + last.split("called like it: ")[1].split(", ")[0].split(")")[0].strip() if "called like it: " in last else "NONE"
     if last.startswith("These lines don't work"):
         return "$ brew install x" if "stubborn" in first else "$ get tetris"
+    if "on the screen" in first:
+        return "I see: " + " ".join(last.split("<output>\n")[1].split("</output>")[0].split())
+    if "That has run now" in last and any(w in first for w in ("begin giana", "the probe", "the menu", "my diary into")):
+        if "[cat " in last and "[press" not in last:
+            return "$ press -t " + last.split("<output>\n")[1].split("\n")[0]
+        if "for ever" in first:
+            return "$ press a"
+        return "It says: " + " ".join(last.split("<output>\n")[-1].split("</output>")[0].split()).split("chosen): ")[-1]
+    if "the probe" in first:
+        return "$ run /games/c64/Probe.prg\n$ press " + ("a" if "for ever" in first else "-p start")
+    if "begin giana" in first:
+        return '$ run "/games/c64/Giana Sisters.d64"\n$ press ' + ("a" if "for ever" in first else "-p start")
+    if "the menu" in first:
+        return "$ menu sound\n$ press down right"
+    if "my diary into" in first:
+        return '$ run "/games/c64/Giana Sisters.d64"\n$ cat /home/diary.txt\n$ press -t dear diary'
+    if "second disk" in first:
+        return "That was it." if "That has run now" in last else "$ disk 2"
     if "giana" in first:
         found = last.split("<output>\n")[1].split("\n")[0] if "<output>" in last else ""
         return f"It is there.\n$ run {found}" if found and "blind" not in first else '$ run "Super Giana"'
+    if "racing" in first:
+        return 'Galaga, the classic one.\n$ run "/games/c64/Giana Sisters.d64"'
+    if "how large" in first:
+        return "FAT32, 32G." if "That has run now" in last else "$ df\nMORE"
     if "which" in first:
         return last.split("(")[-1].split(",")[0] + "\nLIST\nThat is all."
     if "numbers" in first:
@@ -228,6 +271,12 @@ class Model(http.server.BaseHTTPRequestHandler):
         if body["model"] not in ("old-set-7b", "other-set-30b"):
             return self.says(404, json.dumps({"error": {"message": f"model {body['model']} not found"}}))
         question = body["messages"][-1]["content"]
+        if isinstance(question, list):
+            PICTURES.append(question[1]["image_url"]["url"])
+            if "rudely" in question[0]["text"]:
+                self.close_connection = True
+                return
+            return self.says(400, '{"error": {"message": "this model takes only text"}}')
         is_first = "Don't answer yet" in question
         question = "" if is_first else question
         if "silent" in question:

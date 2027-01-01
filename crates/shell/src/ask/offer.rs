@@ -31,6 +31,20 @@ fn read(line: &str) -> Result<List, String> {
     syntax::parse(line, true)
 }
 
+/// Whether a command in there is `ask`, also one whose words are taken: `$(ask ...)`.
+fn asks(list: &List) -> bool {
+    let word = |w: &syntax::Word| w.iter().any(|p| matches!(p, syntax::Piece::Run { list, .. } if asks(list)));
+    let stage = |s: &syntax::Stage| match &s.command {
+        Command::Simple { assigns, words } => words.first().is_some_and(|w| said(w).text == "ask") || words.iter().any(word) || assigns.iter().any(|a| word(&a.word)),
+        Command::If { arms, or_else } => arms.iter().flat_map(|a| [&a.0, &a.1]).chain(or_else).any(|l| asks(l)),
+        Command::For { body, .. } | Command::Count { body, .. } | Command::Group(body) | Command::Sub(body) => asks(body),
+        Command::While { test, body, .. } => asks(test) || asks(body),
+        Command::Case { arms, .. } => arms.iter().any(|a| asks(&a.1)),
+        Command::Function(..) | Command::Math(_) | Command::Test(_) => false,
+    };
+    list.iter().flat_map(|c| core::iter::once(&c.first).chain(c.rest.iter().map(|r| &r.1))).flat_map(|p| &p.stages).any(|s| stage(s))
+}
+
 /// What stands for a name that he doesn't know, as `/usb/NAME`.
 pub fn blank(line: &str) -> Option<&'static str> {
     let words = line.split(|c: char| !c.is_alphanumeric());
@@ -66,7 +80,15 @@ impl Known {
         if !is_file(path, text) {
             return Err(format!("FILE writes one text of at most {ROWS} lines below /home, like FILE /home/bin/tidy.sh"));
         }
-        if path::name(path).to_ascii_lowercase().ends_with(".sh") { self.list(&read(text)?) } else { Ok(()) }
+        if path::name(path).to_ascii_lowercase().ends_with(".sh") {
+            let list = read(text)?;
+            if asks(&list) {
+                return Err("in a script ask asks you and not the person. For the person's words: read -p \"Your name? \" name".into());
+            }
+            self.list(&list)
+        } else {
+            Ok(())
+        }
     }
 
     fn list(&self, list: &List) -> Result<(), String> {
@@ -103,6 +125,10 @@ impl Known {
         }
         if first.text.starts_with(['/', '~', '.']) && first.text != "." {
             return self.place(&first);
+        }
+        let is_open = |w: &Word| matches!(&*w.text, "-exec" | "-ok" | "-execdir");
+        if let Some(at) = words.iter().position(is_open).filter(|_| first.text == "find") && !words[at..].iter().any(|w| matches!(&*w.text, ";" | "+")) {
+            return Err("the command behind -exec ends with \\; and the stroke before it belongs to it: find /home -name \"*.txt\" -exec wc -l {} \\;".into());
         }
         match table::resolve(&mut words, true) {
             Some(known) if matches!(known.name, "geometry" | "shape") && self.is_no_mode(&words) => Err(format!("{} begins with a mode or with what is to change: {}", known.name, known.usage)),

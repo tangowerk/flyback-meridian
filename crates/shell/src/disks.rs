@@ -132,7 +132,8 @@ pub async fn format(ctx: &Ctx, disk: Option<String>, kind: Option<String>, name:
     };
     let shown = |name: &str| parse::quote(&path::shown(&path::join("/usb", name)), false);
     let all = shown(&name);
-    let mut lines = vec![format!("{all} is empty and ready, {kind}")];
+    let room = if divide == Divide::System { String::new() } else { format!(", {}", text::size(media.bytes)) };
+    let mut lines = vec![format!("{all} is empty and ready, {kind}{room}")];
     if divide == Divide::System {
         for small in ctx.now(move |w| w.beside(&name)).await.0 {
             let small = shown(&small);

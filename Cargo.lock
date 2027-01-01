@@ -652,7 +652,6 @@ dependencies = [
  "flyback-control",
  "flyback-shell",
  "flyback-usb",
- "miniz_oxide",
  "serde_json",
 ]
 
@@ -803,6 +802,7 @@ dependencies = [
  "flyback-record",
  "flyback-shell",
  "flyback-term",
+ "flyback-tty",
  "sha2",
  "sunset",
 ]
@@ -852,6 +852,7 @@ dependencies = [
  "flyback-app",
  "flyback-catalog",
  "flyback-classic",
+ "flyback-control",
  "flyback-files",
  "flyback-games",
  "flyback-gpu",

@@ -1,5 +1,6 @@
 //! A picture as a PNG in base64.
 
+use alloc::{string::String, vec::Vec};
 use miniz_oxide::deflate::compress_to_vec_zlib;
 
 const LEVEL: u8 = 6;

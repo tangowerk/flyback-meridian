@@ -135,6 +135,8 @@ pub enum Ask {
     Favour(Favour),
     /// More of what comes through the pipe.
     Input,
+    /// To the screen and the keys: a message of `flyback_control`. The answer is one, too.
+    Steer(Raw),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,7 +239,7 @@ enums! {
     Tell { 0 More(a); 1 Lines(a); 2 Status(a); 3 Question(a, b); 4 Cells(a); 5 Fault(a); 6 Code(a); 7 Bells(a); 8 Rescue(a, b); }
     Ask {
         0 Job(a); 1 List(a); 2 Entry(a); 3 Read { path, from, len }; 4 Write { path, from, data }; 5 MakeFolder(a); 6 Remove(a); 7 Rename(a, b); 8 Replace(a, b); 9 Settle(a); 10 Guest;
-        11 Link; 12 Open(a); 13 Stage(a); 14 Turn { line, out, most }; 15 SendTo { line, to, data }; 16 Finish(a); 17 Close(a); 18 Favour(a); 19 Input;
+        11 Link; 12 Open(a); 13 Stage(a); 14 Turn { line, out, most }; 15 SendTo { line, to, data }; 16 Finish(a); 17 Close(a); 18 Favour(a); 19 Input; 20 Steer(a);
     }
     Reply {
         0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a);

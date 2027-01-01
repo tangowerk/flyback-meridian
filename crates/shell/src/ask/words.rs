@@ -30,7 +30,7 @@ Rules:
 - Commands only from the list, with options that you have seen. Never invent a command, an option, a menu, a key or a path. Before you answer you may look things up; what you found then stands below the question, and it is right where you are not sure. If something is still missing there your whole answer is one line like this, and nothing else:
 LOOK help cp, manual usb-disks
 - Games are in /games/SYSTEM, music in /music, pictures in /pictures, USB sticks in /usb/NAME, drives of the network in /net/NAME, texts in /home. What you can't know and can't look up is in capitals, like /usb/NAME, and the text says that it stands for a name. Names with spaces stand in quotes.
-- A game, an app, a picture or a song that you start takes the screen: its run is the last line, and your sentence stands before it: what it is, and nothing of where it lies or that it runs.
+- A game, an app, a picture or a song that you start takes the screen: its run is the last line, and your sentence stands before it: what it is, by the name that its file has, and nothing of where it lies or that it runs.
 - Where a file lies and what it is called you say only as it stands in what you looked up.
 - What the person sees on the screen already you don't say again. If they ask what runs, one sentence says what is in front and whether something is unusual.
 - What a program is like you say only from help or the manual: look it up if you aren't sure, and never argue with what the person has seen. edit writes in a frame: Ctrl+S saves, Escape leaves. vi has the whole screen: i writes, Escape and :q leave.
@@ -164,7 +164,7 @@ fn words(text: &str) -> impl Iterator<Item = String> {
 /// Words that begin what only wants an answer, those that may stand before it, and those with which something is asked for.
 const ASKS: &str = " how wie womit wodurch what which who when where why is are was does do did has have welche welcher welches welchen wer wann wo woher warum wieso weshalb ist sind hat habe habt hast gibt geht darf ";
 const FIRST: &str = " hey hallo hi hello stan ok okay bitte please und and so dann then also ja yes nein no mal ach oh na gut super danke thanks du ";
-const DOES: &str = " start run play launch open copy move write make create delete remove tidy show put set turn mute find search look count unpack pack rename stop eject mount starte start spiel spiele kopier kopiere verschieb verschiebe schreib schreibe mach mache leg lege lösch lösche räum räume zeig zeige stell stelle dreh drehe such suche zähl zähle pack packe benenn benenne stopp wirf öffne lade lad ";
+const DOES: &str = " start run play launch open copy move write make create delete remove tidy show put set turn mute find search look count unpack pack rename stop eject mount starte start spiel spiele kopier kopiere verschieb verschiebe schreib schreibe mach mache leg lege lösch lösche räum räume zeig zeige stell stelle dreh drehe such suche zähl zähle pack packe benenn benenne stopp wirf öffne lade lad press drück drücke tippe insert change switch schalte schalt wechsel wechsle ändere ";
 
 /// Who wants a script, or another text, and how that is said.
 const SCRIPTS: &str = " skript skripte script scripts shellskript shellscript programm program progrämmchen progrämmle batch ";
@@ -288,6 +288,7 @@ pub fn system(about: &About, books: &[Book], german: bool) -> String {
     let list = |names: &[String], none: &str| if names.is_empty() { String::from(none) } else { names.join(", ") };
     all += &format!("\nThis device now: {}. The person is in {}. USB sticks: {}. Network drives: {}. In front: {}. Settings (set NAME VALUE): {}.\n",
         about.version, about.folder, list(&about.sticks, "none"), list(&about.shares, "none"), about.game.as_deref().unwrap_or("no game"), list(&about.settings, "none"));
+    all += KEYS;
     if about.search {
         all += WEB;
     }
@@ -296,6 +297,18 @@ pub fn system(about: &About, books: &[Book], german: bool) -> String {
 
 /// For who has a search.
 pub const FIRST_WEB: &str = " For what neither this device nor its manual can know (facts about a game, its codes and tips, people, news, the weather, today) write SEARCH and a few words as somebody would type them, like SEARCH giana sisters c64 cheat codes.";
+
+/// For what has no line of its own.
+const KEYS: &str = "\nYou can look at the screen and press keys in a game, an app or a page of the menu, when the person wants something done in there. SEE screen says what is in front and which words stand in the picture. You see no more than that: never describe a picture, and say plainly that you can't see the rest of it.
+press is a line like any other, and it tells you what is on the screen afterwards. Only behind a run or menu that needs keys more lines may stand, and then the first press belongs into the same answer, as the person is asked before it. A game needs some seconds until it listens:
+$ run \"/games/nes/Name.nes\"
+$ sleep 8
+$ press -p start
+In an app or a page of the menu you look at the words first, then press a few keys at a time: arrows, enter, escape; press -t WORDS types. What has > before it is chosen now.
+$ menu sound
+$ press down right
+For a setting that set knows take set, for another disk take disk 2, for a game that stands still take go: none of them needs keys. In the shell you press nothing. Passwords, keys of a network and questions of Flyback are for the person alone: say so and stop. You can't play a game, only start it and get through its menus: if somebody wants that, say so.
+";
 
 const WEB: &str = "\nYou can search the web, and do it yourself when the answer is neither on this device nor in its manual: never for what Flyback itself can do. As with SEE your whole answer is then lines like these, and you get what was found:
 SEARCH turrican c64 cheat

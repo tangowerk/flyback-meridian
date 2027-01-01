@@ -72,6 +72,16 @@ Flyback asks you before he
 
 After he has read a file, Flyback also asks before he copies something to a stick or a drive in the network, or starts an app.
 
+### Let him press the keys
+
+```sh
+ask start giana sisters and press start
+ask switch the sound to mono in the menu
+ask what is on the screen?
+```
+
+For the first two he wants the screen and the keys. Flyback asks you once for each task, and any key of yours takes them back. He can read the shell, the menu and apps, but not what a game paints, unless your model takes pictures.
+
 ### What he gets to know
 
-Your question, the talk, the names of your sticks, shares and apps, with `ask why` the last command and its output, and what he looks at: names of files and games, sometimes the text of a file. Files called like a key or a password stay shut to him. It goes to your own computer and nowhere else: addresses in the internet are refused. Only the words of a web search leave your home, if you have set one up. [All of it](docs:stan.md)
+Your question, the talk, the names of your sticks, shares and apps, with `ask why` the last command and its output, and what he looks at: names of files and games, sometimes the text of a file or of the screen. Files called like a key or a password stay shut to him. It goes to your own computer and nowhere else: addresses in the internet are refused. Only the words of a web search leave your home, if you have set one up. [All of it](docs:stan.md)

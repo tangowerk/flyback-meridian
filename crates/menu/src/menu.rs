@@ -645,6 +645,15 @@ impl Menu {
         self.page != Page::Closed
     }
 
+    /// Something may be lost, let in or paired here, or a person has to say that a picture stays. Any page that isn't named is one of these.
+    pub fn is_for_people(&self) -> bool {
+        match self.page {
+            Page::Games | Page::Files(_) | Page::Open | Page::Disks { .. } | Page::Options | Page::Images | Page::Sound | Page::Terminal | Page::Saver | Page::Pads | Page::Details | Page::Effects => false,
+            Page::Position { trial, .. } => trial.is_some(),
+            _ => true,
+        }
+    }
+
     /// Whether every frame looks different.
     pub fn moves(&self) -> bool {
         match self.page {

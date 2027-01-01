@@ -28,6 +28,14 @@ pub fn index(c: char) -> u8 {
     }
 }
 
+/// Which letter stands there.
+pub fn char_at(index: u8) -> char {
+    match index {
+        0..95 => (b' ' + index) as char,
+        _ => MORE.get(index as usize - 95).copied().unwrap_or(UNKNOWN),
+    }
+}
+
 /// The wide ones.
 pub fn wide() -> [[u8; DOTS]; COUNT] {
     let mut letters = [[0u8; DOTS]; COUNT];
@@ -36,6 +44,11 @@ pub fn wide() -> [[u8; DOTS]; COUNT] {
     }
     read(WIDE, &mut letters);
     letters
+}
+
+/// Lines of a wide letter as the menu has it: that one keeps the font as it came.
+pub fn in_the_menu(index: u8) -> Option<[u8; DOTS]> {
+    PLAIN.as_chunks::<DOTS>().0.get(index as usize).copied()
 }
 
 /// The letters in the size of a screen.

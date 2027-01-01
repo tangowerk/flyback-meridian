@@ -11,12 +11,13 @@ use crate::{
     safe::Writer,
     script::{self, Seen},
     share::NET,
+    steer::{self, Grant},
     streams::Input,
     table::{Flags, how_to},
     text,
     work::{Ctx, Out, Port, Res, pause, says},
 };
-use alloc::{boxed::Box, format, string::{String, ToString}, vec::Vec};
+use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use flyback_home::{Ink, Kind, Part, SocketAddrV4, Stan, Transcript, Where, is_outside, places, stan::{is_key, is_model}};
 use flyback_web::Url;
 
@@ -121,7 +122,7 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Input>
         let mut port = ctx.port.borrow_mut();
         // With `why` goes what a command has said.
         let is_why = texts[..] == ["why"];
-        (port.task, port.foreign, port.private, port.web) = (None, is_why, is_why, None);
+        (port.task, port.foreign, port.private, port.saw, port.web) = (None, is_why, is_why, false, None);
     }
     here::run(ctx, COMMAND, flags, words, None).await
 }
@@ -196,10 +197,10 @@ async fn goes_out(ctx: &Ctx, what: String) -> Res<()> {
     if ctx.shown {
         ctx.out(Out::Lines([text::line(Ink::Dim, format!("Stan {what}"))].into()));
     }
-    let is_private = ctx.port.borrow().private;
+    let is_private = ctx.port.borrow().private || ctx.port.borrow().saw;
     if is_private {
         let is_there = ctx.screen && !ctx.elsewhere && !ctx.sure;
-        if !is_there || ctx.ask(format!("He has read something of yours before this, and now it goes into the internet: he {what}"), &["No", "Go on"]).await == 0 {
+        if !is_there || asks_first(ctx, format!("He has read something of yours before this, and now it goes into the internet: he {what}"), &["No", "Go on"]).await == 0 {
             return Err("the person doesn't want that. Answer with what you have".into());
         }
     }
@@ -335,6 +336,8 @@ pub struct Task {
     /// All that went well, and all texts.
     ran: Vec<String>,
     wrote: Vec<(String, String)>,
+    /// Somebody has given him the keys for it. They are his as long as it lasts.
+    steers: Option<Rc<Grant>>,
 }
 
 /// Steps without a person who says that it may go on.
@@ -345,7 +348,22 @@ pub const NOT_WRITTEN: &str = "(It failed. Nothing is written.)";
 
 /// The next step. `true`: now it is his turn.
 async fn goes_on(ctx: &Ctx) -> Res<bool> {
+    let goes = goes_further(ctx).await;
+    ends_steering(ctx);
+    goes
+}
+
+/// Who has nothing more to do needs no keys.
+fn ends_steering(ctx: &Ctx) {
+    let port = ctx.port.borrow();
+    if let Some(grant) = port.steered.as_ref().filter(|_| port.task.as_ref().is_none_or(|t| t.steers.is_none())) {
+        grant.is_over.set(true);
+    }
+}
+
+async fn goes_further(ctx: &Ctx) -> Res<bool> {
     let Some(mut task) = ctx.port.borrow_mut().task.take() else { return Err("ask next: he isn't in the middle of anything. ask, and then what you want, begins something".into()) };
+    ctx.port.borrow_mut().steered = task.steers.clone();
     let (last, failed) = (ctx.port.borrow().last.clone(), ctx.port.borrow().last_failed);
     if let Some(line) = task.runs.take() {
         has_read(ctx, &line);
@@ -371,9 +389,10 @@ async fn goes_on(ctx: &Ctx) -> Res<bool> {
 async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     let dim = |words: &str| ctx.out(Out::Lines([text::line(Ink::Dim, words)].into()));
     let left = |ctx: &Ctx| ctx.out(Out::Lines([text::line(Ink::Dim, "Left as it is. That ends the task.")].into()));
-    if task.steps >= STEPS {
-        dim(&format!("{STEPS} steps, that is enough at once. ask next goes on."));
-        task.steps = 0;
+    let most = if task.steers.is_some() { steer::STEPS } else { STEPS };
+    if task.steps >= most {
+        dim(&format!("{most} steps, that is enough at once. ask next goes on."));
+        (task.steps, task.steers) = (0, None);
         ctx.port.borrow_mut().task = Some(task);
         return Ok(false);
     }
@@ -420,6 +439,20 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
         ctx.out(Out::Lines([text::line(Ink::Dim, format!("{line}: {why}"))].into()));
         return Ok(gives_back(ctx, task, line, format!("{why}\n(It failed. It did not run.)")));
     }
+    let wants_keys = core::iter::once(&line).chain(&task.plan.lines).any(|l| deed::presses(l));
+    if wants_keys && task.steers.is_none() {
+        // The question would stand behind the page.
+        if ctx.now(|w| w.door().steer.menu).await {
+            return Ok(gives_back(ctx, task, line, "The person has to allow keys first, and can't see the question behind the menu. Write menu and its page and press in one answer.\n(It failed. It did not run.)".into()));
+        }
+        if ["Let him", "No"][asks_first(ctx, "Stan wants the screen and the keys for this. Any key of yours takes them back.".into(), &["Let him", "No"]).await] == "No" {
+            left(ctx);
+            return Ok(false);
+        }
+        let grant = Rc::new(Grant::from(ctx.port.borrow().now));
+        ctx.port.borrow_mut().steers = Rc::downgrade(&grant);
+        task.steers = Some(grant);
+    }
     let foreign = ctx.port.borrow().foreign;
     let weighed = Box::pin(deed::weigh(ctx, &line, foreign)).await;
     tells(ctx, &weighed);
@@ -431,12 +464,17 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
         proposes(&mut port, &offers);
         return Ok(false);
     }
+    {
+        // What he has seen in one program could go out of the next one.
+        let port = &mut *ctx.port.borrow_mut();
+        port.private |= weighed.leaves && port.saw;
+    }
     // After a game nobody waits for him.
-    let goes_on = !weighed.leaves && (task.does || task.plan.more || !task.plan.lines.is_empty());
+    let goes_on = (!weighed.leaves || task.steers.is_some()) && (task.does || task.plan.more || !task.plan.lines.is_empty());
     let mut line = line;
     if weighed.deed == Deed::Grave || weighed.deed == Deed::Changes && !task.does {
         let buttons = if weighed.losses.is_empty() && weighed.deed != Deed::Grave && !foreign { ["Run it", "No"] } else { ["No", "Run it"] };
-        if buttons[ctx.ask(format!("Stan wants to run: {line}"), &buttons).await] == "No" {
+        if buttons[asks_first(ctx, format!("Stan wants to run: {line}"), &buttons).await] == "No" {
             left(ctx);
             return Ok(false);
         }
@@ -454,6 +492,16 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
         port.task = Some(task);
     }
     Ok(true)
+}
+
+/// What runs in front stands still until somebody has answered: behind it nobody sees the question.
+async fn asks_first(ctx: &Ctx, text: String, buttons: &[&str]) -> usize {
+    let was_in_front = ctx.now(|w| w.guest().is_some_and(|g| !g.frozen) && w.freeze().is_ok()).await;
+    let answer = ctx.ask(text, buttons).await;
+    if was_in_front && buttons.get(answer) != Some(&"No") {
+        ctx.now(|w| _ = w.go_on()).await;
+    }
+    answer
 }
 
 /// What didn't work goes back to him, and not to the person.
@@ -484,7 +532,7 @@ async fn writes(ctx: &Ctx, path: &str, words: &str, does: bool, is_his: bool) ->
     }
     ctx.out(Out::Lines(lines));
     let buttons = if there.is_some() { ["No", "Write it"] } else { ["Write it", "No"] };
-    if buttons[ctx.ask(format!("Stan wants to write {}", path::shown(path)), &buttons).await] == "No" {
+    if buttons[asks_first(ctx, format!("Stan wants to write {}", path::shown(path)), &buttons).await] == "No" {
         return Ok(false);
     }
     stores(ctx, path, words, there.is_some()).await.map(|()| true)
@@ -519,6 +567,11 @@ fn proposes(port: &mut Port, lines: &[String]) {
     port.his.drain(..old);
 }
 
+/// The same key twice means something else than once.
+pub fn may_repeat(line: &str) -> bool {
+    matches!(line.split(' ').next(), Some("press" | "screen" | "sleep"))
+}
+
 /// Whether this line is only the turn that he takes in the middle of a task: nobody has typed it.
 pub fn is_turn(port: &Port, line: &str) -> bool {
     port.task.is_some() && line.split(' ').eq([COMMAND, NEXT])
@@ -527,23 +580,31 @@ pub fn is_turn(port: &Port, line: &str) -> bool {
 /// What he proposes: a task, step by step, or commands for the line, one after the other. What Flyback itself knows about them for sure it says, whether he has said so or
 /// not. `true`: something of it runs now.
 pub async fn offers(ctx: &Ctx, plan: Plan, talks: bool) -> Res<bool> {
+    let goes = offers_all(ctx, plan, talks).await;
+    ends_steering(ctx);
+    goes
+}
+
+async fn offers_all(ctx: &Ctx, plan: Plan, talks: bool) -> Res<bool> {
     let old = {
         let mut port = ctx.port.borrow_mut();
         port.follow.clear();
-        port.task.take()
+        let old = port.task.take();
+        port.steered = old.as_ref().and_then(|t| t.steers.clone());
+        old
     };
     if ctx.screen && !ctx.elsewhere && (old.is_some() || plan.does || plan.more || plan.file.is_some()) {
         if plan.lines.is_empty() && plan.file.is_none() {
             return Ok(false);
         }
         let old = old.unwrap_or_default();
-        let (does, steps) = (old.does || plan.does, old.steps);
+        let (does, steps, steers) = (old.does || plan.does, old.steps, old.steers);
         // The same once more: he has nothing new, and would never come to an end.
-        if plan.file.is_none() && plan.lines.first().is_some_and(|l| old.ran.last() == Some(l)) {
+        if plan.file.is_none() && plan.lines.first().is_some_and(|l| old.ran.last() == Some(l) && !may_repeat(l)) {
             ctx.out(Out::Lines([text::line(Ink::Dim, "That has run already, and he has nothing new. This ends the task.")].into()));
             return Ok(false);
         }
-        return step(ctx, Task { does, steps, talks, plan, ran: old.ran, wrote: old.wrote, ..Task::default() }).await;
+        return step(ctx, Task { does, steps, steers, talks, plan, ran: old.ran, wrote: old.wrote, ..Task::default() }).await;
     }
     // It asks with `knows`.
     if !ctx.screen || ctx.elsewhere {
@@ -575,7 +636,7 @@ pub fn hears(port: &mut Port, line: &str, talks: bool) {
     if talks && line.trim().is_empty() {
         port.runs = port.may_run && !port.offers.is_empty();
     } else {
-        (port.may_run, port.runs, port.task, port.foreign, port.private, port.web) = (false, false, None, false, false, None);
+        (port.may_run, port.runs, port.task, port.foreign, port.private, port.saw, port.web) = (false, false, None, false, false, false, None);
         port.offers.clear();
     }
 }

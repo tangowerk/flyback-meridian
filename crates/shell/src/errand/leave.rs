@@ -397,6 +397,11 @@ impl Leave {
         }
     }
 
+    /// It may look at the screen, and wish for keys.
+    pub fn steers(&self) -> bool {
+        matches!(self.command, "screen" | "press" | "ask")
+    }
+
     /// With the whole screen, and the keys.
     fn has_screen(&self) -> bool {
         matches!(self.command, "gopher" | "gemini" | "news" | "irc" | "get" | STORY)

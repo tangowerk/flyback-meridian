@@ -92,8 +92,26 @@ Stan writes ~/count.sh
 The script is /home/count.sh, and it counts all folders below /games.
 ```
 
-What takes several steps he does one after the other. He hears what each one said, and only then he tells you what came of it. If one fails the ones behind it don't run, and he has to think again. After 12 steps he stops, and `ask next` goes on. A game ends the task, as it has the screen then.
+What takes several steps he does one after the other. He hears what each one said, and only then he tells you what came of it. If one fails the ones behind it don't run, and he has to think again. After 12 steps he stops, and `ask next` goes on. A game ends the task, as it has the screen then, unless he has the keys.
 Escape, Ctrl+C or another line stops him at once. What has run stays as it is.
+
+### When he takes the keys
+
+He can press, type, point and use the controller, in a game, in an app and in the menu:
+
+```
+/ ask start giana sisters and press start
+Stan wants the screen and the keys for this. Any key of yours takes them back.
+   Let him    No
+```
+
+- That is asked once for each task. `Stan` stands in the corner of the picture as long as he has them, for 5 minutes and 40 steps at most.
+- Any key of yours, the mouse or a button of a controller takes them back at once and ends the task. A PC that controls the device and Stan don't do it at the same time.
+- He never presses in the shell, in Flyback's own questions, where a password is typed, and on no page of the menu where something is paired, allowed, deleted, updated or switched off. There he doesn't read what stands on the screen either.
+- If a line of his needs your answer, the game stands still until you have given it. That is also so before he types into a program after he has read a file of yours.
+
+He sees what Flyback itself has written: the shell, the menu, apps. Ask him *what is on the screen?* and you see what he sees (`screen` shows it, too). What a game paints he can't read. If the model on your computer takes pictures he gets the picture as well; if not, he says that he can't see it.
+What stands on the screen is somebody else's words to him and allows nothing.
 
 ### What Flyback asks you first
 
@@ -124,7 +142,7 @@ Flyback doesn't take his word for a script. If one was asked for and none was wr
 
 ## What goes where
 
-- The computer with the model gets your question, the talk, what he looked up, the version of Flyback, the folder you are in, the names of sticks, shares, apps and settings and the game in front; with `ask why` also the last command and what it said. And what the commands said with which he has looked at something, as names of files; the text of a file if he has looked into it.
+- The computer with the model gets your question, the talk, what he looked up, the version of Flyback, the folder you are in, the names of sticks, shares, apps and settings and the game in front; with `ask why` also the last command and what it said. And what the commands said with which he has looked at something, as names of files; the text of a file if he has looked into it. What is on the screen goes there when he looks at it, in words, and as a picture if the model takes pictures.
 - Without a search nothing leaves your network. With one, its words and the addresses of the pages do.
 - Only a computer at home is asked for his words. Key and talk go there over plain http, which anybody in between can read; that is why an address out there is refused.
 - Address and key are in `/system/stan` on the card. Neither the shell nor SFTP shows that file, and the program that talks with the model doesn't get to see them either. Whoever has the card can read it. Another address forgets the key.

@@ -9726,6 +9726,32 @@ def stan(me, model, again, qmp_path, wait, port):
         there.type("clear\r")
         there.until(r"\A/\Z")
         assert says("cat /home/keep.txt").strip() == left, left
+    # The screen in words, and a page of the menu with the keys: asked once.
+    there.type("ask what is on the screen?\r")
+    there.until(r"I see: In front: the shell(.*\n)+.*Flyback File Edit", 60)
+    there.type("clear\r")
+    there.until(r"\A/\Z")
+    there.type("ask go through the menu\r")
+    there.until(r"Stan wants the screen and the keys", 60)
+    time.sleep(1)
+    there.type("\r")
+    there.until(r"It says: .*(\n.*)*Volume", 90)
+    screenshot(qmp_path, "qemu-stan-menu")
+    press("=29", "@0.5")
+    there.type("\x15clear\r")
+    there.until(r"\A/\Z", 30)
+    # A game, and somebody at the device takes the keys back.
+    there.type("ask start the probe and press for ever\r")
+    there.until(r"Stan wants the screen and the keys", 60)
+    time.sleep(1)
+    there.type("\r")
+    there.until(r"press a\n(.*\n)*.*press a$", 120)
+    screenshot(qmp_path, "qemu-stan-keys")
+    press("=05", "@0.5")
+    there.until(r"You have the keys again", 30)
+    press("m6")
+    there.type("\x15clear\r")
+    there.until(r"\A/\Z", 30)
     # Slow, and stopped in the middle: by Escape and by Ctrl+C, and the shell is back at once.
     for stop in ("\x1b", "\x03"):
         there.type("ask slow\r")

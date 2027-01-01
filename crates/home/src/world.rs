@@ -519,7 +519,11 @@ pub trait World {
     fn is_ours(&mut self, _name: &str, _sum: &[u8; 32]) -> Answer<bool> {
         Poll::Ready(Ok(false))
     }
-    /// For a command in such a file: more of what comes through the pipe. `None`: that was all.
+    /// For a command in such a file: a message of `flyback_control` for this device, and the answer.
+    fn steer(&mut self, _message: &[u8]) -> Answer<Vec<u8>> {
+        Poll::Ready(Err(Fault::NotFound))
+    }
+    /// The same for more of what comes through the pipe. `None`: that was all.
     fn fed(&mut self) -> Answer<Option<Vec<u8>>> {
         Poll::Ready(Ok(None))
     }

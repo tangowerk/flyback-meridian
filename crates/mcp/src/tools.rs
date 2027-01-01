@@ -1,8 +1,8 @@
 //! What the AI can do with the device, in its words.
 
-use crate::keys::{Board, How, Script, button};
+use flyback_shell::hands::{Board, How, Script, button};
+use flyback_shell::png::{base64, png, scale};
 use crate::link::Flyback;
-use crate::picture::{base64, png, scale};
 use flyback_control::{Answer, Ask, MOST_MS, Scene, State, Step, unpack};
 use flyback_shell::Layout;
 use flyback_usb::Buttons;

