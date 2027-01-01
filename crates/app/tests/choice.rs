@@ -1,6 +1,6 @@
 //! Which file counts.
 
-use flyback_package::{CONTRACT, Error, HEAD, Head, Parts, SMALL, choice::{self, Choice, Chore, File, Place, Step, left_out, left_out_text}, write};
+use flyback_package::{CONTRACT, Error, HEAD, Head, Parts, SMALL, choice::{self, Choice, Chore, File, Place, Step, had, had_text, left_out, left_out_text}, write};
 
 fn app(name: &str, build: u64) -> Vec<u8> {
     app_with(name, build, 0)
@@ -138,22 +138,20 @@ fn a_file_with_data_of_its_own() {
 #[test]
 fn what_people_are_told() {
     use Place::Card;
-    let said = |files: &[File], left_out: &[(String, u64)], built_in| Choice { files: files.to_vec(), left_out: left_out.to_vec(), only_small: false }.remark("neogeo", built_in);
-    assert_eq!(said(&[made("neogeo.app", Card, 5)], &[], false), None);
-    // There is none: only one that isn't built in is missing.
-    assert_eq!(said(&[], &[], false).unwrap(), "neogeo.app is missing: update Flyback again, or copy it into /apps");
-    assert_eq!(said(&[], &[], true), None);
+    let said = |files: &[File], left_out: &[(String, u64)]| Choice { files: files.to_vec(), left_out: left_out.to_vec(), only_small: false }.remark("neogeo");
+    assert_eq!(said(&[made("neogeo.app", Card, 5)], &[]), None);
+    assert_eq!(said(&[], &[]).unwrap(), "neogeo.app is missing: update Flyback again, or copy it into /apps");
     assert_eq!(choice::missing(&["pc", "radio"]), "pc.app, radio.app are missing: update Flyback again, or copy them into /apps");
-    assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT - 1)], &[], false).unwrap(), "neogeo.app is for an older Flyback: copy the one of this Flyback into /apps");
-    assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT + 1)], &[], true).unwrap(), "neogeo.app is for a newer Flyback: update Flyback. The built-in one runs");
+    assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT - 1)], &[]).unwrap(), "neogeo.app is for an older Flyback: copy the one of this Flyback into /apps");
+    assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT + 1)], &[]).unwrap(), "neogeo.app is for a newer Flyback: update Flyback");
     let good = app("NEOGEO", 5);
     assert_eq!(file("neogeo.app", Card, &good[..good.len() - 1]).fits, Err(Error::Damaged));
     assert_eq!(file("neogeo.app", Card, &app("PC", 5)).fits, Err(Error::Other));
     (0..HEAD).for_each(|n| assert!(file("neogeo.app", Card, &good[..n]).fits.is_err()));
     // Left out, until one is there that is as new.
     let left = [("neogeo".to_string(), 6)];
-    assert!(said(&[], &left, false).unwrap().contains("no room") && said(&[made("neogeo.app", Card, 5)], &left, false).unwrap().contains("no room"));
-    assert_eq!(said(&[made("neogeo.app", Card, 6)], &left, false), None);
+    assert!(said(&[], &left).unwrap().contains("no room") && said(&[made("neogeo.app", Card, 5)], &left).unwrap().contains("no room"));
+    assert_eq!(said(&[made("neogeo.app", Card, 6)], &left), None);
     let all = Choice { files: vec![made("NEOGEO.APP", Card, 1), made("neogeo.last", Card, 1), made("notes.txt", Card, 1)], left_out: vec![("pc".into(), 1)], only_small: false };
     assert_eq!(all.apps(), ["neogeo", "pc"]);
 }
@@ -167,6 +165,18 @@ fn the_note_of_what_was_left_out() {
     }
     assert_eq!(left_out(&[0xFF; 100]), []);
     assert_eq!(left_out("a 1\n".repeat(1000).as_bytes()).len(), 32);
+}
+
+/// A card that came through 0.3.0 has had three of them. That says nothing about those that left the kernel after it.
+#[test]
+fn the_note_of_what_a_card_has_had() {
+    let old = b"The C64, the Amiga and the NES are files in /apps, no longer in the kernel. This card has had them.\n";
+    let (first, later) = (["amiga", "c64", "nes"], ["player", "ringlet", "viewer"]);
+    assert!(first.iter().all(|a| had(old, a)) && !later.iter().any(|a| had(old, a)));
+    let new = had_text(&[first, later].concat());
+    assert!(first.iter().chain(&later).all(|a| had(new.as_bytes(), a)), "{new}");
+    assert!(!["pc", "neogeo", "play", "iewer"].iter().any(|a| had(new.as_bytes(), a)), "{new}");
+    assert!(!had(b"", "nes") && !had(&[0xFF; 100], "nes"));
 }
 
 #[test]
@@ -185,12 +195,11 @@ fn a_pi_with_small_rooms() {
     for (only_small, want) in [(false, 9), (true, 5)] {
         let choice = of(&[small("neogeo.app", 5), large.clone()], only_small);
         assert_eq!(choice.fits(choice.of("neogeo").unwrap()), Ok(want));
-        assert_eq!(choice.remark("neogeo", false), None);
+        assert_eq!(choice.remark("neogeo"), None);
     }
     let choice = of(&[made("neogeo.app", Place::Card, 9)], true);
     assert_eq!(choice.fits(choice.of("neogeo").unwrap()), Err(Error::Room));
-    assert_eq!(choice.remark("neogeo", false).unwrap(), "neogeo.app needs a Pi with 2 GB or more");
-    assert_eq!(choice.remark("neogeo", true).unwrap(), "neogeo.app needs a Pi with 2 GB or more. The built-in one runs");
+    assert_eq!(choice.remark("neogeo").unwrap(), "neogeo.app needs a Pi with 2 GB or more");
     assert_eq!(choice.chore(true), None);
     let choice = of(&[made("neogeo.next", Place::Card, 9)], true);
     assert_eq!(choice.chore(true), Some(Chore::Replace("neogeo.next".into(), "neogeo.app".into())));
@@ -228,7 +237,7 @@ fn those_of_others_are_made_known() {
     let of = |app: &str| all.of(app).map(|f| (f.place, f.fits));
     assert_eq!((of("notes"), of("ball"), of("neogeo")), (Some((Home, Ok(7))), Some((Home, Ok(4))), Some((Home, Ok(5)))));
     assert_eq!((of("quiet"), of("many")), (Some((Card, Err(Error::Silent))), Some((Card, Err(Error::Many)))));
-    assert!(all.remark("quiet", false).unwrap().contains("flyback app") && all.remark("notes", false).is_none());
+    assert!(all.remark("quiet").unwrap().contains("flyback app") && all.remark("notes").is_none());
     all.files.retain(|f| f.place == Card);
-    assert!(all.remark("neogeo", false).unwrap().contains("a name of Flyback's"));
+    assert!(all.remark("neogeo").unwrap().contains("a name of Flyback's"));
 }

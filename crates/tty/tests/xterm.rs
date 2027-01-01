@@ -84,7 +84,7 @@ fn the_mouse() {
     assert_eq!([say(&t, 250, Down(Left)), say(&t, 4, Up(Middle)), say(&t, 999, Move(Some(Left))), say(&t, 4, Move(None)), say(&t, 0, Wheel { up: true })], ["\x1B[<0;251;3M", "\x1B[<1;5;3m", "\x1B[<32;300;3M", "", "\x1B[<64;1;3M"]);
     t.feed(b"\x1B[?1003h");
     assert_eq!(say(&t, 4, Move(None)), "\x1B[<35;5;3M");
-    let held = t.mouse(Mouse { row: 0, column: 0, act: Down(Left), held: Held { shift: true, ctrl: true, alt: true } });
+    let held = t.mouse(Mouse { row: 0, column: 0, act: Down(Left), held: Held { shift: true, ctrl: true, alt: true, ..Held::default() } });
     assert_eq!(held, b"\x1B[<28;1;1M");
     t.feed(b"\x1B[?1003l");
     assert!(!t.wants_mouse());

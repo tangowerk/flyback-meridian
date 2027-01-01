@@ -31,6 +31,8 @@ pub struct Flyback {
     pub strain: Option<&'static str>,
     /// A text that is open in the shell and isn't on the card yet.
     pub unsaved: Option<String>,
+    /// The question that the shell shows, in kernels for tests.
+    pub question: Option<String>,
     /// Somebody wants to see the start screen, or a screen saver.
     pub intro: Option<Saver>,
     /// How that goes, or would go.
@@ -75,7 +77,7 @@ impl Flyback {
 impl Default for Flyback {
     fn default() -> Self {
         let taken = &[flyback_proto::PORT, flyback_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, strain: None, unsaved: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), make: Make::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
+        Self { states: States::default(), receiving: false, strain: None, unsaved: None, question: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), make: Make::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -420,7 +422,7 @@ impl Turn<'_> {
         Poll::Ready(Ok(ready!(self.shelf.app(app))?.map_or(Cow::Borrowed(path), |f| Cow::Owned(f.path))))
     }
 
-    /// The folder with the apps: those that are built in, and of all files of an app the one that counts.
+    /// The folder with the apps: those that start without a file of theirs, and of all files of an app the one that counts.
     fn list_apps(&mut self) -> Answer<Vec<Entry>> {
         let files = ready!(self.shelf.apps())?;
         // The folder comes with the first file.
@@ -1878,6 +1880,7 @@ impl Test {
                 let asks = passes.asks.as_ref().map(|q| format!("{} {}{}", q.who.app, q.what.word(), if q.is_new { " anew" } else { "" }));
                 format!("{}? {}", passes.text().replace('\n', ", "), asks.unwrap_or_default())
             })),
+            "question" => Poll::Ready(Ok(w.flyback.question.clone().unwrap_or_else(|| "none".to_string()))),
             // "picture": it has drawn one.
             "opened" => Poll::Ready(Ok(w.opened().iter().map(|o| format!("{} {}{}{}{}", o.id, o.folder, if o.front { " front" } else { "" }, if o.whole { "" } else { " away" }, if w.play.picture_of(o.id).is_some() { " picture" } else { "" })).collect::<Vec<_>>().join(" | "))),
             "home" => Poll::Ready(Ok(format!("{:?}", World::home(w)))),

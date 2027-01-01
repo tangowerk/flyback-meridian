@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use flyback_emu::{Alone, Emulator, Game, Input, Pad, Progress, Roms, System, Told, Wish};
+use flyback_emu::{Alone, Emulator, Game, Input, Mouse, Pad, Progress, Roms, System, Told, Wish};
 use flyback_emu_check::{roms, samples};
 
 const RATE: u32 = 48_000;
@@ -72,6 +72,22 @@ fn foils_and_the_pen() {
     let [red, green, blue] = sum(&[("foil", "red")]);
     assert!(red > 2 * green && red > 2 * blue, "{red} {green} {blue}");
     assert_ne!(sum(&[("light-pen", "on")]), sum(&[]));
+}
+
+/// With the pen in hand the mouse has the first three buttons, too, and without it none.
+#[test]
+fn the_pens_buttons() {
+    for (set, wanted) in [("on", [4, 1, 2]), ("off", [0; 3])] {
+        let mut e = probe(&[("light-pen", set)]);
+        let clicks = [Mouse { left: true, ..Mouse::default() }, Mouse { right: true, ..Mouse::default() }, Mouse { middle: true, ..Mouse::default() }];
+        for (mouse, wanted) in clicks.into_iter().zip(wanted) {
+            (0..4).for_each(|_| e.run_frame(&Input { mouse, ..Input::default() }, &mut Vec::new()));
+            // Where our ROM puts them: 0 is pressed.
+            let mut seen = [0];
+            assert!(e.inside().read("memory", 0xC881, &mut seen).is_ready());
+            assert_eq!(!seen[0], wanted, "{set}");
+        }
+    }
 }
 
 /// The film beside a cartridge is asked for by its name, and shown; without it the game goes on. Alone it is no cartridge, and that is said.

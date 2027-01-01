@@ -50,6 +50,7 @@ mod less;
 mod links;
 mod joshua;
 mod marks;
+mod meant;
 mod menus;
 mod more;
 mod net;
@@ -116,6 +117,8 @@ use edit::Editor;
 use keys::Held;
 use flyback_home::{Coming, Entry, Event, Guest, Ink, Kind, Limit, Part, Place, Point, Tick, Transcript, World};
 use tube::{Pace, Pressed};
+use flyback_tty::How;
+use meant::{Meant, Perhaps};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -266,6 +269,16 @@ pub struct Shell {
     far: bool,
     /// Since when a pad holds OK on a thing: a short press chooses it, a long one opens the menu for it.
     held: Option<u64>,
+    /// The key that is being handled repeats.
+    again: bool,
+    meant: Meant<Key>,
+    /// And so it was pressed.
+    how: How,
+    perhaps: Perhaps<Key>,
+    /// An app was in front a moment ago, and the question about its file isn't there yet: letters and Enter are still meant for the app.
+    hushed: bool,
+    /// The question that was there when the last key came.
+    asked: Option<Place>,
     bar: bar::State,
     status: status::State,
     asides: aside::Asides,
@@ -310,6 +323,12 @@ impl Shell {
             apart: false,
             far: false,
             held: None,
+            again: false,
+            meant: Meant::default(),
+            how: How::Anew,
+            perhaps: Perhaps::default(),
+            hushed: false,
+            asked: None,
             bar: bar::State::default(),
             status: status::State::default(),
             asides: aside::Asides::default(),
@@ -355,6 +374,10 @@ impl Shell {
     /// Microseconds that only grow: before keys and `turn`. Repeats what is held.
     pub fn time(&mut self, now: u64) {
         self.port.borrow_mut().now = now;
+        self.look_at_question();
+        if let Some(key) = self.perhaps.due(None, now) {
+            self.answer_from_afar(key);
+        }
         if self.held.is_some_and(|since| now >= since + LONG) {
             self.held = None;
             self.context(self.transcript().focus);
@@ -363,9 +386,11 @@ impl Shell {
         match self.keyboard.time(now) {
             Some(Held::Usage(usage)) => {
                 self.keyboard.raw = self.is_calling() && !self.is_bar_open();
+                self.again = true;
                 for key in self.keyboard.press(usage) {
                     self.press(key);
                 }
+                self.again = false;
             }
             Some(Held::Button(button)) => self.push(button),
             None => (),
@@ -382,11 +407,15 @@ impl Shell {
 
     /// A button of a remote or a pad.
     pub fn button(&mut self, button: Button, down: bool) {
+        self.look_at_question();
         if !down {
             if button == Button::Ok && self.held.take().is_some() {
                 self.push(button);
             }
             return self.keyboard.let_go(Held::Button(button));
+        }
+        if self.hushed && button == Button::Ok {
+            return;
         }
         // Whatever else is pressed meanwhile, it was no long press.
         self.held = None;
@@ -471,7 +500,7 @@ impl Shell {
     /// Runs a line for somebody elsewhere, after those that wait. `hear` tells what it says; one at a time. False: not now.
     pub fn exec(&mut self, line: &str) -> bool {
         let elsewhere = |w: &Waiting| w.elsewhere;
-        if self.transcript().starting || self.is_writing() || self.waiting.len() >= MOST_WAITING || self.job.as_ref().is_some_and(|j| j.elsewhere) || self.waiting.iter().any(elsewhere) {
+        if self.transcript().starting || self.is_taken() || self.waiting.len() >= MOST_WAITING || self.job.as_ref().is_some_and(|j| j.elsewhere) || self.waiting.iter().any(elsewhere) {
             return false;
         }
         {
@@ -581,7 +610,19 @@ impl Shell {
 
     /// An app hands this file over (`Door::gift`): somebody is asked, and `get` puts it where it belongs. False: whoever works here has to be done first.
     pub fn take_gift(&mut self, path: &str) -> bool {
-        (self.job.is_none() && self.waiting.is_empty() || self.can_stand()) && self.run(&format!("command get -g {}", parse::quote(path, false)))
+        self.hushed = (self.job.is_none() && self.waiting.is_empty() || self.can_stand()) && self.run(&format!("command get -g {}", parse::quote(path, false)));
+        self.hushed
+    }
+
+    /// Words and buttons of the question that waits for an answer, for tests.
+    pub fn question(&self) -> Option<String> {
+        let at = self.answers.question()?;
+        let words = self.transcript().blocks[at.block].parts.iter().filter_map(|p| match p {
+            Part::Text(lines) => Some(lines.iter().map(text::flat).collect::<Vec<_>>().join(" ")),
+            Part::Buttons(names) => Some(names.iter().map(|n| format!("<{n}>")).collect::<Vec<_>>().join(" ")),
+            _ => None,
+        });
+        Some(words.collect::<Vec<_>>().join(" "))
     }
 
     /// Whether a line is at work here, or waits for its turn.
@@ -671,7 +712,7 @@ impl Shell {
 
     fn held_keys(&self) -> flyback_tty::Held {
         let k = &self.keyboard;
-        flyback_tty::Held { shift: k.is_shift(), ctrl: k.is_ctrl(), alt: k.is_alt() }
+        flyback_tty::Held { shift: k.is_shift(), ctrl: k.is_ctrl(), alt: k.is_alt(), how: self.how }
     }
 
     /// Into a text that is edited, at this place of what is in sight.
@@ -1176,7 +1217,12 @@ impl Shell {
         self.is_paging() || self.port.borrow().page.is_some() || self.is_calling()
     }
 
-    /// The same for one that is only looked at.
+    /// Nothing else begins before somebody has closed what is open.
+    pub fn is_taken(&self) -> bool {
+        self.is_writing() || self.port.borrow().away
+    }
+
+    /// The same as `is_writing` for one that is only looked at.
     fn is_paging(&self) -> bool {
         let port = self.port.borrow();
         port.pager.is_some() || port.stage.is_some()
@@ -1261,7 +1307,66 @@ impl Shell {
         }
     }
 
+    /// What was pressed before a question came isn't meant for it.
+    fn look_at_question(&mut self) {
+        let asked = self.answers.question();
+        self.hushed &= asked.is_none() && self.is_at_work();
+        if core::mem::replace(&mut self.asked, asked) != asked {
+            self.perhaps.forget();
+            if asked.is_some() {
+                self.held = None;
+            }
+        }
+    }
+
+    /// Whether this key chooses a button of a question. In the bar nothing repeats once an entry is chosen: closing it lets go of everything.
+    fn answers_with(&self, key: Key) -> bool {
+        let Some(q) = self.answers.question().filter(|_| !self.is_bar_open() && !self.waits_for_page()) else { return false };
+        let on_line = !self.is_writing();
+        match key {
+            Key::Enter => match self.answers.transcript.focus {
+                Some(at) => (at.block, at.part) == (q.block, q.part),
+                None => !on_line || self.editor.is_empty() && !self.is_reading(),
+            },
+            Key::Char(c) => (!on_line || self.editor.is_empty()) && self.answers.button_for(c).is_some(),
+            _ => false,
+        }
+    }
+
+    /// It wasn't held after all.
+    fn answer_from_afar(&mut self, key: Key) {
+        let far = core::mem::replace(&mut self.far, true);
+        self.beside_page(|shell| {
+            if shell.answers_with(key) {
+                shell.does_press(key);
+            }
+        });
+        self.far = far;
+    }
+
     fn press(&mut self, key: Key) {
+        let now = self.port.borrow().now;
+        self.look_at_question();
+        if let Some(key) = self.perhaps.due(Some(key), now) {
+            self.answer_from_afar(key);
+        }
+        let how = self.meant.press(key, self.again, self.far, now);
+        if self.hushed && !self.far && matches!(key, Key::Enter | Key::Char(_)) {
+            return;
+        }
+        let is_deaf = now < self.port.borrow().deaf;
+        if self.answers_with(key) && (!self.perhaps.counts(key, how, now) || is_deaf) {
+            if is_deaf {
+                self.perhaps.forget();
+            }
+            return;
+        }
+        self.how = how;
+        self.does_press(key);
+        self.how = How::Anew;
+    }
+
+    fn does_press(&mut self, key: Key) {
         if self.is_bar_open() {
             return self.bar_key(key);
         }

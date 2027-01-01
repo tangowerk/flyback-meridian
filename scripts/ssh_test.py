@@ -379,6 +379,23 @@ def questions(me):
         a.until("stopped")
         assert me.says("echo free") == "free\n"
     mcp.close()
+    # Enter that is held over a question, as a terminal sends it, isn't an answer. Pressed once more it is.
+    a.type("clear; echo x > /home/held1; echo x > /home/held2; clear; echo begun\r")
+    a.until("^begun")
+    a.type("rm -i /home/held1 /home/held2\r")
+    time.sleep(0.5)
+    for _ in range(60):
+        a.type("\r")
+        time.sleep(0.033)
+    a.until("held1.*[?]")
+    end = time.monotonic() + 0.5
+    while time.monotonic() < end:
+        assert not re.search("held2.*[?]", a.read()), a.screen()
+    a.type("\r")
+    a.until("held2.*[?]")
+    a.type("r")
+    time.sleep(0.5)
+    assert me.says("ls /home/held1 /home/held2 2> /dev/null; echo free") == "free\n"
     a.type("exit\r")
     assert a.ends() == 0
 

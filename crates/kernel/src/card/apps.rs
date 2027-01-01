@@ -4,7 +4,7 @@ use super::{SETTLED_US, Shelf, User};
 use crate::{heap, println, sd, sticks, time};
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 use core::task::{Poll, ready};
-use flyback_package::{ABOUT, ENDING, Error, HEAD, HELPERS, about, trust::{self, Noted, Sum}, choice::{Choice, Chore, File, Parts, Place, Step, left_out, missing}};
+use flyback_package::{ABOUT, ENDING, Error, HEAD, HELPERS, about, trust::{self, Noted, Sum}, choice::{Choice, Chore, File, Parts, Place, Step, had, had_text, left_out, missing}};
 use flyback_emu::{System, others::{self, Why}};
 use flyback_home::{Answer, Entry, Kind, places::{APART, PROGRAMS, SYSTEM}};
 use flyback_storage::home::Home;
@@ -108,6 +108,11 @@ fn learn(text: &str) -> Result<(), Error> {
         Why::Taken => Error::Taken,
         Why::Full => Error::Many,
     })
+}
+
+/// The apps that were in the kernel once.
+fn left() -> impl Iterator<Item = &'static str> {
+    System::ALL.iter().filter(|s| s.has_left()).map(|s| s.folder())
 }
 
 /// The system that a file of this name in `FOLDER` is for.
@@ -297,13 +302,12 @@ impl Shelf {
         if name(app).is_none() {
             // An update can't bring it.
             self.apps.choice.of(app)?;
-            return self.apps.choice.remark(app, false);
+            return self.apps.choice.remark(app);
         }
-        let system = system(app);
-        if system.is_some_and(|s| s.is_extra()) && self.apps.choice.of(app).is_none() {
+        if system(app).is_some_and(|s| s.is_extra()) && self.apps.choice.of(app).is_none() {
             return Some(format!("{app}.{ENDING} is missing: it is in a .zip beside the release. Copy it into /apps"));
         }
-        self.apps.choice.remark(app, system.is_some_and(|s| s.is_built_in()))
+        self.apps.choice.remark(app)
     }
 
     /// Whether this program is Flyback's own: one that was built with this kernel, or that a signed update has brought.
@@ -354,19 +358,28 @@ impl Shelf {
         (!all.is_empty()).then(|| missing(&all))
     }
 
-    /// Looks whether the apps that kernels up to 0.2.0 had in themselves are there. Once they were it is noted, and whoever removes one later wanted that.
+    /// Looks whether the apps that older kernels had in themselves are there. Once they were it is noted, and whoever removes one later wanted that.
     fn look_for_left(&mut self) {
         if !matches!(self.system(), Poll::Ready(Ok(()))) {
             return;
         }
         match &self.apps.left {
             Left::Unknown => {
-                let Poll::Ready(noted) = self.tree(User::Apps, |t| t.read(APART, 0, &mut [0])) else { return };
-                self.apps.left = if matches!(noted, Err(flyback_home::Fault::NotFound)) { self.lost().map_or(Left::There, Left::Lost) } else { Left::Noted };
+                let mut text = [0; 512];
+                let Poll::Ready(read) = self.tree(User::Apps, |t| t.read(APART, 0, &mut text)) else { return };
+                let noted = match read {
+                    Ok(read) => &text[..read],
+                    Err(flyback_home::Fault::NotFound) => &[],
+                    // A fault of the card is no reason to refuse an update.
+                    Err(_) => return self.apps.left = Left::Noted,
+                };
+                let new: Vec<&str> = left().filter(|a| !had(noted, a)).collect();
+                self.apps.left = if new.is_empty() { Left::Noted } else { self.lost(new).map_or(Left::There, Left::Lost) };
             }
             Left::There if self.apps.stays => {
-                let text = b"The C64, the Amiga and the NES are files in /apps, no longer in the kernel. This card has had them.\n";
-                let Poll::Ready(done) = self.keep(APART, text) else { return };
+                let mut all: Vec<&str> = left().collect();
+                all.sort();
+                let Poll::Ready(done) = self.keep(APART, had_text(&all).as_bytes()) else { return };
                 done.unwrap_or_else(|why| println!("{APART}: {why}"));
                 self.apps.left = Left::Noted;
             }
@@ -378,9 +391,9 @@ impl Shelf {
         }
     }
 
-    fn lost(&self) -> Option<String> {
-        let runs = |s: &System| self.apps.choice.of(s.folder()).is_some_and(|f| self.apps.choice.fits(f).is_ok());
-        let mut lost: Vec<&str> = System::ALL.iter().filter(|s| s.has_left() && !runs(s)).map(|s| s.folder()).collect();
+    /// What to say if not all of these run.
+    fn lost(&self, mut lost: Vec<&str>) -> Option<String> {
+        lost.retain(|a| !self.apps.choice.of(a).is_some_and(|f| self.apps.choice.fits(f).is_ok()));
         lost.sort();
         // Those that have a file can say more.
         if lost.iter().all(|a| self.apps.choice.of(a).is_none() && self.apps.choice.left_out.is_empty()) {

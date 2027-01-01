@@ -56,6 +56,19 @@ pub struct Held {
     pub shift: bool,
     pub ctrl: bool,
     pub alt: bool,
+    /// For whoever asks something: what was held already is no answer.
+    pub how: How,
+}
+
+/// How a key was pressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum How {
+    #[default]
+    Anew,
+    /// It only repeats.
+    Held,
+    /// One or the other, which is seen a moment later: in a terminal elsewhere nobody hears that a key is let go.
+    Perhaps,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

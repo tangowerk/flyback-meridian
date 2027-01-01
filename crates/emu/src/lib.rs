@@ -20,7 +20,7 @@
 //!    known and its missing ROMs are named, everywhere.
 //! 2. A module here with a struct that is a [`Machine`]. For its folder it only says what it has (`Values` in inside.rs: memory,
 //!    folders of values, files of a disk) and gives itself in [`Machine::inside`]. The frame of its states is in state.rs.
-//! 3. Its `Core`, below, and a program with it: a file in `crates/apps/src/bin` and a line in `scripts/apps.sh`. The kernel itself has only a few (`built_in`).
+//! 3. Its `Core`, below, and a program with it: a file in `crates/apps/src/bin` and a line in `scripts/apps.sh`. The kernel itself has none.
 //! 4. A game for it in `samples` of `crates/emu-check`, a free one. `cargo test -p flyback-emu-check --test every` then looks at
 //!    all that is promised here, and says how long a picture takes.
 //!
@@ -396,20 +396,16 @@ impl Core {
 /// The systems that a guest knows. An app from a file only has its own, and the linker leaves the others out of it.
 pub type Known = fn(System) -> Option<Core>;
 
-/// Those that the kernel has itself, see `System::is_built_in`: whatever isn't here isn't linked into it.
+/// What the kernel has in itself: nothing but the made-up system of its tests. All others are files, as `System::is_built_in` says, too.
 pub fn built_in(system: System) -> Option<Core> {
-    Some(match system {
-        System::Ringlet => Core::RINGLET,
-        System::Player => Core::PLAYER,
-        System::Viewer => Core::VIEWER,
+    match system {
         #[cfg(feature = "probe")]
-        System::Probe => Core::PROBE,
-        // Only files: `System::is_built_in` says the same, a test compares them.
-        _ => return None,
-    })
+        System::Probe => Some(Core::PROBE),
+        _ => None,
+    }
 }
 
-/// The others, too, for tests on the PC: as in a small room.
+/// All of them, for tests on the PC: as in a small room.
 pub fn all(system: System) -> Option<Core> {
     match system {
         // They need more room, or the graphics chip.
@@ -418,6 +414,9 @@ pub fn all(system: System) -> Option<Core> {
         System::Amiga => Some(Core::AMIGA),
         System::Nes => Some(Core::NES),
         System::Pc => Some(Core::PC_SMALL),
+        System::Ringlet => Some(Core::RINGLET),
+        System::Player => Some(Core::PLAYER),
+        System::Viewer => Some(Core::VIEWER),
         System::Radio => Some(Core::RADIO),
         System::Weather => Some(Core::WEATHER),
         System::Vectrex => Some(Core::VECTREX),

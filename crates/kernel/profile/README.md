@@ -5,8 +5,8 @@ C64's picture takes 22 % less time, a NES's 15 %, a Neo Geo's 11 %, an Amiga's 9
 cartridges with a processor of their own, and nothing where the chips for the picture have as much to do as they can (2027-01-01). What
 has been translated runs as before, and that is most of a PC.
 
-`crates/apps/profile` has one for each app that computes much (`busy` in `scripts/apps.sh`, which uses them): the Amiga, the C64, the Neo Geo, the NES, the PC and the Super Nintendo. The other apps wait or have
-little to do; they are built for size, without one. `kernel.profdata` is for what is left in the kernel: the player, the viewer, Ringlet, and how pictures get to the screen.
+`crates/apps/profile` has one for each app that computes much (`busy` in `scripts/apps.sh`, which uses them): the Amiga, the C64, the Neo Geo, the NES, the PC, the player and the Super Nintendo. The other apps wait or have
+little to do; they are built for size, without one. `kernel.profdata` is for what the kernel does with all of them: it asks them, understands their answers, and brings their pictures to the screen. It also plays the music of the start screen.
 `scripts/build.sh` uses it for every kernel: installed ones, those of the tests, those of CI.
 
 Each app has its own, because they have crates in common, `crates/emu` above all, and spend their time at other places in them. And what is worth its room is measured against all
@@ -26,9 +26,9 @@ forward, and for the kernel also how core 0 draws them. In the file are names of
 
 1. Build `crates/emu-check/train` with counters in every function, for the kernel's own target, once with the kernel's settings and once with those of the apps: with other levels, or for
    Linux, the compiler would put other functions into each other, and the counts would fit no more. With the kernel's settings for all, a C64's most used function had none.
-2. Link it into a program for Linux, run it with `qemu-aarch64`, once with the systems in the kernel and once for each app. Its clock is made up, so the
+2. Link it into a program for Linux, run it with `qemu-aarch64`, once for the kernel, with the player, the viewer and Ringlet, and once for each app. Its clock is made up, so the
    counts are the same each time.
-3. Take out the program's own functions and those of crates that never get a profile, write the profiles.
+3. Take out the program's own functions, those of crates that never get a profile, and for the kernel what only guests do. Write the profiles.
 4. Build the kernel and the apps with them and note in `made-by.txt` the compiler, how many of the functions are there by name, and how many fit.
 
 It ends with an error if a whole crate of a profile isn't in what is built with it by name. The first profile was made with an old build of four crates, whose functions

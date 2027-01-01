@@ -4,6 +4,7 @@
 
 use crate::{
     call::{Call, Did},
+    meant::Perhaps,
     net::SECOND,
     path,
     work::{Ctx, Out, Res, idle, pause},
@@ -61,6 +62,7 @@ pub struct Board {
     drawn: u64,
     /// A box takes what is behind it back with it.
     waits: Option<Hand>,
+    perhaps: Perhaps<Key>,
 }
 
 impl Board {
@@ -68,7 +70,7 @@ impl Board {
         if !ctx.screen || ctx.sure || ctx.port.borrow().call.is_some() {
             return Err(format!("{command}: it needs the screen and somebody in front of it"));
         }
-        let mut board = Self { ctx: ctx.clone(), columns: 0, rows: 0, letters: None, cells: Vec::new(), cursor: None, drawn: 0, waits: None };
+        let mut board = Self { ctx: ctx.clone(), columns: 0, rows: 0, letters: None, cells: Vec::new(), cursor: None, drawn: 0, waits: None, perhaps: Perhaps::default() };
         board.take();
         board.fit();
         Ok(board)
@@ -76,7 +78,7 @@ impl Board {
 
     /// For one question over what another one has drawn. That may be a program that lies: if its size isn't one of ours, the question has an empty screen.
     pub fn over(ctx: &Ctx, cells: &Cells) -> Self {
-        let mut board = Self { ctx: ctx.clone(), columns: cells.columns, rows: cells.rows, letters: Some(cells.columns).filter(|c| [40, 80].contains(c)), cells: cells.cells.clone(), cursor: None, drawn: 0, waits: None };
+        let mut board = Self { ctx: ctx.clone(), columns: cells.columns, rows: cells.rows, letters: Some(cells.columns).filter(|c| [40, 80].contains(c)), cells: cells.cells.clone(), cursor: None, drawn: 0, waits: None, perhaps: Perhaps::default() };
         board.take();
         board.fit();
         if board.cells.len() != board.columns * board.rows {
@@ -235,6 +237,28 @@ impl Board {
         }
     }
 
+    /// The same for a question, which no key answers that was held already. `letters`: they answer it, too.
+    async fn answer(&mut self, letters: bool) -> Hand {
+        loop {
+            if let Some(key) = self.perhaps.due(None, self.now()) {
+                return Hand::Key(key, Held::default());
+            }
+            let Some(hand) = self.hand() else {
+                idle().await;
+                continue;
+            };
+            let Hand::Key(key, held) = hand else { return hand };
+            if let Some(before) = self.perhaps.due(Some(key), self.now()) {
+                self.waits = Some(hand);
+                return Hand::Key(before, Held::default());
+            }
+            let answers = key == Key::Enter || letters && !held.ctrl && matches!(key, Key::Char(_));
+            if !answers || self.perhaps.counts(key, held.how, self.now()) {
+                return hand;
+            }
+        }
+    }
+
     /// Whether somebody wants it to stop; whatever else was typed is forgotten.
     pub fn is_stopped(&mut self) -> bool {
         let (mut stops, mut size) = (false, None);
@@ -292,6 +316,7 @@ impl Board {
 
     /// One of a few, in a box. `None`: none of them.
     pub async fn choose(&mut self, title: &str, words: &str, choices: &[&str]) -> Option<usize> {
+        self.perhaps.forget();
         let (behind, cursor) = (self.cells.clone(), self.cursor.take());
         let most = self.columns.saturating_sub(4);
         let mut lines = Vec::new();
@@ -314,7 +339,7 @@ impl Board {
                 self.short(first + i, left + 2, left + width.min(most), choice, ink, paper);
             }
             self.show();
-            match self.wait().await {
+            match self.answer(true).await {
                 Hand::Key(Key::Up, _) => now = now.checked_sub(1).unwrap_or(choices.len() - 1),
                 Hand::Key(Key::Down | Key::Tab, _) => now = (now + 1) % choices.len(),
                 Hand::Key(Key::Enter, _) => break Some(now),
@@ -374,12 +399,13 @@ impl Board {
         let row = self.rows - 1;
         let (behind, cursor): (Vec<Cell>, _) = (self.cells.clone(), self.cursor);
         let mut line = Typed::new(before);
+        self.perhaps.forget();
         let answer = loop {
             self.fill(row, 0, self.columns, ' ', NORMAL, SHADE);
             let at = self.short(row, 1, self.columns * 2 / 3, question, YELLOW, SHADE) + 1;
             line.draw(self, row, at, secret);
             self.show();
-            match self.wait().await {
+            match self.answer(false).await {
                 Hand::Key(Key::Enter, _) => break Some(line.text()).filter(|t| !t.is_empty()),
                 Hand::Size => {
                     self.waits = Some(Hand::Size);

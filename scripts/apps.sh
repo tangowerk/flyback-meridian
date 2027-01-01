@@ -11,7 +11,7 @@ rustc --target $target -C target-feature=-strict-align --print cfg >/dev/null 2>
 flags="-C target-cpu=cortex-a72 -C target-feature=-aes,-sha2$align --remap-path-prefix=$HOME=/home/user"
 # Those that compute much have a profile, each its own (crates/apps/profile, made by scripts/profile.sh). FLYBACK_APPS_PROFILE= builds without.
 profiles=${FLYBACK_APPS_PROFILE-$PWD/crates/apps/profile}
-busy="amiga c64 neogeo nes pc snes"
+busy="amiga c64 neogeo nes pc player snes"
 . scripts/profile-use.sh
 names="--cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
 mkdir -p target/apps
@@ -21,10 +21,10 @@ begun=target/said-begun.txt
 build=$(date +%s)
 # Folder of the system, version: raise it with every change that people get to see. "small": a Pi with 1 GB has enough memory for it, too.
 list='ringlet 1.0 small
-player 1.0
-viewer 1.0
+player 1.0 small
+viewer 1.0 small
 neogeo 1.0
-vectrex 1.0 small
+vectrex 1.1 small
 snes 1.0 small
 c64 1.0 small
 amiga 1.0 small

@@ -226,9 +226,20 @@ The left stick of a controller counts as far as it is pushed, the cross is a sti
 | `beam` | `fine`, `normal`, `wide` |
 | `glow`, `afterglow` | how much light is around the lines, and how long it stays |
 | `foil` | the colour of a foil in front of the glass, as each game had one: `blue`, `green`, `yellow`, `orange`, `red`, `violet` |
-| `light-pen` | `on`: a pen that is moved with the mouse. A small cross shows where it is; it takes the place of the fourth button of player 2 |
+| `light-pen` | `on`: a light pen in the socket of player 2, moved with the mouse. See below |
 
 Over HDMI all 576 lines are shown at once.
+
+### The light pen
+
+Programs for drawing and animation want a light pen and do nothing without one: their menu stands there and waits. Set `light-pen` to `on` (*Settings* on the game's page, or `option light-pen on` and `reset` in the shell); the game keeps
+that setting. A small cross shows where the pen is, and the mouse moves it.
+
+To choose something, put the cross on it, on a word's small square or a figure's dot, and when all else disappears or it gets brighter, press the left button: that is button 3 of the console. The right one is button 1, which draws
+in those programs, and the middle one button 2, which draws a straight line; hold them while you move. Button 4 is F or 4 on the keyboard, or B on a controller. The pen sees only what is lit, as the real one did: to move a figure or the
+program's own cross go slowly enough that it can follow.
+
+Cartridges that have memory of their own for such drawings have it here, too, and a state keeps what is in it. A new start begins with an empty one.
 
 ### Films
 

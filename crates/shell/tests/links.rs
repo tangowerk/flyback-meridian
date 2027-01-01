@@ -231,3 +231,24 @@ fn links_in_news_and_irc() {
     until(&mut d, "the app", |d| !d.world.started.is_empty());
     assert_eq!(d.world.started, ["/apps/flash https://b.example/2"]);
 }
+
+/// Somebody elsewhere asks for a line while the app that a link has opened is in front, and the program with the link stands behind it: they hear why not, and don't wait.
+#[test]
+fn a_line_from_elsewhere_behind_a_link() {
+    let (servers, mut d) = online();
+    d.run("open -a flash");
+    d.shell.text(&format!("gopher 192.168.7.9:{}\n", servers.port("gopher")));
+    click(&mut d, "The same on the web");
+    shows(&mut d, "Open http://www.example.org/ with Flash?");
+    d.press(ENTER);
+    until(&mut d, "the app", |d| !d.world.started.is_empty());
+    for _ in 0..2000 {
+        d.turn();
+    }
+    assert!(!d.shell.exec("echo in") && d.shell.is_taken());
+    d.world.freeze();
+    shows(&mut d, "About this place");
+    d.shell.text("q");
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+    assert!(!d.shell.is_taken() && d.shell.exec("echo in"));
+}
