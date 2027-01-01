@@ -22,6 +22,8 @@ import time
 import unicodedata
 import zlib
 
+import fake_model
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MCP = (ROOT / "target/debug/flyback", "mcp")
 VERBOSE = "-v" in sys.argv
@@ -242,16 +244,18 @@ def main():
             large(me, folder)
         with serving(folder, "--crawl") as (me, log):
             crawl(me, folder, log)
+        with serving(folder, "--net", {"FLYBACK_KEY": fake_model.KEY}) as (me, log):
+            stan(me, log)
     print("OK")
 
 
 @contextlib.contextmanager
-def serving(folder, how):
+def serving(folder, how, more={}):
     """A device of its own, and somebody who is paired with it."""
     port = free_port()
     with tempfile.TemporaryDirectory(dir=folder) as own, open(f"{own}/log", "w+") as log:
         me = Pc(own, "me", port)
-        server = subprocess.Popen([ROOT / "target/debug/examples/serve", str(port), how, "ssh pair"], stderr=log)
+        server = subprocess.Popen([ROOT / "target/debug/examples/serve", str(port), how, "ssh pair"], stderr=log, env=os.environ | more)
         try:
             time.sleep(0.5)
             assert me.says("echo in") == "in\n"
@@ -321,6 +325,72 @@ def large(me, folder):
     begun = back.read_bytes()
     assert 0 < len(begun) < len(data) and data.startswith(begun), len(begun)
     both(size=1_000_000)
+
+
+def stan(me, log):
+    """The key of a language model is pasted or comes through a pipe, and nobody sees it. The device watches its own side: it ends if a piece of it can be seen there."""
+    key, port = fake_model.KEY, fake_model.serve(0, "127.0.0.1")
+    pieces = [key[:12], key[len(key) // 2:][:12], key[-12:]]
+    assert len(key) >= 200
+
+    def heard():
+        log.seek(0)
+        return [line for line in log.read().splitlines() if line.startswith("the key is ")]
+
+    def waits(what, seconds=5):
+        end = time.monotonic() + seconds
+        while heard()[-1:] != [f"the key is {what}"]:
+            assert time.monotonic() < end, (what, heard())
+            time.sleep(0.05)
+
+    says = me.says(f"ask setup address 192.168.7.9:{port}/locked/v1")
+    assert "192.168.7.9" in says, says
+    r = me.run("ask are you there")
+    assert r.returncode == 1 and b"ask setup key" in r.stderr, r
+    for columns, has_marks, paste in [(80, True, key), (80, True, key + "\n"), (40, True, f"  {key}  \n\n"), (80, False, key + "\n"), (80, False, f"{key}   \n"), (40, False, f"\n{key}\nsecond line\n")]:
+        assert me.run("ask setup key", b"something-else\n").returncode == 0
+        a = Terminal(me, columns, 24)
+        a.until(r"^/$")
+        a.type("clear\r")
+        a.until(r"\A/\Z")
+        a.type("ask setup key\r")
+        a.until(r"^/ ask setup key\n(.*\n)*.*[Kk]ey.*:")
+        time.sleep(0.5)
+        assert a.says_paste()
+        text = paste.replace("\n", "\r")
+        a.type(f"\x1b[200~{text}\x1b[201~" if has_marks else text)
+        if "\n" not in paste:
+            time.sleep(0.3)
+            a.type("\r")
+        waits("kept")
+        a.until(r"kept\.")
+        # Neither in the lines from before, nor what is copied.
+        a.type("\x1b[A")
+        time.sleep(0.3)
+        a.type("\x15clip; history; cat /home/.stan; set -p; echo done\r")
+        a.until(r"^done\n(.*\n)?/$")
+        a.type("exit\r")
+        assert a.ends() == 0
+        raw = a.raw.decode(errors="replace")
+        assert not any(piece in raw for piece in pieces) and "second line" not in raw, raw
+        # A few at a time would be seen as well: nothing stands for a letter either.
+        assert key[40:44] not in raw
+    for data in [key, key + "\n", key + "  \r\n\n"]:
+        assert me.run("ask setup key", b"something-else\n").returncode == 0
+        waits("gone")
+        r = me.run("ask setup key", data.encode())
+        assert r.returncode == 0 and not any(piece.encode() in r.stdout + r.stderr for piece in pieces), r
+        waits("kept")
+    # As an argument it would be in the history of both sides.
+    r = me.run("ask setup key not-this-one")
+    assert r.returncode != 0 and b"history" in r.stderr, r
+    assert "not-this-one" not in me.says("history")
+    # And it opens the door.
+    assert me.says("ask how full is my card") == "We had 170 kilobytes on a disk and said thank you.\n  df\n  ls -l /home\nIf it gets tight, throw out old states, not me.\n"
+    r = me.run("ask hostile")
+    assert b"\x1b" not in r.stdout + r.stderr and b"rm -rf" not in r.stdout, r
+    assert not any(piece in me.says("cat /home/.stan; history; clip") for piece in pieces)
+    assert heard()[-1] == "the key is kept", heard()[-3:]
 
 
 def crawl(me, folder, log):

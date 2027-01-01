@@ -70,6 +70,23 @@ impl Json {
     }
 }
 
+/// A text as JSON has it, with its quotes.
+pub fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out += "\\n",
+            '\t' => out += "\\t",
+            c if c.is_control() => out += &alloc::format!("\\u{:04x}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 struct Reader<'a> {
     all: &'a [u8],
     at: usize,
@@ -221,6 +238,14 @@ mod tests {
         assert_eq!(j.get("a").unwrap().list(), [Json::Number(1.0), Json::Number(-25.0), Json::Bool(true), Json::Null, Json::Map(vec![])]);
         assert_eq!(j.get("üü😀\n\"").and_then(Json::text), Some("x/y"));
         assert_eq!((j.get("b").unwrap().get("c").unwrap().list().len(), j.get("d"), j.list().len()), (0, None, 0));
+    }
+
+    #[test]
+    fn written_and_read() {
+        for text in ["", "a", "\"\\/\n\t\r\0\u{7f}\u{85}\u{1b}[2J", "ü😀\u{2028}", "\\u0041"] {
+            assert_eq!(Json::parse(quoted(text).as_bytes()), Some(Json::Text(text.into())), "{text:?}");
+            assert!(!quoted(text).contains(char::is_control));
+        }
     }
 
     #[test]

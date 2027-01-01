@@ -103,6 +103,16 @@ impl<T: Pack> Pack for Vec<T> {
     }
 }
 
+impl<T: Pack> Pack for alloc::boxed::Box<T> {
+    fn put(&self, out: &mut Vec<u8>) {
+        (**self).put(out);
+    }
+
+    fn get(from: &mut Bytes) -> Option<Self> {
+        T::get(from).map(Self::new)
+    }
+}
+
 impl<T: Pack> Pack for Option<T> {
     fn put(&self, out: &mut Vec<u8>) {
         self.is_some().put(out);

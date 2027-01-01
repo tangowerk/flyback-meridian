@@ -191,7 +191,7 @@ async fn password(ctx: &Ctx, name: &str) -> Res<String> {
     let near = look(ctx).await?;
     let Some(one) = near.iter().find(|n| n.name == name) else {
         // Elsewhere the password comes behind the name, and then it would stand in the history.
-        ctx.port.borrow_mut().hides = true;
+        ctx.port.borrow_mut().hides = Some(|line| line.starts_with("wifi join"));
         return Err(match near.iter().find(|n| name.strip_prefix(&*n.name).is_some_and(|rest| rest.starts_with(' '))) {
             Some(n) => format!("wifi: wifi join {} is enough, it asks for the password. This line isn't kept in the history", n.name),
             None => format!("wifi: {name} isn't here. wifi scan shows the networks around"),

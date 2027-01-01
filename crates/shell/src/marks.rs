@@ -220,7 +220,7 @@ impl Shell {
 
     /// The same as `paste` with what is in the clipboard of a PC, whose terminal says that it wasn't typed.
     pub fn paste_text(&mut self, text: &str) {
-        if self.is_reading() || !self.pasted.is_empty() {
+        if self.is_reading() || self.is_before_secret() || !self.pasted.is_empty() {
             let room = MOST.saturating_sub(self.pasted.len());
             self.pasted.extend(text.chars().take(room));
             return;
@@ -255,7 +255,16 @@ impl Shell {
                 }
                 if end.is_some() {
                     self.pasted.pop_front();
+                    let (is_secret, is_empty) = (self.port.borrow().secret, self.editor.is_empty());
+                    if is_secret && is_empty {
+                        // What stands before it in the clipboard isn't the answer.
+                        continue;
+                    }
                     self.press(Key::Enter);
+                    if is_secret {
+                        // Nor does anybody get to see what stands behind it.
+                        self.pasted.clear();
+                    }
                 }
             }
         } else if self.job.is_none() && self.waiting.is_empty() {

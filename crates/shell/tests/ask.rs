@@ -1,0 +1,360 @@
+//! `ask` against the made-up model of `scripts/fake_model.py`: what it says, and what it can't do to anybody.
+#![allow(dead_code)]
+mod common;
+#[path = "common/classics.rs"]
+mod classics;
+#[path = "common/sockets.rs"]
+mod sockets;
+
+use classics::{Servers, until};
+use common::{Desk, whole};
+use flyback_shell::Key;
+
+const KEY: &str = "sk-made-up-0123456789";
+
+fn start() -> (Servers, Desk) {
+    (Servers::of("fake_model.py"), classics::desk(80))
+}
+
+/// A command of his may still be in the line.
+fn run(d: &mut Desk, line: &str) -> String {
+    d.shell.press_key(Key::Ctrl('u'), false, true, false);
+    classics::run(d, line)
+}
+
+/// `kind`: what the server is like.
+fn lead(d: &mut Desk, servers: &Servers, kind: &str) {
+    let (address, model) = (format!("http://192.168.7.9:{}{kind}/v1", servers.port("model")), "old-set-7b");
+    d.world.door.stan = flyback_home::Stan { address, model: model.into(), known: d.world.door.stan.known, ..Default::default() };
+}
+
+fn typed(d: &Desk) -> String {
+    d.shell.transcript().typing.clone()
+}
+
+/// Everything that anybody could read.
+fn all(d: &Desk) -> String {
+    whole(d.shell.transcript(), 80) + &typed(d)
+}
+
+fn talk(d: &Desk) -> String {
+    if d.world.has("/home/.stan") { d.world.data("/home/.stan") } else { String::new() }
+}
+
+#[test]
+fn a_question_and_its_commands() {
+    let (servers, mut d) = start();
+    assert!(run(&mut d, "ask what's that?").contains("ask: nobody answers for Stan yet. ask setup"));
+    assert!(!run(&mut d, "cat nothing").contains("ask why"));
+    lead(&mut d, &servers, "");
+    let said = run(&mut d, "ask how full's my card?");
+    assert_eq!(said, "We had 170 kilobytes on a disk and said thank you.\n  df\n  ls -l /home\nIf it gets tight, throw out old states, not me.");
+    // The first is in the line, and runs with Enter. Then comes the next one.
+    assert_eq!(typed(&d), "df");
+    d.shell.text("\n");
+    d.settle();
+    assert_eq!(typed(&d), "ls -l /home");
+    d.shell.press_key(Key::Escape, false, false, false);
+    d.settle();
+    assert_eq!(typed(&d), "");
+    d.run("echo a");
+    assert_eq!(typed(&d), "");
+    // One that fails is the last.
+    run(&mut d, "ask once more");
+    d.shell.press_key(Key::Escape, false, false, false);
+    assert!(d.run("cat nothing").ends_with("ask why tells you more"), "{}", d.last());
+    assert_eq!(typed(&d), "");
+    // For somebody else there is no line, and no line breaks but his.
+    assert_eq!(run(&mut d, "ask \"how full\" | head -n 1"), "We had 170 kilobytes on a disk and said thank you.");
+    assert_eq!(typed(&d), "");
+    run(&mut d, "ask \"how full\" > answer.txt");
+    assert!(d.world.data("/home/answer.txt").contains("\n  df\n"));
+    for (kind, asked) in [("/plain", "how full"), ("/once", "how full"), ("", "think about it")] {
+        lead(&mut d, &servers, kind);
+        let said = run(&mut d, &format!("ask {asked}"));
+        assert!(said.contains("\n  df") && !said.contains("think") && !said.contains("rm x"), "{kind}: {said}");
+    }
+}
+
+/// `PICTURES=folder` has them.
+#[test]
+fn what_it_looks_like() {
+    let servers = Servers::of("fake_model.py");
+    for columns in [40, 80] {
+        let mut d = classics::desk(columns);
+        lead(&mut d, &servers, "/locked");
+        d.shell.text("ask setup key\n");
+        until(&mut d, "a key", |d| d.shell.is_reading());
+        d.shell.paste_text("not-the-right-one\n");
+        until(&mut d, "the end", |d| !d.shell.is_busy());
+        assert!(run(&mut d, "ask how full is my card?").contains("ask setup key"));
+        lead(&mut d, &servers, "");
+        run(&mut d, "cat nothing");
+        run(&mut d, "ask how full is my card?");
+        classics::picture(&d, "stan");
+        run(&mut d, "ask setup hello");
+        run(&mut d, "help ask");
+        classics::picture(&d, "stan-help");
+    }
+}
+
+#[test]
+fn it_remembers_until_it_is_told_not_to() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    assert_eq!(run(&mut d, "ask talk to me"), "You asked 1 times.");
+    assert_eq!(run(&mut d, "ask talk to me"), "You asked 2 times.");
+    assert_eq!(talk(&d).lines().next(), Some("{\"ask\":\"talk to me\",\"stan\":\"You asked 1 times.\"}"));
+    // Half of it is gone, and something else came in between.
+    let file = talk(&d);
+    d.world.put("/home/.stan", flyback_home::Kind::File, format!("{}nonsense\n\u{1b}[2J{}", file, &file[..30]).as_bytes());
+    assert_eq!(run(&mut d, "ask talk to me"), "You asked 3 times.");
+    assert!(run(&mut d, "ask new").contains("A new talk"));
+    assert!(!d.world.has("/home/.stan"));
+    assert!(run(&mut d, "ask new").contains("A new talk"));
+    assert_eq!(run(&mut d, "ask talk to me"), "You asked 1 times.");
+}
+
+#[test]
+fn why_that_was() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    d.run("cat echo-nothing");
+    let said = run(&mut d, "ask why").replace('\n', " ");
+    assert!(said.contains("cat echo-nothing") && said.contains("not found") && !said.contains("tells you more"), "{said}");
+    assert!(talk(&d).starts_with("{\"ask\":\"ask why: cat echo-nothing\""));
+    assert!(run(&mut d, "ask why").replace('\n', " ").contains("cat echo-nothing"), "still the same one: {}", d.last());
+}
+
+#[test]
+fn a_conversation() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    d.shell.text("ask\n");
+    until(&mut d, "a line", |d| d.shell.is_reading());
+    for n in 1..3 {
+        d.shell.text("talk's fine?\n");
+        until(&mut d, "an answer", |d| d.last().contains(&format!("You asked {n} times.")) && d.shell.is_reading());
+    }
+    d.shell.text("how full\n");
+    until(&mut d, "commands", |d| d.last().contains("Enter alone: the commands go") && d.shell.is_reading());
+    // Escape takes away what is typed, and then leaves.
+    d.shell.text("half a");
+    d.shell.press_key(Key::Escape, false, false, false);
+    d.turn();
+    assert!(d.shell.is_reading() && typed(&d).is_empty());
+    d.shell.press_key(Key::Escape, false, false, false);
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+    d.settle();
+    assert_eq!(typed(&d), "df");
+    assert!(!d.last().contains("stopped"), "{}", d.last());
+    let said = d.last();
+    assert!(said.contains("> talk's fine?\nYou asked 1 times.\n> talk's fine?\n"), "{said}");
+}
+
+#[test]
+fn escape_stops_an_answer() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    for asked in ["slow please", "huge please", "silent please"] {
+        d.shell.text(&format!("ask {asked}\n"));
+        let begun = |d: &Desk| d.last().contains(if asked.starts_with("slow") { "We had" } else { "more and more" });
+        if asked.starts_with("silent") { (0..200).for_each(|_| d.turn()) } else { until(&mut d, asked, begun) }
+        d.shell.press_key(Key::Escape, false, false, false);
+        for _ in 0..200 {
+            d.turn();
+        }
+        assert!(!d.shell.is_busy() && !d.last().contains("nothing to say"), "{asked}: {}", d.last());
+        assert!(!d.shell.is_reading());
+    }
+    // One that never ends does, by itself.
+    let said = run(&mut d, "ask huge please");
+    assert!(said.len() < 40_000 && said.contains("more and more"), "{}", said.len());
+    // Ctrl+C is the same as everywhere.
+    d.shell.text("ask slow please\n");
+    (0..200).for_each(|_| d.turn());
+    d.shell.press_key(Key::Ctrl('c'), false, true, false);
+    d.settle();
+    assert!(d.last().ends_with("stopped") && !d.shell.is_busy());
+}
+
+#[test]
+fn lines_that_do_not_work_are_mended() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    let said = run(&mut d, "ask wrong one");
+    assert_eq!(said, "Nobody has brought me one of those.\n  get tetris\nThen play.");
+    assert_eq!(typed(&d), "get tetris");
+    d.shell.press_key(Key::Escape, false, false, false);
+    let said = run(&mut d, "ask stubborn one");
+    assert_eq!(said, "One of those again.\n(A command of his doesn't work here and was left out.)\nThen play.");
+    assert_eq!(typed(&d), "");
+    for asked in ["ask look it up", "ask look once more"] {
+        assert_eq!(run(&mut d, asked), "Found it in the drawer.\n  cp a b");
+    }
+}
+
+#[test]
+fn whatever_it_says_is_only_words() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    let said = run(&mut d, "ask hostile one");
+    assert!(!said.contains(['\u{1b}', '\u{7}', '\u{202e}']) && !talk(&d).contains("u001b"), "{said}");
+    assert!(said.contains("Press Enter now."), "{said}");
+    // Nothing of it ran, and at most one of them is in the line.
+    assert!(d.world.has("/home") && !typed(&d).contains('\u{1b}'));
+    // The long one is in lines of the screen.
+    let said = run(&mut d, "ask long one");
+    assert!(said.lines().filter(|l| l.starts_with("word")).all(|l| l.len() <= 80) && said.contains("word word") && said.ends_with("end"), "{said}");
+    for (asked, kind, why) in [
+        ("broken one", "", "it hung up in the middle"), ("empty one", "", "nothing to say"), ("error", "", "it says no, 500 (the tube is cold"), ("hello", "/locked", "another key (this key is unknown). ask setup key"), ("hello", "/moved", "leads somewhere else"),
+        ("hello", "/rubbish", "isn't a talk"), ("hello", "/busy", "too much to do"), ("hello", "/nowhere", ""),
+    ] {
+        lead(&mut d, &servers, kind);
+        let said = run(&mut d, &format!("ask {asked}"));
+        assert!(said.contains(why) && !said.contains('\u{1b}'), "{asked} {kind}: {said}");
+    }
+    d.world.door.stan.address = "http://192.168.7.9:9/v1".into();
+    let said = run(&mut d, "ask hello");
+    assert!(said.contains("192.168.7.9:9: ") && said.contains("ask setup leads to another one"), "{said}");
+    d.world.door.stan.address = "http://8.8.8.8/v1".into();
+    let said = run(&mut d, "ask hello");
+    assert!(said.contains("out there in the internet"), "{said}");
+}
+
+#[test]
+fn he_is_led_somewhere() {
+    let (servers, mut d) = start();
+    let at = format!("192.168.7.9:{}", servers.port("model"));
+    d.shell.text("ask setup\n");
+    until(&mut d, "an address", |d| d.shell.is_reading());
+    d.shell.text(&format!("{at}/locked/v1\n"));
+    until(&mut d, "a key", |d| d.last().contains("The key for") && d.shell.is_reading());
+    // As somebody types who has a wrong one.
+    d.shell.text(KEY);
+    d.turn();
+    assert!(typed(&d).chars().all(|c| c == '*') && typed(&d).len() == KEY.len(), "{}", typed(&d));
+    d.shell.text("\n");
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+    assert!(d.last().contains("another key"), "{}", d.last());
+    assert_eq!(d.world.door.stan.key, KEY);
+    assert!(!all(&d).contains("made-up"));
+
+    // Without one; the two models are asked about.
+    d.shell.text("ask setup\n");
+    until(&mut d, "an address", |d| d.shell.is_reading());
+    d.shell.text(&format!("{at}\n"));
+    until(&mut d, "a key", |d| d.last().contains("The key for") && d.shell.is_reading());
+    d.shell.text("\n");
+    until(&mut d, "a question", |d| d.shell.question().is_some());
+    assert!(d.shell.question().unwrap().contains("<old-set-7b> <other-set-30b> <Whichever is first>"));
+    d.shell.text("\n");
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+    let stan = &d.world.door.stan;
+    assert_eq!((&*stan.address, &*stan.key), (&*format!("http://{at}/v1"), ""), "another address has no key");
+    assert!(stan.changed && run(&mut d, "ask how full").contains("170"));
+
+    for (line, why) in [
+        ("ask setup address https://192.168.7.9/v1", "only http for now"), ("ask setup address 8.8.8.8:8000", "out there in the internet"), ("ask setup address", "which?"), ("ask setup model a\u{a0}b", ""), ("ask -l", "old-set-7b\nother-set-30b"),
+        ("ask off", "gone home"), ("ask hello", "ask on fetches him"), ("ask on", "is back"), ("ask setup model some-model", "The model is some-model"), ("ask hello", "no such model"),
+    ] {
+        if line == "ask setup address" {
+            continue;
+        }
+        let said = run(&mut d, line);
+        assert!(said.contains(why), "{line}: {said}");
+    }
+}
+
+/// From a terminal elsewhere or the clipboard, and from a file.
+#[test]
+fn a_key_is_pasted_or_piped_and_never_seen() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    let long: String = KEY.chars().cycle().take(400).collect();
+    for around in [("", "\n"), ("", "  \n"), (" ", "\n\n"), ("\n", "\nnext line\n"), ("", "")] {
+        d.world.door.stan.key = String::new();
+        d.shell.text("ask setup key\n");
+        until(&mut d, "a key", |d| d.shell.is_reading());
+        d.shell.paste_text(&format!("{}{long}{}", around.0, around.1));
+        (0..5).for_each(|_| d.turn());
+        assert!(!all(&d).contains("made-up") && !all(&d).contains("next line"), "{around:?}");
+        if !around.1.contains('\n') {
+            d.shell.text("\n");
+        }
+        until(&mut d, "the end", |d| !d.shell.is_busy());
+        d.settle();
+        assert_eq!(d.world.door.stan.key, long, "{around:?}: {}", d.last());
+        assert!(d.last().contains("is kept. Nobody gets to see it here"));
+        assert!(!all(&d).contains("made-up") && typed(&d).is_empty(), "{around:?}: {}", typed(&d));
+    }
+    // Letter by letter, and with more than the key.
+    d.shell.text("ask setup key\n");
+    until(&mut d, "a key", |d| d.shell.is_reading());
+    d.shell.text(&format!("\n{long}x\nsecond\nthird"));
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+    d.settle();
+    assert!(d.world.door.stan.key == format!("{long}x") && typed(&d).is_empty() && !all(&d).contains("second"), "{}", all(&d));
+    // Sooner than the question, pasted and letter by letter: on a slow device that is easily done.
+    for is_marked in [true, false] {
+        for turns in 0..4 {
+            d.world.door.stan.key = String::new();
+            d.shell.text("ask setup key\n");
+            (0..turns).for_each(|_| d.turn());
+            if is_marked { d.shell.paste_text(&format!("{long}y\n")) } else { d.shell.text(&format!("{long}y\n")) }
+            for _ in 0..50 {
+                d.turn();
+                assert!(!all(&d).contains("made-up"), "{turns} turns");
+            }
+            until(&mut d, "the end", |d| !d.shell.is_busy());
+            d.settle();
+            assert!(d.world.door.stan.key == format!("{long}y") && typed(&d).is_empty() && !all(&d).contains("made-up"), "{turns} turns: {}", d.last());
+        }
+    }
+    // And if it never comes to that question it isn't shown either.
+    let stan = std::mem::take(&mut d.world.door.stan);
+    d.world.door.stan.known = true;
+    d.shell.text("ask setup key\n");
+    d.shell.paste_text(&format!("{long}\n"));
+    until(&mut d, "the end", |d| !d.shell.is_busy());
+    d.settle();
+    assert!(d.last().contains("the address comes first") && !all(&d).contains("made-up"), "{}", all(&d));
+    assert_eq!(d.run("echo next"), "next");
+    d.world.door.stan = stan;
+    // Out of a file.
+    d.world.put("/home/key.txt", flyback_home::Kind::File, format!("{KEY}-1  \r\n").as_bytes());
+    d.run("ask setup key < key.txt");
+    assert_eq!(d.world.door.stan.key, format!("{KEY}-1"), "{}", d.last());
+    d.world.put("/home/key.txt", flyback_home::Kind::File, format!("{KEY}-2").as_bytes());
+    d.run("cat key.txt | ask setup key");
+    assert_eq!(d.world.door.stan.key, format!("{KEY}-2"));
+    d.world.put("/home/key.txt", flyback_home::Kind::File, b"no key\n\n\nat all");
+    assert!(d.run("ask setup key < key.txt").contains("that is no key"));
+    assert_eq!(d.world.door.stan.key, format!("{KEY}-2"));
+    // From elsewhere, in pieces.
+    assert!(d.shell.exec("ask setup key"));
+    (0..50).for_each(|_| d.turn());
+    d.shell.exec_input(&KEY.as_bytes()[..5], false);
+    (0..50).for_each(|_| d.turn());
+    d.shell.exec_input(format!("{}-3\n", &KEY[5..]).as_bytes(), false);
+    d.settle();
+    let heard = d.shell.hear();
+    assert!(heard.done == Some(0) && !String::from_utf8_lossy(&heard.out).contains("made-up"));
+    assert_eq!(d.world.door.stan.key, format!("{KEY}-3"));
+    assert!(d.shell.exec("ask setup key"));
+    d.shell.exec_input(b"", true);
+    d.settle();
+    assert!(String::from_utf8_lossy(&d.shell.hear().errors).contains("no key came"));
+    // In the line it would stand in the history, so it isn't taken.
+    assert!(d.run(&format!("ask setup key {KEY}")).contains("isn't kept in the history"));
+    assert_eq!(d.world.door.stan.key, format!("{KEY}-3"));
+    d.shell.press_key(Key::Up { shift: false }, false, false, false);
+    d.settle();
+    assert!(!typed(&d).contains("made-up"), "{}", typed(&d));
+    d.shell.press_key(Key::Escape, false, false, false);
+    d.run("echo a");
+    for (path, node) in &d.world.nodes {
+        assert!(path == "/home/key.txt" || !String::from_utf8_lossy(&node.data).contains("made-up"), "{path}");
+    }
+    assert!(!format!("{:?}", d.world.door.stan).contains("made-up"));
+}

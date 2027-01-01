@@ -21,6 +21,7 @@ Version 0.3, in early development. Up to 0.2.0 it was called Beam, or luneo-beam
 - **Apps** for music, web radio, pictures and weather, each in protected memory of its own. [Write one](https://tangowerk.github.io/flyback-meridian/manual/your-first-app.html)
 - **A web browser.** flash is modern, fast and lightweight, with an engine of its own. It isn't in the card image yet: [source](https://github.com/tangowerk/luneo-flash)
 - **AI access.** An MCP server lets an AI on your PC see the screen and use the device. [AI access](https://tangowerk.github.io/flyback-meridian/manual/ai-access.html)
+- **Stan**¹, an old TV repairman. `ask` him when you don't know how something is done: he finds his words with a language model of yours at home. [Asking Stan](https://tangowerk.github.io/flyback-meridian/manual/asking-stan.html)
 - **Safe updates.** They are signed, and the old version comes back if a new one doesn't start. [Updates](https://tangowerk.github.io/flyback-meridian/manual/updates.html)
 
 ¹ From the next release on.

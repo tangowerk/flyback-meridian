@@ -7,11 +7,13 @@ extern crate alloc;
 
 mod http;
 mod json;
+mod model;
 mod radio;
 mod url;
 
 pub use http::{Head, Reader};
-pub use json::{Item, Json};
+pub use json::{Item, Json, quoted};
+pub use model::{Answer, models, question};
 pub use radio::{Icy, Station, read_list, write_list};
 pub use url::{Url, encode};
 

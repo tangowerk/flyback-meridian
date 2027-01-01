@@ -576,6 +576,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let input = streams::Files::large(ctx, &file)?;
             return outside(ctx, args, Some(input)).await;
         }
+        "ask" => return Box::pin(crate::stan::ask(ctx, args.flags, args.words, input)).await,
         "art" | "get" | "patch" | "cpio" | "finger" | "whois" | "irc" | "news" | "gopher" | "gemini" | "ftp" => return outside(ctx, args, input).await,
         "cmp" => {
             args.at_most(2)?;

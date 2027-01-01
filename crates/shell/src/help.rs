@@ -92,26 +92,32 @@ pub fn about(word: &str, columns: usize) -> Res<Input> {
     if lines.is_empty() { Err(format!("man: no command has to do with {word}")) } else { Ok(Fixed::of(lines.into_iter().map(|l| Thing::Row(l, None)))) }
 }
 
-/// `name`: a command, a group of them, a setting or something about the language.
+/// A command, a group of them or something about the language.
+pub fn known(name: &str, columns: usize) -> Option<Vec<Line>> {
+    if let Some(known) = table::find(name) {
+        return Some(page(known, columns));
+    }
+    if let Some((_, lines)) = PAGES.iter().find(|g| g.0.split(' ').any(|n| path::same(n, name))) {
+        return Some(lines.iter().flat_map(|l| hanging(Ink::Normal, l, columns)).collect());
+    }
+    if let Some((_, commands)) = TABLE.iter().find(|g| path::same(g.0, name)) {
+        return Some(list(commands.iter(), columns));
+    }
+    let (means, known) = table::other(name)?;
+    let mut all = vec![text::line(Ink::Normal, format!("{name} is {means} here:"))];
+    all.extend(page(known, columns));
+    Some(all)
+}
+
+/// `name`: one of these, or a setting.
 pub async fn help(ctx: &Ctx, name: Option<&str>) -> Res<Input> {
     let rows = |all: Vec<Line>| Ok(Fixed::of(all.into_iter().map(|l| Thing::Row(l, None)).collect::<Vec<_>>()));
     let Some(name) = name else { return rows(overview(ctx.columns)) };
     if path::same(name, "all") {
         return rows(list(table::all(), ctx.columns));
     }
-    if let Some(known) = table::find(name) {
-        return rows(page(known, ctx.columns));
-    }
-    if let Some((_, lines)) = PAGES.iter().find(|g| g.0.split(' ').any(|n| path::same(n, name))) {
-        return rows(lines.iter().flat_map(|l| hanging(Ink::Normal, l, ctx.columns)).collect());
-    }
-    if let Some((_, commands)) = TABLE.iter().find(|g| path::same(g.0, name)) {
-        return rows(list(commands.iter(), ctx.columns));
-    }
-    if let Some((means, known)) = table::other(name) {
-        let mut all = vec![text::line(Ink::Normal, format!("{name} is {means} here:"))];
-        all.extend(page(known, ctx.columns));
-        return rows(all);
+    if let Some(lines) = known(name, ctx.columns) {
+        return rows(lines);
     }
     let typed = String::from(name);
     match ctx.now(move |w| settings::how(w, &typed)).await {

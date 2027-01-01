@@ -5,6 +5,7 @@ use super::{
     pack::{Pack, Raw},
     talk::{self, Ask, Hear, Job, PIECE, Reply, Say, State, Step, Tell},
 };
+pub use crate::ask::Book;
 use crate::{
     call::Did,
     commands::{self, none},
@@ -342,9 +343,10 @@ impl Stream for Fed {
 
 type Going = Pin<Box<dyn Future<Output = Res<Input>>>>;
 
-fn begin(ctx: Ctx, job: Job) -> Going {
+fn begin(ctx: Ctx, job: Job, books: &'static [Book]) -> Going {
     let command = crate::table::find(&job.command).map(|c| c.name);
     let words: Vec<Word> = job.words.into_iter().map(|(text, quoted)| Word { text, quoted }).collect();
+    let about = job.about;
     let (flags, input) = (crate::table::Flags::from(job.flags), job.input.map(|whole| Box::new(Fed { ctx: ctx.clone(), whole }) as Input));
     Box::pin(async move {
         let ctx = &ctx;
@@ -360,6 +362,7 @@ fn begin(ctx: Ctx, job: Job) -> Going {
             "news" => crate::news::news(ctx, flags, words).await,
             "gopher" | "gemini" => crate::gopher::gopher(ctx, command.unwrap_or_default(), flags, words).await,
             "ftp" => crate::ftp::ftp(ctx, flags, words, input).await,
+            "ask" => crate::ask::ask(ctx, flags, words, about, books).await,
             STORY => {
                 let path = words.first().map(|w| w.text.clone()).unwrap_or_default();
                 crate::story::play(ctx, &ctx.find(&path).await?).await.map(|()| none())
@@ -369,16 +372,17 @@ fn begin(ctx: Ctx, job: Job) -> Going {
     })
 }
 
-/// Does what the shell wants. The program's code at its end is for nobody.
-pub fn run(wire: &mut dyn Wire) {
+/// Does what the shell wants. The program's code at its end is for nobody. `books`: the chapters of the manual, for `ask`.
+pub fn run(wire: &mut dyn Wire, books: &'static [Book]) {
     let mut world = Remote { wire, open: None, reply: None, moved: false, gone: false, shell_us: 0, heard: 0, time: 0, zone: Zone::Utc, door: Door::default() };
     let first = Say { tells: Vec::new(), state: None, ask: Some((Ask::Job(VERSION), true)), step: Step::Works { us: 0 } };
     let Some(Hear { reply: Some(Reply::Job(job)), .. }) = world.say(&first) else { return };
+    let job = *job;
     world.zone = job.zone;
     let ctx = Ctx { folder: job.folder.clone(), columns: job.columns, screen: job.screen && !job.sure, shown: job.screen, elsewhere: job.elsewhere, sure: job.sure, before: job.before, ..Ctx::default() };
     ctx.port.borrow_mut().reads = job.reads.clone();
     let mut desk = Desk { state: State::default(), reads: !job.reads.is_empty(), more: VecDeque::new(), ctx: ctx.clone(), world, idle: 0, looked: 0 };
-    let Some(begun) = desk.drive(begin(ctx, job)) else { return };
+    let Some(begun) = desk.drive(begin(ctx, job, books)) else { return };
     let mut said = match begun {
         Ok(said) => said,
         Err(why) => return desk.over(Step::Began(Err(why))),
@@ -556,6 +560,7 @@ impl Desk<'_> {
             secret: port.secret,
             awake: port.awake,
             open: port.open,
+            escape: port.escape.is_some(),
             call: port.call.as_ref().map_or(0, |call| 1 + call.is_story as u8),
             failure: port.failure,
             has_read: self.reads && port.reads.is_empty(),
@@ -570,7 +575,7 @@ impl Desk<'_> {
     }
 
     fn hears(&mut self, hear: Hear) {
-        if !hear.did.is_empty() || hear.line.is_some() || hear.answer.is_some() || hear.reply.is_some() {
+        if !hear.did.is_empty() || hear.line.is_some() || hear.answer.is_some() || hear.escape || hear.reply.is_some() {
             self.idle = 0;
         }
         if hear.line.is_some() {
@@ -588,6 +593,7 @@ impl Desk<'_> {
         }
         port.line = hear.line.or(port.line.take());
         port.answer = hear.answer.or(port.answer);
+        port.escape = port.escape.map(|was| was || hear.escape);
         if let Some(call) = &mut port.call {
             for did in hear.did {
                 match did {

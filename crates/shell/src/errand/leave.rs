@@ -1,7 +1,7 @@
 //! What a command outside of the kernel may do: what its own code needs, and no more. Most of them read what strangers write, and whoever found a hole
 //! there would speak with the shell in its place. With whom it may speak is in `ways`.
 
-use super::{Favour, STORY, talk::{Job, State, Tell}};
+use super::{Favour, STORY, TO_MODELS, TO_TALK, talk::{Job, State, Tell}};
 use crate::{get::{FOLDERS, SCRATCH}, gopher::PICTURE, parse, path, program::{is_state, seen_from}, safe, work::Port};
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use flyback_app::reach;
@@ -78,6 +78,7 @@ impl Leave {
             "get" => (Kind::Saves, &[places::SOURCES]),
             "ftp" => (Kind::Carries, &[]),
             "irc" => (Kind::Own, &[places::IRC]),
+            "ask" => (Kind::Own, &[places::TALK]),
             STORY => (Kind::Own, &[crate::story::FOLDER]),
             _ => (Kind::Asks, &[]),
         };
@@ -341,6 +342,10 @@ impl Leave {
 
     pub fn way(&self, way: &Way) -> bool {
         match way {
+            // To one computer, and only the shell knows which.
+            _ if self.command == "ask" => matches!(way, Way::Tcp(TO_TALK | TO_MODELS)),
+            // And nobody else gets there: the key of the person would go with it.
+            Way::Tcp(TO_TALK | TO_MODELS) => false,
             _ if matches!(self.kind, Kind::Edits | Kind::Patches | Kind::Packs) || self.command == STORY => false,
             // Names of computers.
             Way::Udp(None) | Way::Tcp(_) => true,
@@ -358,7 +363,7 @@ impl Leave {
 
     /// Whether it keeps addresses from one time to the next.
     pub fn has_notes(&self) -> bool {
-        matches!(self.kind, Kind::Own | Kind::Saves) && self.command != STORY
+        matches!(self.kind, Kind::Own | Kind::Saves) && !matches!(self.command, STORY | "ask")
     }
 
     pub fn favour(&self, what: &Favour) -> bool {
@@ -373,6 +378,8 @@ impl Leave {
             ("gopher" | "gemini", Favour::Telnet { .. }) => true,
             // The shell shows it and asks first.
             ("gopher" | "gemini" | "news" | "irc", Favour::Open(_)) => true,
+            // They come from a stranger: what only looks like a line never gets there.
+            ("ask", Favour::Offer(lines)) => lines.len() <= crate::ask::MOST_OFFERED && lines.iter().all(|l| crate::ask::is_line(l)),
             _ => false,
         }
     }
@@ -399,7 +406,7 @@ impl Leave {
             2 => self.command == STORY,
             _ => false,
         };
-        call && (!state.awake || self.command == "irc") && (!state.secret || self.command == "ftp") && (!state.reading || matches!(self.command, "ed" | "ftp"))
+        call && (!state.awake || self.command == "irc") && (!state.secret || self.command == "ftp") && (!state.reading || matches!(self.command, "ed" | "ftp" | "ask")) && (!state.escape || self.command == "ask")
             && (state.farewell.is_empty() && !state.has_read || self.command == "ed") && (state.failure.is_none() || self.command == "ftp")
     }
 }

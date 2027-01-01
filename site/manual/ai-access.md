@@ -1,6 +1,6 @@
 An AI on your PC can see the screen and use the device: keyboard, mouse, controller, shell and files. It works with Claude Code and every other client that knows [MCP](https://modelcontextprotocol.io).
 
-Everybody in the room sees what it does.
+Everybody in the room sees what it does. To ask something at the device itself there is [Stan](asking-stan).
 
 ### Set it up
 

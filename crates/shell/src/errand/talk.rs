@@ -38,6 +38,30 @@ pub struct Job {
     pub input: Option<bool>,
     pub reads: Vec<String>,
     pub zone: Zone,
+    /// Only for `ask`.
+    pub about: Option<About>,
+}
+
+/// What Stan may know of this device, and of the computer that finds his words: neither its address nor the key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct About {
+    /// What people call that computer.
+    pub place: String,
+    /// Empty: whichever it has first.
+    pub model: String,
+    pub version: String,
+    /// Where the person is.
+    pub folder: String,
+    /// Folders of `/`.
+    pub tops: Vec<String>,
+    pub sticks: Vec<String>,
+    pub shares: Vec<String>,
+    /// Apps and scripts that a line may begin with.
+    pub programs: Vec<String>,
+    pub settings: Vec<String>,
+    pub game: Option<String>,
+    /// The line before this one, what it said, and in which folder.
+    pub last: Option<(String, String, String)>,
 }
 
 /// What a command has set in its `Port`, when it has changed.
@@ -47,6 +71,8 @@ pub struct State {
     pub secret: bool,
     pub awake: bool,
     pub open: bool,
+    /// Escape is for the command.
+    pub escape: bool,
     /// It has the keys: 1 as a command, 2 as a story.
     pub call: u8,
     pub failure: Option<i32>,
@@ -102,7 +128,7 @@ pub enum Ask {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
-    Job(Job),
+    Job(alloc::boxed::Box<Job>),
     Entries(Result<Vec<Entry>, Fault>),
     Entry(Result<Entry, Fault>),
     Bytes(Result<Raw, Fault>),
@@ -161,6 +187,8 @@ pub struct Hear {
     pub did: Vec<Did>,
     pub line: Option<String>,
     pub answer: Option<usize>,
+    /// Somebody has pressed it.
+    pub escape: bool,
     pub reply: Option<Reply>,
 }
 
@@ -180,10 +208,11 @@ macro_rules! as_apps_say_it {
 as_apps_say_it!(Entry Fault);
 
 structs! {
-    Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone }
-    State { reading, secret, awake, open, call, failure, has_read, unfinished, farewell }
+    Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone, about }
+    About { place, model, version, folder, tops, sticks, shares, programs, settings, game, last }
+    State { reading, secret, awake, open, escape, call, failure, has_read, unfinished, farewell }
     Say { tells, state, ask, step }
-    Hear { now, time, asleep, screen, terminal, dressed, did, line, answer, reply }
+    Hear { now, time, asleep, screen, terminal, dressed, did, line, answer, escape, reply }
     Cell { letter, ink, paper, underline, blink }
     Cells { columns, rows, cells, colours, border, letters, cursor, status, open, photo }
     Span { ink, text }
@@ -201,7 +230,7 @@ enums! {
         0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a);
     }
     Step { 0 Works { us }; 1 Began(a); 2 Lines { rows, open }; 3 Bytes { data, open }; 4 Ends(a); }
-    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); }
+    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); 5 Offer(a); }
     Did { 0 Key(a, b); 1 Mouse(a); 2 Menu; }
     How { 0 Anew; 1 Held; 2 Perhaps; }
     Ink { 0 Shade; 1 Dim; 2 Normal; 3 Bright; }

@@ -22,7 +22,7 @@ use flyback_games::{System, buttons::{BUTTONS, Does}};
 use flyback_gpu::{demo, plain};
 use flyback_home::{Bar, Ipv4Addr, Net, Passes, Use, Wants, Where, Wish as Asked, World, Zone};
 use flyback_shell::Standing;
-use flyback_menu::{filing::Filing, Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Near, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
+use flyback_menu::{filing::Filing, Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Helper, Menu, Meter, Near, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
 use flyback_saver::Saver;
 use flyback_proto::{Desk, KeptNames, Mode, Remote, dither};
 use flyback_signal::output::{Chosen, Output};
@@ -666,7 +666,8 @@ impl Osd {
             names: first(link.as_ref().and_then(|l| l.names.first())),
             left: door.wired.trial.as_ref().map(|t| t.until.saturating_sub(time::micros()).div_ceil(1_000_000)),
         };
-        Around { open, devices, place, name: door.name.clone(), address: door.address.clone().unwrap_or_default(), lets_in: !door.off, shares, home }
+        let stan = Helper { is_on: !door.stan.off, place: flyback_shell::place_of(&door.stan.address), model: door.stan.model.clone(), has_key: !door.stan.key.is_empty() };
+        Around { open, devices, place, name: door.name.clone(), address: door.address.clone().unwrap_or_default(), lets_in: !door.off, shares, home, stan }
     }
 
     pub fn take_command(&mut self) -> Option<String> {

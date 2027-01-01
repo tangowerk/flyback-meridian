@@ -92,6 +92,10 @@ modems are through. Any key skips the rest, Ctrl+C ends the call.
 
 A C64, an Amiga or a PC reaches BBSes with its own terminal program and [a modem](games.md#a-modem), which knows the names in this list, too.
 
+## A language model at home
+
+`ask setup` leads to a computer of yours with a language model, for [Stan](stan.md). Only addresses at home are taken.
+
 ## Safety
 
 - **The shell** opens only to PCs with a key that somebody at the device said yes to. There are no passwords.

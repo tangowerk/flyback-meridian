@@ -411,6 +411,8 @@ impl Remote {
                         self.command = None;
                         return;
                     }
+                    // Most commands don't want it: `ask setup key` does.
+                    shell.exec_input(&line.input, line.heard_all);
                     line.input.clear();
                     if is_stuck && shell.is_exec_waiting() {
                         refuse(line);

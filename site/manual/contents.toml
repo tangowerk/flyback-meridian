@@ -19,7 +19,7 @@ name = "Picture and sound"
 chapters = ["CRT or HDMI", "Modes and geometry", "Effects and screen savers", "Sound"]
 [[part]]
 name = "Storage and network"
-chapters = ["USB disks", "Copying files from a PC", "Network drives", "Wi-Fi", "Bluetooth", "Calling a BBS", "AI access"]
+chapters = ["USB disks", "Copying files from a PC", "Network drives", "Wi-Fi", "Bluetooth", "Calling a BBS", "Asking Stan", "AI access"]
 [[part]]
 name = "Help"
 chapters = ["Updates", "Troubleshooting", "FAQ", "Security"]

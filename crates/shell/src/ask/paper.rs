@@ -1,0 +1,375 @@
+//! What Stan says, as it comes: words, and lines for the shell between them. And how it gets onto the screen.
+
+use super::offer::{Known, MOST};
+use crate::{streams::{Fixed, Input}, table, text, work::{Ctx, Out, Thing}};
+use alloc::{format, string::String, vec::Vec};
+use flyback_home::{Ink, Line};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Piece {
+    Words(String),
+    /// Something to be run, that can work here.
+    Line(String),
+    /// Something that can't.
+    Wrong,
+    /// Not his: about what he said.
+    Note(&'static str),
+}
+
+const LOOK: &str = "LOOK";
+const LEFT_OUT: &str = "(A command of his doesn't work here and was left out.)";
+
+/// Takes his words apart, line by line: most of them can be shown while they come.
+#[derive(Default)]
+pub struct Pieces {
+    /// He may still want to look something up.
+    looks: bool,
+    wanted: Option<String>,
+    /// What may be something else than words.
+    line: String,
+    /// This one is words.
+    flows: bool,
+    fenced: bool,
+    /// A `*` that may be the first of two.
+    star: bool,
+    all: Vec<Piece>,
+    /// From here on nobody has seen it: what stands before wants to be mended.
+    held: Option<usize>,
+    /// Lines that can't work, and why.
+    pub wrong: Vec<(String, String)>,
+}
+
+fn is_seen(c: char) -> bool {
+    // Small pictures: no letters of this device have them.
+    !matches!(c as u32, 0x2600..=0x27BF | 0x2B00..=0x2BFF | 0x1F000..=0x1FBFF) && c != '`'
+}
+
+impl Pieces {
+    pub fn new(looks: bool) -> Self {
+        Self { looks, ..Self::default() }
+    }
+
+    pub fn wanted(&self) -> Option<String> {
+        self.wanted.clone()
+    }
+
+    /// What of it can be shown now.
+    pub fn feed(&mut self, words: &str, known: &Known) -> Vec<Piece> {
+        let from = self.all.len();
+        let mut new = Vec::new();
+        for (i, part) in words.split('\n').enumerate() {
+            if i > 0 {
+                self.ends(known, &mut new);
+            }
+            for c in flyback_classic::text::clean(part).chars() {
+                if self.flows {
+                    self.word(c, &mut new);
+                    continue;
+                }
+                self.line.push(c);
+                if !self.may_be_more() {
+                    self.flows = true;
+                    for c in core::mem::take(&mut self.line).chars() {
+                        self.word(c, &mut new);
+                    }
+                }
+            }
+        }
+        self.keep(from, new)
+    }
+
+    /// He has nothing more to say.
+    pub fn end(&mut self, known: &Known) -> Vec<Piece> {
+        let mut new = Vec::new();
+        if self.flows || !self.line.is_empty() {
+            self.ends(known, &mut new);
+        }
+        self.keep(self.all.len(), new)
+    }
+
+    fn keep(&mut self, from: usize, new: Vec<Piece>) -> Vec<Piece> {
+        if self.wanted.is_some() {
+            return Vec::new();
+        }
+        self.looks &= new.is_empty();
+        let wrong = new.iter().position(|p| *p == Piece::Wrong);
+        let was_held = self.held.is_some();
+        if let (None, Some(at)) = (self.held, wrong) {
+            self.held = Some(from + at);
+        }
+        self.all.extend(new.iter().cloned());
+        if was_held { Vec::new() } else { new.into_iter().take(wrong.unwrap_or(usize::MAX)).collect() }
+    }
+
+    fn may_be_more(&self) -> bool {
+        let line = self.line.trim_start();
+        line.is_empty() || self.fenced || line.starts_with(['$', '`']) || self.looks && (LOOK.starts_with(line) || line.starts_with(LOOK))
+    }
+
+    fn word(&mut self, c: char, new: &mut Vec<Piece>) {
+        if c == '*' && !self.star {
+            self.star = true;
+            return;
+        }
+        let star = core::mem::take(&mut self.star);
+        // Two of them make fat letters elsewhere.
+        if c == '*' {
+            return;
+        }
+        for c in star.then_some('*').into_iter().chain([c]).filter(|c| is_seen(*c)) {
+            match new.last_mut() {
+                Some(Piece::Words(words)) => words.push(c),
+                _ => new.push(Piece::Words(c.into())),
+            }
+        }
+    }
+
+    fn ends(&mut self, known: &Known, new: &mut Vec<Piece>) {
+        let line = core::mem::take(&mut self.line);
+        let words = line.trim();
+        if words.is_empty() && !self.flows && self.all.is_empty() && new.is_empty() {
+            return;
+        }
+        if core::mem::take(&mut self.flows) {
+            if core::mem::take(&mut self.star) {
+                new.push(Piece::Words("*".into()));
+            }
+            return new.push(Piece::Words("\n".into()));
+        }
+        if let Some(wanted) = words.strip_prefix(LOOK).filter(|_| self.looks) {
+            let wanted = wanted.trim_start_matches(':').trim();
+            match &mut self.wanted {
+                Some(all) => *all += &format!(", {wanted}"),
+                None => self.wanted = Some(wanted.into()),
+            }
+            return;
+        }
+        if words.starts_with("```") {
+            self.fenced = !self.fenced;
+            return;
+        }
+        let bare = words.trim_matches('`').trim();
+        let is_known = || bare.split(' ').next().is_some_and(|w| table::find(w).is_some());
+        if let Some(line) = bare.strip_prefix('$').filter(|l| l.starts_with(' ')) {
+            self.offers(line.trim(), known, new);
+        } else if self.fenced && !bare.is_empty() || words.len() > bare.len() && is_known() {
+            self.offers(bare, known, new);
+        } else {
+            for c in words.chars() {
+                self.word(c, new);
+            }
+            new.push(Piece::Words("\n".into()));
+        }
+    }
+
+    fn offers(&mut self, line: &str, known: &Known, new: &mut Vec<Piece>) {
+        let is_there = self.all.iter().chain(new.iter()).any(|p| matches!(p, Piece::Line(l) if l == line));
+        if line.is_empty() || is_there || self.all.iter().chain(new.iter()).filter(|p| matches!(p, Piece::Line(_))).count() == MOST {
+            return;
+        }
+        match known.check(line) {
+            Ok(()) => new.push(Piece::Line(line.into())),
+            Err(why) => {
+                self.wrong.push((line.chars().take(200).collect(), why));
+                new.push(Piece::Wrong);
+            }
+        }
+    }
+
+    /// These stand for the wrong ones.
+    pub fn mend(&mut self, mut lines: Vec<Piece>) {
+        lines.retain(|l| !self.all.contains(l));
+        lines.truncate(MOST);
+        if lines.is_empty() {
+            lines.push(Piece::Note(LEFT_OUT));
+        }
+        let Some(at) = self.held else { return };
+        self.all.splice(at..=at, lines);
+        self.all.retain(|p| *p != Piece::Wrong);
+    }
+
+    /// What nobody has seen yet.
+    pub fn rest(&self) -> Vec<Piece> {
+        self.held.map_or(Vec::new(), |at| self.all[at..].to_vec())
+    }
+
+    /// All of it as he would have written it, and the lines alone.
+    pub fn all(&self) -> (String, Vec<String>) {
+        let (mut said, mut lines) = (String::new(), Vec::new());
+        for piece in &self.all {
+            match piece {
+                Piece::Words(words) => said += words,
+                Piece::Line(line) => {
+                    said += &format!("$ {line}\n");
+                    lines.push(line.clone());
+                }
+                Piece::Wrong | Piece::Note(_) => (),
+            }
+        }
+        (said.trim().into(), lines)
+    }
+}
+
+/// Where it is written: on the screen as it comes, or for whoever is behind it in the pipe, all at the end.
+pub struct Paper {
+    ctx: Ctx,
+    shown: bool,
+    width: usize,
+    /// Letters of the line that goes on.
+    at: usize,
+    word: String,
+    /// What is to go behind it.
+    more: String,
+    open: bool,
+    rows: Vec<Line>,
+}
+
+impl Paper {
+    pub fn new(ctx: &Ctx, shown: bool) -> Self {
+        Self { ctx: ctx.clone(), shown, width: if shown { ctx.columns.max(20) } else { usize::MAX }, at: 0, word: String::new(), more: String::new(), open: false, rows: Vec::new() }
+    }
+
+    pub fn put(&mut self, piece: &Piece) {
+        match piece {
+            Piece::Words(words) => {
+                for c in words.chars() {
+                    match c {
+                        '\n' => self.ends_line(),
+                        ' ' => self.ends_word(),
+                        c => self.word.push(c),
+                    }
+                }
+                self.flush();
+            }
+            Piece::Line(line) => self.alone(text::line(Ink::Bright, format!("  {line}"))),
+            Piece::Note(words) => self.alone(text::line(Ink::Dim, *words)),
+            Piece::Wrong => (),
+        }
+    }
+
+    pub fn end(&mut self) {
+        self.ends_line();
+    }
+
+    /// For the pipe.
+    pub fn rows(self) -> Input {
+        Fixed::of(self.rows.into_iter().map(|r| Thing::Row(r, None)))
+    }
+
+    fn alone(&mut self, line: Line) {
+        self.ends_line();
+        self.row(line);
+    }
+
+    fn ends_word(&mut self) {
+        let word = core::mem::take(&mut self.word);
+        let n = word.chars().count();
+        if n == 0 {
+            return;
+        }
+        if self.at > 0 && self.at + 1 + n > self.width {
+            self.breaks();
+        }
+        if self.at > 0 {
+            self.more.push(' ');
+            self.at += 1;
+        }
+        self.more += &word;
+        self.at += n;
+    }
+
+    fn breaks(&mut self) {
+        self.flush();
+        (self.at, self.open) = (0, false);
+    }
+
+    /// An empty one is none: a TV set has no room for it.
+    fn ends_line(&mut self) {
+        self.ends_word();
+        self.breaks();
+    }
+
+    fn flush(&mut self) {
+        if self.more.is_empty() {
+            return;
+        }
+        let line = text::line(Ink::Normal, core::mem::take(&mut self.more));
+        if !core::mem::replace(&mut self.open, true) {
+            self.row(line);
+        } else if self.shown {
+            self.ctx.out(Out::More(line));
+        } else if let Some(last) = self.rows.last_mut() {
+            last.extend(line);
+        }
+    }
+
+    fn row(&mut self, line: Line) {
+        if self.shown { self.ctx.out(Out::Lines([line].into())) } else { self.rows.push(line) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::string::ToString;
+
+    /// In pieces of so many letters.
+    fn read(words: &str, piece: usize, looks: bool) -> (Pieces, Vec<Piece>) {
+        let (mut p, known, mut shown) = (Pieces::new(looks), Known::default(), Vec::new());
+        let chars: Vec<char> = words.chars().collect();
+        for some in chars.chunks(piece) {
+            shown.extend(p.feed(&some.iter().collect::<String>(), &known));
+        }
+        shown.extend(p.end(&known));
+        (p, shown)
+    }
+
+    fn flat(all: &[Piece]) -> String {
+        all.iter().map(|p| match p {
+            Piece::Words(w) => w.clone(),
+            Piece::Line(l) => format!("<{l}>"),
+            Piece::Wrong => "!".into(),
+            Piece::Note(_) => "note".into(),
+        }).collect()
+    }
+
+    #[test]
+    fn lines_between_words() {
+        let said = "We **had** less: *.d64 `once`.\n\n$ df -h\n```sh\nls /home\n```\n`pwd`\n`once` more\nCosts $5 \u{1b}\u{1f600}now";
+        for piece in 1..90 {
+            let (p, shown) = read(said, piece, true);
+            // df has a -h or not, that is the table's business.
+            let wanted = "We had less: *.d64 once.\n\n<ls /home><pwd>once more\nCosts $5 now\n";
+            assert_eq!(flat(&shown).replace("<df -h>", "").replace('!', ""), if p.wrong.is_empty() { wanted } else { "We had less: *.d64 once.\n\n" }, "{piece}");
+        }
+        let (p, _) = read("a\n$ df\n$ df\n$ ls\nb", 3, false);
+        assert_eq!(p.all(), ("a\n$ df\n$ ls\nb".to_string(), ["df".into(), "ls".into()].into()));
+        assert_eq!(read(&"$ ls\n$ pwd\n$ df\n$ date\n$ cal\n$ free\n$ ver\n".repeat(3), 7, false).0.all().1.len(), MOST);
+    }
+
+    #[test]
+    fn looking_up() {
+        for piece in 1..30 {
+            let (p, shown) = read("\nLOOK help cp, manual disks\nLOOK: help ls\nand more", piece, true);
+            assert_eq!((p.wanted().as_deref(), shown.iter().filter(|s| **s != Piece::Words("\n".into())).count()), (Some("help cp, manual disks, help ls"), 0), "{piece}");
+            let (p, shown) = read("LOOKS good to me", piece, false);
+            assert_eq!((p.wanted(), flat(&shown).as_str()), (None, "LOOKS good to me\n"));
+        }
+        // Only at the beginning.
+        assert_eq!(read("first\nLOOK help cp", 4, true).0.wanted(), None);
+    }
+
+    #[test]
+    fn a_wrong_one_is_mended_before_anybody_sees_it() {
+        let said = "one\n$ apt install x\ntwo\n$ brew x\nthree";
+        for piece in 1..40 {
+            let (mut p, shown) = read(said, piece, false);
+            assert_eq!((flat(&shown).as_str(), p.wrong.len()), ("one\n", 2), "{piece}");
+            p.mend([Piece::Line("get tetris".into())].into());
+            assert_eq!((flat(&p.rest()).as_str(), p.all().0.as_str()), ("<get tetris>two\nthree\n", "one\n$ get tetris\ntwo\nthree"));
+        }
+        let (mut p, _) = read(said, 5, false);
+        p.mend(Vec::new());
+        assert_eq!((flat(&p.rest()).as_str(), p.all().1.len()), ("notetwo\nthree\n", 0));
+    }
+}

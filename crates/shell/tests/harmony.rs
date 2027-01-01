@@ -30,7 +30,7 @@ const TELLS: At = At::Typed("only tells something, for who wants to know more");
 fn at(command: &str) -> At {
     use At::*;
     match command {
-        "about" | "help" | "ls" | "cd" | "dial" | "get" | "gopher" | "news" | "receive" | "go" | "mc" => Line,
+        "about" | "help" | "ls" | "cd" | "dial" | "get" | "gopher" | "news" | "receive" | "go" | "mc" | "ask" => Line,
         "columns" => Line,
         "stop" => Page(Sheet::Open),
         "kill" | "open" | "ps" => Page(Sheet::Open),
@@ -88,6 +88,7 @@ fn of_page(sheet: Sheet) -> &'static str {
         Sheet::Open => "open",
         Sheet::Network => "ssh",
         Sheet::Passes => "allow",
+        Sheet::Stan => "ask",
         Sheet::Mode => "mode",
         // With a picture that one looks at while the arrows move it: a line can only open them.
         Sheet::Position => "geometry",
