@@ -6,6 +6,11 @@ use sha2::{Digest, Sha256};
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const KIND: &str = "ssh-ed25519";
+/// As kitty wants it, too.
+pub fn base64(bytes: &[u8]) -> String {
+    encode(bytes, true)
+}
+
 /// A line of the file, instead of a key.
 const OFF: &str = "# off";
 

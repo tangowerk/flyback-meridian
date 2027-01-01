@@ -19,6 +19,7 @@ import tempfile
 import termios
 import threading
 import time
+import unicodedata
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -64,13 +65,13 @@ class Pc:
 class Terminal:
     """`ssh` in a terminal, and the letters it would show."""
 
-    def __init__(self, pc, columns=80, rows=24):
+    def __init__(self, pc, columns=80, rows=24, term="xterm", command=()):
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            os.environ["TERM"] = "xterm"
+            os.environ["TERM"] = term
             time.sleep(0.2)
-            os.execvp("ssh", ["ssh", "-t", *pc.options, pc.host])
-        self.raw, self.text = b"", ""
+            os.execvp("ssh", ["ssh", "-t", *pc.options, pc.host, *command])
+        self.raw, self.text, self.orders = b"", "", []
         self.size(columns, rows)
 
     def size(self, columns, rows):
@@ -86,10 +87,15 @@ class Terminal:
         self.raw += data
         self.text += data.decode(errors="replace")
         # What is cut off at the end waits for the rest.
-        cut = re.search(r"\x1b(\[[?0-9;]*)?$", self.text)
+        cut = re.search(r"\x1b(\[[?0-9;>$]*|[_P][^\x1b]*\x1b?)?$", self.text)
         text, self.text = (self.text[: cut.start()], self.text[cut.start() :]) if cut else (self.text, "")
-        for m in re.finditer(r"\x1b\[([?0-9;]*)([A-Za-z])|(\r)|(\n)|(.)", text):
-            number, order, back, down, letter = m.groups()
+        for m in re.finditer(r"\x1b\[([?0-9;>$]*)([A-Za-z])|\x1b([_P][^\x1b]*)\x1b\\|(\r)|(\n)|(.)", text):
+            number, order, words, back, down, letter = m.groups()
+            if words:
+                self.orders.append(words)
+            # Marks above a letter take no place.
+            if words or letter and unicodedata.combining(letter):
+                continue
             y, x = self.at
             if order == "H":
                 y, x = [int(n) - 1 for n in (number or "1;1").split(";")]
@@ -539,6 +545,87 @@ def terminal(me):
     c.until(r"^/$")
     c.type("\x04")
     assert c.ends() == 0
+    dressed(me)
+
+
+QUESTION = b"\x1b[?2026$p\x1b[c"
+KITTY = "\x1bP>|kitty(0.46.0)\x1b\\\x1bP1$r0;48:2:1:2:3m\x1b\\\x1b[?2026;2$y\x1b[?62;52;c"
+PLACE = "\U0010eeee"
+
+
+def asked(t):
+    end = time.monotonic() + 8
+    while QUESTION not in t.raw:
+        assert time.monotonic() < end, t.raw
+        t.read()
+
+
+def dressed(me):
+    """Terminals that say what they can do have the colours, the bar, the status line and pictures."""
+    with tempfile.TemporaryDirectory() as folder:
+        picture = pathlib.Path(folder, "picture.png")
+        rows = b"".join(b"\0" + bytes([200, 40, y]) * 90 for y in range(60))
+        part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        picture.write_bytes(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 90, 60, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+        assert me.copy(picture, "me:/home/picture.png").returncode == 0
+    a = Terminal(me, 100, 30, "xterm-kitty")
+    asked(a)
+    a.type(KITTY + "clear\r")
+    # What it has answered is in no line.
+    screen = a.until(r"\A Flyback   File   Edit   View   Apps *\n/\n\n*(.*\n)* / .*▶ Three Voices ━+ +\d\d:\d\d\Z").split("\n")
+    assert len(screen) == 30 and not any(screen[2:29]), screen
+    assert b"\x1b[0;38;2;255;168;32;48;2;" in a.raw and a.raw.count(b"\x1b[?2026h") == a.raw.count(b"\x1b[?2026l") > 0
+    a.type("cd /games/c64\recho in\r")
+    a.until(r"^c64 echo in\nin\nc64\n(\n)* /games/c64 ")
+    # Half blocks at first, and its own dots as soon as they are there.
+    a.type("clear\rart /home/picture.png\r")
+    screen = a.until(f"^ *{PLACE}+\nc64$")
+    places = [line for line in screen.split("\n") if PLACE in line]
+    sent = [o[2:].split(";") for o in a.orders if o.startswith("_G") and ";" in o]
+    assert sent[0][0].startswith("a=t,f=24,t=d,") and "s=90,v=60" in sent[0][0], sent[0][0]
+    assert base64.b64decode("".join(s[1] for s in sent)) == b"".join(bytes([200, 40, y]) * 90 for y in range(60))
+    placed = [o for o in a.orders if "a=p,U=1" in o]
+    assert len(placed) == 1 and f"c={len(places[0].strip())},r={len(places)}," in placed[0], (placed, places)
+    assert "▀" in a.raw.decode(errors="replace")
+    # vi has all of it, and gives it back.
+    a.type("vi /home/notes.txt\r")
+    assert a.until(r"^notes\.txt.*1:1$").startswith("  1 ")
+    a.type(":q\r")
+    a.until(r"\A Flyback   File ")
+    # Too small for a frame.
+    a.size(38, 10)
+    os.kill(a.pid, signal.SIGWINCH)
+    a.type("clear\r")
+    a.until(r"\A/games/c64\Z")
+    a.type("cd /\rexit\r")
+    assert a.ends() == 0 and a.raw.endswith(b"\x1b[?1049l") or b"\x1b[?1049l" in a.raw[-200:], a.raw[-200:]
+    assert any("a=d,d=I" in o for o in a.orders) and a.raw.count(b"\x1b[?1049h") == 1
+    # The answers come late, over a slow line: until then it is as any other.
+    b = Terminal(me, 100, 30, "xterm-256color")
+    asked(b)
+    assert "Flyback   File" not in b.until(r"^/$")
+    b.type("\x1bP>|tmux 3.5a\x1b\\\x1b[?1;2;4c")
+    b.until(r"\A Flyback   File ")
+    assert b"\x1b[0;38;5;214;48;5;232m" in b.raw and b"38;2;255" not in b.raw
+    b.type("\x04")
+    assert b.ends() == 0
+    # Nonsense, far too long, and never an end: none of it is an order, and the keys come back.
+    c = Terminal(me, 80, 24, "xterm-256color")
+    asked(c)
+    c.type("\x1b_" + "x" * 400 + "\x1bP" + "1" * 50)
+    time.sleep(3.5)
+    c.type("clear\recho keys\r")
+    c.until(r"^keys\n/$")
+    c.type("exit\r")
+    assert c.ends() == 0
+    # One that says nothing of itself isn't asked, nor is a command.
+    d = Terminal(me, 80, 24, "dumb")
+    d.type("clear\r")
+    assert d.until(r"\A/\Z") and QUESTION not in d.raw and not d.orders and b";2;" not in d.raw
+    d.type("exit\r")
+    assert d.ends() == 0
+    e = Terminal(me, 80, 24, "xterm-kitty", ["echo one"])
+    assert e.ends() == 0 and e.raw.split(b"one")[0] == b"" and b"\x1b" not in e.raw, e.raw
 
 
 if __name__ == "__main__":

@@ -443,6 +443,11 @@ impl Shell {
         }
     }
 
+    /// Whether that terminal has the menu bar, the status line and pictures, as the device's own screen does.
+    pub fn set_dressed(&mut self, dressed: bool) {
+        self.port.borrow_mut().dressed = dressed;
+    }
+
     /// A command waits for an answer that only a person can give, and has to.
     pub fn is_asking(&self) -> bool {
         (self.answers.is_question() || self.is_reading()) && !self.port.borrow().optional

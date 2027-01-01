@@ -14,14 +14,22 @@ pub struct Press {
 
 /// Escape alone, if nothing follows so soon.
 const ALONE_US: u64 = 50_000;
-/// No sequence is longer.
+/// Parts of an answer may come further apart, over a slow line.
+const ANSWER_US: u64 = 400_000;
+/// No sequence is longer, and no answer of a terminal.
 const LONGEST: usize = 24;
+const LONGEST_ANSWER: usize = 300;
+/// More answers than questions nobody needs.
+const MOST_ANSWERS: usize = 16;
 
 /// Bytes come in pieces of any size.
 #[derive(Default)]
 pub struct Decoder {
     /// Another computer has the keys: every one of them means something, also those the shell doesn't know.
     pub raw: bool,
+    /// The terminal was asked something: what looks like an answer is no key, and waits in `answers`.
+    pub asks: bool,
+    pub answers: Vec<Vec<u8>>,
     /// What isn't complete.
     begun: Vec<u8>,
     since: u64,
@@ -40,7 +48,10 @@ impl Decoder {
             self.begun.push(b);
             self.since = now;
             while let Some((used, press)) = self.next() {
-                self.begun.drain(..used);
+                let bytes: Vec<u8> = self.begun.drain(..used).collect();
+                if self.asks && press.is_none() && bytes[0] == 0x1B && self.answers.len() < MOST_ANSWERS {
+                    self.answers.push(bytes);
+                }
                 out.extend(press);
             }
         }
@@ -49,11 +60,20 @@ impl Decoder {
 
     /// Call now and then: an Escape that nothing follows.
     pub fn time(&mut self, now: u64) -> Option<Press> {
-        if self.begun[..] == *b"\x1b" && now >= self.since + ALONE_US {
+        if self.begun[..] == *b"\x1b" && now >= self.since + if self.asks { ANSWER_US } else { ALONE_US } {
             self.begun.clear();
             return Some(plain(Key::Escape));
         }
         None
+    }
+
+    /// From now on everything is a key again.
+    pub fn stop_asking(&mut self) -> Vec<Vec<u8>> {
+        self.asks = false;
+        if matches!(self.begun[..], [0x1B, b'P' | b'_' | b']', ..]) {
+            self.begun.clear();
+        }
+        core::mem::take(&mut self.answers)
     }
 
     /// How many bytes a key took. `None`: it isn't complete.
@@ -87,7 +107,13 @@ impl Decoder {
 
     fn sequence(&self) -> Option<(usize, Option<Press>)> {
         let all = &self.begun;
+        let longest = if self.asks { LONGEST_ANSWER } else { LONGEST };
         match *all.get(1)? {
+            // Words of any length, up to ESC \ or a bell.
+            b'P' | b'_' | b']' if self.asks => {
+                let is_whole = all.ends_with(b"\x1b\\") && all.len() > 3 || all.ends_with(b"\x07");
+                return (is_whole || all.len() > longest).then_some((all.len(), None));
+            }
             b'[' | b'O' => (),
             b' '..=0x7E | 0x80.. if self.raw => {
                 let (used, press) = Self::letter(&all[1..])?;
@@ -102,7 +128,7 @@ impl Decoder {
             _ => return Some((1, Some(plain(Key::Escape)))),
         }
         let Some(end) = all[2..].iter().position(|b| (0x40..=0x7E).contains(b)).map(|i| i + 2) else {
-            return (all.len() > LONGEST).then_some((all.len(), None));
+            return (all.len() > longest).then_some((all.len(), None));
         };
         let mut numbers = vec![0u32; 1];
         for b in &all[2..end] {
@@ -180,6 +206,28 @@ mod tests {
         assert_eq!(all(b"\x1b[2~\x08\x1c\x1d\x1e\x1f\0"), [Key::Insert, Key::Ctrl('h'), Key::Ctrl('\\'), Key::Ctrl(']'), Key::Ctrl('^'), Key::Ctrl('_'), Key::Ctrl(' ')]);
         assert_eq!(all("\x1bb\x1bü\x1b\x1b[A\r".as_bytes()), [Key::Alt('b'), Key::Alt('ü'), Key::Escape, Key::Up { shift: false }, Key::Enter]);
         assert_eq!(raw(b"\x1b[1;6P\x1b[1;3C"), [Press { shift: true, ctrl: true, ..plain(Key::F(1)) }, Press { alt: true, ..plain(Key::Right { word: true }) }]);
+    }
+
+    #[test]
+    fn answers_are_no_keys() {
+        let all = b"a\x1bP>|kitty(0.46.0)\x1b\\b\x1bP1$r0;48:2:1:2:3m\x1b\\\x1b[?2026;2$y\x1b_Gi=31;OK\x1b\\\x1b[A\x1b[?65;1;2;4;6;9;15;16;17;18;21;22;28;29cx";
+        for piece in [1, 3, 1000] {
+            let mut d = Decoder { asks: true, ..Decoder::default() };
+            let typed: Vec<Press> = all.chunks(piece).flat_map(|b| d.feed(b, 0)).collect();
+            assert_eq!(typed, [Key::Char('a'), Key::Char('b'), Key::Up { shift: false }, Key::Char('x')].map(plain));
+            let answers = d.stop_asking();
+            assert!(answers.len() == 5 && answers[0].ends_with(b"0)\x1b\\") && crate::ask::is_last(&answers[4]), "{answers:?}");
+            assert!(crate::ask::read("xterm-kitty", &answers).is_some_and(|p| p.pictures && p.together));
+        }
+        // One that never ends, and far too many.
+        let mut d = Decoder { asks: true, ..Decoder::default() };
+        assert!(d.feed(&[b"\x1bP".as_slice(), &[b'1'; 200]].concat(), 0).is_empty());
+        assert!(d.stop_asking().is_empty() && d.feed(b"k", 0) == [plain(Key::Char('k'))]);
+        d.asks = true;
+        d.feed(&b"\x1b[?1c".repeat(100), 0);
+        assert_eq!(d.stop_asking().len(), MOST_ANSWERS);
+        // Nobody asked.
+        assert_eq!(Decoder::default().feed(b"\x1bPx", 0), [plain(Key::Escape), plain(Key::Char('P')), plain(Key::Char('x'))]);
     }
 
     #[test]

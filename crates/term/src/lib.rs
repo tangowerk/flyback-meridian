@@ -22,11 +22,12 @@ mod strip;
 pub use cells::Faces;
 /// The wide letters, for others that write over a picture.
 pub use font::{DOTS, index as letter, wide as letters};
+pub use foot::{Row as StatusRow, SONG_BAR, arrange as status_row};
 pub use frame::Hit;
 pub use geometry::Geometry;
 pub use pointer::{Image, image as pointer};
 pub use screen::Screen;
-pub use strip::{Strip, depth, menu_place};
+pub use strip::{MENU, Row as BarRow, Strip, arrange as bar_row, depth, menu_place};
 
 use flyback_home::Ink;
 

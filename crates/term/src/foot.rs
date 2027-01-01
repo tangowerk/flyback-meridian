@@ -9,7 +9,7 @@ use flyback_home::{Ink, Playing, Status, StatusSpot};
 /// Letters between two things.
 const GAP: usize = 3;
 /// Columns of the bar that says how far a song is.
-const SONG_BAR: usize = 10;
+pub const SONG_BAR: usize = 10;
 /// A title is cut off down to this before something else goes, and the folder.
 const TITLE: usize = 10;
 const FOLDER: usize = 14;
@@ -28,13 +28,13 @@ pub struct Foot {
 
 /// Where everything is, in letters from the left margin.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Row {
-    folder: String,
+pub struct Row {
+    pub folder: String,
     /// Where the song is, its title, and whether there is room for its bar.
-    song: Option<(usize, String, bool)>,
+    pub song: Option<(usize, String, bool)>,
     /// The notes that fit, each with its place.
-    notes: Vec<(usize, String)>,
-    clock: usize,
+    pub notes: Vec<(usize, String)>,
+    pub clock: usize,
 }
 
 fn cut(text: &str, width: usize) -> String {
@@ -65,7 +65,7 @@ fn short(path: &str, width: usize) -> String {
 
 /// Everything that there is room for. What goes first when there isn't: a long title is cut off, the song's bar goes, a long path is made short, then
 /// the title again, the notes from the last one on, and the title. The folder and the clock stay.
-fn arrange(s: &Status, columns: usize) -> Row {
+pub fn arrange(s: &Status, columns: usize) -> Row {
     let count = |t: &str| t.chars().count();
     let (clock, song) = (count(&s.clock), s.playing.as_ref());
     let mut row = Row { clock: columns - clock.min(columns), ..Row::default() };

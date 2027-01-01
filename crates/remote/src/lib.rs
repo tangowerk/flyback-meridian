@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+mod ask;
 mod caller;
 #[cfg(test)]
 #[path = "../../shell/tests/common/mod.rs"]
@@ -17,6 +18,7 @@ pub mod keys;
 mod line;
 mod queue;
 #[doc(hidden)]
+mod pictures;
 pub mod shares;
 mod store;
 mod terminal;
@@ -45,6 +47,9 @@ pub const LINES: usize = 4;
 const LATE_US: u64 = 30_000_000;
 /// Least time between two pictures of the transcript.
 const PICTURE_US: u64 = 25_000;
+/// So long the first one waits for the answers of the terminal. Later ones count, too, but by then it is there without them.
+const WAITS_US: u64 = 300_000;
+const ANSWERS_US: u64 = 3_000_000;
 /// So long the shell may wait for somebody's answer before a line that has to wait for that, too, is sent back.
 const ASKED_US: u64 = 1_000_000;
 
@@ -73,6 +78,8 @@ struct Terminal {
     /// Version of the transcript and size of what is shown, and when that was.
     shown: Option<(u32, (usize, usize))>,
     at: u64,
+    /// When it was asked what it can do, or would have been.
+    asked: Option<u64>,
 }
 
 #[derive(Default)]
@@ -224,6 +231,8 @@ impl Remote {
         }
         shell.set_apart(self.is_apart());
         shell.set_terminal(self.size());
+        let size = self.size();
+        shell.set_dressed(self.terminal.as_ref().zip(size).is_some_and(|(t, size)| t.view.is_dressed(size)));
     }
 
     /// The files of those who want them, once in every turn. `world` is one of its own again, and guards what nobody may change.
@@ -336,13 +345,10 @@ impl Remote {
     }
 
     fn dismiss(&mut self, i: usize, why: &str) {
-        let shown = self.terminal.as_ref().is_some_and(|t| t.line == i);
-        if shown {
-            self.terminal = None;
-        }
+        let shown = self.terminal.take_if(|t| t.line == i);
         if let Some(line) = &mut self.lines[i] {
-            if shown {
-                line.say(view::LEAVE.as_bytes());
+            if let Some(mut t) = shown {
+                line.say(t.view.leave().as_bytes());
             }
             line.say(why.as_bytes());
             line.say(b"\r\n");
@@ -367,7 +373,7 @@ impl Remote {
                 }
             }
             self.used = true;
-            self.terminal = Some(Terminal { line: i, decoder: Decoder::default(), view: View::default(), shown: None, at: 0 });
+            self.terminal = Some(Terminal { line: i, decoder: Decoder::default(), view: View::default(), shown: None, at: 0, asked: None });
         }
     }
 
@@ -439,6 +445,13 @@ impl Remote {
         };
         let input = core::mem::take(&mut line.input);
         t.decoder.raw = shell.is_calling();
+        if t.asked.is_none() {
+            t.asked = Some(now);
+            if ask::may_be_asked(&line.term) {
+                line.say(t.view.greet().as_bytes());
+                t.decoder.asks = true;
+            }
+        }
         let mut presses = t.decoder.feed(&input, now);
         presses.extend(t.decoder.time(now));
         let mut leaves = false;
@@ -463,18 +476,31 @@ impl Remote {
             }
         }
         if leaves {
-            line.say(view::LEAVE.as_bytes());
+            line.say(t.view.leave().as_bytes());
             line.end(0);
             self.terminal = None;
             return;
         }
+        if t.decoder.asks {
+            let since = now.saturating_sub(t.asked.unwrap_or(now));
+            if t.decoder.answers.last().is_some_and(|a| ask::is_last(a)) || since >= ANSWERS_US {
+                if let Some(powers) = ask::read(&line.term, &t.decoder.stop_asking()) {
+                    t.view.dress(powers);
+                }
+            } else if since < WAITS_US {
+                return;
+            }
+        }
         let new = Some((shell.transcript().version, line.size));
         // One picture at a time is on its way.
-        if t.shown != new && now >= t.at + PICTURE_US && line.is_quiet()
-            && let Some(picture) = t.view.show(shell.transcript(), line.size, columns.min(line.size.0))
-        {
-            line.say(picture.as_bytes());
+        if !line.is_quiet() {
+            return;
+        }
+        if (t.shown != new || t.view.is_stale(shell.transcript())) && now >= t.at + PICTURE_US {
+            line.say(t.view.show(shell.transcript(), line.size, columns.min(line.size.0)).as_bytes());
             (t.shown, t.at) = (new, now);
+        } else if let Some(more) = t.view.more() {
+            line.say(more.as_bytes());
         }
     }
 }

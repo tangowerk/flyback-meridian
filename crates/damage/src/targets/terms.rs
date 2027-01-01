@@ -193,7 +193,7 @@ fn cell(data: &[u8]) {
         all.push(flyback_home::Cell { letter, ink, paper, underline: more & 1 != 0, blink: more & 2 != 0 });
     }
     let letters = [Letters::Ansi, Letters::Petscii, Letters::Topaz][how as usize % 3];
-    let cells = Cells { columns, rows, cells: all, colours: vec![0xFF_FFFF, 0xFF], border: 7, letters, cursor: Some((how as usize, how as usize)), status: Vec::new(), open: how & 8 != 0 };
+    let cells = Cells { columns, rows, cells: all, colours: vec![0xFF_FFFF, 0xFF], border: 7, letters, cursor: Some((how as usize, how as usize)), status: Vec::new(), open: how & 8 != 0, photo: None };
     let mut t = Transcript::default();
     t.blocks.push(Block { parts: vec![Part::Cells(std::sync::Arc::new(cells))], ..Default::default() });
     for (_, mode) in flyback_proto::Mode::PRESETS.into_iter().skip(how as usize / 64).step_by(4) {

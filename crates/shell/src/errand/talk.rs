@@ -1,8 +1,8 @@
 //! What the shell and its commands outside of the kernel say to each other: `Say`, and as the answer `Hear`.
 
 use super::{Favour, pack::{Bytes, Pack, Raw, enums, structs}};
-use alloc::{string::String, vec::Vec};
-use flyback_home::{Cell, Cells, Entry, Fault, Ink, Letters, Line, Link, News, SocketAddrV4, Span, Stage, Way, Why, Zone};
+use alloc::{string::String, sync::Arc, vec::Vec};
+use flyback_home::{Cell, Cells, Entry, Fault, Ink, Letters, Line, Link, News, Photo, SocketAddrV4, Span, Stage, Way, Why, Zone};
 use flyback_tty::{Held, Key, Mouse, MouseAct, MouseButton};
 
 /// Of a file, or for the network, at a time.
@@ -157,6 +157,7 @@ pub struct Hear {
     pub asleep: bool,
     pub screen: usize,
     pub terminal: Option<(usize, usize)>,
+    pub dressed: bool,
     pub did: Vec<Did>,
     pub line: Option<String>,
     pub answer: Option<usize>,
@@ -182,9 +183,9 @@ structs! {
     Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone }
     State { reading, secret, awake, open, call, failure, has_read, unfinished, farewell }
     Say { tells, state, ask, step }
-    Hear { now, time, asleep, screen, terminal, did, line, answer, reply }
+    Hear { now, time, asleep, screen, terminal, dressed, did, line, answer, reply }
     Cell { letter, ink, paper, underline, blink }
-    Cells { columns, rows, cells, colours, border, letters, cursor, status, open }
+    Cells { columns, rows, cells, colours, border, letters, cursor, status, open, photo }
     Span { ink, text }
     Link { address, prefix, router, names, mac }
     Held { shift, ctrl, alt }
@@ -214,6 +215,20 @@ enums! {
     Way { 0 Tcp(a); 1 Listen(a); 2 Udp(a); 3 Tls { to, host }; 4 Private { to, host }; 5 Trust { to, host }; }
     Stage { 0 Opening; 1 Open(a); 2 Ended(a); 3 Failed(a); }
     Why { 0 Hops; 1 NoHost; 2 NoPort; 3 Other(a, b); }
+}
+
+/// Its dots at once, as there are many.
+impl Pack for Arc<Photo> {
+    fn put(&self, out: &mut Vec<u8>) {
+        (self.left, self.columns, self.width).put(out);
+        (self.height, self.halves.clone()).put(out);
+        Raw(self.dots.clone()).put(out);
+    }
+
+    fn get(from: &mut Bytes) -> Option<Self> {
+        let ((left, columns, width), (height, halves), dots) = (<(_, _, _)>::get(from)?, <(_, _)>::get(from)?, Raw::get(from)?);
+        Some(Arc::new(Photo { left, columns, width, height, halves, dots: dots.0 }))
+    }
 }
 
 impl Pack for News {
