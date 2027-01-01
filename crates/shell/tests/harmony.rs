@@ -68,6 +68,7 @@ fn at(command: &str) -> At {
         "cat" | "cp" | "mv" | "mkdir" | "rmdir" | "touch" | "mkdisk" | "hdimage" | "unzip" | "zip" | "gzip" | "gunzip" | "zcat" | "tar" | "cpio" | "find" | "vi" | "pwd" => FILES,
         "du" | "df" | "tree" | "stat" | "file" | "free" | "hostname" | "cal" | "date" | "history" | "man" | "which" | "type" => TELLS,
         "intro" => Typed("a toy"),
+        "floppy" => Typed("its drives are at a device that few have, and their disks are easily lost: whoever types a name has thought of it"),
         "screen" | "press" => Typed("what Stan sees and presses, for somebody who has asked him"),
         "saver" => Page(Sheet::Saver),
         "sound" => Typed("plays each of them by its name; the page plays one when it is set"),

@@ -523,6 +523,10 @@ impl Fake {
         String::from_utf8_lossy(&self.nodes.get(&key(path)).unwrap_or_else(|| panic!("no {path}")).data).into_owned()
     }
 
+    pub fn bytes(&self, path: &str) -> Vec<u8> {
+        self.nodes.get(&key(path)).unwrap_or_else(|| panic!("no {path}")).data.clone()
+    }
+
     pub fn has(&self, path: &str) -> bool {
         self.nodes.contains_key(&key(path))
     }

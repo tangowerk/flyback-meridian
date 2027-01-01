@@ -13,6 +13,7 @@ flyback-catalog = { path = "../catalog" }
 flyback-classic = { path = "../classic" }
 flyback-control = { path = "../control" }
 flyback-files = { path = "../files" }
+flyback-floppy = { path = "../floppy" }
 flyback-games = { path = "../games" }
 flyback-home = { path = "../home" }
 flyback-modem = { path = "../modem" }

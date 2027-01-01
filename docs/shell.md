@@ -95,6 +95,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
 | `mkdisk -n Games save.adf`, `mkdisk -s 20M work.hdf` | an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. Or a hard disk: `.hdf` [for the Amiga](games.md#the-amiga), `.img` [for the Macintosh](games.md#the-macintosh) |
 | `hdimage cave.zip`, `hdimage -r play -s 100M folder my.img` | makes a hard disk for the PC from a DOS game in a folder or .zip: with DOS from the image in `/roms/pc` (or `-d dos.img`, FAT16), and it starts the game by itself; if several programs could, it asks. `-r` names the program for that, `-s` the size. Without a name it is `/games/pc/cave.img`. Long names are shortened as DOS wants them, and it tells which |
+| `floppy read game.adf`, `floppy write game.adf`, `floppy` | [real floppy disks](floppy.md) in drives at a Greaseweazle: into a file, from a file (it asks each time, and everything on the disk is gone then), and what is there |
 | `unzip a.zip`, `unzip -l a.zip` | takes all files out of a .zip, or lists them; `unzip a.zip disk.img -d games/pc` only this one, and to there. It asks before it replaces something |
 | `zip saves.zip /saves` | packs files and folders into a new .zip |
 | `tar czf saves.tgz /saves`, `tar xf saves.tgz -C /home`, `tar tf saves.tgz` | the same with a .tar, which other systems like: makes it, takes it apart, lists it; `z` packs it with gzip. It works through a pipe, too: `ssh kim@pc cat a.tgz \| tar xz`. Links and names that a card can't have are left out, and told |
@@ -193,12 +194,12 @@ A game that was started has a line in the shell that says what became of it: it 
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
 states are in `/c64/states`, and `run` starts one from there.
 
-A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `cpio`, `art`, `get`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, `ask`, the player of [text adventures](stories.md), and what `curl` and `wget` do with `ftp://`. Nothing about them is different, and nobody is asked for
+A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `cpio`, `art`, `get`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, [`floppy`](floppy.md), `ask`, the player of [text adventures](stories.md), and what `curl` and `wget` do with `ftp://`. Nothing about them is different, and nobody is asked for
 anything. The file comes with the image and with updates, and belongs to its kernel: if it is missing, or is another one, they say so, and all else works.
 They run as [programs](tools.md) do, so they need what those need. On a Pi with 1 GB there is no memory for them while a [recording](record.md) runs: `ed: a recording has the memory for programs`. Beside eight
 other programs there is no room for one more: `ed: too many programs run already`. Stop the recording, or one of the others, and type it again.
 
-What comes from a server can't do more than these commands need. `ed` only writes files that you name, `patch` only those that you name or that are in its folder, `cpio` only what is below the folder it works in. What Flyback starts by itself (`autoexec.sh`, `bin`) and
+What comes from a server can't do more than these commands need. `ed` only writes files that you name, `patch` only those that you name or that are in its folder, `floppy` only the one that you name, `cpio` only what is below the folder it works in. What Flyback starts by itself (`autoexec.sh`, `bin`) and
 what games and apps keep (`/saves`, for example) is only open to `patch`, `cpio`, `gopher`, `gemini`, `news` and `ftp` if you name it or are in that folder. And if a server out there leads to a device in your own network, Flyback asks before it goes there.
 
 ## Network

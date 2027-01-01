@@ -140,7 +140,7 @@ impl Wire {
 pub struct Told(Rc<RefCell<VecDeque<Batch>>>);
 
 impl Told {
-    fn say(&self, words: impl Into<String>) {
+    pub fn say(&self, words: impl Into<String>) {
         self.0.borrow_mut().push_back(Batch::Things(vec![Thing::Row(text::line(Ink::Normal, words), None)]));
     }
 

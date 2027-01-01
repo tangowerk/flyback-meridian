@@ -257,7 +257,7 @@ enums! {
     MouseButton { 0 Left; 1 Middle; 2 Right; }
     MouseAct { 0 Down(a); 1 Up(a); 2 Move(a); 3 Wheel { up }; }
     // Those that no command has here are nothing (`_`).
-    Way { 0 Tcp(a); 1 Listen(a); 2 Udp(a); 3 Tls { to, host }; 4 Private { to, host }; 5 Trust { to, host }; }
+    Way { 0 Tcp(a); 1 Listen(a); 2 Udp(a); 3 Tls { to, host }; 4 Private { to, host }; 5 Trust { to, host }; 6 Floppy; }
     Stage { 0 Opening; 1 Open(a); 2 Ended(a); 3 Failed(a); }
     Why { 0 Hops; 1 NoHost; 2 NoPort; 3 Other(a, b); }
 }

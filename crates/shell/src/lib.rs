@@ -46,6 +46,7 @@ mod fetch;
 mod get;
 mod filters;
 mod fit;
+mod floppy;
 mod format;
 mod ftp;
 mod gemini;

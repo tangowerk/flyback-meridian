@@ -38,6 +38,8 @@ pub const NEWS: &str = "/home/news.txt";
 pub const NEWS_READ: &str = "/home/.newsrc";
 pub const NEWS_DRAFT: &str = "/home/article.txt";
 pub const IRC: &str = "/home/irc.txt";
+/// Which drives are at the Greaseweazle: `a 3.5hd`.
+pub const FLOPPY: &str = "/home/floppy.txt";
 /// Where else programs are looked for.
 pub const SOURCES: &str = "/home/sources.txt";
 /// An address in the network that somebody has set, and a name. Without it both are as config.txt and the network say.
