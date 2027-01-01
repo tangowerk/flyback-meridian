@@ -127,6 +127,7 @@ async fn choose(ctx: &Ctx) -> Res<String> {
 async fn join(ctx: &Ctx, name: String) -> Res<Vec<String>> {
     let wanted = name.clone();
     let kept = air(ctx, move |w| w.kept.iter().find(|k| k.name == wanted).cloned()).await;
+    let is_kept = kept.is_some();
     let to = match kept {
         Some(kept) => {
             start(ctx).await?;
@@ -145,7 +146,8 @@ async fn join(ctx: &Ctx, name: String) -> Res<Vec<String>> {
             break;
         }
         if let Some((_, why)) = why.filter(|(of, _)| *of == name) {
-            return Err(format!("wifi: {name}: {why}"));
+            let how = if is_kept && !to.password.is_empty() { format!(". It was the password that is kept: wifi remove {name} forgets it, and wifi join asks for the new one") } else { String::new() };
+            return Err(format!("wifi: {name}: {why}{how}"));
         }
         if ctx.port.borrow().now > end {
             return Err(format!("wifi: {name}: it doesn't answer"));
