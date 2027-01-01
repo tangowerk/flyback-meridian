@@ -499,6 +499,7 @@ dependencies = [
  "flyback-update",
  "flyback-usb",
  "flyback-web",
+ "flyback-wifi",
  "flyback-zip",
  "poly1305",
  "sha2",
@@ -970,6 +971,10 @@ dependencies = [
 
 [[package]]
 name = "flyback-web"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-wifi"
 version = "0.3.0"
 
 [[package]]
