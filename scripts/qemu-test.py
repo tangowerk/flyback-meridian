@@ -5211,10 +5211,16 @@ def md(turn, qmp_path, wait, port):
     ask("start|/games/md/Nothing.gen", 'Err(Other("too short for a cartridge"))')
     ask(f"start|{probe}", 'Ok("done")')
     sees("the probe", has())
-    screenshot(qmp_path, "qemu-md")
-    _, size, _, data = (ROOT / "target/qemu-md.ppm").read_bytes().split(b"\n", 3)
-    colours = {bytes(data[i:i + 3]) for i in range(0, len(data) - 2, 3)}
-    assert {b"\xff\0\0", b"\0\xff\0", b"\0\0\xff", b"\xff\xff\xff"} <= colours, f"{size}: {len(colours)} colours"
+    # The memory looks like this before the program has begun, too: only its picture tells.
+    end = time.monotonic() + 60
+    while True:
+        screenshot(qmp_path, "qemu-md")
+        _, size, _, data = (ROOT / "target/qemu-md.ppm").read_bytes().split(b"\n", 3)
+        colours = {bytes(data[i:i + 3]) for i in range(0, len(data) - 2, 3)}
+        if {b"\xff\0\0", b"\0\xff\0", b"\0\0\xff", b"\xff\xff\xff"} <= colours:
+            break
+        assert time.monotonic() < end, f"{size}: {len(colours)} colours"
+        time.sleep(0.3)
     press("^a")
     sees("the lowest button is B", has(0x10))
     press("^right")
