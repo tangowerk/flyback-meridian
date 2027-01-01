@@ -6055,6 +6055,30 @@ def player(again, qmp_path, wait, port):
     until_said("read|/player/video/view", 'Ok("1 \\"1')
     time.sleep(1)
     screenshot(qmp_path, "qemu-player")
+    # Behind the shell it goes on, until somebody wants it quiet.
+    def now(paused):
+        """Where it is, in seconds."""
+        want = f'Ok("Some(Playing {{ title: \\"Three Voices\\", paused: {str(paused).lower()}, at: '
+        until_said("playing|", want)
+        return int(wait.log().rsplit(want, 1)[1].split(",")[0])
+
+    press("=29+e3")
+    before = now(False)
+    time.sleep(4)
+    assert now(False) > before, "it stands still behind the shell"
+    screenshot(qmp_path, "qemu-player-shell")
+    ask("pause|", 'Ok("done")')
+    before = now(True)
+    time.sleep(3)
+    assert now(True) == before, "it isn't paused"
+    ask("pause|", 'Ok("done")')
+    now(False)
+    # Typed, that is another way, and the app doesn't know of it.
+    press(*typed("freeze"), ENTER)
+    now(True)
+    until_said("read|/player/song/paused", 'Ok("1 \\"0')
+    press(*typed("go player"), ENTER)
+    until_said("playing|", 'Ok("None')
     press("=29")
     until_said("guest|", 'Ok("None')
     # Its state is still on its way to the card.

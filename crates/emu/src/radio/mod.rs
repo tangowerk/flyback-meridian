@@ -751,6 +751,11 @@ impl Values for Radio {
         &[
             Value::fixed("buffer", |r| (r.stream.seconds() * 1000.0) as u32),
             Value::fixed("gaps", |r| r.stream.gaps),
+            // As the player has it. Nobody knows when it ends.
+            Value::words("now", |r| {
+                let name = if r.desk.title.is_empty() { r.desk.station.as_ref().map_or("", |s| &s.name) } else { &r.desk.title };
+                format!("{} 0 0 {name}", r.desk.on as u8)
+            }),
             Value::new("on", 1, |r| r.desk.on as u32, |r, on| match r.desk.station.clone() {
                 Some(station) if on != 0 && !r.desk.on => r.switch_on(station),
                 _ if on == 0 => r.switch_off(),

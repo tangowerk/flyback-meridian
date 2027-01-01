@@ -10,6 +10,7 @@ mod lace;
 mod lag;
 mod later;
 mod rewind;
+mod song;
 mod tally;
 
 use crate::v3d::{Gpu, Progress as Drawn};
@@ -980,6 +981,7 @@ pub struct Play {
     mode: Option<Mode>,
     /// Somebody looks at something else; the TV set is free as soon as `before` is `None`.
     frozen: bool,
+    song: song::Song,
     /// Grows with every picture.
     frame: u32,
     /// A copy of the last picture for others.
@@ -1248,7 +1250,7 @@ impl Play {
             drive_sound: emu::DRIVE_SOUND_STANDARD,
             stage: Stage::Idle, id: 0, ids: 0, parked: Vec::new(), parks: false, anew: false, chord: false, quick: false, sinks: false, room: 0, wanted: None, beside: None, no_file: None, inside: None, from: None, game: None, title: String::new(), system: System::ALL[0], bench: None, picture: Shot::None, size: (0, 0), fit: Fit::default(), fresh: false, drawing: Drawing::None, drawn: (Shot::None, (0, 0)),
             pace: Pace::default(), rush: Rush::default(), before: None, hands: Hands::default(), layouts: Vec::new(), ahead: Ahead::default(), was_ahead: (0, false), goes_on: false, #[cfg(feature = "test-keys")] lag: Default::default(), turbo: None, failed: false, began: 0, loads: false, stats: Stats::default(), memory: Memory::default(),
-            mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
+            mode: None, frozen: false, song: song::Song::default(), frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
             granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: flyback_app::Layout::German, idle: 0, counts: None, words: None, gifts: gifts::Gifts::default(),
@@ -1322,7 +1324,7 @@ impl Play {
 
     /// All open games, the one in front first and then the one used last.
     pub fn opened(&self) -> impl Iterator<Item = Opened<'_>> {
-        let state = if self.silent { "hangs" } else if self.frozen { "frozen" } else { "running" };
+        let state = if self.silent { "hangs" } else if self.frozen && !self.plays_on() { "frozen" } else { "running" };
         let front = self.runs().then_some(Opened { id: self.id, title: &self.title, system: self.system, game: self.memory.game, whole: true, room: Some(self.room), state });
         front.into_iter().chain(self.parked.iter().rev().filter(|p| !p.closing).map(|p| Opened { id: p.id, title: &p.title, system: p.system, game: p.memory.game, whole: p.bench.is_some(), room: p.bench.as_ref().map(|b| b.room), state: if p.bench.is_some() { "frozen" } else { "stored" } }))
     }
@@ -1564,7 +1566,7 @@ impl Play {
     /// Whether somebody else than this module may ask something now. A picture that is due goes first, but every second time it waits.
     fn may_ask(&mut self) -> bool {
         self.fetch_answer();
-        let due = self.runs() && !self.frozen && !self.paused && self.pace.begins_within(ASKING_US, time::micros());
+        let due = self.runs() && !self.rests() && self.pace.begins_within(ASKING_US, time::micros());
         let may = (!due || self.granted) && self.spent < ASKING_US && cores::is_free();
         self.asked |= !may;
         may
@@ -2306,7 +2308,7 @@ impl Play {
     /// The network for the app in front, with an answer at once. Call in every turn.
     pub fn network(&mut self, net: &mut dyn Net, door: &mut Door) {
         let now = time::micros();
-        if !self.runs() || self.frozen {
+        if !self.runs() || self.frozen && !self.plays_on() {
             return self.calls.end(net, door);
         }
         self.calls.poll(net, door, &self.memory.caller, now);
@@ -2598,7 +2600,9 @@ impl Play {
         self.hands.begin(keys);
         self.drawing = Drawing::None;
         self.pace.start(display.count());
-        audio.begin();
+        if !core::mem::take(&mut self.song.heard) {
+            audio.begin();
+        }
     }
 
     /// Call in every turn of the main loop. `paused`: somebody is in the menu.
@@ -2618,7 +2622,8 @@ impl Play {
         if self.frozen || self.is_shell_in_front() {
             self.parked.iter_mut().for_each(|p| p.sunk = false);
         }
-        shelf.careful = self.runs() && !self.frozen;
+        audio.is_taken = self.plays_on();
+        shelf.careful = self.runs() && (!self.frozen || audio.is_taken);
         crate::sd::be_careful(shelf.careful);
         // First, so that nothing below meets a machine that has just crashed.
         if cores::has_failed() {
@@ -2815,7 +2820,8 @@ impl Play {
                     #[cfg(feature = "test-keys")]
                     self.lag.pressed(self.hands.down[0], display.count());
                 }
-                let paused = paused || self.frozen;
+                self.follow_song();
+                let paused = if self.frozen { self.rests() } else { paused };
                 let passed = self.pace.follow(clock(display), paused);
                 self.stats.late += passed.is_late as u32;
                 self.watch(passed, paused);
@@ -2852,7 +2858,8 @@ impl Play {
                     self.pace.begin(self.is_even());
                     self.idle = 0;
                     let binds = self.buttons().now(self.system);
-                    let (input, turbo, together) = self.hands.input(self.system, &binds);
+                    // Behind the shell the keys are somebody else's.
+                    let (input, turbo, together) = if self.frozen { Default::default() } else { self.hands.input(self.system, &binds) };
                     (bench.input, bench.rate) = (input, self.pace.rate(SAMPLE_RATE));
                     #[cfg(feature = "test-keys")]
                     self.lag.given(self.frame);

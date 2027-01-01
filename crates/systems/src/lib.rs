@@ -783,6 +783,16 @@ impl System {
         self.about().app && !self.about().alone
     }
 
+    /// What can be heard of it goes on behind the shell: the value in its folder that says what that is, the one that stops it, and what is written there
+    /// so that it goes on.
+    pub fn plays_on(self) -> Option<(&'static str, &'static str, bool)> {
+        match self {
+            Self::Player => Some(("song/now", "song/paused", false)),
+            Self::Radio => Some(("radio/now", "radio/on", true)),
+            _ => None,
+        }
+    }
+
     /// It had the key with the window itself, as the Amiga key or Command, and gets it but for Flyback's own hotkeys.
     pub fn has_super(self) -> bool {
         matches!(self, Self::Amiga | Self::Mac)

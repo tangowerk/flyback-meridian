@@ -15,7 +15,7 @@ Only a mouse pushed on at the upper edge calls the bar over a game: there the pi
 | *Flyback* | about, help, sound with test tones, what the controllers send, Bluetooth, USB disks, the network with its shares, the system (mode at the start, output, processor, keyboard, time zone, the kernel before), diagnostics, a lag test, whether `autoexec.sh` runs, restart, switch off |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line, and *Letters* to type with a controller |
-| *View* | 40 or 80 columns, pulling the picture down, mode, [geometry](#place-and-size), with a PC's picture on the screen also *PC picture*, effects, test images, the [overlay](#the-overlay), whether a new mode is told, the [screen saver](#screen-savers) |
+| *View* | 40 or 80 columns, pulling the picture down, mode, [geometry](#place-and-size), with a PC's picture on the screen also *PC picture*, effects, test images, the [overlay](#the-overlay), whether a new mode is told, the [status line](shell.md#the-status-line), the [screen saver](#screen-savers) |
 | *Apps* | games, files in [two panes](shell.md#in-two-panes), apps, a list of whom to call (`dial`), pictures from a PC, which apps may use the network, what is open: to go on with it or to end it |
 | the program in front | go on, to the shell, states, back and fast forward, disks, its settings, its controller, joystick port, reset, end |
 
