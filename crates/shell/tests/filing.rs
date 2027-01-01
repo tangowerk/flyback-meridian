@@ -112,6 +112,15 @@ fn it_is_set_and_comes_back() {
     assert_eq!(c.file(), by_hand.replace("volume 41\n", "volume 41\nletters large\n"));
 }
 
+/// The example in docs/shell.md.
+#[test]
+fn as_the_docs_say() {
+    let mut a = Device::start(Settings::default(), Some(b"alias ll='ls -l'\nrun ringlet\n"));
+    a.types("volume 40; keyboard us");
+    let example = format!("```sh\n{}```", a.file());
+    assert!(include_str!("../../../docs/shell.md").contains(&example), "{example}");
+}
+
 #[test]
 fn a_file_of_its_own_if_there_is_none() {
     let mut a = Device::start(Settings::default(), None);

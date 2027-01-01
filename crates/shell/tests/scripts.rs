@@ -595,6 +595,8 @@ fn scripts_of_the_docs() {
     let mut d = Desk::new(Fake::new(), "/", 80);
     d.world.put("/home/bin", Kind::Folder, b"");
     let scripts = docs.split("```sh\n# ").skip(1).map(|s| s.split("```").next().unwrap().split_once('\n').unwrap());
+    // What the menu writes is in tests/filing.rs.
+    let scripts = scripts.filter(|(name, _)| !name.starts_with("---"));
     let mut names = Vec::new();
     for (name, text) in scripts {
         d.world.put(&format!("/home/bin/{name}"), Kind::File, text.as_bytes());
