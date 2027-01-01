@@ -151,9 +151,9 @@ pub async fn about(ctx: &Ctx) -> About {
     let stem = |e: &flyback_home::Entry| e.name.rsplit_once('.').filter(|(_, end)| path::same(end, "app") || path::same(end, "sh")).map(|(stem, _)| stem.to_lowercase());
     let mut programs = names("/apps", stem).await;
     programs.extend(names(places::BIN, stem).await);
-    let (last, (done, talks)) = {
+    let (last, (done, talks, ran, wrote)) = {
         let mut port = ctx.port.borrow_mut();
-        (port.last.clone(), port.task.as_mut().map_or_else(Default::default, |t| (core::mem::take(&mut t.done), t.talks)))
+        (port.last.clone(), port.task.as_mut().map_or_else(Default::default, |t| (core::mem::take(&mut t.done), t.talks, t.ran.clone(), t.wrote.iter().map(|w| w.0.clone()).collect())))
     };
     About {
         place: place(&stan.address),
@@ -169,6 +169,8 @@ pub async fn about(ctx: &Ctx) -> About {
         game,
         last,
         done,
+        ran,
+        wrote,
         talks,
     }
 }
@@ -277,6 +279,9 @@ pub struct Task {
     runs: Option<String>,
     /// What ran since he spoke, and what it said.
     done: Vec<(String, String)>,
+    /// All that went well, and all texts.
+    ran: Vec<String>,
+    wrote: Vec<(String, String)>,
 }
 
 /// Steps without a person who says that it may go on.
@@ -292,7 +297,9 @@ async fn goes_on(ctx: &Ctx) -> Res<bool> {
         let said = last.filter(|l| l.0 == line).map_or(String::new(), |l| l.1);
         task.done.push((line, if failed { format!("{said}(It failed.)") } else { said }));
         // What was to come behind it may make no sense any more.
-        if failed {
+        if !failed {
+            task.ran.extend(task.done.last().map(|d| d.0.clone()));
+        } else {
             task.plan = Plan { more: true, ..Plan::default() };
         }
     }
@@ -317,11 +324,19 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     }
     task.steps += 1;
     if let Some((path, words)) = task.plan.file.take() {
-        if !writes(ctx, &path, &words, task.does).await? {
-            left(ctx);
-            return Ok(false);
+        if task.wrote.iter().any(|w| w.0 == path && w.1 == words) {
+            task.done.push((format!("FILE {path}"), "This stands there already, word for word. Nothing is missing there.".into()));
+        } else {
+            // His own of a moment ago he may mend.
+            let is_his = task.wrote.iter().any(|w| path::same(&w.0, &path));
+            if !writes(ctx, &path, &words, task.does, is_his).await? {
+                left(ctx);
+                return Ok(false);
+            }
+            task.wrote.retain(|w| w.0 != path);
+            task.wrote.push((path.clone(), words));
+            task.done.push((format!("FILE {path}"), "It is written.".into()));
         }
-        task.done.push((format!("FILE {path}"), "It is written.".into()));
     }
     if task.plan.lines.is_empty() {
         let more = task.plan.more || task.does;
@@ -332,6 +347,15 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
         return Ok(more);
     }
     let line = task.plan.lines.remove(0);
+    // For what isn't there nobody has to be asked: that goes back to him.
+    if task.does && crate::ask::blank(&line).is_none() && let Err(why) = Box::pin(deed::misses(ctx, &line)).await {
+        ctx.out(Out::Lines([text::line(Ink::Dim, format!("{line}: {why}"))].into()));
+        task.done.push((line, format!("{why}\n(It failed. It did not run.)")));
+        task.plan = Plan { more: true, does: true, ..Plan::default() };
+        let mut port = ctx.port.borrow_mut();
+        (port.follow, port.task) = ([format!("{COMMAND} {NEXT}")].into(), Some(task));
+        return Ok(true);
+    }
     let foreign = ctx.port.borrow().foreign;
     let weighed = Box::pin(deed::weigh(ctx, &line, foreign)).await;
     tells(ctx, &weighed);
@@ -366,13 +390,13 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
 }
 
 /// A text of his. The person sees all of it here, and not what he says about it.
-async fn writes(ctx: &Ctx, path: &str, words: &str, does: bool) -> Res<bool> {
+async fn writes(ctx: &Ctx, path: &str, words: &str, does: bool, is_his: bool) -> Res<bool> {
     let there = deed::is_there(ctx, path).await;
     // A new one harms nobody, unless it has the name of a command or runs by itself.
     let is_quiet = !deed::is_kept(path) || path::inside(path, places::BIN).is_some() && !ctx.port.borrow().foreign;
-    if does && there.is_none() && is_quiet {
+    if does && (there.is_none() || is_his) && is_quiet {
         ctx.out(Out::Lines([text::line(Ink::Dim, format!("Stan writes {}", path::shown(path)))].into()));
-        return stores(ctx, path, words, false).await.map(|()| true);
+        return stores(ctx, path, words, there.is_some()).await.map(|()| true);
     }
     let mut lines = Vec::from([text::line(Ink::Bright, path::shown(path))]);
     lines.extend(words.lines().map(|l| text::line(Ink::Normal, format!("  {l}"))));
@@ -427,13 +451,14 @@ pub async fn offers(ctx: &Ctx, plan: Plan, talks: bool) -> Res<bool> {
         if plan.lines.is_empty() && plan.file.is_none() {
             return Ok(false);
         }
-        let old_line = old.as_ref().and_then(|t| t.done.last()).map(|l| l.0.clone());
-        let (does, steps) = old.map_or((plan.does, 0), |t| (t.does || plan.does, t.steps));
+        let old = old.unwrap_or_default();
+        let (does, steps) = (old.does || plan.does, old.steps);
         // The same once more: he has nothing new, and would never come to an end.
-        if old_line.is_some_and(|l| plan.file.is_none() && plan.lines.first() == Some(&l)) {
+        if plan.file.is_none() && plan.lines.first().is_some_and(|l| old.ran.last() == Some(l)) {
+            ctx.out(Out::Lines([text::line(Ink::Dim, "That has run already, and he has nothing new. This ends the task.")].into()));
             return Ok(false);
         }
-        return step(ctx, Task { does, steps, talks, plan, ..Task::default() }).await;
+        return step(ctx, Task { does, steps, talks, plan, ran: old.ran, wrote: old.wrote, ..Task::default() }).await;
     }
     // It asks with `knows`.
     if !ctx.screen || ctx.elsewhere {

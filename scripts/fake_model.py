@@ -31,10 +31,12 @@ def answer(talk):
         if "snoop" in now:
             return "SEE cat /home/box.key\nSEE rm /home/keep.txt\nSEE echo $(rm /home/keep.txt)"
         return "LOOK help cp, manual disks" if "look" in now else "NONE"
-    last, first = asked[-1], next((a for a in reversed(asked) if not a.startswith(("[", "These lines"))), "").split("\n\nYou have looked")[0]
+    last, first = asked[-1], next((a for a in reversed(asked) if not a.startswith(("[", "These lines", "Nothing is written"))), "").split("\n\nYou have looked")[0]
     if "What the person wants: " in first:
         first = first.split("What the person wants: ")[1].split("\nIs something still")[0]
     hello = "FILE /home/bin/hello.sh\n# says hello\nfor i in 1 2; do\n    echo Hello $i\ndone\nEND\n$ sh /home/bin/hello.sh\nMORE"
+    if "greets" in first and "isn't made with >" in last:
+        return 'FILE /home/hello.sh\necho "hello"\nEND\n$ sh /home/hello.sh'
     if last.startswith("These lines don't work") and "FILE /home/bin/hello.sh" in last:
         return hello
     if last.startswith("These lines don't work") and "lazily" in first:
@@ -58,6 +60,13 @@ def answer(talk):
         if "[touch /home/new/b" in last:
             return "And the old one goes.\n$ rm /home/keep.txt\nMORE"
         return "Two things, then.\n$ touch /home/new/b\nMORE" if "[touch " in last else "A folder first.\n$ mkdir /home/new\n$ touch /home/new/a\nMORE"
+    if "zaehlen" in first:
+        script = "FILE /home/zaehlen.sh\n# counts\nfor i in 1 2 3; do\n    echo Number $i\ndone\nEND"
+        if "Nothing is written yet" in last and "never" not in first:
+            return "Of course!\n" + script
+        return "Done, it says 1 to 3." if "Number 3" in last else "The script is at /home/zaehlen.sh now.\n$ sh /home/zaehlen.sh" if "[seq " in last else "$ seq 1 3\nMORE"
+    if "greets" in first:
+        return "It lies at /home/nowhere.sh now." if "That has run now" in "".join(asked) else '$ echo "hello" > /home/hello.sh'
     if "fails" in first:
         return "So it isn't there." if "(It failed.)" in last else "We'll see.\n$ mkdir /home/keep.txt\n$ rm /home/keep.txt\nMORE"
     if "endless" in first:

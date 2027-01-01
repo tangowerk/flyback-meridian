@@ -100,7 +100,9 @@ Flyback looks at each command before you see it: whether there is such a command
 
 A text or a script goes below `/home` or `/tmp` and has up to 150 lines. Flyback checks the commands in a script. If the file is there already you see all of the new one, and the question is *No* or *Write it*.
 
-Without somebody in front of it (`ask "..." | cat`, `ssh ADDRESS ask ...`) his commands and texts are only words.
+Without somebody in front of it (`ask "..." | cat`, `ssh ADDRESS ask ...`) his commands and texts are only words. That is on purpose: nobody is there to answer a question.
+
+Flyback doesn't take his word for a script. If one was asked for and none was written, he has to write it before he may say anything of it; a name that is taken gets a number behind it (`hello-2.sh`), unless the file itself is meant; a line that has run in this task already, or that wants a file that isn't there, goes back to him and not to the person; and a file that he names at the end and that isn't there is said to be missing.
 
 ## What goes where
 

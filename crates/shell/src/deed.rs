@@ -470,6 +470,9 @@ pub async fn misses(ctx: &Ctx, line: &str) -> Result<(), String> {
             }
             return Err(nothing(ctx, &name).await);
         }
+        // By its name alone it may be one of the person's own commands.
+        "sh" | "." if one.words.first().is_some_and(|w| !w.text.contains('/')) && matches!(ctx.look(&path::join(places::BIN, &one.words[0].text)).await, Ok(Some(_))) => return Ok(()),
+        "sh" | "." if one.flags.is_empty() => &one.words[..one.words.len().min(1)],
         // The last one is where it goes.
         "cp" | "mv" => &one.words[..one.words.len().saturating_sub(1)],
         "ls" | "cat" | "rm" | "cd" | "du" | "tree" | "less" | "stat" | "head" | "tail" | "unzip" | "file" => &one.words[..],

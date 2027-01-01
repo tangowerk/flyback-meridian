@@ -166,6 +166,53 @@ const ASKS: &str = " how wie womit wodurch what which who when where why is are 
 const FIRST: &str = " hey hallo hi hello stan ok okay bitte please und and so dann then also ja yes nein no mal ach oh na gut super danke thanks du ";
 const DOES: &str = " start run play launch open copy move write make create delete remove tidy show put set turn mute find search look count unpack pack rename stop eject mount starte start spiel spiele kopier kopiere verschieb verschiebe schreib schreibe mach mache leg lege lösch lösche räum räume zeig zeige stell stelle dreh drehe such suche zähl zähle pack packe benenn benenne stopp wirf öffne lade lad ";
 
+/// A text that the person wants to have on the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Text {
+    Script,
+    Other,
+}
+
+/// Whether somebody wants to have a script or another text written. A list of what is there is none.
+pub fn wants_a_text(question: &str) -> Option<Text> {
+    const SCRIPTS: &str = " skript skripte script scripts shellskript shellscript programm program progrämmchen progrämmle batch ";
+    const TEXTS: &str = " datei textdatei file textfile notiz note zettel einkaufsliste einkaufszettel merkzettel todo ";
+    const MAKES: &str = " schreib schreibe schreibst schreiben schreibt write writes mach mache machst machen make bau baue baust bauen build bastel bastle bastelst basteln erstell erstelle erstellst erstellen create leg lege legst anlegen generier generiere generate programmier programmiere programmierst code tipp tippe speicher save ";
+    // Something that is there may be meant.
+    const STARTS: &str = " starte start starten run an aus ausführen laufen führe lösch lösche delete rm lass zeig show ";
+    const SURELY: &str = " schreib schreibe schreibst schreiben schreibt write writes erstell erstelle erstellst erstellen create bau baue bauen build generier generiere generate programmier programmiere code neues neue new leg lege legst anlegen ";
+    // Only these ask for one without saying that it is to be written.
+    const WANTS: &str = " brauch brauche bräuchte need want will möchte hätte gib give ";
+    let has = |list: &str| words(question).any(|w| list.contains(&format!(" {w} ")));
+    if has(STARTS) && !has(SURELY) {
+        return None;
+    }
+    let is_script = has(SCRIPTS) || question.to_lowercase().split_whitespace().any(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).ends_with(".sh"));
+    match is_script {
+        // "A script, please, that ..." has no verb at all.
+        true => {
+            let named = words(question).find(|w| !FIRST.contains(&format!(" {w} ")) && !" ein eine einen noch a an one another kleines kurzes einfaches small short simple little ".contains(&format!(" {w} ")));
+            (has(MAKES) || has(WANTS) || named.is_some_and(|w| SCRIPTS.contains(&format!(" {w} ")))).then_some(Text::Script)
+        }
+        false => (has(MAKES) && has(TEXTS)).then_some(Text::Other),
+    }
+}
+
+/// Whether the one that is there is meant, and not a new one.
+pub fn wants_a_change(question: &str) -> bool {
+    words(question).any(|w| " ändere ändern änder überschreib überschreibe überschreiben ersetz ersetze ersetzen verbesser verbessere ergänz ergänze korrigier korrigiere reparier repariere change overwrite replace fix improve extend edit update ".contains(&format!(" {w} ")))
+}
+
+/// The form of a text, with one that nobody has asked for.
+pub fn form(text: Text, german: bool) -> &'static str {
+    match (text, german) {
+        (Text::Script, true) => "FILE /home/uhr.sh\n# sagt, wie spät es ist\necho \"Es ist $(date +%H:%M).\"\nEND\n$ sh /home/uhr.sh",
+        (Text::Script, false) => "FILE /home/clock.sh\n# tells the time\necho \"It is $(date +%H:%M).\"\nEND\n$ sh /home/clock.sh",
+        (Text::Other, true) => "FILE /home/pflanzen.txt\nMontag giessen\nFreitag umtopfen\nEND",
+        (Text::Other, false) => "FILE /home/plants.txt\nMonday water them\nFriday repot them\nEND",
+    }
+}
+
 /// Whether the person wants to write in an editor, and not have it written.
 pub fn wants_to_write(question: &str) -> bool {
     words(question).any(|w| " edit editor open öffne öffnen bearbeiten bearbeite ".contains(&format!(" {w} ")))
@@ -279,6 +326,19 @@ mod tests {
             assert!(!wants_it_done(text, false), "{text}");
         }
         assert!(wants_it_done("galaga", true) && !wants_it_done("galaga", false));
+    }
+
+    #[test]
+    fn who_wants_a_text() {
+        for text in ["schreib mir ein kleines skript, das zählt", "mach mir mal ein Script das die uhrzeit sagt", "ich brauche ein skript für backups", "can you write me a script?", "bau mir ein zaehlen.sh, das bis 5 zählt", "ich hätte gern ein hello world programm", "create hello.sh in my home", "ein kleines skript bitte, das alle texte auflistet", "a script that counts, please"] {
+            assert_eq!(wants_a_text(text), Some(Text::Script), "{text}");
+        }
+        for text in ["leg eine einkaufsliste an mit milch", "schreib in eine datei: morgen kaffee", "write a note that says hi"] {
+            assert_eq!(wants_a_text(text), Some(Text::Other), "{text}");
+        }
+        for text in ["starte das skript zaehlen.sh", "zeig mir eine liste meiner spiele", "lösch die datei a.txt", "mach das skript zaehlen.sh an", "ich will das skript starten", "mach mal lauter", "was macht das skript?", "copy the file to the stick"] {
+            assert_eq!(wants_a_text(text), None, "{text}");
+        }
     }
 
     #[test]

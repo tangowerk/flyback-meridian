@@ -15,7 +15,8 @@ pub use offer::{MOST as MOST_OFFERED, blank, is_file, is_line};
 use crate::{
     commands::{none, say, say_all},
     errand::{self, Favour, GOES, Plan, favour, talk::About},
-    parse::Word,
+    parse::{self, Word},
+    path,
     stan,
     streams::Input,
     table::Flags,
@@ -28,6 +29,7 @@ use kept::Kept;
 use line::Heard;
 use offer::Known;
 use paper::{Paper, Piece, Pieces};
+use words::Text;
 
 /// As the talk keeps it.
 const NEXT: &str = "ask next";
@@ -118,6 +120,11 @@ impl Talk<'_> {
         Some((question, format!("ask why: {line}"), first))
     }
 
+    /// What the task is about.
+    fn wanted(&self) -> &str {
+        self.kept.said().filter(|s| !s.0.starts_with("ask ")).last().map_or("", |s| s.0)
+    }
+
     /// What ran, and what it said.
     fn next(&self) -> String {
         let each = SAID / self.about.done.len().max(1);
@@ -126,8 +133,9 @@ impl Talk<'_> {
             let said = said[said.ceil_char_boundary(said.len().saturating_sub(each))..].trim();
             format!("[{}]\n<output>\n{}\n</output>\n", clean(line), if said.is_empty() { "(it printed nothing)" } else { said })
         }).collect();
-        let wanted = self.kept.said().filter(|s| !s.0.starts_with("ask ")).last().map_or("", |s| s.0);
-        format!("That has run now:\n{ran}\nWhat the person wants: {wanted}\nIs something still to be done for that? Then write the next line, nothing else. Is it done? Then say in one short sentence what came of it, without a command, without a joke, and without what the person has just seen there. Did it fail? Then try another way, or say plainly what is wrong.")
+        let wanted = self.wanted();
+        let wrote = if self.about.wrote.is_empty() { String::new() } else { format!("Written in this task: {}\n", self.about.wrote.join(", ")) };
+        format!("That has run now:\n{ran}\nWhat the person wants: {wanted}\n{wrote}Is something still to be done for that? Then write the next line, nothing else. Is it done? Then say in one short sentence what came of it, without a command, without a joke, and without what the person has just seen there. Did it fail? Then try another way, or say plainly what is wrong.")
     }
 
     /// One question, and its answer: on the screen word by word, for everybody else at the end.
@@ -213,7 +221,14 @@ impl Talk<'_> {
         // An editor leaves the work to whoever has asked for it.
         self.writes = does && !words::wants_to_write(short);
         let said: String = self.kept.said().map(|s| s.1).collect();
-        let kind = words::kind(short, is_german, does, &said, self.kept.said().count());
+        let mut kind = words::kind(short, is_german, does, &said, self.kept.said().count());
+        let asked: String = if is_next { self.wanted().into() } else { short.into() };
+        let wants = words::wants_a_text(&asked).filter(|_| does);
+        // None yet, as far as Flyback knows.
+        let lacks = wants.filter(|_| self.about.wrote.is_empty());
+        if let Some(text) = lacks.filter(|_| !is_next) {
+            kind += &format!("\nThis wants a text on the card. You write it as a whole, in this form and in no other, with its own name and words:\n{}", words::form(text, is_german));
+        }
         let mut all: Vec<(&str, String)> = [("system", system)].into();
         all.extend(self.kept.said().flat_map(|(q, a)| [("user", q.into()), ("assistant", a.into())]));
         self.plan = Plan::default();
@@ -238,6 +253,10 @@ impl Talk<'_> {
         for round in 0.. {
             pieces = Pieces::new(round < LOOKS);
             pieces.list = self.list.clone();
+            // What he says of something that he was to do may not be so.
+            if is_next || lacks.is_some() {
+                pieces.hold();
+            }
             let heard = self.hear(&all, &mut pieces, paper).await?;
             is_left = matches!(heard, Heard::Left);
             if is_left || !pieces.is_away() {
@@ -257,6 +276,13 @@ impl Talk<'_> {
             if !pieces.wrong.is_empty() {
                 self.mends(&mut all, &mut pieces).await;
             }
+            if let Some(text) = lacks {
+                self.insists(&mut all, &mut pieces, text, is_german).await;
+            }
+            self.names(&mut pieces, &asked, wants).await;
+            if is_next && pieces.lines().is_empty() && pieces.file().is_none() {
+                self.proves(&mut pieces).await;
+            }
         }
         for piece in pieces.rest() {
             paper.put(&piece);
@@ -268,6 +294,9 @@ impl Talk<'_> {
             lines.retain(|line| line.strip_prefix("touch ").is_none_or(|p| p != path));
         }
         if is_left && said.trim().is_empty() {
+            return Ok(());
+        }
+        if said.trim().is_empty() && lacks.is_some() {
             return Ok(());
         }
         if said.trim().is_empty() {
@@ -313,18 +342,85 @@ impl Talk<'_> {
     /// Games and files that he names have to be there: the shell looks. The first line may bring what the others want.
     async fn checks(&self, pieces: &mut Pieces) {
         let file = pieces.file();
-        for line in pieces.lines() {
-            if self.writes && matches!(line.split(' ').next(), Some("edit" | "vi" | "nano")) {
-                pieces.refuse(&line, "the person types nothing: write the whole text yourself, FILE and its path, the text, END".into());
+        let lines = pieces.lines();
+        for (i, line) in lines.iter().enumerate() {
+            let first = line.split(' ').next().unwrap_or_default();
+            if self.writes && matches!(first, "edit" | "vi" | "nano") {
+                pieces.refuse(line, "the person types nothing: write the whole text yourself, FILE and its path, the text, END".into());
+            } else if self.writes && into_script(line) {
+                pieces.refuse(line, "a script isn't made with > or >>: write it as a whole, FILE and its path, the script with its commands, END, and behind it the line that runs it".into());
+            } else if self.about.ran.last() == Some(line) || self.about.ran.iter().filter(|l| *l == line).count() > 1 {
+                pieces.refuse(line, "this has run in this task already, went well and would say the same: what does the person want that isn't there yet?".into());
+            } else if let brings = file.iter().map(|f| f.0.as_str()).chain(lines[..i].iter().map(|l| l.as_str())).any(|before| shares(before, line)) && !brings && (i == 0 || matches!(first, "sh" | "run" | ".")) {
+                // What comes before it may bring what it wants.
+                if let Err(why) = favour(self.ctx, Favour::Check(line.clone())).await {
+                    pieces.refuse(line, why);
+                }
             }
         }
-        for line in pieces.lines().into_iter().take(1) {
-            // That comes only now.
-            if file.as_ref().is_some_and(|(path, _)| line.contains(&**path)) {
-                continue;
+    }
+
+    /// The person wants a text, and he has only talked about it.
+    async fn insists(&self, all: &mut Vec<(&str, String)>, pieces: &mut Pieces, text: Text, german: bool) {
+        // A list of what is there may come out of a command.
+        let is_made = |p: &Pieces| p.file().is_some() || text == Text::Other && self.about.ran.iter().chain(&p.lines()).any(|l| l.contains('>'));
+        for _ in 0..MENDS {
+            if is_made(pieces) {
+                return;
             }
-            if let Err(why) = favour(self.ctx, Favour::Check(line.clone())).await {
-                pieces.refuse(&line, why);
+            let said = pieces.all().0;
+            all.push(("assistant", if said.is_empty() { "NONE".into() } else { said }));
+            all.push(("user", format!("Nothing is written yet: no such file is on the card, whatever you say. Write it now, as a whole and with what the person wants in it. Your answer has exactly this form and nothing before it:\n{}", words::form(text, german))));
+            let mut new = Pieces::new(false);
+            let done = line::ask(self.ctx, &self.about, all, TOKENS, |words| _ = new.feed(words, &self.known)).await;
+            new.end(&self.known);
+            if !matches!(done, Ok(Heard::All)) {
+                break;
+            }
+            self.checks(&mut new).await;
+            if !new.wrong.is_empty() {
+                self.mends(all, &mut new).await;
+            }
+            new.hold();
+            *pieces = new;
+        }
+        if !is_made(pieces) {
+            *pieces = Pieces::new(false);
+            pieces.hold();
+            pieces.note("(He has written nothing, whatever he says. Ask him once more, in other words.)".into());
+        }
+    }
+
+    /// A name that is taken isn't his, unless the person means it. And a script runs once, so that somebody sees whether it works.
+    async fn names(&self, pieces: &mut Pieces, asked: &str, wants: Option<Text>) {
+        let Some((mut path, _)) = pieces.file().filter(|_| self.writes) else { return };
+        let is_there = async |path: &str| favour(self.ctx, Favour::Check(format!("ls {}", parse::quote(path, false)))).await.is_ok();
+        let name = path::name(&path).to_lowercase();
+        let is_meant = words::wants_a_change(asked) || asked.to_lowercase().contains(&name) || self.about.wrote.iter().any(|w| path::same(w, &path));
+        if !is_meant && is_there(&path).await {
+            let (stem, end) = path.rsplit_once('.').map_or((path.as_str(), String::new()), |(s, e)| (s, format!(".{e}")));
+            for n in 2..20 {
+                let new = format!("{stem}-{n}{end}");
+                if !is_there(&new).await {
+                    pieces.rename(&path, &new);
+                    path = new;
+                    break;
+                }
+            }
+        }
+        if wants == Some(Text::Script) && pieces.lines().is_empty() {
+            pieces.runs(format!("sh {}", parse::quote(&path, false)));
+        }
+    }
+
+    /// What he says at the end: whether the files that he names are there.
+    async fn proves(&self, pieces: &mut Pieces) {
+        let said = pieces.all().0;
+        let gone: Vec<String> = said.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '/')).filter(|w| w.starts_with("/home/") && w.len() > 6).map(String::from).collect();
+        for path in gone.iter().take(3) {
+            let was_removed = self.about.ran.iter().any(|l| l.starts_with("rm ") && l.contains(path.as_str()) || l.starts_with("mv ") && l.contains(path.as_str()));
+            if !was_removed && favour(self.ctx, Favour::Check(format!("ls {}", parse::quote(path, false)))).await.is_err() {
+                pieces.note(format!("({path} isn't there, whatever he says.)"));
             }
         }
     }
@@ -356,6 +452,16 @@ impl Talk<'_> {
         }
         pieces.mend(mended);
     }
+}
+
+/// `echo a > x.sh`: what he makes so is no script, as a rule.
+fn into_script(line: &str) -> bool {
+    line.split('>').skip(1).any(|rest| rest.trim_start_matches(['>', ' ', '"', '\'']).split([' ', '"', '\'', ';', '&']).next().is_some_and(|w| w.to_ascii_lowercase().ends_with(".sh")))
+}
+
+/// Whether a name of a file in one of them stands in the other, too.
+fn shares(before: &str, line: &str) -> bool {
+    line.split(' ').skip(1).map(|w| path::name(w.trim_matches(['"', '\'']))).any(|name| name.len() > 1 && before.contains(name))
 }
 
 /// The names that a look has brought, as people call them.

@@ -66,6 +66,9 @@ pub struct About {
     pub last: Option<(String, String, String)>,
     /// For `ask next`: what ran since he spoke, and what it said.
     pub done: Vec<(String, String)>,
+    /// All lines of this task until now that went well, and the texts that were written in it.
+    pub ran: Vec<String>,
+    pub wrote: Vec<String>,
     /// That began in a talk, and goes back there.
     pub talks: bool,
 }
@@ -216,7 +219,7 @@ as_apps_say_it!(Entry Fault);
 
 structs! {
     Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone, about }
-    About { place, model, version, folder, tops, sticks, shares, programs, settings, modes, game, last, done, talks }
+    About { place, model, version, folder, tops, sticks, shares, programs, settings, modes, game, last, done, ran, wrote, talks }
     Plan { file, lines, more, does }
     State { reading, secret, awake, open, escape, call, failure, has_read, unfinished, farewell }
     Say { tells, state, ask, step }
