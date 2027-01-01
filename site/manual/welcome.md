@@ -1,4 +1,4 @@
-Flyback Meridian turns a Raspberry Pi 4 and an old TV set into a computer that you switch on and understand. It plays the games of eight machines, and it has a shell, a menu, apps and a network of its own. There is no Linux beneath it.
+Flyback Meridian turns a Raspberry Pi 4 and an old TV set into a computer that you switch on and understand. It plays the games of nine machines, and it has a shell, a menu, apps and a network of its own. There is no Linux beneath it.
 
 The name is a part of every tube: the flyback is the moment in which the ray runs back to begin the next picture.
 
