@@ -82,7 +82,7 @@ class Pi:
         self.address = address
 
     def tool(self, *args):
-        return subprocess.run([TOOL, *map(str, args), self.address], capture_output=True, text=True).stdout
+        return subprocess.run([TOOL, "update", *map(str, args), self.address], capture_output=True, text=True).stdout
 
     def log(self):
         return self.tool("log").replace("\r", "").rsplit("--- this start", 1)[-1]
@@ -274,10 +274,10 @@ def main():
     pi = Pi(args.address)
     # Also when somebody ends this, the Pi goes back to its own kernel.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended from outside"))
-    pi.start(args.kernel)
-    print(re.findall(r"cores 2 and 3 help.*", pi.log())[-1], "|", pi.ask("bench|heat"))
     rows = []
     try:
+        pi.start(args.kernel)
+        print(re.findall(r"cores 2 and 3 help.*", pi.log())[-1], "|", pi.ask("bench|heat"))
         there = servers(args.address) if args.https else {}
         if args.https:
             pi.ask(f"now|{int(time.time())}")
