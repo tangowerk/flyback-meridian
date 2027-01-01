@@ -99,6 +99,8 @@ async fn state(ctx: &Ctx) -> Res<State> {
     }
 }
 
+/// A page is on the screen after so many milliseconds without a change.
+const DRAWN: u32 = 200;
 /// Changes in so many fields of the picture don't count: a cursor that blinks.
 const SPARE: u8 = 4;
 
@@ -123,6 +125,10 @@ struct Sight {
 
 async fn looks(ctx: &Ctx) -> Res<Sight> {
     let now = state(ctx).await?;
+    if now.menu {
+        // A page that has just opened or changed is still being drawn: until then the picture is the one before it.
+        rests(ctx, DRAWN, 1500).await?;
+    }
     let Answer::Picture(width, height, data) = put(ctx, Ask::Picture).await? else { return Err("the screen says something else".into()) };
     let width = width as usize;
     let pixels = unpack(&data, width * height as usize).filter(|p| !p.is_empty()).ok_or("the picture is damaged")?;
@@ -237,9 +243,8 @@ async fn taps(ctx: &Ctx, key: &str, times: usize, before: &[Row]) -> Res<Sight> 
     for part in script.parts() {
         put(ctx, Ask::Act(part.to_vec())).await?;
     }
-    // The page may need a moment to be drawn.
+    // It may take a moment more.
     for is_last in [false, true] {
-        rests(ctx, 150, 1000).await?;
         let seen = looks(ctx).await?;
         if !seen.now.menu {
             break;

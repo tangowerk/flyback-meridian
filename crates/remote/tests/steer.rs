@@ -33,6 +33,8 @@ struct Tv {
     /// Entries of the page, what each can be set to, and which value it has. The first one is the title.
     page: Vec<(&'static str, Vec<&'static str>, usize)>,
     row: usize,
+    /// So many turns until the page is drawn. Before that what was there is still to be seen.
+    late: u32,
 }
 
 impl Tv {
@@ -75,7 +77,7 @@ impl Stage for Tv {
     fn line(&mut self, y: usize, out: &mut [u32]) {
         out.fill(0x10_1830);
         let (row, y) = (y / 20, y % 20);
-        let has_page = self.menu && !self.page.is_empty();
+        let has_page = self.menu && !self.page.is_empty() && self.late == 0;
         if has_page && row == self.row {
             out[8..600].fill(0x1B_2C66);
         }
@@ -148,11 +150,12 @@ impl Room {
         let is_game = self.d.world.guest().is_some_and(|g| !g.frozen);
         for wish in std::mem::take(&mut self.d.world.wishes) {
             match wish {
-                Wish::Page(Sheet::Sound) => (self.tv.menu, self.tv.page, self.tv.row) = (true, Tv::sound(), 1),
+                Wish::Page(Sheet::Sound) => (self.tv.menu, self.tv.page, self.tv.row, self.tv.late) = (true, Tv::sound(), 1, 60),
                 Wish::Away => self.tv.menu = false,
                 _ => (),
             }
         }
+        self.tv.late = self.tv.late.saturating_sub(1);
         self.tv.scene = if is_game { Scene::Game } else { Scene::Shell };
         self.now.set(self.now.get() + TURN_US);
         let clock = || {
