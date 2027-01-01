@@ -838,6 +838,7 @@ pub(crate) fn of_sign(sign: Sign) -> Option<Icon> {
             Sheet::Files(_) => &FOLDER,
             Sheet::Open => &OPEN,
             Sheet::Network | Sheet::Passes => &NETWORK,
+            Sheet::Stan => &HELP,
             Sheet::Mode => &SCREEN,
             Sheet::Position => &GEOMETRY,
             Sheet::Shape => &SHAPE,

@@ -13,6 +13,8 @@ pub enum Sheet {
     Open,
     /// The place in the network, who may come in, and storage of others.
     Network,
+    /// Who answers questions, and where his words are from.
+    Stan,
     /// What apps may do: use the network, see the files.
     Passes,
     Mode,
@@ -68,12 +70,13 @@ impl Section {
 impl Sheet {
     /// All but `Files`, which every app has for itself: the word for it behind `menu`, what it is called in a menu and above the page, and where it is.
     /// Nothing else says what a page is called.
-    pub const ALL: [(Self, &'static str, &'static str, Section); 27] = [
+    pub const ALL: [(Self, &'static str, &'static str, Section); 28] = [
         (Self::Sound, "sound", "Sound", Section::Flyback),
         (Self::Pads, "pads", "Controllers", Section::Flyback),
         (Self::Bluetooth, "bluetooth", "Bluetooth", Section::Flyback),
         (Self::Usb, "usb", "USB disks", Section::Flyback),
         (Self::Network, "network", "Network", Section::Flyback),
+        (Self::Stan, "stan", "Stan", Section::Flyback),
         (Self::System, "system", "System", Section::Flyback),
         (Self::Details, "diagnostics", "Diagnostics", Section::Flyback),
         (Self::Lag, "lag", "Lag test", Section::Flyback),

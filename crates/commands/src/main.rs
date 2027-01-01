@@ -12,11 +12,14 @@ use core::{
 };
 use flyback_heap::Heap;
 use flyback_process::{FLYBACK, MOST_FLYBACK, PLACE};
-use flyback_shell::errand::there::{self, Wire};
+use flyback_shell::errand::there::{self, Book, Wire};
 extern crate alloc;
 use alloc::{vec, vec::Vec};
 
 const _: () = assert!(PLACE == 0x2_0040_0000, "link.ld says something else");
+
+/// The manual (build.rs).
+const BOOKS: &[Book] = include!(concat!(env!("OUT_DIR"), "/books.rs"));
 
 const WRITE: u64 = 64;
 const EXIT: u64 = 94;
@@ -94,7 +97,7 @@ impl Wire for Shell {
 extern "C" fn main() -> ! {
     // SAFETY: once, before anybody wants memory.
     unsafe { (*MEMORY.0.get()).init(ROOM_FOR_ALL.0.get().cast(), ROOM) };
-    there::run(&mut Shell { hears: vec![0; 4 << 10], time: Cell::new([0; 2]) });
+    there::run(&mut Shell { hears: vec![0; 4 << 10], time: Cell::new([0; 2]) }, BOOKS);
     exit(0)
 }
 

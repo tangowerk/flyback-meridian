@@ -34,7 +34,7 @@ pub use knobs::{KNOBS, Knob, NAMES as KNOB_NAMES, Place as KnobPlace};
 pub use files::{Folder, Item};
 pub use geometry::{numbers, percent, shape_numbers};
 pub use image::Image;
-pub use menu::{Action, Clock, Facts, Menu, Running, Share, Sign, Usb, Around, Device, Line, Opened, Near};
+pub use menu::{Action, Clock, Facts, Menu, Running, Share, Sign, Usb, Around, Device, Line, Opened, Near, Helper};
 pub use overlay::{Chip, Count, Meter, Sum, Tally, Who};
 pub use settings::{BAUD_STANDARD, FILE_LEN, MODEM_SOUNDS, letters_a_second, PART, SOUND_OUTS, Settings, SoundOut, laced, made_for};
 pub use states::{Age, Saved, States};

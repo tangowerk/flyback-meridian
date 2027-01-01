@@ -129,6 +129,7 @@ pub use keys::{Button, Key, Keyboard, Layout};
 pub use flyback_tty::{MouseAct, MouseButton};
 pub use marks::MOST as MOST_PASTED;
 pub use text::size;
+pub use stan::place as place_of;
 pub use work::Heard;
 
 type Flow<T> = Pin<Box<dyn Future<Output = T>>>;

@@ -112,7 +112,7 @@ async fn stan(ctx: &Ctx) -> Stan {
 
 /// As a person knows that computer.
 pub fn place(address: &str) -> String {
-    Url::parse(address).map_or_else(|_| address.into(), |u| u.place())
+    if address.is_empty() { String::new() } else { Url::parse(address).map_or_else(|_| address.into(), |u| u.place()) }
 }
 
 /// What he may know of this device: nothing that is anybody's secret.

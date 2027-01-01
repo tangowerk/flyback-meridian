@@ -649,6 +649,7 @@ impl Shell {
             Menu::Flyback => {
                 l.line(Sign::About, "About Flyback", "about".into());
                 l.line(Sign::Help, "Help", "help".into());
+                l.line(Sign::Help, "Ask Stan", "ask".into());
                 l.rule();
                 let ends = |s| matches!(s, Sheet::Restart | Sheet::PowerOff);
                 l.sheets(which, |s| !ends(s));

@@ -188,6 +188,18 @@ pub struct Around {
     pub shares: Vec<Share>,
     /// The disk that has the games, by its name in `/usb`; empty: they are on the card.
     pub home: String,
+    pub stan: Helper,
+}
+
+/// Who answers questions, as `ask setup` tells it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Helper {
+    pub is_on: bool,
+    /// The computer with the language model; empty: none yet.
+    pub place: String,
+    /// Empty: whichever it has first.
+    pub model: String,
+    pub has_key: bool,
 }
 
 /// Where this device is in the network, as `ip` tells it.
@@ -331,6 +343,7 @@ enum Page {
     Network,
     /// The address in it.
     Address,
+    Stan,
     Share { share: usize },
     Bluetooth,
     Forget { device: usize },
@@ -426,6 +439,7 @@ const RADIO: usize = 2;
 const NET: usize = 6;
 /// On the page of the address. The last two are only there while a new one is on trial.
 const PLACE: [&str; 6] = ["From", "Address", "Gateway", "Name server", "Keep it", "Go back"];
+const HELPER: [&str; 5] = ["Ask him", "At home", "Address", "Model", "Key"];
 const ASK_AGAIN: &str = "Ask the network again";
 /// The outputs to choose from, and in which row each is.
 const OUTPUTS: [(&str, Option<Output>); 3] = [("Automatic", None), ("CRT", Some(Output::Crt)), ("HDMI", Some(Output::Hdmi))];
@@ -558,7 +572,7 @@ fn next_zone(now: Zone, more: bool) -> Zone {
 /// In which menu a page is.
 fn section(page: Page) -> Section {
     let sheet = match page {
-        Page::Closed | Page::May | Page::Network | Page::Address | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Lag | Page::Pads | Page::Details | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } | Page::Sound => return Section::Flyback,
+        Page::Closed | Page::May | Page::Stan | Page::Network | Page::Address | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Lag | Page::Pads | Page::Details | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } | Page::Sound => return Section::Flyback,
         Page::Games => Sheet::Games,
         Page::Files(_) => Sheet::Files(""),
         Page::Passes => Sheet::Passes,
@@ -840,7 +854,7 @@ impl Menu {
                 self.page = Page::Closed;
                 None
             }
-            Page::Games | Page::Passes | Page::Open | Page::One { .. } | Page::Network | Page::Address | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
+            Page::Games | Page::Passes | Page::Stan | Page::Open | Page::One { .. } | Page::Network | Page::Address | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Files(_) | Page::States { .. } | Page::Reset | Page::Disks { .. } | Page::Options | Page::Buttons { .. } | Page::Button { .. } | Page::Key { .. } | Page::Mode | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } if now >= self.last_key + IDLE_US => {
                 self.page = Page::Closed;
                 None
             }
@@ -1068,6 +1082,24 @@ impl Menu {
                     None
                 }
             },
+            Page::Stan => {
+                let stan = &facts.around.stan;
+                let words = match (self.choose(button, HELPER.len())?, self.row) {
+                    (Pick::Back, _) => {
+                        self.back();
+                        return None;
+                    }
+                    // All of it, one after the other.
+                    _ if stan.place.is_empty() => "ask setup",
+                    (_, 1) => if stan.is_on { "ask off" } else { "ask on" },
+                    (Pick::Side(_), _) => return None,
+                    (_, 0) => "ask",
+                    (_, 2) => "ask setup address",
+                    (_, 3) => "ask setup model",
+                    _ => "ask setup key",
+                };
+                self.shell(line(format_args!("{words}")), now)
+            }
             Page::Address => {
                 let place = &facts.around.place;
                 let pick = self.choose(button, place_rows(place))?;
@@ -1683,6 +1715,7 @@ impl Menu {
             Sheet::Open => self.open(Page::Open, 0),
             Sheet::Network => self.open(Page::Network, 0),
             Sheet::Passes => self.open(Page::Passes, 0),
+            Sheet::Stan => self.open(Page::Stan, 0),
             Sheet::Bluetooth => self.open(Page::Bluetooth, 0),
             Sheet::Letters => self.open(Page::Letters { capital: false }, letters::FIRST),
             Sheet::Mode => self.mode_page(facts.mode, facts),
@@ -1941,6 +1974,29 @@ impl Menu {
                     }
                 }
                 p.track(NET + around.shares.len());
+            }
+            Page::Stan => {
+                let stan = &facts.around.stan;
+                let mut p = Panel::wide(&mut v, Sheet::Stan.title(), HELPER.len(), "A choose  B back", 28);
+                p.note(if stan.place.is_empty() { "nobody finds his words yet" } else { "repairs TV sets since 1974" }, format_args!(""));
+                for (i, name) in HELPER.into_iter().enumerate() {
+                    let y = p.row(i, i == self.row, name);
+                    let value = match i {
+                        1 if !stan.place.is_empty() => {
+                            p.choice(i, y, format_args!("{}", if stan.is_on { "yes" } else { "no" }));
+                            continue;
+                        }
+                        2 => &stan.place,
+                        3 if stan.model.is_empty() && !stan.place.is_empty() => "the first",
+                        3 => &stan.model,
+                        4 if stan.has_key => "kept",
+                        4 if !stan.place.is_empty() => "none",
+                        _ => "",
+                    };
+                    let value = plain(value);
+                    let (value, dots) = cut(&value, p.form.letters().saturating_sub(name.len() + 1));
+                    p.faint(y, format_args!("{value}{dots}"));
+                }
             }
             Page::Address => {
                 let place = &facts.around.place;
@@ -3605,6 +3661,14 @@ mod tests {
         for (sheet, keys, back) in [(Sheet::Open, &[Ok, Back][..], Page::Open), (Sheet::Bluetooth, &[Digit(3), Ok], Page::Bluetooth), (Sheet::Network, &[Digit(7), Back], Page::Network), (Sheet::Network, &[Digit(4), Back], Page::Network), (Sheet::Network, &[Digit(4), Down, Left], Page::Address)] {
             assert_eq!((open(&mut m, S, &f, sheet, keys), m.page), (None, back));
         }
+        // Who finds the words for Stan; as long as nobody does each row leads to that.
+        let stan = |place: &str, is_on| Around { stan: Helper { is_on, place: place.into(), ..Helper::default() }, ..Around::default() };
+        for (around, lines) in [(stan("", true), ["ask setup"; 5]), (stan("nas:8000", true), ["ask", "ask off", "ask setup address", "ask setup model", "ask setup key"]), (stan("nas:8000", false), ["ask", "ask on", "ask setup address", "ask setup model", "ask setup key"])] {
+            let f = Facts { around: &around, ..facts("576i50") };
+            for (n, line) in (1..).zip(lines) {
+                assert_eq!((open(&mut m, S, &f, Sheet::Stan, &[Digit(n)]), m.is_open()), (runs(line), false), "{line}");
+            }
+        }
         // The address: what there is to do with it follows from how it stands.
         for (is_fixed, left, lines) in [(false, None, &["ip set", "ip set", "ip set", "ip set", "ip renew"][..]), (true, None, &["ip dhcp", "ip set", "ip set", "ip set"]), (true, Some(9), &["ip dhcp", "ip set", "ip set", "ip set", "ip keep", "ip back"])] {
             let near = Around { place: Near { is_fixed, left, ..Near::default() }, ..Around::default() };
@@ -4120,7 +4184,7 @@ mod tests {
     fn random_keys() {
         let all = [Up, Down, Left, Right, Ok, Back, Main, Home, Overlay, PageUp, PageDown, Letter(b'B'), Digit(0), Digit(3), Digit(9), VolumeUp, VolumeDown, Mute];
         let sheets = [
-            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Passes, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Saver, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
+            Sheet::Games, Sheet::Files("player"), Sheet::Files("nobody"), Sheet::Passes, Sheet::Stan, Sheet::Mode, Sheet::Position, Sheet::Shape, Sheet::Images, Sheet::Effects, Sheet::Sound, Sheet::Terminal, Sheet::Saver, Sheet::Usb, Sheet::System, Sheet::Details, Sheet::Lag, Sheet::Restart, Sheet::PowerOff,
             Sheet::SaveState, Sheet::LoadState, Sheet::Disks, Sheet::Options, Sheet::Buttons, Sheet::Reset,
         ];
         let (mut m, mut seed, mut now) = (menu(), 1u32, S);
