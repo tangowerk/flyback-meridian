@@ -71,6 +71,19 @@ fn a_network_is_joined_and_kept() {
     assert_eq!((d.run("wifi off"), d.world.values["wifi"].value), ("Wi-Fi is off".into(), 0));
 }
 
+/// Elsewhere the password stands behind the name. Here it is asked for, and a line with one is forgotten.
+#[test]
+fn a_password_in_the_line_is_in_no_history() {
+    let mut d = desk();
+    d.run("echo one");
+    line(&mut d, "wifi join Light House not-the-one", 20);
+    looks(&mut d);
+    d.settle();
+    assert_eq!(d.last().trim(), "wifi: wifi join Light House is enough, it asks for the password. This line isn't kept in the history");
+    d.run("echo two");
+    assert_eq!((d.run("history"), d.world.data("/home/.history")), ("echo one\necho two".into(), String::from("echo one\necho two\nhistory\n")));
+}
+
 /// Its password is another one now: whoever only hears that it doesn't fit has nowhere to type the new one.
 #[test]
 fn a_kept_password_that_is_wrong_can_be_replaced() {

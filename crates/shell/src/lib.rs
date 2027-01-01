@@ -929,6 +929,12 @@ impl Shell {
             self.editor.forget();
             self.unwritten.clear();
         }
+        // While it runs it isn't written yet.
+        if core::mem::take(&mut self.port.borrow_mut().hides)
+            && let Some(line) = self.editor.hide("wifi join")
+        {
+            self.unwritten = self.unwritten.lines().filter(|l| *l != line).flat_map(|l| [l, "\n"]).collect();
+        }
         let ctx = || Ctx { port: self.port.clone(), ..Ctx::default() };
         match &mut self.past {
             Past::Unread => self.past = Past::Reading(Box::pin(history::load(ctx()))),

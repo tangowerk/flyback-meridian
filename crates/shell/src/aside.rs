@@ -137,6 +137,7 @@ impl Port {
         (to.receiving, to.asked_to_keep, to.clipboard, to.programs) = (self.receiving.take(), take(&mut self.asked_to_keep), take(&mut self.clipboard), take(&mut self.programs));
         to.files = self.files.take().or(to.files.take());
         to.forgets |= take(&mut self.forgets);
+        to.hides |= take(&mut self.hides);
     }
 }
 
