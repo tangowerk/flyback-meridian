@@ -44,6 +44,8 @@ pub const SOURCES: &str = "/home/sources.txt";
 pub const NETWORK: &str = "/system/network";
 /// What apps may do: `weather yes`.
 pub const PERMISSIONS: &str = "/system/permissions";
+/// Whom at home the commands for the old services may call without a question: `news 192.0.2.7:119`.
+pub const VISITS: &str = "/system/visits";
 /// The apps that signed updates have brought: `NEOGEO` and a sum. Whoever could write there would make an app Beam's own.
 pub const PROGRAMS: &str = "/system/programs";
 /// There once a kernel has run that found the C64, the Amiga and the NES in `/apps`, as it doesn't have them itself any more.

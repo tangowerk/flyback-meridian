@@ -7,13 +7,6 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-[lib]
-path = "src/lib.rs"
-
-[[bin]]
-name = "beam-mcp"
-path = "src/main.rs"
-
 [dependencies]
 luneo-beam-control = { path = "../control" }
 luneo-beam-shell = { path = "../shell" }

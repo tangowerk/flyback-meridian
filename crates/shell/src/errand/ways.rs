@@ -14,7 +14,7 @@ const MOST_EACH: usize = 8;
 const DNS: u16 = 53;
 
 pub struct Ways {
-    /// In small letters.
+    /// By a person, in small letters.
     said: String,
     /// Key by key: the one before a name may have opened the line for it.
     keys: String,
@@ -23,18 +23,20 @@ pub struct Ways {
     /// At home, where it was already.
     been: Vec<SocketAddrV4>,
     is_out: bool,
+    /// It has read notes of its own. Somebody out there may have written them, the last time.
+    has_read: bool,
     /// `ftp` gets another port of the same computer for each file.
     any_port: bool,
 }
 
 impl Ways {
     pub fn new(command: &str, job: &Job) -> Self {
-        let mut ways = Self { said: String::new(), keys: String::new(), known: Vec::new(), been: Vec::new(), is_out: false, any_port: command == "ftp" };
+        let mut ways = Self { said: String::new(), keys: String::new(), known: Vec::new(), been: Vec::new(), is_out: false, has_read: false, any_port: command == "ftp" };
         job.words.iter().map(|w| &w.0).chain(job.flags.iter().map(|f| &f.1)).for_each(|word| ways.said(word));
         ways
     }
 
-    /// Typed, or in a file that a person writes.
+    /// Typed, or what a person pipes to it.
     pub fn said(&mut self, text: &str) {
         let text = &text[text.ceil_char_boundary(text.len().saturating_sub(MOST_SAID))..];
         self.said.push('\n');
@@ -53,9 +55,18 @@ impl Ways {
         bound(&mut self.keys);
     }
 
-    /// Before anybody out there has said a word its files are as a person left them.
+    /// Whether somebody out there has said a word.
     pub fn is_out(&self) -> bool {
         self.is_out
+    }
+
+    pub fn has_read(&mut self) {
+        self.has_read = true;
+    }
+
+    /// Whether a person has said this very address. A name isn't enough to be remembered: whoever owns it could lead it somewhere else.
+    pub fn is_typed(&self, address: Ipv4Addr) -> bool {
+        self.is_said(&address.to_string())
     }
 
     /// Packets only go to those who know names.
@@ -93,13 +104,13 @@ impl Ways {
     /// The name of a computer out there may also stand for an address at home, if its owner says so: that isn't what a person meant.
     fn is_named(&self, address: Ipv4Addr, link: Option<&Link>) -> bool {
         let leads_out = |name: &str| self.known.iter().any(|k| k.0 == name && is_outside(k.1, link));
-        self.is_said(&address.to_string()) || self.known.iter().any(|k| k.1 == address && self.is_said(&k.0) && !leads_out(&k.0))
+        self.is_typed(address) || self.known.iter().any(|k| k.1 == address && self.is_said(&k.0) && !leads_out(&k.0))
     }
 
     /// False: a person has to be asked first.
     pub fn may_call(&self, to: SocketAddrV4, link: Option<&Link>) -> bool {
         let was_there = || self.been.iter().any(|b| b == &to || self.any_port && b.ip() == to.ip());
-        !self.is_out || is_outside(*to.ip(), link) || Self::may_send(to, link) || was_there() || self.is_named(*to.ip(), link)
+        !self.is_out && !self.has_read || is_outside(*to.ip(), link) || Self::may_send(to, link) || was_there() || self.is_named(*to.ip(), link)
     }
 
     pub fn calls(&mut self, to: SocketAddrV4, link: Option<&Link>) {

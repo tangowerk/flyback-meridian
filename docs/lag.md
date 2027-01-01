@@ -31,7 +31,7 @@ same programs. The other ones are of one run of the command below; the same run 
 About 17 ms of the first line are Beam's, more than half of it because a button is read once in a picture and on average half a picture passes until then. The rest is the program's: it shows two pictures later what it has
 seen. Only `run-ahead` takes something of that away.
 
-How steady it is, from the lines that begin with `game:` in the log (`beam-update log ADDRESS`): among the last 500 pictures of each of these runs none missed its vsync, and
+How steady it is, from the lines that begin with `game:` in the log (`flyback update log ADDRESS`): among the last 500 pictures of each of these runs none missed its vsync, and
 there was no gap in the sound. A program for the NES that
 needs 3 ms a picture ran for two minutes in 576i50, 60 pictures a second on a display with 50: 7500 pictures, none late, no gap. Before there were two pictures for one vsync, it was too slow there and
 had 812 gaps in two minutes.

@@ -842,7 +842,7 @@ impl World for Fake {
         slowly!(self, "format {number} {how:?}");
         self.sticks[number as usize - 4] = how.label.clone();
         if how.divide == Divide::System {
-            self.sticks = vec!["BEAM-SYSTEM".into(), how.label.clone()];
+            self.sticks = vec!["FLYBACK-SYS".into(), how.label.clone()];
             self.one_disk = Some(false);
         }
         self.erased.push((number, how.clone()));
@@ -986,6 +986,16 @@ impl World for Fake {
         self.put("/c64/disk/scores.seq", Kind::File, b"AAA 100\rBBB 90\r");
         self.put("/c64/states/1", Kind::State, b"state");
         Poll::Ready(Ok(()))
+    }
+
+    fn start_with(&mut self, app: &str, words: &str) -> Answer<()> {
+        let answer = self.start(app);
+        if answer.is_ready()
+            && let Some(last) = self.started.last_mut()
+        {
+            *last += &format!(" {words}");
+        }
+        answer
     }
 
     fn opened(&self) -> Vec<Open> {

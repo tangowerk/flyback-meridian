@@ -127,7 +127,7 @@ impl Beam {
         let answer = control.messages.recv_timeout(within + Duration::from_secs(20));
         if let Ok(message) = answer {
             // Without the connection if it speaks another version.
-            let answer = Answer::read(&message).ok_or("the device answers in another version: update it or beam-mcp, so that both are from the same release")?;
+            let answer = Answer::read(&message).ok_or("the device answers in another version: update it or this program on the PC, so that both are from the same release")?;
             self.control = Some(control);
             return Ok(answer);
         }
@@ -140,7 +140,7 @@ impl Beam {
         Err(match (sent, answer) {
             _ if !errors.trim().is_empty() => explain(&self.address, &errors),
             (Ok(()), Err(RecvTimeoutError::Timeout)) => "the device doesn't answer".to_string(),
-            _ => "the connection is gone, and nothing is held any more: is there a beam-mcp for this version of the device?".to_string(),
+            _ => "the connection is gone, and nothing is held any more: is this program on the PC from the same release as the device?".to_string(),
         })
     }
 

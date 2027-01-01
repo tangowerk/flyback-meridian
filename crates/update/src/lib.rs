@@ -27,7 +27,7 @@ pub const MAX_KERNEL: usize = 8 << 20;
 pub const MAX_CONFIG: usize = 512;
 pub const MAX_PACKAGE: usize = HEADER + MAX_KERNEL + MAX_CONFIG + SIGNATURE;
 
-/// A public key as `beam-update keygen` writes it: 64 hexadecimal digits, space around them doesn't matter.
+/// A public key as `flyback update keygen` writes it: 64 hexadecimal digits, space around them doesn't matter.
 pub fn public_key(text: &[u8]) -> Option<[u8; 32]> {
     let digits: &[u8; 64] = text.trim_ascii().try_into().ok()?;
     let mut key = [0; 32];

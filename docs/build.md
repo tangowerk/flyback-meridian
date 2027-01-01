@@ -20,7 +20,7 @@ scripts/programs-c.sh       # Rogue and the C compiler of the image, into target
 scripts/film-data.sh        # fetches the data of the film (37 MB); without it the image has no film
 scripts/sdcard.sh           # target/luneo-beam.img; START=480i60 fixes mode and output
 scripts/app_test.py         # the way of somebody who writes an app, from the template to a file
-scripts/pc-tools.sh DIR     # beam-update, beam-app, beam-mcp and beam-record as static programs for any Linux
+scripts/pc-tools.sh DIR     # flyback, the program for the PC, as a static one for any Linux
 scripts/ota.sh run ADDRESS  # starts a new kernel on a running receiver until the next restart; install: for good, with the apps
 cargo run --release -p luneo-beam-proto --example send -- ADDRESS --mode 240p60-256   # a moving test picture
 ```
@@ -58,7 +58,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/signal`, `crates/gpu` | a change of the video mode in short steps; the effects over HDMI (`tools/shaders` compiles their programs on a PC, the chip needs no driver but ours) |
 | `crates/saves` | states of games: what is in such a file, and where on the card it lies |
 | `crates/memory` | copying and comparing memory, fast on the Pi's processor |
-| `crates/tool` | `beam-update`, and `beam-app` for those who [write an app](apps.md) or a [program for the shell](tools.md) |
+| `crates/tool` | `flyback`, the program for the PC: `flyback update`, and `flyback app` for those who [write an app](apps.md) or a [program for the shell](tools.md) |
 | `crates/beam-app`, `examples/hello-app` | what an app links, how several processors share its work, and one to begin with: not under Beam's GPL |
 | `crates/shadow` | shadow plays in real time, for apps: solids of which only the outline is seen, joints, cloth and hair, smooth edges, and a synthesiser; nothing of Beam itself needs it |
 | `fan` | fan works, which aren't Beam's: an app each with a notice of its own; neither the image nor `programs.zip` has them, and no build or test needs the folder |
@@ -80,7 +80,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/story` | the Z-machine for text adventures, with its screen and its states; `scripts/stories.sh tests` fetches two more test programs than those it has |
 | `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |
-| `crates/control`, `crates/mcp` | control from afar: the protocol, and `beam-mcp` for the PC |
-| `crates/record`, `crates/video` | recordings: the stream with pictures and sound, and `beam-record` for the PC |
+| `crates/control`, `crates/mcp` | control from afar: the protocol, and `flyback mcp` for the PC |
+| `crates/record`, `crates/video` | recordings: the stream with pictures and sound, and `flyback record` for the PC |
 | `crates/badline-core` | the C64 of [badline](https://github.com/tangowerk/badline) without the standard library, made by `scripts/sync-badline.sh` |
 | `crates/emu-check` | what every system has to do, and scenarios that must give the same as with the original badline (`scripts/badline-hashes.sh`) |

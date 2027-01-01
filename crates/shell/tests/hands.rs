@@ -53,12 +53,12 @@ fn from_one_game_to_the_other() {
     d.run("run krakout");
     d.settle();
     let blocks = d.shell.transcript().blocks.len();
-    // The kernel does it, by a key; the shell only sees another guest. However often, it is one block.
-    for (n, title) in ["Galaga", "Krakout", "Galaga"].into_iter().enumerate() {
+    // The kernel does it, by a key; the shell only sees another guest. However often, it is one block, and one that is there already comes down.
+    for (title, more) in [("Galaga", 1), ("Krakout", 0), ("Galaga", 1)] {
         let id = d.world.opened().iter().find(|o| o.title == title).unwrap().id;
         while d.world.bring(id).is_pending() {}
         d.settle();
-        assert_eq!(d.shell.transcript().blocks.len(), blocks + 1, "{n}");
+        assert_eq!(d.shell.transcript().blocks.len(), blocks + more, "{title}");
         assert_eq!(d.last(), format!("({title})"));
     }
     d.world.freeze();

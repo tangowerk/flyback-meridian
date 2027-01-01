@@ -4,6 +4,7 @@
 //! (`luneo_beam_emu::pace`). The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
 mod files;
+mod gifts;
 mod lace;
 #[cfg(feature = "test-keys")]
 mod lag;
@@ -29,7 +30,7 @@ use luneo_beam_emu::pace::{Clock, Drawn as Came, Pace, Passed};
 use luneo_beam_emu::{self as emu, Book, DRIVES, Dialled, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
 use luneo_beam_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
 use luneo_beam_gpu::{Fit, Look};
-use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Net, places};
+use luneo_beam_home::{Answer, Author, Caller, Door, Fault, Ink, Net, places};
 use luneo_beam_menu::{Saved, States, made_for};
 use luneo_beam_net::Calls;
 use luneo_beam_proto::{Mode, SAMPLE_RATE, Sample, dither, dithers_alike};
@@ -184,6 +185,8 @@ struct Start {
     changes: Option<Vec<u8>>,
     /// The file of the app, if it isn't built in.
     program: Option<Vec<u8>>,
+    /// Behind its name.
+    words: String,
 }
 
 impl Start {
@@ -208,8 +211,8 @@ impl Start {
 
     /// For the guest, with a state to go on from.
     fn ask<'a>(&'a self, state: Option<&'a [u8]>) -> Ask<'a> {
-        let Self { system, name, disks, first, options, roms, changes, program: _ } = self;
-        Ask::Load(ask::Start { system: *system, name, disks: disks.iter().map(|d| &d[..]).collect(), first: *first, options: options.clone(), roms: roms.iter().collect(), state, changes: changes.as_deref() })
+        let Self { system, name, disks, first, options, roms, changes, program: _, words } = self;
+        Ask::Load(ask::Start { system: *system, name, disks: disks.iter().map(|d| &d[..]).collect(), first: *first, options: options.clone(), roms: roms.iter().collect(), state, changes: changes.as_deref(), words })
     }
 }
 
@@ -1038,6 +1041,9 @@ pub struct Play {
     idle: u32,
     /// What the overlay tells, as long as somebody looks.
     counts: Option<Box<tally::Counts>>,
+    /// Words for this app, until it hears them.
+    words: Option<(System, String)>,
+    gifts: gifts::Gifts,
 }
 
 /// A wish on its way through the card.
@@ -1245,7 +1251,7 @@ impl Play {
             mode: None, frozen: false, frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0, counts: None,
+            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: beam_app::Layout::German, idle: 0, counts: None, words: None, gifts: gifts::Gifts::default(),
         }
     }
 
@@ -1260,12 +1266,34 @@ impl Play {
         self.choose(app.map_or_else(|| Choice::File(path.to_string()), Choice::App), from);
     }
 
+    /// The app with these words, a link for example. One that is open already comes to the front and hears them there.
+    pub fn start_words(&mut self, app: System, words: &str) {
+        let front = (self.runs() && self.system == app).then_some(self.id);
+        let open = front.or_else(|| self.parked.iter().rev().find(|p| p.system == app && !p.closing).map(|p| p.id));
+        if !open.is_some_and(|id| self.bring(id, None)) {
+            self.choose(Choice::App(app), None);
+        }
+        self.words = Some((app, words.to_string()));
+    }
+
+    /// Words for an app that was open already, between two pictures. They are no answer to what it waits for.
+    fn say_words(&mut self) {
+        if let Some(bench) = self.bench.as_mut().filter(|b| b.whole && b.told.is_none())
+            && !self.frozen
+            && let Some((_, words)) = self.words.take_if(|(app, _)| *app == self.system)
+        {
+            bench.told = Some(Told::Words(words));
+        }
+    }
+
     fn choose(&mut self, choice: Choice, from: Option<Slot>) {
         let runs = self.runs();
         if self.game.as_ref() != Some(&choice) {
             self.memory.new_disk = None;
         }
         self.anew = from.is_none() && !matches!(choice, Choice::Open(_));
+        // They were for whoever was to come before.
+        self.words = None;
         self.chord = false;
         // It may be another file by now.
         self.beside = None;
@@ -2358,6 +2386,18 @@ impl Play {
                 Some(Poll::Ready(if crate::rng::fill(&mut noise) { Told::Noise(noise) } else { Told::Failed("the chip gives no random numbers".to_string()) }))
             }
             Some(Wish::Notes) => Some(self.own_notes(shelf)),
+            Some(Wish::Give { .. }) => Some(self.hand_over(shelf)),
+            Some(Wish::Colours) => Some(Poll::Ready(match self.system.other() {
+                Some(o) if o.uses.colours => {
+                    let of = luneo_beam_term::colour;
+                    Told::Colours { back: luneo_beam_term::GROUND, text: of(Ink::Normal), dim: of(Ink::Dim), link: of(Ink::Bright), accent: of(Ink::Normal) }
+                }
+                _ => Told::Failed("app.txt doesn't say \"uses: colours\"".to_string()),
+            })),
+            Some(Wish::Knows) => Some(Poll::Ready(match self.system.other() {
+                Some(o) if o.uses.give => Told::Knows(System::sure_endings()),
+                _ => Told::Failed("app.txt doesn't say \"uses: give\"".to_string()),
+            })),
             Some(Wish::Dial(number)) => {
                 let number = core::mem::take(number);
                 let answer = self.dial(&number, shelf);
@@ -2383,6 +2423,8 @@ impl Play {
             _ if matches!(&asking.wish, Wish::Read { file, .. } if file == emu::DATA) => asking.own_data(self.memory.data.as_ref(), shelf),
             // Its place on the card is being looked for.
             Some(Choice::Listed(_)) if self.last.finder.is_some() => return,
+            // Somebody is just asked about what is there.
+            _ if self.gifts.holds(self.system) && asking.wish.changes() && asking.wish.file().is_some_and(|f| matches!(beam_app::reach::Reach::of(f), Some(beam_app::reach::Reach::Own(_)))) => Poll::Ready(Told::Failed("a file is still being handed over".to_string())),
             Some(choice) if self.system.about().app => {
                 let given = if let Choice::File(path) = choice { path.rsplit_once('/') } else { None };
                 asking.app_file(given, self.system, &self.memory.caller, shelf)
@@ -2394,6 +2436,7 @@ impl Play {
             asking.answer = Some(told);
         }
         if let Some(bench) = &mut self.bench
+            && bench.told.is_none()
             && let Some(told) = asking.answer.take()
         {
             (bench.told, self.asking) = (Some(told), None);
@@ -2552,7 +2595,7 @@ impl Play {
             picture.hold(mode, display);
         }
         keys.forget_typed();
-        self.hands = Hands { swapped: self.hands.swapped, ..Hands::default() };
+        self.hands.begin(keys);
         self.drawing = Drawing::None;
         self.pace.start(display.count());
         audio.begin();
@@ -2571,6 +2614,7 @@ impl Play {
         self.questions.retain(|q| matches!(q.reply, Reply::Waits) || now < q.last + LEFT_US);
         (self.spent, self.paused, self.on_display) = (0, paused, display.has_hardware());
         self.sweep_closed();
+        self.poll_gifts();
         if self.frozen || self.is_shell_in_front() {
             self.parked.iter_mut().for_each(|p| p.sunk = false);
         }
@@ -2665,10 +2709,11 @@ impl Play {
                     self.room = room;
                     self.has_past = state.is_some();
                     let options = self.memory.options.clone();
+                    let words = self.words.take().filter(|(app, _)| *app == system && system.takes_words()).map(|w| w.1).unwrap_or_default();
                     gpu.leaves(room);
                     crate::spent::begins(room);
                     self.give(Box::new(Bench {
-                        room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
+                        room, version: None, order: Order::Load(Box::new(Start { system, name, disks, first, options, roms, changes, program, words }), state), whole: false, now: Now::default(), input: Input::default(), rate: SAMPLE_RATE, drive_sound: 0, error: None, sound: Vec::new(),
                         side: 0, video: None, count: 0, took: 0, fetched: 0, kept: None, later: Later::default(), resumed: false, changed: false, wish: None, told: None, content: false, ran: None,
                     }), cores::PATIENCE_US);
                     None
@@ -2720,6 +2765,8 @@ impl Play {
             Stage::Running => {
                 let event = self.answers(audio, shelf).or_else(|| self.read_back(shelf));
                 self.keep_parked(paused, shelf);
+                self.say_words();
+                self.say_given();
                 self.serve(shelf);
                 if self.bench.as_ref().is_some_and(|b| b.now.over) {
                     self.end();
@@ -3701,7 +3748,7 @@ impl Asking {
         let bad = || Poll::Ready(Told::Failed("no such file".to_string()));
         let failed = |why: Fault| Poll::Ready(Told::Failed(why.to_string()));
         match &self.wish {
-            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout => bad(),
+            Wish::Time | Wish::Notes | Wish::Note(_) | Wish::Call { .. } | Wish::Secure { .. } | Wish::Say { .. } | Wish::Take { .. } | Wish::HangUp(_) | Wish::Noise | Wish::Dial(_) | Wish::Layout | Wish::Words | Wish::Give { .. } | Wish::Knows | Wish::Colours => bad(),
             Wish::Journal => Poll::Ready(Told::Failed("no journal".to_string())),
             // Only apps have a folder of their own.
             Wish::List(_) | Wish::Save { .. } | Wish::Append { .. } | Wish::Remove(_) => failed(Fault::ReadOnly),
@@ -3909,6 +3956,9 @@ struct Hands {
     ahead: Vec<[Held; 2]>,
     /// An Alt that went together with another key is nobody else's until it is let go.
     alt: bool,
+    /// Buttons that were held already when the game got them: until they are let go they aren't its own. The keys have that from `Typed::forget`, the
+    /// mouse from `Clicks`.
+    stale: [u32; 2],
     sticks: [luneo_beam_usb::Buttons; 2],
     /// Since the last picture, in 1/256 of a step, and what is still to come.
     mouse: (i32, i32),
@@ -3947,16 +3997,23 @@ pub fn by_place(held: luneo_beam_usb::Buttons) -> u32 {
 }
 
 impl Hands {
+    /// A game starts, or stands still: whatever is held now doesn't count until it is let go.
+    fn begin(&mut self, keys: &Keys) {
+        *self = Self { swapped: self.swapped, sticks: self.sticks, ..Self::default() };
+        for i in 0..2 {
+            let pad = keys.pad(i).map_or(luneo_beam_usb::Pad::default(), |look| look.pad);
+            self.sticks[i] = pad.left.directions(self.sticks[i]);
+            self.stale[i] = by_place(pad.buttons | self.sticks[i]);
+        }
+        keys.clicks();
+        keys.forget_rush();
+    }
+
     fn read(&mut self, keys: &Keys, paused: bool) {
         if paused {
             // What is held for the menu isn't meant for the game, nor what is typed for the bar over it.
             keys.forget_game();
-            (self.keys, self.down, self.pressed, self.held) = Default::default();
-            self.ahead.clear();
-            (self.mouse, self.clicks, self.tilt, self.pushed) = Default::default();
-            (0..2).for_each(|i| _ = keys.pad(i));
-            keys.clicks();
-            return;
+            return self.begin(keys);
         }
         keys.typed(|usage, down| self.keys.push(usage, down));
         self.alt = ALT.iter().any(|&k| self.keys.has(k)) && (self.alt || keys.rush() != 0) && !keys.is_reset();
@@ -3964,7 +4021,7 @@ impl Hands {
         self.clicks.push(keys.clicks());
         for i in 0..2 {
             let Some(look) = keys.pad(i) else {
-                (self.down[i], self.pressed[i], self.sticks[i], self.tilt[i], self.pushed[i]) = Default::default();
+                (self.down[i], self.pressed[i], self.stale[i], self.sticks[i], self.tilt[i], self.pushed[i]) = Default::default();
                 continue;
             };
             self.tilt[i] = look.pad.right.without_dead_zone();
@@ -3973,9 +4030,12 @@ impl Hands {
             // From -127 to 127, both ways. Whoever uses the cross means that, however worn the stick is.
             let cross = { use luneo_beam_usb::Buttons as B; B::UP | B::DOWN | B::LEFT | B::RIGHT };
             let is_cross = look.pad.buttons & cross != luneo_beam_usb::Buttons::NONE;
-            self.pushed[i] = if is_cross { [0; 2] } else { [left.x, left.y.saturating_neg()].map(|v| (v / 258) as i8) };
-            // A press counts for the next picture, however short it was. Whoever lets go is seen at once.
             let down = by_place(look.pad.buttons | self.sticks[i]);
+            // One that was let go and pressed again since the last look is a new one.
+            self.stale[i] &= down & !by_place(look.pressed);
+            self.pushed[i] = if is_cross || self.stale[i] & by_place(cross) != 0 { [0; 2] } else { [left.x, left.y.saturating_neg()].map(|v| (v / 258) as i8) };
+            // A press counts for the next picture, however short it was. Whoever lets go is seen at once.
+            let down = down & !self.stale[i];
             self.pressed[i] |= down & !self.down[i];
             self.down[i] = down;
         }

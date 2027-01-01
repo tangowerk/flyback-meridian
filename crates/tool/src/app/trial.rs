@@ -11,7 +11,7 @@ use beam_app::answer::{Bytes, Report};
 use beam_app::ask::{Ask, Start};
 use luneo_beam_app::{BASE, BLOCK, PICTURE, PICTURES, Parts, Plan, ROOM, about::About};
 
-use crate::Result;
+use super::Result;
 
 const QEMU: &str = "qemu-aarch64";
 /// For all of it.
@@ -167,7 +167,7 @@ pub fn run(parts: &Parts, plan: &Plan, numbers: &[u32]) -> Result<Ran> {
     }
     let options = About::read(parts.about).map(|a| a.options.iter().map(|o| o.standard).collect()).unwrap_or_default();
     let name = parts.name.to_lowercase();
-    let start = Start { system: &name, name: "", disks: Vec::new(), first: 0, options, roms: Vec::new(), state: None, changes: None };
+    let start = Start { system: &name, name: "", disks: Vec::new(), first: 0, options, roms: Vec::new(), state: None, changes: None, words: "" };
     let kept = |n: u32| if numbers.contains(&n) { PICTURE } else { 0 };
     let mut asks = vec![(Ask::Load(start), 0, 0)];
     asks.extend((1..=most).map(|n| {

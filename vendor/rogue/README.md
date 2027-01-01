@@ -1,7 +1,7 @@
 # Rogue
 
 Rogue 5.4.4, "Exploring the Dungeons of Doom", by Michael Toy, Ken Arnold and Glenn Wichman (1980 to 1999), as a program for Beam's shell and an example of a
-larger one in C ([docs/tools.md](../../docs/tools.md)). `beam-app build vendor/rogue` makes `vendor/rogue/rogue`; it isn't a part of the kernel.
+larger one in C ([docs/tools.md](../../docs/tools.md)). `flyback app build vendor/rogue` makes `vendor/rogue/rogue`; it isn't a part of the kernel.
 
 From: <https://github.com/phs/rogue/archive/v5.4.4/rogue-5.4.4.tar.gz>, SHA-512
 `21ce904a5f5b0410a02001f79c51e668ec14bc2fb850fed526e75c9b59345c8d6aebb0a6b0c870fc65b5fc7c9e2117efa283a3da83ec0afde801fdba9938743f`

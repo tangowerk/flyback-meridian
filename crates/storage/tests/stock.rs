@@ -316,13 +316,13 @@ fn one_for_the_system_and_one_for_all_else() {
     let plan = Plan { kind: Kind::Exfat, system: true, label: "T7".into(), serial: 7 };
     assert_eq!(table.format_as(number, plan.clone()), Ok("T7".to_string()));
     let volumes = table.media()[0].volumes.clone();
-    assert_eq!(volumes.iter().map(|v| (v.name.as_str(), v.kind.as_str(), v.why.as_str())).collect::<Vec<_>>(), [("BEAM-SYSTEM", "FAT32", ""), ("T7", "exFAT", "")]);
-    assert_eq!((table.stock.beside("t7"), table.stock.beside("BEAM-SYSTEM"), table.stock.beside("X")), ((vec!["BEAM-SYSTEM".into()], false), (vec!["T7".into()], false), (vec![], false)));
+    assert_eq!(volumes.iter().map(|v| (v.name.as_str(), v.kind.as_str(), v.why.as_str())).collect::<Vec<_>>(), [("FLYBACK-SYS", "FAT32", ""), ("T7", "exFAT", "")]);
+    assert_eq!((table.stock.beside("t7"), table.stock.beside("FLYBACK-SYS"), table.stock.beside("X")), ((vec!["FLYBACK-SYS".into()], false), (vec!["T7".into()], false), (vec![], false)));
     let data = Random(4).bytes(3_000_000);
-    for name in ["BEAM-SYSTEM", "T7"] {
+    for name in ["FLYBACK-SYS", "T7"] {
         table.ask(name, |f| f.write("/a.bin", 0, &data)).unwrap();
     }
-    assert_eq!(table.eject("T7"), Ok(vec!["BEAM-SYSTEM".to_string(), "T7".to_string()]));
+    assert_eq!(table.eject("T7"), Ok(vec!["FLYBACK-SYS".to_string(), "T7".to_string()]));
     table.pull(0);
     let looked = |a: &Image, name: &str| {
         let disk = a.0.borrow();
@@ -334,7 +334,7 @@ fn one_for_the_system_and_one_for_all_else() {
     looked(&a, "two");
     // Beam starts from the small one, which has the place of the card then: the other is where it was.
     let mut table = Table::new(&[&a]);
-    let mount = table.stock.mounts.borrow().iter().find(|m| m.name == "BEAM-SYSTEM").unwrap().mount;
+    let mount = table.stock.mounts.borrow().iter().find(|m| m.name == "FLYBACK-SYS").unwrap().mount;
     let taken = table.stock.take(mount).unwrap();
     assert_eq!((table.names(), table.stock.beside("T7")), (vec!["T7".to_string()], (vec![], true)));
     assert!(table.media().is_empty() && table.eject("T7").is_err());
@@ -353,7 +353,7 @@ fn one_for_the_system_and_one_for_all_else() {
     assert!(taken.part.disk().why_dead().is_some() && table.names().is_empty());
     looked(&a, "two-again");
     let table = Table::new(&[&a]);
-    assert!(table.stock.mounts.borrow().iter().any(|m| m.identity == taken.identity) && table.names() == ["BEAM-SYSTEM", "T7"]);
+    assert!(table.stock.mounts.borrow().iter().any(|m| m.identity == taken.identity) && table.names() == ["FLYBACK-SYS", "T7"]);
 }
 
 /// Pulled out in the middle: what it was before, or nothing that anybody would use, or all of the new.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fetches the C compiler that a release's programs in C are built with, and says where it is: BEAM_CC=$(scripts/zig.sh)
+# Fetches the C compiler that a release's programs in C are built with, and says where it is: FLYBACK_CC=$(scripts/zig.sh)
 # Always the same one, so that the same programs come out: a distribution's is a newer one next month. For Linux on x86-64; needs curl, tar and xz.
 set -eu
 cd "$(dirname "$0")/.."

@@ -111,6 +111,8 @@ pub struct Start<'a> {
     pub state: Option<&'a [u8]>,
     /// What the game wrote to its disk.
     pub changes: Option<&'a [u8]>,
+    /// What somebody has typed behind its name, or a link. Only for an app that says it takes them.
+    pub words: &'a str,
 }
 
 impl<'a> Start<'a> {
@@ -170,14 +172,16 @@ impl<'a> Ask<'a> {
         let told = |told: &Option<Told>| match told {
             Some(Told::Names(names)) => names.iter().map(|(name, _)| name.len() + 16).sum(),
             Some(Told::Read(data) | Told::Taken(data, _)) => data.len(),
-            Some(Told::Notes(text) | Told::Failed(text)) => text.len(),
+            Some(Told::Notes(text) | Told::Failed(text) | Told::Words(text)) => text.len(),
             Some(Told::Journal { note, .. }) => note.len(),
+            Some(Told::Given { path, .. }) => path.len(),
+            Some(Told::Knows(endings)) => endings.iter().map(|e| e.len() + 8).sum(),
             _ => 0,
         };
         REST + match self {
             Ask::Load(start) => {
                 let slices = start.disks.iter().copied().chain(start.roms.iter().map(|r| r.1)).chain(start.state).chain(start.changes);
-                start.name.len() + slices.map(|s| s.len() + 16).sum::<usize>() + start.options.len() * 8
+                start.name.len() + start.words.len() + 8 + slices.map(|s| s.len() + 16).sum::<usize>() + start.options.len() * 8
             }
             Ask::Picture { told: t, .. } | Ask::Serve(t) => told(t),
             Ask::Run(run) => told(&run.told) + run.later.len() * 64,
@@ -294,7 +298,7 @@ impl Answer for Ran {
 
 impl<'a> Start<'a> {
     fn put(&self, out: &mut Vec<u8>) {
-        let Self { system, name, disks, first, options, roms, state, changes } = self;
+        let Self { system, name, disks, first, options, roms, state, changes, words } = self;
         put_slice(system.as_bytes(), out);
         put_slice(name.as_bytes(), out);
         disks.len().put(out);
@@ -309,6 +313,10 @@ impl<'a> Start<'a> {
         });
         put_maybe(*state, out);
         put_maybe(*changes, out);
+        // An app from before there were any knows nothing of them: it never gets some.
+        if !words.is_empty() {
+            put_slice(words.as_bytes(), out);
+        }
     }
 
     fn get(from: &mut Bytes<'a>) -> Option<Self> {
@@ -316,7 +324,7 @@ impl<'a> Start<'a> {
         let disks = (0..usize::get(from)?).map(|_| slice(from)).collect::<Option<_>>()?;
         let (first, options) = (usize::get(from)?, many(from, usize::get)?);
         let roms = (0..usize::get(from)?).map(|_| Some((usize::get(from)?, slice(from)?))).collect::<Option<_>>()?;
-        Some(Self { system, name, disks, first, options, roms, state: maybe(from)?, changes: maybe(from)? })
+        Some(Self { system, name, disks, first, options, roms, state: maybe(from)?, changes: maybe(from)?, words: if from.is_empty() { "" } else { text(from)? } })
     }
 }
 
@@ -448,6 +456,24 @@ impl Answer for Told {
                 out.extend(noise);
             }
             Told::Layout(layout) => out.extend([12, *layout as u8]),
+            Told::Words(words) => {
+                out.push(13);
+                put_text(words, out);
+            }
+            Told::Given { path, started } => {
+                out.push(14);
+                put_text(path, out);
+                started.put(out);
+            }
+            Told::Colours { back, text, dim, link, accent } => {
+                out.push(16);
+                [*back, *text, *dim, *link, *accent].put(out);
+            }
+            Told::Knows(endings) => {
+                out.push(15);
+                endings.len().put(out);
+                endings.iter().for_each(|e| put_text(e, out));
+            }
             Told::Failed(why) => {
                 out.push(10);
                 put_text(why, out);
@@ -479,6 +505,13 @@ impl Answer for Told {
                 Told::Noise(noise)
             }
             12 => Told::Layout(if from.byte()? == crate::Layout::Us as u8 { crate::Layout::Us } else { crate::Layout::German }),
+            13 => Told::Words(own_text(from)?),
+            14 => Told::Given { path: own_text(from)?, started: bool::get(from)? },
+            15 => Told::Knows(many(from, own_text)?),
+            16 => {
+                let [back, text, dim, link, accent] = Answer::get(from)?;
+                Told::Colours { back, text, dim, link, accent }
+            }
             _ => return None,
         })
     }

@@ -40,7 +40,7 @@ impl Ask {
             [VERSION, 2] => Ok(Ask::Next),
             [VERSION, 3] => Ok(Ask::Restart),
             [VERSION, _] => Err("that makes no sense here"),
-            _ => Err("beam-record and this device are of different versions"),
+            _ => Err("the program on the PC and this device are of different versions"),
         }
     }
 }

@@ -16,7 +16,7 @@ Speakers at the jack and in the display at the same time may sound like an echo:
 ## If nothing is heard
 
 - With `both` Beam asks the display whether it takes sound. `hdmi` sends it also if the display says nothing about itself, so try that.
-- The log (`beam-update log ADDRESS`) has a line that begins with `hdmi:`. `sound, and the jack at 74250 kHz` means that it is on its way; the number is that of the picture's pixels.
+- The log (`flyback update log ADDRESS`) has a line that begins with `hdmi:`. `sound, and the jack at 74250 kHz` means that it is on its way; the number is that of the picture's pixels.
   `no display that takes sound` means that the display says it has no speakers, or says nothing.
 - A display that is plugged in or switched on later is asked again.
 

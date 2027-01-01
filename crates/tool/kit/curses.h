@@ -1,4 +1,4 @@
-/* A small curses for programs in Beam's shell, and on every terminal that understands what xterm does. `beam-app cc ... -lcurses` puts it in.
+/* A small curses for programs in Beam's shell, and on every terminal that understands what xterm does. `flyback app cc ... -lcurses` puts it in.
    What it leaves out: pads, soft keys, wide characters in windows of their own, terminfo. Text is UTF-8.
 
    SPDX-License-Identifier: MIT-0

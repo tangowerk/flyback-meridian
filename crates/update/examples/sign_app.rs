@@ -1,4 +1,4 @@
-//! `sign_app SEED FILE NAME BUILD PACKAGE`: an app in a package as it is, also one that `beam-update` wouldn't take. For tests; the key's file has the seed.
+//! `sign_app SEED FILE NAME BUILD PACKAGE`: an app in a package as it is, also one that `flyback update` wouldn't take. For tests; the key's file has the seed.
 
 use luneo_beam_update::{Action, SigningKey, Update};
 

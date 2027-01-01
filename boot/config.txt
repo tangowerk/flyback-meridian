@@ -1,4 +1,5 @@
-# luneo-beam on a Raspberry Pi 4
+# Flyback Meridian
+# name flyback
 arm_64bit=1
 kernel=kernel8.img
 

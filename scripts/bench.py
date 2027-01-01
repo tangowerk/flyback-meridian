@@ -28,7 +28,7 @@ import keys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IMAGE, STICK = ROOT / "target/bench.img", ROOT / "target/bench-stick.bin"
-TOOL = ROOT / "target/release/beam-update"
+TOOL = ROOT / "target/release/flyback"
 # Those of them that are apps, see `System::has_left`.
 LEFT = ("amiga", "c64", "nes")
 # What only fits with fewer of the others: it has to be asked for, when the kernel is built, too.
@@ -120,8 +120,8 @@ class Pi:
         return found[-1]
 
     def start(self, kernel):
-        key = pathlib.Path.home() / ".config/luneo-beam/update.key"
-        subprocess.run([TOOL, "run", "--key", key, "--kernel", kernel, self.address], check=True, stdout=subprocess.DEVNULL)
+        key = subprocess.run([ROOT / "scripts/update-key.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+        subprocess.run([TOOL, "update", "run", "--key", key, "--kernel", kernel, self.address], check=True, stdout=subprocess.DEVNULL)
         self.until(r"^BENCH stick true")
         self.until(r"Beam's home is /usb/BENCH")
         # The self test ends with a key, and so does the start screen.

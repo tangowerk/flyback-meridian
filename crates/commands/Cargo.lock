@@ -168,11 +168,11 @@ checksum = "2b23ac50abb8261cb38c6e2a7192d3302e0836dac1628f6a93b82b4fad185897"
 
 [[package]]
 name = "luneo-beam-app"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-catalog"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-classic",
  "luneo-beam-web",
@@ -180,11 +180,11 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-classic"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-commands"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-heap",
  "luneo-beam-process",
@@ -193,7 +193,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-files"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-home",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-games"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "embedded-sdmmc",
  "luneo-beam-systems",
@@ -210,14 +210,14 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-heap"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "linked_list_allocator",
 ]
 
 [[package]]
 name = "luneo-beam-home"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "beam-app",
  "luneo-beam-process",
@@ -226,29 +226,29 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-modem"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-synth",
 ]
 
 [[package]]
 name = "luneo-beam-pictures"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-zip",
 ]
 
 [[package]]
 name = "luneo-beam-process"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-sftp"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-shell"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "beam-app",
  "luneo-beam-app",
@@ -270,33 +270,33 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-story"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-home",
 ]
 
 [[package]]
 name = "luneo-beam-synth"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-systems"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-app",
 ]
 
 [[package]]
 name = "luneo-beam-tty"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-web"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-zip"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "proc-macro2"

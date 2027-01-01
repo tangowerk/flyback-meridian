@@ -1,21 +1,21 @@
-# Videos of what Beam shows and plays: beam-record
+# Videos of what Beam shows and plays: flyback record
 
-`beam-record` runs on a PC, takes every picture and every sample of a luneo-beam in the network, and makes a video of them: from the first picture after the start over shell, menu and games, through all changes of the mode.
+`flyback record` runs on a PC, takes every picture and every sample of a luneo-beam in the network, and makes a video of them: from the first picture after the start over shell, menu and games, through all changes of the mode.
 Nothing is filmed or guessed: the device sends the pixels it shows, and the samples that go to its jack.
 
 ## Use
 
 1. Pair the PC, as for SSH: `ssh pair` at the device, `ssh ADDRESS` on the PC, yes at the device.
-2. Get it: `beam-record` is in `beam-tools-x86_64-linux.tar.gz` of each [release](https://github.com/tangowerk/luneo-beam/releases) (`aarch64` for ARM), for any Linux. Or build it: `cargo build --release -p luneo-beam-video`, then it is `target/release/beam-record`. It needs `ssh` and `ffmpeg`.
+2. Get it: `flyback` is in `beam-tools-x86_64-linux.tar.gz` of each [release](https://github.com/tangowerk/luneo-beam/releases) (`aarch64` for ARM), for any Linux. Or build it: `cargo build --release -p luneo-beam-tool`, then it is `target/release/flyback`. It needs `ssh` and `ffmpeg`.
 3. Record:
 
    ```sh
-   beam-record ADDRESS video.mkv                                             # until Ctrl+C
-   beam-record --restart --seconds 60 ADDRESS video.mp4                      # restarts the device, begins with its first picture
-   beam-record --restart --script docs/demo.beamscript ADDRESS video.mkv     # and lets a script work with it
+   flyback record ADDRESS video.mkv                                             # until Ctrl+C
+   flyback record --restart --seconds 60 ADDRESS video.mp4                      # restarts the device, begins with its first picture
+   flyback record --restart --script docs/demo.beamscript ADDRESS video.mkv     # and lets a script work with it
    ```
 
-ADDRESS is whatever `ssh` takes; `-i KEY`, `-F FILE` and `-o OPTION` are those of `ssh`. `beam-record` alone lists all options. `--next` waits for a start that somebody else causes, such as `beam-update run` with a new kernel.
+ADDRESS is whatever `ssh` takes; `-i KEY`, `-F FILE` and `-o OPTION` are those of `ssh`. `flyback help record` lists all options. `--next` waits for a start that somebody else causes, such as `flyback update run` with a new kernel.
 
 The video is 1440x1080 (1920x1080 if all of it is 16:9) with 50 or 60 pictures a second, whichever was on the screen for longer. Every mode gets the shape it has on a TV set of 4:3: as meant by the standard, without
 what somebody has moved or stretched for a set of their own. Interlaced modes become whole pictures, one for each field. A mode with another rate than the video loses or repeats single pictures; `--fps` decides otherwise.
@@ -37,7 +37,7 @@ One thing in each line, one after the other; `#` begins a comment. [demo.beamscr
 | `wake` | ends the start screen or the screen saver |
 | `type words` | types as a person does; `\n` is Enter |
 | `enter words` | the same, and Enter |
-| `press super+escape`, `press left space 0.5` | keys one after the other, as in `beam-mcp`; seconds (with a point) to hold each of them |
+| `press super+escape`, `press left space 0.5` | keys one after the other, as in `flyback mcp`; seconds (with a point) to hold each of them |
 | `down shift`, `up shift` | holds keys, lets go of them |
 | `pad left fire 0.5` | joystick, all of them together, for so many seconds |
 | `mouse 40 -10 click right` | moves it, then does something: `move`, `click`, `double_click`, `down`, `up` |

@@ -20,6 +20,8 @@ use world::World;
 
 const HELP: &str = "\
 cargo run -- [FILE] [...]     opens a window. F5 keeps the app as it is, F9 goes back to that
+cargo run -- [WORDS] [...]    the same with words behind its name, if app.txt says that it takes them: whatever is no file that it opens
+  --tell N=WORDS              the app gets these at picture N, as if somebody had typed them or opened a link while it runs
   --set OPTION=VALUE          one of the options in app.txt
   --card FOLDER               plays Beam's card: /music/a.xm is FOLDER/music/a.xm, the app's own files are in FOLDER/home/apps/NAME. Else target/card
   --yes                       says yes to everything the app asks for
@@ -37,7 +39,7 @@ const PLAYERS: [&str; 3] = [
     "aplay -q -t raw -f S16_LE -c 2 -r 48000 --buffer-time=60000",
 ];
 
-/// Lines of app.txt that matter here. Whether all of it is right says `beam-app check`.
+/// Lines of app.txt that matter here. Whether all of it is right says `flyback app check`.
 struct About {
     name: String,
     title: String,
@@ -45,6 +47,8 @@ struct About {
     options: Vec<(String, Vec<String>, usize)>,
     uses: Vec<String>,
     endings: Vec<String>,
+    /// It takes words behind its name.
+    words: bool,
 }
 
 impl About {
@@ -57,6 +61,7 @@ impl About {
         });
         Self {
             name: lines("name").next().unwrap_or("app").to_string(), title: lines("title").next().unwrap_or("App").to_string(), options: options.collect(), uses: words("uses"), endings: words("endings"),
+            words: lines("opens").next().is_some() || lines("words").any(|w| w == "yes"),
         }
     }
 }
@@ -89,7 +94,9 @@ impl Held {
 
 #[derive(Default)]
 struct Args {
-    file: Option<PathBuf>,
+    /// A file or words.
+    rest: Vec<String>,
+    tell: Vec<(u32, String)>,
     set: Vec<String>,
     card: Option<PathBuf>,
     yes: bool,
@@ -108,6 +115,11 @@ impl Args {
             let mut next = || args.next().ok_or(format!("{arg}: something is missing behind it"));
             let bad = |what: &str| format!("{arg}: {what} can't be like this");
             match &*arg {
+                "--tell" => {
+                    let one = next()?;
+                    let tell = one.split_once('=').and_then(|(n, words)| Some((n.parse().ok()?, words.to_string()))).filter(|(_, words)| crate::are_words(words));
+                    out.tell.push(tell.ok_or(bad(&one))?);
+                }
                 "--set" => out.set.push(next()?),
                 "--card" => out.card = Some(next()?.into()),
                 "--yes" => out.yes = true,
@@ -128,11 +140,28 @@ impl Args {
                 }
                 "--help" | "-h" => return Err(HELP.into()),
                 _ if arg.starts_with("--") => return Err(format!("{arg}?\n{HELP}")),
-                _ if out.file.is_some() => return Err(format!("only one file\n{HELP}")),
-                _ => out.file = Some(arg.into()),
+                _ => out.rest.push(arg),
             }
         }
         Ok(out)
+    }
+
+    /// The file it is started with, or the words, by the rules of Beam's shell.
+    fn given(&self, about: &About) -> Result<(Option<PathBuf>, String), String> {
+        let all = self.rest.join(" ");
+        let file = PathBuf::from(&all);
+        let opens = file.extension().is_some_and(|e| about.endings.iter().any(|o| e.eq_ignore_ascii_case(o)));
+        Ok(match self.rest.len() {
+            0 => (None, all),
+            _ if about.words && !(opens && file.is_file()) => {
+                if !crate::are_words(&all) {
+                    return Err(format!("words are {} bytes at most, without control characters", crate::MOST_WORDS));
+                }
+                (None, all)
+            }
+            1 => (Some(file), String::new()),
+            _ => return Err(format!("only one file, or app.txt has to say \"words: yes\"\n{HELP}")),
+        })
     }
 }
 
@@ -208,6 +237,8 @@ struct Player<A: App> {
     pc: Pc,
     world: World,
     told: Option<Told>,
+    /// Words for later, see `--tell`.
+    tell: Vec<(u32, String)>,
     count: u32,
 }
 
@@ -234,6 +265,11 @@ impl<A: App> Player<A> {
     fn picture(&mut self, input: Input, rate: u32) -> Result<(Report, &'static [u32]), String> {
         self.count += 1;
         let side = self.count as usize & 1;
+        while let Some(at) = self.tell.iter().position(|(n, _)| *n == self.count) {
+            let words = Told::Words(self.tell.remove(at).1);
+            let wish = self.report(&Ask::Serve(Some(words)))?.wish;
+            wish.into_iter().for_each(|w| self.world.wish(w));
+        }
         let told = self.told.take().or_else(|| self.world.told());
         let report = self.report(&Ask::Picture { input, rate, drive_sound: 0, side, told })?;
         let mut wish = report.wish.clone();
@@ -330,12 +366,17 @@ fn run<A: App>(about: &About, folder: &Path, args: Args) -> Result<(), String> {
         let i = about.options.iter().position(|o| o.0 == name).ok_or(format!("app.txt has no option {name}"))?;
         options[i] = about.options[i].1.iter().position(|v| v == value).ok_or(format!("{name} can be {}", about.options[i].1.join(", ")))?;
     }
-    let data = args.file.as_deref().map(|f| fs::read(f).map_err(said(f))).transpose()?;
-    let name = args.file.as_deref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (file, words) = args.given(about)?;
+    let file = file.as_deref();
+    if !about.words && !args.tell.is_empty() {
+        return Err("app.txt doesn't say \"words: yes\"".into());
+    }
+    let data = file.map(|f| fs::read(f).map_err(said(f))).transpose()?;
+    let name = file.and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let card = args.card.clone().unwrap_or_else(|| folder.join("target/card"));
-    let world = World::new(about, &card, args.file.as_deref(), args.yes, args.near);
-    let mut player = Player::<A> { desk: Desk::new(), pc: Pc::new(), world, told: None, count: 0 };
-    let start = Start { system: &about.name, name: &name, disks: data.iter().map(Vec::as_slice).collect(), first: 0, options, roms: Vec::new(), state: None, changes: None };
+    let world = World::new(about, &card, file, args.yes, args.near);
+    let mut player = Player::<A> { desk: Desk::new(), pc: Pc::new(), world, told: None, tell: args.tell.clone(), count: 0 };
+    let start = Start { system: &about.name, name: &name, disks: data.iter().map(Vec::as_slice).collect(), first: 0, options, roms: Vec::new(), state: None, changes: None, words: &words };
     player.report(&Ask::Load(start))?;
     let mut sound = Sound::new(&args);
     let done = match &args.shots {
