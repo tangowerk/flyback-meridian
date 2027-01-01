@@ -3,7 +3,7 @@
 use super::{Favour, pack::{Bytes, Pack, Raw, enums, structs}};
 use alloc::{string::String, vec::Vec};
 use flyback_home::{Cell, Cells, Entry, Fault, Ink, Letters, Line, Link, News, SocketAddrV4, Span, Stage, Way, Why, Zone};
-use flyback_tty::{Held, Key, Mouse, MouseAct, MouseButton};
+use flyback_tty::{Held, How, Key, Mouse, MouseAct, MouseButton};
 
 /// Of a file, or for the network, at a time.
 pub const PIECE: usize = 512 << 10;
@@ -187,7 +187,7 @@ structs! {
     Cells { columns, rows, cells, colours, border, letters, cursor, status, open }
     Span { ink, text }
     Link { address, prefix, router, names, mac }
-    Held { shift, ctrl, alt }
+    Held { shift, ctrl, alt, how }
     Mouse { row, column, act, held }
 }
 enums! {
@@ -202,6 +202,7 @@ enums! {
     Step { 0 Works { us }; 1 Began(a); 2 Lines { rows, open }; 3 Bytes { data, open }; 4 Ends(a); }
     Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); }
     Did { 0 Key(a, b); 1 Mouse(a); 2 Menu; }
+    How { 0 Anew; 1 Held; 2 Perhaps; }
     Ink { 0 Shade; 1 Dim; 2 Normal; 3 Bright; }
     Letters { 0 Ansi; 1 Petscii; 2 Topaz; }
     Zone { 0 Utc; 1 Central; 2 Uk; 3 Fixed(a); }

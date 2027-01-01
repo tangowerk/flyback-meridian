@@ -856,8 +856,9 @@ impl Menu {
         }
     }
 
+    /// An arrow that is held moves nothing there: a question would have another answer marked than the one that changes nothing.
     fn open(&mut self, page: Page, row: usize) {
-        (self.page, self.row) = (page, row);
+        (self.page, self.row, self.held) = (page, row, None);
     }
 
     /// Out of a page, to where one came from.
@@ -3784,6 +3785,23 @@ mod tests {
         // Ended from a PC.
         f.game = None;
         assert_eq!((m.tick(S, &f), m.page), (None, Page::Closed));
+    }
+
+    /// Whoever holds OK or an arrow while a question comes doesn't answer it, and doesn't change what OK would say.
+    #[test]
+    fn what_is_held_answers_nothing() {
+        let (states, mut f) = (States::default(), facts("480i60"));
+        f.game = Some(Running { system: System::Ringlet, frozen: false, disk: true, drives: None, options: &[], for_all: [None; 2], layout: None, states: &states, now: 0 });
+        for button in [Down, Ok, Digit(2)] {
+            let mut m = menu();
+            open(&mut m, S, &f, Sheet::System, &[]);
+            assert_eq!(m.key(button, true, S, &f), None);
+            m.open_sheet(Sheet::Reset, S, &f);
+            assert!((0..300).all(|i| m.tick(S + i * 10_000, &f).is_none()), "{button:?}");
+            assert_eq!((m.page, m.row), (Page::Reset, 0), "{button:?}");
+            m.key(button, false, 5 * S, &f);
+            assert_eq!(press(&mut m, 5 * S, &f, &[Down, Ok]), Some(Action::ResetGame { new_disk: false }));
+        }
     }
 
     #[test]

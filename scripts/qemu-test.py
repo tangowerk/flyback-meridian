@@ -5628,6 +5628,21 @@ def held(qmp_path, wait, port):
     assert forward and wait.log().count("forward: ") == forward, "it is still fast"
     press("]4e+e3")
     sees("the end")
+    # No question of the shell is answered by what was held before it came: each answer is pressed afresh. Enter doesn't repeat, but letters do.
+    press("^", "~0,0", "m6")
+    time.sleep(1)
+    there = lambda: "".join(n for n in "123" if answered(f"read|/home/{n}", "Ok(", 3))
+    press(*typed("cd /home; for n in 1 2 3; do echo $n > $n; done"), "=28")
+    time.sleep(3)
+    assert there() == "123", there()
+    press(*typed("rm -i 1 2 3"), "_28", "@3")
+    assert there() == "123", f"Enter was held, and only these are left: {there()}"
+    press("_-28", "@0.2", "_28", "@3")
+    assert there() == "23", f"Enter was held again, and only these are left: {there()}"
+    press("_-28", "_15", "@3")
+    assert there() == "3", f"R was held, and only these are left: {there()}"
+    press("_-15", "=28", "@1")
+    assert there() == "", there()
 
 
 def test_held():

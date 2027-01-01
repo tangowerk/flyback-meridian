@@ -63,7 +63,7 @@ goes round all that is open: the games, these programs, the prompt. Whatever one
 (*View*, over a game in its own), then up and down, OK leaves it there, Back takes it back. What is behind it comes out: behind a game the next open one or the shell, behind the shell the last game. What is in front goes on where it
 was let go, with all keys; what is behind stands still. A click on what is behind brings it to the front, and so does letting go right at the bottom. This is only for a CRT; over HDMI the bar stays where it is.
 
-Nothing is deleted or reset without a question. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. Behind the menus are pages: there a click chooses a
+Nothing is deleted or reset without a question, and no question is answered by a key or a button that was held before it came: press it once more. In a call (`ssh`, `telnet`) the mouse belongs to the program at the other end if that wants one. Behind the menus are pages: there a click chooses a
 row, the wheel or a click on `<` and `>` changes its value, and the right button goes back.
 
 ## Files

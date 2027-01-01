@@ -50,6 +50,7 @@ mod less;
 mod links;
 mod joshua;
 mod marks;
+mod meant;
 mod menus;
 mod more;
 mod net;
@@ -114,6 +115,8 @@ use edit::Editor;
 use keys::Held;
 use flyback_home::{Coming, Entry, Event, Guest, Ink, Kind, Limit, Part, Place, Point, Tick, Transcript, World};
 use tube::{Pace, Pressed};
+use flyback_tty::How;
+use meant::{Meant, Perhaps};
 use walk::MOST_FILES;
 use work::{Ctx, Port, Res, Target, pause};
 
@@ -264,6 +267,14 @@ pub struct Shell {
     far: bool,
     /// Since when a pad holds OK on a thing: a short press chooses it, a long one opens the menu for it.
     held: Option<u64>,
+    /// The key that is being handled repeats.
+    again: bool,
+    meant: Meant<Key>,
+    /// And so it was pressed.
+    how: How,
+    perhaps: Perhaps<Key>,
+    /// The question that was there when the last key came.
+    asked: Option<Place>,
     bar: bar::State,
     asides: aside::Asides,
 }
@@ -307,6 +318,11 @@ impl Shell {
             apart: false,
             far: false,
             held: None,
+            again: false,
+            meant: Meant::default(),
+            how: How::Anew,
+            perhaps: Perhaps::default(),
+            asked: None,
             bar: bar::State::default(),
             asides: aside::Asides::default(),
         };
@@ -351,6 +367,10 @@ impl Shell {
     /// Microseconds that only grow: before keys and `turn`. Repeats what is held.
     pub fn time(&mut self, now: u64) {
         self.port.borrow_mut().now = now;
+        self.look_at_question();
+        if let Some(key) = self.perhaps.due(None, now) {
+            self.answer_from_afar(key);
+        }
         if self.held.is_some_and(|since| now >= since + LONG) {
             self.held = None;
             self.context(self.transcript().focus);
@@ -359,9 +379,11 @@ impl Shell {
         match self.keyboard.time(now) {
             Some(Held::Usage(usage)) => {
                 self.keyboard.raw = self.is_calling() && !self.is_bar_open();
+                self.again = true;
                 for key in self.keyboard.press(usage) {
                     self.press(key);
                 }
+                self.again = false;
             }
             Some(Held::Button(button)) => self.push(button),
             None => (),
@@ -378,6 +400,7 @@ impl Shell {
 
     /// A button of a remote or a pad.
     pub fn button(&mut self, button: Button, down: bool) {
+        self.look_at_question();
         if !down {
             if button == Button::Ok && self.held.take().is_some() {
                 self.push(button);
@@ -662,7 +685,7 @@ impl Shell {
 
     fn held_keys(&self) -> flyback_tty::Held {
         let k = &self.keyboard;
-        flyback_tty::Held { shift: k.is_shift(), ctrl: k.is_ctrl(), alt: k.is_alt() }
+        flyback_tty::Held { shift: k.is_shift(), ctrl: k.is_ctrl(), alt: k.is_alt(), how: self.how }
     }
 
     /// Into a text that is edited, at this place of what is in sight.
@@ -1247,7 +1270,62 @@ impl Shell {
         }
     }
 
+    /// What was pressed before a question came isn't meant for it.
+    fn look_at_question(&mut self) {
+        let asked = self.answers.question();
+        if core::mem::replace(&mut self.asked, asked) != asked {
+            self.perhaps.forget();
+            if asked.is_some() {
+                self.held = None;
+            }
+        }
+    }
+
+    /// Whether this key chooses a button of a question. In the bar nothing repeats once an entry is chosen: closing it lets go of everything.
+    fn answers_with(&self, key: Key) -> bool {
+        let Some(q) = self.answers.question().filter(|_| !self.is_bar_open() && !self.waits_for_page()) else { return false };
+        let on_line = !self.is_writing();
+        match key {
+            Key::Enter => match self.answers.transcript.focus {
+                Some(at) => (at.block, at.part) == (q.block, q.part),
+                None => !on_line || self.editor.is_empty() && !self.is_reading(),
+            },
+            Key::Char(c) => (!on_line || self.editor.is_empty()) && self.answers.button_for(c).is_some(),
+            _ => false,
+        }
+    }
+
+    /// It wasn't held after all.
+    fn answer_from_afar(&mut self, key: Key) {
+        let far = core::mem::replace(&mut self.far, true);
+        self.beside_page(|shell| {
+            if shell.answers_with(key) {
+                shell.does_press(key);
+            }
+        });
+        self.far = far;
+    }
+
     fn press(&mut self, key: Key) {
+        let now = self.port.borrow().now;
+        self.look_at_question();
+        if let Some(key) = self.perhaps.due(Some(key), now) {
+            self.answer_from_afar(key);
+        }
+        let how = self.meant.press(key, self.again, self.far, now);
+        let is_deaf = now < self.port.borrow().deaf;
+        if self.answers_with(key) && (!self.perhaps.counts(key, how, now) || is_deaf) {
+            if is_deaf {
+                self.perhaps.forget();
+            }
+            return;
+        }
+        self.how = how;
+        self.does_press(key);
+        self.how = How::Anew;
+    }
+
+    fn does_press(&mut self, key: Key) {
         if self.is_bar_open() {
             return self.bar_key(key);
         }

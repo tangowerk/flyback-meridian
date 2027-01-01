@@ -132,9 +132,9 @@ impl Call {
     pub fn key(&mut self, key: keys::Key, held: Held) {
         let (key, held) = match key {
             keys::Key::F(9) if !self.own => return self.menu(),
-            keys::Key::Char(c) => (Key::Char(c), Held::default()),
+            keys::Key::Char(c) => (Key::Char(c), Held { shift: false, ctrl: false, alt: false, ..held }),
             keys::Key::Ctrl(c) => (Key::Char(c), Held { ctrl: true, ..held }),
-            keys::Key::Alt(c) => (Key::Char(c), Held { alt: true, ..Held::default() }),
+            keys::Key::Alt(c) => (Key::Char(c), Held { shift: false, ctrl: false, alt: true, ..held }),
             keys::Key::Tab { back } => (Key::Tab, Held { shift: back, ..held }),
             keys::Key::Enter => (Key::Enter, held),
             keys::Key::Escape => (Key::Escape, held),
