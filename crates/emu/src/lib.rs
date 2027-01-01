@@ -81,7 +81,7 @@ mod crew {
     pub use beam_app::{Alone, Chip, Crew, DRAWS, Draw, Job};
 }
 mod input {
-    pub use beam_app::{Input, Keys, Mouse, Pad};
+    pub use beam_app::{Input, Keys, Layout, Mouse, Pad, with_accent};
 }
 mod wish {
     pub use beam_app::{Calling, DATA, JOURNAL, MOST, NOISE, PIECE, Told, Wish};

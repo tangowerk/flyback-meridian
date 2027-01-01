@@ -98,6 +98,7 @@ struct Desk {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asked {
     Nothing,
+    Layout,
     Notes,
     Note,
     Call,
@@ -711,6 +712,8 @@ impl Machine for Radio {
         }
         let (asked, wish) = if !self.read {
             (Asked::Notes, Wish::Notes)
+        } else if self.desk.screen == Screen::Entry && self.desk.entry.layout.is_none() {
+            (Asked::Layout, Wish::Layout)
         } else if self.desk.settle == 1 || self.over && self.desk.settle > 0 {
             self.desk.settle = 0;
             (Asked::Note, Wish::Note(self.notes()))
@@ -734,6 +737,7 @@ impl Machine for Radio {
                     self.changed = true;
                 }
             }
+            Asked::Layout => self.desk.entry.layout = Some(if let Told::Layout(layout) = answer { *layout } else { Default::default() }),
             Asked::Call => self.caller.told(answer),
             Asked::Note | Asked::Nothing => {}
         }

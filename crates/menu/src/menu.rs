@@ -3615,9 +3615,13 @@ mod tests {
         let (mut m, f) = (menu(), facts("576i50"));
         let own = own_rows(&f) as u8;
         assert_eq!(open(&mut m, S, &f, Sheet::System, &[Digit(own + 1)]), None);
-        assert!(m.settings.us);
+        assert_eq!(m.settings.keyboard, luneo_beam_home::Layout::Us);
         press(&mut m, S, &f, &[Left]);
-        assert!(!m.settings.us);
+        assert_eq!(m.settings.keyboard, luneo_beam_home::Layout::German);
+        // Round to the last one.
+        press(&mut m, S, &f, &[Left]);
+        assert_eq!(m.settings.keyboard, luneo_beam_home::Layout::Spanish);
+        press(&mut m, S, &f, &[Right]);
         let before = m.settings.zone;
         press(&mut m, S, &f, &[Down, Right]);
         assert!(m.settings.zone != before);

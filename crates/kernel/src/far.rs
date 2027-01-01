@@ -3,6 +3,7 @@
 
 use crate::{display::Display, osd::{Keys, Private, change}, time};
 use core::cell::Cell;
+use luneo_beam_home::Layout;
 use luneo_beam_remote::{Hands, Scene, Stage, Step};
 use luneo_beam_usb::{Buttons, Key, Look, Pad, PLAYERS};
 
@@ -118,7 +119,7 @@ pub struct Eye<'a> {
     pub scene: Scene,
     pub menu: bool,
     pub over: bool,
-    pub us: bool,
+    pub keyboard: Layout,
     /// Where the sign that somebody controls is, on each page over the picture: whoever looks doesn't get it.
     pub private: [Private; 2],
 }
@@ -136,8 +137,8 @@ impl Stage for Eye<'_> {
         self.menu || self.over
     }
 
-    fn us(&self) -> bool {
-        self.us
+    fn keyboard(&self) -> Layout {
+        self.keyboard
     }
 
     fn size(&self) -> (usize, usize) {

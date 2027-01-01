@@ -53,7 +53,7 @@ Those that press or change something can return the next picture at once (`look`
 moves, looks and corrects, as a person does. `from_corner` pushes the pointer into the upper left corner first: from there the same steps lead to the same place.
 That never calls the menu bar over a game, as a hand on the mouse does by pushing on at the upper edge.
 
-**Letters** depend on the keyboard that the system in front believes in. The shell's is known (`keyboard`), a C64 has its own, an Amiga is taken for a US one until `layout` says otherwise.
+**Letters** depend on the keyboard that the system in front believes in. The shell's is known (`keyboard`: `de`, `us`, `gb`, `fr`, `it` or `es` as `layout`), a C64 has its own, an Amiga is taken for a US one until `layout` says otherwise.
 
 ## Who goes first
 

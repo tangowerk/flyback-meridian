@@ -27,7 +27,7 @@ use crate::{
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, string::String, vec, vec::Vec};
 use core::{future::{Future, poll_fn}, iter::Peekable, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_games::OneOf;
-use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Unsaid, Use, Where, Zone};
+use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Layout, Open, Setting, Unsaid, Use, Where, Zone};
 use luneo_beam_systems::{System, is_zip};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
@@ -2795,13 +2795,13 @@ pub fn setting_name(all: &'static [&'static str], typed: &str) -> Option<&'stati
     all.iter().copied().find(|s| path::same(s, typed))
 }
 
-/// With the first letter of a button or the arrows and Enter: they are where they are on both.
+/// With the first letter of a button or the arrows and Enter: they are where they are on all of them.
 async fn ask_keyboard(ctx: &Ctx) -> Res<Input> {
     ctx.port.borrow_mut().optional = true;
-    let which = ctx.ask("Which keyboard do you have?".into(), &["German", "US"]).await;
+    let which = ctx.ask("Which keyboard do you have?".into(), &Layout::ALL.map(Layout::name)).await;
     ctx.port.borrow_mut().optional = false;
     ctx.now(move |w| w.set("keyboard", 1 + which as i32)).await.map_err(|f| format!("keyboard: {f}"))?;
-    Ok(say(if which == 0 { "A German one. keyboard US makes it a US one." } else { "A US one. keyboard German makes it a German one." }))
+    Ok(say(format!("The {} one. keyboard ask asks again.", Layout::of(which as u8).name())))
 }
 
 async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {

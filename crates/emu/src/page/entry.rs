@@ -3,7 +3,7 @@
 use alloc::string::String;
 
 use super::{AMBER, GREY, LARGE, LEFT, Paint, RIGHT, TALL, WHITE, button::*};
-use crate::Keys;
+use crate::input::{Keys, Layout, with_accent};
 
 const LINES: [&str; 5] = ["abcdefghij", "klmnopqrst", "uvwxyzäöüß", "1234567890", ".-:/_?=&~%"];
 const COLUMNS: u8 = 10;
@@ -19,6 +19,8 @@ pub struct Entry {
     pub at: (u8, u8),
     /// The last letter came from a keyboard: then Enter ends it, and takes no letter from here.
     pub typed: bool,
+    /// What is on the keys of the keyboard. `None`: nobody has asked yet, and it is taken for the usual one.
+    pub layout: Option<Layout>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,22 +33,6 @@ pub enum Typed {
     Close,
 }
 
-/// As it is printed on a German keyboard, which is what Beam starts with.
-fn letter(keys: &Keys, usage: u8) -> Option<char> {
-    let shift = keys.has(0xE1) || keys.has(0xE5);
-    let pick = |first: u8, plain: &str, shifted: &str| if shift { shifted } else { plain }.chars().nth((usage - first) as usize);
-    match usage {
-        0x04..=0x1D => pick(0x04, "abcdefghijklmnopqrstuvwxzy", "ABCDEFGHIJKLMNOPQRSTUVWXZY"),
-        0x1E..=0x27 => pick(0x1E, "1234567890", "!\"§$%&/()="),
-        0x2C => Some(' '),
-        0x2D..=0x38 => pick(0x2D, "ß'ü+##öä^,.-", "?`Ü*''ÖÄ°;:_"),
-        0x54..=0x57 => pick(0x54, "/*-+", "/*-+"),
-        0x59..=0x62 => pick(0x59, "1234567890", "1234567890"),
-        0x63 => Some('.'),
-        _ => None,
-    }
-}
-
 impl Entry {
     fn add(&mut self, c: char) {
         if self.text.len() < LONGEST && !(c == ' ' && self.text.is_empty()) {
@@ -57,8 +43,17 @@ impl Entry {
     /// `new`: the buttons; `down`: the keys of a keyboard; `held`: all that are.
     pub fn press(&mut self, new: u16, down: &Keys, held: &Keys) -> Typed {
         let mut typed = Typed::Nothing;
-        for c in (0x04..=0x63).filter(|u| down.has(*u)).filter_map(|u| letter(held, u)) {
-            self.add(c);
+        let layout = self.layout.unwrap_or_default();
+        // The one of the keypad is for addresses here.
+        let letter = |u| if u == 0x63 { Some('.') } else { layout.letter(u, held) };
+        for c in (0x04..=0x64).filter(|u| down.has(*u)).filter_map(letter) {
+            match self.text.chars().last().and_then(|accent| with_accent(accent, c)) {
+                Some(both) => {
+                    self.text.pop();
+                    self.add(both);
+                }
+                None => self.add(c),
+            }
             typed = Typed::Changed;
             self.typed = true;
         }
@@ -167,6 +162,12 @@ mod tests {
         assert_eq!(e.press(END, &keys(&[0x29]), &keys(&[0x29])), Typed::Close);
         (0..300).for_each(|_| _ = e.press(0, &keys(&[4]), &keys(&[4])));
         assert_eq!(e.text.len(), LONGEST);
+        // A Spanish one, with an accent and AltGr.
+        let mut e = Entry { layout: Some(Layout::Spanish), ..Entry::default() };
+        for all in [&[0xE1, 0x10][..], &[0x34], &[0x04], &[0x0F], &[0x33], &[0xE6, 0x1F], &[0x63]] {
+            e.press(0, &keys(&all[all.len() - 1..]), &keys(all));
+        }
+        assert_eq!(e.text, "Málñ@.");
     }
 
     #[test]

@@ -4,7 +4,7 @@ mod common;
 
 use common::Fake;
 use luneo_beam_control::{Answer, Ask, Nonsense, take, unpack};
-use luneo_beam_home::{Known, World};
+use luneo_beam_home::{Known, Layout, World};
 use luneo_beam_remote::{Control, Scene, Stage, Step};
 use std::cell::Cell;
 
@@ -25,8 +25,8 @@ impl Stage for Desk {
         false
     }
 
-    fn us(&self) -> bool {
-        true
+    fn keyboard(&self) -> Layout {
+        Layout::French
     }
 
     fn size(&self) -> (usize, usize) {
@@ -244,7 +244,7 @@ fn tells_what_is_open() {
     let mut t = Test::new();
     t.ask(Ask::State);
     let Answer::State(state) = t.answer() else { panic!() };
-    assert_eq!((state.scene, state.us, state.games.len(), state.disks), (Scene::Shell, true, 0, 0));
+    assert_eq!((state.scene, state.keyboard, state.games.len(), state.disks), (Scene::Shell, Layout::French as u8, 0, 0));
     t.ask(Ask::Bring(99));
     assert!(matches!(t.answer(), Answer::No(_)));
     t.ask(Ask::Insert { drive: 0, disk: Some(1) });

@@ -32,8 +32,8 @@ impl Stage for Desk {
         false
     }
 
-    fn us(&self) -> bool {
-        false
+    fn keyboard(&self) -> Layout {
+        Layout::German
     }
 
     fn size(&self) -> (usize, usize) {

@@ -4,7 +4,7 @@
 use crate::settings::{BAUD_MOST, BAUD_STANDARD, BAUDS, MODEM_SOUNDS, SOUND_OUTS, Settings, SoundOut};
 use luneo_beam_games::DRIVE_SOUNDS;
 use luneo_beam_gpu::Effect;
-use luneo_beam_home::{Section, Sheet};
+use luneo_beam_home::{Layout, Section, Sheet};
 use luneo_beam_saver::{MINUTES, Saver};
 use luneo_beam_synth::{KINDS, Kind, LEVELS, Level, Manner};
 
@@ -41,6 +41,17 @@ const SWITCH: &[&str] = &["off", "on"];
 /// As `Effect::ALL`, in small letters.
 const EFFECTS: [&str; Effect::ALL.len()] = ["off", "tube", "monitor", "scanlines", "soft"];
 
+/// As `Layout::ALL`.
+const KEYBOARDS: [&str; Layout::ALL.len()] = {
+    let mut names = [""; Layout::ALL.len()];
+    let mut i = 0;
+    while i < names.len() {
+        names[i] = Layout::ALL[i].name();
+        i += 1;
+    }
+    names
+};
+
 const fn words(name: &'static str, title: &'static str, place: Place, words: &'static [&'static str], min: i32, get: fn(&Settings) -> i32, set: fn(&mut Settings, i32)) -> Knob {
     Knob { name, title, place, words, unit: "", steps: &[], min, max: min + words.len() as i32 - 1, hdmi: false, get, set }
 }
@@ -54,7 +65,7 @@ const AFTER: [i32; 10] = [1, 2, 5, 10, 15, 20, 30, 45, 60, 120];
 pub static KNOBS: [Knob; 17] = [
     Knob { name: "volume", title: "Volume", place: Place::Page(Sheet::Sound), words: &[], unit: " %", steps: &[], min: 0, max: 100, hdmi: false, get: |s| s.volume.into(), set: |s, v| s.volume = v as u8 },
     words("letters", "Letters", Place::Menu(Section::View), &["small", "large"], 1, |s| 1 + s.large as i32, |s, v| s.large = v == 2),
-    words("keyboard", "Keyboard", Place::Page(Sheet::System), &["German", "US"], 1, |s| 1 + s.us as i32, |s, v| (s.us, s.is_new) = (v == 2, false)),
+    words("keyboard", "Keyboard", Place::Page(Sheet::System), &KEYBOARDS, 1, |s| 1 + s.keyboard as i32, |s, v| (s.keyboard, s.is_new) = (Layout::of(v as u8 - 1), false)),
     Knob { hdmi: true, ..words("effect", "Effect", Place::Page(Sheet::Effects), &EFFECTS, 0, |s| s.effect as i32, |s, v| s.effect = Effect::ALL[v as usize]) },
     words("drive-sound", "Disk drives", Place::Page(Sheet::Sound), &DRIVE_SOUNDS, 0, |s| s.drive_sound as i32, |s, v| s.drive_sound = v as usize),
     words("system-sound", "Beam itself", Place::Page(Sheet::Sound), &LEVELS, 0, |s| s.system_sound as i32, |s, v| s.system_sound = Level::ALL[v as usize]),

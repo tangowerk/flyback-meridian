@@ -8,7 +8,7 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use core::task::Poll;
 use luneo_beam_games::State;
-use luneo_beam_home::{Paired, What, Zone};
+use luneo_beam_home::{Layout, Paired, What, Zone};
 use luneo_beam_post::{self as words, Link, Marks, Memory, Row, fit, section};
 use luneo_beam_proto::Mode;
 use luneo_beam_shell::Shell;
@@ -130,8 +130,7 @@ pub struct Facts {
 
 /// What the shell and the menu know.
 pub struct About<'a> {
-    /// The keyboard's layout: US, else German.
-    pub us: bool,
+    pub keyboard: Layout,
     /// What the radio waits for. Empty as long as it is off.
     pub paired: &'a [Paired],
     /// Of the screen.
@@ -438,15 +437,15 @@ fn hands(about: &About, keys: &Keys, sticks: &Sticks) -> Vec<Device> {
     for p in &plugged {
         if p.hands.keys {
             can_type |= p.hands.keyboard || !p.hands.mouse;
-            let words = words::functions(p.hands.keyboard, p.hands.mouse, about.us);
-            rows.push((HAND | p.slot as u32, held(usb, &p.name, p.id, words.into(), if p.hands.keyboard { "keyboard" } else { words })));
+            let words = words::functions(p.hands.keyboard, p.hands.mouse, about.keyboard.name());
+            rows.push((HAND | p.slot as u32, held(usb, &p.name, p.id, words, if p.hands.keyboard { "keyboard" } else if p.hands.mouse { "mouse" } else { "remote" })));
         }
     }
     for (i, p) in about.paired.iter().enumerate() {
         if let What::Hand { keyboard, mouse, id } = p.what {
             can_type |= keyboard;
             // Under another number once it is here: then it is told about, even if that is late.
-            rows.push((if p.here { HAND | HERE } else { PAIRED } | i as u32, words::by_radio(keyboard, mouse, id, p.here, about.us)));
+            rows.push((if p.here { HAND | HERE } else { PAIRED } | i as u32, words::by_radio(keyboard, mouse, id, p.here, about.keyboard.name())));
         }
     }
     if !can_type {

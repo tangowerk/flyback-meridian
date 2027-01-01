@@ -17,6 +17,7 @@ mod pass;
 pub mod places;
 mod transcript;
 mod world;
+pub use beam_app::Layout;
 pub use luneo_beam_process as process;
 mod zone;
 

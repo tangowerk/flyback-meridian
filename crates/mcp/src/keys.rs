@@ -16,26 +16,19 @@ const BESIDE_MS: u16 = 20;
 /// What the keys mean to whoever has them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Board {
-    German,
-    Us,
+    Of(Layout),
     /// As it is switched on: letters are capitals, with shift they are signs.
     C64,
 }
 
 impl Board {
     pub fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "de" => Self::German,
-            "us" => Self::Us,
-            "c64" => Self::C64,
-            _ => return None,
-        })
+        if name == "c64" { Some(Self::C64) } else { Layout::from_code(name).map(Self::Of) }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::German => "de",
-            Self::Us => "us",
+            Self::Of(layout) => layout.code(),
             Self::C64 => "c64",
         }
     }
@@ -48,8 +41,7 @@ type Chord = Vec<u8>;
 fn letters(board: Board) -> HashMap<char, Vec<Chord>> {
     let mut all = HashMap::new();
     let layout = match board {
-        Board::German => Layout::German,
-        Board::Us => Layout::Us,
+        Board::Of(layout) => layout,
         Board::C64 => return c64(),
     };
     let chords = || {
@@ -283,26 +275,26 @@ mod tests {
     #[test]
     fn text_arrives_as_it_is() {
         let ascii: String = (' '..='~').chain(['\n', '\t']).collect();
-        for (board, layout, more) in [(Board::German, Layout::German, "äöüÄÖÜß§€µéàÂ°´"), (Board::Us, Layout::Us, "")] {
+        for (layout, more) in [(Layout::German, "äöüÄÖÜß§€µéàÂ°´"), (Layout::Us, ""), (Layout::British, "£€¬"), (Layout::French, "éèçàùêëÏ°£µ§€"), (Layout::Italian, "àèéìòùç£§°€"), (Layout::Spanish, "ñÑçáéíóúüÁ¿¡ºª·€")] {
             let text = format!("{ascii}{more}");
-            let script = Script::text(&text, board, (40, 40)).unwrap();
+            let script = Script::text(&text, Board::Of(layout), (40, 40)).unwrap();
             assert_eq!(read(&script, layout), text);
             assert_eq!((script.ends.len(), script.ends.last()), (text.chars().count(), Some(&script.steps.len())));
         }
-        assert!(Script::text("ä", Board::Us, (1, 1)).is_err());
+        assert!(Script::text("ä", Board::Of(Layout::Us), (1, 1)).is_err());
         assert_eq!(downs(&Script::text("Lo\"$\",8\n", Board::C64, (1, 1)).unwrap()), [0x0F, 0x12, 0xE1, 0x1F, 0xE1, 0x21, 0xE1, 0x1F, 0x36, 0x25, 0x28]);
     }
 
     #[test]
     fn keys_have_names() {
         let press = |keys: &[&str], board| Script::press(&keys.iter().map(|k| k.to_string()).collect::<Vec<_>>(), board, How::Tap(80, 60)).map(|s| downs(&s));
-        assert_eq!(press(&["ctrl+z", "F12", "Page Up", "a"], Board::German), Ok(vec![0xE0, 0x1C, 0x45, 0x4B, 4]));
-        assert_eq!(press(&["ctrl+z", "kp0", "kp9", "0x64", "+", "ctrl++"], Board::Us), Ok(vec![0xE0, 0x1D, 0x62, 0x61, 0x64, 0xE1, 0x2E, 0xE0, 0xE1, 0x2E]));
-        assert!(press(&["nothing"], Board::Us).is_err() && press(&["F13"], Board::Us).is_err() && press(&[""], Board::Us).is_err());
-        let held = Script::press(&["alt+tab".into()], Board::Us, How::Tap(80, 60)).unwrap().steps;
+        assert_eq!(press(&["ctrl+z", "F12", "Page Up", "a"], Board::Of(Layout::German)), Ok(vec![0xE0, 0x1C, 0x45, 0x4B, 4]));
+        assert_eq!(press(&["ctrl+z", "kp0", "kp9", "0x64", "+", "ctrl++"], Board::Of(Layout::Us)), Ok(vec![0xE0, 0x1D, 0x62, 0x61, 0x64, 0xE1, 0x2E, 0xE0, 0xE1, 0x2E]));
+        assert!(press(&["nothing"], Board::Of(Layout::Us)).is_err() && press(&["F13"], Board::Of(Layout::Us)).is_err() && press(&[""], Board::Of(Layout::Us)).is_err());
+        let held = Script::press(&["alt+tab".into()], Board::Of(Layout::Us), How::Tap(80, 60)).unwrap().steps;
         let key = Step::Key;
         assert_eq!(held, [key(0xE2, true), Step::Rest(20), key(0x2B, true), Step::Rest(80), key(0x2B, false), Step::Rest(20), key(0xE2, false), Step::Rest(60)]);
-        assert_eq!(Script::press(&["up".into()], Board::Us, How::Down).unwrap().steps, [key(0x52, true)]);
+        assert_eq!(Script::press(&["up".into()], Board::Of(Layout::Us), How::Down).unwrap().steps, [key(0x52, true)]);
     }
 
     #[test]
@@ -317,7 +309,7 @@ mod tests {
 
     #[test]
     fn long_ones_are_divided() {
-        let script = Script::text(&"x".repeat(5000), Board::Us, (40, 40)).unwrap();
+        let script = Script::text(&"x".repeat(5000), Board::Of(Layout::Us), (40, 40)).unwrap();
         let parts = script.parts();
         assert_eq!(parts.concat(), script.steps);
         for part in parts {

@@ -4,7 +4,7 @@ use crate::Keys;
 use alloc::{vec, vec::Vec};
 
 /// What is printed on the keys. Apps are told the number.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Layout {
     #[default]
     German = 0,
@@ -25,7 +25,7 @@ impl Layout {
     /// In the order of lists for people.
     pub const ALL: [Layout; 6] = [Layout::German, Layout::Us, Layout::British, Layout::French, Layout::Italian, Layout::Spanish];
 
-    pub fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::German => "German",
             Self::Us => "US",
@@ -36,9 +36,30 @@ impl Layout {
         }
     }
 
+    /// As the file of the settings has it, and the tools for a PC.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::German => "de",
+            Self::Us => "us",
+            Self::British => "gb",
+            Self::French => "fr",
+            Self::Italian => "it",
+            Self::Spanish => "es",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.code() == code)
+    }
+
     /// The other way round of `layout as u8`; the German one for a number that there isn't.
     pub fn of(number: u8) -> Self {
         Self::ALL.into_iter().find(|l| *l as u8 == number).unwrap_or_default()
+    }
+
+    /// What this key gives while these are held, for somebody who looks at keys alone. An accent that waits for its letter is there as itself: see `with_accent`.
+    pub fn letter(self, usage: u8, held: &Keys) -> Option<char> {
+        letter(self, usage, held.has(0xE1) || held.has(0xE5), self != Self::Us && held.has(0xE6))
     }
 
     /// Compared with those of a desktop in tests/keys.txt. AltGr only gives what the letters of a screen have, and the German one what it always had.
@@ -298,13 +319,15 @@ fn other_case(c: char) -> char {
     if c.is_uppercase() { low(c) } else { c.to_uppercase().next().unwrap_or(c) }
 }
 
-fn with_accent(accent: char, c: char) -> Option<char> {
+/// Both in one, if there is such a letter: `´` and `e` are `é`.
+pub fn with_accent(accent: char, c: char) -> Option<char> {
     const PLAIN: &str = "aeiouAEIOUyY";
     let all = match accent {
         '´' => "áéíóúÁÉÍÓÚýÝ",
         '`' => "àèìòùÀÈÌÒÙ",
         '¨' => "äëïöüÄËÏÖÜÿ",
-        _ => "âêîôûÂÊÎÔÛ",
+        '^' => "âêîôûÂÊÎÔÛ",
+        _ => return None,
     };
     all.chars().nth(PLAIN.chars().position(|p| p == c)?)
 }
@@ -423,6 +446,7 @@ mod tests {
     #[test]
     fn numbers_of_layouts() {
         assert!(Layout::ALL.iter().enumerate().all(|(i, l)| *l as usize == i && Layout::of(i as u8) == *l));
+        assert!(Layout::ALL.iter().all(|l| Layout::from_code(l.code()) == Some(*l)) && Layout::from_code("").is_none());
         assert_eq!((Layout::of(6), Layout::of(255)), (Layout::German, Layout::German));
         for l in Layout::ALL {
             let rows = l.rows().map(|r| r.chars().count());

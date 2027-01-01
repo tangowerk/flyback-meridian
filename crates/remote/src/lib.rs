@@ -43,6 +43,8 @@ pub const PORT: u16 = 22;
 pub const LINES: usize = 4;
 /// So long to come in.
 const LATE_US: u64 = 30_000_000;
+/// A PC that says nothing any more doesn't hold up a restart.
+const GOODBYE_US: u64 = 150_000;
 /// Least time between two pictures of the transcript.
 const PICTURE_US: u64 = 25_000;
 /// So long the shell may wait for somebody's answer before a line that has to wait for that, too, is sent back.
@@ -81,6 +83,8 @@ pub struct Remote {
     lines: [Option<Line>; LINES],
     /// Those who still have to say something, and then go.
     leaving: [bool; LINES],
+    /// Since when the device is about to go off.
+    goodbye: Option<u64>,
     terminal: Option<Terminal>,
     /// The connection whose line the shell runs.
     command: Option<usize>,
@@ -333,6 +337,15 @@ impl Remote {
                 self.dismiss(i, "This PC isn't let in any more.");
             }
         }
+    }
+
+    /// The device goes off: whoever has the shell gets their terminal back as it was. True once the connections may be closed.
+    pub fn say_goodbye(&mut self, now: u64) -> bool {
+        if let Some(i) = self.terminal.as_ref().map(|t| t.line) {
+            self.dismiss(i, "Beam goes off, or starts anew.");
+        }
+        let since = *self.goodbye.get_or_insert(now);
+        now > since + GOODBYE_US || self.lines.iter().zip(self.leaving).all(|(l, leaving)| l.is_none() || !leaving)
     }
 
     fn dismiss(&mut self, i: usize, why: &str) {
