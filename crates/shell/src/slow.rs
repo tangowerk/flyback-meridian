@@ -90,7 +90,9 @@ impl Slow {
         let quarter = 250_000 / u64::from(speed.max(1));
         self.due = self.due.max(now.saturating_sub(LATE_US));
         loop {
-            let Some(n) = own.iter().position(|o| o.id >= self.id) else { return self.rests(version, now) };
+            // Their numbers don't always rise: a block whose guest is in front again comes down to the end.
+            let here = own.iter().position(|o| o.id == self.id);
+            let Some(n) = here.or_else(|| own.iter().position(|o| o.id > self.id)) else { return self.rests(version, now) };
             if own[n].id != self.id {
                 (self.id, self.part, self.line, self.letters) = (own[n].id, 0, 0, 0);
             }

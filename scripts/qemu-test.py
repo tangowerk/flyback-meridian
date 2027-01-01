@@ -7862,6 +7862,7 @@ def links(qmp_path, wait, port):
     says("Flyback doesn't know what to do with unknown.qqq")
     time.sleep(10)
     # Yes, and start it: the app hears it when it is back.
+    do("save ./load/Example.d64 174848", "Save")
     give("./load/Example.d64 example.org")
     asked()
     press("=28", "@1.5", "=28")
