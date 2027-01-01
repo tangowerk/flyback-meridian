@@ -15,8 +15,15 @@ const MOST_MODELS: usize = 200;
 const NAME: usize = 400;
 
 /// The body of a question. `talk`: who says what, `system`, `user` and `assistant`. `plain`: nothing that not every server knows.
-pub fn question(model: &str, talk: &[(&str, &str)], tokens: usize, plain: bool) -> String {
-    let said: Vec<String> = talk.iter().map(|(who, words)| format!("{{\"role\":{},\"content\":{}}}", quoted(who), quoted(words))).collect();
+/// `picture`: a PNG in base64, that belongs to the last words.
+pub fn question(model: &str, talk: &[(&str, &str)], picture: Option<&str>, tokens: usize, plain: bool) -> String {
+    let said: Vec<String> = talk.iter().enumerate().map(|(i, (who, words))| {
+        let words = match picture.filter(|_| i + 1 == talk.len()) {
+            None => quoted(words),
+            Some(data) => format!("[{{\"type\":\"text\",\"text\":{}}},{{\"type\":\"image_url\",\"image_url\":{{\"url\":\"data:image/png;base64,{data}\"}}}}]", quoted(words)),
+        };
+        format!("{{\"role\":{},\"content\":{words}}}", quoted(who))
+    }).collect();
     // Those that think aloud first take a minute for it, and nobody reads that here.
     let quick = if plain { "" } else { ",\"chat_template_kwargs\":{\"enable_thinking\":false}" };
     format!("{{\"model\":{},\"stream\":true,\"temperature\":0.4,\"max_tokens\":{tokens}{quick},\"messages\":[{}]}}", quoted(model), said.join(","))
@@ -258,12 +265,15 @@ mod tests {
 
     #[test]
     fn how_it_is_asked() {
-        let q = question("a \"b\"", &[("system", "x\n"), ("user", "what's \\ this\u{1b}?")], 700, false);
+        let q = question("a \"b\"", &[("system", "x\n"), ("user", "what's \\ this\u{1b}?")], None, 700, false);
         let q = Json::parse(q.as_bytes()).unwrap();
         assert_eq!((q.get("model").unwrap().text(), q.get("stream"), q.get("max_tokens").unwrap().number()), (Some("a \"b\""), Some(&Json::Bool(true)), Some(700.0)));
         let said = q.get("messages").unwrap().list();
         assert_eq!((said.len(), said[1].get("role").unwrap().text(), said[1].get("content").unwrap().text()), (2, Some("user"), Some("what's \\ this\u{1b}?")));
-        assert!(q.get("chat_template_kwargs").is_some() && !question("", &[], 1, true).contains("template"));
+        // Only the last words have a picture with them.
+        let seen = question("a", &[("user", "x"), ("user", "y")], Some("AAAA"), 1, true);
+        assert!(seen.contains(r#"{"role":"user","content":"x"},{"role":"user","content":[{"type":"text","text":"y"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}"#), "{seen}");
+        assert!(q.get("chat_template_kwargs").is_some() && !question("", &[], None, 1, true).contains("template"));
         assert_eq!(models(b"{\"object\":\"list\",\"data\":[{\"id\":\"one\"},{\"id\":\"b\\u001bad\"},{\"x\":1},{\"id\":\"two\"}]}"), Some(vec!["one".into(), "two".into()]));
         assert!(models(b"[]").is_none() && models(b"{}").is_none());
     }

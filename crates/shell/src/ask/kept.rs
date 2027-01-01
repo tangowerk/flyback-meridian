@@ -51,7 +51,9 @@ impl Kept {
         self.0.push_back((cut(question), cut(answer)));
         let size = |all: &VecDeque<(String, String)>| all.iter().map(|k| k.0.len() + k.1.len()).sum::<usize>();
         while self.0.len() > MOST || self.0.len() > 1 && size(&self.0) > LARGEST {
-            self.0.pop_front();
+            // What the task is about outlives its steps.
+            let wish = self.0.iter().rposition(|k| !k.0.starts_with("ask "));
+            self.0.remove(usize::from(wish == Some(0) && self.0.len() > 2));
         }
     }
 
@@ -83,6 +85,16 @@ mod tests {
         assert_eq!(again.0, kept.0);
         assert!(again.is_german() && !again.is_empty());
         assert_eq!(Kept::read("nonsense\n{\"ask\":1}\n\n{\"ask\":\"a\\u001b[2J\",\"stan\":\"b\"}\n").0, [("a".into(), "b".into())]);
+    }
+
+    #[test]
+    fn the_wish_outlives_its_steps() {
+        let mut kept = Kept::default();
+        kept.add("play it", "$ run x");
+        (0..50).for_each(|n: i32| kept.add("ask next", &format!("{n}")));
+        assert_eq!((kept.0.len(), kept.0[0].0.as_str(), kept.0[1].1.as_str()), (MOST, "play it", "39"));
+        (0..50).for_each(|n: i32| kept.add("and this?", &format!("{n}")));
+        assert_eq!((kept.0.len(), kept.0[0].1.as_str()), (MOST, "38"));
     }
 
     #[test]

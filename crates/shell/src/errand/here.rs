@@ -763,6 +763,10 @@ impl Errand {
                     Reply::Input(some)
                 })
             }
+            Ask::Steer(message) if leave.steers() => {
+                let (ctx, acts) = (ctx.clone(), self.name == "press");
+                Box::pin(async move { Reply::Bytes(crate::steer::passes(&ctx, acts, message.0).await.map(Raw).map_err(Fault::Other)) })
+            }
             _ => return Err(self.nonsense()),
         })
     }

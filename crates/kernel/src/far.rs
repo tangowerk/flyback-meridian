@@ -120,6 +120,8 @@ pub struct Eye<'a> {
     pub menu: bool,
     pub over: bool,
     pub keyboard: Layout,
+    /// Whoever isn't one has no business here: Stan.
+    pub for_people: bool,
     /// Where the sign that somebody controls is, on each page over the picture: whoever looks doesn't get it.
     pub private: [Private; 2],
 }
@@ -175,5 +177,13 @@ impl Stage for Eye<'_> {
 
     fn paused(&self) -> Option<u64> {
         self.keys.hand.hands.get().paused(time::micros())
+    }
+
+    fn touched(&self) -> u32 {
+        self.keys.hand.hands.get().touched
+    }
+
+    fn is_for_people(&self) -> bool {
+        self.for_people
     }
 }

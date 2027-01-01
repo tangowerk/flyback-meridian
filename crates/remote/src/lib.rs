@@ -35,7 +35,7 @@ use queue::Queue;
 use view::View;
 
 pub use caller::{Caller, State};
-pub use control::{Control, Stage};
+pub use control::{Control, Inside, Stage};
 pub use flyback_control::{Hands, Scene, Step};
 pub use keys::print;
 
@@ -102,6 +102,7 @@ pub struct Remote {
     files: Queue,
     /// The connection that has screen and keys: one at a time.
     control: Option<(usize, Control)>,
+    inside: Inside,
     /// Closed from here, and the network isn't done with it.
     closed: [bool; LINES],
     /// Somebody did something since the last `take_used`.
@@ -135,6 +136,9 @@ impl Remote {
 
     /// Who sees the screen and has the keys from elsewhere.
     pub fn controls(&self) -> Option<&str> {
+        if self.inside.steers() {
+            return Some("Stan");
+        }
         let (i, _) = self.control.as_ref()?;
         self.lines[*i].as_ref()?.who().map(|w| &w.name[..])
     }
@@ -264,6 +268,11 @@ impl Remote {
         }
         for (i, line) in self.lines.iter_mut().enumerate() {
             let Some(line) = line.as_mut().filter(|l| may(l, self.leaving[i], door)) else { continue };
+            if self.inside.steers() {
+                line.complain(b"Stan controls this device just now.\n");
+                line.end(1);
+                continue;
+            }
             let (has, _) = self.control.get_or_insert_with(|| {
                 self.log.push(format!("control: {} is here", line.who().map_or("", |w| &w.name)));
                 (i, Control::default())
@@ -273,6 +282,7 @@ impl Remote {
                 line.end(1);
             }
         }
+        self.inside.turn(self.control.is_some(), world, stage, clock);
         let Some((i, control)) = &mut self.control else { return };
         let Some(line) = &mut self.lines[*i] else { return };
         if control.wants_more() {

@@ -46,6 +46,156 @@ pub trait Stage {
     fn release(&mut self);
     /// So many microseconds the people here have the keys for themselves.
     fn paused(&self) -> Option<u64>;
+    /// How often they have pressed something.
+    fn touched(&self) -> u32 {
+        0
+    }
+    /// What is there now is for people only: the shell, and pages where something is lost, paired or allowed.
+    fn is_for_people(&self) -> bool {
+        true
+    }
+}
+
+/// Whoever gives him the keys does it with one of them, and lets it go.
+const HANDOVER_US: u64 = 1_000_000;
+
+/// Stan at this device. He has the same ways as a program on a PC, and less leave.
+#[derive(Default)]
+pub struct Inside {
+    control: Control,
+    /// Since when he has the keys, and how often somebody had pressed something then.
+    since: Option<(u64, u32)>,
+    asked: bool,
+}
+
+/// What he presses gets nowhere but into a program, or a page that is for him, too.
+struct Gloves<'a>(&'a mut dyn Stage, bool);
+
+impl Stage for Gloves<'_> {
+    fn scene(&self) -> Scene {
+        self.0.scene()
+    }
+
+    fn menu(&self) -> bool {
+        self.0.menu()
+    }
+
+    fn over(&self) -> bool {
+        self.0.over()
+    }
+
+    fn keyboard(&self) -> Layout {
+        self.0.keyboard()
+    }
+
+    fn size(&self) -> (usize, usize) {
+        self.0.size()
+    }
+
+    fn page(&self) -> usize {
+        self.0.page()
+    }
+
+    fn line(&mut self, y: usize, out: &mut [u32]) {
+        self.0.line(y, out);
+    }
+
+    fn is_for_people(&self) -> bool {
+        self.0.is_for_people()
+    }
+
+    fn act(&mut self, step: Step) {
+        const ESCAPE: u8 = 0x29;
+        // These lead out of a program, or call the menu. With Delete a machine starts anew.
+        let leads_out = matches!(step, Step::Key(0xE3 | 0xE7 | 0x65 | 0x4C, true));
+        let begins = match step {
+            Step::Key(_, down) | Step::Button(_, down) => down,
+            Step::Pad(_, held) => held != 0,
+            Step::Mouse(..) => true,
+            Step::Rest(_) => false,
+        };
+        if leads_out || begins && self.0.is_for_people() && !(step == Step::Key(ESCAPE, true) && self.0.menu() && self.0.scene() != Scene::Shell) {
+            self.1 = true;
+            return;
+        }
+        self.0.act(step);
+    }
+
+    fn holds(&self) -> bool {
+        self.0.holds()
+    }
+
+    fn release(&mut self) {
+        self.0.release();
+    }
+
+    fn paused(&self) -> Option<u64> {
+        self.0.paused()
+    }
+}
+
+impl Inside {
+    pub fn steers(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// In every turn. `is_taken`: a program on a PC has screen and keys.
+    pub fn turn(&mut self, is_taken: bool, world: &mut dyn World, stage: &mut dyn Stage, clock: &dyn Fn() -> u64) {
+        let (now, touched) = (clock(), stage.touched());
+        let steer = &mut world.door().steer;
+        steer.menu = stage.menu();
+        if self.asked && steer.asks.is_some() {
+            // Whoever has asked before is gone.
+            (self.control, self.asked) = (Control::default(), false);
+            stage.release();
+        }
+        match &mut self.since {
+            None if steer.on && !is_taken => self.since = Some((now, touched)),
+            Some((since, before)) if now < *since + HANDOVER_US => *before = touched,
+            Some((_, before)) if *before != touched => (steer.on, steer.touched) = (false, true),
+            _ => (),
+        }
+        if self.since.is_some() && !steer.on {
+            self.since = None;
+            stage.release();
+            if self.asked {
+                (self.control, self.asked) = (Control::default(), false);
+                steer.answer = Some(Answer::Paused(0, 0).write());
+            }
+        }
+        if !self.asked {
+            let waits = self.since.is_some() && stage.paused().is_some();
+            let Some(asks) = (if waits { None } else { steer.asks.take() }) else { return };
+            // The kind of a message stands behind its length.
+            let is_look = asks.get(4).is_some_and(|kind| matches!(kind, 1 | 2 | 4));
+            if is_taken || !is_look && self.since.is_none() {
+                steer.answer = Some(Answer::No(if is_taken { "a program on a PC has the screen and the keys" } else { "nobody has given him the keys" }.to_string()).write());
+                return;
+            }
+            // Addresses, names and keys of the network are on some of them.
+            if asks.get(4) == Some(&2) && stage.menu() && stage.is_for_people() {
+                steer.answer = Some(Answer::No("a page of the menu is there that is for a person only".to_string()).write());
+                return;
+            }
+            self.control = Control { gentle: true, ..Control::default() };
+            self.control.feed(&asks);
+            self.asked = true;
+        }
+        let mut gloves = Gloves(stage, false);
+        let result = self.control.turn(world, &mut gloves, clock);
+        let is_refused = gloves.1;
+        let answer = match result {
+            _ if is_refused => {
+                stage.release();
+                Answer::No("that key isn't for him here: this is for a person".to_string()).write()
+            }
+            Err(Nonsense) => Answer::No("that makes no sense".to_string()).write(),
+            Ok(()) if self.control.out.is_empty() => return,
+            Ok(()) => core::mem::take(&mut self.control.out),
+        };
+        self.asked = false;
+        world.door().steer.answer = Some(answer);
+    }
 }
 
 /// A picture that is being looked at.
@@ -136,6 +286,8 @@ pub struct Control {
     holds: bool,
     /// What it held was let go, and it doesn't know.
     lost: bool,
+    /// One step in each turn: what the one before has changed is known then.
+    gentle: bool,
     pub cost: Cost,
     /// It wants to press something: the shell has to be there.
     pub used: bool,
@@ -195,7 +347,7 @@ impl Control {
             }),
             Job::Act { steps, done, due, turns } => {
                 *turns += 1;
-                let answer = act(steps, done, due, *turns, world, stage, now);
+                let answer = act(if self.gentle { 1 } else { STEPS }, steps, done, due, *turns, world, stage, now);
                 // What its own steps let go no person did.
                 self.holds = stage.holds();
                 answer
@@ -270,14 +422,15 @@ fn refused(done: usize, world: &mut dyn World, stage: &mut dyn Stage) -> Option<
     stage.paused().map(|us| Answer::Paused(ms(us), done as u16))
 }
 
-fn act(steps: &[Step], done: &mut usize, due: &mut u64, turns: u32, world: &mut dyn World, stage: &mut dyn Stage, now: u64) -> Option<Answer> {
+#[expect(clippy::too_many_arguments, reason = "a job in its parts")]
+fn act(most: usize, steps: &[Step], done: &mut usize, due: &mut u64, turns: u32, world: &mut dyn World, stage: &mut dyn Stage, now: u64) -> Option<Answer> {
     if let Some(answer) = refused(*done, world, stage) {
         return Some(answer);
     }
     if turns <= WAKE_TURNS {
         return None;
     }
-    for _ in 0..STEPS {
+    for _ in 0..most {
         if now < *due {
             return None;
         }

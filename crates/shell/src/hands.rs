@@ -1,9 +1,9 @@
 //! From words and letters to what happens at the keys, and when.
 
 use flyback_control::Step;
-use flyback_shell::{Key, Keyboard, Layout};
+use crate::{Key, Keyboard, Layout};
+use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 use flyback_usb::Buttons;
-use std::collections::HashMap;
 
 const SHIFT: u8 = 0xE1;
 const ALT_GR: u8 = 0xE6;
@@ -38,8 +38,8 @@ impl Board {
 type Chord = Vec<u8>;
 
 /// The chords for every letter that a board has: two if the first one is an accent.
-fn letters(board: Board) -> HashMap<char, Vec<Chord>> {
-    let mut all = HashMap::new();
+fn letters(board: Board) -> BTreeMap<char, Vec<Chord>> {
+    let mut all = BTreeMap::new();
     let layout = match board {
         Board::Of(layout) => layout,
         Board::C64 => return c64(),
@@ -73,11 +73,11 @@ fn letters(board: Board) -> HashMap<char, Vec<Chord>> {
     all
 }
 
-fn c64() -> HashMap<char, Vec<Chord>> {
+fn c64() -> BTreeMap<char, Vec<Chord>> {
     let plain = [('+', 0x2D), ('-', 0x2E), ('@', 0x2F), ('*', 0x30), ('=', 0x31), (':', 0x33), (';', 0x34), ('_', 0x35), (',', 0x36), ('.', 0x37), ('/', 0x38), ('£', 0x49), ('^', 0x4D), (' ', SPACE)];
     let shifted = [('[', 0x33), (']', 0x34), ('<', 0x36), ('>', 0x37), ('?', 0x38)];
     let digits = "1234567890".chars().zip(0x1E..);
-    let mut all: HashMap<_, _> = plain.into_iter().chain(digits).map(|(c, u)| (c, vec![vec![u]])).collect();
+    let mut all: BTreeMap<_, _> = plain.into_iter().chain(digits).map(|(c, u)| (c, vec![vec![u]])).collect();
     all.extend(shifted.into_iter().chain("!\"#$%&'()".chars().zip(0x1E..)).map(|(c, u)| (c, vec![vec![SHIFT, u]])));
     for (i, c) in ('a'..='z').enumerate() {
         let chord = vec![vec![4 + i as u8]];
@@ -255,6 +255,7 @@ pub fn button(name: &str) -> Option<Buttons> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{string::ToString, panic};
 
     fn downs(script: &Script) -> Vec<u8> {
         script.steps.iter().filter_map(|s| if let Step::Key(u, true) = s { Some(*u) } else { None }).collect()

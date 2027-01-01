@@ -740,6 +740,7 @@ dependencies = [
  "flyback-app",
  "flyback-catalog",
  "flyback-classic",
+ "flyback-control",
  "flyback-files",
  "flyback-games",
  "flyback-home",
@@ -749,9 +750,12 @@ dependencies = [
  "flyback-sftp",
  "flyback-story",
  "flyback-systems",
+ "flyback-term",
  "flyback-tty",
+ "flyback-usb",
  "flyback-web",
  "flyback-zip",
+ "miniz_oxide",
  "sha2",
 ]
 

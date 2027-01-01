@@ -54,6 +54,8 @@ def answer(talk):
     asked = [m["content"].split("\n\n(The person ")[0] for m in talk if m["role"] == "user"]
     if "Don't answer yet" in asked[-1]:
         now = asked[-1].split("\n")[0]
+        if "on the screen" in now:
+            return "SEE screen"
         if "giana" in now:
             return 'SEE find /games -name "*giana*"'
         if "which" in now:
@@ -89,6 +91,24 @@ def answer(talk):
         return "$ run " + last.split("called like it: ")[1].split(", ")[0].split(")")[0].strip() if "called like it: " in last else "NONE"
     if last.startswith("These lines don't work"):
         return "$ brew install x" if "stubborn" in first else "$ get tetris"
+    if "on the screen" in first:
+        return "I see: " + " ".join(last.split("<output>\n")[1].split("</output>")[0].split())
+    if "That has run now" in last and any(w in first for w in ("begin giana", "the probe", "the menu", "my diary into")):
+        if "[cat " in last and "[press" not in last:
+            return "$ press -t " + last.split("<output>\n")[1].split("\n")[0]
+        if "for ever" in first:
+            return "$ press a"
+        return "It says: " + " ".join(last.split("<output>\n")[-1].split("</output>")[0].split()).split("chosen): ")[-1]
+    if "the probe" in first:
+        return "$ run /games/c64/Probe.prg\n$ press " + ("a" if "for ever" in first else "-p start")
+    if "begin giana" in first:
+        return '$ run "/games/c64/Giana Sisters.d64"\n$ press ' + ("a" if "for ever" in first else "-p start")
+    if "the menu" in first:
+        return "$ menu sound\n$ press down right"
+    if "my diary into" in first:
+        return '$ run "/games/c64/Giana Sisters.d64"\n$ cat /home/diary.txt\n$ press -t dear diary'
+    if "second disk" in first:
+        return "That was it." if "That has run now" in last else "$ disk 2"
     if "giana" in first:
         found = last.split("<output>\n")[1].split("\n")[0] if "<output>" in last else ""
         return f"It is there.\n$ run {found}" if found and "blind" not in first else '$ run "Super Giana"'

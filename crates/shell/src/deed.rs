@@ -22,12 +22,12 @@ pub enum Deed {
 }
 
 /// Whatever their options and words are.
-const LOOKS: &str = " ls pwd cd cat du df tree stat file head grep wc uniq cut paste nl tac rev fold comm cmp diff hex xxd od strings md5sum sha256sum cksum sum zcat free ps uptime uname ver cal date echo printf basename dirname seq expr getconf pathchk true false test [ : help tr expand unexpand iconv from join usb about ";
+const LOOKS: &str = " ls pwd cd cat du df tree stat file head grep wc uniq cut paste nl tac rev fold comm cmp diff hex xxd od strings md5sum sha256sum cksum sum zcat free ps uptime uname ver cal date echo printf basename dirname seq expr getconf pathchk true false test [ : help tr expand unexpand iconv from join usb about screen ";
 /// These show something if nothing stands behind them.
 const ALONE: &str = " zone hostname ip mode port option button disk save open mount columns output cpu geometry shape wifi bluetooth set ";
 /// And these show one thing with one word.
 const WITH_ONE: &str = " option button geometry shape set ";
-const CHANGES: &str = " cp mv mkdir touch zip gzip gunzip unzip mkdisk hdimage sync eject set geometry shape option button mode columns overlay port disk freeze go fast saver clear sound zone menu sleep ";
+const CHANGES: &str = " cp mv mkdir touch zip gzip gunzip unzip mkdisk hdimage sync eject set geometry shape option button mode columns overlay port disk freeze go fast saver clear sound zone menu sleep press ";
 /// Settings without which nobody hears him any more.
 const LINES: [&str; 2] = ["wifi", "bluetooth"];
 /// So many words of a line are looked at on the card.
@@ -39,7 +39,7 @@ const NOT_ITS_OWN: &str = " PATH IFS HOME PWD OLDPWD OPTIND TMPDIR SHELL ENV USE
 /// Of a longer one nobody wants to answer for.
 const SCRIPT: u64 = 16 << 10;
 /// What these say is made by Flyback, and no stranger's text: names, numbers, settings.
-const OURS: &str = " ls pwd cd du df tree stat file free ps uptime uname ver cal date basename dirname seq expr true false test [ : help mkdir touch cp mv rm run set geometry shape mode option button port disk save load eject zone columns ";
+const OURS: &str = " ls pwd cd du df tree stat file free ps uptime uname ver cal date basename dirname seq expr true false test [ : help mkdir touch cp mv rm run set geometry shape mode option button port disk save load eject zone columns screen press sleep menu go ";
 
 fn is_in(list: &str, name: &str) -> bool {
     !name.is_empty() && list.split(' ').any(|n| n == name)
@@ -314,6 +314,11 @@ impl Weighed {
     }
 }
 
+/// Whether it wants the keys of what is in front.
+pub fn presses(line: &str) -> bool {
+    read(line, "/", &[], &[], false).is_some_and(|r| r.all.iter().any(|one| one.name == "press"))
+}
+
 /// Whether what a line says may be somebody else's words: then whoever reads them may have been told something.
 pub fn is_foreign(line: &str, folder: &str) -> bool {
     read(line, folder, &[], &[], false).is_none_or(|r| r.all.iter().any(|one| !is_in(OURS, one.name)) || !r.scripts.is_empty())
@@ -363,7 +368,7 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
         all.deed = Deed::Grave;
     }
     all.asks_again = line.starts_with("rm ") && matches!(&reader.all[..], [one] if one.name == "rm" && !one.has('i'));
-    all.leaves = reader.all.iter().any(|one| one.name == "run");
+    all.leaves = reader.all.iter().any(|one| matches!(one.name, "run" | "go"));
     for name in &reader.runs {
         let found = crate::commands::runs(ctx, name).await.map(|f| f.path).unwrap_or_default();
         // An app of this device, by its name alone.
@@ -457,6 +462,9 @@ async fn loses(ctx: &Ctx, one: &Simple, all: &mut Weighed) {
         if let Some(name) = there(ctx, word).await {
             all.losses.push(format!("{name} is written anew: what is in it now is gone then."));
         }
+    }
+    if one.name == "press" && one.has('t') && ctx.port.borrow().private {
+        all.losses.push("He has read something of yours before this, and now he types into a program. That may send it out.".into());
     }
     if matches!(one.name, "geometry" | "shape") {
         let words: Vec<&str> = one.words.iter().map(|w| w.text.as_str()).collect();

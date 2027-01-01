@@ -43,15 +43,18 @@ pub struct Hands {
     down: u16,
     pads: [bool; 2],
     way: (u32, u64),
+    /// So often somebody at the TV set has pressed something, or pushed the mouse.
+    pub touched: u32,
 }
 
 impl Hands {
-    pub const NONE: Self = Self { far: Held { keys: [0; 8], buttons: 0, pads: [0; 2] }, until: 0, down: 0, pads: [false; 2], way: (0, 0) };
+    pub const NONE: Self = Self { far: Held { keys: [0; 8], buttons: 0, pads: [0; 2] }, until: 0, down: 0, pads: [false; 2], way: (0, 0), touched: 0 };
 
     /// Somebody at the TV set pressed something or let go.
     pub fn press(&mut self, down: bool, now: u64) {
         self.down = if down { self.down.saturating_add(1) } else { self.down.saturating_sub(1) };
         self.until = now + PAUSE_US;
+        self.touched = self.touched.wrapping_add(down.into());
     }
 
     /// Whether anything is held on their pad. The reports of one that lies there don't count.
@@ -60,6 +63,7 @@ impl Hands {
         if *pad || held {
             self.until = now + PAUSE_US;
         }
+        self.touched = self.touched.wrapping_add((held && !*pad).into());
         *pad = held;
     }
 
@@ -71,6 +75,7 @@ impl Hands {
         self.way.0 = self.way.0.saturating_add(way);
         if self.way.0 > SHAKES {
             self.until = now + PAUSE_US;
+            self.touched = self.touched.wrapping_add(1);
         }
     }
 

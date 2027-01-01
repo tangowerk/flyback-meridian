@@ -11,6 +11,7 @@ flyback-app = { path = "../flyback-app", default-features = false }
 flyback-package = { path = "../app" }
 flyback-catalog = { path = "../catalog" }
 flyback-classic = { path = "../classic" }
+flyback-control = { path = "../control" }
 flyback-files = { path = "../files" }
 flyback-games = { path = "../games" }
 flyback-home = { path = "../home" }
@@ -19,9 +20,12 @@ flyback-pictures = { path = "../pictures" }
 flyback-sftp = { path = "../sftp" }
 flyback-story = { path = "../story" }
 flyback-systems = { path = "../systems" }
+flyback-term = { path = "../term" }
 flyback-tty = { path = "../tty" }
+flyback-usb = { path = "../usb" }
 flyback-web = { path = "../web" }
 flyback-zip = { path = "../zip" }
+miniz_oxide = { version = "0.9", features = ["with-alloc"] }
 sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
@@ -31,6 +35,3 @@ flyback-pc = { path = "../pc" }
 flyback-proto = { path = "../proto" }
 flyback-saver = { path = "../saver" }
 flyback-signal = { path = "../signal" }
-flyback-term = { path = "../term" }
-flyback-usb = { path = "../usb" }
-miniz_oxide = { version = "0.9", features = ["with-alloc"] }

@@ -164,6 +164,12 @@ pub struct Port {
     pub foreign: bool,
     /// What is in files of this device: that stays at home.
     pub private: bool,
+    /// He has seen what was on the screen: in whose program that stood nobody knows.
+    pub saw: bool,
+    /// For what he does just now somebody has given him the keys.
+    pub steers: alloc::rc::Weak<crate::steer::Grant>,
+    /// The same while the command ends with which that is over.
+    pub steered: Option<Rc<crate::steer::Grant>>,
     /// What he may fetch from the web next.
     pub web: Option<crate::stan::Web>,
     /// What came for a line from elsewhere.

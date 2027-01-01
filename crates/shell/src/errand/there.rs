@@ -148,6 +148,10 @@ impl World for Remote<'_> {
         })
     }
 
+    fn steer(&mut self, message: &[u8]) -> Answer<Vec<u8>> {
+        self.some_time(Ask::Steer(Raw(message.into()))).map(|reply| if let Some(Reply::Bytes(said)) = reply { said.map(|s| s.0) } else { Err(lost()) })
+    }
+
     /// Only its folder is known here, and nobody asks for more.
     fn guest(&self) -> Option<Guest> {
         None
@@ -358,6 +362,8 @@ fn begin(ctx: Ctx, job: Job, books: &'static [Book]) -> Going {
             "get" => crate::get::get(ctx, flags, words).await,
             "finger" => crate::query::finger(ctx, &flags, words),
             "whois" => crate::query::whois(ctx, &flags, words),
+            "screen" => crate::steer::screen(ctx, &flags, words).await,
+            "press" => crate::steer::press(ctx, &flags, words).await,
             "irc" => crate::irc::irc(ctx, flags, words).await,
             "news" => crate::news::news(ctx, flags, words).await,
             "gopher" | "gemini" => crate::gopher::gopher(ctx, command.unwrap_or_default(), flags, words).await,

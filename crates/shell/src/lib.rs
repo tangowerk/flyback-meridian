@@ -30,6 +30,13 @@ mod deed;
 mod dial;
 mod diff;
 mod disks;
+/// Stan at the screen and the keys.
+mod steer;
+pub mod png;
+/// Words out of a picture.
+pub mod sight;
+/// From words to what happens at the keys.
+pub mod hands;
 mod home;
 mod ed;
 mod edit;
@@ -894,11 +901,12 @@ impl Shell {
         Port::turn(&self.port, world);
         self.change_seats();
         self.lend_to_asides();
+        let has_keys = self.lends_keys(world);
         let context = &mut Context::from_waker(Waker::noop());
-        // Only what is in front runs.
+        // Only what is in front runs, and who has the keys of that.
         let still = {
             let mut port = self.port.borrow_mut();
-            port.asleep = !self.apart && world.guest().is_some_and(|g| !g.frozen);
+            port.asleep = !self.apart && !has_keys && world.guest().is_some_and(|g| !g.frozen);
             port.asleep && !port.leaving && !port.awake
         };
         // Waiting for a person isn't work, nor is a program that somebody looks at.
@@ -1135,6 +1143,7 @@ impl Shell {
             self.offers_next(!went_wrong);
         }
         self.answers.finish(job.id, job.lead, self.editor.is_empty());
+        self.port.borrow_mut().steered = None;
         for line in core::mem::take(&mut self.port.borrow_mut().follow).into_iter().rev() {
             self.waiting.push_front(Waiting { line, origin: None, lead: false, elsewhere: false, far: job.far, startup: false });
         }
@@ -1148,6 +1157,27 @@ impl Shell {
         let (unfinished, wants) = aside::clean(&mut self.port.borrow_mut());
         self.wants.extend(wants);
         self.remove_unfinished(unfinished);
+    }
+
+    /// Whether Stan may have the screen's keys now. As soon as a person has pressed one that is over, and with it what he was doing.
+    fn lends_keys(&mut self, world: &mut dyn World) -> bool {
+        let steer = &mut world.door().steer;
+        let Some(grant) = self.port.borrow().steers.upgrade() else {
+            (steer.on, steer.touched) = (false, false);
+            return false;
+        };
+        if core::mem::take(&mut steer.touched) {
+            steer.on = false;
+            self.port.borrow_mut().farewell.push("You have the keys again. That ends what he was at.".into());
+            self.stop();
+            return false;
+        }
+        let port = self.port.borrow();
+        let is_left = grant.is_left(port.now);
+        // What a person is asked for, a person answers.
+        steer.on = is_left && !self.answers.is_question() && !port.reading && !port.secret;
+        // Without them he still says how it went, but waits for nobody.
+        !grant.is_over.get() || !port.reading
     }
 
     /// Ends the command that is at work.

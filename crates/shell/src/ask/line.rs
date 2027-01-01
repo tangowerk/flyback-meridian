@@ -37,16 +37,17 @@ fn left(ctx: &Ctx) -> bool {
     ctx.port.borrow().escape == Some(true)
 }
 
-/// Puts a question. What is said comes as it is said. `tokens`: words of it, by and large.
-pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], tokens: usize, mut says: impl FnMut(&str)) -> Res<Heard> {
+/// Puts a question. What is said comes as it is said. `tokens`: words of it, by and large. `picture`: goes along, until a model says that it takes none.
+pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], picture: &mut Option<String>, tokens: usize, mut says: impl FnMut(&str)) -> Res<Heard> {
     let talk: Vec<(&str, &str)> = talk.iter().map(|(who, words)| (*who, words.as_str())).collect();
     let mut model = about.model.clone();
     if model.is_empty() {
         model = models(ctx, about).await?.into_iter().next().unwrap_or_default();
     }
-    for plain in [false, true] {
+    let mut plain = false;
+    loop {
         ctx.status("Stan thinks".into());
-        let body = question(&model, &talk, tokens, plain);
+        let body = question(&model, &talk, picture.as_deref(), tokens, plain);
         let mut cable = open(ctx, about, TO_TALK).await?;
         cable.send(format!("Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes());
         let (mut http, mut answer, mut body, mut words) = (Reader::default(), Answer::default(), Vec::new(), String::new());
@@ -76,8 +77,12 @@ pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], tokens: usiz
             } else if is_over || body.len() > MOST {
                 match status {
                     None => return Err(cable.says("it hung up without an answer. Is that the computer with the model? ask setup leads to another one")),
+                    Some(400 | 404 | 413 | 415 | 422 | 500 | 501) if picture.take().is_some() => break,
                     // It doesn't know what only some of them do.
-                    Some(400 | 422) if !plain => break,
+                    Some(400 | 422) if !plain => {
+                        plain = true;
+                        break;
+                    }
                     Some(status) => return Err(cable.says(&refused(status, &body))),
                 }
             }
@@ -86,7 +91,6 @@ pub async fn ask(ctx: &Ctx, about: &About, talk: &[(&str, String)], tokens: usiz
             }
         }
     }
-    Ok(Heard::All)
 }
 
 fn refused(status: u16, body: &[u8]) -> String {

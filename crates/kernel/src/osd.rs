@@ -684,6 +684,11 @@ impl Osd {
         self.menu.is_open()
     }
 
+    /// What is on it is no business of Stan's.
+    pub fn is_for_people(&self) -> bool {
+        self.menu.is_for_people()
+    }
+
     /// Or the bar, or it is about to be: a mode chosen there stays as long, whatever the sender asks for, and a game stands still.
     pub fn is_used(&self) -> bool {
         self.menu.is_open() || self.menu.is_returning() || self.bar || !self.flyback.wishes.is_empty()
