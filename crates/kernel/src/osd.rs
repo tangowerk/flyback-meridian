@@ -911,6 +911,18 @@ impl Osd {
                 Asked::Page(sheet) => self.menu.show_page(sheet, now, &facts),
                 Asked::Try(mode) => self.menu.try_mode(mode, now, &facts),
                 Asked::Place => Some(Action::Place),
+                Asked::Away => {
+                    // Out of a page that lies on another one, too.
+                    for _ in 0..4 {
+                        if self.menu.is_open() {
+                            let action = self.menu.key(Button::Back, true, now, &facts);
+                            self.menu.key(Button::Back, false, now, &facts);
+                            self.act(action, display, picture, audio, shelf);
+                        }
+                    }
+                    self.menu.take_return();
+                    None
+                }
                 Asked::Output(name) => Some(Action::Output(Output::from_name(name))),
                 Asked::Clock(mhz) => Some(Action::Clock { fast: mhz == flyback_home::CLOCKS[1] }),
                 Asked::Previous => Some(Action::PreviousKernel),
@@ -1183,7 +1195,7 @@ impl Osd {
     /// What no page of the menu does.
     fn asked(&mut self, wish: Asked, sender: bool, picture: &Picture) {
         match wish {
-            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::Place | Asked::SwapPorts | Asked::Output(_) | Asked::Clock(_) | Asked::Previous | Asked::Pause => {}
+            Asked::Show(_) | Asked::Page(_) | Asked::Away | Asked::Try(_) | Asked::Place | Asked::SwapPorts | Asked::Output(_) | Asked::Clock(_) | Asked::Previous | Asked::Pause => {}
             Asked::Pull => self.pull = true,
             Asked::Overlay => self.menu.overlay ^= true,
             Asked::GoOn => _ = self.play.go_on(),

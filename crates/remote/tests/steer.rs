@@ -10,7 +10,7 @@ mod sockets;
 use classics::Servers;
 use common::{Desk, whole};
 use flyback_control::Ask;
-use flyback_home::{Disks, Kind, Layout, World};
+use flyback_home::{Disks, Kind, Layout, Sheet, Wish, World};
 use flyback_remote::{Inside, Scene, Stage, Step};
 use flyback_shell::Key;
 use flyback_term::{letter, letters};
@@ -30,6 +30,21 @@ struct Tv {
     holds: bool,
     paused: bool,
     touched: u32,
+    /// Entries of the page, what each can be set to, and which value it has. The first one is the title.
+    page: Vec<(&'static str, Vec<&'static str>, usize)>,
+    row: usize,
+}
+
+impl Tv {
+    fn sound() -> Vec<(&'static str, Vec<&'static str>, usize)> {
+        let levels = || vec!["off", "quiet", "normal", "loud"];
+        vec![("Sound", vec![], 0), ("Volume", vec!["0 %", "5 %", "10 %", "15 %"], 2), ("Left", vec![], 0), ("Sweep 40-15000 Hz", vec![], 0), ("Disk drives", levels(), 3), ("System", levels(), 2)]
+    }
+
+    fn value(&self, name: &str) -> &'static str {
+        let entry = self.page.iter().find(|e| e.0 == name).unwrap();
+        entry.1[entry.2]
+    }
 }
 
 impl Stage for Tv {
@@ -60,7 +75,13 @@ impl Stage for Tv {
     fn line(&mut self, y: usize, out: &mut [u32]) {
         out.fill(0x10_1830);
         let (row, y) = (y / 20, y % 20);
-        let Some(words) = self.words.lines().nth(row).filter(|_| y < 16) else { return };
+        let has_page = self.menu && !self.page.is_empty();
+        if has_page && row == self.row {
+            out[8..600].fill(0x1B_2C66);
+        }
+        let entry = self.page.get(row).map(|e| format!("{:<20}{}", e.0, e.1.get(e.2).unwrap_or(&"")));
+        let words = if has_page { entry } else { self.words.lines().nth(row).map(String::from) };
+        let Some(words) = words.filter(|_| y < 16) else { return };
         for (i, c) in words.chars().enumerate() {
             let bits = letters()[letter(c) as usize][y / 2];
             (0..16).filter(|x| bits >> (x / 2) & 1 != 0).for_each(|x| out[16 + i * 16 + x] = 0xFF_FFFF);
@@ -69,6 +90,17 @@ impl Stage for Tv {
 
     fn act(&mut self, step: Step) {
         self.steps.push(step);
+        if self.menu && !self.page.is_empty() {
+            let last = self.page.len() - 1;
+            let (_, values, at) = &mut self.page[self.row];
+            match step {
+                Step::Key(0x51, true) => self.row = self.row % last + 1,
+                Step::Key(0x52, true) => self.row = if self.row < 2 { last } else { self.row - 1 },
+                Step::Key(0x4F | 0x28, true) if !values.is_empty() => *at = (*at + 1) % values.len(),
+                Step::Key(0x50, true) if !values.is_empty() => *at = (*at + values.len() - 1) % values.len(),
+                _ => (),
+            }
+        }
         self.holds = matches!(step, Step::Key(_, true)) || matches!(step, Step::Pad(_, n) if n != 0);
     }
 
@@ -114,6 +146,13 @@ impl Room {
     fn turn(&mut self) {
         self.d.turn();
         let is_game = self.d.world.guest().is_some_and(|g| !g.frozen);
+        for wish in std::mem::take(&mut self.d.world.wishes) {
+            match wish {
+                Wish::Page(Sheet::Sound) => (self.tv.menu, self.tv.page, self.tv.row) = (true, Tv::sound(), 1),
+                Wish::Away => self.tv.menu = false,
+                _ => (),
+            }
+        }
         self.tv.scene = if is_game { Scene::Game } else { Scene::Shell };
         self.now.set(self.now.get() + TURN_US);
         let clock = || {
@@ -234,10 +273,74 @@ fn a_setting_in_the_menu() {
     r.begin("ask go through the menu");
     r.asks(LET_HIM);
     r.says(false);
-    r.until("the page", |r| r.d.world.wishes.iter().any(|w| matches!(w, flyback_home::bar::Wish::Page(_))));
-    r.tv.menu = true;
-    r.until("the end", |r| r.all().contains("It says: NEW GAME") && r.rests());
+    r.until("the end", |r| r.all().contains("It says: Sound ") && r.rests());
     assert_eq!(r.downs(), [0x51, 0x4F]);
+}
+
+/// He writes names, as people call them, and not how often an arrow has to be pressed. Nobody is asked twice, also if he has read something before.
+#[test]
+fn entries_by_their_names() {
+    let mut r = Room::new();
+    r.d.world.put("/home/diary.txt", Kind::File, b"dear diary");
+    r.d.run("run giana");
+    r.d.world.freeze();
+    r.begin("ask set the entry System to quiet");
+    r.asks(LET_HIM);
+    r.says(false);
+    r.until("the end", |r| r.all().contains("It says: ") && (r.d.shell.question().is_some() || r.rests()));
+    assert!(r.d.shell.question().is_none() && r.all().contains("The mark is on: System  normal") && r.all().contains("System is quiet now"), "{}", r.all());
+    assert!(r.tv.menu && r.tv.value("System") == "quiet" && r.tv.value("Disk drives") == "loud");
+    assert!(r.downs().iter().all(|k| matches!(k, 0x28 | 0x4F..=0x52)), "{:?}", r.downs());
+}
+
+/// What isn't there is told to him, with what there is, and the value stays as it was.
+#[test]
+fn entries_that_are_not_there() {
+    let mut r = Room::new();
+    for (wanted, says, value) in [("System to shrill", "System has no shrill, only: loud, off, quiet, normal", "loud"), ("Volume to 5", "Volume is 5 % now", "normal"), ("Balance to quiet", "nothing here is called balance", "normal")] {
+        r.tv.menu = false;
+        r.begin(&format!("ask set the entry {wanted}"));
+        r.asks(LET_HIM);
+        r.says(false);
+        r.until("the end", |r| r.rests());
+        assert!(r.all().contains(says) && r.tv.value("System") == value, "{wanted}: {}", r.all());
+        r.d.run("clear");
+    }
+}
+
+/// A question that has to be asked all the same never stands behind a page of the menu.
+#[test]
+fn a_question_is_in_sight() {
+    let mut r = Room::new();
+    r.d.world.put("/home/keep.txt", Kind::File, b"mine");
+    r.begin("ask open the menu and throw it away");
+    r.asks(LET_HIM);
+    r.says(false);
+    r.asks("Stan wants to run: rm /home/keep.txt <No> <Run it>");
+    r.turn();
+    assert!(!r.tv.menu && r.tv.steps.len() == 2, "{:?}", r.tv.steps);
+}
+
+/// With a PC at the screen he neither asks for the keys nor tries to mend what is no fault.
+#[test]
+fn beside_a_pc() {
+    let mut r = Room::new();
+    r.is_taken = true;
+    for line in ["begin giana and press start", "go through the menu", "what is on the screen?"] {
+        r.turn();
+        r.begin(&format!("ask {line}"));
+        r.until("the end", |r| r.d.shell.question().is_some() || r.rests());
+        assert!(r.d.shell.question().is_none() && r.d.last().contains("A program on a PC has the screen and the keys now"), "{}", r.all());
+        assert!(r.d.world.started.is_empty() && r.tv.steps.is_empty() && !r.tv.menu);
+    }
+    // In the middle of it, too.
+    r.is_taken = false;
+    r.begin("ask set the entry System to quiet");
+    r.asks(LET_HIM);
+    r.is_taken = true;
+    r.says(false);
+    r.until("the end", |r| r.d.shell.question().is_some() || r.rests());
+    assert!(r.d.shell.question().is_none() && r.d.last().contains("That ends the task"), "{}", r.all());
 }
 
 /// Where something is paired, allowed or switched off a person presses, and he doesn't even read what stands there.
@@ -258,7 +361,7 @@ fn what_is_on_the_screen() {
     let mut r = Room::new();
     r.begin("ask what is on the screen?");
     r.until("the end", |r| r.all().contains("I see: ") && r.rests());
-    assert!(r.all().contains("In front: the shell") && r.all().contains("NEW GAME Options") && r.d.shell.question().is_none(), "{}", r.all());
+    assert!(r.all().contains("In front: the shell. No menu is open") && r.all().contains("NEW GAME Options") && r.d.shell.question().is_none(), "{}", r.all());
 }
 
 /// A model that sees nothing says so, or hangs up. Then the words alone have to do, and nobody hears of it.
@@ -269,7 +372,7 @@ fn a_picture_that_nobody_takes() {
         r.tv.words = "";
         r.begin(&format!("ask what is on the screen?{how}"));
         r.until("the end", |r| r.rests());
-        assert!(r.all().contains("I see: In front: the shell No words can be read in the picture") && !r.all().contains("hung up"), "{}", r.all());
+        assert!(r.all().contains("always there No words can be read in the picture") && !r.all().contains("hung up"), "{}", r.all());
     }
 }
 

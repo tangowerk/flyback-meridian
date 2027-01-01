@@ -121,6 +121,8 @@ fn of_wish(wish: &Wish) -> &'static str {
         Wish::ToShell => "freeze",
         // Of the mouse and the arrows, and not of a line: nobody types with the picture half down.
         Wish::Pull => "menu",
+        // Escape does it.
+        Wish::Away => "press",
         Wish::Overlay => "overlay",
         Wish::Hurry => "fast",
         Wish::Rewind => "rewind",

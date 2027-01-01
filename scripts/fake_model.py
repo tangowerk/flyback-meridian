@@ -68,6 +68,8 @@ def answer(talk):
             return "SEE screen"
         if "giana" in now:
             return 'SEE find /games -name "*giana*"'
+        if "the entry" in now:
+            return "SEE cat /home/diary.txt"
         if "racing" in now:
             return "SEE find /games/c64"
         if "which" in now:
@@ -112,9 +114,11 @@ def answer(talk):
         return "$ brew install x" if "stubborn" in first else "$ get tetris"
     if "on the screen" in first:
         return "I see: " + " ".join(last.split("<output>\n")[1].split("</output>")[0].split())
-    if "That has run now" in last and any(w in first for w in ("begin giana", "the probe", "the menu", "my diary into")):
+    if "That has run now" in last and any(w in first for w in ("begin giana", "the probe", "the menu", "my diary into", "the entry", "open the menu")):
         if "[cat " in last and "[press" not in last:
             return "$ press -t " + last.split("<output>\n")[1].split("\n")[0]
+        if "throw it away" in first and "[rm " not in last:
+            return "$ rm /home/keep.txt"
         if "for ever" in first:
             return "$ press a"
         return "It says: " + " ".join(last.split("<output>\n")[-1].split("</output>")[0].split()).split("chosen): ")[-1]
@@ -122,6 +126,11 @@ def answer(talk):
         return "$ run /games/c64/Probe.prg\n$ press " + ("a" if "for ever" in first else "-p start")
     if "begin giana" in first:
         return '$ run "/games/c64/Giana Sisters.d64"\n$ press ' + ("a" if "for ever" in first else "-p start")
+    if "the entry" in first:
+        name, value = first.split("the entry ")[1].split(" to ")
+        return f"I do that in the menu.\n$ menu sound\n$ press -t {name.lower()}\n$ press enter\n$ press -t {value}\nMORE"
+    if "open the menu" in first:
+        return "$ menu sound\n$ press down"
     if "the menu" in first:
         return "$ menu sound\n$ press down right"
     if "my diary into" in first:

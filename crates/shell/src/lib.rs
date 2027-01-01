@@ -1172,6 +1172,11 @@ impl Shell {
             self.stop();
             return false;
         }
+        // A question that nobody sees would wait for ever.
+        if steer.menu && self.answers.is_question() {
+            world.wish(flyback_home::Wish::Away);
+        }
+        let steer = &mut world.door().steer;
         let port = self.port.borrow();
         let is_left = grant.is_left(port.now);
         // What a person is asked for, a person answers.

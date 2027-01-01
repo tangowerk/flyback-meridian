@@ -106,9 +106,10 @@ Stan wants the screen and the keys for this. Any key of yours takes them back.
 ```
 
 - That is asked once for each task. `Stan` stands in the corner of the picture as long as he has them, for 5 minutes and 40 steps at most.
-- Any key of yours, the mouse or a button of a controller takes them back at once and ends the task. A PC that controls the device and Stan don't do it at the same time.
+- Any key of yours, the mouse or a button of a controller takes them back at once and ends the task. A PC that controls the device and Stan don't do it at the same time: if one has the screen his task ends, and Flyback says why.
 - He never presses in the shell, in Flyback's own questions, where a password is typed, and on no page of the menu where something is paired, allowed, deleted, updated or switched off. There he doesn't read what stands on the screen either.
-- If a line of his needs your answer, the game stands still until you have given it. That is also so before he types into a program after he has read a file of yours.
+- On a page of the menu he takes entries and values by their names (`press -t system`, `press -t quiet`). If there is no such value the entry keeps the one it had.
+- If a line of his needs your answer, the game stands still until you have given it, and a page of the menu closes. That is also so before he types into a program after he has read a file of yours.
 
 He sees what Flyback itself has written: the shell, the menu, apps. Ask him *what is on the screen?* and you see what he sees (`screen` shows it, too). What a game paints he can't read. If the model on your computer takes pictures he gets the picture as well; if not, he says that he can't see it.
 What stands on the screen is somebody else's words to him and allows nothing.
@@ -118,7 +119,7 @@ What stands on the screen is somebody else's words to him and allows nothing.
 Flyback decides this, and not Stan:
 
 - what deletes, overwrites or moves onto something that is there; `!` says what would be lost, and *No* is the first button
-- formatting, restarting, switching off, installing, keys and pairing
+- formatting, restarting, switching off, installing, keys and pairing. Keys, pairing, the network, permissions and his own setup he doesn't even propose while he does something for you, unless you have asked for that
 - programs that talk with other computers, and what runs by itself at a start, such as `autoexec.sh`
 - scripts that do more than look, calculate, wait, ask you something, make folders and write new files; Flyback reads them first. One that never ends you stop with Escape
 - everything it doesn't know

@@ -4,7 +4,7 @@
 use alloc::{boxed::Box, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::task::Poll;
 use flyback_control::{Answer, Ask, Game, LONGEST, Look, MOST_MS, Nonsense, Packer, Scene, State, Step, Tiles, different, take};
-use flyback_home::{Fault, Layout, Picture, World};
+use flyback_home::{Fault, Layout, Picture, TAKEN, World};
 
 /// Longest piece of work in one turn: the sound of a game waits for nobody.
 const TURN_US: u64 = 400;
@@ -143,7 +143,7 @@ impl Inside {
     pub fn turn(&mut self, is_taken: bool, world: &mut dyn World, stage: &mut dyn Stage, clock: &dyn Fn() -> u64) {
         let (now, touched) = (clock(), stage.touched());
         let steer = &mut world.door().steer;
-        steer.menu = stage.menu();
+        (steer.menu, steer.taken) = (stage.menu(), is_taken);
         if self.asked && steer.asks.is_some() {
             // Whoever has asked before is gone.
             (self.control, self.asked) = (Control::default(), false);
@@ -169,7 +169,7 @@ impl Inside {
             // The kind of a message stands behind its length.
             let is_look = asks.get(4).is_some_and(|kind| matches!(kind, 1 | 2 | 4));
             if is_taken || !is_look && self.since.is_none() {
-                steer.answer = Some(Answer::No(if is_taken { "a program on a PC has the screen and the keys" } else { "nobody has given him the keys" }.to_string()).write());
+                steer.answer = Some(Answer::No(if is_taken { TAKEN } else { "nobody has given him the keys" }.to_string()).write());
                 return;
             }
             // Addresses, names and keys of the network are on some of them.

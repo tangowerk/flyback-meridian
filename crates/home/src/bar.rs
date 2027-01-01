@@ -126,6 +126,8 @@ pub enum Wish {
     Show(Sheet),
     /// The page for somebody who typed its name: the shell comes after it, and not the bar.
     Page(Sheet),
+    /// Whatever page is open goes, as with Escape, and the bar doesn't come back: something else has to be seen.
+    Away,
     /// The first player's joystick into the other port.
     SwapPorts,
     /// The program in front goes on, if it is frozen.

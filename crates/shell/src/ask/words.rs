@@ -304,10 +304,12 @@ press is a line like any other, and it tells you what is on the screen afterward
 $ run \"/games/nes/Name.nes\"
 $ sleep 8
 $ press -p start
-In an app or a page of the menu you look at the words first, then press a few keys at a time: arrows, enter, escape; press -t WORDS types. What has > before it is chosen now.
+In an app you look at the words first, then press a few keys at a time: arrows, enter, escape; press -t WORDS types.
+On a page of the menu press -t takes the name of an entry, and then the value it shall have; without enter, as that changes it once more:
 $ menu sound
-$ press down right
-For a setting that set knows take set, for another disk take disk 2, for a game that stands still take go: none of them needs keys. In the shell you press nothing. Passwords, keys of a network and questions of Flyback are for the person alone: say so and stop. You can't play a game, only start it and get through its menus: if somebody wants that, say so.
+$ press -t \"Disk drives\"
+$ press -t quiet
+What has > before it is chosen now. But whatever set knows (volume, system-sound, drive-sound, tick ...) you do with set, like set drive-sound quiet: that is quicker, and only if the person wants to have it done in the menu you go there. For another disk take disk 2, for a game that stands still take go: none of them needs keys. In the shell you press nothing. Passwords, keys of a network and questions of Flyback are for the person alone: say so and stop. You can't play a game, only start it and get through its menus: if somebody wants that, say so.
 ";
 
 const WEB: &str = "\nYou can search the web, and do it yourself when the answer is neither on this device nor in its manual: never for what Flyback itself can do. As with SEE your whole answer is then lines like these, and you get what was found:
@@ -391,7 +393,7 @@ mod tests {
 
     #[test]
     fn to_do_or_to_know() {
-        for text in ["start galaga", "kannst du mal giana sisters starten?", "hey stan, mach mal lauter", "copy the disk to the stick please", "can you write me a script?", "ich bin zu faul, starte es selbst", "schreib mir ein kleines skript", "das bild hat schwarze ränder", "ok, dann leg einen ordner an", "nein, du sollst das machen", "I can't hear anything"] {
+        for text in ["start galaga", "kannst du mal giana sisters starten?", "hey stan, mach mal lauter", "copy the disk to the stick please", "can you write me a script?", "ich bin zu faul, starte es selbst", "schreib mir ein kleines skript", "das bild hat schwarze ränder", "ok, dann leg einen ordner an", "nein, du sollst das machen", "stell im menü den eintrag ton auf leise", "I can't hear anything"] {
             assert!(wants_it_done(text, false), "{text}");
         }
         for text in ["how do I copy a disk?", "wie kopiere ich eine Diskette?", "was läuft hier gerade?", "hey stan, was kannst du?", "kann ich hier videos gucken?", "zeig mir, wie ich das mache", "welche spiele habe ich?", "what is a d64", "is there room left?", "comment copier un fichier", "", "hallo stan"] {

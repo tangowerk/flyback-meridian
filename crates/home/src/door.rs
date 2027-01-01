@@ -100,6 +100,9 @@ pub struct Door {
     pub steer: Steer,
 }
 
+/// Why he neither sees nor presses anything then.
+pub const TAKEN: &str = "a program on a PC has the screen and the keys";
+
 /// Stan at the screen and the keys, as a program on a PC has them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Steer {
@@ -109,6 +112,8 @@ pub struct Steer {
     pub touched: bool,
     /// A page of the menu is open, or the bar: a question of the shell's would stand behind it.
     pub menu: bool,
+    /// A program on a PC has screen and keys: neither he nor anybody he asks can change that.
+    pub taken: bool,
     /// A message of `flyback_control` from him, and what came of it.
     pub asks: Option<Vec<u8>>,
     pub answer: Option<Vec<u8>>,

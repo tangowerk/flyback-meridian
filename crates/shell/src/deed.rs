@@ -328,6 +328,38 @@ pub fn presses(line: &str) -> bool {
     read(line, "/", &[], &[], false).is_some_and(|r| r.all.iter().any(|one| one.name == "press"))
 }
 
+/// Whether it needs the screen or the keys.
+pub fn steers(line: &str) -> bool {
+    read(line, "/", &[], &[], false).is_some_and(|r| r.all.iter().any(|one| matches!(one.name, "press" | "screen")))
+}
+
+/// Who may come in, where things go and who he is: that isn't done on the way to something else. With the words by one of which a person asks for it.
+const PEOPLES: [(&str, &str); 5] = [
+    ("ssh", "ssh pair koppel kopple schlüssel key scp sftp pc mac computer laptop rechner"),
+    ("bluetooth", "bluetooth pair koppel kopple controller gamepad pad tastatur keyboard maus mouse funk wireless"),
+    ("wifi", "wifi wi-fi wlan netz netzwerk network internet radio funk"),
+    ("allow", "allow erlaub darf permission permit recht"),
+    ("ask", "stan setup einrichten model modell schlüssel key adresse address"),
+];
+
+/// Whether that is for the person alone, and they haven't asked for it with `words`.
+pub fn is_unasked(line: &str, words: &str) -> Option<&'static str> {
+    let words = words.to_lowercase();
+    // Of a short one all of it: a machine is no Mac.
+    let asks = |by: &str| words.split(|c: char| !c.is_alphanumeric() && c != '-').any(|w| if by.len() > 4 { w.starts_with(by) } else { w == by });
+    let reader = read(line, "/", &[], &[], false)?;
+    let changes = |one: &Simple| match one.name {
+        "ssh" => one.words.iter().any(|w| matches!(&*w.text, "pair" | "forget" | "remove" | "on" | "off")),
+        "bluetooth" | "wifi" | "allow" => !one.words.is_empty(),
+        "ask" => one.words.first().is_some_and(|w| matches!(&*w.text, "setup" | "on" | "off" | "new")),
+        _ => false,
+    };
+    reader.all.iter().filter(|one| changes(one)).find_map(|one| {
+        let (name, by) = PEOPLES.iter().find(|p| p.0 == one.name)?;
+        (!by.split(' ').any(asks)).then_some(*name)
+    })
+}
+
 /// Whether what a line says may be somebody else's words: then whoever reads them may have been told something.
 pub fn is_foreign(line: &str, folder: &str) -> bool {
     read(line, folder, &[], &[], false).is_none_or(|r| r.all.iter().any(|one| !is_in(OURS, one.name)) || !r.scripts.is_empty())
@@ -411,6 +443,11 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
     for one in reader.all.iter().take(SOME) {
         loses(ctx, one, &mut all).await;
     }
+    if reader.all.iter().any(|one| one.name == "press" && one.has('t')) && ctx.port.borrow().private {
+        // On a page of the menu that only chooses an entry. But another command of the line may leave the page.
+        let is_chosen = reader.all.len() == 1 && ctx.now(|w| w.door().steer.menu).await;
+        all.losses.extend((!is_chosen).then(|| "He has read something of yours before this, and now he types into a program. That may send it out.".into()));
+    }
     if !all.losses.is_empty() {
         all.deed = Deed::Grave;
     }
@@ -471,9 +508,6 @@ async fn loses(ctx: &Ctx, one: &Simple, all: &mut Weighed) {
         if let Some(name) = there(ctx, word).await {
             all.losses.push(format!("{name} is written anew: what is in it now is gone then."));
         }
-    }
-    if one.name == "press" && one.has('t') && ctx.port.borrow().private {
-        all.losses.push("He has read something of yours before this, and now he types into a program. That may send it out.".into());
     }
     if matches!(one.name, "geometry" | "shape") {
         let words: Vec<&str> = one.words.iter().map(|w| w.text.as_str()).collect();
@@ -582,6 +616,17 @@ mod tests {
     }
 
     /// Delete, overwrite, format, whatever goes out into the network, and whatever nobody can look into.
+    #[test]
+    fn what_he_does_only_if_asked_to() {
+        for (line, words, is) in [
+            ("ssh pair", "start the machine and press fire", Some("ssh")), ("ssh pair", "let my Mac in", None), ("ssh pair", "kopple meinen Rechner", None), ("df; bluetooth pair", "drück start", Some("bluetooth")),
+            ("bluetooth", "drück start", None), ("bluetooth pair", "verbinde den neuen Controller", None), ("allow weather internet", "how is the weather", Some("allow")), ("ask setup key", "was ist auf dem Bildschirm", Some("ask")),
+            ("ask new", "das hat Bestand", Some("ask")), ("wifi off", "das WLAN soll aus", None), ("ssh somebody@attic", "look there", None), ("rm x", "", None),
+        ] {
+            assert_eq!(is_unasked(line, words), is, "{line}: {words}");
+        }
+    }
+
     #[test]
     fn what_needs_a_yes_each_time() {
         for line in [

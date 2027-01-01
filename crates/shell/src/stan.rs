@@ -15,10 +15,10 @@ use crate::{
     streams::Input,
     table::{Flags, how_to},
     text,
-    work::{Ctx, Out, Port, Res, pause, says},
+    work::{Ctx, Out, Port, Res, idle, pause, says},
 };
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
-use flyback_home::{Ink, Kind, Part, SocketAddrV4, Stan, Transcript, Where, is_outside, places, stan::{is_key, is_model}};
+use flyback_home::{Ink, Kind, Part, SocketAddrV4, Stan, Transcript, Where, Wish, is_outside, places, stan::{is_key, is_model}};
 use flyback_web::Url;
 
 const COMMAND: &str = "ask";
@@ -343,6 +343,7 @@ pub struct Task {
 /// Steps without a person who says that it may go on.
 const STEPS: usize = 12;
 pub const NEXT: &str = "next";
+pub const TAKEN_NOW: &str = "A program on a PC has the screen and the keys now. That ends the task: ask again when it has gone.";
 /// Behind the reason, for him and for what looks at his next words.
 pub const NOT_WRITTEN: &str = "(It failed. Nothing is written.)";
 
@@ -366,6 +367,10 @@ async fn goes_further(ctx: &Ctx) -> Res<bool> {
     ctx.port.borrow_mut().steered = task.steers.clone();
     let (last, failed) = (ctx.port.borrow().last.clone(), ctx.port.borrow().last_failed);
     if let Some(line) = task.runs.take() {
+        if failed && deed::steers(&line) && ctx.now(|w| w.door().steer.taken).await {
+            is_taken(ctx);
+            return Ok(false);
+        }
         has_read(ctx, &line);
         let said = last.filter(|l| l.0 == line).map_or(String::new(), |l| l.1);
         task.done.push((line, if failed { format!("{said}(It failed.)") } else { said }));
@@ -440,6 +445,17 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
         return Ok(gives_back(ctx, task, line, format!("{why}\n(It failed. It did not run.)")));
     }
     let wants_keys = core::iter::once(&line).chain(&task.plan.lines).any(|l| deed::presses(l));
+    if wants_keys && ctx.now(|w| w.door().steer.taken).await {
+        is_taken(ctx);
+        return Ok(false);
+    }
+    // The page comes a moment after its command.
+    if deed::presses(&line) && task.ran.last().is_some_and(|l| l.starts_with("menu ")) {
+        let end = ctx.port.borrow().now + 500_000;
+        while ctx.port.borrow().now < end && !ctx.now(|w| w.door().steer.menu).await {
+            idle().await;
+        }
+    }
     if wants_keys && task.steers.is_none() {
         // The question would stand behind the page.
         if ctx.now(|w| w.door().steer.menu).await {
@@ -494,8 +510,14 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     Ok(true)
 }
 
-/// What runs in front stands still until somebody has answered: behind it nobody sees the question.
+/// He would take it for a fault, and try to mend it.
+fn is_taken(ctx: &Ctx) {
+    ctx.out(Out::Lines([text::line(Ink::Dim, TAKEN_NOW)].into()));
+}
+
+/// What runs in front stands still until somebody has answered, and a page of the menu goes: behind them nobody sees the question.
 async fn asks_first(ctx: &Ctx, text: String, buttons: &[&str]) -> usize {
+    ctx.now(|w| if w.door().steer.menu { w.wish(Wish::Away) }).await;
     let was_in_front = ctx.now(|w| w.guest().is_some_and(|g| !g.frozen) && w.freeze().is_ok()).await;
     let answer = ctx.ask(text, buttons).await;
     if was_in_front && buttons.get(answer) != Some(&"No") {

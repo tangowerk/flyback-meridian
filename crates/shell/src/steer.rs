@@ -6,7 +6,7 @@ use crate::{
     hands::{Board, How, Script, button},
     parse::Word,
     png::{base64, png},
-    sight,
+    sight::{self, Row},
     streams::Input,
     table::{Flags, how_to},
     work::{Ctx, Res, idle},
@@ -113,18 +113,35 @@ pub struct Seen {
     pub picture: Option<String>,
 }
 
+/// What is on the screen, and the lines that can be read there.
+struct Sight {
+    now: State,
+    pixels: Vec<u32>,
+    width: usize,
+    rows: Vec<Row>,
+}
+
+async fn looks(ctx: &Ctx) -> Res<Sight> {
+    let now = state(ctx).await?;
+    let Answer::Picture(width, height, data) = put(ctx, Ask::Picture).await? else { return Err("the screen says something else".into()) };
+    let width = width as usize;
+    let pixels = unpack(&data, width * height as usize).filter(|p| !p.is_empty()).ok_or("the picture is damaged")?;
+    let rows = sight::read(&pixels, width).await;
+    Ok(Sight { now, pixels, width, rows })
+}
+
 /// Bytes of it. More a small model has no room for.
 const LARGE: usize = 600 << 10;
 
 /// What is to be seen, in words, and what isn't.
 pub async fn sees(ctx: &Ctx) -> Res<Seen> {
-    let now = state(ctx).await?;
+    let Sight { now, pixels, width, rows } = looks(ctx).await?;
     let front = now.games.iter().find(|g| g.front);
     let name = front.map_or("a program", |g| g.title.as_str());
     let mut lines = Vec::from([match now.scene {
         _ if now.menu => "In front: a page of the menu".to_string(),
         Scene::Start => "In front: the start screen".into(),
-        Scene::Shell => "In front: the shell".into(),
+        Scene::Shell => "In front: the shell. No menu is open: the line at the top with Flyback, File, Edit is always there".into(),
         Scene::Game => format!("In front: {name} ({})", now.system.trim_start_matches('/')),
         Scene::Sender => "In front: the picture of a PC".into(),
     }]);
@@ -135,10 +152,6 @@ pub async fn sees(ctx: &Ctx) -> Res<Seen> {
         let drive = if now.drives.len() > 1 { format!("drive {}", i + 1) } else { "the drive".into() };
         lines.push(disk.map_or_else(|| format!("In {drive}: nothing"), |disk| format!("In {drive}: disk {} of {}", disk as u32 + 1, now.disks)));
     }
-    let Answer::Picture(width, height, data) = put(ctx, Ask::Picture).await? else { return Err("the screen says something else".into()) };
-    let width = width as usize;
-    let pixels = unpack(&data, width * height as usize).filter(|p| !p.is_empty()).ok_or("the picture is damaged")?;
-    let rows = sight::read(&pixels, width).await;
     if rows.is_empty() {
         lines.push("No words can be read in the picture. It may show anything: only the person sees it".into());
     } else {
@@ -180,6 +193,111 @@ pub async fn press(ctx: &Ctx, flags: &Flags, words: Vec<Word>) -> Res<Input> {
     done(ctx, flags, &words).await.map(say_all).map_err(|why| format!("press: {why}"))
 }
 
+/// Presses on the way to an entry of the menu, and looks.
+const ROUNDS: usize = 20;
+/// Values that are tried.
+const VALUES: usize = 24;
+/// At once, before he looks again.
+const FAR: usize = 15;
+
+/// What stands left in a line of the menu, and what it is set to.
+fn parts(row: &Row) -> (&str, &str) {
+    row.text.split_once("  ").unwrap_or((&row.text, ""))
+}
+
+fn is_same(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// The entry that is called so, or the only one that begins so. The title may have the same name, and stands above.
+fn entry(rows: &[Row], name: &str) -> Option<usize> {
+    let begins = |row: &Row| name.chars().count() > 2 && parts(row).0.to_lowercase().starts_with(&name.trim().to_lowercase());
+    rows.iter().rposition(|r| is_same(parts(r).0, name)).or_else(|| {
+        let mut all = (0..rows.len()).filter(|i| begins(&rows[*i]));
+        all.next().filter(|_| all.next().is_none())
+    })
+}
+
+/// Below the entries the buttons of a controller stand on grounds of their own.
+fn mark(rows: &[Row]) -> Option<usize> {
+    rows.iter().position(|r| r.marked)
+}
+
+fn number(text: &str) -> Option<i32> {
+    text.trim().trim_end_matches('%').trim_end().parse().ok()
+}
+
+/// A key of the menu, some times, and what is there then.
+async fn taps(ctx: &Ctx, key: &str, times: usize, before: &[Row]) -> Res<Vec<Row>> {
+    let script = Script::press(&alloc::vec![key.to_string(); times], Board::Of(Layout::Us), How::Tap(TAP.0, TAP.1))?;
+    for part in script.parts() {
+        put(ctx, Ask::Act(part.to_vec())).await?;
+    }
+    // The page may need a moment to be drawn.
+    for _ in 0..2 {
+        rests(ctx, 150, 1000).await?;
+        let seen = looks(ctx).await?;
+        if !seen.now.menu {
+            return Err("the page of the menu is gone".into());
+        }
+        if seen.rows != before {
+            return Ok(seen.rows);
+        }
+    }
+    Ok(before.to_vec())
+}
+
+/// On a page of the menu nobody types. The mark goes to the entry of this name, or the one that is marked gets this value: with nothing but arrows, and if it has no such value
+/// it keeps the one it had.
+async fn chooses(ctx: &Ctx, name: &str) -> Res<String> {
+    let mut rows = looks(ctx).await?.rows;
+    if entry(&rows, name).is_some() {
+        for round in 0..ROUNDS {
+            let Some(at) = entry(&rows, name) else { break };
+            let (key, far) = match mark(&rows) {
+                Some(now) if now == at => return Ok(format!("The mark is on: {}", rows[at].text)),
+                Some(now) => (if now > at { "up" } else { "down" }, now.abs_diff(at)),
+                None => ("down", 1),
+            };
+            // Lines that are no entries may stand between them.
+            rows = taps(ctx, key, if round == 0 { far.min(FAR) } else { 1 }, &rows).await?;
+        }
+        return Err(format!("the mark doesn't get to {name}"));
+    }
+    let entries = rows.iter().filter(|r| !r.marked || parts(r).0.chars().count() > 1).map(|r| parts(r).0).collect::<Vec<_>>().join(", ");
+    let value = |rows: &[Row]| mark(rows).map(|i| parts(&rows[i])).filter(|p| !p.1.is_empty()).map(|(of, value)| (of.to_string(), value.to_string()));
+    let Some((of, first)) = value(&rows) else { return Err(format!("nothing here is called {name}. On this page: {entries}")) };
+    let fits = |value: &str| is_same(value, name) || number(name).is_some_and(|n| number(value) == Some(n));
+    if fits(&first) {
+        return Ok(format!("{of} is {first} already"));
+    }
+    // The volume would go all the way up for a word that it never has.
+    if number(name).is_some() != number(&first).is_some() {
+        return Err(format!("nothing here is called {name}, and {of} has {first}. On this page: {entries}"));
+    }
+    let (on, back) = if number(name).zip(number(&first)).is_some_and(|(to, from)| to < from) { ("left", "right") } else { ("right", "left") };
+    let mut seen = Vec::from([first]);
+    while seen.len() < VALUES {
+        rows = taps(ctx, on, 1, &rows).await?;
+        match value(&rows).filter(|v| v.0 == of) {
+            Some((_, new)) if fits(&new) => return Ok(format!("{of} is {new} now")),
+            // Once around, or at the end.
+            Some((_, new)) if seen.contains(&new) => {
+                if new == seen[0] {
+                    return Err(format!("{of} has no {name}, only: {}. And nothing else here is called so: {entries}", seen.join(", ")));
+                }
+                break;
+            }
+            Some((_, new)) => seen.push(new),
+            None => break,
+        }
+    }
+    if seen.len() > 1 {
+        taps(ctx, back, seen.len() - 1, &rows).await?;
+    }
+    Err(format!("{of} has no {name}, only: {}. And nothing else here is called so: {entries}", seen.join(", ")))
+}
+
 async fn done(ctx: &Ctx, flags: &Flags, words: &[String]) -> Res<Vec<String>> {
     let value = |flag| flags.iter().rfind(|f| f.0 == flag).map(|f| f.1.as_str());
     let held = match value('d') {
@@ -194,6 +312,8 @@ async fn done(ctx: &Ctx, flags: &Flags, words: &[String]) -> Res<Vec<String>> {
         _ if is_game && now.system.len() > 1 && flyback_systems::System::every().any(|s| !s.about().app && now.system[1..] == *s.folder()) => Board::Of(Layout::Us),
         _ => Board::Of(Layout::of(now.keyboard)),
     };
+    let is_plain = value('p').or(value('2')).or(value('m')).is_none();
+    let mut told = None;
     let script = if value('p').is_some() || value('2').is_some() {
         let player = value('2').is_some() as u8;
         let mut script = Script::default();
@@ -215,17 +335,26 @@ async fn done(ctx: &Ctx, flags: &Flags, words: &[String]) -> Res<Vec<String>> {
             (0..times).for_each(|_| script.steps.extend([Step::Button(button, true), Step::Rest(held.unwrap_or(TAP.0)), Step::Button(button, false), Step::Rest(TAP.1)]));
         }
         script
-    } else if value('t').is_some() {
+    } else if value('t').is_some() && !now.menu {
         Script::text(&words.join(" "), board, (TYPED, TYPED))?
     } else {
-        Script::press(words, board, How::Tap(held.unwrap_or(TAP.0), TAP.1))?
+        match Script::press(words, board, How::Tap(held.unwrap_or(TAP.0), TAP.1)) {
+            Ok(script) if value('t').is_none() => script,
+            _ if now.menu && is_plain => {
+                told = Some(chooses(ctx, &words.join(" ")).await?);
+                Script::default()
+            }
+            other => other?,
+        }
     };
     for part in script.parts() {
         put(ctx, Ask::Act(part.to_vec())).await?;
     }
     // What came of it he wants to know anyway.
-    rests(ctx, 300, 2000).await?;
-    sees(ctx).await.map(|seen| seen.words)
+    if told.is_none() {
+        rests(ctx, 300, 2000).await?;
+    }
+    sees(ctx).await.map(|seen| told.into_iter().chain(seen.words).collect())
 }
 
 /// What was just started may need a moment until it is there.
