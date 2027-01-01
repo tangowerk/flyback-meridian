@@ -5,7 +5,7 @@ mod values;
 use alloc::{boxed::Box, format, vec::Vec};
 
 use flyback_spectrum::keys::{CAPS, ENTER, Matrix, SYMBOL, key, red};
-use flyback_spectrum::tape::Tape;
+use flyback_spectrum::tape::{self, Tape};
 use flyback_spectrum::{HEIGHT, Hold, Model, Spectrum as Core, WIDTH, snapshot, stick, ula};
 use flyback_systems::{Rom, has_ending};
 
@@ -150,7 +150,7 @@ impl Spectrum {
         };
         let data = game.data();
         let is_sna = has_ending(game.name, "sna");
-        let is_tape = !game.name.is_empty() && !is_sna && !has_ending(game.name, "z80");
+        let is_tape = !game.name.is_empty() && (tape::is_one(data) || !is_sna && !has_ending(game.name, "z80"));
         let set = [None, Some(Model::K48), Some(Model::K128)][option(MODEL).min(2)];
         let core = if game.name.is_empty() || is_tape {
             let tape = if is_tape { Some(Tape::new(data).map_err(Error::Game)?) } else { None };

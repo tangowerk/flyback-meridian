@@ -2,7 +2,7 @@
 //!
 //! As the references for both formats of the World of Spectrum FAQ have them.
 
-use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 
 use flyback_z80::Z80;
 
@@ -85,7 +85,8 @@ fn z80(data: &[u8]) -> Option<Result<Snapshot, String>> {
         7 | 8 => (true, Some("+3")),
         9 => (true, Some("Pentagon")),
         13 => (true, Some("+2A")),
-        2 => return Some(Err("it was made on a 48K with a SamRam, which isn't supported".to_string())),
+        // Most of them don't need what it has beside a 48K.
+        2 => (false, Some("48K with SamRam")),
         n => {
             let of = match n {
                 10 => "a Scorpion",

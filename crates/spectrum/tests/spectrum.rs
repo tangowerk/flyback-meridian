@@ -1,7 +1,7 @@
 //! The whole machine with small programs, made here as bytes or those of programs/: time, waiting, the bus, the border, tapes, snapshots, states. The real ROM isn't needed.
 
 use flyback_spectrum::keys::{ENTER, Matrix};
-use flyback_spectrum::tape::Tape;
+use flyback_spectrum::tape::{self, Tape};
 use flyback_spectrum::{HEIGHT, Hold, Model, Spectrum, WIDTH, made, snapshot, stick};
 
 /// Switched on with this program somewhere, which is about to run at this clock of a picture.
@@ -324,6 +324,7 @@ fn any_file_is_a_tape_or_none() {
             while tape.whole_block(Model::K128).is_some() {}
         }
     }
+    assert!(tape::is_one(&made::tap(made::PROBE)) && tape::is_one(&all[0]) && !tape::is_one(&made::z80(Model::K48, &[0])) && !tape::is_one(&made::sna(&[0])));
     assert!(Tape::new(&[]).is_err() && Tape::new(b"ZXTape!\x1a\x01\x14").is_err());
 }
 

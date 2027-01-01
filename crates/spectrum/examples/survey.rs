@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 use flyback_spectrum::keys::{ENTER, Matrix, SYMBOL};
-use flyback_spectrum::tape::Tape;
+use flyback_spectrum::tape::{self, Tape};
 use flyback_spectrum::{HEIGHT, Hold, Model, Spectrum, WIDTH, snapshot, stick, ula};
 
 type Roms = [Arc<[u8]>; 2];
@@ -31,6 +31,7 @@ fn run(file: &str, roms: &Roms, shots: Option<&str>, pictures: usize, press: boo
     let ending = file.rsplit('.').next().unwrap().to_lowercase();
     let rom = |model| roms[(model == Model::K128) as usize].clone();
     let refused = |why: String| (format!("{name} | refused: {why}"), vec![format!("refused: {why}")]);
+    let ending = if tape::is_one(&data) { "tap".to_string() } else { ending };
     let (mut machine, is_tape, mut kinds) = match ending.as_str() {
         "z80" | "sna" => match snapshot::open(&data, ending == "sna") {
             Ok(s) => {

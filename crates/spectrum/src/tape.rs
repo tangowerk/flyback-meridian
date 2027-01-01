@@ -146,6 +146,11 @@ fn standard(data: Range<usize>, flag: u8, pause: u16) -> Block {
 
 const SIGN: &[u8] = b"ZXTape!\x1A";
 
+/// Whether this is a tape for sure, whatever its name: in collections some have the ending of a snapshot. A TAP begins with the head of a program, whose sum is right.
+pub fn is_one(file: &[u8]) -> bool {
+    file.starts_with(SIGN) || file.starts_with(&[19, 0, 0]) && file.get(2..21).is_some_and(|head| head.iter().fold(0, |all, b| all ^ b) == 0)
+}
+
 impl Tape {
     /// Of a file, whichever of the two it is.
     pub fn new(file: &[u8]) -> Result<Self, String> {
