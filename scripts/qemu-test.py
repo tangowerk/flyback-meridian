@@ -9716,6 +9716,16 @@ def stan(me, model, again, qmp_path, wait, port):
     there.type("\r")
     there.type("clear\r")
     there.until(r"\A/\Z")
+    # A line of his that asks: Enter alone loses nothing. With a yes the file is empty.
+    for yes, left in (("", "mine"), ("r", "")):
+        there.type("ask empty it\r")
+        there.until(r"keep\.txt is there already\. Replace it\?", 30)
+        time.sleep(1)
+        there.type(yes or "\r")
+        there.until(r"^(Replace|Keep)$", 20)
+        there.type("clear\r")
+        there.until(r"\A/\Z")
+        assert says("cat /home/keep.txt").strip() == left, left
     # Slow, and stopped in the middle: by Escape and by Ctrl+C, and the shell is back at once.
     for stop in ("\x1b", "\x03"):
         there.type("ask slow\r")

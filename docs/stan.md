@@ -116,7 +116,7 @@ He knows by the words which of the two you want, in English and German. In anoth
 
 Flyback looks at each command before you see it: whether there is such a command, with these options, and whether the game, the files and the folders are there. If not, he gets the nearest names and has to think again. That doesn't make it right.
 
-A text or a script goes below `/home` or `/tmp` and has up to 150 lines. Flyback checks the commands in a script. If the file is there already you see all of the new one, and the question is *No* or *Write it*.
+A text or a script goes below `/home` or `/tmp` and has up to 150 lines. Flyback checks the commands in a script. If the file is there already you see all of the new one, and the question is *No* or *Write it*. If one of his lines leads to a question of Flyback's, such as *Replace it?*, the answer that loses nothing is chosen: Enter alone keeps what is there.
 
 Without somebody in front of it (`ask "..." | cat`, `ssh ADDRESS ask ...`) his commands and texts are only words. That is on purpose: nobody is there to answer a question.
 

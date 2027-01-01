@@ -363,6 +363,9 @@ impl Talk<'_> {
     async fn checks(&self, pieces: &mut Pieces) {
         self.houses(pieces).await;
         let file = pieces.file();
+        if let Some((path, _)) = &file {
+            pieces.spares(path);
+        }
         let lines = pieces.lines();
         for (i, line) in lines.iter().enumerate() {
             let first = line.split(' ').next().unwrap_or_default();
@@ -403,13 +406,21 @@ impl Talk<'_> {
         }
         // A list of what is there may come out of a command.
         let is_made = |p: &Pieces| p.file().is_some() || text == Text::Other && self.about.ran.iter().chain(&p.lines()).any(|l| l.contains('>'));
-        for _ in 0..MENDS {
+        let mut why = None;
+        for round in 0..MENDS {
             if is_made(pieces) {
                 return;
             }
-            let said = pieces.all().0;
-            all.push(("assistant", if said.is_empty() { "NONE".into() } else { said }));
-            all.push(("user", format!("Nothing is written yet: no such file is on the card, whatever you say. Write it now, as a whole and with what the person wants in it. Your answer has exactly this form and nothing before it:\n{}", words::form(text, german))));
+            why = pieces.wrong.last().map(|w| w.1.clone()).or(why);
+            if round + 1 == MENDS {
+                // What he has said so far only leads him astray: once more from the beginning.
+                all.truncate(1);
+            } else {
+                all.push(("assistant", if pieces.raw.trim().is_empty() { "NONE".into() } else { pieces.raw.clone() }));
+            }
+            let because = why.as_ref().map_or(String::new(), |why| format!(" What doesn't work: {why}."));
+            let wanted = if all.len() == 1 { format!(" The person wants: {}\n", self.asked) } else { String::new() };
+            all.push(("user", format!("Nothing is written yet: no such file is on the card, whatever you say.{wanted}{because} Write it now, as a whole and with what the person wants in it. Your answer has exactly this form and nothing before it:\n{}", words::form(text, german))));
             let mut new = Pieces::new(false);
             let done = line::ask(self.ctx, &self.about, all, TOKENS, |words| _ = new.feed(words, &self.known)).await;
             new.end(&self.known);
@@ -426,7 +437,10 @@ impl Talk<'_> {
         if !is_made(pieces) {
             *pieces = Pieces::new(false);
             pieces.hold();
-            pieces.note("(He has written nothing, whatever he says. Ask him once more, in other words.)".into());
+            pieces.note(match why {
+                Some(why) => format!("(He has written nothing. What he tried doesn't work here: {why}. Ask him once more, in other words.)"),
+                None => "(He has written nothing, whatever he says. Ask him once more, in other words.)".into(),
+            });
         }
     }
 
@@ -467,7 +481,8 @@ impl Talk<'_> {
     /// Lines that can't work here he gets back, and nobody sees the wrong ones.
     async fn mends(&self, all: &mut Vec<(&str, String)>, pieces: &mut Pieces) {
         let mut wrong = pieces.wrong.clone();
-        let mut said = pieces.all().0;
+        // With the wrong ones in it, or he mends what he doesn't see.
+        let mut said = pieces.raw.clone();
         let mut mended = Vec::new();
         for _ in 0..MENDS {
             wrong.truncate(MOST_OFFERED);
@@ -475,7 +490,7 @@ impl Talk<'_> {
             all.push(("assistant", said));
             all.push(("user", format!("These lines don't work on Flyback:\n{}\nWrite only the right ones instead, each begins with \"$ \", and nothing else. A text is written again as a whole, from FILE to END. If there is none, one short sentence says what is missing.", lines.join("\n"))));
             let (mut new, mut heard) = (Pieces::new(false), Vec::new());
-            let done = line::ask(self.ctx, &self.about, all, FEW * 4, |words| heard.extend(new.feed(words, &self.known))).await;
+            let done = line::ask(self.ctx, &self.about, all, TOKENS, |words| heard.extend(new.feed(words, &self.known))).await;
             new.end(&self.known);
             if !matches!(done, Ok(Heard::All)) {
                 break;
@@ -487,7 +502,7 @@ impl Talk<'_> {
                 mended = if file.is_some() { file.into_iter().chain(lines.into_iter().map(Piece::Line)).collect() } else if lines.is_empty() { new.words().into_iter().collect() } else { lines.into_iter().map(Piece::Line).collect() };
                 break;
             }
-            (wrong, said) = (new.wrong.clone(), new.all().0);
+            (wrong, said) = (new.wrong.clone(), new.raw);
         }
         pieces.mend(mended);
     }

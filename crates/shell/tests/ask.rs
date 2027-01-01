@@ -473,6 +473,36 @@ fn a_task() {
     assert!(!all(&d).contains("ask next") && d.run("ask next").contains("isn't in the middle"), "{}", all(&d));
 }
 
+/// Whoever only presses Enter at a question that a line of his has led to loses nothing.
+#[test]
+fn enter_loses_nothing() {
+    for (asked, line) in [("empty it", "cp /dev/null /home/keep.txt"), ("how do I make a copy of it?", "cp /home/new.txt /home/keep.txt")] {
+        let (servers, mut d) = start();
+        lead(&mut d, &servers, "");
+        d.world.put("/home/keep.txt", flyback_home::Kind::File, b"mine");
+        d.world.put("/home/new.txt", flyback_home::Kind::File, b"new");
+        begin(&mut d, &format!("ask {asked}"));
+        if asked.starts_with("how") {
+            // That one only stands in the line, and a person runs it.
+            until(&mut d, "a line", |d| typed(d) == line && rests(d));
+            d.shell.text("\n");
+        }
+        until(&mut d, "a question", |d| d.shell.question().is_some());
+        assert!(d.shell.question().unwrap().ends_with("is there already. Replace it? <Replace> <Keep>"), "{:?}", d.shell.question());
+        d.shell.text("\n");
+        until(&mut d, "the end", rests);
+        assert_eq!(d.world.data("/home/keep.txt"), "mine", "{}", all(&d));
+        // The person's own line is as ever: also the same one, a letter longer.
+        d.shell.press_key(Key::Ctrl('u'), false, true, false);
+        d.run(&format!("{line} "));
+        d.run(&format!("echo; {line}"));
+        d.shell.text("\n");
+        d.settle();
+        let new = if asked == "empty it" { "" } else { "new" };
+        assert_eq!(d.world.data("/home/keep.txt"), new, "{}", all(&d));
+    }
+}
+
 /// Somebody is too lazy to press Enter.
 #[test]
 fn he_starts_it_himself() {
@@ -590,6 +620,22 @@ fn a_script_that_was_never_written() {
     begin(&mut d, "ask write me a zaehlen.sh that never comes");
     until(&mut d, "the end", |d| all(d).contains("He has written nothing") && rests(d));
     assert!(!d.last().contains("is at") && !d.world.has("/home/zaehlen.sh"), "{}", d.last());
+}
+
+/// The text behind `<<` is the file's and not for the person, and nothing empties the file behind it.
+#[test]
+fn a_script_behind_arrows() {
+    for asked in ["write me a countdown script", "write me a clumsy countdown script"] {
+        let (servers, mut d) = start();
+        lead(&mut d, &servers, "");
+        begin(&mut d, &format!("ask {asked}"));
+        until(&mut d, "the end", |d| all(d).contains("It counts.") && rests(d));
+        assert!(all(&d).contains("Stan writes ~/count.sh\n~ sh /home/count.sh\n2\n1\nliftoff\nIt counts."), "{}", all(&d));
+        for words in ["END", "#!/", "done", "/dev/null", "written nothing"] {
+            assert!(!all(&d).contains(words), "{words}: {}", all(&d));
+        }
+        assert!(d.world.data("/home/count.sh").starts_with("#!/bin/sh\nfor n"));
+    }
 }
 
 /// A name that is taken is another one's, and a script isn't made with an arrow.

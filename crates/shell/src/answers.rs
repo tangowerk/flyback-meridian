@@ -62,6 +62,12 @@ pub struct Laid {
     focus: Option<(usize, usize)>,
 }
 
+/// The button with which everything stays as it is.
+fn stays(buttons: &[String]) -> usize {
+    const ALL: [&str; 11] = ["No", "Keep", "Not now", "Leave them here", "Keep it open", "Keep it", "Another name", "Go on editing", "Leave it out", "Stop", "Go on"];
+    ALL.iter().find_map(|no| buttons.iter().position(|b| b == no)).unwrap_or(0)
+}
+
 /// Bytes that a part needs, by and large.
 fn weight(part: &Part) -> usize {
     100 + match part {
@@ -90,6 +96,8 @@ const MOST_PARTS: usize = 200;
 
 #[derive(Default)]
 pub struct Answers {
+    /// The line that runs isn't the person's own.
+    pub is_careful: bool,
     pub transcript: Transcript,
     live: Vec<Live>,
     next_id: u32,
@@ -425,7 +433,11 @@ impl Answers {
     }
 
     pub fn focus_question(&mut self) {
-        let place = self.question();
+        let place = self.question().map(|p| match self.part(p) {
+            // Whoever only presses Enter loses nothing.
+            Some(Part::Buttons(names)) if self.is_careful => Place { choice: stays(names), ..p },
+            _ => p,
+        });
         self.set_focus(place);
         self.set_back(0);
     }

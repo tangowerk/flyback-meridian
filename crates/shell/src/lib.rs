@@ -1251,6 +1251,7 @@ impl Shell {
             let mut port = self.port.borrow_mut();
             (port.last, port.last_failed, port.own) = (last, self.status.code != 0, own);
         }
+        self.answers.is_careful = self.port.borrow().his.contains(&next.line);
         let next = Waiting { line: stan::as_typed(&next.line).filter(|_| !next.startup).unwrap_or(next.line), ..next };
         let is_turn = stan::is_turn(&self.port.borrow(), &next.line);
         let id = if is_turn { self.answers.goes_on() } else { self.answers.begin(&path::shown(&self.folder), &typed, next.origin) };

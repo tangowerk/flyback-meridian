@@ -26,6 +26,36 @@ const MORE: &str = "MORE";
 const LIST: &str = "LIST";
 const FILE: &str = "FILE /";
 const END: &str = "END";
+/// How a script begins that stands there bare.
+const SCRIPT: &str = "#!/";
+const NO_TEXT: &str = "a text is written as a whole: FILE and its path, the text, END";
+
+/// The file of `cat > /home/a.sh <<'END'`, and the word that ends its text.
+fn below(line: &str) -> Option<(Option<String>, String)> {
+    let (before, behind) = line.split_once("<<")?;
+    if behind.starts_with('<') {
+        return None;
+    }
+    let bare = |w: &str| String::from(w.trim_matches(['"', '\'']));
+    let (end, rest) = behind.trim_start_matches(['-', ' ']).split_once(' ').unwrap_or((behind.trim_start_matches(['-', ' ']), ""));
+    if !bare(end).starts_with(|c: char| c.is_alphabetic() || c == '_') {
+        return None;
+    }
+    let path = [before, rest].iter().find_map(|part| part.split_once('>')).filter(|p| before.trim_start().starts_with("cat ") && !p.1.starts_with('>')).map(|p| bare(p.1.trim()));
+    Some((path.filter(|p| p.starts_with('/') && !p.contains(['"', '\'', ' ', '|', ';', '&', '$'])), bare(end)))
+}
+
+/// Whether this line replaces, empties or removes what is at this path.
+fn undoes(line: &str, path: &str) -> bool {
+    let is_it = |w: &str| crate::path::same(w.trim_matches(['"', '\'']).trim_start_matches('>'), path);
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let Some(first) = words.first() else { return false };
+    match *first {
+        "cp" | "ln" => words.len() > 2 && is_it(words[words.len() - 1]),
+        "rm" | "mv" | "tee" | "truncate" | "unlink" => words[1..].iter().any(|w| is_it(w)),
+        _ => words.windows(2).any(|w| matches!(w[0], ">" | "1>" | ">|") && is_it(w[1])) || words.iter().any(|w| w.starts_with('>') && !w.starts_with(">>") && is_it(w)),
+    }
+}
 /// Nobody reads a text as long as this.
 const LARGEST: usize = 16 << 10;
 /// So many of them at once.
@@ -60,6 +90,10 @@ pub struct Pieces {
     held: Option<usize>,
     /// Lines that can't work, and why.
     pub wrong: Vec<(String, String)>,
+    /// A text behind `<<`, and the word that ends it.
+    below: Option<(String, String)>,
+    /// All that he has written, as it came.
+    pub raw: String,
 }
 
 fn is_seen(c: char) -> bool {
@@ -95,6 +129,9 @@ impl Pieces {
     pub fn feed(&mut self, words: &str, known: &Known) -> Vec<Piece> {
         let from = self.all.len();
         let mut new = Vec::new();
+        if self.raw.len() < LARGEST {
+            self.raw += words;
+        }
         for (i, part) in words.split('\n').enumerate() {
             if i > 0 {
                 self.ends(known, &mut new);
@@ -122,6 +159,10 @@ impl Pieces {
         if self.flows || !self.line.is_empty() {
             self.ends(known, &mut new);
         }
+        if let Some((line, _)) = self.below.take() {
+            self.wrong.push((line, NO_TEXT.into()));
+            new.push(Piece::Wrong);
+        }
         if let Some((path, _)) = self.file.take() {
             self.wrong.push((format!("FILE {path}"), "the line END behind the text is missing".into()));
             new.push(Piece::Wrong);
@@ -146,8 +187,8 @@ impl Pieces {
 
     fn may_be_more(&self) -> bool {
         let line = self.line.trim_start();
-        let begins = |word: &str| word.starts_with(line) || line.starts_with(word) && (word == FILE || line.trim_end() == word || word == LIST && line[word.len()..].starts_with(':'));
-        line.is_empty() || self.fenced || self.file.is_some() || !self.listed.is_empty() || begins(MORE) || begins(FILE) || begins(LIST) || line.starts_with(['$', '`']) || self.looks && self.web && web::is_wish(line) || self.looks && [LOOK, SEE, web::SEARCH, web::READ].iter().take(if self.web { 4 } else { 2 }).any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
+        let begins = |word: &str| word.starts_with(line) || line.starts_with(word) && (matches!(word, FILE | SCRIPT) || line.trim_end() == word || word == LIST && line[word.len()..].starts_with(':'));
+        line.is_empty() || self.fenced || self.file.is_some() || self.below.is_some() || !self.listed.is_empty() || begins(MORE) || begins(SCRIPT) || begins(END) || begins(FILE) || begins(LIST) || line.starts_with(['$', '`']) || self.looks && self.web && web::is_wish(line) || self.looks && [LOOK, SEE, web::SEARCH, web::READ].iter().take(if self.web { 4 } else { 2 }).any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
     }
 
     fn word(&mut self, c: char, new: &mut Vec<Piece>) {
@@ -180,6 +221,14 @@ impl Pieces {
             }
             let Some((path, text)) = self.file.take() else { return };
             return self.writes(path, text, known, new);
+        }
+        if let Some((_, end)) = &self.below {
+            if words == end {
+                let (line, _) = self.below.take().unwrap_or_default();
+                self.wrong.push((line, NO_TEXT.into()));
+                new.push(Piece::Wrong);
+            }
+            return;
         }
         if words.is_empty() && !self.flows && self.all.is_empty() && new.is_empty() {
             return;
@@ -232,6 +281,14 @@ impl Pieces {
             self.file = Some((path.trim_end_matches('/').into(), String::new()));
             return;
         }
+        // The end of a text that had no beginning.
+        if words == END {
+            return;
+        }
+        if words.starts_with(SCRIPT) {
+            self.below = Some((words.into(), END.into()));
+            return;
+        }
         if words.starts_with("```") {
             self.fenced = !self.fenced;
             return;
@@ -251,6 +308,14 @@ impl Pieces {
     }
 
     fn offers(&mut self, line: &str, known: &Known, new: &mut Vec<Piece>) {
+        // What follows is its text, and nothing for the person.
+        if let Some((path, end)) = below(line) {
+            match path {
+                Some(path) if end == END => self.file = Some((path, String::new())),
+                _ => self.below = Some((line.into(), end)),
+            }
+            return;
+        }
         let is_there = self.all.iter().chain(new.iter()).any(|p| matches!(p, Piece::Line(l) if l == line));
         if line.is_empty() || is_there || self.all.iter().chain(new.iter()).filter(|p| matches!(p, Piece::Line(_))).count() == MOST {
             return;
@@ -337,6 +402,11 @@ impl Pieces {
     /// The lines that nobody has looked at yet.
     pub fn lines(&self) -> Vec<String> {
         self.all.iter().filter_map(|p| if let Piece::Line(line) = p { Some(line.clone()) } else { None }).collect()
+    }
+
+    /// What would undo the text that he has written just before.
+    pub fn spares(&mut self, path: &str) {
+        self.all.retain(|p| !matches!(p, Piece::Line(l) if undoes(l, path)));
     }
 
     /// One of them can't work, after all.
@@ -542,6 +612,26 @@ mod tests {
                 shown.extend(p.end(&Known::default()));
                 assert_eq!(flat(&shown), is, "{said} {piece}");
             }
+        }
+    }
+
+    #[test]
+    fn a_text_behind_arrows() {
+        let text = "#!/bin/sh\necho 10\n";
+        for piece in 1..40 {
+            // That is a FILE in other words.
+            let (p, shown) = read(&format!("$ cat > /home/a.sh <<'END'\n{text}END\n$ sh /home/a.sh"), piece, false);
+            assert_eq!((p.file(), p.lines(), flat(&shown).contains("echo 10")), (Some(("/home/a.sh".into(), text.into())), ["sh /home/a.sh".into()].into(), false), "{piece}");
+            // With another end, without a file, without a beginning and without an end.
+            for said in [format!("$ cat <<EOF > /home/a.sh\n{text}EOF"), format!("$ sh <<END\n{text}END"), format!("{text}END"), text.into()] {
+                let (p, shown) = read(&said, piece, false);
+                assert_eq!((flat(&shown).as_str(), p.all().0.as_str(), p.wrong.len()), ("", "", 1), "{said} {piece}");
+                assert_eq!(p.raw, said);
+            }
+            assert_eq!(read("one\nEND\ntwo", piece, false).0.all().0, "one\ntwo");
+        }
+        for (line, is) in [("cp /dev/null /home/a.sh", true), ("rm \"/home/a.sh\"", true), ("echo > /home/A.sh", true), ("echo >/home/a.sh", true), ("mv /home/a.sh /home/b.sh", true), ("cp /home/a.sh /home/b.sh", false), ("sh /home/a.sh", false), ("sh /home/a.sh > /home/b.txt", false), ("echo x >> /home/a.sh", false), ("cat /home/a.sh", false)] {
+            assert_eq!(undoes(line, "/home/a.sh"), is, "{line}");
         }
     }
 
