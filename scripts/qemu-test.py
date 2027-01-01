@@ -467,6 +467,20 @@ def make_card(card=CARD, mb=64, apps=LEFT):
         bring_app(card, *apps)
 
 
+def free_bytes(card):
+    """Counted in the table. The card's own note of it may be older if QEMU was ended before it was written, and mtools believes it: so that goes first."""
+    with card.open("r+b") as f:
+        f.seek((1 << 20) + 512)
+        info = f.read(512)
+        assert info[:4] == b"RRaA" and info[484:488] == b"rrAa"
+        f.seek((1 << 20) + 512 + 488)
+        f.write(b"\xff" * 4)
+    said = subprocess.run(["mdir", "-i", f"{card}@@1048576", "::"], check=True, stdout=subprocess.PIPE, text=True).stdout
+    free = int(re.sub(r"\D", "", re.search(r"([\d ]+) bytes free", said)[1]))
+    print(f"{free >> 10} KB free on the card, its note says {int.from_bytes(info[488:492], 'little') >> 1}")
+    return free
+
+
 def add_commands(card):
     """The shell's commands that aren't in the kernel."""
     bring_app(card, "commands")
@@ -686,7 +700,7 @@ def test_bring():
         # Without room the kernel comes alone, and the receiver says what is missing, also after the next start.
         put("apps/neogeo.app", changed_app("neogeo", contract=0))
         subprocess.run(["mdel", "-i", card, "::apps/neogeo.last"], check=True)
-        free = int(re.sub(r"\D", "", re.search(r"([\d ]+) bytes free", subprocess.run(["mdir", "-i", card, "::"], check=True, stdout=subprocess.PIPE, text=True).stdout)[1]))
+        free = free_bytes(BRING_CARD)
         put("large.bin", bytes(free - (3 << 20)))
 
         def full(_, wait, port):
