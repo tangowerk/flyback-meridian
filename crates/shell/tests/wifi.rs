@@ -107,6 +107,26 @@ fn what_does_not_work_is_said() {
     assert!(d.run("wifi remove").contains("wifi [on|off|scan|join [name]|remove name]"), "{}", d.last());
 }
 
+/// The files of the chip came after somebody had switched it on: then `wifi on` looks for them once more.
+#[test]
+fn on_tries_once_more_what_did_not_work() {
+    let mut d = desk();
+    d.run("wifi on");
+    for text in ["wifi on", "wifi scan"] {
+        d.world.door.wifi.state = "needs a file from the maker of the radio's chip: x, see help wifi".into();
+        line(&mut d, text, 20);
+        assert_eq!(d.world.values["wifi"].value, 0, "{text}");
+        // The radio has heard it.
+        d.world.door.wifi.state = String::new();
+        (0..20).for_each(|_| d.turn());
+        assert_eq!(d.world.values["wifi"].value, 1, "{text}");
+        for (key, down) in [(0xE0, true), (0x06, true), (0x06, false), (0xE0, false)] {
+            d.shell.key(key, down);
+        }
+        d.settle();
+    }
+}
+
 #[test]
 fn without_a_name_it_asks() {
     let mut d = desk();

@@ -6,6 +6,8 @@ use flyback_home::{Tune, Wave, Wifi, wifi::{Kept, is_password}};
 
 /// The chip gets its firmware first.
 const START_US: u64 = 15_000_000;
+/// Until the radio has heard that it is off.
+const OFF_US: u64 = 1_000_000;
 const LOOK_US: u64 = 20_000_000;
 /// It may be at another network that it knows, and there are two more tries then.
 const JOIN_US: u64 = 40_000_000;
@@ -21,10 +23,27 @@ async fn set(ctx: &Ctx, on: bool) -> Res<()> {
     ctx.now(move |w| w.set("wifi", on.into())).await.map_err(|f| format!("wifi: {f}"))
 }
 
+/// On. If it was already and didn't work it begins from the start: the files that it wants may be there by now.
+async fn anew(ctx: &Ctx) -> Res<()> {
+    if air(ctx, |w| !w.works && !is_starting(&w.state)).await {
+        set(ctx, false).await?;
+        let end = ctx.port.borrow().now + OFF_US;
+        while air(ctx, |w| !w.state.is_empty()).await && ctx.port.borrow().now < end {
+            pause().await;
+        }
+    }
+    set(ctx, true).await
+}
+
+/// These two come before it works. Whatever else it says is why it doesn't.
+fn is_starting(state: &str) -> bool {
+    matches!(state, "" | "starts")
+}
+
 pub async fn wifi(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
     match words {
         [] => {}
-        ["on"] => set(ctx, true).await?,
+        ["on"] => anew(ctx).await?,
         ["off"] => {
             set(ctx, false).await?;
             return Ok(Vec::from(["Wi-Fi is off".into()]));
@@ -78,7 +97,7 @@ fn strength(dbm: i8) -> &'static str {
 
 /// On, and ready for a wish.
 async fn start(ctx: &Ctx) -> Res<()> {
-    set(ctx, true).await?;
+    anew(ctx).await?;
     ctx.status("the radio starts".into());
     let end = ctx.port.borrow().now + START_US;
     loop {
@@ -87,8 +106,7 @@ async fn start(ctx: &Ctx) -> Res<()> {
         if works {
             return Ok(());
         }
-        // These two come before it works. Whatever else it says is why it doesn't.
-        if !matches!(&*state, "" | "starts") || ctx.port.borrow().now > end {
+        if !is_starting(&state) || ctx.port.borrow().now > end {
             return Err(format!("wifi: Wi-Fi {state}"));
         }
     }
