@@ -6,7 +6,7 @@ use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 use flyback_term::font::{COUNT, DOTS, Font, char_at, in_the_menu};
 
 /// Colours that letters may have in one picture: the most frequent ones.
-const COLOURS: usize = 12;
+const COLOURS: usize = 24;
 /// A run of letters with fewer that are any isn't one: it is a piece of a picture that looks like it.
 const LEAST: usize = 2;
 /// Pixels that may be between two letters beside their own gap.
@@ -57,6 +57,19 @@ fn shapes(width: usize) -> Shapes {
     all
 }
 
+/// How far apart red, green and blue may be in what is one colour.
+const NEAR: u32 = 3;
+/// Less than that between letters and their ground: they lie behind a page of the menu, in its shadow.
+const SHADOW: u32 = 48;
+
+fn apart(a: u32, b: u32) -> u32 {
+    [16, 8, 0].iter().map(|by| (a >> by & 0xFF).abs_diff(b >> by & 0xFF)).max().unwrap_or(0)
+}
+
+fn is_near(a: u32, b: u32) -> bool {
+    apart(a, b) <= NEAR
+}
+
 /// One bit for each pixel that has this colour.
 struct Plane {
     words: usize,
@@ -70,7 +83,7 @@ impl Plane {
         let mut rows = vec![0u64; words * (pixels.len() / width)];
         for (line, row) in pixels.chunks_exact(width).zip(rows.chunks_exact_mut(words)) {
             for (x, p) in line.iter().enumerate() {
-                row[x / 64] |= u64::from(p & 0xFF_FFFF == colour) << (x % 64);
+                row[x / 64] |= u64::from(is_near(*p, colour)) << (x % 64);
             }
         }
         Self { words, rows }
@@ -97,12 +110,19 @@ pub async fn read(pixels: &[u32], width: usize) -> Vec<Row> {
     pixels.iter().for_each(|p| *counts.entry(p & 0xFF_FFFF).or_insert(0usize) += 1);
     let mut colours: Vec<(usize, u32)> = counts.into_iter().map(|(c, n)| (n, c)).filter(|c| c.0 > 20).collect();
     colours.sort_unstable_by(|a, b| b.cmp(a));
-    colours.truncate(COLOURS);
+    // For a TV set each colour is mixed from a few that are almost the same.
+    let mut kept: Vec<(usize, u32)> = Vec::new();
+    for c in colours {
+        if kept.len() < COLOURS && !kept.iter().any(|k| is_near(k.1, c.1)) {
+            kept.push(c);
+        }
+    }
+    let colours = kept;
     // Letters are as wide as the screen has room for, 40 or 80 of them or a whole number of pixels for each dot.
-    let widths = (6..=20).chain([24, 32]).filter(|w| w * 20 <= width);
+    let widths = (6..=24).chain([32]).filter(|w| w * 20 <= width);
     let fonts: Vec<(usize, Shapes)> = widths.map(|w| (w, shapes(w))).collect();
     let mut runs: Vec<Run> = Vec::new();
-    for (_, colour) in colours {
+    for &(_, colour) in &colours {
         let plane = Plane::of(pixels, width, colour);
         for dot in 1..=4 {
             for y in 0..(height + 1).saturating_sub(DOTS * dot) {
@@ -112,12 +132,18 @@ pub async fn read(pixels: &[u32], width: usize) -> Vec<Row> {
                     continue;
                 }
                 let any: Vec<u64> = (0..plane.words).map(|w| lines.iter().fold(0, |all, l| all | l[w])).collect();
-                for (wide, font) in fonts.iter().filter(|f| f.0 <= 16 * dot && f.0 * 2 >= 5 * dot) {
+                for (wide, font) in fonts.iter().filter(|f| f.0 <= 24 * dot && f.0 * 2 >= 5 * dot) {
                     let hits = hits(&lines, &any, width, *wide, font);
                     gather(&hits, *wide, |text, x, end, sure| {
-                        // The corner of a letter's cell, as far as it isn't the letter itself.
+                        // What there is most of around the letters.
                         let cell = pixels[y * width..].chunks(width).take(DOTS * dot).flat_map(|l| &l[x..end.min(width)]);
-                        let ground = cell.map(|p| p & 0xFF_FFFF).find(|p| *p != colour).unwrap_or(colour);
+                        let mut around = BTreeMap::new();
+                        cell.map(|p| p & 0xFF_FFFF).filter(|p| !is_near(*p, colour)).for_each(|p| *around.entry(p).or_insert(0usize) += 1);
+                        let ground = around.into_iter().max_by_key(|a| a.1).map_or(colour, |a| a.0);
+                        let ground = colours.iter().map(|c| c.1).find(|c| is_near(*c, ground)).unwrap_or(ground);
+                        if apart(ground, colour) < SHADOW {
+                            return;
+                        }
                         runs.push(Run { x, y, end, height: DOTS * dot, text, ground, sure });
                     });
                 }
@@ -270,6 +296,25 @@ mod tests {
         }
         assert_eq!(now(read(&[], 0)), []);
         assert_eq!(now(read(&[0; 64], 64)), []);
+    }
+
+    /// For a TV set the lower bits of each colour change from pixel to pixel, and a letter may be wide and low.
+    #[test]
+    fn mixed_colours() {
+        for (width, across, down) in [(720, 2, 2), (720, 2, 1), (320, 1, 1)] {
+            let mut pixels = vec![0x28_1808u32; width * 60];
+            for (i, c) in "Keep it".chars().enumerate() {
+                let shape = flyback_term::letters()[flyback_term::letter(c) as usize];
+                for (y, x) in (0..DOTS * down).flat_map(|y| (0..DOTS * across).map(move |x| (y, x))) {
+                    if shape[y / down] >> (x / across) & 1 != 0 {
+                        pixels[(10 + y) * width + 20 + i * DOTS * across + x] = 0xFC_A820;
+                    }
+                }
+            }
+            pixels.chunks_mut(width).enumerate().for_each(|(y, line)| flyback_proto::dither(line, y, false));
+            let all = now(read(&pixels, width));
+            assert_eq!(all.iter().map(|r| (r.text.as_str(), r.marked)).collect::<Vec<_>>(), [("Keep it", false)], "{width} {across} {down}");
+        }
     }
 
     /// SIGHT=FILE.ppm says what stands in a picture.
