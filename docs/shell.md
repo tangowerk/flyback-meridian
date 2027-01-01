@@ -23,6 +23,7 @@ run gal             # start the only game whose name begins like that
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
 - `wifi join` goes into a network without a cable, see [network.md](network.md#without-a-cable).
 - `menu` names all pages of the menu, `menu sound` opens one. `mode` shows the modes of the picture, `mode 288p50` puts one on trial for 15 seconds, as the page does, `mode start 288p50` has Flyback begin with it (`none`: whichever it is). `output hdmi`, `crt` or `auto` says where the picture goes, `cpu 1800` or `1500` how fast the processor runs; both restart the device and ask first. `geometry` shows [place and size](screen.md#place-and-size) of the picture in this mode, `geometry x 2 y -1` moves it, `geometry width -1.2` makes it narrower, on trial as well; `shape` has the black sides and bends of a PC's picture. `overlay` shows all about the picture and how well a game keeps pace, in [a box over it](screen.md#the-overlay), and takes it away again, as Super+F1 does; `overlay on` and `overlay off` say which.
+- `ask how do I copy a disk?` asks [Stan](stan.md), once a computer of yours at home has a language model for him.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
 ## With a mouse, or without
@@ -192,7 +193,7 @@ A game that was started has a line in the shell that says what became of it: it 
 An open game is a folder, too: `ls /c64` shows its memory, disks, picture and states, and `/c64/video/border = 2` changes a colour. Eight can be open at once. Its
 states are in `/c64/states`, and `run` starts one from there.
 
-A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `cpio`, `art`, `get`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, and the player of [text adventures](stories.md). Nothing about them is different, and nobody is asked for
+A few of the commands aren't in the kernel but in a file beside it, `/apps/commands.app`: `ed`, `patch`, `cpio`, `art`, `get`, `finger`, `whois`, `news`, `irc`, `gopher`, `gemini`, `ftp`, `ask`, and the player of [text adventures](stories.md). Nothing about them is different, and nobody is asked for
 anything. The file comes with the image and with updates, and belongs to its kernel: if it is missing, or is another one, they say so, and all else works.
 They run as [programs](tools.md) do, so they need what those need. On a Pi with 1 GB there is no memory for them while a [recording](record.md) runs: `ed: a recording has the memory for programs`. Beside eight
 other programs there is no room for one more: `ed: too many programs run already`. Stop the recording, or one of the others, and type it again.

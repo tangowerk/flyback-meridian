@@ -18,7 +18,7 @@ Version 0.3, in early development. Up to 0.2.0 it was called Beam, or luneo-beam
 - **A shell** with pipes, scripts and an editor, close to [POSIX](docs/posix.md). Everything is also in a menu, for a mouse, a controller or a remote. [Shell](docs/shell.md)
 - **Network:** SSH and SFTP, shares of a NAS, Wi-Fi¹, BBSes by modem, and [programs from the Internet Archive](docs/get.md). [Network](docs/network.md)
 - **Apps** for music, web radio, pictures and weather, each in protected memory of its own. [Write one](docs/apps.md)
-- **AI access.** An MCP server lets an AI on your PC see the screen and use the device. [MCP](docs/mcp.md)
+- **AI access.** An MCP server lets an AI on your PC see the screen and use the device. [MCP](docs/mcp.md) The other way round, `ask`¹ talks with a language model of yours at home. [Stan](docs/stan.md)
 - **Safe updates.** They are signed, and the old version comes back if a new one doesn't start. [Updates](docs/updates.md)
 
 ¹ From the next release on.

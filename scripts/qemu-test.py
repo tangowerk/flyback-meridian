@@ -35,6 +35,7 @@ import zlib
 
 import fake_tls
 import fake_classics
+import fake_model
 import fake_web
 import keys
 import smb_test
@@ -9355,6 +9356,124 @@ def test_story():
             check_card(STORY_CARD)
 
 
+STAN_CARD = ROOT / "target/test-stan-card.img"
+
+
+def stan(me, model, again, qmp_path, wait, port):
+    """`ask` and a made-up language model: its key from a paste and a pipe, answers that are slow, broken, without an end and hostile. `again`: after another start all is as it was."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    me.call(ssh_ports[port])
+    answered, _ = asker(wait, port)
+    time.sleep(1)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    key = fake_model.KEY
+
+    def says(line, good=True, data=b""):
+        r = me.run(line, data, timeout=90)
+        assert (r.returncode == 0) == good and key[:12].encode() not in r.stdout + r.stderr and b"\x1b" not in r.stdout + r.stderr, (line, r)
+        return (r.stdout if good else r.stderr).decode()
+
+    if again:
+        # The key, the address, the model and the talk.
+        assert "You asked 4 times." in says("ask talk"), "the talk or the way to the model is gone"
+        says("ask new")
+        assert "You asked 1 times." in says("ask talk")
+        says("ask off")
+        assert "ask on" in says("ask talk", False)
+        return
+    assert "ask setup" in says("ask hello", False)
+    says(f"ask setup address 10.0.2.2:{model}/locked/v1")
+    assert "ask setup key" in says("ask hello", False)
+    says("ask setup key", data=f"{key}  \r\n".encode())
+    says("ask setup model old-set-7b")
+    decent = "We had 170 kilobytes on a disk and said thank you."
+    assert decent in says("ask how full is my card?")
+    assert fake_model.HEARD[-1][1]["Authorization"] == f"Bearer {key}"
+    # The file with the key opens for nobody: not for the shell, not under another name, not for SFTP.
+    for line in ("cat /system/stan", "cat /SYSTEM/Stan.", "cp /system/stan /home/x", "mv /system/stan /home/x", "less /system/stan | cat", "cat < /system/stan", "grep made /system/stan"):
+        says(line, False)
+    with tempfile.TemporaryDirectory() as folder:
+        for name in ("/system/stan", "/system/stan.new", "//system/./STAN"):
+            assert me.copy(f"me:{name}", folder).returncode and not os.listdir(folder), name
+    # And nobody puts another address there, so that the key goes to it.
+    says("echo x > /system/stan", False)
+    assert decent in says("ask how full is my card?")
+    there = ssh_test.Terminal(me)
+    there.until("^/$", 60)
+    there.type("clear\r")
+    there.until(r"\A/\Z")
+    # By hand: nothing of it is seen, and it counts.
+    says("ask setup key", data=b"another one")
+    assert "key" in says("ask hello", False)
+    there.type("ask setup key\r")
+    there.until(r"^The key for 10\.0\.2\.2.*:?")
+    time.sleep(1)
+    there.paste(f"{key}\n")
+    there.until(r"kept\.", 30)
+    there.type("ask how full is my card?\r")
+    there.until(r"^ +df\n(.*\n)*/ df$", 30)
+    # It stands there until Enter, and then it runs.
+    there.type("\r")
+    there.until(r"(free|used|GB|MB)", 20)
+    there.type("\x15clear\r")
+    there.until(r"\A/\Z")
+    # Slow, and stopped in the middle: by Escape and by Ctrl+C, and the shell is back at once.
+    for stop in ("\x1b", "\x03"):
+        there.type("ask slow\r")
+        there.until(r"^We had", 30)
+        there.type(stop)
+        begun = time.monotonic()
+        there.type("echo b''ack\r")
+        there.until(r"^back$", 10)
+        assert time.monotonic() - begun < 5
+        there.type("\x15clear\r")
+        there.until(r"\A/\Z")
+    there.type("exit\r")
+    there.ends()
+    assert key[:12] not in there.raw.decode(errors="replace") and key[-12:] not in there.raw.decode(errors="replace")
+    answered("turns|", "Ok")
+    assert "in the middle" in says("ask broken", False)
+    assert "far too much" in says("ask huge", False)
+    hostile = says("ask hostile")
+    assert "rm -rf" not in hostile and "\u202e" not in hostile, hostile
+    # Nobody there, somebody else, and nobody with a model.
+    for address, why in ((f"10.0.2.2:{ssh_test.free_port()}", "nobody|no answer|refused"), (f"10.0.2.2:{model}/rubbish/v1", "model"), (f"10.0.2.2:{model}/busy/v1", "minute")):
+        me.run(f"ask setup address {address}", timeout=90)
+        assert re.search(why, said := says("ask hello", False)), (address, said)
+    assert "home" in says("ask setup address 8.8.8.8:80", False)
+    # The address is another one now, so the key was forgotten with the old one.
+    me.run(f"ask setup address 10.0.2.2:{model}/locked/v1", timeout=90)
+    says("ask setup key", data=key.encode())
+    says("ask setup model old-set-7b")
+    says("ask new")
+    for n in range(1, 4):
+        assert f"You asked {n} times." in says("ask talk"), n
+    assert not any(piece in wait.log() for piece in (key[:12], key[-12:])), "the key is in the log"
+    for line in ("history", "clip", "cat /home/.stan", "set -p"):
+        me.run(line)
+        r = me.run(line)
+        assert key[:12].encode() not in r.stdout + r.stderr, line
+    # What is written to the card is there after a while.
+    time.sleep(3)
+
+
+def test_stan():
+    fill_states(STAN_CARD)
+    add_commands(STAN_CARD)
+    with tempfile.TemporaryDirectory() as folder:
+        me, tmp, model = ssh_test.Pc(folder, "me", 0), pathlib.Path(folder, "card"), fake_model.serve()
+        (tmp / "ssh").mkdir(parents=True)
+        shutil.copy(f"{me.key}.pub", tmp / "ssh/authorized_keys")
+        subprocess.run(["mcopy", "-s", "-i", f"{STAN_CARD}@@1048576", tmp / "ssh", "::"], check=True)
+        for name, again in (("stan", False), ("stan again", True)):
+            log = run(name, "keys", "ready", functools.partial(stan, me, model, again), ("-drive", f"if=sd,format=raw,file={STAN_CARD}"))
+            assert "PANIC" not in log and "EXCEPTION" not in log, name
+            assert fake_model.KEY[:12] not in log, "the key is in the log"
+            check_card(STAN_CARD)
+
+
 PANES_CARD = ROOT / "target/test-panes-card.img"
 PANES_BIG = bytes(range(256)) * 8192
 
@@ -10387,7 +10506,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_stan, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -10403,7 +10522,7 @@ make_key("test")
 os.environ["FLYBACK_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "stan", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring", "left")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "held", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record", "links")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
@@ -10418,7 +10537,7 @@ if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "br
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
 else:
-    commands = ["commands"] if {"autoexec", "classics", "story", "aside", "tools", "links"} & set(sys.argv[1:]) else []
+    commands = ["commands"] if {"autoexec", "classics", "story", "stan", "aside", "tools", "links"} & set(sys.argv[1:]) else []
     subprocess.run([ROOT / "scripts/apps.sh", *LEFT, *commands], check=True, stdout=subprocess.DEVNULL)
 if "vectrex" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "vectrex"], check=True, stdout=subprocess.DEVNULL)
