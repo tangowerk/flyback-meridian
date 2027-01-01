@@ -52,6 +52,9 @@ impl Default for Channel {
 /// For each kind of transfer the ports of its bytes.
 const UNITS: [&[u8]; 8] = [&[0], &[0, 1], &[0, 0], &[0, 0, 1, 1], &[0, 1, 2, 3], &[0, 1, 0, 1], &[0, 0], &[0, 0, 1, 1]];
 
+/// Clocks that something may be behind the processor in a state.
+pub const LATE: u64 = 1 << 20;
+
 type Work = [u8; 0x2_0000];
 
 #[derive(Clone)]
@@ -851,7 +854,9 @@ impl Board {
 
     pub fn is_sound(&self) -> bool {
         let line = self.line < 320 && self.now >= self.line_start && self.now - self.line_start < 0x10_0000 && self.stage < 6 && self.stage_at >= self.line_start && self.stage_at - self.line_start < 2000;
-        line && self.now < 1 << 50 && self.since <= self.now && self.steps <= 16 && self.dma_soon <= 2 && self.work_at < 0x2_0000 && self.ppu.is_sound() && self.apu.is_sound() && self.line == self.ppu.line
+        // Nobody has to catch up with hours.
+        let soon = self.event <= self.now.max(self.stage_at) && self.irq_next.saturating_add(LATE) > self.now;
+        line && soon && self.now < 1 << 50 && self.since <= self.now && self.steps <= 16 && self.dma_soon <= 2 && self.work_at < 0x2_0000 && self.ppu.is_sound() && self.apu.is_sound(self.now) && self.line == self.ppu.line
     }
 }
 

@@ -6,7 +6,7 @@
 
 use alloc::boxed::Box;
 
-use super::Partner;
+use super::{MOST, Partner};
 use crate::cart::{Cart, Kind, Page};
 use crate::cpu::{Bus, Cause, Cpu};
 use crate::state::kept;
@@ -146,9 +146,7 @@ impl Partner for Sa1 {
         if self.side.time >= until {
             return;
         }
-        if until - self.side.time > 10_000_000 {
-            self.side.time = until - 10_000_000;
-        }
+        self.side.time = self.side.time.max(until.saturating_sub(MOST));
         let mut bus = Both { side: &mut self.side, cart };
         let cpu = &mut self.cpu;
         // Where it went back to last, as it was then, and how often it went back to other places.

@@ -281,7 +281,9 @@ impl Apu {
 
     /// Runs until this clock of the console.
     pub fn run(&mut self, clock: u64) {
-        let halves = 2 * clock * self.speed.0 / self.speed.1;
+        // In two parts: in one there would be no room for it after some days.
+        let (whole, rest) = (clock / self.speed.1, clock % self.speed.1);
+        let halves = 2 * whole * self.speed.0 + 2 * rest * self.speed.0 / self.speed.1;
         self.now = halves / 2;
         // It looks at a port in the middle of a cycle, and writes at the end of one: a program that clears the ports and at once looks whether they stay empty relies on it.
         let until = halves.div_ceil(2);
@@ -336,9 +338,10 @@ impl Apu {
         &mut self.side.ram
     }
 
-    pub fn is_sound(&self) -> bool {
+    pub fn is_sound(&self, clock: u64) -> bool {
         let side = &self.side;
-        side.time < 1 << 50 && side.time.abs_diff(side.heard) <= 64 && side.have <= 3 && side.dsp.is_sound()
+        let now = clock / self.speed.1 * self.speed.0 + clock % self.speed.1 * self.speed.0 / self.speed.1;
+        side.time.abs_diff(now) < 1 << 20 && side.time.abs_diff(side.heard) <= 64 && side.have <= 3 && side.dsp.is_sound()
     }
 }
 

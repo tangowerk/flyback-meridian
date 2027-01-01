@@ -5,7 +5,7 @@
 
 use alloc::{boxed::Box, vec::Vec};
 
-use super::Partner;
+use super::{MOST, Partner};
 use crate::cart::{Cart, Kind, Page};
 use crate::state::kept;
 
@@ -241,6 +241,7 @@ impl Partner for Cx4 {
     }
 
     fn run(&mut self, until: u64, cart: &mut Cart) {
+        self.time = self.time.max(until.saturating_sub(MOST));
         while self.busy && self.time < until {
             self.step(cart);
             self.time += 1;

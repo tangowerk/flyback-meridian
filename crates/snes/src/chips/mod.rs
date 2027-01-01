@@ -35,6 +35,9 @@ pub struct Chips {
     pub(crate) partner: Option<Box<dyn Partner>>,
 }
 
+/// What a processor in a cartridge catches up with at most, half a second: one that nobody asked for long doesn't hold up the console.
+const MOST: u64 = 10_000_000;
+
 /// One that does something by itself beside the console and may have the cartridge's memory in common with it. Everything that the console sees of it is up to date: it has been run up to then.
 pub(crate) trait Partner: Keep + Send {
     fn copy(&self) -> Box<dyn Partner>;

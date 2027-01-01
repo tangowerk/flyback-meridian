@@ -6,7 +6,7 @@
 
 use alloc::boxed::Box;
 
-use super::Partner;
+use super::{MOST, Partner};
 use crate::cart::{Cart, Kind, Page};
 use crate::state::kept;
 
@@ -571,7 +571,7 @@ impl Partner for Fx {
     }
 
     fn is_sound(&self) -> bool {
-        let soon = self.time + 0x1_0000;
+        let soon = self.time.saturating_add(0x1_0000);
         self.time < 1 << 50 && self.from < 16 && self.to < 16 && self.ahead_at < soon && self.ram_until < soon
     }
 
@@ -689,6 +689,7 @@ impl Partner for Fx {
             self.time = self.time.max(until);
             return;
         }
+        self.time = self.time.max(until.saturating_sub(MOST));
         let free = self.mode & (ROM | RAM) == ROM | RAM;
         while self.time < until && self.flags & GO != 0 {
             if !free && self.waits() {
