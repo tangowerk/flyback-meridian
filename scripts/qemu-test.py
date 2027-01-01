@@ -6207,8 +6207,8 @@ def apps(qmp_path, wait, port):
     # Up to the first folder, where the mark is on the one that was left, and what is the device's own isn't shown.
     press("b")
     assert wait("folder /: "), "not one up"
-    rows, beside = page("1/2")
-    assert beside[0] == "music" and [r.split()[0] for r in rows[:2]] == ["music", "pictures"], (rows, beside)
+    rows, beside = page("2/3")
+    assert beside[0] == "music" and [r.split()[0] for r in rows[:3]] == ["apps", "music", "pictures"], (rows, beside)
     press("o", "@0.5", "o")
     assert wait("folder /music/Old: 1 for "), "not into the folder"
     press("@0.3", "o")
