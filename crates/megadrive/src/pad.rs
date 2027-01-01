@@ -83,7 +83,7 @@ impl Port {
     pub fn read(&self, now: u64) -> u8 {
         let asked = if now.saturating_sub(self.at) > FORGETS { self.asks() as u8 } else { self.asked };
         let (held, six) = match self.device {
-            Device::Nothing => return self.out & self.way | 0x7F & !self.way,
+            Device::Nothing => return self.out & (self.way | 0x80) | 0x7F & !self.way,
             Device::Three(held) => (held, false),
             Device::Six(held) => (held, true),
         };

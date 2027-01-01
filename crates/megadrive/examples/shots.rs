@@ -26,7 +26,7 @@ fn main() {
         let (start, mut all, mut slowest) = (Instant::now(), Vec::new(), 0);
         for n in 1..=last {
             let held = keys.iter().filter(|(from, _, long)| (*from..from + long).contains(&n)).fold(0, |all, (_, bits, _)| all | bits);
-            machine.hold([Device::Six(held), Device::Nothing]);
+            machine.hold([Device::Six(held), Device::Six(0)]);
             let began = Instant::now();
             machine.run_picture(&mut all);
             slowest = slowest.max(began.elapsed().as_micros());

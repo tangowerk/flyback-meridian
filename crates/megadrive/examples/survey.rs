@@ -28,7 +28,7 @@ fn main() {
                 80..86 if n > 400 => buttons::C,
                 _ => 0,
             };
-            machine.hold([Device::Six(held), Device::Nothing]);
+            machine.hold([Device::Six(held), Device::Six(0)]);
             let mut sound = Vec::new();
             let began = std::time::Instant::now();
             machine.run_picture(&mut sound);

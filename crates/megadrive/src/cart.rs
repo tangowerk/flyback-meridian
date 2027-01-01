@@ -9,6 +9,8 @@ use crate::eeprom::{self, Eeprom};
 
 /// More than any cartridge of its time has, for new ones with banks.
 pub const MOST: usize = 8 << 20;
+/// Numbers of cartridges with a battery that their header doesn't tell of. Not simply all without: some look for memory there to find copies.
+const SILENT: [&str; 11] = ["T-50086", "T-50166", "T-50216", "T-50286", "T-50446", "T-50516", "T-172036", "T-172046", "T-172176", "T-172186", "T-172196"];
 /// Words of a bank.
 const BANK: usize = 0x4_0000;
 
@@ -118,6 +120,8 @@ impl Cart {
                 _ => 0xFFFF,
             },
         });
+        let is_silent = !has && SILENT.iter().any(|n| number.get(3..).is_some_and(|number| number.strip_prefix(n).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))));
+        let saves = saves.or(is_silent.then_some(Saves { from: 0x20_0000, to: 0x20_FFFF, lanes: 0xFFFF }));
         let size = saves.map_or(kind.map_or(0, |k| k.size), |s| (s.to - s.from + 1) as usize);
         let rom: Vec<u16> = data.chunks(2).map(|w| u16::from_be_bytes([w[0], *w.get(1).unwrap_or(&0xFF)])).collect();
         let len = rom.len();
