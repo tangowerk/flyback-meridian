@@ -41,7 +41,7 @@ const KEYPADS: [[u8; 12]; 2] = [
 
 /// Steps of a paddle from one end to the other, and how many of them a mouse's step is and the end of a stick in a picture.
 const TURN: i32 = 255 << 8;
-const MOUSE: [i32; 3] = [60, 120, 240];
+const MOUSE: [i32; 3] = [30, 60, 120];
 const PUSHED: [i32; 3] = [500, 900, 1600];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
