@@ -31,9 +31,9 @@ impl Program {
             _ => return None,
         };
         let (code, data) = file.split_at(if large { 16384 * 3 } else { 2048 * 3 });
-        let turned = code.chunks_exact(3).take(4).any(|c| c[0] == 0x97 && c[1] == 0xC0);
+        let turned = code.as_chunks::<3>().0.iter().take(4).any(|c| c[0] == 0x97 && c[1] == 0xC0);
         let number = |bytes: &[u8]| if turned { bytes.iter().fold(0, |n, b| n << 8 | *b as u32) } else { bytes.iter().rev().fold(0, |n, b| n << 8 | *b as u32) };
-        Some(Program { code: code.chunks_exact(3).map(number).collect(), data: data.chunks_exact(2).map(|d| number(d) as u16).collect(), large })
+        Some(Program { code: code.as_chunks::<3>().0.iter().map(|c| number(c)).collect(), data: data.as_chunks::<2>().0.iter().map(|d| number(d) as u16).collect(), large })
     }
 }
 
@@ -159,7 +159,7 @@ impl Upd {
     }
 
     fn step(&mut self, op: u32, program: &Program) {
-        let next = self.pc + 1 & if program.large { 0x3FFF } else { 0x7FF };
+        let next = (self.pc + 1) & if program.large { 0x3FFF } else { 0x7FF };
         match op >> 22 & 3 {
             3 => self.set(op, (op >> 6) as u16, program),
             2 => return self.jump(op, next),
@@ -266,7 +266,7 @@ impl Upd {
             0x100 | 0x101 | 0x140 | 0x141 => {
                 if kind & 0x40 != 0 {
                     self.stack[self.depth as usize & 7] = next;
-                    self.depth = self.depth + 1 & self.levels();
+                    self.depth = (self.depth + 1) & self.levels();
                 }
                 self.pc = if self.program.large { to & 0x1FFF | ((kind & 1) as u16) << 13 } else { to };
                 return;

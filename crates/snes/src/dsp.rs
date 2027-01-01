@@ -258,7 +258,7 @@ impl Dsp {
             0 => false,
             31 => true,
             30 => self.counter & 1 == 0,
-            rate => (self.counter + OFFSETS[rate as usize % 3]) % PERIODS[rate as usize] == 0,
+            rate => (self.counter + OFFSETS[rate as usize % 3]).is_multiple_of(PERIODS[rate as usize]),
         }
     }
 
@@ -279,7 +279,7 @@ impl Dsp {
         voice.pitch |= (regs[3] as u16 & 0x3F) << 8;
         if self.pmon & bit != 0 {
             let pitch = voice.pitch as i32;
-            voice.pitch = (pitch + ((before >> 5) * pitch >> 10)).clamp(0, 0x7FFF) as u16;
+            voice.pitch = (pitch + (((before >> 5) * pitch) >> 10)).clamp(0, 0x7FFF) as u16;
         }
         voice.header = ram[voice.block as usize];
         voice.byte = ram[voice.block.wrapping_add(voice.offset as u16) as usize];
@@ -296,7 +296,7 @@ impl Dsp {
             0
         } else {
             let sample = if self.non & bit != 0 { (self.noise << 1) as i16 as i32 } else { voice.between() };
-            (sample * voice.level >> 11) & !1
+            ((sample * voice.level) >> 11) & !1
         };
         voice.envx = (voice.level >> 4) as u8;
         if soft_reset || voice.header & 3 == 1 {
@@ -360,7 +360,7 @@ impl Dsp {
         if out == 0 {
             return;
         }
-        let loud = out * self.regs[v * 16 + side] as i8 as i32 >> 7;
+        let loud = (out * self.regs[v * 16 + side] as i8 as i32) >> 7;
         self.main[side] = cut(self.main[side] + loud);
         if self.eon >> v & 1 != 0 {
             self.echo[side] = cut(self.echo[side] + loud);
@@ -381,14 +381,14 @@ impl Dsp {
             let first = (self.newest as usize & 7) + 1;
             let last = &self.heard[side][first..first + 8];
             for (i, sample) in last.iter().enumerate() {
-                let part = *sample as i32 * self.regs[FIR + 16 * i] as i8 as i32 >> 6;
+                let part = (*sample as i32 * self.regs[FIR + 16 * i] as i8 as i32) >> 6;
                 // Only the last addition notices that it goes too far.
                 sum = if i < 7 { (sum + part) as i16 as i32 } else { cut(sum + part as i16 as i32) & !1 };
             }
         }
-        self.back[side] = cut(self.echo[side] + (sum * efb >> 7) as i16 as i32) & !1;
-        let main = (self.main[side] * self.regs[MVOL + side * 16] as i8 as i32 >> 7) as i16 as i32;
-        if self.regs[FLG] & 0x40 != 0 { 0 } else { cut(main + (sum * evol >> 7) as i16 as i32) }
+        self.back[side] = cut(self.echo[side] + ((sum * efb) >> 7) as i16 as i32) & !1;
+        let main = ((self.main[side] * self.regs[MVOL + side * 16] as i8 as i32) >> 7) as i16 as i32;
+        if self.regs[FLG] & 0x40 != 0 { 0 } else { cut(main + ((sum * evol) >> 7) as i16 as i32) }
     }
 
     fn keep_echo(&mut self, ram: &mut Ram, side: usize) {
@@ -406,7 +406,7 @@ impl Dsp {
 
     /// Nothing in a state may lead outside.
     pub fn is_sound(&self) -> bool {
-        let sound = |v: &Voice| v.place < 12 && v.place % 4 == 0 && v.far < 0x8000 && v.offset < 9 && v.silent < 6 && (0..0x800).contains(&v.level) && v.uncut.abs() < 0x1_0000 && v.pitch < 0x8000 && v.out.abs() <= 0x8000;
+        let sound = |v: &Voice| v.place < 12 && v.place.is_multiple_of(4) && v.far < 0x8000 && v.offset < 9 && v.silent < 6 && (0..0x800).contains(&v.level) && v.uncut.abs() < 0x1_0000 && v.pitch < 0x8000 && v.out.abs() <= 0x8000;
         let sums = self.main.iter().chain(&self.echo).chain(&self.back).all(|s| s.abs() <= 0x8000);
         self.voices.iter().all(sound) && self.turn < 32 && self.counter < 0x7800 && self.offset < 0x7800 && self.length <= 0x7800 && sums
     }
@@ -419,7 +419,7 @@ impl Voice {
         let i = (self.far >> 4 & 0xFF) as usize;
         let from = (self.place as usize % 12) + (self.far >> 12 & 7) as usize;
         let Some(&[a, b, c, d]) = self.samples.get(from..).and_then(|s| s.first_chunk()) else { return 0 };
-        let part = |table: usize, sample: i16| GAUSS[table & 511] as i32 * sample as i32 >> 11;
+        let part = |table: usize, sample: i16| (GAUSS[table & 511] as i32 * sample as i32) >> 11;
         let sum = (part(255 - i, a) + part(511 - i, b) + part(256 + i, c)) as i16 as i32;
         cut(sum + part(i, d)) & !1
     }
@@ -437,8 +437,8 @@ impl Voice {
                 + match filter {
                     0 => 0,
                     1 => old + (-old >> 4),
-                    2 => 2 * old + (-3 * old >> 5) - older + (older >> 4),
-                    _ => 2 * old + (-13 * old >> 6) - older + (3 * older >> 4),
+                    2 => 2 * old + ((-3 * old) >> 5) - older + (older >> 4),
+                    _ => 2 * old + ((-13 * old) >> 6) - older + ((3 * older) >> 4),
                 };
             // Cut to 16 bits, of which the highest is lost.
             let new = (cut(new) << 1) as i16;

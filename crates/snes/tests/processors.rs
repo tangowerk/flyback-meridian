@@ -236,7 +236,7 @@ fn sound_arithmetic() {
             let mut spc = Spc { a: a as u8, y: b as u8, ..Spc::default() };
             run(&mut spc, &[0xCF]);
             // The flags are of Y alone.
-            assert_eq!((spc.a, spc.y, spc.z), ((a * b) as u8, (a * b >> 8) as u8, a * b < 256));
+            assert_eq!((spc.a, spc.y, spc.z), ((a * b) as u8, ((a * b) >> 8) as u8, a * b < 256));
             let mut spc = Spc { a: a as u8, ..Spc::default() };
             run(&mut spc, &[0x88, b as u8]);
             assert_eq!((spc.a, spc.c, spc.h), ((a + b) as u8, a + b > 255, (a & 15) + (b & 15) > 15));
@@ -253,7 +253,7 @@ fn sound_arithmetic() {
     // Decimal: what is right after adding.
     for a in 0..100u8 {
         for b in 0..100u8 {
-            let packed = |n: u8| n / 10 << 4 | n % 10;
+            let packed = |n: u8| ((n / 10) << 4) | (n % 10);
             let mut spc = Spc { a: packed(a), ..Spc::default() };
             run(&mut spc, &[0x88, packed(b)]);
             run(&mut spc, &[0xDF]);

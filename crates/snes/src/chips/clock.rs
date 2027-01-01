@@ -41,7 +41,7 @@ pub struct Date {
 }
 
 fn year_has(year: u64) -> u64 {
-    365 + (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) as u64
+    365 + (year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))) as u64
 }
 
 fn month_has(year: u64, month: u64) -> u64 {

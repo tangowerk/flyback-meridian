@@ -29,11 +29,11 @@ impl Layer {
     fn put(&mut self, x: usize, dots: u64, palette: u8, z: u8) {
         const ONES: u64 = 0x0101_0101_0101_0101;
         // 0x80 in each byte that isn't 0.
-        let there = ((dots & 0x7F * ONES) + 0x7F * ONES | dots) & 0x80 * ONES;
+        let there = (((dots & (0x7F * ONES)) + 0x7F * ONES) | dots) & (0x80 * ONES);
         let mask = (there >> 7) * 0xFF;
         if let (Some(pix), Some(to)) = (self.pix.get_mut(x..x + 8), self.z.get_mut(x..x + 8)) {
-            pix.copy_from_slice(&(dots | palette as u64 * ONES & mask).to_le_bytes());
-            to.copy_from_slice(&(z as u64 * ONES & mask).to_le_bytes());
+            pix.copy_from_slice(&(dots | (palette as u64 * ONES) & mask).to_le_bytes());
+            to.copy_from_slice(&((z as u64 * ONES) & mask).to_le_bytes());
         }
     }
 }
@@ -342,8 +342,8 @@ impl Ppu {
         let [cx, cy] = regs.centre.map(i32::from);
         let clip = |n: i32| if n < 0 { n | !0x3FF } else { n & 0x3FF };
         let (ox, oy) = (clip(regs.m7x as i32 - cx), clip(regs.m7y as i32 - cy));
-        let mut at_x = (a * ox & !63) + (b * oy & !63) + (b * y & !63) + (cx << 8);
-        let mut at_y = (c * ox & !63) + (d * oy & !63) + (d * y & !63) + (cy << 8);
+        let mut at_x = ((a * ox) & !63) + ((b * oy) & !63) + ((b * y) & !63) + (cx << 8);
+        let mut at_y = ((c * ox) & !63) + ((d * oy) & !63) + ((d * y) & !63) + (cy << 8);
         let (mut step_x, mut step_y) = (a, c);
         if regs.m7sel & 1 != 0 {
             (at_x, at_y) = (at_x + 255 * a, at_y + 255 * c);
@@ -398,8 +398,8 @@ impl Ppu {
         }
         let shown = self.regs.screens[0] | self.regs.screens[1];
         let mode = self.regs.mode as usize & 7;
-        for n in 0..4 {
-            if shown >> n & 1 != 0 && PAIRS[mode][n] != 0 {
+        for (n, pairs) in PAIRS[mode].iter().enumerate() {
+            if shown >> n & 1 != 0 && *pairs != 0 {
                 self.draw_tiles(n);
             }
         }
@@ -483,7 +483,7 @@ impl Ppu {
         // 31 at the greatest brightness becomes 255.
         let scale = (2106 * (bright as u32 + 1)) >> 4;
         let rgb = |c: u16| {
-            let part = |shift: u32| (c as u32 >> shift & 31) * scale >> 8;
+            let part = |shift: u32| ((c as u32 >> shift & 31) * scale) >> 8;
             part(0) << 16 | part(5) << 8 | part(10)
         };
         if self.wide[y] {

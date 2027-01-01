@@ -332,7 +332,7 @@ mod tests {
         ]);
         chip.put(0x1F4F, 0, &mut cart);
         chip.run(40, &mut cart);
-        let product = (0x6105i64 * ((0x6105 << 11) as i32).wrapping_shl(8).wrapping_shr(8) as i64) as u64;
+        let product = (0x6105i64 * ((0x6105i32 << 19) >> 8) as i64) as u64;
         assert_eq!(chip.r[1..4], [0x6105, (product >> 24) as u32 & WIDE, product as u32 & WIDE]);
         assert_eq!(chip.ram[8..10], [0x05, 0x61]);
         assert_eq!((chip.a, chip.busy), (7, false));

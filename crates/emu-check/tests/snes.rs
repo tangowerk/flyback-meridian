@@ -39,7 +39,7 @@ fn computes_with_its_chip() {
     assert_eq!(*e.progress(), Progress::Starting);
     run(&mut e, 30, Some(&program));
     assert_eq!(*e.progress(), Progress::Running);
-    assert_eq!(word(&mut e, CHIP_SAID), (0x4000 * 0x1234 * 2 >> 16) as u16);
+    assert_eq!(word(&mut e, CHIP_SAID), ((0x4000 * 0x1234 * 2) >> 16) as u16);
 
     // A state goes on here, and in one that has yet to read the program.
     let (state, then) = (e.save_state(), word(&mut e, PICTURES));
@@ -83,7 +83,7 @@ fn asks_for_the_time() {
 
 #[test]
 fn two_processors_see_the_same() {
-    let product = (-0x1234 * 0x100 >> 8) as u16;
+    let product = ((-0x1234 * 0x100) >> 8) as u16;
     // 357368 clocks of a picture, 2 for each cycle. SA-1: 9 cycles for a number, inc is 6 and a branch 3. Super FX: 6, as long as the RAM needs for a word.
     both(&second(), (CHIP_SAID, product), CHIP_SAID + 2, 357_368 / 2 / 9);
     both(&drawn(), (CHIP_SAID + 2, 0x0100), CHIP_SAID, 357_368 / 2 / 6);

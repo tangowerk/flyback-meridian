@@ -131,7 +131,7 @@ fn in_order(file: &[u8]) -> Vec<u8> {
     // A title that is one letter too long and ends with ! looks like it, too.
     let long = rom[0x7FD5] == b'!' && rom[0x7FD4] > b' ';
     if banks > 0 && rom.len() % 0x1_0000 == 0 && !long && turned(&rom) && score(&rom, 0xFFC0, Map::Hi).is_none_or(|s| s < 12) {
-        let half = |i: usize| if i % 2 == 0 { banks + i / 2 } else { i / 2 };
+        let half = |i: usize| if i.is_multiple_of(2) { banks + i / 2 } else { i / 2 };
         rom = (0..2 * banks).flat_map(|i| rom[half(i) * 0x8000..][..0x8000].iter().copied()).collect();
     }
     rom
@@ -377,7 +377,7 @@ pub(crate) mod tests {
     fn a_smaller_half_is_there_several_times() {
         let cart = Cart::new(&with_header(0x14_0000, 0x7FC0, 0x20, 0, 0)).unwrap();
         assert_eq!([0xF_FFFF, 0x10_0000, 0x14_0000, 0x1F_FFFF, 0x20_0000, 0x30_0000].map(|at| cart.mirrored(at)), [0xF_FFFF, 0x10_0000, 0x10_0000, 0x13_FFFF, 0, 0x10_0000]);
-        assert_eq!(cart.page(0x808 * 0 + 4).at, 0);
+        assert_eq!(cart.page(4).at, 0);
         assert_eq!((cart.page(0x01 << 3 | 4).at, cart.page(0x81 << 3 | 7).at), (0x8000, 0xE000));
     }
 }

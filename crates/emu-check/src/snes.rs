@@ -187,7 +187,7 @@ fn cartridge(scene: Scene) -> Vec<u8> {
         [*how, *register, low, high, 0].iter().zip(0..).for_each(|(v, n)| c.set(channel + n, *v));
         at += table.len();
     }
-    c.set(0x420C, ((1u16 << scene.lines.len()) - 1 << 1) as u8);
+    c.set(0x420C, (((1u16 << scene.lines.len()) - 1) << 1) as u8);
     if scene.busy {
         c.set(0x4207, 150);
         c.set(0x4208, 0);
@@ -336,7 +336,7 @@ fn sprites(count: usize) -> Vec<u8> {
 /// Mode 1, one voice: text-like tiles on two backgrounds, a few sprites.
 pub fn probe(pal: bool) -> Vec<u8> {
     let mut vram = Vec::new();
-    place(&mut vram, 0x0000, &map(|x, y| (x + y * 16) % 256 | y % 8 << 10));
+    place(&mut vram, 0x0000, &map(|x, y| ((x + y * 16) % 256) | ((y % 8) << 10)));
     place(&mut vram, 0x0400, &map(|x, y| if (x + y) % 5 == 0 { x + 1 } else { 0 }));
     place(&mut vram, 0x1000, &tiles(4));
     place(&mut vram, 0x4000, &tiles(4));
@@ -401,7 +401,7 @@ pub fn chip_program() -> Vec<u8> {
 /// Everything at once: four backgrounds, 128 sprites, windows, colours that are added, seven channels that change registers in every line, an interrupt in every line, eight voices with an echo.
 pub fn heavy() -> Vec<u8> {
     let mut vram = Vec::new();
-    (0..4).for_each(|n| place(&mut vram, 0x400 * n, &map(|x, y| (x * (n + 1) + y * 7) % 256 | (y + n) % 8 << 10 | (x & 1) << 13)));
+    (0..4).for_each(|n| place(&mut vram, 0x400 * n, &map(|x, y| ((x * (n + 1) + y * 7) % 256) | (((y + n) % 8) << 10) | (x & 1) << 13)));
     place(&mut vram, 0x1000, &tiles(2));
     place(&mut vram, 0x2000, &tiles(4));
     place(&mut vram, 0x4000, &tiles(4));
@@ -424,7 +424,7 @@ pub fn heavy() -> Vec<u8> {
 /// 512 dots and both fields of a picture: mode 5.
 pub fn laced() -> Vec<u8> {
     let mut vram = Vec::new();
-    place(&mut vram, 0x0000, &map(|x, y| (x * 2 + y * 32) % 256 | y % 8 << 10));
+    place(&mut vram, 0x0000, &map(|x, y| ((x * 2 + y * 32) % 256) | ((y % 8) << 10)));
     place(&mut vram, 0x0400, &map(|x, _| x % 2));
     place(&mut vram, 0x1000, &tiles(4));
     place(&mut vram, 0x2000, &tiles(2));
