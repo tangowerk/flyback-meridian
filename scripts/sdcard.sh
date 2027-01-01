@@ -11,6 +11,9 @@ firmware=target/firmware/$version
 # A commit of github.com/RPi-Distro/bluez-firmware: what the Bluetooth chip needs from its maker, and the licence of that. Checked against boot/bluetooth.sha256.
 radio_version=924fde7d1f0613d796e4512ac44ac33e4b91c4e3
 radio=target/firmware/bluetooth-$radio_version
+# A commit of github.com/RPi-Distro/firmware-nonfree: what the same chip needs for Wi-Fi, under the same licence. Checked against boot/wifi.sha256.
+wifi_version=c91cd2804cf7463aab913e7247c176049f16bbd6
+wifi=target/firmware/wifi-$wifi_version
 image=target/flyback.img
 sectors=131072 # 64 MiB
 start=2048
@@ -48,6 +51,12 @@ while read -r _ file; do
         curl -fsSL -o "$radio/$file" "https://raw.githubusercontent.com/RPi-Distro/bluez-firmware/$radio_version/debian/firmware/broadcom/$file"
 done < boot/bluetooth.sha256
 (cd "$radio" && sha256sum --quiet -c ../../../boot/bluetooth.sha256)
+mkdir -p "$wifi/brcm" "$wifi/cypress"
+while read -r _ file; do
+    [ -f "$wifi/$file" ] ||
+        curl -fsSL -o "$wifi/$file" "https://raw.githubusercontent.com/RPi-Distro/firmware-nonfree/$wifi_version/debian/config/brcm80211/$file"
+done < boot/wifi.sha256
+(cd "$wifi" && sha256sum --quiet -c ../../../boot/wifi.sha256)
 mkdir -p "$firmware"
 while read -r _ file; do
     [ -f "$firmware/$file" ] ||
@@ -66,7 +75,7 @@ mcopy -i "$image@@$((start * 512))" $files $config "${FLYBACK_UPDATE_PUB:-boot/u
 mcopy -s -i "$image@@$((start * 512))" boot/card/* ::
 mcopy -i "$image@@$((start * 512))" target/stories/games/*.z3 ::/games/story/
 mmd -i "$image@@$((start * 512))" ::/apps ::/system ::/system/ssh ::/system/firmware ::/system/licenses
-mcopy -i "$image@@$((start * 512))" "$radio"/* ::/system/firmware/
+mcopy -i "$image@@$((start * 512))" "$radio"/* "$wifi"/*/* ::/system/firmware/
 mcopy -s -D s -i "$image@@$((start * 512))" target/programs/home ::/
 for app in $apps; do
     mcopy -i "$image@@$((start * 512))" "target/apps/$app.app" ::/apps/

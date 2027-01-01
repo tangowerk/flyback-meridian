@@ -24,9 +24,9 @@ kernels from before don't read it.
 
 Wi-Fi is off until somebody wants it. The cable goes first: as long as one is plugged in everything goes over it, and without it over Wi-Fi.
 
-1. The radio's chip wants three files of its maker, which Flyback doesn't bring. They are in [Raspberry Pi's collection](https://github.com/RPi-Distro/firmware-nonfree/tree/bookworm/debian/config/brcm80211), and
-   belong into `/system/firmware` on the card: `cypress/cyfmac43455-sdio-minimal.bin`, `cypress/cyfmac43455-sdio.clm_blob` and `brcm/brcmfmac43455-sdio.txt`. With a PC that may come in: `scp FILES ADDRESS:/system/firmware/`.
-   They are for the chip on the Raspberry Pi, and only for that (`LICENCE.cypress`).
+1. The radio's chip wants three files of its maker. Flyback's image has them, updates don't bring them. If your card doesn't have them in `/system/firmware`: they are in
+   [Raspberry Pi's collection](https://github.com/RPi-Distro/firmware-nonfree/tree/bookworm/debian/config/brcm80211), as `cypress/cyfmac43455-sdio-minimal.bin`, `cypress/cyfmac43455-sdio.clm_blob` and
+   `brcm/brcmfmac43455-sdio.txt`. With a PC that may come in: `scp FILES ADDRESS:/system/firmware/`. They are for the chip on the Raspberry Pi, and only for that (`LICENSE.cypress` beside them).
 2. `wifi join` shows the strongest networks and asks for the password of the one you choose, which isn't shown. In the menu it is on the page *Network*.
 3. From then on Flyback goes there by itself, also after a restart.
 
