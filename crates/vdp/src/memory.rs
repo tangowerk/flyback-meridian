@@ -74,7 +74,9 @@ impl Vdp {
             self.cram[i] = data;
             self.set_colours(i);
             // Who writes a colour drives the lines that it is read from: for a moment it is seen, whatever should be there.
-            self.show_dot(dot, self.colours[i]);
+            if self.dots {
+                self.show_dot(dot, self.colours[i]);
+            }
         } else if self.cram[i] != data {
             self.cram[i] = data;
             self.set_colours(i);

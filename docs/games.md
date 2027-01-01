@@ -226,6 +226,7 @@ The signal over SCART has the console's own lines and rate: 59.92 pictures a sec
 | `controller` | `6 buttons`, or `3 buttons` for the few games that are confused by the others |
 | `border` | `real`: the colour around the picture, as the console sends it. `black`: none |
 | `sound` | `first`: as the first consoles sound, a little dull. `clean`: without their filter |
+| `dots` | `real`: where a game changes a colour while the beam is in the picture, a dot of that colour is seen, as on the console. `off`: without them |
 | `run-ahead`, `interlace` | [as with the others](#how-soon-it-answers) |
 
 What a cartridge keeps with a battery or in an EEPROM is kept here, too. Cartridges up to 4 MB run, and larger ones with banks.

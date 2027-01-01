@@ -27,6 +27,8 @@ The colour around the picture belongs to it: many games change it, and a bright 
 
 Some games switch between 320 and 256 dots a line. Both are as wide as on the real console, so the TV set notices nothing.
 
+Single dots that flicker in a few games were there on the real console, too: they come whenever a game changes a colour while the beam is in the picture. `dots` set to `off` takes them away.
+
 ### The sound
 
 The first consoles had a filter that makes them sound a little dull, and the music was written on them. `sound` set to `clean` leaves it out.

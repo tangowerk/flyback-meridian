@@ -88,6 +88,11 @@ impl MegaDrive {
         (self.board.sound.mix.dull, self.board.sound.ym.rough) = (dull, dull);
     }
 
+    /// Whether colours that are written within the picture are seen there as dots, as on the real one.
+    pub fn set_dots(&mut self, dots: bool) {
+        self.board.vdp.dots = dots;
+    }
+
     /// Runs until the last line of a picture is over, and adds its sound. What is held now counts in the next one.
     pub fn run_picture(&mut self, sound: &mut Vec<[i16; 2]>) {
         let (before, from) = (self.board.vdp.pictures, self.board.now);
@@ -206,6 +211,7 @@ impl MegaDrive {
         }
         let mut new = Self { cpu: Cpu::new(), board: Board::new(self.board.cart.clone(), region), region, given: 0 };
         (new.board.sound.mix.dull, new.board.sound.ym.rough) = (self.board.sound.mix.dull, self.board.sound.ym.rough);
+        new.board.vdp.dots = self.board.vdp.dots;
         new
     }
 
