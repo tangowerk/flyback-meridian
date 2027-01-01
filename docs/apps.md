@@ -45,6 +45,8 @@ controllers, and `draw` when it wants to see the picture. The crate's own docume
   What `told` does with an answer takes time from the next picture, so large work belongs into slices in `run`.
 - **Keys.** `Input::keys` has the places that are held. For letters there is `Typing`: ask for `Wish::Layout`, and it makes text of them as the person's keyboard has it, with accents
   and repetition. (In the window on a PC it is always the American one, as nobody tells the place of a key there.)
+- **Mouse and fire.** The left button of the mouse arrives twice: as `Input::mouse.left`, and as `Pad::FIRE` of the first player, so that a game for controllers can be played with a
+  mouse. An app with a pointer and a selection for the controller has to leave `FIRE` alone while `mouse.left` is held, and until both are let go, or one click does two things.
 - **A TV set** cuts off some of the border, and in modes with more than 288 lines whatever is only one line high flickers.
 
 A program that reads or writes many numbers at odd places in its memory (pictures, packed files) gets faster if the compiler may do that in one step, as the processor can:
