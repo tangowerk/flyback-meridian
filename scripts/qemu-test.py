@@ -5217,7 +5217,8 @@ def md(turn, qmp_path, wait, port):
         screenshot(qmp_path, "qemu-md")
         _, size, _, data = (ROOT / "target/qemu-md.ppm").read_bytes().split(b"\n", 3)
         colours = {bytes(data[i:i + 3]) for i in range(0, len(data) - 2, 3)}
-        if {b"\xff\0\0", b"\0\xff\0", b"\0\0\xff", b"\xff\xff\xff"} <= colours:
+        # Dither makes up to three steps of difference.
+        if {(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)} <= {tuple(0 if v < 4 else 255 if v > 251 else v for v in c) for c in colours}:
             break
         assert time.monotonic() < end, f"{size}: {len(colours)} colours"
         time.sleep(0.3)
