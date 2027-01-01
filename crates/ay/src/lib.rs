@@ -1,6 +1,10 @@
-//! The AY-3-8912: three square waves, noise and an envelope of 16 levels, and the port with the buttons.
+//! The AY-3-8912: three square waves, noise and an envelope of 16 levels, and a port. [`steps`] makes samples of what changes at any clock.
+#![no_std]
+#![forbid(unsafe_code)]
 
-use crate::state::kept;
+extern crate alloc;
+
+pub mod steps;
 
 /// Half steps of 3 dB, as its data sheet draws them.
 const LOUD: [i16; 16] = [0, 32, 45, 64, 91, 128, 181, 256, 362, 512, 724, 1024, 1448, 2048, 2896, 4096];
@@ -20,7 +24,6 @@ pub struct Psg {
     falls: bool,
     stays: bool,
 }
-kept!(Psg { regs at left high noise_left noise shape_left level falls stays });
 
 impl Default for Psg {
     fn default() -> Self {
@@ -29,13 +32,35 @@ impl Default for Psg {
 }
 
 impl Psg {
-    /// Anybody may have written it.
-    pub(crate) fn is_possible(&self) -> bool {
-        self.left.iter().all(|l| *l > 0) && self.noise_left > 0 && self.shape_left > 0 && self.level < 16
+    /// Bytes of [`Psg::to_bytes`].
+    pub const SIZE: usize = 36;
+
+    pub fn to_bytes(&self) -> [u8; Self::SIZE] {
+        let mut out = [0; Self::SIZE];
+        let Self { regs, at, left, high, noise_left, noise, shape_left, level, falls, stays } = self;
+        let all = regs.iter().copied().chain([*at]).chain(left.iter().flat_map(|l| l.to_le_bytes())).chain([*high, *noise_left]);
+        let all = all.chain(noise.to_le_bytes()).chain(shape_left.to_le_bytes()).chain([*level, *falls as u8, *stays as u8]);
+        out.iter_mut().zip(all).for_each(|(out, b)| *out = b);
+        out
+    }
+
+    /// Anybody may have written it. `None`: no chip is ever like that.
+    pub fn from_bytes(all: &[u8; Self::SIZE]) -> Option<Self> {
+        let number = |at: usize| u32::from_le_bytes([all[at], all[at + 1], all[at + 2], all[at + 3]]);
+        let new = Self {
+            regs: core::array::from_fn(|i| all[i]), at: all[16], left: core::array::from_fn(|i| u16::from_le_bytes([all[17 + 2 * i], all[18 + 2 * i]])), high: all[23], noise_left: all[24], noise: number(25), shape_left: number(29),
+            level: all[33], falls: all[34] != 0, stays: all[35] != 0,
+        };
+        (new.left.iter().all(|l| *l > 0) && new.noise_left > 0 && new.shape_left > 0 && new.level < 16).then_some(new)
     }
 
     pub fn registers(&self) -> &[u8; 16] {
         &self.regs
+    }
+
+    /// The one that is meant.
+    pub fn chosen(&self) -> u8 {
+        self.at
     }
 
     pub fn choose(&mut self, at: u8) {
@@ -84,8 +109,28 @@ impl Psg {
         self.stays = hold;
     }
 
-    /// 8 cycles pass. How loud it is now.
+    /// 8 cycles pass. How loud it is now, by the data sheet.
+    #[inline]
     pub fn step(&mut self) -> i32 {
+        self.pass();
+        self.levels().iter().map(|l| LOUD[*l as usize & 15] as i32).sum()
+    }
+
+    /// How loud each voice is, of 16 levels.
+    #[inline]
+    pub fn levels(&self) -> [u8; 3] {
+        let mix = self.regs[7];
+        let on = (self.high | mix) & (if self.noise & 1 != 0 { 7 } else { 0 } | mix >> 3);
+        core::array::from_fn(|i| match self.regs[8 + i] {
+            _ if on & 1 << i == 0 => 0,
+            v if v & 16 != 0 => self.level,
+            v => v & 15,
+        })
+    }
+
+    /// 8 cycles pass.
+    #[inline]
+    pub fn pass(&mut self) {
         for i in 0..3 {
             self.left[i] -= 1;
             if self.left[i] == 0 {
@@ -110,12 +155,6 @@ impl Psg {
                 }
             }
         }
-        let mix = self.regs[7];
-        let on = (self.high | mix) & (if self.noise & 1 != 0 { 7 } else { 0 } | mix >> 3);
-        (0..3).filter(|i| on & 1 << i != 0).map(|i| {
-            let v = self.regs[8 + i];
-            LOUD[if v & 16 != 0 { self.level } else { v & 15 } as usize] as i32
-        }).sum()
     }
 }
 
@@ -164,6 +203,16 @@ mod tests {
                 assert_eq!((first, last), wanted, "shape {shape}, slope {i}");
             }
         }
+    }
+
+    #[test]
+    fn goes_on_from_its_bytes() {
+        let mut psg = with(&[(0, 0x34), (2, 5), (6, 3), (7, 0b01_1000), (8, 15), (9, 16), (11, 3), (13, 14)]);
+        (0..1000).for_each(|_| psg.pass());
+        assert_eq!(Psg::from_bytes(&psg.to_bytes()), Some(psg.clone()));
+        let mut bad = psg.to_bytes();
+        bad[33] = 16;
+        assert_eq!(Psg::from_bytes(&bad), None);
     }
 
     #[test]

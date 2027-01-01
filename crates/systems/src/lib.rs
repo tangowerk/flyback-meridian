@@ -184,6 +184,8 @@ pub struct Rom {
     pub changed: bool,
     /// Endings of the games that need it; empty: all.
     pub only: &'static [&'static str],
+    /// Nobody is told that it is missing: only some games want it, and the machine says so itself.
+    pub extra: bool,
 }
 
 impl Rom {
@@ -250,8 +252,8 @@ systems! {
         endings: &[Ending { name: "D64", disk: true, whole: true }, Ending { name: "PRG", disk: false, whole: true }, Ending { name: "CRT", disk: false, whole: true }],
         // Usual names first (as the archives and VICE have them), then short ones that a card without long names can hold.
         roms: &[
-            Rom { name: "BASIC", files: &["basic.901226-01.bin", "basic-901226-01.bin", "basic.rom", "basic.bin", "basic"], size: 0x2000, sum: 0xf64d_3d86_49fd_7b13, changed: true, only: &[] },
-            Rom { name: "KERNAL", files: &["kernal.901227-03.bin", "kernal-901227-03.bin", "kernal.rom", "kernal.bin", "kernal"], size: 0x2000, sum: 0xb6f8_d474_f55e_922c, changed: true, only: &[] },
+            Rom { name: "BASIC", files: &["basic.901226-01.bin", "basic-901226-01.bin", "basic.rom", "basic.bin", "basic"], size: 0x2000, sum: 0xf64d_3d86_49fd_7b13, changed: true, only: &[], extra: false },
+            Rom { name: "KERNAL", files: &["kernal.901227-03.bin", "kernal-901227-03.bin", "kernal.rom", "kernal.bin", "kernal"], size: 0x2000, sum: 0xb6f8_d474_f55e_922c, changed: true, only: &[], extra: false },
             Rom {
                 name: "character set",
                 files: &["characters.901225-01.bin", "chargen-901225-01.bin", "chargen.rom", "chargen.bin", "chargen"],
@@ -259,6 +261,7 @@ systems! {
                 sum: 0xbc27_0670_7f80_b3bd,
                 changed: true,
                 only: &[],
+                extra: false,
             },
             Rom {
                 name: "1541 DOS",
@@ -267,6 +270,7 @@ systems! {
                 sum: 0xb6af_988f_26bd_05df,
                 changed: true,
                 only: &["d64"],
+                extra: false,
             },
         ],
         state_kb: 256,
@@ -320,6 +324,7 @@ systems! {
             sum: 0x4eaf_3a47_908f_4712,
             changed: false,
             only: &[],
+                extra: false,
         }],
         // Its memory of 1 MB, if it doesn't pack at all.
         state_kb: 1088,
@@ -628,6 +633,7 @@ systems! {
             sum: 0xa27e_9a3c_cc08_b235,
             changed: true,
             only: &[],
+                extra: false,
         }],
         // What of its memory has been used, packed.
         state_kb: 8192,
@@ -677,6 +683,7 @@ systems! {
             sum: 0xdd30_a449_a759_f4e5,
             changed: true,
             only: &[],
+                extra: false,
         }],
         // Mostly the strokes of the last moment.
         state_kb: 128,
@@ -761,6 +768,51 @@ systems! {
             key("colour", "Colour", 0x3C), key("black-white", "B/W", 0x3D), key("left-a", "Left A", 0x3E), key("left-b", "Left B", 0x3F), key("right-a", "Right A", 0x40), key("right-b", "Right B", 0x41),
         ],
         layout: &[],
+    };
+    // A 48K and a 128K, crates/spectrum. Without a file: BASIC.
+    Spectrum: About {
+        name: "SPECTRUM",
+        title: "ZX Spectrum",
+        folder: "spectrum",
+        app: false,
+        alone: true,
+        makes_code: false,
+        draws: false,
+        home: "",
+        shared: &[],
+        options: &[
+            // By the file, or its name: "(128K)". A snapshot is always of the one it was made on.
+            Choice { name: "model", values: &["auto", "48k", "128k"], standard: 0 },
+            // Of the first controller. A Kempston for a program that asks for it, or else Sinclair's, and in BASIC the keys of the cursor.
+            Choice { name: "joystick", values: &["auto", "kempston", "sinclair", "cursor"], standard: 0 },
+            // Real: with the time it took, the stripes and the noise.
+            Choice { name: "loading", values: &["fast", "real"], standard: 0 },
+            // A few old programs only know the keyboards of the first boards.
+            Choice { name: "board", values: &["issue 3", "issue 2"], standard: 0 },
+            RUN_AHEAD,
+        ],
+        endings: &[Ending { name: "TAP", disk: false, whole: true }, Ending { name: "TZX", disk: false, whole: true }, Ending { name: "Z80", disk: false, whole: true }, Ending { name: "SNA", disk: false, whole: true }],
+        // Names that archives have for them, too. There is a later 48K, and some in other languages: under one of the names any does.
+        roms: &[
+            Rom { name: "48K ROM", files: &["48.rom", "spectrum.rom", "zx48.rom"], size: 0x4000, sum: 0x26b0_8de2_1e4e_12c8, changed: true, only: &[], extra: false },
+            Rom { name: "128K ROM", files: &["128.rom", "spec128.rom", "zx128.rom"], size: 0x8000, sum: 0xf571_b9dc_7a1d_d617, changed: true, only: &[], extra: true },
+            Rom { name: "128K ROM, first half", files: &["128-0.rom", "zx128_0.rom"], size: 0x4000, sum: 0x9c31_fa50_8808_6bf4, changed: true, only: &[], extra: true },
+            Rom { name: "128K ROM, second half", files: &["128-1.rom", "zx128_1.rom"], size: 0x4000, sum: 0xc2a1_6e3e_0806_ee0d, changed: true, only: &[], extra: true },
+        ],
+        // All the memory of a 128K, if it doesn't pack at all.
+        state_kb: 256,
+        zip_kb: 4096,
+        pictures: &[
+            Picture { name: "SPECTRUM", width: 352, height: 288, clock: 3_500_000, ticks: 224 * 312 },
+            Picture { name: "SPEC-128", width: 352, height: 288, clock: 3_546_900, ticks: 228 * 311 },
+        ],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4),
+            key("space", "Space", 0x2C), key("enter", "Enter", 0x28), key("1", "Key 1", 0x1E), key("2", "Key 2", 0x1F), key("3", "Key 3", 0x20), key("4", "Key 4", 0x21), key("5", "Key 5", 0x22), key("0", "Key 0", 0x27),
+            key("q", "Key Q", 0x14), key("a", "Key A", 0x04), key("o", "Key O", 0x12), key("p", "Key P", 0x13), key("m", "Key M", 0x10), key("s", "Key S", 0x16), key("play", "Tape", 0x3A), key("rewind", "Rewind", 0x3B),
+        ],
+        // Most menus are left by a digit, and most of the rest by Space or Enter.
+        layout: &[("up", "up"), ("down", "down"), ("left", "left"), ("right", "right"), ("a", "fire"), ("b", "space"), ("x", "1"), ("y", "2"), ("lb", "3"), ("rb", "4"), ("select", "0"), ("start", "enter")],
     };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, draws: false, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
@@ -1086,7 +1138,7 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
-            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "a2600" | "probe"), "{}", s.name());
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "a2600" | "spectrum" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
             assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));

@@ -84,24 +84,50 @@ struct Memory {
     ram: Vec<u8>,
     ports: Vec<(u32, u32, bool)>,
     inputs: Vec<u8>,
+    /// What was on the address lines in each clock.
+    lines: Vec<u32>,
+}
+
+impl Memory {
+    fn pass(&mut self, at: u16, clocks: usize) {
+        self.lines.resize(self.lines.len() + clocks, at.into());
+    }
 }
 
 impl Bus for Memory {
     fn read(&mut self, at: u16) -> u8 {
+        self.pass(at, 3);
         self.ram[at as usize]
     }
     fn write(&mut self, at: u16, value: u8) {
+        self.pass(at, 3);
         self.ram[at as usize] = value;
     }
+    fn fetch(&mut self, at: u16) -> u8 {
+        self.pass(at, 2);
+        // The refresh, which isn't told.
+        self.lines.extend([REFRESH; 2]);
+        self.ram[at as usize]
+    }
+    fn idle(&mut self, at: u16, clocks: u32) {
+        self.pass(at, clocks as usize);
+    }
+    fn halt(&mut self, at: u16) {
+        self.pass(at, 4);
+    }
     fn input(&mut self, port: u16) -> u8 {
+        self.pass(port, 4);
         let value = self.inputs.pop().unwrap_or(0xFF);
         self.ports.push((port.into(), value.into(), false));
         value
     }
     fn output(&mut self, port: u16, value: u8) {
+        self.pass(port, 4);
         self.ports.push((port.into(), value.into(), true));
     }
 }
+
+const REFRESH: u32 = 1 << 16;
 
 fn state(s: &Json) -> Z80 {
     let n = |name| s.at(name).number();
@@ -134,7 +160,7 @@ fn main() {
         let (mut bad, mut first) = (0, None);
         for case in all.list() {
             let (before, after) = (case.at("initial"), case.at("final"));
-            let mut memory = Memory { ram: vec![0; 1 << 16], ports: Vec::new(), inputs: Vec::new() };
+            let mut memory = Memory { ram: vec![0; 1 << 16], ports: Vec::new(), inputs: Vec::new(), lines: Vec::new() };
             before.at("ram").list().iter().for_each(|b| memory.ram[b.list()[0].number() as usize] = b.list()[1].number() as u8);
             let ports: Vec<_> = case.at("ports").list().iter().map(|p| (p.list()[0].number(), p.list()[1].number(), p.list()[2] == Json::Text("w".into()))).collect();
             memory.inputs = ports.iter().rev().filter(|p| !p.2).map(|p| p.1 as u8).collect();
@@ -148,9 +174,11 @@ fn main() {
             }
             let ram = after.at("ram").list().iter().all(|b| memory.ram[b.list()[0].number() as usize] == b.list()[1].number() as u8);
             let time = case.at("cycles").list().len() as u32;
-            if z80 != want || !ram || clocks != time || ports != memory.ports {
+            // In each clock the address that is on the lines: that is what a machine whose memory isn't always free goes by.
+            let lines = case.at("cycles").list().iter().zip(&memory.lines).all(|(want, is)| *is == REFRESH || want.list()[0] == Json::Null || want.list()[0].number() == *is);
+            if !lines || memory.lines.len() != clocks as usize || z80 != want || !ram || clocks != time || ports != memory.ports {
                 bad += 1;
-                first.get_or_insert_with(|| format!("{:?}: {clocks} clocks of {time}, ram {ram}, ports {}\n  is   {z80:X?}\n  want {want:X?}\n  from {:X?}", case.at("name"), ports == memory.ports, state(before)));
+                first.get_or_insert_with(|| format!("{:?}: {clocks} clocks of {time}, ram {ram}, lines {lines} ({}), ports {}\n  is   {z80:X?}\n  want {want:X?}\n  from {:X?}", case.at("name"), memory.lines.len(), ports == memory.ports, state(before)));
             }
         }
         files += 1;

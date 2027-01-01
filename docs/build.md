@@ -75,10 +75,12 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/quadra` | a Macintosh Quadra 800 around that processor: VIAs, ADB, SCSI with hard disks and CDs, sound, picture, clock. Apple's ROM isn't here: with one, `--example try` starts System 7.5 and Mac OS 8.1 from their CDs |
 | `crates/jit` | what translators of processors have in common |
 | `crates/neogeo` | the board of the Neo Geo: which chip of a cartridge is what, picture, clock, memory card |
-| `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`), and the YM2610 with FM, squares, noise and samples |
+| `crates/z80`, `crates/ym2610` | its sound: a Z80 that passes the public test vectors (`scripts/fetch-z80-tests.sh`) and is the ZX Spectrum's as well, and the YM2610 with FM, squares, noise and samples |
 | `crates/snes` | the Super Nintendo: 65C816, SPC700 and S-DSP cycle by cycle, the picture up to the beam's dot whenever a register changes. `--example singles` compares both processors with the SingleStepTests, `--example shots` writes pictures |
 | `crates/a2600` | the Atari 2600: 6507, TIA and RIOT colour clock by colour clock, the cartridges, and what a TV set makes of the lines; its own small programs are in `programs`. `--example singles` compares the processor with the SingleStepTests, `--example survey` runs a folder of games and says what became of each |
-| `crates/vectrex` | the Vectrex: its 6809, 6522 and AY-3-8912, the beam with its integrators, and how its light becomes a picture; `tools/vectrex/compare.py` runs random programs in it and in MAME |
+| `crates/spectrum` | the ZX Spectrum: its ULA with the clocks that it takes from the processor, tapes, snapshots; `programs` has a ROM and programs of our own for the tests, built by `make.sh` with sdcc's assembler. `--example survey` runs a folder of games and says what became of each |
+| `crates/ay` | the sound chip AY-3-8912 of the Vectrex and the ZX Spectrum |
+| `crates/vectrex` | the Vectrex: its 6809 and 6522, the beam with its integrators, and how its light becomes a picture; `tools/vectrex/compare.py` runs random programs in it and in MAME |
 | `crates/story` | the Z-machine for text adventures, with its screen and its states; `scripts/stories.sh tests` fetches two more test programs than those it has |
 | `crates/scene` | the film's scenes: what the graphics chip needs to draw them; `tools/scene` makes its data, `scripts/showcase.sh` the package |
 | `crates/tune`, `crates/pictures`, `crates/ringlet` | songs and pictures for the apps, and the game; the apps themselves are in `crates/emu` beside the emulators |

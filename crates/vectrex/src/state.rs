@@ -73,6 +73,17 @@ impl<T: Keep, const N: usize> Keep for [T; N] {
     }
 }
 
+impl Keep for flyback_ay::Psg {
+    fn keep(&mut self, k: &mut Keeper) {
+        let mut bytes = self.to_bytes();
+        k.bytes(&mut bytes);
+        match Self::from_bytes(&bytes) {
+            Some(psg) => *self = psg,
+            None => k.refuse_if(true),
+        }
+    }
+}
+
 /// The fields of a struct; behind `;` those that aren't kept.
 macro_rules! kept {
     ($t:ty { $($field:ident)* $(; $($not:ident)*)? }) => {

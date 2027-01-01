@@ -1,5 +1,6 @@
 //! The Z80: all instructions, also those that no manual has, with their clocks and the flags that nobody documents. It knows its surroundings only as
-//! a [`Bus`], and an instruction is done at once: whoever needs to know when within it something happened has to look elsewhere.
+//! a [`Bus`], and an instruction is done at once. Its machine cycles come there in their order: a bus that counts 4 clocks for a [`Bus::fetch`] and for
+//! a port, 3 for a byte and those of [`Bus::idle`] knows at each of them what time it is. For all others the clocks that are returned are enough.
 //!
 //! An instruction's number has the parts `x` (2 bits), `y` and `z` (3 bits each): nearly everything follows from them.
 #![no_std]
@@ -12,6 +13,24 @@ pub trait Bus {
     /// A port: all 16 lines are used, the lower 8 say which one.
     fn input(&mut self, port: u16) -> u8;
     fn output(&mut self, port: u16, value: u8);
+
+    /// The first byte of an instruction, also behind a prefix.
+    #[inline(always)]
+    fn fetch(&mut self, at: u16) -> u8 {
+        self.read(at)
+    }
+
+    /// Nothing is moved for so many clocks, and this is on the address lines.
+    #[inline(always)]
+    fn idle(&mut self, at: u16, clocks: u32) {
+        let _ = (at, clocks);
+    }
+
+    /// It is halted, and fetches what is behind the HALT without doing it.
+    #[inline(always)]
+    fn halt(&mut self, at: u16) {
+        let _ = at;
+    }
 }
 
 /// Bits of the flags.
@@ -131,6 +150,19 @@ impl Z80 {
         self.refresh = self.refresh & 0x80 | self.refresh.wrapping_add(1) & 0x7F;
     }
 
+    /// On the address lines while memory is refreshed, and for as long as the instruction goes on thinking.
+    fn ir(&self) -> u16 {
+        // It has counted on already.
+        u16::from_be_bytes([self.i, self.refresh & 0x80 | self.refresh.wrapping_sub(1) & 0x7F])
+    }
+
+    fn fetch(&mut self, bus: &mut impl Bus) -> u8 {
+        self.turn();
+        let v = bus.fetch(self.pc);
+        self.pc = self.pc.wrapping_add(1);
+        v
+    }
+
     fn next(&mut self, bus: &mut impl Bus) -> u8 {
         let v = bus.read(self.pc);
         self.pc = self.pc.wrapping_add(1);
@@ -230,9 +262,16 @@ impl Z80 {
         if by == Index::Hl {
             return (self.pair(HL), 0);
         }
+        let at = self.place_within(bus, by);
+        bus.idle(self.pc.wrapping_sub(1), 5);
+        (at, 8)
+    }
+
+    /// Without the time to add.
+    fn place_within(&mut self, bus: &mut impl Bus, by: Index) -> u16 {
         let d = self.next(bus) as i8;
         self.wz = self.index(by).wrapping_add(d as u16);
-        (self.wz, 8)
+        self.wz
     }
 
     fn holds(&self, condition: u8) -> bool {
@@ -332,6 +371,12 @@ impl Z80 {
         r
     }
 
+    /// It takes a clock more on the last byte of its address.
+    fn call_far(&mut self, bus: &mut impl Bus, to: u16) {
+        bus.idle(self.pc.wrapping_sub(1), 1);
+        self.call(bus, to);
+    }
+
     fn call(&mut self, bus: &mut impl Bus, to: u16) {
         self.push(bus, self.pc);
         (self.pc, self.wz) = (to, to);
@@ -340,6 +385,12 @@ impl Z80 {
     fn jump_near(&mut self, d: u8) {
         self.pc = self.pc.wrapping_add(d as i8 as u16);
         self.wz = self.pc;
+    }
+
+    /// The same, and the time to add.
+    fn jump_near_on(&mut self, bus: &mut impl Bus, d: u8) {
+        bus.idle(self.pc.wrapping_sub(1), 5);
+        self.jump_near(d);
     }
 
     fn daa(&mut self) {
@@ -364,6 +415,8 @@ impl Z80 {
         }
         (self.halted, self.iff1, self.iff2, self.q) = (false, false, false, 0);
         self.turn();
+        // Nobody else has the bus while it asks who it was.
+        bus.idle(0, 7);
         self.push(bus, self.pc);
         self.pc = match self.mode {
             2 => self.word(bus, u16::from_be_bytes([self.i, vector])),
@@ -378,6 +431,7 @@ impl Z80 {
     pub fn nmi(&mut self, bus: &mut impl Bus) -> u32 {
         (self.halted, self.iff1, self.after_ei, self.q) = (false, false, false, 0);
         self.turn();
+        bus.idle(0, 5);
         self.push(bus, self.pc);
         (self.pc, self.wz) = (0x66, 0x66);
         11
@@ -389,25 +443,23 @@ impl Z80 {
         if self.halted {
             self.turn();
             self.q = 0;
+            bus.halt(self.pc);
             return 4;
         }
         let (mut by, mut clocks) = (Index::Hl, 0);
         let mut q = core::mem::take(&mut self.q);
         loop {
-            self.turn();
-            let op = self.next(bus);
+            let op = self.fetch(bus);
             match op {
                 0xDD => by = Index::Ix,
                 0xFD => by = Index::Iy,
                 0xCB if by == Index::Hl => {
-                    self.turn();
-                    let op = self.next(bus);
+                    let op = self.fetch(bus);
                     return clocks + self.bits(bus, op);
                 }
                 0xCB => return clocks + self.bits_at(bus, by),
                 0xED => {
-                    self.turn();
-                    let op = self.next(bus);
+                    let op = self.fetch(bus);
                     return clocks + self.more(bus, op);
                 }
                 _ => return clocks + self.plain(bus, op, by, q),
@@ -429,12 +481,13 @@ impl Z80 {
                     4
                 }
                 2 => {
+                    bus.idle(self.ir(), 1);
                     let d = self.next(bus);
                     self.r[0] = self.r[0].wrapping_sub(1);
                     if self.r[0] == 0 {
                         return 8;
                     }
-                    self.jump_near(d);
+                    self.jump_near_on(bus, d);
                     13
                 }
                 _ => {
@@ -442,7 +495,7 @@ impl Z80 {
                     if y > 3 && !self.holds(y - 4) {
                         return 7;
                     }
-                    self.jump_near(d);
+                    self.jump_near_on(bus, d);
                     12
                 }
             },
@@ -452,6 +505,7 @@ impl Z80 {
                 10
             }
             (0, 1) => {
+                bus.idle(self.ir(), 7);
                 self.add_pair(by, self.rp(y >> 1, by));
                 11
             }
@@ -495,6 +549,7 @@ impl Z80 {
                 }
             },
             (0, 3) => {
+                bus.idle(self.ir(), 2);
                 let v = self.rp(y >> 1, by);
                 self.set_rp(y >> 1, by, if y & 1 == 0 { v.wrapping_add(1) } else { v.wrapping_sub(1) });
                 6
@@ -504,6 +559,7 @@ impl Z80 {
                 if y == 6 {
                     let (at, more) = self.place(bus, by);
                     let v = bus.read(at);
+                    bus.idle(at, 1);
                     let v = change(self, v);
                     bus.write(at, v);
                     return 11 + more;
@@ -513,12 +569,18 @@ impl Z80 {
                 4
             }
             (0, 6) => {
-                if y == 6 {
-                    let (at, more) = self.place(bus, by);
+                if y == 6 && by == Index::Hl {
                     let v = self.next(bus);
+                    bus.write(self.pair(HL), v);
+                    return 10;
+                }
+                if y == 6 {
+                    let at = self.place_within(bus, by);
+                    let v = self.next(bus);
+                    // It adds while it reads.
+                    bus.idle(self.pc.wrapping_sub(1), 2);
                     bus.write(at, v);
-                    // Both are read at the same time.
-                    return 10 + if more > 0 { 5 } else { 0 };
+                    return 15;
                 }
                 let v = self.next(bus);
                 self.set_reg(y, by, v);
@@ -575,6 +637,7 @@ impl Z80 {
                 4
             }
             (_, 0) => {
+                bus.idle(self.ir(), 1);
                 if !self.holds(y) {
                     return 5;
                 }
@@ -606,6 +669,7 @@ impl Z80 {
                     4
                 }
                 _ => {
+                    bus.idle(self.ir(), 2);
                     self.sp = self.index(by);
                     6
                 }
@@ -638,7 +702,12 @@ impl Z80 {
                 }
                 4 => {
                     let v = self.word(bus, self.sp);
-                    self.set_word(bus, self.sp, self.index(by));
+                    let high = self.sp.wrapping_add(1);
+                    bus.idle(high, 1);
+                    let [low_part, high_part] = self.index(by).to_le_bytes();
+                    bus.write(high, high_part);
+                    bus.write(self.sp, low_part);
+                    bus.idle(self.sp, 2);
                     self.set_index(by, v);
                     self.wz = v;
                     19
@@ -661,17 +730,18 @@ impl Z80 {
                 if !self.holds(y) {
                     return 10;
                 }
-                self.call(bus, to);
+                self.call_far(bus, to);
                 17
             }
             (_, 5) if y & 1 == 0 => {
+                bus.idle(self.ir(), 1);
                 let v = if y == 6 { u16::from_be_bytes([self.a, self.f]) } else { self.rp(y >> 1, by) };
                 self.push(bus, v);
                 11
             }
             (_, 5) => {
                 let to = self.next_word(bus);
-                self.call(bus, to);
+                self.call_far(bus, to);
                 17
             }
             (_, 6) => {
@@ -680,6 +750,7 @@ impl Z80 {
                 7
             }
             _ => {
+                bus.idle(self.ir(), 1);
                 self.call(bus, y as u16 * 8);
                 11
             }
@@ -697,6 +768,9 @@ impl Z80 {
         let (x, y, z) = (op >> 6, op >> 3 & 7, op & 7);
         let at = self.pair(HL);
         let v = if z == 6 { bus.read(at) } else { self.reg(z, Index::Hl) };
+        if z == 6 {
+            bus.idle(at, 1);
+        }
         let r = match x {
             0 => self.rotate(y, v),
             1 => {
@@ -716,10 +790,12 @@ impl Z80 {
 
     /// Behind DD CB or FD CB: always with memory, and the result goes to a register, too.
     fn bits_at(&mut self, bus: &mut impl Bus, by: Index) -> u32 {
-        let (at, _) = self.place(bus, by);
+        let at = self.place_within(bus, by);
         let op = self.next(bus);
+        bus.idle(self.pc.wrapping_sub(1), 2);
         let (x, y, z) = (op >> 6, op >> 3 & 7, op & 7);
         let v = bus.read(at);
+        bus.idle(at, 1);
         let r = match x {
             0 => self.rotate(y, v),
             1 => {
@@ -757,6 +833,7 @@ impl Z80 {
                 12
             }
             (1, 2) => {
+                bus.idle(self.ir(), 7);
                 self.adc_pair(self.rp(y >> 1, Index::Hl), y & 1 == 0);
                 15
             }
@@ -787,6 +864,9 @@ impl Z80 {
                 8
             }
             (1, _) => {
+                if y < 4 {
+                    bus.idle(self.ir(), 1);
+                }
                 match y {
                     0 => self.i = self.a,
                     1 => self.refresh = self.a,
@@ -797,6 +877,7 @@ impl Z80 {
                     4 | 5 => {
                         let at = self.pair(HL);
                         let v = bus.read(at);
+                        bus.idle(at, 4);
                         let (a, new) = if y == 4 { (self.a & 0xF0 | v & 15, self.a << 4 | v >> 4) } else { (self.a & 0xF0 | v >> 4, v << 4 | self.a & 15) };
                         bus.write(at, new);
                         self.a = a;
@@ -818,10 +899,14 @@ impl Z80 {
     fn block(&mut self, bus: &mut impl Bus, y: u8, z: u8) -> u32 {
         let step = if y & 1 == 0 { 1 } else { 0xFFFF };
         let hl = self.pair(HL);
+        // What is on the address lines when it goes back to do it again.
+        let mut last = hl;
         let again = match z {
             0 => {
                 let (v, de, left) = (bus.read(hl), self.pair(DE), self.pair(BC).wrapping_sub(1));
                 bus.write(de, v);
+                bus.idle(de, 2);
+                last = de;
                 self.set_pair(DE, de.wrapping_add(step));
                 self.set_pair(BC, left);
                 let n = v.wrapping_add(self.a);
@@ -830,6 +915,7 @@ impl Z80 {
             }
             1 => {
                 let (v, left) = (bus.read(hl), self.pair(BC).wrapping_sub(1));
+                bus.idle(hl, 5);
                 self.set_pair(BC, left);
                 self.wz = self.wz.wrapping_add(step);
                 let r = self.a.wrapping_sub(v);
@@ -839,6 +925,7 @@ impl Z80 {
                 left != 0 && r != 0
             }
             _ => {
+                bus.idle(self.ir(), 1);
                 let bc = self.pair(BC);
                 let (v, sum) = if z == 2 {
                     let v = bus.input(bc);
@@ -852,6 +939,7 @@ impl Z80 {
                     let bc = self.pair(BC);
                     self.wz = bc.wrapping_add(step);
                     bus.output(bc, v);
+                    last = bc;
                     (v, v as u16 + hl.wrapping_add(step) as u8 as u16)
                 };
                 let (b, carry) = (self.r[0], if sum > 255 { H | C } else { 0 });
@@ -863,6 +951,7 @@ impl Z80 {
         if y < 6 || !again {
             return 16;
         }
+        bus.idle(last, 5);
         // It is the same instruction once more, and the flags show where it is.
         self.pc = self.pc.wrapping_sub(2);
         let high = (self.pc >> 8) as u8;

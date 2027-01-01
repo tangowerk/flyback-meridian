@@ -8,4 +8,5 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+flyback-ay = { path = "../ay" }
 libm = "0.2"

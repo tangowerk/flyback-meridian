@@ -13,12 +13,16 @@ use flyback_synth::{KINDS, Kind, LEVELS, Level, Manner};
 pub const MODEM_SOUNDS: [&str; 3] = ["off", "on", "all"];
 
 /// Parts with a sum each. Kernels from before the shapes read only the first, those from before the third system the first two.
-pub const FILE_LEN: usize = 3 * PART;
+pub const FILE_LEN: usize = 4 * PART;
 pub const PART: usize = 512;
 const TITLE: &str = "luneo-beam settings 1";
 const SHAPES: &str = "luneo-beam shapes 1";
 /// Places of the pictures that are made for a system.
 const PICTURES: &str = "luneo-beam pictures 1";
+/// Places of pictures for which the third part had no room. Kernels before this one don't look there.
+const MORE: &str = "luneo-beam pictures 2";
+/// The line with the sum.
+const END: usize = "sum 00000000\n".len();
 const EFFECTS: usize = Effect::ALL.len();
 const PRESETS: usize = Mode::PRESETS.len();
 
@@ -331,8 +335,16 @@ impl Settings {
         if self.is_new {
             let _ = writeln!(t, "keyboard new");
         }
-        pictures().zip(self.made_places).for_each(|(p, place)| write_place(&mut t, p.name, place));
-        close(t, &mut out[2 * PART..]);
+        let mut more = Text::<PART>::new();
+        let _ = writeln!(more, "{MORE}\nnumber {}", self.number);
+        for (p, place) in pictures().zip(self.made_places) {
+            let mut line = Text::<PART>::new();
+            write_place(&mut line, p.name, place);
+            let to = if t.bytes().len() + line.bytes().len() + END <= PART { &mut t } else { &mut more };
+            let _ = to.write_str(line.as_str());
+        }
+        close(t, &mut out[2 * PART..3 * PART]);
+        close(more, &mut out[3 * PART..]);
         out
     }
 
@@ -352,8 +364,8 @@ impl Settings {
             [Some(a), Some(b)] => Some(if a.number.wrapping_sub(b.number) as i32 > 0 { a } else { b }),
             [a, b] => a.or(b),
         };
-        // An older kernel writes only the first two parts, and the third one doesn't fit to them any more.
-        newer(FILE_LEN).or_else(|| newer(2 * PART))
+        // An older kernel writes only the first two or three parts, and the next one doesn't fit to them any more.
+        newer(FILE_LEN).or_else(|| newer(3 * PART)).or_else(|| newer(2 * PART))
     }
 
     /// `None` if the file was cut off or isn't one of ours. Lines that a later version added are left out.
@@ -399,6 +411,9 @@ impl Settings {
                 Some(("sound-out", word)) => s.sound_out = SOUND_OUTS.iter().position(|w| *w == word).map_or(SoundOut::Both, |i| SoundOut::ALL[i]),
                 _ => _ = s.read_place(line),
             });
+        }
+        if let Some(part) = parts.next() {
+            further(part, MORE)?.for_each(|line| _ = s.read_place(line));
         }
         Some(s)
     }
@@ -544,6 +559,12 @@ mod tests {
         // An older kernel reads the first half, a new one the file of an older kernel.
         assert_eq!(Settings::read(&file[..PART]).map(|r| (r.number, r.volume, r.shape(mode("480i60")))), Some((s.number, 35, None)));
         assert_eq!(Settings::read(&file), Some(s));
+        // A kernel that knows three parts has all but the places that are in the fourth, and this one reads what such a kernel has written over it.
+        let three = Settings::read(&file[..3 * PART]).unwrap();
+        assert_eq!((three.volume, three.saver, three.made_places[0]), (35, Saver::Plasma, s.made_places[0]));
+        let mut mixed = file;
+        mixed[..3 * PART].copy_from_slice(&Settings { number: 7, ..s }.write()[..3 * PART]);
+        assert_eq!((Settings::read(&mixed), Settings::newer([&mixed, &[]]).map(|s| s.number)), (None, Some(7)));
         assert_eq!(Settings::read(&Settings::default().write()), Some(Settings::default()));
         // As written before the third part: the place of a system's picture is in the first one.
         let part = |text: String| format!("{text}sum {:08x}\n", sum(text.as_bytes())) + &"\n".repeat(PART - text.len() - 13);

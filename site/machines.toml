@@ -104,6 +104,24 @@ lacks = "Games from cassette (Supercharger), cartridges with a processor."
 draws = { size = [160, 192], palette = "atari2600", cell = [160, 1], in_cell = 4, dither = 0.05 }
 
 [[machine]]
+id = "spectrum"
+name = "ZX Spectrum"
+year = 1982
+kind = "computer"
+status = "plays"
+fresh = true
+maker = "Sinclair"
+cpu = "Z80, 3.5 MHz"
+picture = "256 × 192, 15 colours, 2 in a field"
+hz = "50.08 or 50.02 Hz"
+exact = "cycle"
+files = "TAP, TZX, Z80, SNA"
+rom = "48K, and 128K for its games"
+note = "48K and 128K with its sound chip. Tapes at once or with their stripes, Kempston and Sinclair joysticks, rewind."
+lacks = "Disks, saving to tape, later models."
+draws = { size = [256, 192], palette = "spectrum", cell = [8, 8], in_cell = 2, dither = 0.35, contrast = 1.15 }
+
+[[machine]]
 id = "neogeo"
 name = "Neo Geo"
 year = 1990
@@ -409,19 +427,6 @@ note = "Cycle accuracy matters here: some programs depend on it."
 have = "parts of the 486 PC"
 new = "8088 by cycles, CGA, Tandy sound"
 draws = { size = [320, 200], palette = "cga", dither = 0.45, contrast = 1.15 }
-
-[[machine]]
-id = "spectrum"
-name = "ZX Spectrum"
-year = 1982
-kind = "computer"
-status = "wanted"
-cpu = "Z80, 3.5 MHz"
-picture = "256 × 192, 15 colours, 2 in a field"
-note = "48K and 128K."
-have = "Z80, AY sound"
-new = "ULA, tapes, disks"
-draws = { size = [256, 192], palette = "spectrum", cell = [8, 8], in_cell = 2, dither = 0.35, contrast = 1.15 }
 
 [[machine]]
 id = "msx"

@@ -27,6 +27,7 @@ flyback-quadra = { path = "../quadra" }
 flyback-ringlet = { path = "../ringlet" }
 flyback-scene = { path = "../scene" }
 flyback-snes = { path = "../snes" }
+flyback-spectrum = { path = "../spectrum" }
 flyback-systems = { path = "../systems" }
 flyback-term = { path = "../term" }
 flyback-tty = { path = "../tty" }

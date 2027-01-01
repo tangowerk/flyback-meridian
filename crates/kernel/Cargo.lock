@@ -395,6 +395,13 @@ name = "flyback-app"
 version = "3.0.0"
 
 [[package]]
+name = "flyback-ay"
+version = "0.3.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "flyback-bluetooth"
 version = "0.3.0"
 dependencies = [
@@ -439,6 +446,7 @@ dependencies = [
  "flyback-ringlet",
  "flyback-scene",
  "flyback-snes",
+ "flyback-spectrum",
  "flyback-systems",
  "flyback-term",
  "flyback-tty",
@@ -770,6 +778,16 @@ name = "flyback-snes"
 version = "0.3.0"
 
 [[package]]
+name = "flyback-spectrum"
+version = "0.3.0"
+dependencies = [
+ "flyback-ay",
+ "flyback-z80",
+ "flyback-zip",
+ "libm",
+]
+
+[[package]]
 name = "flyback-storage"
 version = "0.3.0"
 dependencies = [
@@ -827,6 +845,7 @@ version = "0.3.0"
 name = "flyback-vectrex"
 version = "0.3.0"
 dependencies = [
+ "flyback-ay",
  "libm",
 ]
 

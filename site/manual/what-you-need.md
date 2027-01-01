@@ -33,7 +33,7 @@ A cable with DHCP, as every router has it. Wi-Fi works, too {next}. Without a ne
 
 ### What isn't included
 
-- **System ROMs** for the C64, the Amiga, the Neo Geo, the Vectrex and the Macintosh.
+- **System ROMs** for the C64, the Amiga, the ZX Spectrum, the Neo Geo, the Vectrex and the Macintosh.
 - **A DOS** for the PC. [FreeDOS](https://www.freedos.org) is free.
 - **Commercial games.**
 

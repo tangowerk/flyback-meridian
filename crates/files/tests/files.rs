@@ -1221,13 +1221,14 @@ fn exchanged(kinds: Kinds, most: usize, seed: u32) {
 #[test]
 fn settings_are_the_old_or_the_new_ones() {
     const NAMES: [&str; 2] = places::OLD_SETTINGS;
+    const PARTS: usize = flyback_menu::FILE_LEN / flyback_menu::PART;
     // As the kernel finds them after a start.
     fn found(image: &Image) -> Option<Settings> {
         let tree = look(&image.card).unwrap().0;
         assert!(tree["/notes.txt"].as_deref() == Some(b"others"));
         Settings::newer(NAMES.map(|n| tree.get(n).and_then(|c| c.as_deref()).unwrap_or(&[])))
     }
-    // With something in each of the three parts, as each may stay behind.
+    // With something in each of the first three parts, as each may stay behind; the fourth has the number.
     fn next(old: Option<Settings>, volume: u8) -> Settings {
         let mut s = old.unwrap_or_default();
         (s.number, s.volume, s.large, s.bluetooth) = (s.number + 1, volume, !s.large, !s.bluetooth);
@@ -1247,7 +1248,7 @@ fn settings_are_the_old_or_the_new_ones() {
                 // An older kernel has written the next one: it is shorter, and made anew in the round after this one.
                 let old = next(found(&image), 77);
                 let from = image.path.with_extension("one");
-                std::fs::write(&from, &old.write()[..1024]).unwrap();
+                std::fs::write(&from, &old.write()[..[1024, 1536][i % 2]]).unwrap();
                 image.mtools("mcopy", &["-o", from.to_str().unwrap(), &format!("::{}", NAMES[old.file()])]);
                 std::fs::remove_file(&from).unwrap();
                 *files = image.files();
@@ -1258,7 +1259,7 @@ fn settings_are_the_old_or_the_new_ones() {
             image.card.writes.take();
             save(&image, files, &new);
             let writes = image.card.writes.take();
-            assert!([2, 3, 5, 6].contains(&round) == (writes.len() == 3), "{kinds:?}, round {round}: {} blocks", writes.len());
+            assert!([2, 3, 5, 6].contains(&round) == (writes.len() == PARTS), "{kinds:?}, round {round}: {} blocks", writes.len());
             let mut seen_new = false;
             for (n, (block, data)) in writes.iter().enumerate() {
                 let (at, what) = ((block - START) as u64 * 512, format!("{kinds:?}, round {round}, {} of {} blocks", n + 1, writes.len()));
@@ -1268,7 +1269,7 @@ fn settings_are_the_old_or_the_new_ones() {
                 for (is_half, data) in [(true, &half), (false, data)] {
                     slow.card.file.write_all_at(data, at).unwrap();
                     // Half an entry of a table or a folder may be anything: a card doesn't leave that.
-                    if is_half && writes.len() != 3 {
+                    if is_half && writes.len() != PARTS {
                         continue;
                     }
                     let now = found(&slow);

@@ -8,3 +8,4 @@ chacha 2e35a11c5cbe2325
 nes ecd5079e7ffa7589
 snes 7317bbb9a24ae630
 a2600 ca602de5989c6a4f
+spectrum 0254d9291453cfb0
