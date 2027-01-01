@@ -6232,6 +6232,9 @@ def player(again, qmp_path, wait, port):
     assert now(False) > before, "it stands still behind the shell"
     screenshot(qmp_path, "qemu-player-shell")
     ask("pause|", 'Ok("done")')
+    now(True)
+    # It is asked where it is once in a second: the first answer may still be the one from before the pause.
+    time.sleep(1.5)
     before = now(True)
     time.sleep(3)
     assert now(True) == before, "it isn't paused"

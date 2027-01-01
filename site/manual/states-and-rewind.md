@@ -25,7 +25,7 @@ Hold `Super` + `Page Up`, or Select and the left trigger. The game runs backward
 
 | | How far |
 |---|---|
-| C64 | minutes |
+| C64, Atari 2600 | minutes |
 | Amiga, Neo Geo, Super Nintendo | about a minute |
 | Vectrex | 40 seconds or more |
 | PC, Amiga with a hard disk | not possible |

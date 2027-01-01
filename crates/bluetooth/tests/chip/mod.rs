@@ -390,6 +390,12 @@ impl Chip {
             0x2019 => {
                 self.say(&taken);
                 let pad = with[0] as usize - 0x40;
+                if self.pads[pad].breaks > 0 {
+                    self.pads[pad].breaks -= 1;
+                    (self.pads[pad].connected, self.pads[pad].sends) = (false, false);
+                    self.say(&[4, 5, 4, 0, with[0], 0, 0x3E]);
+                    return true;
+                }
                 let said = self.pads[pad].encrypt(&with[12..], &with[2..12]);
                 self.say(&[4, 8, 4, if said.is_some() { 0 } else { 6 }, with[0], 0, said.is_some() as u8]);
                 self.deliver(pad, said.unwrap_or_default());
