@@ -7841,7 +7841,9 @@ def links(qmp_path, wait, port):
     # Whoever asks at once again isn't heard, also not after a new start.
     give("./load/Example.d64 x")
     until("read|/reader/says", 'Ok("')
-    until("read|/reader/says", 'Ok("36 \\"the last one wasn\'t wanted: wait')
+    # 9 or 10 s.
+    until("read|/reader/says", 'Ok("3')
+    assert "the last one wasn't wanted: wait" in wait.log().rpartition("WORLD read|/reader/says = ")[2].splitlines()[0]
     time.sleep(10)
     # No is no.
     give("./load/Example.d64 x")

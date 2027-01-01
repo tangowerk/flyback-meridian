@@ -132,7 +132,7 @@ def main():
         given.unlink()
     assert len(set(shots.values())) == 3
     print("ok  words, words for one that is open, and a file handed over")
-    said("made 50 pictures", run(TOOL, "build", "reader"))
+    said("made 50 pictures", run(*TOOL, "build", "reader"))
 
     # A program of 12 MB with 64 MB in use, as a browser has.
     big = new("big", ("app.txt", "memory: 32\n", ""), (main_rs, "        // The first option", "        let all: Vec<Vec<u8>> = (0..64 << 10).map(|i| alloc::vec![i as u8; 1000]).collect();\n        core::mem::forget(all);\n        assert!(core::hint::black_box(DATA)[5 << 20] == 0);\n        // The first option"),
