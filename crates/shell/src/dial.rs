@@ -60,7 +60,7 @@ fn say(words: String) -> Input {
 pub async fn dial(ctx: &Ctx, words: Vec<String>, last: bool) -> Res<Input> {
     let list = load(ctx).await?;
     let all: Vec<Entry> = list.lines().filter_map(entry).collect();
-    match words.first().map(String::as_str) {
+    match words.first().map(String::as_str).filter(|_| words != ["list"]) {
         None if ctx.screen => {
             show(ctx, all);
             Ok(Fixed::of([]))
@@ -110,7 +110,7 @@ async fn add(ctx: &Ctx, list: String, all: &[Entry], words: Vec<String>) -> Res<
         },
         [name, line @ ..] => (name.trim().into(), line.join(" ")),
     };
-    if name.is_empty() || name.starts_with('#') || name.contains([':', '\n']) || matches!(name.as_str(), "add" | "remove") {
+    if name.is_empty() || name.starts_with('#') || name.contains([':', '\n']) || matches!(name.as_str(), "add" | "remove" | "list") {
         return Err(format!("dial: \"{name}\" can't be a name in the list"));
     }
     if all.iter().any(|e| path::same(&e.name, &name)) {

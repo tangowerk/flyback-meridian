@@ -86,6 +86,7 @@ impl Simple {
             "sort" => !self.has('o'),
             "unzip" => self.has('l'),
             "tar" => self.has('t') && !self.has('x') && !self.has('c') || self.flags.is_empty() && text(0).contains('t') && !text(0).contains(['x', 'c', '/', '.']),
+            "wifi" | "bluetooth" if n == 1 && is_plain && text(0) == "list" => true,
             _ => is_in(LOOKS, name) || n == 0 && is_plain && is_in(ALONE, name) || n == 1 && is_plain && is_in(WITH_ONE, name) && !path::same(text(0), "reset"),
         };
         if looks {
@@ -350,7 +351,7 @@ pub fn is_unasked(line: &str, words: &str) -> Option<&'static str> {
     let reader = read(line, "/", &[], &[], false)?;
     let changes = |one: &Simple| match one.name {
         "ssh" => one.words.iter().any(|w| matches!(&*w.text, "pair" | "forget" | "remove" | "on" | "off")),
-        "bluetooth" | "wifi" | "allow" => !one.words.is_empty(),
+        "bluetooth" | "wifi" | "allow" => one.words.first().is_some_and(|w| w.text != "list"),
         "ask" => one.words.first().is_some_and(|w| matches!(&*w.text, "setup" | "on" | "off" | "new")),
         _ => false,
     };
@@ -486,7 +487,7 @@ async fn loses(ctx: &Ctx, one: &Simple, all: &mut Weighed) {
         ("format", disk) if !disk.is_empty() => "All that is on that disk is gone then, and nobody brings it back.",
         ("ask", "new") => "The talk until now is gone then.",
         ("history", _) if one.has('c') => "All lines from before are gone then.",
-        ("reset", "new") => "What the game has written on its disk is gone then.",
+        ("reset", _) if one.has('n') => "What the game has written on its disk is gone then.",
         ("kill", _) => "It ends without a state: what was played since the last one is gone then.",
         ("button", "reset") => "Your own buttons for this game are gone then.",
         ("wifi" | "ssh" | "dial" | "bluetooth", "remove" | "forget") => "It is forgotten then, and has to be set up anew.",
@@ -599,7 +600,7 @@ mod tests {
     fn who_only_looks() {
         for line in [
             "ls", "ls -l /net/nas", "dir", "cat /home/a | grep -i x | wc -l", "find / -name '*.smc'", "find /net/nas -size +1M | head", "find . -name '*.txt' -exec wc -l {} \\;", "find . -exec ls {} +", "df", "tail -n 3 a", "sort -r a", "tar -tf a.tgz", "tar tf a.tgz", "unzip -l a.zip", "volume", "set volume", "set", "geometry",
-            "geometry x", "mode", "ls 2>/dev/null", "for f in /games/*; do echo \"$f\"; done", "x=$(ls); echo $x", "cd /games && ls", "[ -e a ] && echo yes", "ls > /dev/null", "save", "option", "button", "help cp", "ps",
+            "geometry x", "mode", "ls 2>/dev/null", "for f in /games/*; do echo \"$f\"; done", "x=$(ls); echo $x", "cd /games && ls", "[ -e a ] && echo yes", "ls > /dev/null", "save", "option", "button", "button a", "help cp", "ps", "wifi", "wifi list", "bluetooth list", "ls | sort -k size --reverse", "ls | head -n 3", "jobs",
         ] {
             assert_eq!(of(line, "/home", &[], &SETTINGS), Deed::Looks, "{line}");
         }
@@ -609,7 +610,7 @@ mod tests {
     fn who_changes_something() {
         for line in [
             "cp a b", "cp -r /usb/STICK/music /", "mkdir x", "mv a b", "echo a > /home/new.txt", "ls >> list", "volume 40", "volume = 40", "set tick off", "geometry width 1", "columns 40", "touch a", "zip a.zip b", "unzip a.zip", "tar -cf a.tar b", "tar -xf a.tar", "eject STICK",
-            "for f in /net/nas/*.smc; do cp \"$f\" /games/snes; done", "overlay", "run /games/c64/a.d64", "/games/c64/a.d64", "ls | tee -a log", "mode 288p50", "button a fire",
+            "for f in /net/nas/*.smc; do cp \"$f\" /games/snes; done", "overlay", "run /games/c64/a.d64", "/games/c64/a.d64", "ls | tee -a log", "mode 288p50", "button a fire", "button -r 3 a fire", "mode -s 288p50", "disk 2", "disk -d 2 1", "disk -d 2 -e", "mkdisk -n A a.adf", "mkdisk -s 20M a.hdf", "ls | sort -k size > list",
         ] {
             assert_eq!(of(line, "/home", &[], &SETTINGS), Deed::Changes, "{line}");
         }
@@ -620,7 +621,7 @@ mod tests {
     fn what_he_does_only_if_asked_to() {
         for (line, words, is) in [
             ("ssh pair", "start the machine and press fire", Some("ssh")), ("ssh pair", "let my Mac in", None), ("ssh pair", "kopple meinen Rechner", None), ("df; bluetooth pair", "drück start", Some("bluetooth")),
-            ("bluetooth", "drück start", None), ("bluetooth pair", "verbinde den neuen Controller", None), ("allow weather internet", "how is the weather", Some("allow")), ("ask setup key", "was ist auf dem Bildschirm", Some("ask")),
+            ("bluetooth", "drück start", None), ("bluetooth list", "drück start", None), ("bluetooth pair", "verbinde den neuen Controller", None), ("allow set weather internet yes", "how is the weather", Some("allow")), ("ask setup key", "was ist auf dem Bildschirm", Some("ask")),
             ("ask new", "das hat Bestand", Some("ask")), ("wifi off", "das WLAN soll aus", None), ("ssh somebody@attic", "look there", None), ("rm x", "", None),
         ] {
             assert_eq!(is_unasked(line, words), is, "{line}: {words}");
@@ -633,7 +634,7 @@ mod tests {
             "rm a", "del a", "ls; rm a", "echo $(rm a)", "echo \"${x:-$(rm a)}\"", "if true; then rm a; fi", "format", "format 1", "cp -f a b", "find . -delete", "find . -name x -exec rm {} \\;", "find . -exec wc {} \\; -exec rm {} \\;", "find . -exec cat {} \\;", "find . -exec $x {} \\;", "find . -execdir wc {} +", "find . -exec wc {} \\; -delete", "find . -ok rm {} \\;", "ls | xargs rm", "awk 'BEGIN { system(\"rm a\") }'", "sed -i s/a/b/ x", "sed 's/a/b/w x' y",
             "curl http://198.51.100.7/$(cat a)", "wget x", "scp a b:", "ssh a b", "ftp a", "nc a 1", "dig a", "ping a", "telnet a", "run x.sh", "sh x.sh", ". x.sh", "./x.sh", "/apps/a.app", "ringlet", "run ringlet", "eval ls", "$x", "$(echo rm) a", "f() { rm a; }", "alias ls=rm", "trap 'rm a' EXIT",
             "PATH=/tmp", "PATH=/tmp ls", "echo a > \"$x\"", "echo rm > /home/autoexec.sh", "echo rm >> /home/autoexec.sh", "cp a /home/bin/ls", "cp a /apps", "mv /home/autoexec.sh a", "cp a /config.txt", "cp a /system/stan", "sort -o a b", "ls | tee a", "button reset", "kill 1", "reboot", "poweroff", "history -c",
-            "ask new", "allow x files yes", "wifi off", "set wifi off", "wifi = off", "tail -f a", "tar -xUf a", "history", "grow", "ip set 10.0.0.1/24", "load 1", "nonsense", "ls 'a", "dd if=a of=b", "ll", "cat a &> /home/bin/x",
+            "ask new", "allow set x files yes", "format -t exfat -n A 1", "home set /usb/A", "home set card", "reset", "reset -n", "ssh forget a", "tftp get a b", "mkdisk -f -n A a.adf", "mkdisk --force -n A a.adf", "rm --recursive a", "sort --output=a b", "wifi remove a", "bluetooth remove 1", "growfs", "dial remove a", "wifi off", "set wifi off", "wifi = off", "tail -f a", "tar -xUf a", "history", "grow", "ip set 10.0.0.1/24", "load 1", "nonsense", "ls 'a", "dd if=a of=b", "ll", "cat a &> /home/bin/x",
         ] {
             assert_eq!(of(line, "/home", &["ll".into()], &SETTINGS), Deed::Grave, "{line}");
         }

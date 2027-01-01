@@ -1,0 +1,16 @@
+[package]
+name = "flyback-megadrive"
+description = "Sega's Mega Drive, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+flyback-a500 = { path = "../a500" }
+flyback-sn76489 = { path = "../sn76489" }
+flyback-vdp = { path = "../vdp" }
+flyback-ym2610 = { path = "../ym2610" }
+flyback-ym2612 = { path = "../ym2612" }
+flyback-z80 = { path = "../z80" }

@@ -2,7 +2,7 @@
 
 use flyback_menu::{
     Knob, Settings,
-    part::{BEGIN, END, LARGEST, Left, Update, differing, is_alone, update},
+    part::{BEGIN, END, LARGEST, Left, Update, differing, is_alone, is_old, update},
 };
 use flyback_proto::{Mode, Place};
 
@@ -61,6 +61,28 @@ fn a_new_part_comes_first() {
     for (s, k) in [(Settings::default(), keys(&["volume"])), (s, keys(&[]))] {
         assert_eq!(update(None, &s, &k).unwrap(), Update { text: None, is_new: false, against: vec![] });
         assert_eq!(update(Some(b"echo hi\n"), &s, &k).unwrap().text, None);
+    }
+}
+
+/// What 0.3.0 has written no longer works: it is written as it is typed now, and nothing else with it.
+#[test]
+fn what_an_older_one_has_written() {
+    let old = file("volume 65\nmode start 576i50  # start it so\ngeometry 288p50 x 2\n", "mode start 288p50\n");
+    let new = old.replacen("mode start", "mode -s", 1);
+    assert!(is_old(old.as_bytes()) && !is_old(new.as_bytes()));
+    let s = with(&[("volume", 65)]);
+    assert_eq!(text(update(Some(old.as_bytes()), &s, &[]).unwrap()), new);
+    assert_eq!(update(Some(new.as_bytes()), &s, &[]).unwrap().text, None);
+    // With the next change, too, and a mode that was chosen since then counts.
+    let mut s = with(&[("volume", 40)]);
+    s.start = Some("480i60");
+    assert_eq!(text(update(Some(old.as_bytes()), &s, &keys(&["volume"])).unwrap()), new.replace("volume 65", "volume 40"));
+    assert_eq!(text(update(Some(old.as_bytes()), &s, &keys(&["mode start"])).unwrap()), new.replacen("mode -s 576i50", "mode -s 480i60", 1));
+    // Alone it still runs without a note, lines of other systems stay so, and those of the user are theirs.
+    assert!(is_alone(file("mode start 576i50\n", "").as_bytes()));
+    assert!(text(update(Some(old.replace('\n', "\r\n").as_bytes()), &with(&[]), &[]).unwrap()).contains("\r\nmode -s 576i50  # start it so\r\n"));
+    for none in ["mode start 288p50\n", &file("volume 3\n", "mode start 288p50\n"), &old.replace(END, "")] {
+        assert!(!is_old(none.as_bytes()), "{none}");
     }
 }
 

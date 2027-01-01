@@ -244,11 +244,11 @@ impl Packets {
     }
 }
 
-/// `tftp host get file [to]`, `tftp host put file [name]`
+/// `tftp get host file [to]`, `tftp put host file [name]`
 pub async fn tftp(ctx: &Ctx, words: Vec<Word>) -> Res<Input> {
     let words: Vec<String> = words.into_iter().map(|w| w.text).collect();
     let (host, puts, from, to) = match &words[..] {
-        [host, way, from, rest @ ..] if rest.len() < 2 && (way == "get" || way == "put") => (host.clone(), way == "put", from.clone(), rest.first().cloned()),
+        [way, host, from, rest @ ..] if rest.len() < 2 && (way == "get" || way == "put") => (host.clone(), way == "put", from.clone(), rest.first().cloned()),
         _ => return Err(format!("tftp: {}", how_to("tftp"))),
     };
     let (host, at) = match host.split_once(':') {

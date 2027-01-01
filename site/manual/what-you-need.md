@@ -37,4 +37,4 @@ A cable with DHCP, as every router has it. Wi-Fi works, too {next}. Without a ne
 - **A DOS** for the PC. [FreeDOS](https://www.freedos.org) is free.
 - **Commercial games.**
 
-A NES, a Super Nintendo and an Atari 2600 need nothing but their games. Ringlet, three text adventures and some games for the Vectrex are on the card already.
+A NES, a Super Nintendo, a Mega Drive and an Atari 2600 need nothing but their games. Ringlet, three text adventures and some games for the Vectrex are on the card already.

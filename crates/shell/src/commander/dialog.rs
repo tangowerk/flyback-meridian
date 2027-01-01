@@ -2,7 +2,7 @@
 //! Enter, so with a controller, too.
 
 use super::Act;
-use alloc::{format, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use flyback_tty::Key;
 
 /// What happens when it is answered.
@@ -206,30 +206,10 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     all
 }
 
-/// With `…` in the middle if it is too long: the end of a name tells as much as its beginning.
-pub fn cut(name: &str, most: usize) -> String {
-    let n = name.chars().count();
-    if n <= most {
-        return name.into();
-    }
-    if most < 3 {
-        return name.chars().take(most).collect();
-    }
-    let tail = (most - 1) * 2 / 5;
-    let end: String = name.chars().skip(n - tail).collect();
-    format!("{}…{end}", name.chars().take(most - 1 - tail).collect::<String>())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::vec;
-
-    #[test]
-    fn long_names_keep_their_end() {
-        assert_eq!((cut("short.txt", 20), cut("Giana Sisters v1.d64", 15), cut("abc", 2)), ("short.txt".into(), "Giana Sis…1.d64".into(), "ab".into()));
-        assert_eq!(cut("Überraschungsei äöü", 12).chars().count(), 12);
-    }
 
     #[test]
     fn words_in_lines() {

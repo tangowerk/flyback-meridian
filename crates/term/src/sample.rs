@@ -15,7 +15,7 @@ pub fn transcript(name: &str) -> Transcript {
                 block("ls games", vec![Part::Items(vec![
                     item("Lanterns", "", false), item("Lighthouse Keeper", "", false), item("demos", "", true), item("Orbit", "", false), item("my-ship", "", false), item("notes.txt", "", false),
                 ])]),
-                block("ls -l games | sort size | head 3", vec![Part::Text(vec![
+                block("ls -l games | sort -k size | head -n 3", vec![Part::Text(vec![
                     line("lanterns.d64    171K   today"), line("orbit.d64       171K   today"), line("maze.crt         80K   yesterday"),
                 ])]),
                 block("volume", vec![Part::Slider { name: "volume".into(), value: 66, min: 0, max: 100 }]),
@@ -74,7 +74,7 @@ pub fn transcript(name: &str) -> Transcript {
                 block("ls /c64", vec![Part::Items(["cpu", "disk", "memory", "sound", "states", "video"].map(|n| item(n, "", true)).into())]),
                 block("ls /c64/disk", vec![Part::Items(vec![item("intro.prg", "12", false), item("game.prg", "148", false), item("scores.seq", "1", false)])]),
                 block("cp /c64/disk/scores.seq ~/saves", vec![Part::Text(vec![line("1 file")])]),
-                block("hex /c64/memory | from $0400 | head 2", vec![Part::Text(vec![
+                block("hex /c64/memory | from $0400 | head -n 2", vec![Part::Text(vec![
                     memory("0400  ", "13 03 0f 12 05 20 30 30  34 32 30 30 20 20 20 20  ", "SCORE 004200"),
                     memory("0410  ", "20 20 0c 09 16 05 13 20  33 20 20 20 20 20 20 20  ", "  LIVES 3"),
                 ])]),

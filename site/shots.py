@@ -119,7 +119,7 @@ def shell(d):
     d.clear()
     d.line("cd /games")
     d.line("ls c64")
-    d.line("ls -l c64 | sort size | tail 3")
+    d.line("ls -l c64 | sort -k size | tail -n 3")
     d.line("cat /home/notes.txt | grep -i tube")
     d.line("volume")
     d.look("shell")

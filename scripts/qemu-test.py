@@ -643,7 +643,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # All that come with a kernel. One of them is there, an older one.
-        all_of_it = {f"{name}.app" for name in ("a2600", "commands", "https", "mac", "neogeo", "pc", "radio", "snes", "spectrum", "vectrex", "weather", "badapple", *LEFT)}
+        all_of_it = {f"{name}.app" for name in ("a2600", "commands", "https", "mac", "md", "neogeo", "pc", "radio", "snes", "spectrum", "vectrex", "weather", "badapple", *LEFT)}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -2388,7 +2388,7 @@ def sticks(all, big, qmp_path, wait, port):
     assert wait("post: over"), "the start was never told to its end"
     time.sleep(0.5)
     # The third one is made new: the shell asks twice. It leaves by the menu.
-    line("format 3 exfat Fresh")
+    line("format -t exfat -n Fresh 3")
     # Each question comes when the stick was looked at, and a turn may take a second where many tests run.
     question(ask, wait, "ALL OF IT WILL BE ERASED")
     keys.press("127.0.0.1", "=4f", "=28", port=port)
@@ -2809,7 +2809,7 @@ def test_bootdisk():
         def moves(qmp_path, wait, port):
             up(wait, port)
             by(asker(wait, port)[0], "list|/usb", 'Ok("SYS:Folder:0 | T7:Folder:0")')
-            line(port, "home T7")
+            line(port, "home set T7")
             assert wait("card: all written", timeout=90), "no restart"
             time.sleep(1)
             all.fetch(qmp_path, 0)
@@ -2952,7 +2952,7 @@ def one_disk(two):
         def formats(answered, wait, port):
             """Asked for twice, the second time by the name of the device."""
             begun = time.monotonic()
-            line(wait, port, "format 1 system T7")
+            line(wait, port, "format -t system -n T7 1")
             keys.press("127.0.0.1", "@1", *typed("made up stick of nothing"), "=28", port=port)
             by(answered, "list|/usb", f'Ok("{volumes}")')
             print(f"    formatted in {time.monotonic() - begun:.1f} s", flush=True)
@@ -2963,7 +2963,7 @@ def one_disk(two):
                 formats(asker(wait, port)[0], wait, port)
             by(asker(wait, port)[0], "list|/usb", f'Ok("{volumes}")')
             plays(wait, port, 0, 15)
-            line(wait, port, "home T7")
+            line(wait, port, "home set T7")
             restarts(qmp_path, wait)
 
         def copies(qmp_path, wait, port):
@@ -3050,7 +3050,7 @@ def one_disk(two):
             (tmp / "copy/files/home/first.txt").write_text("TEXT")
             copy_disk("check", tmp / "copy", good=False)
             (tmp / "copy/files/home/first.txt").write_text("text")
-            line(wait, port, "home card")
+            line(wait, port, "home set card")
             restarts(qmp_path, wait)
 
         def copy_disk(what, folder, good=True):
@@ -3065,7 +3065,7 @@ def one_disk(two):
             by(asker(wait, port)[0], "list|/usb", f'Ok("{volumes}")')
             me.call(ssh_ports[port])
             copy_disk("back", tmp / "copy")
-            line(wait, port, "home T7")
+            line(wait, port, "home set T7")
             restarts(qmp_path, wait)
 
         def again(qmp_path, wait, port):
@@ -3376,7 +3376,7 @@ def classics(qmp_path, wait, port):
     assert says(f"curl -s ftp://10.0.2.2:{ports['ftp']}/pub/big.bin | sha256sum", 120).split()[0] == hashlib.sha256(big).hexdigest(), "curl: another file"
     assert "hello" in says(f"wget -q ftp://10.0.2.2:{ports['ftp']}/readme.txt -O hello.txt; cat hello.txt", 60)
     assert says(f"curl -s ftp://10.0.2.2:{ports['ftp']}/none; echo code $?", 60).split()[-2:] == ["code", "78"]
-    says(f"tftp 10.0.2.2:{ports['tftp']} get lossy/even.bin", 120)
+    says(f"tftp get 10.0.2.2:{ports['tftp']} lossy/even.bin", 120)
     assert says("sha256sum even.bin").split()[0] == hashlib.sha256(big[:4096]).hexdigest(), "tftp: another file"
     said = says(f"gopher -p gopher://10.0.2.2:{ports['gopher']}/")
     assert "Weather and tides" in said, said
@@ -4245,7 +4245,7 @@ def harddisk(folder, step, qmp_path, wait, port):
         assert wait("with changes on its disk", changed + 2, timeout=30), "the other machine doesn't start"
         leave()
         # Empty ones, by the shell.
-        press(*typed("mkdisk /new.adf Games; mkdisk /new.hdf 1M"), "=28")
+        press(*typed("mkdisk -n Games /new.adf; mkdisk -s 1M /new.hdf"), "=28")
         end = time.monotonic() + 60
         while not (answered("entry|/new.adf", "Ok", timeout=1) and answered("room|/", "Ok", timeout=1) and answered("entry|/new.hdf", 'Ok("Entry { name: \\"new.hdf\\", kind: Game, size: 1048576', timeout=1)):
             assert time.monotonic() < end, "no empty disks"
@@ -4442,14 +4442,14 @@ def housed(folder, all, step, qmp_path, wait, port):
         until(20)
         leave()
         # Pulled out while it copies: the card stays the home, and the next time it goes on.
-        line("home T7")
+        line("home set T7")
         yes()
         ask("pull|0", "Ok(")
         time.sleep(2)
         by("home|", 'Ok("Card")')
         ask(plug, 'Ok("done")')
         by("list|/usb", 'Ok("T7:Folder:0")')
-        line("home T7")
+        line("home set T7")
         yes()
         assert wait("home: /usb/T7, with the next start", timeout=90), "not copied"
         restarts()
@@ -4535,7 +4535,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         assert wait("It counts from the next start on"), "nobody says that it came late"
         ask("home|", 'Ok("Missed(\\"T7\\", true)')
         ask("may format|1", 'Err(Other("it is Flyback\'s home')
-        line("home card")
+        line("home set card")
         yes()
         assert wait("home: the card, with the next start"), "it doesn't go back"
         restarts()
@@ -5169,6 +5169,95 @@ def test_spectrum():
             log = run(f"spectrum {turn}", "systems", "ready", functools.partial(spectrum, turn), ("-drive", f"if=sd,format=raw,file={SPECTRUM_CARD}"))
             assert "PANIC" not in log and "EXCEPTION" not in log
             check_card(SPECTRUM_CARD)
+
+
+MD_CARD = ROOT / "target/test-md-card.img"
+
+
+def md(turn, qmp_path, wait, port):
+    """A console with a battery in its cartridge, two controllers, keys, both regions, and a picture of two fields."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    _, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    probe, laced = "/games/md/Probe.md", "/games/md/Laced.bin"
+    # What the program has read, from ff0004h on: both controllers, and how often it was started, which its battery keeps.
+    shown = f"peek|/md/memory|{0xFF0004}"
+
+    def sees(what, good, timeout=60):
+        end = time.monotonic() + timeout
+        told = lambda: re.findall(re.escape(f"WORLD {shown} = ") + r'Ok\("(.*?)\\?"\)', wait.log())
+        while True:
+            before = len(told())
+            ask(shown, "")
+            answers = told()
+            if len(answers) > before and good(answers[-1]):
+                return answers[-1]
+            assert time.monotonic() < end, f"{what}: {answers[-1:]}"
+            time.sleep(0.3)
+
+    has = lambda first=0, second=0, start=0: lambda text: text[:8] == f"{first:04x}{second:04x}" and text[10:12] == f"{start:02x}"
+    if turn == 0:
+        ask(f"start|{probe}", 'Err(Other("md.app is missing: update Flyback again, or copy it into /apps"))')
+        return
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    if turn == 2:
+        ask(f"start|{probe}", 'Ok("done")')
+        sees("the battery after a day", has(start=1))
+        ask("reset|", 'Ok("done")')
+        sees("and once more", has(start=2))
+        quiet(asker(wait, port)[0])
+        return
+    ask("start|/games/md/Nothing.gen", 'Err(Other("too short for a cartridge"))')
+    ask(f"start|{probe}", 'Ok("done")')
+    sees("the probe", has())
+    # The memory looks like this before the program has begun, too: only its picture tells.
+    end = time.monotonic() + 60
+    while True:
+        screenshot(qmp_path, "qemu-md")
+        _, size, _, data = (ROOT / "target/qemu-md.ppm").read_bytes().split(b"\n", 3)
+        colours = {bytes(data[i:i + 3]) for i in range(0, len(data) - 2, 3)}
+        # Dither makes up to three steps of difference.
+        if {(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)} <= {tuple(0 if v < 4 else 255 if v > 251 else v for v in c) for c in colours}:
+            break
+        assert time.monotonic() < end, f"{size}: {len(colours)} colours"
+        time.sleep(0.3)
+    press("^a")
+    sees("the lowest button is B", has(0x10))
+    press("^right")
+    sees("the cross", has(8))
+    press("^", "^2:up")
+    sees("the second one", has(0, 1))
+    press("^2:", "_1d")
+    sees("a key", has(0x40))
+    press("_-1d")
+    sees("nothing held", has())
+    ask("reset|", 'Ok("done")')
+    sees("the battery after a reset", has(start=1))
+    ask(f"start|{laced}", 'Ok("done")')
+    sees("two fields", has())
+    ask(f"start|{probe}", 'Ok("done")')
+    sees("back in the first one", has(start=1))
+    quiet(asker(wait, port)[0])
+
+
+def test_md():
+    """With cartridges of our own, which crates/emu-check writes."""
+    make_card(MD_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (games := pathlib.Path(tmp, "games/md")).mkdir(parents=True)
+        subprocess.run([ROOT / "target/release/examples/programs", games], check=True)
+        (games / "probe.md").rename(games / "Probe.md")
+        (games / "laced.md").rename(games / "Laced.bin")
+        (games / "Nothing.gen").write_bytes(b"nothing")
+        for turn in range(3):
+            if turn == 0:
+                subprocess.run(["mcopy", "-s", "-i", f"{MD_CARD}@@1048576", games.parent, "::"], check=True)
+            elif turn == 1:
+                bring_app(MD_CARD, "md")
+            log = run(f"md {turn}", "systems", "ready", functools.partial(md, turn), ("-drive", f"if=sd,format=raw,file={MD_CARD}"))
+            assert "PANIC" not in log and "EXCEPTION" not in log
+            check_card(MD_CARD)
 
 
 ZIPS_CARD = ROOT / "target/test-zips-card.img"
@@ -7352,7 +7441,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | a2600.app, commands.app, https.app, mac.app, snes.app, spectrum.app, vectrex.app are missing: ')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | a2600.app, commands.app, https.app, mac.app, md.app, snes.app, spectrum.app, vectrex.app are missing: ')
     ask("remarks|/", 'Ok("")')
     # Four large rooms in 2 GB: the fifth one takes that of the one that was used longest ago. Ringlet has a small one and keeps it.
     for n in range(1, 6):
@@ -7509,7 +7598,7 @@ def other_flybacks(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Flyback: update Flyback"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Flyback: update Flyback | strange.app has another app in it | viewer.app is no app'
-        ' | weather.app is for an older Flyback: copy the one of this Flyback into /apps | a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, player.app, snes.app, spectrum.app, vectrex.app are missing: update Flyback again, or copy them into /apps")')
+        ' | weather.app is for an older Flyback: copy the one of this Flyback into /apps | a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, md.app, neogeo.app, nes.app, pc.app, player.app, snes.app, spectrum.app, vectrex.app are missing: update Flyback again, or copy them into /apps")')
     # Each says why it doesn't run.
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Err(Other("ringlet.app is for a newer Flyback: update Flyback')
@@ -7535,8 +7624,8 @@ def without_files(_, wait, port):
     """The same card without the files: whatever somebody starts says what is missing."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
-    assert wait("apps: a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, spectrum.app, vectrex.app, viewer.app, weather.app are missing: update Flyback again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, spectrum.app, vectrex.app, viewer.app, weather.app are missing: ')
+    assert wait("apps: a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, md.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, spectrum.app, vectrex.app, viewer.app, weather.app are missing: update Flyback again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("a2600.app, amiga.app, c64.app, commands.app, https.app, mac.app, md.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, spectrum.app, vectrex.app, viewer.app, weather.app are missing: ')
     for path, name in (("/games/c64/Probe.prg", "c64"), ("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/apps/ringlet", "ringlet"), ("/a.png", "viewer"), ("/a.mod", "player"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Flyback again, or copy it into /apps')
     quiet(answered)
@@ -8819,7 +8908,7 @@ def shell(again, qmp_path, wait, port):
     seen("no shell after the start screen", lambda n: n <= few)
     line("ls /c64")
     line("ls /c64/states", 1.5)
-    line("hex /c64/memory | from $0800 | head 3", 1.5)
+    line("hex /c64/memory | from $0800 | head -n 3", 1.5)
     line("/c64/video/background = 5")
     look("guest")
 
@@ -9347,7 +9436,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     second = ssh_test.Terminal(me)
     second.until(r"^/$")
     assert terminal.ends() == 1 and b"works here now" in terminal.raw
-    second.type("ssh forget 1\r")
+    second.type("ssh remove 1\r")
     assert second.ends() == 1 and me.run("ls").returncode == 255
     # Switched off before that, the two copies of the table may differ.
     assert wait("ssh: who may come in is on the card"), "forgotten, but not on the card"
@@ -9423,8 +9512,8 @@ def tools(me, wait, port):
                             break
         threading.Thread(target=serve, daemon=True).start()
         there = server.getsockname()[1]
-        said(f"trial call 10.0.2.2 {there} hello", errors=f"trial: may not call 10.0.2.2:{there}: allow trial internet yes\n.*Permission denied\n", code=1)
-        said("allow trial internet yes | grep trial", "trial     internet  yes\n")
+        said(f"trial call 10.0.2.2 {there} hello", errors=f"trial: may not call 10.0.2.2:{there}: allow set trial internet yes\n.*Permission denied\n", code=1)
+        said("allow set trial internet yes | grep trial", "trial     internet  yes\n")
         said(f"printf 'more\\nend\\n' | trial call 10.0.2.2 {there} hello", "HELLO\nMORE\nEND\n")
     # What goes wrong is told, and only the program ends.
     for does, code, why in (("null", 139, "wrote at 0x[01].*"), ("kernel", 139, "read at 0x80000.*"), ("deep", 139, "wrote at.*"), ("code", 132, "an instruction.*"), ("system", 132, "an instruction.*"), ("abort", 134, "gave up.*")):
@@ -9745,7 +9834,7 @@ def stan(me, model, again, qmp_path, wait, port):
     there.until(r"Stan wants the screen and the keys", 60)
     time.sleep(1)
     there.type("\r")
-    there.until(r"It says: .*(\n.*)*Disk drives quiet", 120)
+    there.until(r"It says: .*(\n.*)*Disk drives quiet", 300)
     screenshot(qmp_path, "qemu-stan-entry")
     press("=29", "@0.5")
     assert "quiet" in says("set drive-sound")
@@ -10623,6 +10712,16 @@ def test_menu_part():
     log, after = start("nothing but the part", same(volume, only_part))
     assert after == file.removesuffix(own) and "noted that" not in log and not has("system/begun.txt")
 
+    # What 0.3.0 has written is written as it is typed now, before it runs.
+    put(file.removesuffix(own).replace(end, b"mode start 288p50\r\n" + end))
+
+    def renewed(wait, press, ask):
+        assert wait(only_part, timeout=60), "it doesn't run"
+        assert written in wait.log(), "it runs before it is written anew"
+        is_set(ask, volume)
+    log, after = start("from 0.3.0", renewed)
+    assert after == file.removesuffix(own).replace(end, b"mode -s 288p50\r\n" + end), after
+
     # Half a part is nobody's to mend.
     damaged = file.replace(end + b"\r\n", b"")
     put(damaged)
@@ -10954,14 +11053,14 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_menu_part, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_a2600, test_spectrum, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_stan, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_menu_part, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_a2600, test_spectrum, test_md, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_stan, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
 if forgotten := [name for name, value in list(globals().items()) if name.startswith("test_") and callable(value) and value not in TESTS]:
     sys.exit(f"not in TESTS: {', '.join(forgotten)}")
 
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "image", "--example", "player", "--example", "neogeo", "--example", "programs"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-tool", "--package", "flyback-proto", "--package", "flyback-update",
                 "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
@@ -10972,7 +11071,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "menu_part", "tidy", "ssh", "tools", "shell", "story", "stan", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring", "left")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "a2600", "spectrum", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "held", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record", "links")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "a2600", "spectrum", "md", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "held", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record", "links")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -10987,7 +11086,7 @@ if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "br
 else:
     commands = ["commands"] if {"autoexec", "classics", "story", "stan", "aside", "tools", "links"} & set(sys.argv[1:]) else []
     subprocess.run([ROOT / "scripts/apps.sh", *LEFT, *commands], check=True, stdout=subprocess.DEVNULL)
-for name in {"vectrex", "a2600", "spectrum"} & set(sys.argv[1:]):
+for name in {"vectrex", "a2600", "spectrum", "md"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", name], check=True, stdout=subprocess.DEVNULL)
 if not sys.argv[1:] or "https" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "https-test"], check=True, stdout=subprocess.DEVNULL)

@@ -10,6 +10,7 @@ extern crate alloc;
 pub mod amiga;
 pub mod ipf;
 pub mod mac;
+pub mod megadrive;
 pub mod neogeo;
 pub mod snes;
 pub mod songs;
@@ -69,7 +70,7 @@ const JPEG: &[u8] = include_bytes!("../../pictures/tests/files/progressive.jpg")
 
 pub const EXPECTED: &str = include_str!("../expected.txt");
 type Scenario = (&'static str, fn() -> u64);
-pub const SCENARIOS: [Scenario; 11] = [
+pub const SCENARIOS: [Scenario; 12] = [
     ("heavy", heavy),
     ("ntsc", ntsc),
     ("sid-6581", || sid(SidModel::Mos6581)),
@@ -81,6 +82,7 @@ pub const SCENARIOS: [Scenario; 11] = [
     ("snes", snes_scenes),
     ("a2600", a2600),
     ("spectrum", zx),
+    ("megadrive", mega),
 ];
 
 /// The hash in expected.txt.
@@ -159,6 +161,7 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         System::A2600 => vec![("probe.a26", A2600_PROBE.to_vec()), ("paddles.bin", include_bytes!("../../a2600/programs/paddles.bin").to_vec()), ("heavy.a26", A2600_HEAVY.to_vec())],
         // Without a file, too. The tapes are loaded first, the second one by a loader of its own.
         System::Spectrum => vec![("", Vec::new()), ("probe.tap", spectrum::tap(spectrum::PROBE)), ("fast (128K).tzx", spectrum::fast_tape(spectrum::PROBE)), ("probe.sna", spectrum::sna(spectrum::PROBE)), ("heavy.z80", spectrum::z80(Model::K128, spectrum::HEAVY))],
+        System::MegaDrive => vec![("probe.md", megadrive::probe(b"E  ", false)), ("laced.bin", megadrive::probe(b"U  ", true)), ("heavy.md", megadrive::heavy(b"U  "))],
         System::Story => Vec::new(),
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
         _ => Vec::new(),
@@ -325,6 +328,10 @@ fn a2600() -> u64 {
 /// Both machines, tapes of both kinds, and as much as there can be.
 fn zx() -> u64 {
     samples(System::Spectrum).iter().fold(0, |all: u64, (name, data)| all.rotate_left(1) ^ emulator(System::Spectrum, name, data, 60, false))
+}
+
+fn mega() -> u64 {
+    samples(System::MegaDrive).iter().fold(0, |all: u64, (name, data)| all.rotate_left(1) ^ emulator(System::MegaDrive, name, data, 60, false))
 }
 
 fn snes_scenes() -> u64 {

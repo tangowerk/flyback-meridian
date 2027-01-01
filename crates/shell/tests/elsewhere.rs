@@ -203,7 +203,8 @@ fn letting_in() {
     d.run("ssh on");
     assert!(d.world.door.is_open());
     assert!(d.run("ssh remove 2").contains("nobody like this"));
-    assert_eq!(d.run("ssh forget 1"), "me@pc can't come in any more.");
+    assert!(d.run("ssh forget 1").contains("goes with ssh remove") && d.world.door.known.len() == 1);
+    assert_eq!(d.run("ssh remove 1"), "me@pc can't come in any more.");
     // Whoever stops it closes the door.
     d.shell.text("ssh pair\n");
     (0..100).for_each(|_| d.turn());

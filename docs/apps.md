@@ -81,7 +81,7 @@ letters.
 | `DATA` | data that the app has brought: `flyback app build --data FILE`, of any size, read in pieces |
 
 An app sees its own folder and the file that somebody has given it, to read it and to write to it. For everything else Flyback asks the person in front of the TV set, once, and keeps the
-answer. `allow` in the shell shows what each app may, and `allow hello files no` changes it; *What apps may do* in the menu is the same. In the window the question comes in the terminal
+answer. `allow` in the shell shows what each app may, and `allow set hello files no` changes it; *What apps may do* in the menu is the same. In the window the question comes in the terminal
 (`--yes` answers it), and `target/card` plays the card.
 
 - With `uses: files` allowed it also sees what lies beside the given file, as far as it opens such files, and all of the card and of USB disks. Never the folders of other apps, states of

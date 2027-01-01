@@ -135,7 +135,11 @@ const LARGE: usize = 600 << 10;
 
 /// What is to be seen, in words, and what isn't.
 pub async fn sees(ctx: &Ctx) -> Res<Seen> {
-    let Sight { now, pixels, width, rows } = looks(ctx).await?;
+    looks(ctx).await.map(says)
+}
+
+fn says(seen: Sight) -> Seen {
+    let Sight { now, pixels, width, rows } = seen;
     let front = now.games.iter().find(|g| g.front);
     let name = front.map_or("a program", |g| g.title.as_str());
     let mut lines = Vec::from([match now.scene {
@@ -160,7 +164,7 @@ pub async fn sees(ctx: &Ctx) -> Res<Seen> {
     }
     let is_painted = now.scene != Scene::Shell && !now.menu || rows.is_empty();
     let picture = is_painted.then(|| base64(&png(&pixels, width, (1, 1)))).filter(|p| p.len() < LARGE);
-    Ok(Seen { words: lines, picture })
+    Seen { words: lines, picture }
 }
 
 /// `screen [-w seconds]`
@@ -228,74 +232,74 @@ fn number(text: &str) -> Option<i32> {
 }
 
 /// A key of the menu, some times, and what is there then.
-async fn taps(ctx: &Ctx, key: &str, times: usize, before: &[Row]) -> Res<Vec<Row>> {
+async fn taps(ctx: &Ctx, key: &str, times: usize, before: &[Row]) -> Res<Sight> {
     let script = Script::press(&alloc::vec![key.to_string(); times], Board::Of(Layout::Us), How::Tap(TAP.0, TAP.1))?;
     for part in script.parts() {
         put(ctx, Ask::Act(part.to_vec())).await?;
     }
     // The page may need a moment to be drawn.
-    for _ in 0..2 {
+    for is_last in [false, true] {
         rests(ctx, 150, 1000).await?;
         let seen = looks(ctx).await?;
         if !seen.now.menu {
-            return Err("the page of the menu is gone".into());
+            break;
         }
-        if seen.rows != before {
-            return Ok(seen.rows);
+        if is_last || seen.rows != before {
+            return Ok(seen);
         }
     }
-    Ok(before.to_vec())
+    Err("the page of the menu is gone".into())
 }
 
 /// On a page of the menu nobody types. The mark goes to the entry of this name, or the one that is marked gets this value: with nothing but arrows, and if it has no such value
 /// it keeps the one it had.
-async fn chooses(ctx: &Ctx, name: &str) -> Res<String> {
-    let mut rows = looks(ctx).await?.rows;
-    if entry(&rows, name).is_some() {
+async fn chooses(ctx: &Ctx, name: &str) -> Res<(String, Sight)> {
+    let mut seen = looks(ctx).await?;
+    if entry(&seen.rows, name).is_some() {
         for round in 0..ROUNDS {
-            let Some(at) = entry(&rows, name) else { break };
-            let (key, far) = match mark(&rows) {
-                Some(now) if now == at => return Ok(format!("The mark is on: {}", rows[at].text)),
+            let Some(at) = entry(&seen.rows, name) else { break };
+            let (key, far) = match mark(&seen.rows) {
+                Some(now) if now == at => return Ok((format!("The mark is on: {}", seen.rows[at].text), seen)),
                 Some(now) => (if now > at { "up" } else { "down" }, now.abs_diff(at)),
                 None => ("down", 1),
             };
             // Lines that are no entries may stand between them.
-            rows = taps(ctx, key, if round == 0 { far.min(FAR) } else { 1 }, &rows).await?;
+            seen = taps(ctx, key, if round == 0 { far.min(FAR) } else { 1 }, &seen.rows).await?;
         }
         return Err(format!("the mark doesn't get to {name}"));
     }
-    let entries = rows.iter().filter(|r| !r.marked || parts(r).0.chars().count() > 1).map(|r| parts(r).0).collect::<Vec<_>>().join(", ");
+    let entries = seen.rows.iter().filter(|r| !r.marked || parts(r).0.chars().count() > 1).map(|r| parts(r).0).collect::<Vec<_>>().join(", ");
     let value = |rows: &[Row]| mark(rows).map(|i| parts(&rows[i])).filter(|p| !p.1.is_empty()).map(|(of, value)| (of.to_string(), value.to_string()));
-    let Some((of, first)) = value(&rows) else { return Err(format!("nothing here is called {name}. On this page: {entries}")) };
+    let Some((of, first)) = value(&seen.rows) else { return Err(format!("nothing here is called {name}. On this page: {entries}")) };
     let fits = |value: &str| is_same(value, name) || number(name).is_some_and(|n| number(value) == Some(n));
     if fits(&first) {
-        return Ok(format!("{of} is {first} already"));
+        return Ok((format!("{of} is {first} already"), seen));
     }
     // The volume would go all the way up for a word that it never has.
     if number(name).is_some() != number(&first).is_some() {
         return Err(format!("nothing here is called {name}, and {of} has {first}. On this page: {entries}"));
     }
     let (on, back) = if number(name).zip(number(&first)).is_some_and(|(to, from)| to < from) { ("left", "right") } else { ("right", "left") };
-    let mut seen = Vec::from([first]);
-    while seen.len() < VALUES {
-        rows = taps(ctx, on, 1, &rows).await?;
-        match value(&rows).filter(|v| v.0 == of) {
-            Some((_, new)) if fits(&new) => return Ok(format!("{of} is {new} now")),
+    let mut tried = Vec::from([first]);
+    while tried.len() < VALUES {
+        seen = taps(ctx, on, 1, &seen.rows).await?;
+        match value(&seen.rows).filter(|v| v.0 == of) {
+            Some((_, new)) if fits(&new) => return Ok((format!("{of} is {new} now"), seen)),
             // Once around, or at the end.
-            Some((_, new)) if seen.contains(&new) => {
-                if new == seen[0] {
-                    return Err(format!("{of} has no {name}, only: {}. And nothing else here is called so: {entries}", seen.join(", ")));
+            Some((_, new)) if tried.contains(&new) => {
+                if new == tried[0] {
+                    return Err(format!("{of} has no {name}, only: {}. And nothing else here is called so: {entries}", tried.join(", ")));
                 }
                 break;
             }
-            Some((_, new)) => seen.push(new),
+            Some((_, new)) => tried.push(new),
             None => break,
         }
     }
-    if seen.len() > 1 {
-        taps(ctx, back, seen.len() - 1, &rows).await?;
+    if tried.len() > 1 {
+        taps(ctx, back, tried.len() - 1, &seen.rows).await?;
     }
-    Err(format!("{of} has no {name}, only: {}. And nothing else here is called so: {entries}", seen.join(", ")))
+    Err(format!("{of} has no {name}, only: {}. And nothing else here is called so: {entries}", tried.join(", ")))
 }
 
 async fn done(ctx: &Ctx, flags: &Flags, words: &[String]) -> Res<Vec<String>> {
@@ -313,7 +317,6 @@ async fn done(ctx: &Ctx, flags: &Flags, words: &[String]) -> Res<Vec<String>> {
         _ => Board::Of(Layout::of(now.keyboard)),
     };
     let is_plain = value('p').or(value('2')).or(value('m')).is_none();
-    let mut told = None;
     let script = if value('p').is_some() || value('2').is_some() {
         let player = value('2').is_some() as u8;
         let mut script = Script::default();
@@ -341,8 +344,8 @@ async fn done(ctx: &Ctx, flags: &Flags, words: &[String]) -> Res<Vec<String>> {
         match Script::press(words, board, How::Tap(held.unwrap_or(TAP.0), TAP.1)) {
             Ok(script) if value('t').is_none() => script,
             _ if now.menu && is_plain => {
-                told = Some(chooses(ctx, &words.join(" ")).await?);
-                Script::default()
+                let (told, seen) = chooses(ctx, &words.join(" ")).await?;
+                return Ok(core::iter::once(told).chain(says(seen).words).collect());
             }
             other => other?,
         }
@@ -351,10 +354,8 @@ async fn done(ctx: &Ctx, flags: &Flags, words: &[String]) -> Res<Vec<String>> {
         put(ctx, Ask::Act(part.to_vec())).await?;
     }
     // What came of it he wants to know anyway.
-    if told.is_none() {
-        rests(ctx, 300, 2000).await?;
-    }
-    sees(ctx).await.map(|seen| told.into_iter().chain(seen.words).collect())
+    rests(ctx, 300, 2000).await?;
+    sees(ctx).await.map(|seen| seen.words)
 }
 
 /// What was just started may need a moment until it is there.

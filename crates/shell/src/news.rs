@@ -8,6 +8,7 @@ use crate::{
     cable::Cable,
     commands::none,
     errand::{Favour, favour},
+    fit::{self, end as cut},
     links::{self, MOST_LINKS},
     net::SECOND,
     notes::{self, Settings},
@@ -343,10 +344,6 @@ struct App {
 
 fn len(text: &str) -> usize {
     text.chars().count()
-}
-
-fn cut(text: &str, most: usize) -> String {
-    if len(text) <= most { text.into() } else { text.chars().take(most.saturating_sub(1)).chain(['…']).collect() }
 }
 
 fn pad(text: &str, width: usize) -> String {
@@ -966,11 +963,16 @@ async fn words(ctx: &Ctx, set: Settings, words: Vec<String>, find: bool) -> Res<
         (Some(group), None) => Want::Heads(group),
         (Some(group), Some(n)) => Want::Article(group, n),
     };
+    let most = ctx.width().unwrap_or(usize::MAX);
     Ok(Work::on(async move |tap: Tap| {
         let mut server = None;
         let rows = match ask(&own, &mut server, &set, "", &want).await? {
-            Got::Groups(all) => all.iter().map(|g| format!("{:>8}  {}", g.count, g.name)).collect(),
-            Got::Heads(_, heads) => heads.iter().map(|h| format!("{}  {}  {}", h.number, pad(&h.from, 20), h.subject)).collect(),
+            Got::Groups(all) => all.iter().map(|g| format!("{:>8}  {}", g.count, fit::middle(&g.name, most.saturating_sub(10)))).collect(),
+            Got::Heads(_, heads) => heads.iter().map(|h| {
+                // On a narrow screen who has written it is less than what about.
+                let from = if most < 60 { 10 } else { 20 };
+                fit::end(&format!("{}  {}  {}", h.number, pad(&h.from, from), h.subject), most)
+            }).collect(),
             Got::Article(raw) => {
                 let m = Message::read(&raw);
                 let head = ["from", "date", "subject"].map(|n| format!("{}{}: {}", n[..1].to_uppercase(), &n[1..], m.header(n)));

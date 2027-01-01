@@ -66,7 +66,7 @@ fn a_network_is_joined_and_kept() {
     assert!(d.run("ip").contains("link     Wi-Fi"), "{}", d.last());
 
     assert!(d.run("wifi remove Harbour").contains("Harbour isn't kept"));
-    assert_eq!(d.run("wifi forget Light House"), "Light House is forgotten");
+    assert_eq!(d.run("wifi remove Light House"), "Light House is forgotten");
     assert!(d.world.door.wifi.kept.is_empty() && d.world.door.wifi.tune.take() == Some(Tune::Leave));
     assert_eq!((d.run("wifi off"), d.world.values["wifi"].value), ("Wi-Fi is off".into(), 0));
 }
@@ -134,7 +134,7 @@ fn what_does_not_work_is_said() {
     d.world.door.wifi.state = "needs a file from the maker of the radio's chip: x, see help wifi".into();
     d.settle();
     assert!(d.last().contains("wifi: Wi-Fi needs a file"), "{}", d.last());
-    assert!(d.run("wifi remove").contains("wifi [on|off|scan|join [name]|remove name]"), "{}", d.last());
+    assert!(d.run("wifi remove").contains("| join [name] | remove name"), "{}", d.last());
 }
 
 /// The files of the chip came after somebody had switched it on: then `wifi on` looks for them once more.

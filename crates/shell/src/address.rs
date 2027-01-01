@@ -2,6 +2,7 @@
 
 use crate::{
     commands::{none, say, say_all},
+    fit,
     parse::Word,
     streams::Input,
     table::how_to,
@@ -101,7 +102,7 @@ async fn show(ctx: &Ctx) -> Vec<String> {
                 None => continue,
             },
         };
-        lines.push(format!("{:9}{value}", if what == "left" { "" } else { what }));
+        lines.extend(fit::hanging(ctx, format!("{:9}{value}", if what == "left" { "" } else { what }), 9));
     }
     lines
 }

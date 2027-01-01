@@ -2,6 +2,7 @@
 
 use crate::{
     commands::{say, say_all},
+    fit::{self, Column},
     more::made,
     path,
     streams::{Fixed, Input},
@@ -28,14 +29,16 @@ pub fn tree(ctx: &Ctx, starts: Vec<Found>, how: Tree) -> Input {
             all.retain(|e| (how.all || !path::is_aside(folder, &e.name)) && (!how.folders || e.kind == Kind::Folder));
             all
         };
+        // A name that goes on below itself would look like a branch. In the deepest folders some letters have to do.
+        let cut = |name: &str, front: usize| fit::middle(name, ctx.width().map_or(usize::MAX, |room| room.saturating_sub(front).max(6)));
         let (mut folders, mut files) = (0, 0);
         for start in starts {
             if !start.is_folder() {
                 files += 1;
-                mouth.line(&start.entry.name).await;
+                mouth.line(&cut(&start.entry.name, 0)).await;
                 continue;
             }
-            mouth.line(&start.entry.name).await;
+            mouth.line(&cut(&start.entry.name, 0)).await;
             folders += 1;
             let mut walk = Walk::new();
             // Of each folder: its path, and what stands in front of its names.
@@ -44,7 +47,7 @@ pub fn tree(ctx: &Ctx, starts: Vec<Found>, how: Tree) -> Input {
                 let Way::To((folder, front), entry) = way else { continue };
                 let (place, front) = (path::join(folder, &entry.name), front.clone());
                 let last = walk.is_last();
-                mouth.line(&format!("{front}{}{}", if last { "└── " } else { "├── " }, entry.name)).await;
+                mouth.line(&format!("{front}{}{}", if last { "└── " } else { "├── " }, cut(&entry.name, 4 * walk.depth()))).await;
                 if entry.kind != Kind::Folder {
                     files += 1;
                     continue;
@@ -101,7 +104,7 @@ fn formatted(format: &str, name: &str, f: &Found, zone: Zone) -> Res<String> {
 
 pub async fn stat(ctx: &Ctx, all: Vec<Found>, format: Option<&str>) -> Res<Input> {
     let zone = ctx.now(|w| w.zone()).await;
-    let format = format.map(String::from);
+    let (format, ctx) = (format.map(String::from), ctx.clone());
     Ok(made(move |mouth| async move {
         for f in all {
             if let Some(format) = &format {
@@ -109,7 +112,11 @@ pub async fn stat(ctx: &Ctx, all: Vec<Found>, format: Option<&str>) -> Res<Input
                 continue;
             }
             let time = if f.entry.time == 0 { "unknown".into() } else { when::date("%F %T %z", f.entry.time, zone)? };
-            mouth.line(&format!("  File: {}\n  Size: {}\n  Type: {}\nModify: {time}", f.entry.name, f.entry.size, kind(&f.entry))).await;
+            // Here the whole name is to be seen.
+            for line in fit::hanging(&ctx, format!("  File: {}", f.entry.name), 8) {
+                mouth.line(&line).await;
+            }
+            mouth.line(&format!("  Size: {}\n  Type: {}\nModify: {time}", f.entry.size, kind(&f.entry))).await;
         }
         Ok(())
     }))
@@ -179,7 +186,10 @@ fn content(name: &str, size: u64, start: &[u8]) -> String {
 }
 
 pub async fn file(ctx: &Ctx, all: Vec<Found>, brief: bool) -> Res<Input> {
-    let width = all.iter().map(|f| f.entry.name.chars().count()).max().unwrap_or(0) + 2;
+    let longest = all.iter().map(|f| f.entry.name.chars().count() + 1).max().unwrap_or(0);
+    // What is in them isn't known yet: the longest that is often said, and a name that can be told from others.
+    let widths = fit::widths(&[Column::Name, Column::Words], &[longest, 30], 1, ctx.width().unwrap_or(usize::MAX), 17);
+    let most = ctx.width().map_or(usize::MAX, |room| room.saturating_sub(widths[0] + 1));
     let ctx = ctx.clone();
     Ok(made(move |mouth| async move {
         for f in all {
@@ -195,7 +205,8 @@ pub async fn file(ctx: &Ctx, all: Vec<Found>, brief: bool) -> Res<Input> {
                     }
                 },
             };
-            mouth.line(&if brief { what } else { format!("{:<width$}{what}", format!("{}:", f.entry.name)) }).await;
+            let name = fit::middle(&f.entry.name, widths[0].saturating_sub(1)) + ":";
+            mouth.line(&if brief { what } else { format!("{name:<0$} {1}", widths[0], fit::end(&what, most)) }).await;
         }
         Ok(())
     }))
@@ -208,12 +219,11 @@ pub async fn free(ctx: &Ctx, unit: Option<char>) -> Input {
         Some('m') => format!("{}", n >> 20),
         _ => text::size(n),
     };
-    let row = |name: &str, [all, used, free]: [String; 3]| format!("{name:<7}{all:>9}{used:>9}{free:>9}");
-    let mut lines = vec![row("", ["total", "used", "free"].map(String::from))];
-    for (name, used, all) in ctx.now(|w| w.memory()).await {
-        lines.push(row(&format!("{name}:"), [all, used, all.saturating_sub(used)].map(size)));
-    }
-    say_all(lines)
+    let mut rows = vec![(String::new(), ["total", "used", "free"].map(String::from))];
+    rows.extend(ctx.now(|w| w.memory()).await.into_iter().map(|(name, used, all)| (format!("{name}:"), [all, used, all.saturating_sub(used)].map(size))));
+    // Bytes of a large Pi have ten digits.
+    let width = rows.iter().flat_map(|r| &r.1).map(|n| n.len() + 1).max().unwrap_or(0).max(9);
+    say_all(rows.into_iter().map(|(name, [all, used, free])| format!("{name:<7}{all:>width$}{used:>width$}{free:>width$}")))
 }
 
 /// `18:03:11 up 2:07`

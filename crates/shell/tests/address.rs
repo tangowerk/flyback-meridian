@@ -114,7 +114,7 @@ fn another_address() {
     assert_eq!(d.run("ip set 192.168.7.50/24 192.168.7.1 9.9.9.9"), trial);
     let fixed = Fixed { address: [192, 168, 7, 50].into(), prefix: 24, router: Some(ROUTER), names: vec![[9, 9, 9, 9].into()] };
     assert_eq!((d.world.door.wired.fixed.as_ref(), &d.world.door.wired.kept), (Some(&fixed), &Kept::default()));
-    assert!(d.run("ip").contains("from     fixed\n         on trial: 120 s, then the one from the network is back. ip keep keeps it\n"), "{}", d.last());
+    assert!(d.run("ip | cat").contains("from     fixed\n         on trial: 120 s, then the one from the network is back. ip keep keeps it\n"), "{}", d.last());
     assert_eq!(d.run("ip keep"), "Kept: 192.168.7.50/24");
     assert_eq!((d.world.door.wired.kept.fixed.as_ref(), &d.world.door.wired.trial), (Some(&fixed), &None));
     assert_eq!(d.run("ip get from; ip keep; ip back; ip renew"), "fixed\nip: nothing is on trial\nip: nothing is on trial. ip dhcp takes the address from the network again\nip: the address is fixed. ip dhcp takes one from the network");

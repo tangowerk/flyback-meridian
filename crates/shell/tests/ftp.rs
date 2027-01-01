@@ -32,7 +32,7 @@ fn in_one_line() {
     let said = run(&mut d, &format!("ftp {at}/pub/big.bin"));
     assert!(said.starts_with("big.bin, 0.9M, ") && said.ends_with("/s"), "{said}");
     assert!(d.world.nodes["/home/big.bin"].data == big());
-    assert_eq!(run(&mut d, &format!("ftp -qo - {at}/readme.txt | tr '\\r' x | head 1")), "hellox");
+    assert_eq!(run(&mut d, &format!("ftp -qo - {at}/readme.txt | tr '\\r' x | head -n 1")), "hellox");
     assert_eq!(run(&mut d, &format!("curl -s {at}/pub/one.txt {at}/pub/two.txt | tr -d '\\r'")), "1\n2");
     assert_eq!(run(&mut d, &format!("curl -s {at}/pub/ | grep one")), "one.txt");
     assert_eq!(run(&mut d, &format!("wget -q '{at}/pub/a%20b.txt'; cat 'a b.txt'")), "spaces");

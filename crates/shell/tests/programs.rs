@@ -214,11 +214,11 @@ fn everything_else_is_asked() {
     assert!(d.last().contains("wants to read"), "{}", d.last());
     d.shell.press_key(Key::Ctrl('c'), false, true, false);
     settle(&mut d);
-    assert!(d.run("allow t no").contains("t         files     no"));
+    assert!(d.run("allow set t no").contains("t         files     no"));
     assert_eq!(d.run("t"), "read: 13\nnew");
     // Also when its file is gone.
-    assert_eq!(d.run("rm -f bin/t; allow t ask"), "1 removed\nNo app wants the internet or your files.");
-    assert!(d.run("allow nothing yes").contains("there is no app or program nothing"));
+    assert_eq!(d.run("rm -f bin/t; allow set t ask"), "1 removed\nNo app wants the internet or your files.");
+    assert!(d.run("allow set nothing yes").contains("there is no app or program nothing"));
 }
 
 /// The program chooses the name: however long it is, the question is there as a whole.
@@ -235,7 +235,7 @@ fn a_question_stays_in_sight() {
 fn some_places_are_shut() {
     for path in ["/system/x", "/home/bin/evil", "/home/bin./evil", "/Home/AUTOEXEC.SH ", "/home/autoexec.sh", "/saves/x", "/home/apps/notes/x"] {
         let mut d = desk(&[("t", "save $1 x\nout end")]);
-        let said = d.run(&format!("allow t yes; t '{path}'"));
+        let said = d.run(&format!("allow set t yes; t '{path}'"));
         assert!(said.contains("no program may write there\nsave: 13\nend"), "{said}");
         assert!(!d.world.has(path) && !d.world.nodes.keys().any(|n| n.contains("evil")));
     }
@@ -259,7 +259,7 @@ fn some_places_are_shut() {
         d.world.put(short, Kind::File, b"mine");
         d.world.nodes.get_mut(short).unwrap().name = name.into();
     }
-    assert!(d.run("allow t yes; t /home/AUTOEX~1.SH").contains("no program may write there\nsave: 13\nend"), "{}", d.last());
+    assert!(d.run("allow set t yes; t /home/AUTOEX~1.SH").contains("no program may write there\nsave: 13\nend"), "{}", d.last());
     assert_eq!((d.run("t /home/letter~1.txt"), d.world.data("/home/autoex~1.sh"), d.world.data("/home/letter~1.txt")), ("end".into(), "mine".into(), "x".into()));
 }
 
@@ -352,7 +352,7 @@ fn it_calls() {
     let does = format!("call 198.18.0.1 {port}\nsend hello\\n\ncame\nsend bye\\n\ncame\ncame\nsend late\nhang\nsend x");
     // One at home a person has to name; nobody else is asked for that.
     let mut d = online(&does);
-    assert!(d.run("allow t internet yes").contains("t         internet  yes"));
+    assert!(d.run("allow set t internet yes").contains("t         internet  yes"));
     assert!(d.run("t").starts_with("t: 198.18.0.1:"), "{}", d.last());
     assert!(d.last().contains("is at home: name it on the command line\ncall: 13"), "{}", d.last());
     assert_eq!(run_out(&mut d, "t 198.18.0.1"), "line 1\n(1 HELLO)\n(1 BYE)\n(1 end)\nsend: 32\nsend: 9");
@@ -367,11 +367,11 @@ fn it_calls() {
     settle(&mut d);
     assert!(d.last().contains("(1 HELLO)\n(1 BYE)"), "{}", d.last());
     assert!(!d.run("allow").contains("files"));
-    assert!(d.run("allow t no").contains("t         internet  no"));
+    assert!(d.run("allow set t no").contains("t         internet  no"));
     assert!(d.run("t").starts_with("call: 13"), "{}", d.last());
     // Nobody there, no TLS, and mail.
     let mut d = online("call 8.8.8.8 1\nsecure 8.8.8.60 443\ncall 8.8.8.8 25");
-    d.run("allow t yes");
+    d.run("allow set t yes");
     assert_eq!(d.run("t"), "t: 8.8.8.8:1: nobody listens there\ncall: 111\nt: 8.8.8.60:443: its certificate has expired\nsecure: 111\nt: 8.8.8.8:25: no program may send mail\ncall: 13");
 }
 
@@ -379,7 +379,7 @@ fn it_calls() {
 fn it_hears_keys_and_a_line() {
     let port = server();
     let mut d = online(&format!("raw\ncall 8.8.8.8 {port}\nsend one\\n\nkeys\nkeys\nkeys 50000\nsend two\\n\nkeys\nout end\nkey"));
-    d.run("allow t yes");
+    d.run("allow set t yes");
     d.shell.text("t\n");
     until(&mut d, "(1 ONE)");
     let s = screen(&d).unwrap();
@@ -393,7 +393,7 @@ fn it_hears_keys_and_a_line() {
     assert!(d.world.tools.is_empty());
     // What comes on the line while the pipe has something, too, isn't lost, whichever is first.
     let mut d = online(&format!("call 8.8.8.8 {port}\n{}send bye\\n\n{}", "send hello\\n\nkeys\nkeys\n".repeat(100), "came\n".repeat(100)));
-    d.run("allow t yes");
+    d.run("allow set t yes");
     d.shell.text("for i in $(seq 150); do sleep 0.00$((i % 7)); echo $i; done | t; echo over\n");
     for _ in 0..500 {
         settle(&mut d);
@@ -405,7 +405,7 @@ fn it_hears_keys_and_a_line() {
     assert_eq!((d.last().matches("HELLO").count(), d.last().matches("BYE").count()), (100, 1), "{}", d.last());
     // Nor does it take away the question of F9.
     let mut d = online(&format!("raw\ncall 8.8.8.8 {port}\nsend slow\\n\nkeys\nkey"));
-    d.run("allow t yes");
+    d.run("allow set t yes");
     d.shell.text("t\n");
     settle(&mut d);
     d.shell.press_key(Key::F(9), false, false, false);

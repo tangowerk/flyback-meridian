@@ -1,6 +1,6 @@
 # Games
 
-Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, an Atari 2600, a ZX Spectrum, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
+Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, a Mega Drive, an Atari 2600, a ZX Spectrum, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
 
 ## Where they go
 
@@ -10,6 +10,7 @@ Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, an Atar
 | `games/amiga` | ADF (also extended ones), SCP, IPF, HDF | `roms/amiga`: Kickstart 1.3, for example as `kick13.rom` |
 | `games/nes` | NES | none |
 | `games/snes` | SFC, SMC | none |
+| `games/md` | MD, GEN, SMD, BIN | none |
 | `games/a2600` | A26, BIN | none |
 | `games/spectrum` | TAP, TZX, Z80, SNA | `roms/spectrum`: `48.rom`, and `128.rom` for games of the 128K |
 | `games/neogeo` | a .zip for each game, as MAME has them | `roms/neogeo/neogeo.zip` |
@@ -40,6 +41,7 @@ Machines that were all alike are to be exact to the clock. Of those that were so
 |---|---|
 | C64, Amiga 500, NES, Vectrex, Atari 2600, ZX Spectrum | Cycle by cycle. Processor, picture and sound meet at the moment they did in the real one, so effects that depend on single cycles work. |
 | Super Nintendo | Both processors, the bus and the sound cycle by cycle. The picture is drawn up to the dot where the beam is before a register changes, so what a game changes within a line is seen there; what the chips fetch while they draw has no times of its own. |
+| Mega Drive | Both processors and their buses by clocks, and the picture by the places in a line at which its chip gets to its memory: when a write has to wait, how long a transfer takes and where on a line a colour changes come from that. How long the two processors wait for each other is counted in whole accesses, not measured at the clock. |
 | Neo Geo | By lines: each is drawn at once when it begins, and the two processors take turns. That is less exact. Whether a Pi 4 can do it cycle by cycle isn't known yet. |
 | PC, Macintosh | Not by cycles. The number of instructions is the clock, and timers, picture and sound follow it. Speed doesn't match any one model. |
 
@@ -86,7 +88,7 @@ beginning. There are eight more places for states of your own (in the menu, or w
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
 Super+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
-where the keys are let go. The C64 remembers minutes, an Amiga, a Neo Geo and a Super Nintendo about a minute, a Vectrex 40 seconds or more, an Atari 2600 and a ZX Spectrum minutes; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
+where the keys are let go. The C64 remembers minutes, an Amiga, a Neo Geo, a Super Nintendo and a Mega Drive about a minute, a Vectrex 40 seconds or more, an Atari 2600 and a ZX Spectrum minutes; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
 forward faster than time; Super+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 If an emulator crashes or hangs (it has five seconds to answer), Flyback ends it and tells why in the shell; Enter starts the game again from its last state.
@@ -107,7 +109,7 @@ one field later (20 ms). With fast forward and back only one half is shown, each
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
 last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [lag.md](lag.md) has the numbers, and how to measure them.
 
-*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES, the Super Nintendo, the Atari 2600, the ZX Spectrum, the Neo Geo or the Vectrex answer sooner: the picture shown is the one that will be there one or two
+*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES, the Super Nintendo, the Mega Drive, the Atari 2600, the ZX Spectrum, the Neo Geo or the Vectrex answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
 disks are those of the game itself, which doesn't notice. It is off until somebody wants it, for this game or, one row below, for all games of the system, and it holds at once. It is work: if a
 game leaves no time for it, the screen says so, and it stays off until the next start. While a PC records there is none.
@@ -115,7 +117,7 @@ game leaves no time for it, the screen says so, and it stays off until the next 
 ## Settings
 
 Some systems can be set for each game alone: *Settings* on the game's page, or `option` in the shell (`option floppy fast`, `option chips ecs`). It holds from the next `reset` on
-and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk 2 2` puts the second disk into the second one, `disk none 2` takes it out.
+and is kept beside the game's states. For the music player and the pictures it is one setting for all files, and what is changed within them is kept as well. An Amiga with `option drives 2` has two drives: `disk -d 2 2` puts the second disk into the second one, `disk -d 2 -e` takes it out.
 
 ## Sound of the drives
 
@@ -158,7 +160,7 @@ An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Settings..
 In an Amiga the keys with the window are the Amiga keys, but for Flyback's own hotkeys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
 On a keyboard without a right one the menu key does it, pressed last.
 
-A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
+A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk -s 20M work.hdf` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
 long as nothing is on the hard disk, up to eight can be changed with `disk`. Under Workbench 1.3 `format drive dh0: name Work` in the CLI makes it ready. Unlike a disk the image itself is written. A state brings back the hard
 disk of its time, too, as long as less than about 4 MB were written since then; an older one can't be loaded any more, and what was written after a state is gone when you go back to it.
 
@@ -198,12 +200,37 @@ A Quadra 800, the fastest Macintosh with a processor of the 68k family: 68040 wi
 `apps/mac.app`, and needs a Pi with 2 GB or more. Its ROM (1 MB, the one that begins with `F1ACAD13`) goes into `roms/mac`; neither that nor a system is included. System 7.1 to Mac OS 8.1 run on this machine.
 
 What is started is the image of its hard disk in `games/mac`: one of a whole disk, not of a single volume. The images of CDs beside it, up to four, are on the desktop as soon as that is there; so a game's CD goes into the same
-folder. To put a system on an empty image (`mkdisk /games/mac/disk.img 500M` makes one), have the system's CD as the first by its name beside it: as long as nothing is on the disk it starts from the CD. There *Drive Setup* or
+folder. To put a system on an empty image (`mkdisk -s 500M /games/mac/disk.img` makes one), have the system's CD as the first by its name beside it: as long as nothing is on the disk it starts from the CD. There *Drive Setup* or
 *HD SC Setup* prepares the disk. With the setting `start` at `cd` it does so later, too. The image of a CD can also be started by itself, if it has a system; the CD of a game says which disk to start instead. What the machine writes is written to the image, and states bring back the disk of their time as
 with a PC. With `memory` at `64m` there may be no state once programs have filled more than about 35 MB; `32m`, the usual one, always has one.
 
 The key with the window is Command (but for Flyback's own hotkeys), as is the right Ctrl, and Alt is Option. Ctrl+Alt+Del is the switch at the back of the machine: choose *Shut Down* or *Restart* under *Special* instead whenever you can. *Settings*: `memory`, `speed`
 (`full` is about that of a Quadra 800, `double` the usual one; `half` and `quarter` for programs that are as fast as the processor), `start`, and `picture` (`soft`: lines that are one point high flicker less on a TV set).
+
+## The Mega Drive
+
+Called Genesis in America. It is a file of its own, `apps/md.app` on the card: the image has it, and updates bring it. It needs no ROM. Games go into `games/md`, as MD, GEN, SMD or BIN files; other things end in MD and BIN, too, so files with these are only games in that folder.
+
+The signal over SCART has the console's own lines and rate: 59.92 pictures a second for Japan and America, 49.70 for Europe. Games change between 320 and 256 dots, some of them within a picture. Both are as wide on the TV set as they were, with the same border, and the signal stays as it is. Games with twice the lines (interlace) get two fields, [as the Amiga's](#the-picture).
+
+| Controller | Keyboard | |
+|---|---|---|
+| Left, lowest and right button | the three keys at the lower left, from the left | A, B, C |
+| Left shoulder, upper button, right shoulder | `A`, `S`, `D` | X, Y, Z |
+| Start | Enter | Start |
+| Select | Tab | Mode |
+
+| *Settings* | |
+|---|---|
+| `region` | `auto`: what the cartridge says, and if it says several, America, then Japan. `japan`, `america` and `europe` say it themselves: some games are in another language then, some refuse to start, and a game for 60 Hz is slower on a European console, as it was |
+| `controller` | `6 buttons`, or `3 buttons` for the few games that are confused by the others |
+| `border` | `real`: the colour around the picture, as the console sends it. `black`: none |
+| `sound` | `first`: as the first consoles sound, a little dull. `clean`: without their filter |
+| `run-ahead`, `interlace` | [as with the others](#how-soon-it-answers) |
+
+What a cartridge keeps with a battery or in an EEPROM is kept here, too. Cartridges up to 4 MB run, and larger ones with banks.
+
+What is missing: the Mega-CD and the 32X, games that want another cartridge on top, the one with a processor for its polygons, light guns, the mouse, and adapters for more than two controllers. Some cartridges that were never licensed have circuits of their own against copying, which aren't known here.
 
 ## The Atari 2600
 

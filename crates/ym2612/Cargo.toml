@@ -1,0 +1,11 @@
+[package]
+name = "flyback-ym2612"
+description = "The FM sound chip YM2612, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+flyback-ym2610 = { path = "../ym2610" }

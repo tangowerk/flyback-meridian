@@ -495,7 +495,8 @@ impl<'a> Session<'a> {
         } else {
             all.iter().map(|e| {
                 let size = if e.is_folder { "-".into() } else { e.size.map_or("?".into(), text::size) };
-                format!("{size:>6}  {}{}", shown(e.name.as_bytes()), if e.is_folder { "/" } else if e.is_link { "@" } else { "" })
+                let most = ctx.width().map_or(usize::MAX, |room| room.saturating_sub(9));
+                format!("{size:>6}  {}{}", crate::fit::middle(&shown(e.name.as_bytes()), most), if e.is_folder { "/" } else if e.is_link { "@" } else { "" })
             }).collect()
         };
         self.tap.rows(if rows.is_empty() { vec!["nothing".into()] } else { rows }).await;

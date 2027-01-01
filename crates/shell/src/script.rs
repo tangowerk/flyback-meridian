@@ -1004,7 +1004,12 @@ async fn stream(env: &Env, words: Vec<parse::Word>, input: Option<Input>, last: 
     let inner = (words[0].text == "awk").then(|| Inner { runs: runs(env), exported: exported(env, true) });
     let ctx = env.ctx();
     let ctx = Ctx { screen: shown && !ctx.sure, shown, before: !last, inner, ..ctx };
-    let result = commands::stage(&ctx, words, input, last).await;
+    let old = table::old(&words);
+    let result = commands::stage(&ctx, words, input, last).await.or_else(|why| match old {
+        // It doesn't work any more, and this is how it does.
+        Some(new) => ctx.misused(format!("{}: that is now {new}", new.split(' ').next().unwrap_or_default())),
+        None => Err(why),
+    });
     if let Some(folder) = ctx.moved.take() {
         let old = core::mem::replace(&mut env.state.borrow_mut().folder, folder.clone());
         env.state.borrow_mut().set("OLDPWD", old)?;

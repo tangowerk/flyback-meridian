@@ -213,3 +213,18 @@ fn no_turn_asks_too_often() {
     assert!(d.world.asked - asked < 10, "{}", d.world.asked - asked);
     assert!(d.now - start < 5_000_000, "{}", d.now - start);
 }
+
+/// How some were typed up to 0.3.0 does nothing but to say how it is now. What is right on any Unix is never taken for it.
+#[test]
+fn old_ways_say_the_new_one() {
+    all(&[
+        ("printf '3\\n1\\n2\\n' | sort size", "sort: that is now sort -k size"),
+        ("seq 9 | head 2", "head: that is now head -n 5"),
+        ("seq 9 | tail 2; echo $?", "tail: that is now tail -n 5\n2"),
+        ("echo b > size; echo a >> size; sort size; echo c > 2; head 2", "a\nb\nc"),
+        ("seq 9 | head -2", "1\n2"),
+        ("seq 9 | tail --lines=2", "8\n9"),
+        ("mkdisk new.d64 GAMES; ls new.d64", "mkdisk: that is now mkdisk -n NAME FILE, or with a size mkdisk -s 20M FILE\nls: ~/w/new.d64: not found"),
+        ("mkdisk -s 1M new.d64", "mkdisk: new.d64 has one size only"),
+    ]);
+}

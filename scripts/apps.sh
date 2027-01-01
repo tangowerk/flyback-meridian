@@ -28,6 +28,7 @@ vectrex 1.1 small
 snes 1.0 small
 a2600 1.0 small
 spectrum 1.0 small
+md 1.0 small
 c64 1.0 small
 amiga 1.0 small
 nes 1.0 small

@@ -42,17 +42,17 @@ At most two disks are written at the same time, a third one takes turns with the
 - A volume whose file system has errors, or that is write protected, can only be read.
 - All USB sockets of a Pi 4 together deliver 1.2 A. `usb` and the log tell when the devices may need more: then take a hub with a power supply.
 
-**`format` makes one new, and erases ALL of it.** Alone it lists what is plugged in, with numbers; `format 1` or `format HOLIDAY` begins, `format 1 exfat Holiday` says the file system and the name, too. It shows the
+**`format` makes one new, and erases ALL of it.** Alone it lists what is plugged in, with numbers; `format 1` or `format HOLIDAY` begins, `format -t exfat -n Holiday 1` says the file system and the name, too. It shows the
 maker, the size and what is on it, and asks twice: the second time the name of the disk has to be typed, so this needs a keyboard, also from the menu. The SD card isn't in the list, and what
 has a game or an app open is refused. There is one partition afterwards, on whole 4 MB, behind an **MBR**: PCs, TV sets, cameras and the Raspberry Pi's firmware all read that, while many TV sets can't read a GPT. An
 MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it takes if nothing is said) is read by everything, and a Raspberry Pi can start from it, but it has no files of 4 GB and more; **exFAT** has them.
 
-`format 1 system T7` makes **two partitions**: a small one with FAT32, 1 GB (a quarter of a disk below 4 GB), named `FLYBACK-SYS`, and all the rest with exFAT, named `T7`. The Raspberry Pi starts from the small one, the large one is for games and
+`format -t system -n T7 1` makes **two partitions**: a small one with FAT32, 1 GB (a quarter of a disk below 4 GB), named `FLYBACK-SYS`, and all the rest with exFAT, named `T7`. The Raspberry Pi starts from the small one, the large one is for games and
 states: see [Starting without a card](#starting-without-a-card). Windows, macOS and Linux show both.
 
 ## Flyback's home on a USB disk
 
-`home /usb/NAME` copies the folders `games`, `roms`, `saves`, `music`, `pictures` and `home` from the SD card to that disk, compares every file, and restarts Flyback. From then on these folders are those of
+`home set /usb/NAME` copies the folders `games`, `roms`, `saves`, `music`, `pictures` and `home` from the SD card to that disk, compares every file, and restarts Flyback. From then on these folders are those of
 the disk: `/games` is the disk's, also in the list of games and over `sftp`. FAT32 and exFAT both do. On the card everything stays as it was, as `/card/games` and so on. The card still starts the
 Raspberry Pi, and keeps the kernel, `config.txt`, the settings of the device and the keys. No game can be played while it copies.
 
@@ -62,13 +62,13 @@ Raspberry Pi, and keeps the kernel, `config.txt`, the settings of the device and
 - The disk isn't there: this time it is the card, with the games and states that are on it, and Flyback says so. What you save then stays on the card. If the disk comes later, it counts from the next start on.
 - It is pulled out in the middle: its folders are gone until it is back, and nothing can be saved, on the card neither. It loses at most what was written last. `eject NAME` first is better; games have to be closed for that.
 
-Nothing is ever merged: states of the card and those of the disk stay apart. `home` alone tells how it is. `home card` goes back to the card as it was; the disk keeps everything, and `home /usb/NAME` takes it again as it
+Nothing is ever merged: states of the card and those of the disk stay apart. `home` alone tells how it is. `home set card` goes back to the card as it was; the disk keeps everything, and `home set /usb/NAME` takes it again as it
 is, without a copy. To fetch something from the other one: `cp /card/games/c64/new.d64 /games/c64`.
 
 ## To a PC and back
 
 `scripts/disk-copy.py fetch ADDRESS /usb/NAME FOLDER` copies a USB disk to a computer over `sftp`, reads it a second time and compares every file by its checksum, in both directions; `back` does the same the other way,
-onto an empty disk, and `check` only compares. The computer has to be paired. Then `home /usb/NAME` takes the disk as it is. Images of hard disks are known by where they lie, so the script lets Flyback note them first (`home note`); without that
+onto an empty disk, and `check` only compares. The computer has to be paired. Then `home set /usb/NAME` takes the disk as it is. Images of hard disks are known by where they lie, so the script lets Flyback note them first (`home note`); without that
 they wouldn't find their states after a copy.
 
 ## Starting without a card
@@ -76,10 +76,10 @@ they wouldn't find their states after a copy.
 `bootdisk /usb/NAME` copies the system from the SD card to a USB disk or stick: firmware, kernel, settings and apps. It asks before, compares every file, and erases and formats nothing.
 Before the disk can be started from, everything is read again from the disk itself; one that doesn't keep what is written to it is refused.
 
-- The disk has to be FAT32, `format` makes one of any size, with clusters of at most 32 KB. From exFAT a Raspberry Pi can't start. **One disk can be both**, Flyback's home and what it starts from: `home /usb/NAME` first,
+- The disk has to be FAT32, `format` makes one of any size, with clusters of at most 32 KB. From exFAT a Raspberry Pi can't start. **One disk can be both**, Flyback's home and what it starts from: `home set /usb/NAME` first,
   then `bootdisk /usb/NAME`. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
 - **Or one disk with two partitions**, the best for a large one. It has files over 4 GB, and another computer it is plugged into has nothing to write where the system is, so pulling it out too early there can't hurt that.
-  `format 1 system T7` ERASES it and makes both; then `home /usb/T7`, and after the restart `bootdisk /usb/FLYBACK-SYS`. Started from it, the small one is `/`, and the large one is Flyback's home and `/usb/T7`. Pulling it out
+  `format -t system -n T7 1` ERASES it and makes both; then `home set /usb/T7`, and after the restart `bootdisk /usb/FLYBACK-SYS`. Started from it, the small one is `/`, and the large one is Flyback's home and `/usb/T7`. Pulling it out
   always means both. So does `eject` when Flyback was started from the card; while it runs from the disk, `eject` is refused: switch off before you pull it out.
 - Then switch off, take the card out, and switch on. Most Raspberry Pis look at the card first, so putting it back is the way back. Some look at USB first and start from the stick also with the card in; there
   pulling the stick out is the way back. `bootdisk` says which one yours is, or that it doesn't start from USB at all. Nothing in its bootloader is changed.

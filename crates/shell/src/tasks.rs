@@ -3,6 +3,7 @@
 use crate::{
     aside::Standing,
     commands::{Meant, is_seen, meant, none, say_all},
+    fit::{self, Column},
     info,
     less::{self, How, Pager},
     path,
@@ -15,8 +16,9 @@ use alloc::{format, string::String, vec::Vec};
 use core::{future::poll_fn, task::Poll};
 use flyback_home::Task;
 
-/// With fewer letters in a line there is no room for the time.
-const WIDE: usize = 60;
+/// Its number, and how it stands; the name keeps so many letters.
+const COLUMNS: [Column; 6] = [Column::Right, Column::Left, Column::Right, Column::Number(1), Column::Number(2), Column::Name];
+const ENOUGH: usize = 12;
 
 /// `4:07`, `1:00:12`
 fn time(us: u64) -> String {
@@ -24,18 +26,21 @@ fn time(us: u64) -> String {
     if s < 3600 { format!("{}:{:02}", s / 60, s % 60) } else { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
 }
 
-fn rows(tasks: &[Task], wide: bool) -> Vec<String> {
-    let row = |id: &str, state: &str, share: &str, memory: &str, spent: &str, name: &str| {
-        let spent = if wide { format!("{spent:>8} ") } else { String::new() };
-        format!("{id:>3} {state:<7} {share:>5} {memory:>7} {spent}{name}")
-    };
-    let mut rows = Vec::from([row("ID", "STATE", "CPU%", "MEM", "TIME", "NAME")]);
+/// `room`: so many letters a line may have.
+fn rows(tasks: &[Task], room: Option<usize>) -> Vec<String> {
+    let mut rows = Vec::from([["ID", "STATE", "CPU%", "MEM", "TIME", "NAME"].map(String::from)]);
     rows.extend(tasks.iter().map(|t| {
         let id = t.id.map_or("-".into(), |id| format!("{id}"));
         let memory = t.memory.map_or("-".into(), text::size);
-        row(&id, t.state, &format!("{}.{}", t.share / 10, t.share % 10), &memory, &t.spent.map_or("-".into(), time), &t.name)
+        [id, t.state.into(), format!("{}.{}", t.share / 10, t.share % 10), memory, t.spent.map_or("-".into(), time), t.name.clone()]
     }));
-    rows
+    // Columns that don't jump about while `top` counts.
+    let mut longest = [3, 7, 5, 7, 8, 0];
+    for cells in &rows {
+        longest.iter_mut().zip(cells).for_each(|(w, c)| *w = c.chars().count().max(*w));
+    }
+    let widths = fit::widths(&COLUMNS, &longest, 1, room.unwrap_or(usize::MAX), ENOUGH);
+    rows.iter().map(|cells| fit::row(&COLUMNS, &widths, 1, cells)).collect()
 }
 
 /// Games and apps, then the shell's programs that stand still, then the parts of Flyback.
@@ -54,22 +59,20 @@ pub async fn ps(ctx: &Ctx, words: &[&str]) -> Res<Input> {
         return ctx.misused(format!("ps: {word}? It shows everything: ps | grep {word}"));
     }
     let tasks = tasks(ctx).await;
-    let mut rows = rows(&tasks, !is_seen(ctx) || ctx.columns >= WIDE);
-    if is_seen(ctx) {
-        // A long title would take a line of its own.
-        rows.iter_mut().for_each(|r| *r = r.chars().take(ctx.columns).collect());
-    }
-    Ok(say_all(rows))
+    Ok(say_all(rows(&tasks, ctx.width())))
 }
 
 /// What is busy stands above, then what may be ended, each with as much of it as there is room for.
-async fn sight(ctx: &Ctx, wide: bool) -> Res<String> {
+async fn sight(ctx: &Ctx, room: Option<usize>) -> Res<String> {
     let mut tasks = tasks(ctx).await;
     tasks.sort_by_key(|t| (core::cmp::Reverse(t.share), t.id.is_none()));
     let memory = ctx.now(|w| w.memory()).await;
     let memory: Vec<_> = memory.iter().map(|(name, used, all)| format!("{name} {} of {}", text::size(*used), text::size(*all))).collect();
     let up = info::up(ctx).await?;
-    Ok(format!("{up}\n{}\n\n{}\n", memory.join(", "), rows(&tasks, wide).join("\n")))
+    // Below each other where they don't fit beside each other.
+    let beside = memory.join(", ");
+    let memory = if room.is_some_and(|room| beside.len() > room) { memory.join("\n") } else { beside };
+    Ok(format!("{up}\n{memory}\n\n{}\n", rows(&tasks, room).join("\n")))
 }
 
 /// `every` so many seconds, so many `times`, or `once` as plain lines.
@@ -80,7 +83,7 @@ pub async fn top(ctx: &Ctx, every: Option<&str>, times: Option<&str>, once: bool
     };
     let (every, times) = (number('d', every, 2.0, 0.0)?.max(0.5), number('n', times, f64::MAX, 1.0)?);
     if !is_seen(ctx) || once {
-        return Ok(say_all(sight(ctx, true).await?.lines().map(String::from)));
+        return Ok(say_all(sight(ctx, ctx.width()).await?.lines().map(String::from)));
     }
     let is_over = || less::with(ctx, |p| p.is_over());
     less::open(ctx, Pager::new("top".into(), How { chop: true, glance: true, ..How::default() }));
@@ -89,7 +92,7 @@ pub async fn top(ctx: &Ctx, every: Option<&str>, times: Option<&str>, once: bool
         let start = ctx.port.borrow().now;
         // A terminal may be smaller than the screen; before it was seen for the first time nobody knows.
         let columns = Some(less::with(ctx, |p| p.size()).0).filter(|c| *c > 0).unwrap_or(ctx.columns);
-        let text = sight(ctx, columns >= WIDE).await?;
+        let text = sight(ctx, Some(columns)).await?;
         less::with(ctx, |p| p.show("top".into(), &text));
         shown += 1.0;
         poll_fn(|_| if is_over() || ctx.port.borrow().now >= start + (every * 1e6) as u64 { Poll::Ready(()) } else { Poll::Pending }).await;

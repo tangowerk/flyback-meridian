@@ -121,6 +121,11 @@ impl Filing {
         self.next = Some(News { settings, keys });
     }
 
+    /// Lines that an older Flyback has written into the menu's part are written as they are typed now, see `part::is_old`.
+    pub fn renew(&mut self, settings: Settings) {
+        self.next.get_or_insert(News { settings, keys: Vec::new() });
+    }
+
     /// Nothing is on its way.
     pub fn is_done(&self) -> bool {
         self.now.is_none() && self.next.is_none()

@@ -50,7 +50,7 @@ effects and where the sound goes are for HDMI.
 ## Modes
 
 Over SCART there are 240p, 288p, 480i and 576i with 720 pixels a line, 240p and 288p with 256 and 320, and 240p with 384; and each imitated machine has [a signal of its own](games.md#the-picture). Over HDMI there are 480p60, 576p50, 720p50 and 720p60.
-*View*, *Mode* changes it, or `mode 288p50` in the shell (`mode` alone shows all); `# start 480i60` in `config.txt` or *System*, *Start* in the menu, or `mode start 480i60`, says with which one Flyback begins.
+*View*, *Mode* changes it, or `mode 288p50` in the shell (`mode` alone shows all); `# start 480i60` in `config.txt` or *System*, *Start* in the menu, or `mode -s 480i60`, says with which one Flyback begins.
 
 When the mode has changed, two lines in the upper right corner say for three seconds which one it is now, whoever changed it: a game, an app, the menu, the shell or a PC.
 

@@ -185,7 +185,7 @@ def back(flyback, disk, folder):
                 raise Failed(f"{MARK} is different on the disk")
         finally:
             one.unlink(missing_ok=True)
-        print(f"{disk} is marked as a home of Flyback again: home {disk} takes it")
+        print(f"{disk} is marked as a home of Flyback again: home set {disk} takes it")
     but = f", but the system ({len(system)} files): bootdisk writes that, to {disk} or the small partition beside it" if system else ""
     print(f"{disk} has everything that is in {folder}, compared in both directions{but}")
 

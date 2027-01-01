@@ -22,7 +22,7 @@ run gal             # start the only game whose name begins like that
 - `keyboard US` says that it is a US keyboard; there are `German`, `US`, `British`, `French`, `Italian` and `Spanish`, with AltGr and the keys for accents as on other systems. `keyboard ask` asks as it did at the first start. This is for text: games and the machines themselves go by where a key is, as before. `volume` alone shows a slider. `set` lists all settings, `set -p` only [what you have changed](#with-the-start). `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set system-sound off`, `quiet` or `normal`: how loud Flyback itself is when [something happens](screen.md#sound), `sound` lets you hear it. `set modem-sound off`, `on` or `all`: whether `telnet` and `dial`, or `ssh` as well, sound like a modem. `baud off`, `300`, `1200`, `2400` or `9600`: how fast text [comes in](screen.md#sound) on the screen. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect tube`: how games look, `off` is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
 - `wifi join` goes into a network without a cable, see [network.md](network.md#without-a-cable).
-- `menu` names all pages of the menu, `menu sound` opens one. `mode` shows the modes of the picture, `mode 288p50` puts one on trial for 15 seconds, as the page does, `mode start 288p50` has Flyback begin with it (`none`: whichever it is). `output hdmi`, `crt` or `auto` says where the picture goes, `cpu 1800` or `1500` how fast the processor runs; both restart the device and ask first. `geometry` shows [place and size](screen.md#place-and-size) of the picture in this mode, `geometry x 2 y -1` moves it, `geometry width -1.2` makes it narrower, on trial as well; `shape` has the black sides and bends of a PC's picture. `overlay` shows all about the picture and how well a game keeps pace, in [a box over it](screen.md#the-overlay), and takes it away again, as Super+F1 does; `overlay on` and `overlay off` say which.
+- `menu` names all pages of the menu, `menu sound` opens one. `mode` shows the modes of the picture, `mode 288p50` puts one on trial for 15 seconds, as the page does, `mode -s 288p50` has Flyback begin with it (`none`: whichever it is). `output hdmi`, `crt` or `auto` says where the picture goes, `cpu 1800` or `1500` how fast the processor runs; both restart the device and ask first. `geometry` shows [place and size](screen.md#place-and-size) of the picture in this mode, `geometry x 2 y -1` moves it, `geometry width -1.2` makes it narrower, on trial as well; `shape` has the black sides and bends of a PC's picture. `overlay` shows all about the picture and how well a game keeps pace, in [a box over it](screen.md#the-overlay), and takes it away again, as Super+F1 does; `overlay on` and `overlay off` say which.
 - `ask how do I copy a disk?` asks [Stan](stan.md), once a computer of yours at home has a language model for him.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
@@ -87,13 +87,13 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 
 | | |
 |---|---|
-| `ls -l` | with size, date and time, saved states of games, too (`ls -l /c64/states`) |
+| `ls -l` | with size, date and time, saved states of games, too (`ls -l /c64/states`). On a screen of 40 columns the time of day stays away and long names are shortened in the middle, `The Great Gi…+9].d64`; so it is with all tables. Through a pipe, into a file and over SSH all of it goes |
 | `cat notes.txt` | shows a text |
 | `less notes.txt`, `ls -l \| less` | page by page, on the whole screen: Space goes on, `b` back, `/word` finds, `n` the next one, `q` ends it. The wheel works, too. `man cp` shows the help of a command like that |
 | `edit notes.txt` | writes one (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and again, Ctrl+C, X and V copy, cut and paste what Shift marks, Escape leaves. While it saves, the new text is beside the old one until all of it is on the card. `vi` is there, too, on the whole screen; `:q` gives it back |
 | `cp a.txt b.txt`, `mv a.txt texts` | copy, move or rename. Folders go along as a whole |
 | `mkdir texts`, `rm b.txt` | a new folder, and away with a file. `rm -r` for folders. It asks before, and nothing comes back |
-| `mkdisk save.adf Games`, `mkdisk work.hdf 20M` | an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. Or a hard disk: `.hdf` [for the Amiga](games.md#the-amiga), `.img` [for the Macintosh](games.md#the-macintosh) |
+| `mkdisk -n Games save.adf`, `mkdisk -s 20M work.hdf` | an empty disk with that name, for the C64 (`.d64`) or the Amiga (`.adf`); without a name it isn't formatted yet. Or a hard disk: `.hdf` [for the Amiga](games.md#the-amiga), `.img` [for the Macintosh](games.md#the-macintosh) |
 | `hdimage cave.zip`, `hdimage -r play -s 100M folder my.img` | makes a hard disk for the PC from a DOS game in a folder or .zip: with DOS from the image in `/roms/pc` (or `-d dos.img`, FAT16), and it starts the game by itself; if several programs could, it asks. `-r` names the program for that, `-s` the size. Without a name it is `/games/pc/cave.img`. Long names are shortened as DOS wants them, and it tells which |
 | `unzip a.zip`, `unzip -l a.zip` | takes all files out of a .zip, or lists them; `unzip a.zip disk.img -d games/pc` only this one, and to there. It asks before it replaces something |
 | `zip saves.zip /saves` | packs files and folders into a new .zip |
@@ -111,9 +111,9 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
 | `sync` | waits until all that was written is stored for good: on the card, on sticks and in the network |
 | `ver` | which Flyback this is, when it was built, the file it was started from, and what Raspberry Pi |
-| `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
-| `format 1 system T7` | the same with two partitions: a small one that Flyback can start from, `/usb/FLYBACK-SYS`, and the rest as `/usb/T7` |
-| `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |
+| `format -t fat32 -n HOLIDAY 1` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
+| `format -t system -n T7 1` | the same with two partitions: a small one that Flyback can start from, `/usb/FLYBACK-SYS`, and the rest as `/usb/T7` |
+| `home set /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home set card` goes back, `home` tells how it is |
 | `bootdisk /usb/STICK` | copies the system to a stick or disk with FAT32, so that Flyback starts from it without the card; it can be the home, too |
 | `mount -u kim //nas/music` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` or "Keep it" keeps it for the next start, `umount music` ends it |
 | `grow` | gives the files the whole card; it says what it does and asks first |
@@ -180,10 +180,10 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 | `ps`, `top`, `kill gal` | what is at work, the same every two seconds, end a game or an app at once, without a state |
 | `disk 2` | the second disk, when a game asks for it |
 | `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound`, `run-ahead` and `interlace` at once; `as set`: as `set drive-sound`, or the menu for the other two, says for all games) |
-| `reset` | from the beginning, with its disks as the game left them; `reset new` takes these as they are in their files |
+| `reset` | from the beginning, with its disks as the game left them; `reset -n` takes these as they are in their files |
 | `fast`, `rewind` | faster than time until `fast` once more, back by 10 seconds |
 | `option -a run-ahead 1`, `option machine 2` | the same for all games of this system, and all that makes the system's second machine |
-| `button b up`, `button a fire auto 3` | what the buttons of the controllers do in this game, with `-a` in all of its system. `button` shows them, `button reset` forgets it |
+| `button b up`, `button -r 3 a fire` | what the buttons of the controllers do in this game, with `-a` in all of its system. `button` shows them, `button reset` forgets it |
 | `port 1` | the first player's joystick into port 1, or 2 |
 
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Flyback keeps by itself. `save 1 gal` means
@@ -210,7 +210,7 @@ More about pairing, BBS systems and safety: [network.md](network.md).
 - **From here to a computer**: `ssh user@name`. `ssh key` shows the key that has to be let in there.
 - **BBS systems**: `telnet name port`, with `-t petscii` as a C64 and `-t amiga` as an Amiga. F9 sends and gets files. `dial add` keeps an address, `dial` shows the list,
   `dial name` calls. You hear the modems meanwhile, [unless you don't want to](network.md#bbs-systems).
-- **Files from the web**: `wget http://nas/new.d64` keeps one, `curl -s http://nas/list.txt | head 5` shows one; `-o` says the name, `-L` goes on if the server leads elsewhere, `-d` sends a form. Both know
+- **Files from the web**: `wget http://nas/new.d64` keeps one, `curl -s http://nas/list.txt | head -n 5` shows one; `-o` says the name, `-L` goes on if the server leads elsewhere, `-d` sends a form. Both know
   http and [https](https.md), and there is no switch to accept a wrong certificate. Whoever types an address may call devices at home, too; a server out there can't lead to them.
 - **The old services**: `gopher` for menus and texts from before the web, `gemini` for its younger brother, `news` for the Usenet, `irc` to talk with people, `finger`, `whois`, `tftp`, `ftp name`, or `ftp ftp://name/path` in one line: see [classics.md](classics.md).
 - **Files over SSH**: `scp kim@pc:music/song.mod /home` gets one, `scp -r /home/pictures kim@pc:` brings a folder. Keys and known computers are those of `ssh`; `*` and `?` work there, too. A file is here only once all of it came.
@@ -218,7 +218,7 @@ More about pairing, BBS systems and safety: [network.md](network.md).
 - **A picture each time**: `art` shows a painting made of letters, with who has painted it: see [classics.md](classics.md#art).
 - **The own address**: `ip` shows it, `ip set` gives a fixed one, on trial at first: see [network.md](network.md#the-address).
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
-- **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Flyback keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`
+- **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Flyback keeps the answer. `allow` shows what each may, `allow set weather yes`, `no` or `ask`
   changes it. Apps never reach the devices at home, only the world outside. An app by others asks again when there is a new version of it.
 - `receive` shows the [picture of a PC](from-a-pc.md) that sends one.
 
@@ -247,15 +247,36 @@ name, for others and for the internet it asks once, and `allow` shows the answer
 All commands follow the same rules:
 
 - The command, then options, then what it works on, then where to: `cp -r texts /usb/STICK`.
-- An option is a `-` with one letter. Several may stand together (`ls -lt`), `--` ends them. The same letter means the same everywhere: `-f` doesn't ask, `-r` is with all folders, `-n` a number of lines.
+- An option is a `-` with one letter. Several may stand together (`ls -lt`), `--` ends them. A letter is that of the Unix command which does the same: `-f` doesn't ask, `-r` is with all folders, `-n` a number or a name, `-t` the kind, `-s` the size, `-o` the file to write. Many have the long name of GNU, too: `--force`, `--recursive`, `sort --key=size`.
 - `-h` and `--help` say how a command or a setting is used, like `help NAME`. A few have a `-h` of their own, as everywhere: `ls`, `df`, `du`, `free`, `sort`, `grep`, `poweroff`, `whois`.
 - What is set has its name, its value and then pairs of a name and a value, in any order: `tick beep volume 40 pitch 800`, `geometry x 2 y -1`, `set saver clock after 5`. One of them is enough: `tick pitch 900`. If one is wrong, none is
   set.
 - Without a word it says how it is, as one would type it, and what else there is behind a `#`: `tick beep volume 40 pitch 800  # or off, tick or click`. With the name of a part it says only that: `tick volume`. Lists and tables stay what they
   are (`mode`, `geometry`, `dial`), and a few things are done at once instead: `overlay`, `fast`, `rewind`.
-- Flyback's other commands have words, too: `add`, `remove`, `on`, `off`. Without a word they tell what there is: `bluetooth`, `dial`, `ssh`.
+- Commands for what stays have a verb behind their name, as `ip` and `git` have: `list`, `add`, `remove`, `set`, `on`, `off`. Without one they tell what there is: `bluetooth`, `dial`, `ssh`, `allow`, `home`.
 - Mistakes go to the error output. `$?` is 0 if it went well, 1 if not or if nothing was found, 2 if it was typed wrongly, 127 if there is no such command, 130 if it was stopped.
-- Older names go on working: `tick-volume 40` is `tick volume 40`.
+- Older names of settings go on working: `tick-volume 40` is `tick volume 40`.
+
+Up to 0.3.0 some of Flyback's own commands were typed in another way. That is over, and whoever types it is told the new one:
+
+| up to 0.3.0 | now |
+|---|---|
+| `format 1 exfat NAME` | `format -t exfat -n NAME 1` |
+| `mkdisk save.adf Games` | `mkdisk -n Games save.adf` |
+| `mkdisk work.hdf 20M` | `mkdisk -s 20M work.hdf` |
+| `home /usb/NAME`, `home card` | `home set /usb/NAME`, `home set card` |
+| `mode start 576i50` | `mode -s 576i50` |
+| `disk 2 2`, `disk none 2` | `disk -d 2 2`, `disk -d 2 -e` |
+| `reset new` | `reset -n` |
+| `button a fire auto 3` | `button -r 3 a fire` |
+| `allow weather no` | `allow set weather no` |
+| `tftp nas get file` | `tftp get nas file` |
+| `ssh hosts remove NAME` | `ssh forget NAME` |
+| `ssh forget 1`, `wifi forget NAME`, `bluetooth forget 1` | `remove` instead of `forget` |
+| `ls \| sort size` | `ls \| sort -k size` |
+| `head 5`, `tail 5` | `head -n 5`, `tail -n 5` |
+
+What the menu has written into `autoexec.sh` is changed by Flyback itself, with the first start. Lines that you wrote are yours: change them where a start says so.
 
 What is there and what isn't, compared with other systems: [posix.md](posix.md).
 
