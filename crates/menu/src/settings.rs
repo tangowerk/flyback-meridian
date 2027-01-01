@@ -140,13 +140,12 @@ fn manner(words: &str) -> Option<Manner> {
 
 impl Default for Settings {
     fn default() -> Self {
-        let looks = Effect::ALL.map(Effect::standard);
         let mut made = [None; MADE];
         for (mode, p) in made.iter_mut().zip(pictures()) {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, keyboard: Layout::German, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, manner: Manner::STANDARD, bluetooth: false, wifi: false, autoexec: true, show_mode: true, status: true, saver: Saver::Intro, saver_after: MINUTES.1, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self::with(made)
     }
 }
 
@@ -173,6 +172,16 @@ fn general(mode: Mode) -> Option<usize> {
 }
 
 impl Settings {
+    fn with(made: [Option<Mode>; MADE]) -> Self {
+        let looks = Effect::ALL.map(Effect::standard);
+        Self { number: 0, volume: 100, start: None, large: false, keyboard: Layout::German, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, manner: Manner::STANDARD, bluetooth: false, wifi: false, autoexec: true, show_mode: true, status: true, saver: Saver::Intro, saver_after: MINUTES.1, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+    }
+
+    /// As Flyback came, without computing the modes again: that takes longer than a turn of the main loop may.
+    pub fn standard(&self) -> Self {
+        Self::with(self.made)
+    }
+
     pub fn look(&self) -> Look {
         self.looks[self.effect as usize]
     }
