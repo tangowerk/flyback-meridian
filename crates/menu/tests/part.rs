@@ -77,7 +77,7 @@ fn only_the_line_of_what_was_changed_changes() {
     assert_eq!(update(Some(same.as_bytes()), &now, &keys(&["volume"])).unwrap().text, None);
     // A new line has its place in the order of `set -p`, or comes last.
     let new = text(update(Some(old.as_bytes()), &with(&[("volume", 65), ("letters", 2), ("status", 0)]), &keys(&["letters", "status"])).unwrap());
-    assert!(new.contains("letters large\nkeyboard French\n") || new.contains(&format!("\nletters large\n")), "{new}");
+    assert!(new.contains("letters large\nkeyboard French\n") || new.contains("\nletters large\n"), "{new}");
     assert!(new.contains(&format!("status off\n{END}")), "{new}");
     // Back to how Flyback came: the line goes, and a note behind it stays.
     let new = text(update(Some(old.as_bytes()), &with(&[("keyboard", 3)]), &keys(&["volume"])).unwrap());

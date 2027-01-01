@@ -288,7 +288,7 @@ fn against(lines: &[&[u8]], now: &Settings, keys: &[String]) -> Vec<Against> {
     let from = find(lines).ok().flatten().map_or(0, |p| p.1);
     let own = |key: &String| {
         let all = lines.iter().enumerate().skip(from).filter(|(_, l)| !l.first().is_some_and(u8::is_ascii_whitespace));
-        let (i, line, found) = all.filter_map(|(i, l)| Some((i, l, sets(l).filter(|s| s.key == *key)?))).last()?;
+        let (i, line, found) = all.filter_map(|(i, l)| Some((i, l, sets(l).filter(|s| s.key == *key)?))).next_back()?;
         let text = core::str::from_utf8(bare(line)).unwrap_or_default();
         (!found.agrees(now)).then(|| Against { line: i + 1, text: text[..comment(text)].trim().into() })
     };
