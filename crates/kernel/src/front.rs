@@ -217,8 +217,15 @@ impl Front {
         self.shell.set_screen(columns);
         let (columns, rows) = self.remote.size().map_or((columns, rows), |s| (columns.min(s.0), (rows.0.min(s.1), rows.1.min(s.1))));
         self.shell.set_rows(rows.0, rows.1);
-        let mut world = osd.world(User::Shell, shelf, audio);
-        self.shell.turn(&mut world, columns);
+        let starts = self.shell.is_in_startup();
+        if starts {
+            osd.by_file(true);
+        }
+        self.shell.turn(&mut osd.world(User::Shell, shelf, audio), columns);
+        if starts {
+            osd.by_file(false);
+        }
+        osd.edits_start = self.shell.edits_start();
         if let Some(news) = self.shell.take_news() {
             osd.tell(format_args!("{news}"));
         }

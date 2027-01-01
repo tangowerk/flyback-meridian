@@ -3,10 +3,15 @@
 //! What it does may be what stops the device, and it does it with every start. So there is a note on the card while it runs (`places::BEGUN`): a start
 //! that finds it leaves the file out, once. Shift held at the start leaves it out, too, and there is a switch in the menu. A kernel that an update
 //! only tries has enough to prove without it.
+//!
+//! One in which there is only the menu's part (`flyback_menu::part`) can't stop anything and shows nothing: it runs without a note, and the start screen
+//! stays until somebody presses a key.
 
 use crate::{card::{Shelf, User}, println, restart::Origin, time, usb};
+use alloc::vec::Vec;
 use core::task::Poll;
 use flyback_home::{Fault, places};
+use flyback_menu::part;
 use flyback_shell::Shell;
 
 /// Keyboards are known 2 to 3 s after the start. Nobody waits longer than this for one.
@@ -20,6 +25,8 @@ const QUIET_US: u64 = 3_000_000;
 enum Step {
     /// Whether there is one.
     Look,
+    /// What is in it.
+    Read,
     /// Whether the last start got through it.
     Check,
     /// For the self test, and for keyboards.
@@ -36,18 +43,21 @@ pub struct Autoexec {
     step: Step,
     origin: Origin,
     began: u64,
+    data: Vec<u8>,
+    /// There are only the menu's settings in it.
+    quiet: bool,
     /// To be said when the self test is over.
     word: Option<&'static str>,
 }
 
 impl Autoexec {
     pub fn new(origin: Origin) -> Self {
-        Self { step: Step::Look, origin, began: time::micros(), word: None }
+        Self { step: Step::Look, origin, began: time::micros(), data: Vec::new(), quiet: false, word: None }
     }
 
     /// It is going to run, or does.
     pub fn is_coming(&self) -> bool {
-        matches!(self.step, Step::Wait | Step::Note | Step::Run(..))
+        !self.quiet && matches!(self.step, Step::Wait | Step::Note | Step::Run(..))
     }
 
     fn skip(&mut self, then: Step, word: &'static str) {
@@ -64,11 +74,28 @@ impl Autoexec {
         match self.step {
             Step::Look => match shelf.find(User::Start, places::AUTOEXEC) {
                 Poll::Pending => {}
-                Poll::Ready(Ok(_)) if self.origin == Origin::Trial => self.skip(Step::Over, "autoexec.sh doesn't run while a new kernel is on trial. The next start runs it"),
                 // One from the network is for trying something else.
-                Poll::Ready(Ok(_)) if is_on && (self.origin == Origin::Card || cfg!(feature = "test-keys")) => self.step = Step::Check,
+                Poll::Ready(Ok(_)) if self.origin == Origin::Trial || is_on && (self.origin == Origin::Card || cfg!(feature = "test-keys")) => self.step = Step::Read,
                 Poll::Ready(_) => self.step = Step::Over,
             },
+            Step::Read => {
+                let mut piece = [0; 4096];
+                let n = match shelf.at(User::Start, places::AUTOEXEC, |t, p| t.read(p, self.data.len() as u64, &mut piece)) {
+                    Poll::Pending => return false,
+                    // The shell says why.
+                    Poll::Ready(read) => read.unwrap_or(0),
+                };
+                self.data.extend_from_slice(&piece[..n]);
+                if n > 0 && self.data.len() <= part::LARGEST {
+                    return false;
+                }
+                self.quiet = part::is_alone(&core::mem::take(&mut self.data));
+                match self.origin {
+                    Origin::Trial if self.quiet => self.step = Step::Over,
+                    Origin::Trial => self.skip(Step::Over, "autoexec.sh doesn't run while a new kernel is on trial. The next start runs it"),
+                    _ => self.step = if self.quiet { Step::Wait } else { Step::Check },
+                }
+            }
             Step::Check => match shelf.system() {
                 Poll::Pending => {}
                 Poll::Ready(Err(_)) => self.step = Step::Over,
@@ -80,8 +107,17 @@ impl Autoexec {
             },
             // Somebody was faster.
             Step::Wait if plays => self.step = Step::Over,
+            Step::Wait if shift && self.quiet => self.step = Step::Clean,
             Step::Wait if shift => self.skip(Step::Over, "autoexec.sh is left out: Shift was held"),
-            Step::Wait if ready && (usb::is_settled() || now > self.began + KEYBOARD_US) => self.step = Step::Note,
+            Step::Wait if ready && (usb::is_settled() || now > self.began + KEYBOARD_US) => {
+                if !self.quiet {
+                    self.step = Step::Note;
+                } else {
+                    println!("autoexec: has only the menu's settings");
+                    shell.startup(places::AUTOEXEC);
+                    self.step = Step::Run(now, None);
+                }
+            }
             Step::Wait => {}
             Step::Note => match shelf.note_begun(true) {
                 Poll::Pending => {}
@@ -105,12 +141,14 @@ impl Autoexec {
             }
             Step::Clean => {
                 if let Poll::Ready(done) = shelf.note_begun(false) {
-                    println!("autoexec: noted that it is over: {done:?}");
+                    if !self.quiet {
+                        println!("autoexec: noted that it is over: {done:?}");
+                    }
                     self.step = Step::Over;
                 }
             }
             Step::Over => {}
         }
-        self.step == Step::Wait
+        self.step == Step::Wait && !self.quiet
     }
 }

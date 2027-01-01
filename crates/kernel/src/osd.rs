@@ -22,7 +22,7 @@ use flyback_games::{System, buttons::{BUTTONS, Does}};
 use flyback_gpu::{demo, plain};
 use flyback_home::{Bar, Ipv4Addr, Net, Passes, Use, Wants, Where, Wish as Asked, World, Zone};
 use flyback_shell::Standing;
-use flyback_menu::{Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Near, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
+use flyback_menu::{filing::Filing, Action, Around, BAUD_STANDARD, Chip, Clock, Button, Count, Cover, Device, Facts, Menu, Meter, Near, Opened, Running, Settings, Share, Sign, SoundOut, Tally, Text, Usb, View, letters_a_second};
 use flyback_saver::Saver;
 use flyback_proto::{Desk, KeptNames, Mode, Remote, dither};
 use flyback_signal::output::{Chosen, Output};
@@ -448,6 +448,9 @@ pub struct Osd {
     leaving: Option<u64>,
     /// On their way to the card, since when, and whether they are written.
     saving: Option<(Settings, u64, card::Written)>,
+    /// The same for autoexec.sh, and whether that is open in an editor.
+    filing: Filing,
+    pub edits_start: bool,
     /// Why they couldn't be written when there was no more time.
     unwritten: Option<String>,
     /// To be done in the next turn.
@@ -494,7 +497,7 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, chip: None, looked: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, told: false, told_by: None, warned: 0, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, lead: None, programs: Vec::new(), type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, flyback: Flyback::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, chip: None, looked: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, told: false, told_by: None, warned: 0, clock: None, leaving: None, saving: None, filing: Filing::default(), edits_start: false, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, lead: None, programs: Vec::new(), type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, flyback: Flyback::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -1025,7 +1028,7 @@ impl Osd {
             }
         }
         self.draw(display, &facts);
-        self.save(shelf);
+        self.save(shelf, audio);
         drop(seats);
         // From the next turn on what they send is for the page, or for the menu again.
         keys.watch_pads(self.menu.watches());
@@ -1232,7 +1235,7 @@ impl Osd {
     }
 
     /// The settings, piece by piece, beside whatever runs.
-    fn save(&mut self, shelf: &mut Shelf) {
+    fn save(&mut self, shelf: &mut Shelf, audio: &mut Audio) {
         if cfg!(feature = "bench") {
             return;
         }
@@ -1240,8 +1243,11 @@ impl Osd {
         // What is set while the last ones are written comes after them.
         if self.saving.is_none() {
             self.saving = if self.leaving.is_some() { self.menu.unsaved_now() } else { self.menu.unsaved(now) }.map(|s| (s, now, Default::default()));
+            if let Some((settings, ..)) = self.saving {
+                self.filing.want(settings, self.menu.take_changed());
+            }
         }
-        let Some((settings, since, written)) = &mut self.saving else { return };
+        let Some((settings, since, written)) = &mut self.saving else { return self.file(shelf, audio) };
         match shelf.save_settings(settings, written) {
             Poll::Pending => return,
             Poll::Ready(Ok(())) => println!("settings {} saved in {} us", settings.number, now - *since),
@@ -1251,6 +1257,29 @@ impl Osd {
             }
         }
         self.saving = None;
+    }
+
+    /// What a person has set goes into autoexec.sh, too, when it is on the card.
+    fn file(&mut self, shelf: &mut Shelf, audio: &mut Audio) {
+        if self.filing.is_done() {
+            return;
+        }
+        let (mut filing, waits, leaves) = (core::mem::take(&mut self.filing), self.edits_start, self.leaving.is_some());
+        let said = filing.poll(&mut self.world(card::User::Filing, shelf, audio), waits, leaves);
+        self.filing = filing;
+        let Some(said) = said else { return };
+        match said.fault {
+            Some(why) => println!("autoexec: not written: {why}"),
+            None => println!("autoexec: {}", if said.written { "the settings are in it" } else { "it says the same already" }),
+        }
+        if let Some(words) = said.words {
+            self.menu.tell(format_args!("{words}"), time::micros());
+        }
+    }
+
+    /// Call before and after each turn of the shell while autoexec.sh runs.
+    pub fn by_file(&mut self, begins: bool) {
+        self.menu.by_file(begins);
     }
 
     /// Before a restart or another kernel: the game in front ends, and what it has reached goes to the card. True: nothing is left to wait for.
@@ -1263,11 +1292,14 @@ impl Osd {
             now + wait
         });
         // Sticks get a little longer: one that stores 120 KB at a time may be slow.
-        let quiet = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing()) && (cfg!(feature = "bench") || self.saving.is_none() && !self.menu.is_unsaved() && shelf.system_rests());
+        let quiet = self.play.is_done() && shelf.sticks.is_quiet() && !(shelf.home().is_disk() && shelf.is_writing()) && (cfg!(feature = "bench") || self.saving.is_none() && !self.menu.is_unsaved() && self.filing.is_done() && shelf.system_rests());
         let done = quiet && (!cut || shelf.is_tidy() && shelf.sticks.park()) || now > end + if shelf.sticks.is_quiet() && !cut { 0 } else { STICKS_US };
         if done {
             println!("usb: {}", if shelf.sticks.is_quiet() { "everything stored" } else { "NOT everything stored" });
             self.leaving = None;
+            if !self.filing.is_done() {
+                println!("autoexec: not written: there is no more time");
+            }
             // Something else has kept the card busy for all that time.
             let begun = self.saving.take().map(|s| s.0);
             if !cfg!(feature = "bench")

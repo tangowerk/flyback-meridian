@@ -1319,7 +1319,8 @@ impl World for Turn<'_> {
     }
 
     fn setting(&self, name: &str) -> Option<Setting> {
-        let setting = self.menu.settings.setting(name, self.outputs().1)?;
+        // For a display that isn't there now autoexec.sh may say it, too: the same card may be used with one.
+        let setting = self.menu.settings.setting(name, self.outputs().1 || self.menu.is_by_file())?;
         let value = match name {
             "volume" if self.menu.muted => 0,
             // Off in a kernel for tests, until somebody sets it.
@@ -1341,7 +1342,7 @@ impl World for Turn<'_> {
             self.menu.muted = false;
             self.audio.set_volume(value as u8);
         }
-        if name.starts_with("tick") {
+        if name.starts_with("tick") && !self.menu.is_by_file() {
             // So one hears what one has set.
             self.audio.desk.manner = self.menu.settings.manner;
             self.audio.desk.try_terminal();
@@ -1406,8 +1407,11 @@ impl World for Turn<'_> {
             return self.menu.set_shape(mode, values, now).map(|v| v.to_vec()).map_err(Fault::Other);
         }
         let values = values.try_into().map_err(|_| Fault::NotFound)?;
+        let before = self.menu.settings.place(mode);
         let is = self.menu.set_place(mode, is_on, values, now).map_err(Fault::Other)?;
-        self.flyback.wishes.push(Wish::Place);
+        if self.menu.settings.place(mode) != before {
+            self.flyback.wishes.push(Wish::Place);
+        }
         Ok(is.to_vec())
     }
 
