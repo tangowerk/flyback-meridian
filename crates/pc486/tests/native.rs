@@ -625,6 +625,27 @@ fn around_the_end_of_64_kb() {
     assert!(linked > 0 && one.r[6] > 1000 && (one.r[6] as u16).abs_diff((one.r[3] as u16).wrapping_neg()) < 2);
 }
 
+/// Four blocks that go on to each other right before the end of their segment, and a far jump at its last byte to the same ones, where the
+/// segment ends much later.
+#[test]
+fn close_to_the_end_of_a_segment() {
+    // INC EAX; JMP +1; (INT3); INC EBX; TEST AL,7; JNZ to the first; INC ESI; JMP FAR.
+    let code = |cs: u16, ip: u16| [&[0x40, 0xEB, 0x01, 0xCC, 0x43, 0xA8, 0x07, 0x75, 0xF7, 0x46, 0xEA][..], &ip.to_le_bytes(), &cs.to_le_bytes()].concat();
+    let len = code(0, 0).len() as u16;
+    // Linear 13FF1h is 400h:FFF1h and 1000h:3FF1h. The way there is changed after it was taken: first to the one, then to the other.
+    for other in [0x1000, 0x400] {
+        let ip = (0x400u16 << 4).wrapping_sub(other << 4).wrapping_sub(len);
+        let make = || {
+            let mut cpu = with(machine(&[], false), &[(0x1_4000 - len as u32, &code(other, ip))]);
+            cpu.set_real(1, 0x400);
+            cpu.eip = 0x1_0000 - len as u32;
+            cpu
+        };
+        let (one, _) = side_by_side(make, 1 << 20, 600, false);
+        assert!(one.r[0] > 1000 && one.r[0].abs_diff(one.r[3]) < 2, "{other:x}: {:?}", one.r);
+    }
+}
+
 #[test]
 fn the_memory_for_code_is_full() {
     // Many loops, one after the other: more code than fits. Each: MOV ECX,40; a: JMP b; b: XOR EAX,n; JMP c; c: DEC ECX; JNZ a.

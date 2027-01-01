@@ -175,9 +175,9 @@ fn what_is_no_disk_is_told() {
     run(&mut e, &mut card, 0..30);
     assert!(matches!(e.progress(), Progress::Failed(why) if why.contains("too small")), "{:?}", e.progress());
     assert_eq!(start().load_state(b"nonsense"), Err(Error::State));
-    // The fourth letter is the version. The next one is that with a modem.
+    // The fourth letter is the version. The next two are those with a modem and with a large picture.
     let state = start().save_state();
-    for (by, why) in [(-2, Error::OlderState), (2, Error::NewerState)] {
+    for (by, why) in [(-2, Error::OlderState), (3, Error::NewerState)] {
         let mut other = state.clone();
         other[3] = other[3].wrapping_add_signed(by);
         assert_eq!(start().load_state(&other), Err(why));
@@ -256,6 +256,46 @@ fn a_state_of_the_version_before() {
         run(&mut e, &mut card, 0..900);
         assert!(card.is_written() && is_at_the_end(&e));
     }
+}
+
+/// The disk of crates/pc/tests/high.asm: 640 by 480 with 256 colours. Its state has a version of its own, and goes back to one without.
+#[test]
+fn a_state_of_a_large_picture() {
+    let (mut e, mut card) = (start(), Card::new(0));
+    card.image[..SECTOR].copy_from_slice(include_bytes!("../../pc/tests/high.bin"));
+    let mut before = Vec::new();
+    for _ in 0..300 {
+        e.run_frame(&Input::default(), &mut Vec::new());
+        card.step(&mut e);
+        // The last one before the picture, of a machine that is on.
+        let state = e.save_state();
+        if state.starts_with(b"LBP3") && state[20 + 3] == 1 {
+            before = state;
+        }
+    }
+    assert!(!before.is_empty());
+    let picture = |e: &Emulator| {
+        let mut lines = vec![0; e.video().width * e.video().height];
+        lines.chunks_mut(e.video().width).enumerate().for_each(|(y, line)| e.line(y, line));
+        lines
+    };
+    assert_eq!(e.screen(), Some("480i60"));
+    let state = e.save_state();
+    assert!(state.starts_with(b"LBP5") && picture(&e).contains(&0x56_3412));
+    let mut fresh = start();
+    fresh.load_state(&state).unwrap();
+    assert!(fresh.save_state() == state);
+    for e in [&mut e, &mut fresh] {
+        let mut card = card.clone();
+        card.wish = None;
+        for _ in 0..30 {
+            e.run_frame(&Input::default(), &mut Vec::new());
+            card.step(e);
+        }
+    }
+    assert!(picture(&fresh).contains(&0x56_3412));
+    fresh.load_state(&before).unwrap();
+    assert!(fresh.save_state() == before);
 }
 
 /// The later jobs first, each on a thread of its own.

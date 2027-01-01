@@ -329,6 +329,14 @@ impl<B: Bus> Cpu<B> {
         Some((at, end.saturating_sub(offset).min(0x1000 - (linear & PAGE))))
     }
 
+    /// On a stack that was looked at, for who will use it.
+    pub(crate) fn push_at<const S: u8>(&mut self, linear: u32, value: u32, user: usize) -> Done {
+        match self.known(linear, 1 << S, user + WRITE) {
+            Some(at) => put::<S>(&mut self.mem, at, value),
+            None => self.slow_store(linear, S, value, user),
+        }
+    }
+
     /// What the processor reads for itself: tables, tasks. No segment, and no privilege is asked.
     pub(crate) fn system_load<const S: u8>(&mut self, linear: u32) -> Option<u32> {
         match self.known(linear, 1 << S, 0) {

@@ -17,6 +17,10 @@ pub struct Chip {
     pub revision: u32,
     /// Its firmware keeps quiet from now on, or says that it has stopped.
     pub is_deaf: bool,
+    /// The bus works, but nothing comes any more.
+    pub is_mute: bool,
+    /// The open network lets everybody in.
+    pub has_open: bool,
     pub has_halted: bool,
     /// It can't do the handshake.
     pub lacks_keys: bool,
@@ -47,12 +51,15 @@ pub struct Chip {
 impl Chip {
     pub fn new() -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
-            now: 0, revision: 6, is_deaf: false, has_halted: false, lacks_keys: false, spoils: None, fails: VecDeque::new(), power: vec![], memory: vec![0xEE; MEMORY_SIZE], registers: HashMap::new(),
+            now: 0, revision: 6, is_deaf: false, is_mute: false, has_open: false, has_halted: false, lacks_keys: false, spoils: None, fails: VecDeque::new(), power: vec![], memory: vec![0xEE; MEMORY_SIZE], registers: HashMap::new(),
             bytes: HashMap::new(), frames: VecDeque::new(), more: vec![], rest: vec![], number: 0, asked: vec![], sent: vec![], password: vec![], closed: false, countries: vec![], runs: false, order: None,
         }))
     }
 
     fn frame(&mut self, channel: u8, body: &[u8]) {
+        if self.is_mute {
+            return;
+        }
         let len = (12 + body.len()) as u16;
         let [a, b] = len.to_le_bytes();
         let mut frame = vec![a, b, !a, !b, self.number, channel, 0, 12, 0, self.number.wrapping_add(16), 0, 0];
@@ -132,6 +139,7 @@ impl Chip {
             "268" => self.password = value[4..4 + usize::from(value[0])].to_vec(),
             "134" => self.closed = value[0] != 0,
             "26" => match &value[4..4 + usize::from(value[0])] {
+                b"Harbour" if self.has_open => then.push((0, 0, 0)),
                 n if n != NAME.as_bytes() => then.push((0, 3, 0)),
                 _ if !self.closed => then.push((0, 0, 0)),
                 _ if self.password == PASSWORD.as_bytes() => then.extend([(46, 4, 0), (0, 0, 0), (46, 6, 0)]),

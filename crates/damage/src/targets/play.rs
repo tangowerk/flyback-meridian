@@ -77,7 +77,21 @@ static MAC: LazyLock<Vec<Sample>> = LazyLock::new(|| {
 });
 static VECTREX: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Vectrex, &[0..KB]));
 // Its program, and the header at the end of the first bank.
-static SNES: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Snes, &[0x7FB0..0x8000, 0..3 * KB]));
+static SNES: LazyLock<Vec<Sample>> = LazyLock::new(|| {
+    use flyback_emu_check::snes::{chip, clocked, second};
+    let parts = [0x7FB0..0x8000, 0..3 * KB];
+    let mut all = all_of(System::Snes, &parts);
+    // The other chips, by the bytes in front of the header, for banks, chip, ROM and RAM.
+    let with = |sub: u8, how: [u8; 4]| {
+        let mut rom = second();
+        rom[0x7FBF] = sub;
+        rom[0x7FD5..0x7FD9].copy_from_slice(&how);
+        rom
+    };
+    let large = [("cx4.sfc", with(0x10, [0x20, 0xF3, 9, 0])), ("st010.sfc", with(1, [0x30, 0xF6, 9, 2])), ("obc1.sfc", with(0, [0x20, 0x25, 9, 3])), ("sdd1.sfc", with(0, [0x22, 0x45, 9, 3])), ("spc7110.sfc", with(0, [0x2A, 0xF9, 9, 3]))];
+    all.extend([("chip.sfc", chip()), ("clock.sfc", clocked())].into_iter().chain(large).map(|(name, rom)| sample(System::Snes, name, rom, &parts)));
+    all
+});
 static PLAYER: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Player, &[ALL_OF_IT]));
 
 /// Which one, what else happens to it, and its parts.
@@ -193,6 +207,16 @@ fn answer(s: &Sample, all: &[Sample], data: &[u8], wish: Wish) -> Told {
         // The Macintosh's disk is damaged or its ROM, and there is no other one.
         Wish::Read { from, len, .. } if s.system == System::Mac => read(if s.name.ends_with(".rom") { &all[0].data } else { data }, from, len),
         Wish::Read { file: f, from, len } if f == "a.zip" || f == s.name => read(file("a.zip"), from, len),
+        // A program of the right size for a chip: ours, and behind it what the file says.
+        Wish::Read { file: f, from, len } if f.starts_with("/roms/snes/") => {
+            let mut program = flyback_emu_check::snes::chip_program();
+            if f.contains("/st") {
+                program = data.iter().copied().cycle().take(16384 * 3 + 2048 * 2).collect();
+            } else {
+                program[64..].iter_mut().zip(data).for_each(|(to, b)| *to = *b);
+            }
+            read(&program, from, len)
+        }
         Wish::Time => Told::Time { now: 1_800_000_000, zone: 60 },
         _ => Told::Failed("not here".into()),
     }
@@ -204,7 +228,7 @@ mod tests {
 
     #[test]
     fn the_examples_start() {
-        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &MAC, &VECTREX, &PLAYER] {
+        for all in [&C64, &NES, &AMIGA, &PC, &NEOGEO, &MAC, &VECTREX, &SNES, &PLAYER] {
             for (s, seed) in all.iter().zip(seeds(all)) {
                 let begin = std::time::Instant::now();
                 let room = if s.system == System::Mac { LARGE } else { GUEST };

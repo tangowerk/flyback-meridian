@@ -335,7 +335,7 @@ impl<B: Bus> Cpu<B> {
         if !stack.segment.holds(sp, 1 << S) || !stack.segment.may_write() {
             return self.fail(12, Some(stack.segment.selector & !3));
         }
-        self.slow_store(stack.segment.base.wrapping_add(sp), S, value, stack.user)?;
+        self.push_at::<S>(stack.segment.base.wrapping_add(sp), value, stack.user)?;
         stack.sp = stack.sp & !mask | sp;
         Some(())
     }

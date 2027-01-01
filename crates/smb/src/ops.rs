@@ -489,7 +489,7 @@ impl Core {
             let name = there(path)?;
             let key = key(path);
             self.quiet(|o| o.path == key).await;
-            self.broken.borrow_mut().retain(|b| b.0 != key);
+            self.is_new(&key);
             let begin = |access| self.create(&name, access, msg::SHARE_READ, msg::EMPTY, msg::NO_FOLDER);
             let (made, moves) = match begin(msg::WRITES_AND_MOVES).await {
                 // Perhaps only that it could get another name.
@@ -540,6 +540,12 @@ impl Core {
             open.size.set(end);
         }
         done
+    }
+
+    /// Another file has this name now: what went wrong with the one before isn't told any more.
+    #[inline(never)]
+    fn is_new(&self, key: &str) {
+        self.broken.borrow_mut().retain(|b| b.0 != key);
     }
 
     /// What went wrong at this path after somebody was told that it was written. It is told once.
@@ -635,6 +641,8 @@ impl Core {
         }
         self.all([msg::rename(&open.id, to, false)], &[]).await?;
         self.forget(&open);
+        // Before it is stored: what goes wrong then is its own.
+        self.is_new(b);
         self.put_away(match Rc::try_unwrap(open) {
             Ok(open) => Rc::new(Open { path: b.into(), ..open }),
             Err(open) => open,
@@ -657,6 +665,7 @@ impl Core {
             return Err(Fault::ReadOnly.into());
         }
         self.with(msg::create(&from, msg::MOVES, msg::SHARE_ALL, msg::OPEN, if over { msg::NO_FOLDER } else { msg::ANY }), Vec::from([msg::rename(&SAME, &to, over)]), &[]).await?;
+        self.is_new(&b);
         Ok(())
     }
 

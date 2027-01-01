@@ -29,7 +29,7 @@ snes 1.0 small
 c64 1.0 small
 amiga 1.0 small
 nes 1.0 small
-pc 1.1 small
+pc 1.2 small
 mac 0.1
 radio 1.0 small
 weather 1.0 small

@@ -5,6 +5,7 @@ use alloc::{vec, vec::Vec};
 
 use flyback_pc486::kept;
 
+use crate::high::MEMORY;
 use crate::vga::Vga;
 
 pub const WIDTH: usize = 720;
@@ -123,6 +124,11 @@ impl Vga {
         (p.line, p.start, p.row, p.second, p.split) = (0, start, self.crtc[8] as u32 & 31, false, false);
         p.count = p.count.wrapping_add(1);
         p.recolour = true;
+        if self.high.on() {
+            (p.step, p.start) = (1, self.high.start());
+            (p.wide, p.high) = self.high.size();
+            return;
+        }
         let (step, wide) = (p.step, (columns * self.dots()).min(WIDTH));
         let high = (self.seen().div_ceil(step) as usize).min(HEIGHT);
         (self.picture.wide, self.picture.high) = (wide, high);
@@ -140,6 +146,10 @@ impl Vga {
     }
 
     fn next_line(&mut self, line: u32) {
+        if self.high.on() {
+            self.picture.start = self.picture.start.wrapping_add(self.high.pitch());
+            return;
+        }
         let compare = self.crtc[0x18] as u32 | self.overflow(4, 8) | (self.crtc[9] as u32 >> 6 & 1) << 9;
         let high = self.crtc[9] as u32 & 31;
         let twice = self.crtc[9] & 0x80 != 0;
@@ -164,7 +174,8 @@ impl Vga {
     fn mix(&mut self) {
         self.picture.recolour = false;
         for (i, c) in self.picture.colours.iter_mut().enumerate() {
-            *c = full(self.dac[i & self.dac_mask as usize]);
+            let dac = self.dac[i & self.dac_mask as usize];
+            *c = if self.high.fine() { dac.iter().fold(0, |all, &c| all << 8 | c as u32) } else { full(dac) };
         }
     }
 
@@ -206,6 +217,9 @@ impl Vga {
         if y >= self.picture.high || wide == 0 {
             return;
         }
+        if self.high.on() {
+            return self.draw_high(mem, y);
+        }
         let mut line = [0u32; WIDTH + 32];
         if self.attr_on() {
             let still = self.picture.split && self.attr[0x10] & 0x20 != 0;
@@ -238,6 +252,16 @@ impl Vga {
             line[..wide].fill(self.picture.colours[self.attr[0x11] as usize]);
         }
         self.picture.next[y * wide..][..wide].copy_from_slice(&line[..wide]);
+    }
+
+    /// A byte is a pixel. At the end of the memory it goes on at its beginning.
+    fn draw_high(&mut self, mem: &[u8], y: usize) {
+        let p = &mut self.picture;
+        let out = &mut p.next[y * p.wide..][..p.wide];
+        let from = p.start as usize % MEMORY;
+        let first = out.len().min(MEMORY - from);
+        let (row, rest) = (&mem[self.planes + from..][..first], &mem[self.planes..][..out.len() - first]);
+        out.iter_mut().zip(row.iter().chain(rest)).for_each(|(o, b)| *o = p.colours[*b as usize]);
     }
 
     fn planar(&self, mem: &[u8], begin: u32, steps: usize, line: &mut [u32]) {

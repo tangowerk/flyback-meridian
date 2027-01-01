@@ -111,6 +111,8 @@ impl Wifi {
                     self.state = State::On(flyback_wifi::run(Box::new(Line::new()), files, self.desk.clone()));
                 }
             },
+            // Somebody wants it once more.
+            State::Lacks | State::Failed(_) if wifi.state.is_empty() => self.state = State::Off,
             State::Lacks => {}
             State::Failed(until) => {
                 if time::micros() > *until {

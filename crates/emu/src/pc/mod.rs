@@ -22,6 +22,8 @@ use crate::{Alone, Crew, Error, Game, Input, Inside, Machine, Modem, Progress, S
 const STATE: &[u8; 4] = b"LBP3";
 /// The same with a serial port before the machine.
 const STATE_WITH_PORT: &[u8; 4] = b"LBP4";
+/// The same of a machine that has shown a large picture; the port may be missing.
+const STATE_HIGH: &[u8; 4] = b"LBP5";
 /// The same without the size of its memory, which was always `MEMORY`.
 const OLD_STATE: &[u8; 4] = b"LBP2";
 /// Pictures until it runs, whatever it does.
@@ -362,7 +364,8 @@ impl Machine for Pc {
 
     fn add_state(&mut self, out: &mut Vec<u8>) {
         let port = self.core.serial().as_mut().filter(|_| self.on).map(|s| s.save());
-        out.extend(state::begin(if port.is_some() { STATE_WITH_PORT } else { STATE }, self.image.id()));
+        let high = self.on && self.core.is_high();
+        out.extend(state::begin(if high { STATE_HIGH } else if port.is_some() { STATE_WITH_PORT } else { STATE }, self.image.id()));
         out.extend(self.settings);
         out.push(self.memory);
         out.extend([self.on as u8, self.halfway as u8, self.screen as u8, self.other.0 as u8]);
@@ -370,7 +373,8 @@ impl Machine for Pc {
         [self.end, self.rest, self.time].iter().for_each(|n| out.extend(n.to_le_bytes()));
         out.extend((0..32).map(|i| (0..8).fold(0u8, |b, bit| b | (self.held.has(i * 8 + bit) as u8) << bit)));
         self.image.save(out);
-        if let Some(port) = port {
+        if high || port.is_some() {
+            let port = port.unwrap_or_default();
             out.extend((port.len() as u32).to_le_bytes());
             out.extend(port);
         }
@@ -381,8 +385,10 @@ impl Machine for Pc {
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
-        let (old, has_port) = (state.starts_with(OLD_STATE), state.starts_with(STATE_WITH_PORT));
-        let inside = state::open(state, if old { OLD_STATE } else if has_port { STATE_WITH_PORT } else { STATE }, self.image.id())?;
+        let (old, high) = (state.starts_with(OLD_STATE), state.starts_with(STATE_HIGH));
+        let kind = [OLD_STATE, STATE_WITH_PORT, STATE_HIGH].into_iter().find(|kind| state.starts_with(*kind)).unwrap_or(STATE);
+        let has_port = high || kind == STATE_WITH_PORT;
+        let inside = state::open(state, kind, self.image.id())?;
         let mut r = Reader(inside);
         let long = |r: &mut Reader| Ok::<_, Error>(r.number()? as u64 | (r.number()? as u64) << 32);
         if r.take(self.settings.len())? != self.settings {
@@ -403,7 +409,7 @@ impl Machine for Pc {
         let image = self.image.restored(&mut r)?;
         let port = if has_port {
             let len = r.number()? as usize;
-            Some(r.take(len)?)
+            Some(r.take(len)?).filter(|p| !p.is_empty())
         } else {
             None
         };
@@ -417,7 +423,7 @@ impl Machine for Pc {
                 // Nothing has run in it yet.
                 self.core.start_again(&config);
             }
-            if !self.core.restore(r.0) {
+            if !self.core.restore(r.0, high) {
                 before.into_iter().for_each(|core| self.core = core);
                 return Err(Error::State);
             }

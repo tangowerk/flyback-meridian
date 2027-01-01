@@ -80,6 +80,39 @@ fn changes_a_loop_that_runs() {
     assert_eq!((cpu.r[0], cpu.r[2] & 0xFF, cpu.r[3], cpu.r[4], cpu.r[5]), (1, 0x33, 1, 0x1001, 1));
 }
 
+/// A block runs as one right up to the end of its segment, and not a byte beyond it.
+#[test]
+fn up_to_the_end_of_a_segment() {
+    // INC AX; INC BX; INC CX; INC DX; JMP back to the first, which ends at `end`. Some run before, to be sure that it is known then.
+    let code = [0x40, 0x43, 0x41, 0x42, 0xEB, 0xFA];
+    let at = |end: u32| {
+        let mut cpu = machine(&[]);
+        let eip = end - code.len() as u32;
+        cpu.set_real(1, 0x900);
+        cpu.mem[0x9000 + eip as usize..][..6].copy_from_slice(&code);
+        cpu.eip = eip;
+        cpu.mem[0x2000 + 16 * 13..][..1].copy_from_slice(&[0xF4]);
+        cpu.run(100);
+        let count = cpu.count;
+        cpu.run(count + 1);
+        (cpu.count - count, [0, 3, 1, 2].map(|i| cpu.r[i]), cpu.eip - eip)
+    };
+    let far = at(0x8000);
+    assert_eq!((far.0, far.2), (5, 0));
+    for end in [0x1_0000, 0xFFFF, 0xFFF0, 0xFF80] {
+        assert_eq!(at(end), far, "{end:x}");
+    }
+    // The last of them goes over the end: three run, and it is an exception 13 that finds it.
+    let mut cpu = machine(&[]);
+    cpu.set_real(1, 0x900);
+    cpu.mem[0x1_8FFC..][..5].copy_from_slice(&[0x40, 0x43, 0x41, 0xB8, 1]);
+    cpu.mem[0x2000 + 16 * 13] = 0xF4;
+    cpu.eip = 0xFFFC;
+    cpu.run(100);
+    let eip = u16::from_le_bytes([cpu.mem[0xFFA], cpu.mem[0xFFB]]);
+    assert_eq!((cpu.halted, [0, 3, 1].map(|i| cpu.r[i]), cpu.eip, eip), (true, [1; 3], 0x20D1, 0xFFFF));
+}
+
 #[test]
 fn interrupts_wait_for_the_instruction_after_sti() {
     // STI; INC AX; INC BX; HLT. The handler notes AX in CX: MOV CX,AX; IRET.

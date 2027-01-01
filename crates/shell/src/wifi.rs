@@ -17,8 +17,21 @@ async fn air<T: 'static>(ctx: &Ctx, f: impl Fn(&mut Wifi) -> T + 'static) -> T {
     ctx.now(move |w| f(&mut w.door().wifi)).await
 }
 
+/// On: one that didn't work tries it once more, as the files that it wants may be there by now. It does so when nothing says any more why not.
 async fn set(ctx: &Ctx, on: bool) -> Res<()> {
-    ctx.now(move |w| w.set("wifi", on.into())).await.map_err(|f| format!("wifi: {f}"))
+    let done = ctx.now(move |w| {
+        let wifi = &mut w.door().wifi;
+        if on && !wifi.works && !is_starting(&wifi.state) {
+            wifi.state.clear();
+        }
+        w.set("wifi", on.into())
+    });
+    done.await.map_err(|f| format!("wifi: {f}"))
+}
+
+/// These two come before it works. Whatever else it says is why it doesn't.
+fn is_starting(state: &str) -> bool {
+    matches!(state, "" | "starts")
 }
 
 pub async fn wifi(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
@@ -87,8 +100,7 @@ async fn start(ctx: &Ctx) -> Res<()> {
         if works {
             return Ok(());
         }
-        // These two come before it works. Whatever else it says is why it doesn't.
-        if !matches!(&*state, "" | "starts") || ctx.port.borrow().now > end {
+        if !is_starting(&state) || ctx.port.borrow().now > end {
             return Err(format!("wifi: Wi-Fi {state}"));
         }
     }
@@ -127,6 +139,7 @@ async fn choose(ctx: &Ctx) -> Res<String> {
 async fn join(ctx: &Ctx, name: String) -> Res<Vec<String>> {
     let wanted = name.clone();
     let kept = air(ctx, move |w| w.kept.iter().find(|k| k.name == wanted).cloned()).await;
+    let is_kept = kept.is_some();
     let to = match kept {
         Some(kept) => {
             start(ctx).await?;
@@ -145,7 +158,8 @@ async fn join(ctx: &Ctx, name: String) -> Res<Vec<String>> {
             break;
         }
         if let Some((_, why)) = why.filter(|(of, _)| *of == name) {
-            return Err(format!("wifi: {name}: {why}"));
+            let how = if is_kept && !to.password.is_empty() { ". It was the password that is kept: after wifi remove it asks for a new one" } else { "" };
+            return Err(format!("wifi: {name}: {why}{how}"));
         }
         if ctx.port.borrow().now > end {
             return Err(format!("wifi: {name}: it doesn't answer"));

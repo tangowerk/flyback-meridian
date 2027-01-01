@@ -135,6 +135,34 @@ fn comes_back_by_itself() {
     assert_eq!(host.news(300), Vec::<String>::new());
 }
 
+/// One that doesn't let us in, because its password is another one now or somebody else took its name, doesn't keep us from the next one.
+#[test]
+fn tries_the_next_one_that_it_knows() {
+    let mut host = Host::started();
+    host.chip.borrow_mut().has_open = true;
+    host.desk.borrow_mut().known = vec![known("another one"), Known { name: "Harbour".into(), password: String::new() }];
+    let refused = format!("not in {NAME}: it doesn't let us in: is the password right?");
+    assert_eq!(host.news(30), [refused.clone(), "in Harbour".into()]);
+    // The first one is the first one again as soon as it was in one.
+    host.chip.borrow_mut().event(16, 0, 2, 0, &[]);
+    assert_eq!(host.news(30), ["left".into(), refused, "in Harbour".into()]);
+}
+
+/// Its firmware is dead without having said so, and the chip itself still answers. Without this it would be in its network for ever, and nothing would go through.
+#[test]
+fn notices_that_nothing_goes_out_any_more() {
+    let mut host = Host::started();
+    assert_eq!(host.wish(Wish::Join(known(PASSWORD))), [format!("in {NAME}")]);
+    host.chip.borrow_mut().is_mute = true;
+    let mut said = vec![];
+    for _ in 0..600 {
+        host.desk.borrow_mut().send(vec![3; 60]);
+        said.extend(host.news(1));
+    }
+    assert_eq!(said, ["failed: the chip's firmware takes nothing any more"]);
+    assert!(host.is_over && !host.desk.borrow().is_up());
+}
+
 #[test]
 fn a_chip_that_does_not_start() {
     let first = |change: &dyn Fn(&mut Chip)| {
