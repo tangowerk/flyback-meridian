@@ -21,6 +21,11 @@ fn only_beams_own() {
     let mut d = desk();
     d.world.commands = None;
     assert_eq!(d.run("ed a.txt"), "ed: commands.app is missing: update Flyback again, or copy the one of this Flyback into /apps");
+    // Only ftp:// needs it: an address with http fails for its own reason.
+    for command in ["curl", "wget"] {
+        assert_eq!(d.run(&format!("{command} ftp://192.168.7.9/x")), format!("{command}: commands.app is missing: update Flyback again, or copy the one of this Flyback into /apps"));
+        assert!(!d.run(&format!("{command} http://192.168.7.9/x")).contains("commands.app"), "{}", d.last());
+    }
     d.world.commands = Some(commands_app());
     d.world.ours = false;
     assert_eq!(d.run("ed a.txt"), "ed: commands.app isn't the one of this Flyback: update Flyback again, or copy the one of this Flyback into /apps");

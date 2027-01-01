@@ -1,4 +1,5 @@
-//! Commands of Flyback that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `get`, `ed`, `patch`, `cpio`, `ask` and text adventures. All of them are
+//! Commands of Flyback that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `get`, `ed`, `patch`, `cpio`, `ask`, text adventures, and what
+//! `curl` and `wget` do with ftp://. All of them are
 //! in one program, `/apps/commands.app` (crates/commands), that comes with the kernel as the helper for https does.
 //!
 //! Their code is the same as if they were built in: it has a `Ctx`, a `Port` and a `World`. `there` makes these for them inside of the program, and says with one call of
@@ -24,7 +25,7 @@ use flyback_home::{Ipv4Addr, SocketAddrV4};
 pub use flyback_package::COMMANDS as FILE;
 /// Grows with every change of `talk`, or of what the commands expect of each other, and *with every mend of a hole* in one of them or here: the kernel also knows the sums
 /// of files that older updates have brought, and one of those could be put back.
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 /// A story isn't a command of its own.
 pub(crate) const STORY: &str = "story";
 

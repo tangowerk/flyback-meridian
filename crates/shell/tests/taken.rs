@@ -284,6 +284,20 @@ fn what_others_keep() {
     assert!(taken(&mut d, "ftp -u ftp://192.168.7.9/x/ /saves/C64/1.sav", read()).1.first().is_some_and(is_done));
 }
 
+/// `curl` and `wget` only bring something: no file from here goes out with them, and what they bring gets no further than with `ftp`.
+#[test]
+fn what_curl_may() {
+    for line in ["curl -O ftp://192.168.7.9/x", "wget ftp://192.168.7.9/x"] {
+        let mut d = desk();
+        d.world.put("/home/diary.txt", Kind::File, b"dear");
+        let read = |path: &str| Ask::Read { path: path.into(), from: 0, len: 9 };
+        let heard = taken(&mut d, line, asks(vec![read("/home/diary.txt"), read("/home/autoexec.sh"), read("/saves/C64/1.sav"), Ask::List("/home/apps/notes".into())])).1;
+        assert!(heard.len() >= 4 && !heard.iter().any(is_done), "{line}");
+        taken(&mut d, line, asks(vec![write("/home/autoexec.sh", "evil"), write("/home/bin/new", "evil"), write("/saves/C64/new", "evil"), write("/home/x", "mine")]));
+        assert_eq!((d.world.data("/home/autoexec.sh"), d.world.has("/home/bin/new"), d.world.has("/saves/C64/new"), d.world.data("/home/x")), ("good".into(), false, false, "mine".into()), "{line}");
+    }
+}
+
 /// Two changes at once: the first one is done, but hasn't noted yet where the file ends, when the second one goes on behind it.
 #[test]
 fn one_change_at_a_time() {

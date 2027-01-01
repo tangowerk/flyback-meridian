@@ -3372,6 +3372,10 @@ def classics(qmp_path, wait, port):
     big = fake_classics.BIG
     says(f"ftp ftp://10.0.2.2:{ports['ftp']}/pub/big.bin", 120)
     assert says("sha256sum big.bin", 60).split()[0] == hashlib.sha256(big).hexdigest(), "ftp: another file"
+    # These two go the same way, into the pipe and into a file, and have codes of their own.
+    assert says(f"curl -s ftp://10.0.2.2:{ports['ftp']}/pub/big.bin | sha256sum", 120).split()[0] == hashlib.sha256(big).hexdigest(), "curl: another file"
+    assert "hello" in says(f"wget -q ftp://10.0.2.2:{ports['ftp']}/readme.txt -O hello.txt; cat hello.txt", 60)
+    assert says(f"curl -s ftp://10.0.2.2:{ports['ftp']}/none; echo code $?", 60).split()[-2:] == ["code", "78"]
     says(f"tftp 10.0.2.2:{ports['tftp']} get lossy/even.bin", 120)
     assert says("sha256sum even.bin").split()[0] == hashlib.sha256(big[:4096]).hexdigest(), "tftp: another file"
     said = says(f"gopher -p gopher://10.0.2.2:{ports['gopher']}/")

@@ -31,7 +31,7 @@ pub struct Ways {
 
 impl Ways {
     pub fn new(command: &str, job: &Job) -> Self {
-        let mut ways = Self { said: String::new(), keys: String::new(), known: Vec::new(), been: Vec::new(), is_out: false, has_read: false, any_port: command == "ftp" };
+        let mut ways = Self { said: String::new(), keys: String::new(), known: Vec::new(), been: Vec::new(), is_out: false, has_read: false, any_port: matches!(command, "ftp" | "curl" | "wget") };
         job.words.iter().map(|w| &w.0).chain(job.flags.iter().map(|f| &f.1)).for_each(|word| ways.said(word));
         ways
     }

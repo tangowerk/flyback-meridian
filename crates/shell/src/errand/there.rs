@@ -361,6 +361,7 @@ fn begin(ctx: Ctx, job: Job, books: &'static [Book]) -> Going {
             "irc" => crate::irc::irc(ctx, flags, words).await,
             "news" => crate::news::news(ctx, flags, words).await,
             "gopher" | "gemini" => crate::gopher::gopher(ctx, command.unwrap_or_default(), flags, words).await,
+            command @ ("curl" | "wget") => crate::fetch::by_ftp(ctx, if command == "wget" { "wget" } else { "curl" }, flags, words).await,
             "ftp" => crate::ftp::ftp(ctx, flags, words, input).await,
             "ask" => crate::ask::ask(ctx, flags, words, about, books).await,
             STORY => {

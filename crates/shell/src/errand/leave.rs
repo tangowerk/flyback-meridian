@@ -77,6 +77,8 @@ impl Leave {
             "news" => (Kind::Saves, &[places::NEWS, places::NEWS_READ, places::NEWS_DRAFT]),
             "get" => (Kind::Saves, &[places::SOURCES]),
             "ftp" => (Kind::Carries, &[]),
+            // Only for addresses with ftp://.
+            "curl" | "wget" => (Kind::Carries, &[]),
             "irc" => (Kind::Own, &[places::IRC]),
             "ask" => (Kind::Own, &[places::TALK]),
             STORY => (Kind::Own, &[crate::story::FOLDER]),
@@ -308,6 +310,8 @@ impl Leave {
             (Kind::Saves | Kind::Carries, Deed::Look) => !is_beams(path),
             (Kind::Saves, Deed::Read | Deed::Remove) if self.is_gift(path) => true,
             (Kind::Saves, Deed::Read) => self.is_scratch(path),
+            // These two only bring something.
+            (Kind::Carries, Deed::Read) if self.command != "ftp" => false,
             (Kind::Carries, Deed::Read) => !is_beams(path) && (self.may_touch(path) || self.is_taken(path)),
             (Kind::Saves | Kind::Carries, Deed::Write) => self.is_open(path),
             (Kind::Saves | Kind::Carries, Deed::Remove) => self.is_open(path) && (made.has(path) || self.is_scratch(path) || self.kind == Kind::Carries && path.ends_with(".part")),
@@ -408,7 +412,7 @@ impl Leave {
             _ => false,
         };
         call && (!state.awake || self.command == "irc") && (!state.secret || self.command == "ftp") && (!state.reading || matches!(self.command, "ed" | "ftp" | "ask")) && (!state.escape || self.command == "ask")
-            && (state.farewell.is_empty() && !state.has_read || self.command == "ed") && (state.failure.is_none() || self.command == "ftp")
+            && (state.farewell.is_empty() && !state.has_read || self.command == "ed") && (state.failure.is_none() || matches!(self.command, "ftp" | "curl" | "wget"))
     }
 }
 

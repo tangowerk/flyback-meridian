@@ -9,6 +9,7 @@ use crate::{
     ftp::{self, To},
     net::{PIECE, SECOND, Wire, find},
     pack::at_once,
+    parse::Word,
     path,
     safe::Pen,
     streams::{Batch, Input, Tap, Work},
@@ -17,7 +18,6 @@ use crate::{
     work::{Ctx, Res, pause},
 };
 use alloc::{boxed::Box, format, string::{String, ToString}, vec, vec::Vec};
-use core::{future::Future, pin::Pin};
 use flyback_classic::ftp::Address;
 use flyback_files::is_name;
 use flyback_home::{Fault, News, SocketAddrV4, Stage, Way, is_outside};
@@ -394,7 +394,9 @@ pub async fn start(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<St
         return Err(usage("several addresses don't fit into one file."));
     }
     if words.iter().any(|w| ftp::is_address(w)) {
-        return by_ftp(ctx, &typed, words, named, by_itself).await;
+        // Who speaks that is beside the kernel, with `ftp`.
+        let words = words.into_iter().map(|text| Word { text, quoted: true }).collect();
+        return Box::pin(crate::errand::here::run(ctx, command, typed.flags, words, None)).await;
     }
     let lines = typed.all('H').map(line).collect::<Res<Vec<_>>>()?;
     let method = typed.all('X').last();
@@ -460,17 +462,15 @@ pub async fn start(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<St
     if is_file { at_once(work).await } else { Ok(work) }
 }
 
-/// The same for a server that speaks FTP. Nothing of a web server's questions fits it.
-#[inline(never)]
-fn by_ftp<'a>(ctx: &'a Ctx, typed: &'a Typed, words: Vec<String>, named: Option<&'a str>, by_itself: bool) -> Pin<Box<dyn Future<Output = Res<Input>> + 'a>> {
-    Box::pin(ftp_words(ctx, typed, words, named, by_itself))
-}
-
-async fn ftp_words(ctx: &Ctx, typed: &Typed, words: Vec<String>, named: Option<&str>, by_itself: bool) -> Res<Input> {
+/// The same for a server that speaks FTP, in `/apps/commands.app`: `start` has looked at the words before. Nothing of a web server's questions fits it.
+pub async fn by_ftp(ctx: &Ctx, command: &'static str, flags: Flags, words: Vec<Word>) -> Res<Input> {
+    let typed = Typed { wget: command == "wget", flags };
+    let named = typed.all(if typed.wget { 'O' } else { 'o' }).last().filter(|n| *n != "-");
+    let by_itself = if typed.wget { !typed.has('O') } else { typed.has('O') };
     if let Some(f) = typed.flags.iter().find(|f| !"oOPqsSLf".contains(f.0)) {
         return Err(format!("-{} is for web servers, not for ftp://", f.0));
     }
-    let all = words.iter().map(|w| {
+    let all = words.iter().map(|w| &w.text).map(|w| {
         let a = Some(w).filter(|w| ftp::is_address(w)).ok_or("either ftp:// or http://, not both")?;
         let a = Address::parse(a).map_err(|why| format!("{w}: {why}"))?;
         let to = match named {
