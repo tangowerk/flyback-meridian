@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use luneo_beam_app::{CHIP, Head, MOST_LICENCE, Parts, SMALL, about::About, elf, write};
+use luneo_beam_app::{Head, MOST_LICENCE, Parts, about::About, elf, write};
 use luneo_beam_pictures::{Decoder, Goal};
 use serde_json::Value;
 
@@ -161,10 +161,9 @@ pub fn pack(folder: &Path, programs: &[PathBuf], out: Option<PathBuf>, data: Opt
     }
     let (elf, licence, picture) = (fs::read(program).map_err(|e| format!("{}: {e}", program.display()))?, all_licences(folder, &about)?, picture(folder)?);
     let mut own = data.as_ref().map(|f| fs::File::open(f).map_err(|e| format!("{}: {e}", f.display()))).transpose()?;
-    let needs = if about.uses.chip { CHIP } else { 0 } | if about.small { SMALL } else { 0 };
     let parts = Parts {
         name: &about.name.to_uppercase(), title: about.title, version: about.version, build: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(), picture: &picture, picture_size: (SIZE.0 as u16, SIZE.1 as u16),
-        licence: &licence, about: &said, needs, own: own.as_ref().map_or(Ok(0), |f| f.metadata().map(|m| m.len()))?, ..Parts::default()
+        licence: &licence, about: &said, needs: about.needs(), own: own.as_ref().map_or(Ok(0), |f| f.metadata().map(|m| m.len()))?, ..Parts::default()
     };
     let bytes = write(&elf::parts(&elf, parts)?)?;
     let file = out.unwrap_or_else(|| folder.join(format!("{}.app", about.name)));

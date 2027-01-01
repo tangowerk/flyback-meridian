@@ -576,6 +576,15 @@ impl Osd {
         self.play.opened().next().map(|o| o.id).filter(|_| self.play.guest().is_some_and(|(_, frozen, _)| frozen))
     }
 
+    /// What an app hands over.
+    pub fn take_gift(&mut self) -> Option<luneo_beam_home::Gift> {
+        self.play.take_gift()
+    }
+
+    pub fn take_giver(&mut self) -> Option<u32> {
+        self.play.take_giver()
+    }
+
     /// To one of the games, or to the shell.
     pub fn jump(&mut self, game: Option<u32>) {
         match game {

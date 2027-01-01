@@ -43,6 +43,8 @@ pub struct Leave {
     command: &'static str,
     kind: Kind,
     own: &'static [&'static str],
+    /// `get -g`: a file that is here already.
+    gift: Option<String>,
     /// What the line that began it names, or is in.
     named: Vec<String>,
     /// And what was typed or came through the pipe since.
@@ -103,7 +105,8 @@ impl Leave {
         if !matches!(kind, Kind::Edits | Kind::Patches | Kind::Packs) {
             named.push(job.folder.clone());
         }
-        let mut leave = Self { command, kind, own, named, said: VecDeque::new(), patterns: VecDeque::new(), folder, gives: has('o') || has('p'), leads_to: None, rest: Vec::new() };
+        let gift = job.flags.iter().rfind(|f| command == "get" && f.0 == 'g').map(|f| path::whole(&job.folder, &f.1)).filter(|p| !is_beams(p) && !reach::is_short(p));
+        let mut leave = Self { command, kind, own, gift, named, said: VecDeque::new(), patterns: VecDeque::new(), folder, gives: has('o') || has('p'), leads_to: None, rest: Vec::new() };
         if kind == Kind::Carries && job.flags.iter().any(|f| f.0 == 'u') {
             // The first one is where they go.
             job.words.iter().skip(1).filter(|w| !w.1).for_each(|w| leave.takes(&w.0));
@@ -239,6 +242,10 @@ impl Leave {
         }
     }
 
+    fn is_gift(&self, path: &str) -> bool {
+        self.gift.as_ref().is_some_and(|g| path::same(g, path))
+    }
+
     /// Where `get` puts what it loads, and may make folders.
     fn is_for_games(&self, path: &str) -> bool {
         self.command == "get" && FOLDERS.iter().any(|f| path::inside(path, f).is_some()) && !is_kept(path) && !reach::is_short(path)
@@ -298,6 +305,7 @@ impl Leave {
             (Kind::Saves, Deed::Folder) => self.is_for_games(path) || self.command == "get" && path::same(path, path::parent(SCRATCH)),
             (Kind::Own, _) | (_, Deed::Folder) => false,
             (Kind::Saves | Kind::Carries, Deed::Look) => !is_beams(path),
+            (Kind::Saves, Deed::Read | Deed::Remove) if self.is_gift(path) => true,
             (Kind::Saves, Deed::Read) => self.is_scratch(path),
             (Kind::Carries, Deed::Read) => !is_beams(path) && (self.may_touch(path) || self.is_taken(path)),
             (Kind::Saves | Kind::Carries, Deed::Write) => self.is_open(path),
@@ -306,14 +314,25 @@ impl Leave {
         if may { Ok(()) } else { Err(self.no(path, deed)) }
     }
 
+    /// Whether what is here already may get there.
+    fn moves(&self, to: &str, made: &Made) -> Result<(), Fault> {
+        if self.is_for_games(to) { self.file(to, Deed::Write, made) } else { Err(self.no(to, Deed::Write)) }
+    }
+
     /// Whether one takes the place of the other: only what was written beside it for that.
     pub fn replaces(&self, from: &str, to: &str, made: &Made) -> Result<(), Fault> {
+        if self.is_gift(from) {
+            return self.moves(to, made);
+        }
         let is_its = is_beside(from, to) || self.is_scratch(from) && self.is_scratch(to) || self.kind == Kind::Carries && is_part(from, to);
         self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if is_its { Ok(()) } else { Err(self.no(from, Deed::Write)) })
     }
 
     /// `reget` goes on with a file that somebody else has begun.
     pub fn renames(&self, from: &str, to: &str, made: &Made) -> Result<(), Fault> {
+        if self.is_gift(from) {
+            return self.moves(to, made);
+        }
         let is_called = || self.is_named(|n| path::same(path::name(n), path::name(from)));
         self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if self.kind == Kind::Carries && is_part(to, from) && is_called() { Ok(()) } else { Err(self.no(from, Deed::Write)) })
     }
@@ -346,9 +365,12 @@ impl Leave {
             ("get", Favour::Edit(path)) => path == places::SOURCES,
             // The shell asks before it does that.
             ("get", Favour::Launch(path)) => self.is_for_games(path) && path::whole("/", path) == *path && System::of_path(path).is_some_and(|s| !s.is_text()),
+            ("get", Favour::Placed(path)) => self.gift.is_some() && self.is_for_games(path) && path::whole("/", path) == *path,
             // A picture, and never what else is there.
             ("gopher" | "gemini", Favour::Launch(path)) => path.starts_with(PICTURE) && path != PICTURE && !path.ends_with('~') && self.is_scratch(path),
             ("gopher" | "gemini", Favour::Telnet { .. }) => true,
+            // The shell shows it and asks first.
+            ("gopher" | "gemini" | "news" | "irc", Favour::Open(_)) => true,
             _ => false,
         }
     }

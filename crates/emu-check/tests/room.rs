@@ -129,7 +129,7 @@ fn report(desk: &mut Desk, asked: &[u8], host: &Here, out: &mut Vec<u8>) -> Repo
 fn a_full_computer_has_room_for_its_state() {
     let (image, all_roms) = (samples(System::Pc).remove(0).1, roms());
     let roms = System::Pc.roms().iter().filter_map(|rom| Some((rom, all_roms.get(rom)?))).collect();
-    let load = put(&Ask::Load(Start { system: System::Pc, name: "Game.IMG", disks: vec![&[]], first: 0, options: vec![], roms, state: None, changes: None }));
+    let load = put(&Ask::Load(Start { system: System::Pc, name: "Game.IMG", disks: vec![&[]], first: 0, options: vec![], roms, state: None, changes: None, words: "" }));
     let host = Here { clock: Cell::new(0), canvas: vec![0; 1 << 20].leak() };
     let mut size = 0;
     let mut used = 0;

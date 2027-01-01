@@ -44,6 +44,25 @@ controllers, and `draw` when it wants to see the picture. The crate's own docume
   and repetition. (In the window on a PC it is always the American one, as nobody tells the place of a key there.)
 - **A TV set** cuts off some of the border, and in modes with more than 288 lines whatever is only one line high flickers.
 
+## Words and links
+
+With `words: yes` in app.txt, what somebody types behind the app's name comes to it: `hello you there` starts it with `you there` in `Start::words`. That is up to 2000 bytes of text without control
+characters, and nothing more is known of it: check it as anything that comes from outside. In the window it is what stands behind `--`.
+
+- A file that exists and has one of the app's `endings` is still a file, and comes as `Start::file`.
+- If the app is open already it comes to the front and hears the new ones: `told(Wish::Words, Told::Words(text))`, at any time and without having asked. In the window `--tell 50=TEXT` does
+  that before the 50th picture.
+- An app that goes on from its last state gets `start` with the words first, and `restore` afterwards. So put them aside in `start` and use them once, in the first `run`: nothing in
+  `restore` may take them away, and none of it belongs into `keep`. A wish that was asked for in `start` is lost if a state comes behind it.
+
+`opens: http https` says that the app opens such links, and takes words, too. The word that it gets is the link; `open example.org` without a kind comes as it was typed. Up to four kinds, in small
+letters.
+
+- `open https://example.org` in the shell starts it. The first time Beam asks the person whether this app shall have links of that kind from now on, or which one if there are several: an
+  app never takes them just because it says so. `open -a NAME` changes it, `open -a ask` forgets it, and `allow` shows it.
+- Links in `gopher`, `gemini`, `news` and `irc` get there in the same way, once somebody has chosen one and has said yes to the address that Beam shows.
+- `gopher` and `gemini` links stay with Beam's own programs until somebody says `open -a`.
+
 ## Files and the internet
 
 | Name in a wish | Where |
@@ -68,6 +87,33 @@ answer. `allow` in the shell shows what each app may, and `allow hello files no`
 A call goes to a name and a port (`Wish::Call`), and carries bytes; `Wish::Secure` is the same with TLS, as for https, where Beam looks whether the other side is who it says (on a PC
 the program `openssl` does that). Never to devices at home. At most 6 at a time and 60 a minute. `Wish::Noise` gives random numbers.
 
+[`links_app.rs`](../scripts/links_app.rs) is an app that does all of this and what the next two parts tell.
+
+## Give Beam a file
+
+What an app has loaded into its own folder it can hand over, if app.txt says `uses: give`: write it with `Wish::Save` and `Wish::Append`, then
+`Wish::Give { file: "./load/Elite.d64", from: "example.org" }`. The shell comes to the front, says which app has loaded what, and puts `from` into quotes: up to 80 letters of where it is from, as
+the app says. If the person says yes, everything goes as with `get`: Beam looks at the name and the content, asks for the machine if that isn't clear, unpacks a .zip, asks before it replaces
+something, moves the file to where others like it are, and starts it if that was wanted.
+
+- `Told::Given { path, started }`: it is there now, and no longer in the app's folder.
+- `Told::Failed(why)`: the person said no, or Beam doesn't know what to do with it. Then the file is still where it was, and the app may show it, keep it or remove it.
+- The answer may take minutes. If Beam had to put the app away meanwhile, `Told::Given` still comes when it is back, with a `Wish::Give` whose `file` is empty; a no doesn't.
+- One file at a time, and until it is done the app's folder can't be changed. After one that stayed the next within 10 seconds fails without a question.
+- `Wish::Knows` tells the endings that Beam puts away without asking for the machine: `Told::Knows(["crt", "d64", ...])`, for a page that wants to mark such links.
+
+In the window the question comes in the terminal, and the file goes to `target/card/games`.
+
+## The shell's colours
+
+`Wish::Colours` with `uses: colours` tells how the shell looks now: `Told::Colours { back, text, dim, link, accent }`, each `0x00RRGGBB`. Ask again when the app comes to the front.
+
+## The graphics chip
+
+With `uses: chip` there is `Crew::chip` in `draw`: the app writes the control lists and the programs of the chip (VideoCore VI) itself, into its own memory, and `Chip::draw` runs up to 16 of them in one go.
+The chip sees only this memory: so what it has drawn has to be copied into the picture, which may lie outside, and a list that goes elsewhere or takes too long ends the app. There is no
+library for triangles or shaders in the kit, and no chip in the window, in `beam-app check` or on other computers: there `chip` is missing or the app ends. Try it on a Pi.
+
 ## app.txt
 
 ```text
@@ -79,7 +125,10 @@ licence: MIT-0            its name; the text is in LICENSE and gets into the fil
 source: https://...       may be missing, as all that follow
 endings: txt md           files that it opens
 option: speed = slow *normal fast      something to be set in the menu, up to 8 of them; the star is what holds at first
-uses: files internet chip              what it may ask a person for; chip: the graphics chip
+words: yes                what is typed behind its name comes to it
+opens: http https         kinds of links that it opens, up to 4
+uses: files internet chip give colours
+                          files, internet: what it may ask a person for; the others are above
 memory: 32
 ```
 
@@ -102,5 +151,6 @@ A new app can't have the name of one of Beam's. Up to 16 apps by others have a p
 
 ## What stays
 
-`beam-app` 3.x belongs to contract 3 between Beam and apps. While that number stays, things are only added, and a file that runs today runs with every later Beam. If it ever has to go up,
+`beam-app` 3.x belongs to contract 3 between Beam and apps. While that number stays, things are only added, and a file that runs today runs with every later Beam. An app that says `words`, `opens`,
+`uses: give` or `uses: colours` needs a Beam that knows them: an older one says that the app is for a newer Beam. If the number ever has to go up,
 Beam says that the app is too old and leaves it alone.

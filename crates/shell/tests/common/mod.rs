@@ -988,6 +988,16 @@ impl World for Fake {
         Poll::Ready(Ok(()))
     }
 
+    fn start_with(&mut self, app: &str, words: &str) -> Answer<()> {
+        let answer = self.start(app);
+        if answer.is_ready()
+            && let Some(last) = self.started.last_mut()
+        {
+            *last += &format!(" {words}");
+        }
+        answer
+    }
+
     fn opened(&self) -> Vec<Open> {
         let one = |id, title: &str, front| Open { id, title: title.into(), what: "C64", folder: format!("/open/{title}"), front, whole: true };
         let front = self.guest.iter().filter(|_| !self.loading).map(|g| one(self.ids, &g.title, true));

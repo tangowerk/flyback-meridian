@@ -12,6 +12,7 @@
 //!     licence: MIT
 //!     source: https://example.org/notes
 //!     endings: txt md
+//!     opens: gopher
 //!     option: letters = small *normal large
 //!     uses: files internet
 //!     memory: 32
@@ -21,6 +22,8 @@
 
 use alloc::vec::Vec;
 use core::fmt;
+
+use crate::{CHIP, COLOURS, GIVE, SMALL, WORDS};
 
 /// Bytes of the whole text.
 pub const MOST: usize = 4 << 10;
@@ -32,6 +35,9 @@ pub const MOST_WORDS: usize = 60;
 pub const MOST_SOURCE: usize = 200;
 pub const MOST_ENDINGS: usize = 8;
 pub const MOST_ENDING: usize = 8;
+/// Kinds of links, by their schemes.
+pub const MOST_LINKS: usize = 4;
+pub const MOST_SCHEME: usize = 12;
 pub const MOST_OPTIONS: usize = 8;
 pub const MOST_VALUES: usize = 16;
 /// Of an option's name and of each of its values.
@@ -55,6 +61,10 @@ pub struct About<'a> {
     pub source: &'a str,
     /// Of files that it opens: small letters and digits.
     pub endings: Vec<&'a str>,
+    /// Schemes of links that it can open: `http`. Whether it gets any is up to a person.
+    pub opens: Vec<&'a str>,
+    /// What stands behind its name is for the app itself: `words: yes`, and whoever opens links takes words.
+    pub words: bool,
     pub options: Vec<Choice<'a>>,
     pub uses: Uses,
     /// 32 MB of memory are enough for it, with its program: then it also runs on a Pi with 1 GB. Without a word it has 128.
@@ -80,6 +90,10 @@ pub struct Uses {
     pub internet: bool,
     /// The graphics chip.
     pub chip: bool,
+    /// To hand over files that it has loaded. A person says yes to each of them.
+    pub give: bool,
+    /// To look like the shell. Nobody is asked.
+    pub colours: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,13 +183,13 @@ fn choice(text: &str) -> Option<Choice<'_>> {
 }
 
 /// Different ones, not too many, of small letters.
-fn endings(text: &str) -> Option<Vec<&str>> {
+fn some(text: &str, most: usize, longest: usize) -> Option<Vec<&str>> {
     let mut all = Vec::new();
-    for ending in text.split_whitespace() {
-        if !is_small(ending, MOST_ENDING) || all.contains(&ending) || all.len() == MOST_ENDINGS {
+    for one in text.split_whitespace() {
+        if !is_small(one, longest) || all.contains(&one) || all.len() == most {
             return None;
         }
-        all.push(ending);
+        all.push(one);
     }
     (!all.is_empty()).then_some(all)
 }
@@ -187,7 +201,7 @@ impl<'a> About<'a> {
             return Err(Error::TooLong);
         }
         let mut single = [None; SINGLE.len()];
-        let (mut opens, mut options, mut uses, mut small, mut unknown) = (None, Vec::<Choice>::new(), None, None, None);
+        let (mut endings, mut links, mut words, mut options, mut uses, mut small, mut unknown) = (None, None, None, Vec::<Choice>::new(), None, None, None);
         for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let wrong = Error::Line(line);
             let (key, value) = line.split_once(':').map(|(k, v)| (k.trim(), v.trim())).ok_or(wrong)?;
@@ -209,7 +223,23 @@ impl<'a> About<'a> {
             }
             match key {
                 "endings" => {
-                    if opens.replace(endings(value).ok_or(wrong)?).is_some() {
+                    if endings.replace(some(value, MOST_ENDINGS, MOST_ENDING).ok_or(wrong)?).is_some() {
+                        return Err(Error::Twice(key));
+                    }
+                }
+                "opens" => {
+                    let all = some(value, MOST_LINKS, MOST_SCHEME).filter(|all| all.iter().all(|s| s.as_bytes()[0].is_ascii_lowercase())).ok_or(wrong)?;
+                    if links.replace(all).is_some() {
+                        return Err(Error::Twice(key));
+                    }
+                }
+                "words" => {
+                    let takes = match value {
+                        "yes" => true,
+                        "no" => false,
+                        _ => return Err(wrong),
+                    };
+                    if words.replace(takes).is_some() {
                         return Err(Error::Twice(key));
                     }
                 }
@@ -227,6 +257,8 @@ impl<'a> About<'a> {
                             "files" => &mut all.files,
                             "internet" => &mut all.internet,
                             "chip" => &mut all.chip,
+                            "give" => &mut all.give,
+                            "colours" => &mut all.colours,
                             _ => return Err(Error::Newer(word)),
                         } = true;
                     }
@@ -251,7 +283,12 @@ impl<'a> About<'a> {
         let there = |i: usize, value: Option<&'a str>| value.ok_or(Error::Missing(SINGLE[i]));
         Ok(Self {
             name: there(0, name)?, title: there(1, title)?, version: there(2, version)?, author: there(3, author)?, licence: there(4, licence)?, source: source.unwrap_or_default(),
-            endings: opens.unwrap_or_default(), options, uses: uses.unwrap_or_default(), small: small.unwrap_or(false), unknown,
+            endings: endings.unwrap_or_default(), words: words.unwrap_or(false) || links.is_some(), opens: links.unwrap_or_default(), options, uses: uses.unwrap_or_default(), small: small.unwrap_or(false), unknown,
         })
+    }
+
+    /// The bits of `Parts::needs` that its file has to have for this.
+    pub fn needs(&self) -> u32 {
+        [(self.uses.chip, CHIP), (self.small, SMALL), (self.words, WORDS), (self.uses.give, GIVE), (self.uses.colours, COLOURS)].iter().filter(|n| n.0).map(|n| n.1).sum()
     }
 }

@@ -285,7 +285,7 @@ class Nntp:
         self.lock = threading.Lock()
         text = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: "
         flowed = text + "quoted-printable\r\n\r\nWhat somebody writes with a program of today is one long line for each paragraph, and that has to fit =\r\non every screen.\r\n\r\nGr=C3=BC=C3=9Fe\r\n-- \r\nJo\r\n"
-        latin = "Content-Type: text/plain; charset=iso-8859-1\r\n\r\n".encode() + "Jo wrote:\r\n> What somebody writes\r\n\r\nSch\u00f6n \x1b[2J gesagt.\r\n.with a point\r\n".encode("latin-1")
+        latin = "Content-Type: text/plain; charset=iso-8859-1\r\n\r\n".encode() + "Jo wrote:\r\n> What somebody writes\r\n\r\nSch\u00f6n \x1b[2J gesagt.\r\n.with a point\r\n\r\nSee <https://news.example/tv?a=1>.\r\n".encode("latin-1")
         mixed = ("Content-Type: multipart/mixed; boundary=xx\r\n\r\n--xx\r\n\r\nA picture.\r\n--xx\r\nContent-Type: image/png; name=tower.png\r\nContent-Transfer-Encoding: base64\r\n\r\neHg=\r\n--xx--\r\n").encode()
         self.groups = {
             "comp.sys.tv": [

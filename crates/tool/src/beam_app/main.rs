@@ -173,9 +173,12 @@ fn check(file: &Path, shots: Option<Vec<String>>) -> Result<()> {
     } else {
         let about = About::read(parts.about).map_err(|e| e.to_string())?;
         println!("  by {}, {}{}{}", about.author, about.licence, if about.source.is_empty() { "" } else { ", " }, about.source);
-        let uses = [(about.uses.files, "your files"), (about.uses.internet, "the internet"), (about.uses.chip, "the graphics chip")];
+        let uses = [(about.uses.files, "your files"), (about.uses.internet, "the internet"), (about.uses.chip, "the graphics chip"), (about.uses.give, "to hand over files that it has loaded, each if you say yes"), (about.uses.colours, "the shell's colours")];
         let uses: Vec<&str> = uses.iter().filter(|u| u.0).map(|u| u.1).collect();
         println!("  wants: {}", if uses.is_empty() { "nothing but its own folder".into() } else { uses.join(", ") });
+        if about.words {
+            println!("  takes words behind its name{}", if about.opens.is_empty() { String::new() } else { format!(", and opens links: {}", about.opens.join(" ")) });
+        }
     }
     let (folder, numbers) = match &shots {
         Some(shots) => (Some(PathBuf::from(&shots[0])), shots[1].split(',').map(str::parse).collect::<std::result::Result<Vec<u32>, _>>().map_err(|_| "which pictures? 1,50 for example")?),

@@ -172,13 +172,11 @@ fn door(data: &[u8], known: bool) -> (Vec<u8>, Vec<String>) {
         now.set(now.get() + 1000);
         let before = (peer.out.len(), peer.heard.len());
         let ended = quiet > 3 && input.is_empty();
-        let mut door = world.door().clone();
-        remote.wire(0, &mut Net { peer: &mut peer, open: &mut open, ended }, &door, &clock);
-        door = world.door().clone();
+        remote.wire(0, &mut Net { peer: &mut peer, open: &mut open, ended }, world.door(), &clock);
         remote.poll(&mut shell, &mut world, 80, now.get());
         remote.files(&mut world);
         remote.control(&mut world, &mut Screen, &clock);
-        remote.record(&door, &mut |_, _| None);
+        remote.record(world.door(), &mut |_, _| None);
         shell.turn(&mut world, 80);
         if !known {
             assert!(!remote.is_here() && remote.size().is_none(), "a stranger came in");
@@ -198,7 +196,7 @@ fn door(data: &[u8], known: bool) -> (Vec<u8>, Vec<String>) {
             break;
         }
     }
-    remote.wire(0, &mut Net { peer: &mut peer, open: &mut false, ended: true }, &world.door().clone(), &clock);
+    remote.wire(0, &mut Net { peer: &mut peer, open: &mut false, ended: true }, world.door(), &clock);
     remote.poll(&mut shell, &mut world, 80, now.get());
     (peer.heard, remote.log)
 }
