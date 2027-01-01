@@ -10575,7 +10575,7 @@ def test_newest():
 
     def numbers(data):
         """Of the settings: that of each block, or None."""
-        return [int(m[1]) if (m := re.search(rb"\nnumber (\d+)\n", data[at:at + 512])) else None for at in range(0, 1536, 512)]
+        return [int(m[1]) if (m := re.search(rb"\nnumber (\d+)\n", data[at:at + 512])) else None for at in range(0, len(data), 512)]
 
     def begins(wait, port, loud, text, start="/games/c64/Probe.prg"):
         assert wait("address 10.0.2.15/24"), "no address from DHCP"
