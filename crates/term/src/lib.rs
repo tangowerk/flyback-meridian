@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod cells;
 pub mod font;
+mod foot;
 mod frame;
 mod geometry;
 mod pointer;

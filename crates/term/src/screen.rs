@@ -1,11 +1,12 @@
 //! What is in sight, what moves, and which lines changed.
 
 use crate::font::{self, Font};
+use crate::foot::Foot;
 use crate::frame::{Element, Frame, Hit, Kind, mix};
 use crate::layout::Pen;
 use crate::{Faces, GROUND, Geometry, Strip, colour, pointer};
 use alloc::{sync::Arc, vec, vec::Vec};
-use flyback_home::{Bar, BarSpot, Coming, Ink, Part, Limit, Place, Touch, Transcript};
+use flyback_home::{Bar, BarSpot, Coming, Ink, Limit, Part, Place, StatusSpot, Touch, Transcript};
 use flyback_proto::Mode;
 
 const BLINK_US: u64 = 500_000;
@@ -19,6 +20,8 @@ pub struct Screen {
     /// Of all of the picture.
     bare: Geometry,
     strip: Strip,
+    /// The status line.
+    foot: Foot,
     font: Font,
     faces: Arc<Faces>,
     frame: Frame,
@@ -81,6 +84,7 @@ impl Screen {
             geometry,
             bare: geometry,
             strip: Strip::new(geometry),
+            foot: Foot::new(geometry),
         }
     }
 
@@ -104,7 +108,11 @@ impl Screen {
     pub fn show_coming(&mut self, t: &Transcript, coming: Option<Coming>, now_us: u64) {
         let lit = (now_us / BLINK_US).is_multiple_of(2);
         let is_whole = t.is_whole();
-        self.geometry = self.room(t);
+        let room = self.room(t);
+        if core::mem::replace(&mut self.geometry, room) != room {
+            self.shown = None;
+        }
+        self.foot.show((!is_whole).then_some(&t.status));
         if self.is_still {
             self.strip.show((!is_whole).then_some(&Bar { open: None, ..t.bar.clone() }));
         } else {
@@ -125,22 +133,26 @@ impl Screen {
 
     /// Where the text is.
     fn room(&self, t: &Transcript) -> Geometry {
-        if t.is_whole() || t.bar.titles.is_empty() { self.bare } else { self.bare.below_bar() }
+        if t.is_whole() {
+            return self.bare;
+        }
+        let below = if t.bar.titles.is_empty() { self.bare } else { self.bare.below_bar() };
+        if t.status.folder.is_empty() { below } else { below.above_status() }
     }
 
     /// Lines `back` can go at most: more shows nothing new. Measures everything.
     pub fn most_back(&mut self, t: &Transcript) -> usize {
         let (mut frame, geometry) = (Frame::default(), self.room(t));
-        let mut pen = Pen { g: &geometry, frame: &mut frame, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, limit: self.limit, coming: None, asks: false, found: None };
+        let mut pen = Pen { g: &geometry, frame: &mut frame, faces: &self.faces, lit: true, sight: i32::MAX..i32::MAX, focus: None, marked: None, hover: None, limit: self.limit, coming: None, brief: !t.status.folder.is_empty(), asks: false, found: None };
         let all = t.blocks.iter().enumerate().fold(pen.typing(t, 0), |sum, (n, block)| sum.saturating_add(pen.block(n, block, 0)));
         (all as usize).saturating_sub(geometry.view()).div_ceil(geometry.pitch)
     }
 
     fn lay_out(&mut self, t: &Transcript, coming: Option<Coming>, lit: bool) {
         let g = self.geometry;
-        let (height, view, margin) = (g.height as i32, g.view() as i32, g.top as i32);
+        let (height, view, margin) = (g.height as i32, g.view() as i32, g.last as i32);
         self.frame.clear();
-        let mut pen = Pen { g: &g, frame: &mut self.frame, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, limit: self.limit, coming, asks: false, found: None };
+        let mut pen = Pen { g: &g, frame: &mut self.frame, faces: &self.faces, lit, sight: i32::MAX..i32::MAX, focus: t.focus, marked: t.marked, hover: self.hover, limit: self.limit, coming, brief: !t.status.folder.is_empty(), asks: false, found: None };
 
         // Another computer's screen, while the keys go there.
         let open = t.focus.and_then(|f| t.blocks.get(f.block)?.parts.get(f.part).map(|p| (f, pen.there(f, p))));
@@ -208,11 +220,12 @@ impl Screen {
         self.last = tops.first().map(|&top| (t.blocks.len() - 1, top));
 
         let first = if g.first > g.top { g.bar() as i32 } else { 0 };
-        pen.sight = first..height;
+        let last = if g.last > g.top { height - g.bar() as i32 } else { height };
+        pen.sight = first..last;
         let end = height - margin + self.up;
         for (&top, (n, block)) in tops.iter().zip(t.blocks.iter().enumerate().rev()) {
             let y = end - top;
-            if y < height {
+            if y < last {
                 pen.block(n, block, y);
             }
             if y <= first {
@@ -289,6 +302,10 @@ impl Screen {
             0 => *line,
             strip => mix(*line, strip),
         });
+        let line = match self.foot.key(y) {
+            0 => line,
+            foot => mix(line, foot),
+        };
         // Not 0, for pages with something else on them.
         self.over(y).fold(line, |line, (e, key)| mix(line, key.wrapping_add(if matches!(e.kind, Kind::Fill) { 0 } else { (y as i32 - e.y) as u64 }))) | 1
     }
@@ -300,6 +317,7 @@ impl Screen {
         let is_pointer = |e: &Element| matches!(e.kind, Kind::Art { .. });
         for pointer in [false, true] {
             if pointer {
+                self.foot.draw(y, line);
                 self.strip.draw(y, line);
             }
             for (e, _) in self.over(y).filter(|(e, _)| is_pointer(e) == pointer) {
@@ -311,6 +329,11 @@ impl Screen {
     /// What of the bar and its menu is at this pixel.
     pub fn bar(&self, x: i32, y: i32) -> Option<BarSpot> {
         self.strip.hit(x, y)
+    }
+
+    /// What of the status line is there.
+    pub fn status(&self, x: i32, y: i32) -> Option<StatusSpot> {
+        self.foot.hit(x, y)
     }
 
     /// What can be chosen at this pixel, if it isn't the bar's.
@@ -331,7 +354,7 @@ impl Screen {
     /// Whether this is above (-1) or below (1) the text: whoever marks there wants more of it.
     pub fn beyond(&self, y: i32) -> i32 {
         let g = &self.geometry;
-        (y >= (g.height - g.top) as i32) as i32 - (y < g.first as i32) as i32
+        (y >= (g.height - g.last) as i32) as i32 - (y < g.first as i32) as i32
     }
 
     /// The value of a slider that is held while the pointer is at `x`, wherever it is from top to bottom.

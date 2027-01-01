@@ -4,7 +4,7 @@ use crate::frame::{Bar, Element, Frame, Grid, Kind, Run, Spot, Typed};
 use crate::{Faces, GROUND, Geometry, HOVER, colour, font};
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
-use flyback_home::{Block, Cells, Coming, Ink, Item, Letters, Limit, Line, Page, Part, Place, Point, Stands, Transcript, grid_columns, item_width, typed_place, typed_rows};
+use flyback_home::{Block, Cells, Coming, Ink, Item, Letters, Limit, Line, Page, Part, Place, Point, Stands, Transcript, grid_columns, item_width, shown_folder, typed_place, typed_rows};
 
 /// Columns and rows of a screen that is drawn at all.
 const MOST_CELLS: usize = 500;
@@ -24,6 +24,8 @@ pub struct Pen<'a> {
     /// The transcript comes in, and ends here.
     pub limit: Option<Limit>,
     pub coming: Option<Coming<'a>>,
+    /// Only the names of folders, see `shown_folder`.
+    pub brief: bool,
     /// Drawing on the ground of a question.
     pub asks: bool,
     /// Where the focus is.
@@ -249,7 +251,7 @@ impl<'a> Pen<'a> {
         let limit = self.limit.filter(|l| l.block == n);
         let mut at = y;
         if let Some(typed) = &block.typed {
-            let (rows, ..) = self.typed(at, (&block.folder, typed, ""), 0, Point { block: n, part: 0, line: 0, at: 0 });
+            let (rows, ..) = self.typed(at, (shown_folder(&block.folder, self.brief), typed, ""), 0, Point { block: n, part: 0, line: 0, at: 0 });
             at += rows.len() as i32 * self.pitch();
         }
         // The names of several sliders are one column.
@@ -663,7 +665,7 @@ impl<'a> Pen<'a> {
         }
         let columns = self.g.columns;
         let cursor = t.cursor.min(t.typing.chars().count());
-        let (rows, before, text) = self.typed(y, (&t.folder, &t.typing, &t.hint), cursor, Point { block: Point::TYPING, part: 0, line: 0, at: 0 });
+        let (rows, before, text) = self.typed(y, (t.prompt(&t.folder), &t.typing, &t.hint), cursor, Point { block: Point::TYPING, part: 0, line: 0, at: 0 });
         let cursor = before + cursor;
         let (row, column) = typed_place(&rows, columns, cursor);
         let at = (self.left() + self.px(column), y + row as i32 * self.pitch());

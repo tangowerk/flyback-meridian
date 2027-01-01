@@ -92,10 +92,10 @@ impl Transcript {
     /// The whole line that this is in.
     pub fn line_at(&self, p: Point) -> Option<String> {
         if p.block == Point::TYPING {
-            return Some(format!("{} {}", self.folder, self.typing));
+            return Some(format!("{} {}", self.prompt(&self.folder), self.typing));
         }
         let b = self.blocks.get(p.block)?;
-        let Some(part) = p.part.checked_sub(1) else { return b.typed.as_ref().map(|typed| format!("{} {typed}", b.folder)) };
+        let Some(part) = p.part.checked_sub(1) else { return b.typed.as_ref().map(|typed| format!("{} {typed}", self.prompt(&b.folder))) };
         match b.parts.get(part)? {
             Part::Text(lines) => lines.get(p.line).map(flat),
             Part::Items(items) => items.get(p.line).map(item),

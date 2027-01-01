@@ -1,6 +1,6 @@
 //! What a page needs: everything can be hit, and drawing only the lines that changed gives the same as drawing all.
 
-use flyback_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Limit, Page, Part, Place, Point, Row, Span, Stands, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
+use flyback_home::{Bar, BarSpot, Block, Cell, Cells, Ink, Item, Letters, Limit, Page, Part, Place, Playing, Point, Row, Span, Stands, Status, StatusSpot, Transcript, bar::{Entry, Hanging, Kind}, grid_columns};
 use flyback_proto::Mode;
 use flyback_term::{Faces, GROUND, Screen, Strip, sample};
 use std::{collections::HashSet, sync::{Arc, LazyLock}};
@@ -69,6 +69,12 @@ impl Dice {
         bar
     }
 
+    fn status(&mut self) -> Status {
+        let playing = (self.roll(2) > 0).then(|| Playing { title: self.text(40), paused: self.roll(3) == 0, at: self.roll(500) as u32, all: self.roll(400) as u32 });
+        let folder = ["", "/", "~", "~/games", "/usb/STICK/music/modules/1992", "/a name without any end as it seems/and another one"][self.roll(6)];
+        Status { folder: folder.into(), playing, notes: (0..self.roll(4)).map(|_| self.text(12)).collect(), clock: self.text(6) }
+    }
+
     fn block(&mut self) -> Block {
         Block { folder: "~".into(), typed: (self.roll(5) > 0).then(|| self.text(50)), parts: (0..self.roll(4)).map(|_| self.part()).collect(), busy: self.roll(6) == 0 }
     }
@@ -103,7 +109,7 @@ fn changed_lines_are_enough() {
         let mut t = sample::transcript("guest");
         let mut now = 0;
         for i in 0..150 {
-            match dice.roll(13) {
+            match dice.roll(14) {
                 0 | 1 => t.blocks.push(dice.block()),
                 2 => t.typing = dice.text(100),
                 3 => t.cursor = dice.roll(100),
@@ -114,6 +120,7 @@ fn changed_lines_are_enough() {
                 }
                 7 => t.back = dice.roll(60),
                 11 => t.bar = dice.bar(),
+                13 => t.status = dice.status(),
                 12 => {
                     let (a, b) = (dice.point(), dice.point());
                     t.marked = (dice.roll(4) > 0).then_some((a.min(b), a.max(b)));
@@ -529,4 +536,38 @@ fn a_transcript_that_comes_in() {
         }
         assert!(count(None) > 0);
     }
+}
+
+/// It is at the lower edge, takes its room from the text, and isn't there while something fills the screen.
+#[test]
+fn the_status_line_can_be_hit() {
+    for name in MODES {
+        let mode = Mode::from_name(name).unwrap();
+        let (w, h) = (mode.width(), mode.height());
+        for large in [false, true] {
+            let mut screen = Screen::new(mode, large, faces());
+            let mut t = sample::transcript("status");
+            screen.show(&t, 0);
+            let spots: Vec<_> = (0..w).map(|x| screen.status(x as i32, h as i32 - 1)).collect();
+            assert!(spots.iter().all(Option::is_some) && [StatusSpot::Pause, StatusSpot::Ground].map(Some).iter().all(|s| spots.contains(s)), "{name}");
+            assert_eq!(screen.status(w as i32 / 2, h as i32 / 2), None);
+            // Nothing of the text is behind it.
+            let top = (0..h as i32).find(|y| screen.status(0, *y).is_some()).unwrap();
+            assert!((top..h as i32).all(|y| screen.hit(w as i32 / 2, y).is_none()), "{name}");
+            // Only its own lines change with it.
+            let keys = |s: &Screen| (0..h).map(|y| s.key(y)).collect::<Vec<_>>();
+            let before = keys(&screen);
+            t.status.playing.as_mut().unwrap().paused = true;
+            screen.show(&t, 0);
+            assert!(keys(&screen)[..top as usize] == before[..top as usize] && keys(&screen) != before, "{name}");
+            t.status = Status::default();
+            screen.show(&t, 0);
+            assert!((0..h as i32).all(|y| screen.status(0, y).is_none()), "{name}");
+        }
+    }
+    let mut screen = Screen::new(Mode::from_name("576i50").unwrap(), false, faces());
+    let mut t = sample::transcript("vi");
+    t.status = sample::transcript("status").status;
+    screen.show(&t, 0);
+    assert_eq!(screen.status(300, 570), None);
 }
