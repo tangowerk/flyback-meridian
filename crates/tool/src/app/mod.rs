@@ -1,27 +1,20 @@
 //! Apps for Beam by anybody (docs/apps.md): a folder to begin with, the program for the Pi, the file, and a look at a file.
 //!
-//! beam-app new FOLDER                       a small app to begin with. FOLDER's name is its name
-//! beam-app build [FOLDER] [--out FILE]      builds it for the Pi, with Rust, and packs it: FOLDER/NAME.app
-//! beam-app pack FOLDER PROGRAM [--out FILE] packs a program that something else has built (an ELF file, linked with link.ld)
-//! beam-app link                             prints link.ld
-//! beam-app check FILE [--shots FOLDER N,N]  what Beam thinks of a file. With qemu-aarch64 it runs, too, and these of its pictures are written
-//!
-//! beam-app new --c FOLDER                   the same for a program of the shell, in C (docs/tools.md); --rust: in Rust
-//! beam-app cc ...                           a C compiler for those: make CC="beam-app cc"
-//! beam-app build and check take their folders and files, too.
-//!
-//! build and pack: `--data FILE` puts a file of any size behind the program, which the app reads in pieces (`DATA`).
+//! `HELP` has the words.
 
 mod pack;
 mod program;
 mod trial;
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use luneo_beam_app::{App, BLOCK, Head, SMALL, about::{self, About}};
+
+use crate::me;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -34,18 +27,46 @@ const HELLO: [(&str, &str); 5] = [
     ("LICENSE", include_str!("../../../../examples/hello-app/LICENSE")),
 ];
 
-fn main() {
-    if let Err(why) = run() {
-        eprintln!("beam-app: {why}");
-        std::process::exit(1);
+pub const HELP: &str = "usage: {me} WORD ...
+
+Apps for Beam, and programs for its shell (docs/apps.md, docs/tools.md):
+
+  new FOLDER            a small app to begin with, called like the folder
+  new --c FOLDER        a program for the shell instead, in C; --rust: in Rust
+  build [FOLDER]        makes the file for the Pi: NAME.app, or NAME
+  check FILE            what Beam thinks of a file. With qemu-aarch64 an app is
+                        started, too
+  pack FOLDER PROGRAM   makes an app of what something else has built: an ELF file,
+                        linked with link.ld
+  link                  prints link.ld
+  cc ...                a C compiler for the shell's programs, with the words of
+                        every other one: make CC=\"{me} cc\"
+
+  --out FILE            build, pack: another name for what is made
+  --data FILE           build, pack: a file of any size behind the program, which
+                        the app reads in pieces
+  --shots FOLDER N,N    check: writes these of its pictures
+  --local KIT           new: takes the crate beam-app from this folder and not
+                        from the release: crates/beam-app of Beam's source
+
+Apps need Rust, programs in C a compiler for ARM; FLYBACK_CC names another one.";
+
+/// What it ends with.
+pub fn main(args: Vec<OsString>) -> i32 {
+    match run(args) {
+        Ok(()) => 0,
+        Err(why) => {
+            eprintln!("{}: {why}", me());
+            1
+        }
     }
 }
 
-fn run() -> Result<()> {
-    if std::env::args_os().nth(1).is_some_and(|a| a == "cc") {
-        return program::cc(std::env::args_os().skip(2).collect());
+fn run(args: Vec<OsString>) -> Result<()> {
+    if args.first().is_some_and(|a| a == "cc") {
+        return program::cc(args.into_iter().skip(1).collect());
     }
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args = crate::texts(args);
     let mut take = |name: &str, n: usize| -> Result<Option<Vec<String>>> {
         let Some(at) = args.iter().position(|a| a == name) else { return Ok(None) };
         if args.len() < at + 1 + n {
@@ -66,8 +87,8 @@ fn run() -> Result<()> {
             Ok(())
         }
         ["check", file] => check(Path::new(file), shots),
-        _ => Err("usage: beam-app new [--c|--rust] FOLDER | build [FOLDER] [--out FILE] [--data FILE] | pack FOLDER PROGRAM [--out FILE] [--data FILE] | link | \
-                  check FILE [--shots FOLDER N,N,...] | cc ...".into()),
+        _ => Err(format!("usage: {} new [--c|--rust] FOLDER | build [FOLDER] [--out FILE] [--data FILE] | pack FOLDER PROGRAM [--out FILE] [--data FILE] | link | \
+                          check FILE [--shots FOLDER N,N,...] | cc ...", me()).into()),
     }
 }
 
@@ -101,7 +122,7 @@ fn new(folder: &Path, local: Option<PathBuf>) -> Result<()> {
         }
         fs::write(folder.join(file), text)?;
     }
-    println!("{0} is there. Try it on this PC:  cd {0} && cargo run\nMake the file for the Pi:         beam-app build {0}", folder.display());
+    println!("{0} is there. Try it on this PC:  cd {0} && cargo run\nMake the file for the Pi:         {1} build {0}", folder.display(), me());
     Ok(())
 }
 
@@ -117,7 +138,7 @@ fn build(folder: &Path, out: Option<PathBuf>, data: Option<PathBuf>) -> Result<(
         return program::build(folder, out);
     }
     if !folder.join("app.txt").is_file() || !folder.join("Cargo.toml").is_file() {
-        return Err(format!("{}: not the folder of an app or a program (beam-app new makes one)", folder.display()).into());
+        return Err(format!("{}: not the folder of an app or a program ({} new makes one)", folder.display(), me()).into());
     }
     let libraries = Command::new("rustc").current_dir(folder).args(["--print", "target-libdir", "--target", TARGET]).output().map_err(|_| "Rust isn't installed: https://rustup.rs")?;
     if !Path::new(String::from_utf8_lossy(&libraries.stdout).trim()).is_dir() {
@@ -142,7 +163,7 @@ fn build(folder: &Path, out: Option<PathBuf>, data: Option<PathBuf>) -> Result<(
     names.sort_by_key(|(folder, _)| folder.len());
     let mut flags = vec!["-Ctarget-cpu=cortex-a72".to_string(), "-Ctarget-feature=-aes,-sha2".into(), format!("-Clink-arg=-T{}", link.display())];
     flags.extend(names.iter().map(|(folder, name)| format!("--remap-path-prefix={folder}={name}")));
-    flags.extend(std::env::var("BEAM_APP_RUSTFLAGS").iter().flat_map(|f| f.split_whitespace()).map(String::from));
+    flags.extend(crate::variable("APP_RUSTFLAGS").iter().flat_map(|(_, f)| f.split_whitespace()).map(String::from));
     // The first of these that is set is the only one that counts.
     let done = cargo(folder).args(["build", "--release", "--target", TARGET]).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")).env("CARGO_TARGET_DIR", &target).status()?;
     if !done.success() {
@@ -173,9 +194,12 @@ fn check(file: &Path, shots: Option<Vec<String>>) -> Result<()> {
     } else {
         let about = About::read(parts.about).map_err(|e| e.to_string())?;
         println!("  by {}, {}{}{}", about.author, about.licence, if about.source.is_empty() { "" } else { ", " }, about.source);
-        let uses = [(about.uses.files, "your files"), (about.uses.internet, "the internet"), (about.uses.chip, "the graphics chip")];
+        let uses = [(about.uses.files, "your files"), (about.uses.internet, "the internet"), (about.uses.chip, "the graphics chip"), (about.uses.give, "to hand over files that it has loaded, each if you say yes"), (about.uses.colours, "the shell's colours")];
         let uses: Vec<&str> = uses.iter().filter(|u| u.0).map(|u| u.1).collect();
         println!("  wants: {}", if uses.is_empty() { "nothing but its own folder".into() } else { uses.join(", ") });
+        if about.words {
+            println!("  takes words behind its name{}", if about.opens.is_empty() { String::new() } else { format!(", and opens links: {}", about.opens.join(" ")) });
+        }
     }
     let (folder, numbers) = match &shots {
         Some(shots) => (Some(PathBuf::from(&shots[0])), shots[1].split(',').map(str::parse).collect::<std::result::Result<Vec<u32>, _>>().map_err(|_| "which pictures? 1,50 for example")?),

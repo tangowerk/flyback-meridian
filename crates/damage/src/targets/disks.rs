@@ -456,7 +456,7 @@ fn library(data: &[u8]) {
 
 /// A card of 1 GB as the image has left it.
 static CARD: LazyLock<Base> = LazyLock::new(|| {
-    let volume = volume(&["mkfs.fat", "-F32", "-s1", "-n", "LUNEO-BEAM", "-i", "1234ABCD"], 67_000);
+    let volume = volume(&["mkfs.fat", "-F32", "-s1", "-n", "FLYBACK", "-i", "1234ABCD"], 67_000);
     let mut d = vec![0; 2048 * 512];
     d[256..288].copy_from_slice(luneo_beam_grow::FRESH);
     d[450] = 0x0C;

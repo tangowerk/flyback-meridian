@@ -27,6 +27,9 @@ pub struct Other {
     pub source: &'static str,
     /// What it may ask a person for.
     pub uses: Uses,
+    /// It takes the words behind its name, and these are the schemes of links that it opens.
+    pub words: bool,
+    pub opens: &'static [&'static str],
     pub(crate) about: About,
 }
 
@@ -97,7 +100,7 @@ pub fn learn(text: &str) -> Result<System, Why> {
         // Nobody knows: more takes a moment once.
         state_kb: 64, ..NOBODY
     };
-    let new = Other { text, version: read.version, author: read.author, licence: read.licence, source: read.source, uses: read.uses, about };
+    let new = Other { text, version: read.version, author: read.author, licence: read.licence, source: read.source, uses: read.uses, words: read.words, opens: Vec::leak(read.opens), about };
     PLACES[place].swap(Box::leak(Box::new(new)), AcqRel);
     Ok(System::OTHERS[place])
 }

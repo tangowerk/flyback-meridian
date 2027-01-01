@@ -7,7 +7,7 @@ use crate::{
     cable::{Cable, is_away},
     commands::{Done, May, may_replace, none, piece},
     errand::{Favour, favour},
-    gemini,
+    gemini, links,
     net::find,
     notes,
     parse::Word,
@@ -301,7 +301,11 @@ impl App {
     async fn open(&mut self, item: Item, from: Option<bool>) -> Res<()> {
         let Some(mut a) = item.to else { return Err("this leads nowhere".into()) };
         if let Some(place) = a.elsewhere() {
-            self.board.choose("Another protocol", &format!("This is somewhere else: {place}"), &["OK"]).await;
+            // Whoever has no app for it wants to know where it would lead.
+            let why = if links::is_web(&place) { links::hand_over(&self.ctx, &mut self.board, &place).await.err() } else { Some("This is somewhere else".into()) };
+            if let Some(why) = why {
+                self.board.choose("Another protocol", &format!("{why}: {place}"), &["OK"]).await;
+            }
             return Ok(());
         }
         match item.kind {

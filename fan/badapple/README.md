@@ -6,7 +6,7 @@ A demo for Beam: a shadow play of three and a half minutes in black and white, d
 recording in it. Every picture, 50 or 60 a second, is computed from joints, cloth and curves, and every tone comes from a small synthesiser.
 
 ```
-beam-app build fan/badapple        # makes fan/badapple/badapple.app
+flyback app build fan/badapple     # makes fan/badapple/badapple.app
 ```
 
 It comes with Beam. Type `badapple` or choose it in the menu Apps; one that you have built yourself goes into `/apps` on the card.

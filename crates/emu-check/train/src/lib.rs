@@ -193,7 +193,7 @@ fn play(system: System, name: &str, data: &[u8]) {
     let empty: &[u8] = &[];
     let disks = if name.is_empty() { Vec::new() } else { vec![if reads { empty } else { data }] };
     let mut player = Player { desk: Desk::new(known), host: &host, name, file: data, told: None };
-    let (report, _) = player.ask(Ask::Load(Start { system, name, disks, first: 0, options: vec![], roms, state: None, changes: None }));
+    let (report, _) = player.ask(Ask::Load(Start { system, name, disks, first: 0, options: vec![], roms, state: None, changes: None, words: "" }));
     if let Err(why) = report.done {
         return say(&format!("{}/{name}: {why:?}", system.name()));
     }

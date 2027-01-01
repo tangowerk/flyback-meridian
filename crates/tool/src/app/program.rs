@@ -1,7 +1,8 @@
 //! Programs for Beam's shell (docs/tools.md), in C or Rust: static programs for 64 bit ARM as Linux has them. A C compiler that is there already does the
 //! work; here is what it has to be told, and a small curses.
 
-use crate::Result;
+use super::Result;
+use crate::me;
 use std::collections::hash_map::DefaultHasher;
 use std::ffi::OsString;
 use std::fs;
@@ -39,7 +40,7 @@ pub fn new(folder: &Path, rust: bool) -> Result<()> {
         fs::create_dir_all(file.parent().unwrap_or(folder))?;
         fs::write(file, text)?;
     }
-    println!("{0} is there. Make the program for Beam:  beam-app build {0}", folder.display());
+    println!("{0} is there. Make the program for Beam:  {1} build {0}", folder.display(), me());
     Ok(())
 }
 
@@ -93,7 +94,7 @@ fn rust(folder: &Path, out: &Path) -> Result<()> {
     if !Path::new(String::from_utf8_lossy(&libraries.stdout).trim()).is_dir() {
         return Err(format!("Rust can't build for Beam yet:  rustup target add {RUST}").into());
     }
-    let meta = crate::pack::metadata(folder)?;
+    let meta = super::pack::metadata(folder)?;
     let target = PathBuf::from(meta["target_directory"].as_str().ok_or("cargo doesn't say where it builds")?);
     // Rust links nothing that can be anywhere for this target, so it goes where Beam has its programs.
     let mut flags = vec!["-Clinker=rust-lld".to_string(), "-Clink-self-contained=yes".into(), "-Ctarget-feature=+crt-static".into(), "-Crelocation-model=static".into()];
@@ -102,11 +103,11 @@ fn rust(folder: &Path, out: &Path) -> Result<()> {
     flags.extend([format!("-Clink-arg=--image-base={place:#x}"), format!("-Clink-arg=--defsym=_DYNAMIC={place:#x}")]);
     // Not a word of who has built it.
     flags.extend(std::env::var("HOME").ok().filter(|h| h.len() > 1).map(|h| format!("--remap-path-prefix={h}=/home/user")));
-    let done = crate::cargo(folder).args(["build", "--release", "--target", RUST]).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")).env("CARGO_TARGET_DIR", &target).status()?;
+    let done = super::cargo(folder).args(["build", "--release", "--target", RUST]).env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f")).env("CARGO_TARGET_DIR", &target).status()?;
     if !done.success() {
         return Err("it wasn't built".into());
     }
-    let programs = crate::pack::programs(&meta, folder)?;
+    let programs = super::pack::programs(&meta, folder)?;
     let [program] = &programs[..] else { return Err(format!("one program is wanted, and here are {}", programs.len()).into()) };
     fs::copy(target.join(RUST).join("release").join(program), out)?;
     Ok(())
@@ -121,12 +122,12 @@ enum Kind {
     Own,
 }
 
-/// The first one that is there. `BEAM_CC` goes first: a compiler and what it always needs.
+/// The first one that is there. `FLYBACK_CC` goes first: a compiler and what it always needs.
 fn compiler() -> Result<(Kind, Vec<String>)> {
-    if let Ok(own) = std::env::var("BEAM_CC") {
+    if let Some((name, own)) = crate::variable("CC") {
         let words: Vec<String> = own.split_whitespace().map(String::from).collect();
         let kind = match words.first() {
-            None => return Err("BEAM_CC is empty".into()),
+            None => return Err(format!("{name} is empty").into()),
             Some(w) if w.ends_with("zig") => return Ok((Kind::Zig, words)),
             Some(w) if w.ends_with("gcc") => Kind::Gcc,
             _ => Kind::Own,
@@ -159,7 +160,7 @@ fn kit() -> Result<PathBuf> {
     Ok(folder)
 }
 
-/// A C compiler for programs that run on Beam, with the words of every other one: `make CC="beam-app cc"`.
+/// A C compiler for programs that run on Beam, with the words of every other one: `make CC="flyback app cc"`.
 pub fn cc(args: Vec<OsString>) -> Result<()> {
     let (kind, words) = compiler()?;
     let kit = kit()?;

@@ -1,4 +1,4 @@
-# From the first picture to two games: beam-record --restart --script docs/demo.beamscript luneo-beam demo.mkv
+# From the first picture to two games: flyback record --restart --script docs/demo.beamscript luneo-beam demo.mkv
 # Galaga and Pac Man stand for what is on your card.
 
 # The start screen with its music.

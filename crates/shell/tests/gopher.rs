@@ -152,6 +152,10 @@ fn with_a_controller() {
     d.shell.text("gopher\n");
     shows(&mut d, "Here");
     d.push(Button::Ok);
+    // Nobody knows who has written that address. Asked once, it is known.
+    shows(&mut d, "The notes of gopher lead to");
+    d.push(Button::Down);
+    d.push(Button::Ok);
     shows(&mut d, "About this place");
     d.push(Button::Down);
     d.push(Button::Ok);

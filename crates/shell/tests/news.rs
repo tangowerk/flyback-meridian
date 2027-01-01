@@ -19,6 +19,8 @@ const END: u8 = 0x4D;
 
 fn begin(d: &mut Desk, servers: &Servers, groups: &str) {
     d.world.put("/home/news.txt", File, format!("# mine\nserver: 192.168.7.9 {}\nname: Kim <kim@example.org>\n", servers.port("nntp")).as_bytes());
+    // Somebody has said yes to that server before.
+    d.world.door.visits.allow("news", std::net::SocketAddrV4::new([192, 168, 7, 9].into(), servers.port("nntp")));
     if !groups.is_empty() {
         d.world.put("/home/.newsrc", File, groups.as_bytes());
     }

@@ -270,7 +270,7 @@ impl Remote {
             control.feed(&core::mem::take(&mut line.input));
         }
         if control.turn(world, stage, clock).is_err() {
-            line.complain(b"That makes no sense here: is beam-mcp as old as this device?\n");
+            line.complain(b"That makes no sense here: is the program on the PC as old as this device?\n");
             line.end(1);
             return;
         }

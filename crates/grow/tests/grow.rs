@@ -244,7 +244,9 @@ fn image(name: &str, blocks: u64, bytes: usize) -> Card {
     let path = temporary(&format!("{name}.img"));
     let _ = std::fs::remove_file(&path);
     File::create_new(&path).unwrap().set_len(OLD_END as u64 * 512).unwrap();
-    run(Command::new("mkfs.fat").args(["-F", "32", "-s", "1", "-n", "LUNEO-BEAM", "--offset", "2048"]).arg(&path).arg(((OLD_END - START) / 2).to_string()));
+    // The images up to 0.2.0 called it LUNEO-BEAM.
+    let label = if name.starts_with("cut-0") || name == "names" { "LUNEO-BEAM" } else { "FLYBACK" };
+    run(Command::new("mkfs.fat").args(["-F", "32", "-s", "1", "-n", label, "--offset", "2048"]).arg(&path).arg(((OLD_END - START) / 2).to_string()));
     let from = path.with_extension("from");
     let _ = std::fs::remove_dir_all(&from);
     let mut random = Random(77);

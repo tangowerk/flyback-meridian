@@ -324,6 +324,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             osd.tell(format_args!("The processor's clock stays"));
         }
         osd.clock = ota.clock();
+        osd.beam.make.on_trial = ota.on_trial();
         if osd.is_leaving() && front.remote.say_goodbye(time::micros()) {
             osd.told = true;
             // Whoever is still connected hears that it is over.

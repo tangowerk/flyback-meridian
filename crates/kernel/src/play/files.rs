@@ -55,7 +55,7 @@ impl Pass {
 }
 
 /// Where an app keeps its own files, in the home.
-fn folder(system: System, who: &Caller) -> String {
+pub(super) fn folder(system: System, who: &Caller) -> String {
     // Whoever is only called like one of Beam's doesn't get that one's.
     let is_strange = who.by.is_some() && !system.is_other();
     format!("/home/apps/{}{}", system.folder(), if is_strange { " by others" } else { "" })

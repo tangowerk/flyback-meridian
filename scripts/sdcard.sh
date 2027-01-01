@@ -60,7 +60,7 @@ truncate -s $((sectors * 512)) "$image"
 echo "start=$start, type=c, bootable" | sfdisk --quiet --label dos "$image"
 # The first start may give the files the whole card (crates/grow). Whoever writes this image to a card has nothing else on it.
 printf 'luneo-beam: fresh card, may grow' | dd of="$image" bs=1 seek=256 conv=notrunc status=none
-mkfs.fat -F 32 -s 1 -n LUNEO-BEAM --offset $start "$image" $(((sectors - start) / 2)) > /dev/null
+mkfs.fat -F 32 -s 1 -n FLYBACK --offset $start "$image" $(((sectors - start) / 2)) > /dev/null
 files=$(ls -d "$firmware"/* | grep -v LICENCE)
 mcopy -i "$image@@$((start * 512))" $files $config "${LUNEO_BEAM_UPDATE_PUB:-boot/update.pub}" target/kernel8.img ::
 mcopy -s -i "$image@@$((start * 512))" boot/card/* ::

@@ -90,6 +90,10 @@ fn goes_on_where_it_was() {
     table.key(Key::Escape);
     table.say("cave");
     table.has("[Not loaded");
+    // One of version 0.2.0, from the same moves.
+    let old = include_bytes!("old/story-0.2.0.state");
+    let mut player = Player::new(moves(), 60, 24, 1, 0).unwrap();
+    assert!(player.go_on(old) && old[12..16] == [0x42, 0x65, 0x61, 0x6D] && state[..20] == old[..20]);
     // Damaged ones are refused or harmless.
     for at in 0..state.len() {
         let mut bad = state.clone();

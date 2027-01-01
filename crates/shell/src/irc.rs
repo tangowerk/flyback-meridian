@@ -4,6 +4,7 @@ use crate::{
     board::{BLUE, BRIGHT, Board, CYAN, DIM, GREEN, GROUND, Hand, NORMAL, PINK, Row, SHADE, Typed, View, WHITE, YELLOW, is_escape},
     cable::Cable,
     commands::none,
+    links::{self, MOST_LINKS},
     net::SECOND,
     notes::{self, Settings},
     parse::Word,
@@ -32,7 +33,7 @@ const ASK_US: u64 = 40 * SECOND;
 /// Messages that one turn takes: the rest has time until the next.
 const AT_ONCE: usize = 8;
 const HELP: &[&str] = &[
-    "/join channel, /part [channel]", "/msg nick words: only for this one", "/me does something", "/nick name", "/topic [words], /names", "/close this window, Ctrl+N the next", "/quit [words]",
+    "/join channel, /part [channel]", "/msg nick words: only for this one", "/me does something", "/nick name", "/topic [words], /names", "/close this window, Ctrl+N the next", "/open: a link that somebody has written, Ctrl+O", "/quit [words]",
 ];
 
 /// Whatever ends the command: the next one sleeps again behind a game.
@@ -487,6 +488,7 @@ impl App {
                 let words = format!("{}{}", people.join(" "), if more > 0 { format!(" and {more} more") } else { String::new() });
                 self.tell(self.at, if words.is_empty() { "nobody" } else { &words }).await;
             }
+            "open" => self.links().await?,
             "quit" | "exit" | "bye" => {
                 // It may be gone already.
                 let _ = self.send(&if rest.is_empty() { "QUIT".into() } else { format!("QUIT :{rest}") });
@@ -539,9 +541,15 @@ impl App {
         self.typed(&line).await
     }
 
+    /// Those that people have written in this window.
+    async fn links(&mut self) -> Res<()> {
+        let lines: Vec<String> = self.windows[self.at].lines.iter().map(|l| l.iter().map(|s| s.1.as_str()).collect()).collect();
+        links::pick(&self.ctx, &mut self.board, links::all_in(lines.iter().map(String::as_str), MOST_LINKS)).await
+    }
+
     async fn more(&mut self) -> Res<()> {
         let in_channel = is_channel(&self.windows[self.at].name);
-        let mut all = vec!["Go on", "Next window", "Join a channel..."];
+        let mut all = vec!["Go on", "Next window", "Join a channel...", "Open a link..."];
         if in_channel {
             all.extend(["Who is here", "Leave this channel"]);
         } else if self.at > 0 {
@@ -560,6 +568,7 @@ impl App {
                     return self.typed(&format!("/join {name}")).await;
                 }
             }
+            "Open a link..." => return self.links().await,
             "Who is here" => return self.typed("/names").await,
             "Leave this channel" | "Close this window" => return self.typed("/close").await,
             "Call again" => self.call().await,
@@ -583,6 +592,7 @@ impl App {
             }
             Hand::Key(Key::Enter, _) => return self.enter().await,
             Hand::Key(Key::Tab, _) => self.complete(),
+            Hand::Key(Key::Char('o'), held) if held.ctrl => return self.links().await,
             Hand::Key(Key::Char('n'), held) if held.ctrl => self.go((self.at + 1) % n),
             Hand::Key(Key::Char('p'), held) if held.ctrl => self.go((self.at + n - 1) % n),
             Hand::Key(Key::Right, _) if self.line.is_empty() => self.go((self.at + 1) % n),
