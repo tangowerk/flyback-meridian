@@ -459,7 +459,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         bluetooth.poll(osd.bluetooth(), mac, keys, &mut shelf, &mut osd.flyback.door.air);
         part(5, before);
         parts.done(Part::Bluetooth, "the radio");
-        wifi.poll(osd.wifi(), &mut shelf, &mut osd.flyback.door.wifi);
+        wifi.poll(osd.wifi(), osd.bluetooth(), &mut shelf, &mut osd.flyback.door.wifi);
         parts.done(Part::Network, "Wi-Fi");
         uart::poll();
         loader.poll();

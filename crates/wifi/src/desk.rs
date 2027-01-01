@@ -47,6 +47,10 @@ pub struct Desk {
     /// The networks that it goes to by itself, the liked one first.
     pub known: Vec<Known>,
     pub found: Vec<Found>,
+    /// A cable is plugged in, and the network goes over it: Wi-Fi rests then.
+    pub cable: bool,
+    /// Bluetooth is on. It has the same antenna.
+    pub shares: bool,
     /// A scan is over, and how it ended.
     pub(crate) scan: Option<u32>,
     news: Vec<News>,

@@ -76,9 +76,9 @@ pub enum Way {
 }
 
 impl Wifi {
-    /// Call in every turn of the main loop.
+    /// Call in every turn of the main loop. `shares`: Bluetooth is on, too.
     #[inline(never)]
-    pub fn poll(&mut self, wanted: bool, shelf: &mut Shelf, wifi: &mut flyback_home::Wifi) {
+    pub fn poll(&mut self, wanted: bool, shares: bool, shelf: &mut Shelf, wifi: &mut flyback_home::Wifi) {
         match &mut self.state {
             State::Off if !wanted => return,
             State::Off if !cfg!(feature = "qemu-card") => {
@@ -129,6 +129,7 @@ impl Wifi {
                 }
                 // With a list of a few lines nobody notices the comparison.
                 let mut desk = self.desk.borrow_mut();
+                desk.shares = shares;
                 if desk.known.len() != wifi.kept.len() || desk.known.iter().zip(&wifi.kept).any(|(a, b)| a.name != b.name || a.password != b.password) {
                     desk.known = wifi.kept.iter().map(|k| Known { name: k.name.clone(), password: k.password.clone() }).collect();
                 }
@@ -205,6 +206,7 @@ impl Wifi {
     pub fn turns(&mut self, cable: Option<(u32, bool)>, mac: [u8; 6]) -> Option<(Way, [u8; 6])> {
         #[cfg(feature = "test-keys")]
         let cable = cable.filter(|_| time::micros() > self.trial.alone);
+        self.desk.borrow_mut().cable = cable.is_some();
         let way = match cable {
             Some((mbit, both)) => Way::Cable(mbit, both),
             None if self.desk.borrow().is_up() && !self.hosts() => Way::Air(self.joins),

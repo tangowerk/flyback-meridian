@@ -192,7 +192,6 @@ async fn processor(bus: &mut Bus, before: u32, after: u32) -> Result<(), Error> 
 }
 
 pub(crate) const UP: u32 = 2;
-const SAVES_POWER: u32 = 86;
 const EVENTS: [u32; 7] = [crate::frame::SET_NAME, crate::frame::DEAUTH, crate::frame::DEAUTH_BY, crate::frame::LEFT_BY, crate::frame::LINK, crate::frame::KEYS, crate::frame::SCANNED];
 
 /// After what makes its firmware start something.
@@ -216,7 +215,6 @@ async fn set_up(talk: &mut Talk, countries: &[u8]) -> Result<About, Error> {
     talk.wait(SETTLE_US).await?;
     talk.command(UP, true, &[]).await?;
     talk.wait(SETTLE_US).await?;
-    talk.tell(SAVES_POWER, 0).await?;
     // Only a firmware that does the handshake itself knows this.
     let has_keys = talk.get("sup_wpa", 4).await.is_ok();
     Ok(About { mac, version, has_keys })

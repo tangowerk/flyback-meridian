@@ -4,15 +4,17 @@ use crate::bus::{Bus, Error, Slot};
 use crate::desk::{Desk, Known, News, Wish};
 use crate::found::{self, Lock};
 use crate::frame;
-use crate::start::{Files, start};
+use crate::start::{Files, SETTLE_US, UP, start};
 use crate::talk::{Event, Talk};
 use alloc::{boxed::Box, rc::Rc};
 use core::{cell::RefCell, future::Future, pin::Pin};
 
+const DOWN: u32 = 3;
 const SET_NETWORK_KIND: u32 = 20;
 const SET_WAY: u32 = 22;
 const SET_NAME: u32 = 26;
 const LEAVE: u32 = 52;
+const SAVES_POWER: u32 = 86;
 const SET_CIPHER: u32 = 134;
 const SET_KEYS: u32 = 165;
 const SET_PASSWORD: u32 = 268;
@@ -23,6 +25,39 @@ const SCAN_US: u64 = 15_000_000;
 const JOIN_US: u64 = 12_000_000;
 /// Until it tries again by itself: longer each time.
 const AGAIN_US: [u64; 4] = [1_000_000, 5_000_000, 15_000_000, 60_000_000];
+
+/// A cable that has been in for so long stays in. When its other end starts it comes and goes for a second or two.
+const STEADY_US: u64 = 5_000_000;
+/// So long it has to be out if it was never in for long: after a start it takes its time.
+const OUT_US: u64 = 3_000_000;
+
+/// Wi-Fi rests while the network goes over the cable: both radios have one antenna, and a controller that was switched on couldn't connect beside a Wi-Fi that was in a network.
+struct Cable {
+    is_in: bool,
+    since: u64,
+    was_steady: bool,
+}
+
+impl Cable {
+    /// True: it was pulled out.
+    fn look(&mut self, is_in: bool, now: u64) -> bool {
+        if is_in == self.is_in {
+            return false;
+        }
+        self.was_steady = self.is_in && now >= self.since + STEADY_US;
+        (self.is_in, self.since) = (is_in, now);
+        !is_in
+    }
+
+    fn is_out(&self, now: u64) -> bool {
+        !self.is_in && (self.was_steady || now >= self.since + OUT_US)
+    }
+
+    /// `used`: when somebody wanted something of Wi-Fi.
+    fn is_enough(&self, now: u64, used: u64) -> bool {
+        self.is_in && now >= self.since.max(used) + STEADY_US
+    }
+}
 
 /// Ends only when it doesn't work any more; the last news says why. Who drops it switches the chip off.
 pub fn run(slot: Box<dyn Slot>, files: Files, desk: Rc<RefCell<Desk>>) -> Pin<Box<dyn Future<Output = ()>>> {
@@ -35,6 +70,7 @@ pub fn run(slot: Box<dyn Slot>, files: Files, desk: Rc<RefCell<Desk>>) -> Pin<Bo
 }
 
 async fn serve(bus: Bus, files: Files, desk: &Rc<RefCell<Desk>>) -> Result<core::convert::Infallible, Error> {
+    let mut cable = Cable { is_in: false, since: bus.now(), was_steady: false };
     let (mut talk, about) = start(bus, &files, desk.clone()).await?;
     drop(files);
     let has_keys = about.has_keys;
@@ -43,6 +79,9 @@ async fn serve(bus: Bus, files: Files, desk: &Rc<RefCell<Desk>>) -> Result<core:
     let (mut next, mut tries) = (0, 0);
     // How many didn't let us in since it was in one.
     let mut refused = 0;
+    let (mut rests, mut used) = (false, 0);
+    // What the chip was told of saving power.
+    let mut saves = None;
     loop {
         talk.hear().await?;
         while talk.send_next().await? {}
@@ -54,10 +93,38 @@ async fn serve(bus: Bus, files: Files, desk: &Rc<RefCell<Desk>>) -> Result<core:
                 (next, tries) = (talk.bus.now() + AGAIN_US[0], 0);
             }
         }
+        let now = talk.bus.now();
+        let (is_in, shares, is_wanted) = {
+            let desk = desk.borrow();
+            (desk.cable, desk.shares, desk.wish.is_some())
+        };
+        if cable.look(is_in, now) && next != u64::MAX {
+            (next, tries) = (0, 0);
+        }
+        if is_wanted {
+            used = now;
+        }
+        if rests && (is_wanted || cable.is_out(now)) {
+            talk.command(UP, true, &[]).await?;
+            talk.wait(SETTLE_US).await?;
+            (rests, saves) = (false, None);
+        } else if !rests && next != u64::MAX && cable.is_enough(now, used) {
+            leave(&mut talk).await?;
+            talk.command(DOWN, true, &[]).await?;
+            desk.borrow_mut().tell(News::Step("rests beside the cable"));
+            rests = true;
+        }
+        if !rests && saves != Some(shares) {
+            // Off the air between the network's beacons when nothing was to do for 0.2 s, as Linux has it. It costs no speed, and 1 ms for the first packet after a pause.
+            const WHEN_IDLE: u32 = 2;
+            talk.tell(SAVES_POWER, if shares { WHEN_IDLE } else { 0 }).await?;
+            saves = Some(shares);
+        }
         let wish = desk.borrow_mut().wish.take();
         let to = match wish {
             Some(Wish::Scan) => {
                 scan(&mut talk).await?;
+                used = talk.bus.now();
                 desk.borrow_mut().tell(News::Scanned);
                 continue;
             }
@@ -74,9 +141,10 @@ async fn serve(bus: Bus, files: Files, desk: &Rc<RefCell<Desk>>) -> Result<core:
                 desk.borrow_mut().up(true);
                 continue;
             }
-            None if !desk.borrow().is_up && talk.bus.now() >= next && !desk.borrow().known.is_empty() => {
+            None if !desk.borrow().is_up && cable.is_out(now) && now >= next && !desk.borrow().known.is_empty() => {
                 scan(&mut talk).await?;
-                let to = choose(&desk.borrow(), refused);
+                // The cable may have come back meanwhile.
+                let to = choose(&desk.borrow(), refused).filter(|_| !desk.borrow().cable);
                 if to.is_none() {
                     (next, tries) = later(&talk, tries);
                 }
@@ -89,7 +157,10 @@ async fn serve(bus: Bus, files: Files, desk: &Rc<RefCell<Desk>>) -> Result<core:
             continue;
         };
         leave(&mut talk).await?;
-        match join(&mut talk, &to, has_keys).await? {
+        let done = join(&mut talk, &to, has_keys).await?;
+        // By hand beside the cable: whoever wanted it sees that it has worked, and then it rests.
+        used = talk.bus.now();
+        match done {
             Ok(()) => {
                 let mut desk = desk.borrow_mut();
                 desk.up(true);
@@ -258,7 +329,6 @@ async fn password(talk: &mut Talk, password: &str) -> Result<(), Error> {
 mod host {
     use super::*;
 
-    const DOWN: u32 = 3;
     const SET_CHANNEL: u32 = 30;
     const SET_HOST: u32 = 118;
 
@@ -269,7 +339,7 @@ mod host {
         talk.command(DOWN, true, &[]).await?;
         talk.set("bsscfg:sup_wpa", &pair(0, 0)).await?;
         talk.set_word("apsta", 0).await?;
-        talk.command(crate::start::UP, true, &[]).await?;
+        talk.command(UP, true, &[]).await?;
         talk.tell(SET_WAY, 0).await?;
         talk.tell(SET_HOST, 1).await?;
         let mut name = [0; 8 + found::NAME];

@@ -17,6 +17,11 @@ async fn air<T: 'static>(ctx: &Ctx, f: impl Fn(&mut Wifi) -> T + 'static) -> T {
     ctx.now(move |w| f(&mut w.door().wifi)).await
 }
 
+/// The network goes over a cable.
+async fn is_wired(ctx: &Ctx) -> bool {
+    ctx.now(|w| w.door().wired.cable.is_some_and(|(mbit, _)| mbit != flyback_home::BY_AIR)).await
+}
+
 /// On: one that didn't work tries it once more, as the files that it wants may be there by now. It does so when nothing says any more why not.
 async fn set(ctx: &Ctx, on: bool) -> Res<()> {
     let done = ctx.now(move |w| {
@@ -68,8 +73,9 @@ pub async fn wifi(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
         }
         _ => return Err(format!("wifi: {}: what about it? {}", words.join(" "), crate::table::how_to("wifi"))),
     }
-    let (state, inside, kept) = air(ctx, |w| (w.state.clone(), w.inside.clone(), w.kept.iter().map(|k| k.name.clone()).collect::<Vec<_>>())).await;
+    let (works, state, inside, kept) = air(ctx, |w| (w.works, w.state.clone(), w.inside.clone(), w.kept.iter().map(|k| k.name.clone()).collect::<Vec<_>>())).await;
     let mut said = Vec::from([match &inside {
+        None if works && is_wired(ctx).await => "Wi-Fi is on and rests as long as the cable is plugged in: so Bluetooth has the antenna for itself".into(),
         Some(name) => format!("Wi-Fi is on, in {name}"),
         None => format!("Wi-Fi {}", if !state.is_empty() { &state } else if words.is_empty() { "is off" } else { "starts" }),
     }]);
@@ -172,8 +178,8 @@ async fn join(ctx: &Ctx, name: String) -> Res<Vec<String>> {
         }
     })
     .await;
-    if ctx.now(|w| w.door().wired.cable.is_some_and(|(mbit, _)| mbit != flyback_home::BY_AIR)).await {
-        return Ok(Vec::from([format!("In {name}. The cable goes first as long as it is plugged in")]));
+    if is_wired(ctx).await {
+        return Ok(Vec::from([format!("{name} lets us in. Flyback goes there by itself when the cable is pulled out, until then Wi-Fi rests")]));
     }
     ctx.status("waiting for an address".into());
     let end = ctx.port.borrow().now + ADDRESS_US;

@@ -7,7 +7,7 @@ wifi join
 
 Flyback shows the strongest networks. Choose yours and type its password, which isn't shown. *Join a Wi-Fi* on the page *Network* does the same.
 
-From then on Flyback goes there by itself. A cable goes first as long as it is plugged in.
+From then on Flyback goes there by itself. A cable goes first: as long as it is plugged in Wi-Fi rests, and when you pull it out Flyback goes into the network at once. `wifi scan` and `wifi join` work beside the cable, too.
 
 ### The other commands
 
@@ -17,6 +17,10 @@ From then on Flyback goes there by itself. A cable goes first as long as it is p
 | `wifi scan` | The networks around |
 | `wifi remove NAME` | Forget one, with its password |
 | `wifi on`, `wifi off` | The radio |
+
+### With a Bluetooth controller
+
+Wi-Fi and Bluetooth share one antenna. If a controller doesn't connect while Flyback is in a Wi-Fi, type `wifi off`, or plug in a cable.
 
 ### Which networks work
 

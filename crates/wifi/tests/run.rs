@@ -45,6 +45,7 @@ impl Host {
                 said.push(match news {
                     News::Ready(about) => format!("ready {:?} {} {}", about.mac, about.version, about.has_keys),
                     News::Failed(why) => format!("failed: {why}"),
+                    News::Step("rests beside the cable") => "rests".into(),
                     News::Step(_) => continue,
                     News::Scanned => "scanned".into(),
                     News::Joined(name) => format!("in {name}"),
@@ -161,6 +162,82 @@ fn notices_that_nothing_goes_out_any_more() {
     }
     assert_eq!(said, ["failed: the chip's firmware takes nothing any more"]);
     assert!(host.is_over && !host.desk.borrow().is_up());
+}
+
+/// The cable carries the network: nothing of Wi-Fi is on the air, where Bluetooth wants to be heard.
+#[test]
+fn rests_beside_the_cable() {
+    let mut host = Host::new(files());
+    (host.desk.borrow_mut().known, host.desk.borrow_mut().cable) = (vec![known(PASSWORD)], true);
+    assert_eq!(host.news(120)[1..], ["rests"]);
+    assert!(host.chip.borrow().is_down && !host.chip.borrow().asked.iter().any(|a| a == "escan" || a == "26"));
+    // Pulled out: at once.
+    host.desk.borrow_mut().cable = false;
+    assert_eq!(host.news(1), [format!("in {NAME}")]);
+    host.desk.borrow_mut().cable = true;
+    assert_eq!(host.news(4), Vec::<String>::new(), "it may come and go");
+    assert_eq!(host.news(120), ["left", "rests"]);
+    assert!(host.chip.borrow().is_down && !host.desk.borrow().is_up());
+}
+
+#[test]
+fn a_cable_that_comes_and_goes() {
+    // At the start: its other end takes its time, and then starts over.
+    let mut host = Host::new(files());
+    host.desk.borrow_mut().known = vec![known(PASSWORD)];
+    let mut said = host.news(2);
+    for is_in in [true, false, true, false, true] {
+        host.desk.borrow_mut().cable = is_in;
+        said.extend(host.news(2));
+    }
+    said.extend(host.news(60));
+    assert_eq!(said[1..], ["rests"]);
+    // Later: once into the network, and back only when it stays.
+    let mut said = vec![];
+    for i in 0..31 {
+        host.desk.borrow_mut().cable = i % 2 == 1;
+        said.extend(host.news(2));
+    }
+    assert_eq!(said, [format!("in {NAME}")]);
+    host.desk.borrow_mut().cable = true;
+    assert_eq!(host.news(60), ["left", "rests"]);
+}
+
+/// What somebody wants by hand works beside the cable, too, and it rests again after that.
+#[test]
+fn by_hand_beside_the_cable() {
+    let mut host = Host::started();
+    host.desk.borrow_mut().cable = true;
+    assert_eq!(host.news(20), ["rests"]);
+    assert_eq!(host.wish(Wish::Scan), ["scanned", "rests"]);
+    assert_eq!(host.desk.borrow().found.len(), 2);
+    assert_eq!(host.wish(Wish::Join(known(PASSWORD))), [format!("in {NAME}"), "left".into(), "rests".into()]);
+    let refused = format!("not in {NAME}: it doesn't let us in: is the password right?");
+    host.desk.borrow_mut().known = vec![known("another one")];
+    // Once, and no more tries by itself.
+    assert_eq!(host.wish(Wish::Join(known("another one"))), [refused, "rests".into()]);
+    assert_eq!(host.news(200), Vec::<String>::new());
+    assert!(host.chip.borrow().is_down);
+}
+
+/// Without the cable it leaves the air when nothing is to do, but only if somebody else wants to be there.
+#[test]
+fn leaves_room_for_bluetooth() {
+    let mut host = Host::started();
+    assert_eq!(host.wish(Wish::Join(known(PASSWORD))), [format!("in {NAME}")]);
+    assert_eq!(host.chip.borrow().saves, Some(0));
+    host.desk.borrow_mut().shares = true;
+    assert_eq!(host.news(1), Vec::<String>::new());
+    assert_eq!(host.chip.borrow().saves, Some(2));
+    // Also after a rest, in which it forgets that.
+    host.desk.borrow_mut().cable = true;
+    assert_eq!(host.news(20), ["left", "rests"]);
+    (host.chip.borrow_mut().saves, host.desk.borrow_mut().cable) = (None, false);
+    host.news(1);
+    assert_eq!(host.chip.borrow().saves, Some(2));
+    host.desk.borrow_mut().shares = false;
+    host.news(1);
+    assert_eq!(host.chip.borrow().saves, Some(0));
 }
 
 #[test]
