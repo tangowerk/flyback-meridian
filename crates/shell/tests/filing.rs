@@ -134,6 +134,12 @@ fn lines_of_ones_own_come_later() {
     assert_eq!(a.file(), part("volume 30\n") + "volume 60\n");
     a.types("volume 60");
     assert!(a.words().is_empty());
+    // A long one doesn't hide what the message is about.
+    let text = format!("volume {} 60\n", " ".repeat(200));
+    let mut b = Device::start(Settings::default(), Some(text.as_bytes()));
+    b.types("volume 30");
+    let words = b.words();
+    assert!(words.iter().any(|w| w.ends_with(" ..., sets this back with each start")), "{words:?}");
     // Switched off it does nothing.
     a.types("set autoexec off");
     a.types("volume 30");

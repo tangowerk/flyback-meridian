@@ -15,6 +15,8 @@ use flyback_home::{Answer, Fault, Kind, Where, World, places::AUTOEXEC};
 const BESIDE: &str = "/home/autoexec.sh.new0~";
 /// Hardly any such file is longer: then it is compared and replaced without anybody in between.
 const PIECE: usize = 16 << 10;
+/// Letters of a line of the user's.
+const SHOWN: usize = 48;
 /// Somebody else may write the file again and again.
 const TRIES: u8 = 5;
 
@@ -284,7 +286,12 @@ impl Filing {
         self.done.words = match &update.against[..] {
             _ if !settings.autoexec => None,
             [] => update.is_new.then(|| "What you set in the menu also stands in /home/autoexec.sh from now on".into()),
-            [one, ..] => Some(format!("Your own line {} in autoexec.sh, {}, sets this back with each start", one.line, one.text)),
+            [one, ..] => {
+                // The end says what it is about, and a message has an end of its own.
+                let cut: String = one.text.chars().take(SHOWN).collect();
+                let dots = if cut.len() < one.text.len() { " ..." } else { "" };
+                Some(format!("Your own line {} in autoexec.sh, {cut}{dots}, sets this back with each start", one.line))
+            }
         };
         let Some(text) = update.text else { return Some(Ok(())) };
         if text.len() > LARGEST {
