@@ -19,7 +19,7 @@ pub fn question(model: &str, talk: &[(&str, &str)], tokens: usize, plain: bool) 
     let said: Vec<String> = talk.iter().map(|(who, words)| format!("{{\"role\":{},\"content\":{}}}", quoted(who), quoted(words))).collect();
     // Those that think aloud first take a minute for it, and nobody reads that here.
     let quick = if plain { "" } else { ",\"chat_template_kwargs\":{\"enable_thinking\":false}" };
-    format!("{{\"model\":{},\"stream\":true,\"temperature\":0.6,\"max_tokens\":{tokens}{quick},\"messages\":[{}]}}", quoted(model), said.join(","))
+    format!("{{\"model\":{},\"stream\":true,\"temperature\":0.4,\"max_tokens\":{tokens}{quick},\"messages\":[{}]}}", quoted(model), said.join(","))
 }
 
 /// The names of what a server has.

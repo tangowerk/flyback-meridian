@@ -41,7 +41,7 @@ const LOOKS: usize = 1;
 const TOKENS: usize = 900;
 const FEW: usize = 80;
 /// Left alone he guesses. Asked for it he knows what he doesn't know.
-const FIRST: &str = "Don't answer yet. Which texts do you want to read before you answer this? Write one line and nothing else: LOOK, and up to three of them, like LOOK help cp, manual usb-disks. Or write NONE if it is only chat.";
+const FIRST: &str = "Don't answer yet. Which texts do you want to read before you answer this? Write one line and nothing else: LOOK, and up to three of them, like LOOK help cp, manual usb-disks. For something that doesn't work or looks wrong manual troubleshooting is one of them. Or write NONE if it is only chat.";
 
 struct Talk<'a> {
     ctx: &'a Ctx,
