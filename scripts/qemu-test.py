@@ -5967,6 +5967,23 @@ def radio(server, qmp_path, wait, port):
     ask("read|/radio/radio/gaps", 'Ok("1 \\"0')
     ask("read|/radio/radio/station", 'Ok("9 \\"Test good')
     assert web.lines == 1, web.lines
+    # Behind the shell it goes on without a gap. Paused there, it ends the line.
+    press(TO_SHELL)
+    # By the name of what it plays just now.
+    until_said("playing|", 'Ok("Some(Playing { title: \\"Tester - Tone')
+    time.sleep(6)
+    ask("read|/radio/radio/gaps", 'Ok("1 \\"0')
+    assert web.lines == 1, web.lines
+    screenshot(qmp_path, "qemu-radio-shell")
+    ask("pause|", 'Ok("done")')
+    end = time.monotonic() + 20
+    while web.lines:
+        assert time.monotonic() < end, "paused behind the shell it still listens"
+        time.sleep(0.2)
+    ask("pause|", 'Ok("done")')
+    until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    press(TO_SHELL)
+    until_said("playing|", 'Ok("None')
     # Off, and the line is gone.
     ask("write|/radio/radio/on|0|0", 'Ok("done")')
     end = time.monotonic() + 20
