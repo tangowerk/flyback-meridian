@@ -101,7 +101,7 @@ fn what_it_looks_like() {
         begin(&mut d, "ask write it");
         until(&mut d, "the end", |d| all(d).contains("hello twice") && rests(d));
         classics::picture(&d, "stan-script");
-        run(&mut d, "ask setup hello");
+        run(&mut d, "ask how is setup");
         run(&mut d, "help ask");
         classics::picture(&d, "stan-help");
     }
@@ -558,7 +558,7 @@ fn a_script_of_his() {
     assert!(all(&d).contains("Stan writes ~/bin/hello.sh\n~ sh /home/bin/hello.sh\nHello 1\nHello 2\nIt says hello twice.") && !all(&d).contains("brew"), "{}", all(&d));
     assert_eq!(d.world.data("/home/bin/hello.sh"), "# says hello\nfor i in 1 2; do\n    echo Hello $i\ndone\n");
     // Once it is there somebody has to read the new one first.
-    begin(&mut d, "ask write it");
+    begin(&mut d, "ask replace it and write it");
     until(&mut d, "a question", |d| d.shell.question().is_some());
     assert!(d.shell.question().unwrap().contains("<No> <Write it>") && d.last().contains("! ~/bin/hello.sh is there already") && d.last().contains("\n  for i in 1 2; do\n      echo Hello $i\n  done"), "{}", d.last());
     say(&mut d, "No");
@@ -575,6 +575,37 @@ fn he_types_it_himself() {
     begin(&mut d, "ask write it lazily");
     until(&mut d, "the end", |d| all(d).contains("It says hello twice.") && rests(d));
     assert!(!all(&d).contains("edit") && !all(&d).contains("touch"), "{}", all(&d));
+}
+
+/// He ran `seq` three times and said that the script was there.
+#[test]
+fn a_script_that_was_never_written() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    begin(&mut d, "ask write me a small script zaehlen.sh that counts");
+    until(&mut d, "the end", |d| all(d).contains("Done, it says 1 to 3.") && rests(d));
+    assert!(all(&d).contains("Stan writes ~/zaehlen.sh\n~ sh /home/zaehlen.sh\nNumber 1\nNumber 2\nNumber 3\nDone") && !all(&d).contains("is at"), "{}", all(&d));
+    // Whoever never does it doesn't get away with words.
+    d.world.nodes.remove("/home/zaehlen.sh");
+    begin(&mut d, "ask write me a zaehlen.sh that never comes");
+    until(&mut d, "the end", |d| all(d).contains("He has written nothing") && rests(d));
+    assert!(!d.last().contains("is at") && !d.world.has("/home/zaehlen.sh"), "{}", d.last());
+}
+
+/// A name that is taken is another one's, and a script isn't made with an arrow.
+#[test]
+fn a_script_beside_another() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    d.world.put("/home/hello.sh", flyback_home::Kind::File, b"mine");
+    begin(&mut d, "ask write a script that greets");
+    until(&mut d, "the end", |d| all(d).contains("~ sh /home/hello-2.sh\nhello\n") && all(d).contains("nowhere") && rests(d));
+    assert!(d.world.data("/home/hello.sh") == "mine" && d.world.data("/home/hello-2.sh") == "echo \"hello\"\n", "{}", all(&d));
+    assert!(all(&d).contains("(/home/nowhere.sh isn't there, whatever he says.)"), "{}", all(&d));
+    // What isn't there nobody is asked about.
+    begin(&mut d, "ask start the script");
+    until(&mut d, "a question", |d| d.shell.question().is_some());
+    assert!(!all(&d).contains("run: sh"), "{}", all(&d));
 }
 
 /// Of a script counts what is in it.

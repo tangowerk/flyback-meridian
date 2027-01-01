@@ -15,7 +15,7 @@ pub enum Piece {
     /// Something that can't.
     Wrong,
     /// Not his: about what he said.
-    Note(&'static str),
+    Note(String),
 }
 
 const LOOK: &str = "LOOK";
@@ -77,6 +77,11 @@ impl Pieces {
     /// Commands whose words he wants to have.
     pub fn sees(&self) -> &[String] {
         &self.sees
+    }
+
+    /// Nobody sees any of it before somebody has looked at it.
+    pub fn hold(&mut self) {
+        self.held = Some(0);
     }
 
     /// He has something else in mind first.
@@ -272,6 +277,30 @@ impl Pieces {
         (!said.is_empty() && said != "NONE").then(|| Piece::Words(said + "\n"))
     }
 
+    /// His text gets another name, also where he runs it.
+    pub fn rename(&mut self, old: &str, new: &str) {
+        for piece in &mut self.all {
+            match piece {
+                Piece::File(path, text) => {
+                    *text = text.replace(old, new);
+                    *path = new.into();
+                }
+                Piece::Line(words) | Piece::Words(words) => *words = words.replace(old, new),
+                _ => (),
+            }
+        }
+    }
+
+    /// Something that Flyback knows better.
+    pub fn note(&mut self, words: String) {
+        self.all.push(Piece::Note(words));
+    }
+
+    /// And is run once, if he has forgotten that.
+    pub fn runs(&mut self, line: String) {
+        self.all.push(Piece::Line(line));
+    }
+
     /// The lines that nobody has looked at yet.
     pub fn lines(&self) -> Vec<String> {
         self.all.iter().filter_map(|p| if let Piece::Line(line) = p { Some(line.clone()) } else { None }).collect()
@@ -290,7 +319,7 @@ impl Pieces {
         lines.retain(|l| !self.all.contains(l));
         lines.truncate(MOST);
         if lines.is_empty() {
-            lines.push(Piece::Note(LEFT_OUT));
+            lines.push(Piece::Note(LEFT_OUT.into()));
         }
         let Some(at) = self.all.iter().position(|p| *p == Piece::Wrong) else { return };
         self.all.splice(at..=at, lines);
@@ -364,7 +393,7 @@ impl Paper {
                 self.alone(text::line(Ink::Bright, format!("  {path}")));
                 text.lines().for_each(|l| self.alone(text::line(Ink::Normal, format!("  {l}"))));
             }
-            Piece::Note(words) => self.alone(text::line(Ink::Dim, *words)),
+            Piece::Note(words) => self.alone(text::line(Ink::Dim, words.clone())),
             Piece::Wrong => (),
         }
     }
