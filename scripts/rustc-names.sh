@@ -21,7 +21,7 @@ while [ "$n" -gt 0 ]; do
         # and Ringlet, which is built for size, takes 18 % longer on the Pi with it.
         -Cprofile-use=*)
             case "${CARGO_PKG_NAME-}" in
-                badline-core | flyback-a500 | flyback-emu | flyback-jit | flyback-neogeo | flyback-nes | flyback-opl3 | flyback-pc | flyback-pc486 | flyback-proto | flyback-tune | flyback-ym2610 | flyback-z80) ;;
+                badline-core | flyback-a500 | flyback-emu | flyback-jit | flyback-neogeo | flyback-nes | flyback-opl3 | flyback-pc | flyback-pc486 | flyback-proto | flyback-snes | flyback-tune | flyback-ym2610 | flyback-z80) ;;
                 *) arg= ;;
             esac ;;
     esac

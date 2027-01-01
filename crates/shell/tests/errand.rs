@@ -247,3 +247,22 @@ fn large_ones() {
     assert_eq!((saved.len(), saved.lines().next(), saved.lines().last()), (all.len() - 101 - 95 - 96, Some("first"), Some("last")));
     assert!(saved.lines().nth(1).unwrap().starts_with("00002 "));
 }
+
+/// In the network they write beside the place, and the new file gets its name when it is whole.
+#[test]
+fn onto_a_share() {
+    let mut d = desk();
+    d.world.put("/net", Kind::Folder, b"");
+    d.world.put("/net/pub", Kind::Folder, b"");
+    d.run("cd /net/pub");
+    for _ in 0..2 {
+        assert_eq!(d.run("printf '1d\\nw b.txt\\n' | ed -s /home/a.txt; cat b.txt"), "banana");
+        assert_eq!(d.run("printf 'b.txt\\n' | cpio -o -F all.cpio > said; cpio -t < all.cpio 2> /dev/null"), "b.txt");
+        assert_eq!(d.run("mkdir -p out; cpio -iu -D out < all.cpio > said; cat out/b.txt"), "banana");
+        d.world.put("/net/pub/d", Kind::File, b"--- /dev/null\n+++ c.txt\n@@ -0,0 +1 @@\n+cherry\n");
+        d.run("rm -f c.txt; patch < d");
+        let said = d.last();
+        assert!(d.world.has("/net/pub/c.txt") && d.world.data("/net/pub/c.txt") == "cherry\n", "{said}");
+    }
+    assert!(!d.world.nodes.keys().any(|p| p.contains(".new")), "{:?}", d.world.nodes.keys());
+}

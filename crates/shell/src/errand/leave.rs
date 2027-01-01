@@ -328,13 +328,15 @@ impl Leave {
         self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if is_its { Ok(()) } else { Err(self.no(from, Deed::Write)) })
     }
 
-    /// `reget` goes on with a file that somebody else has begun.
+    /// Whether one gets the name of the other, where nothing is yet: a new file that is whole now, as `safe::Writer` does it. It has written that itself, but a part
+    /// may be from the last time. And `reget` goes on with a file that somebody else has begun.
     pub fn renames(&self, from: &str, to: &str, made: &Made) -> Result<(), Fault> {
         if self.is_gift(from) {
             return self.moves(to, made);
         }
         let is_called = || self.is_named(|n| path::same(path::name(n), path::name(from)));
-        self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if self.kind == Kind::Carries && is_part(to, from) && is_called() { Ok(()) } else { Err(self.no(from, Deed::Write)) })
+        let is_its = is_beside(from, to) && made.has(from) || self.kind == Kind::Carries && (is_part(from, to) || is_part(to, from) && is_called());
+        self.file(from, Deed::Write, made).and_then(|()| self.file(to, Deed::Write, made)).and_then(|()| if is_its { Ok(()) } else { Err(self.no(from, Deed::Write)) })
     }
 
     pub fn way(&self, way: &Way) -> bool {

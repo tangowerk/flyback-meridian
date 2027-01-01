@@ -19,10 +19,10 @@ run gal             # start the only game whose name begins like that
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, large and small). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard US` is for a US keyboard, `keyboard German` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set system-sound off`, `quiet` or `normal`: how loud Flyback itself is when [something happens](screen.md#sound), `sound` lets you hear it. `set modem-sound off`, `on` or `all`: whether `telnet` and `dial`, or `ssh` as well, sound like a modem. `baud off`, `300`, `1200`, `2400` or `9600`: how fast text [comes in](screen.md#sound) on the screen. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect tube`: how games look, `off` is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
+- `keyboard US` says that it is a US keyboard; there are `German`, `US`, `British`, `French`, `Italian` and `Spanish`, with AltGr and the keys for accents as on other systems. `keyboard ask` asks as it did at the first start. This is for text: games and the machines themselves go by where a key is, as before. `volume` alone shows a slider. `set` lists all settings, `set -p` only [what you have changed](#with-the-start). `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set system-sound off`, `quiet` or `normal`: how loud Flyback itself is when [something happens](screen.md#sound), `sound` lets you hear it. `set modem-sound off`, `on` or `all`: whether `telnet` and `dial`, or `ssh` as well, sound like a modem. `baud off`, `300`, `1200`, `2400` or `9600`: how fast text [comes in](screen.md#sound) on the screen. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect tube`: how games look, `off` is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
 - `wifi join` goes into a network without a cable, see [network.md](network.md#without-a-cable).
-- `menu` names all pages of the menu, `menu sound` opens one. `mode` shows the modes of the picture, `mode 288p50` puts one on trial for 15 seconds, as the page does. `geometry` shows [place and size](screen.md#place-and-size) of the picture in this mode, `geometry x 2 y -1` moves it, `geometry width -1.2` makes it narrower, on trial as well; `shape` has the black sides and bends of a PC's picture. `overlay` shows all about the picture and how well a game keeps pace, in [a box over it](screen.md#the-overlay), and takes it away again, as Super+F1 does; `overlay on` and `overlay off` say which.
+- `menu` names all pages of the menu, `menu sound` opens one. `mode` shows the modes of the picture, `mode 288p50` puts one on trial for 15 seconds, as the page does, `mode start 288p50` has Flyback begin with it (`none`: whichever it is). `output hdmi`, `crt` or `auto` says where the picture goes, `cpu 1800` or `1500` how fast the processor runs; both restart the device and ask first. `geometry` shows [place and size](screen.md#place-and-size) of the picture in this mode, `geometry x 2 y -1` moves it, `geometry width -1.2` makes it narrower, on trial as well; `shape` has the black sides and bends of a PC's picture. `overlay` shows all about the picture and how well a game keeps pace, in [a box over it](screen.md#the-overlay), and takes it away again, as Super+F1 does; `overlay on` and `overlay off` say which.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
 ## With a mouse, or without
@@ -39,7 +39,7 @@ Any USB mouse will do. What lights up under the pointer does something.
 | middle button on a name | F2, *Take name* | puts the name into the line, with quotes if it needs them, unless something is marked |
 | wheel | Page up and down | back through the answers |
 
-Several lines that are pasted stay several, and none of them runs before Enter. In `edit` they go to the cursor, in `vi` only while letters are typed (`i` first). Ctrl+Shift+C copies again what is
+Several lines that are pasted stay several, and none of them runs before Enter. In `edit` they go to the cursor, in `vi` only while letters are typed (`i` first). What is pasted in the terminal of another computer, over SSH, is treated the same, and `edit` and `vi` don't indent it further. Ctrl+Shift+C copies again what is
 marked. `ls | clip` copies what a command says, `clip` alone says what was copied, and `clip > file` keeps it.
 
 ### Several programs
@@ -168,6 +168,8 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 | `option`, `option floppy fast` | what can be set for this game alone, from the next `reset` on (`drive-sound`, `run-ahead` and `interlace` at once; `as set`: as `set drive-sound`, or the menu for the other two, says for all games) |
 | `reset` | from the beginning, with its disks as the game left them; `reset new` takes these as they are in their files |
 | `fast`, `rewind` | faster than time until `fast` once more, back by 10 seconds |
+| `option -a run-ahead 1`, `option machine 2` | the same for all games of this system, and all that makes the system's second machine |
+| `button b up`, `button a fire auto 3` | what the buttons of the controllers do in this game, with `-a` in all of its system. `button` shows them, `button reset` forgets it |
 | `port 1` | the first player's joystick into port 1, or 2 |
 
 `save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Flyback keeps by itself. `save 1 gal` means
@@ -226,12 +228,20 @@ the rest on a few lines.
 Programs of your own work the same way: one in C or Rust in `/home/bin` is a command, in pipes and scripts, too. [tools.md](tools.md) says how to make one in five minutes. It sees the files that you
 name, for others and for the internet it asks once, and `allow` shows the answers.
 
+### One way to type
+
 All commands follow the same rules:
 
 - The command, then options, then what it works on, then where to: `cp -r texts /usb/STICK`.
 - An option is a `-` with one letter. Several may stand together (`ls -lt`), `--` ends them. The same letter means the same everywhere: `-f` doesn't ask, `-r` is with all folders, `-n` a number of lines.
-- Flyback's own commands have words instead: `add`, `remove`, `on`, `off`. Without a word they say how it is: `bluetooth`, `dial`, `ssh`.
-- `$?` is 0 if it went well, 1 if not or if nothing was found, 2 if it was typed wrongly, 127 if there is no such command, 130 if it was stopped.
+- `-h` and `--help` say how a command or a setting is used, like `help NAME`. A few have a `-h` of their own, as everywhere: `ls`, `df`, `du`, `free`, `sort`, `grep`, `poweroff`, `whois`.
+- What is set has its name, its value and then pairs of a name and a value, in any order: `tick beep volume 40 pitch 800`, `geometry x 2 y -1`, `set saver clock after 5`. One of them is enough: `tick pitch 900`. If one is wrong, none is
+  set.
+- Without a word it says how it is, as one would type it, and what else there is behind a `#`: `tick beep volume 40 pitch 800  # or off, tick or click`. With the name of a part it says only that: `tick volume`. Lists and tables stay what they
+  are (`mode`, `geometry`, `dial`), and a few things are done at once instead: `overlay`, `fast`, `rewind`.
+- Flyback's other commands have words, too: `add`, `remove`, `on`, `off`. Without a word they tell what there is: `bluetooth`, `dial`, `ssh`.
+- Mistakes go to the error output. `$?` is 0 if it went well, 1 if not or if nothing was found, 2 if it was typed wrongly, 127 if there is no such command, 130 if it was stopped.
+- Older names go on working: `tick-volume 40` is `tick volume 40`.
 
 What is there and what isn't, compared with other systems: [posix.md](posix.md).
 
@@ -283,6 +293,10 @@ alias ll='ls -l'
 volume 60
 run ringlet
 ```
+
+`set -p` prints all settings that aren't as Flyback came, as lines for this file: `set -p >> autoexec.sh`. So they are in one place where you can read, change and copy them to another card. Flyback still keeps what you set by itself, on the card;
+with such a line in the file the line wins at every start, whatever the menu has said before. Two kinds want somebody at the screen: another `width` or `height` of a mode is only set while the picture has that mode, and asks. What the
+file can't do itself stands there behind a `#`.
 
 Four things leave it out:
 

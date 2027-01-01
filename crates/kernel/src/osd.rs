@@ -29,6 +29,8 @@ use flyback_signal::output::{Chosen, Output};
 use flyback_synth::Level;
 use flyback_usb::{Events, Hotkeys, Key, Link, Look, Pad, Players, Seats, Swap, Typed, Way, Who, Whose};
 
+/// So long a restart waits at most for the goodbye to those who work here over the network.
+const TOLD_US: u64 = 300_000;
 /// Until a restart by the shell, for its words to get to whoever is connected.
 const SAID_US: u64 = 700_000;
 /// So long a restart that would lose a text can be asked for once more.
@@ -435,6 +437,9 @@ pub struct Osd {
     reset: bool,
     /// By the shell: then.
     restart_at: Option<u64>,
+    /// Those who work here over the network were told that it is over, or had their time for it: until then no restart.
+    pub told: bool,
+    told_by: Option<u64>,
     /// When somebody was told that a restart loses a text.
     warned: u64,
     /// What can be chosen for the processor.
@@ -489,7 +494,7 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, chip: None, looked: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, warned: 0, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, lead: None, programs: Vec::new(), type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, flyback: Flyback::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, chip: None, looked: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, told: false, told_by: None, warned: 0, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, lead: None, programs: Vec::new(), type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, flyback: Flyback::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -514,12 +519,17 @@ impl Osd {
 
     /// Files, the game and settings, for the shell: for this turn of the main loop.
     pub fn world<'a>(&'a mut self, user: crate::card::User, shelf: &'a mut Shelf, audio: &'a mut Audio) -> Turn<'a> {
-        Turn { flyback: &mut self.flyback, shelf, play: &mut self.play, menu: &mut self.menu, output: self.output, audio, user }
+        Turn { flyback: &mut self.flyback, shelf, play: &mut self.play, menu: &mut self.menu, output: self.output, clock: self.clock, audio, user }
     }
 
-    /// Large letters, a US keyboard.
-    pub fn typing(&self) -> (bool, bool) {
-        (self.menu.settings.large, self.menu.settings.us)
+    /// It goes off or starts anew.
+    pub fn is_leaving(&self) -> bool {
+        self.reset || self.flyback.off.is_leaving()
+    }
+
+    /// Large letters, and the keyboard.
+    pub fn typing(&self) -> (bool, flyback_app::Layout) {
+        (self.menu.settings.large, self.menu.settings.keyboard)
     }
 
     /// Who controls this device from afar, for the TV set, and whether they have to wait for a person here.
@@ -806,7 +816,10 @@ impl Osd {
             self.restart_at.get_or_insert(now + SAID_US);
         }
         self.reset |= self.restart_at.is_some_and(|at| now >= at);
-        if self.reset && self.leave(shelf, true) {
+        if self.reset {
+            self.told |= now > *self.told_by.get_or_insert(now + TOLD_US);
+        }
+        if self.reset && self.told && self.leave(shelf, true) {
             self.later = Some(Action::Restart);
         }
         self.act_later(audio, shelf);
@@ -837,7 +850,7 @@ impl Osd {
         self.output = display.output();
         self.play(keys, sender, display, picture, audio, shelf);
         self.count(sender, display, picture, audio, now);
-        self.play.keyboard = if self.typing().1 { flyback_app::Layout::Us } else { flyback_app::Layout::German };
+        self.play.keyboard = self.typing().1;
         self.play.network(&mut self.flyback.lines, &mut self.flyback.door);
         if core::mem::replace(&mut self.flyback.apps_read, shelf.apps.times) != shelf.apps.times {
             self.flyback.door.passes.apps = wants(shelf);
@@ -889,6 +902,9 @@ impl Osd {
                 Asked::Page(sheet) => self.menu.show_page(sheet, now, &facts),
                 Asked::Try(mode) => self.menu.try_mode(mode, now, &facts),
                 Asked::Place => Some(Action::Place),
+                Asked::Output(name) => Some(Action::Output(Output::from_name(name))),
+                Asked::Clock(mhz) => Some(Action::Clock { fast: mhz == flyback_home::CLOCKS[1] }),
+                Asked::Previous => Some(Action::PreviousKernel),
                 other => {
                     self.asked(other, sender, picture);
                     None
@@ -1152,7 +1168,7 @@ impl Osd {
     /// What no page of the menu does.
     fn asked(&mut self, wish: Asked, sender: bool, picture: &Picture) {
         match wish {
-            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::Place | Asked::SwapPorts => {}
+            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::Place | Asked::SwapPorts | Asked::Output(_) | Asked::Clock(_) | Asked::Previous => {}
             Asked::Pull => self.pull = true,
             Asked::Overlay => self.menu.overlay ^= true,
             Asked::GoOn => _ = self.play.go_on(),

@@ -118,6 +118,29 @@ impl Command {
         self.rows().map(|r| r.0.trim_start_matches('!')).find(|r| r.split(' ').filter(is_name).any(|n| n == typed)).map(|r| !r.split(' ').all(|w| is_name(&w)))
     }
 
+    /// Whether somebody wants to know how it is used: `--help` where an option may stand, or `-h` alone if that is none of its own.
+    fn is_asked(&self, words: &[Word]) -> bool {
+        if self.is(RAW) {
+            // What only says or compares something may have to do so with this one.
+            return self.name == "set" && asks_alone(words) || !SAYS.contains(&self.name) && matches!(words, [w] if w.text == "--help" && !w.quoted);
+        }
+        if asks_alone(words) {
+            return words[0].text == "--help" || self.option("-h").is_none();
+        }
+        let mut words = words.iter();
+        while let Some(w) = words.next() {
+            match w.text.strip_prefix('-').filter(|_| !w.quoted) {
+                Some("-") => return false,
+                Some("-help") => return true,
+                // Its value is the next word, whatever that looks like.
+                Some(letters) if letters.char_indices().find(|(_, c)| self.option(&format!("-{c}")) == Some(true)).is_some_and(|(i, c)| i + c.len_utf8() == letters.len()) => _ = words.next(),
+                None if self.is(FRONT) => return false,
+                _ => (),
+            }
+        }
+        false
+    }
+
     /// Takes the options out of its words: each with its value, and the words that are left. `--` ends them.
     pub fn take(&self, words: Vec<Word>) -> Res<(Flags, Vec<Word>)> {
         let (mut all, mut rest) = (Vec::new(), Vec::new());
@@ -165,6 +188,9 @@ impl Command {
         Ok((all, rest))
     }
 }
+
+/// For these also `--help` is a word like any other.
+const SAYS: [&str; 4] = ["echo", "printf", "expr", "test"];
 
 /// Other names that belong to the shell itself: nobody's script gets in between.
 const SYNONYMS: &[(&str, &str)] = &[("egrep", "grep -E"), ("fgrep", "grep -F"), ("bash dash", "sh"), ("builtin", "command"), ("source", "."), ("typeset", "declare")];
@@ -240,7 +266,7 @@ pub fn other(name: &str) -> Option<(&'static str, &'static Command)> {
     Some((means, find(means.split(' ').next()?)?))
 }
 
-/// `LS` becomes `ls`, `egrep` becomes `grep -E`, `ls --help` becomes `help ls`; with `others` also `dir` becomes `ls`.
+/// `LS` becomes `ls`, `egrep` becomes `grep -E`, `ls --help` and `cd -h` become `help ls` and `help cd`; with `others` also `dir` becomes `ls`.
 pub fn resolve(words: &mut Vec<Word>, others: bool) -> Option<&'static Command> {
     // As scripts from elsewhere name it: `/bin/sh`.
     let bare = words.first()?.text.strip_prefix("/usr").unwrap_or(&words[0].text).strip_prefix("/bin/");
@@ -249,27 +275,26 @@ pub fn resolve(words: &mut Vec<Word>, others: bool) -> Option<&'static Command> 
     }
     let first = words.first()?;
     if let Some(known) = find(&first.text) {
-        let asks = matches!(&words[1..], [w] if w.text == "--help" && !w.quoted) && !matches!(known.name, "echo" | "printf" | "expr" | "test");
-        if asks {
-            words.swap(0, 1);
-        }
-        words[asks as usize].text = known.name.into();
-        if asks {
-            words[0].text = "help".into();
-            return find("help");
-        }
-        return Some(known);
+        words[0].text = known.name.into();
+        return if known.is_asked(&words[1..]) { help_of(words, known) } else { Some(known) };
     }
     let more = if others { SAME } else { &[] };
     let mut means = SYNONYMS.iter().chain(more).find(|s| s.0.split(' ').any(|n| path::same(n, &first.text)))?.1.split(' ');
     let known = find(means.next()?)?;
+    let is_asked = known.is_asked(&words[1..]);
     words[0].text = known.name.into();
     words.splice(1..1, means.map(|w| Word { text: w.into(), quoted: false }));
-    if matches!(words.last(), Some(w) if words.len() > 1 && w.text == "--help" && !w.quoted) {
-        *words = Vec::from(["help", known.name].map(|w| Word { text: w.into(), quoted: false }));
-        return find("help");
-    }
-    Some(known)
+    if is_asked { help_of(words, known) } else { Some(known) }
+}
+
+fn help_of(words: &mut Vec<Word>, known: &Command) -> Option<&'static Command> {
+    *words = Vec::from(["help", known.name].map(|w| Word { text: w.into(), quoted: false }));
+    find("help")
+}
+
+/// Whether nothing but how it is used is wanted: `--help` or `-h` alone.
+pub fn asks_alone(words: &[Word]) -> bool {
+    matches!(words, [w] if !w.quoted && matches!(&*w.text, "--help" | "-h"))
 }
 
 /// The groups as `help` shows them, and what is in them.
@@ -413,7 +438,14 @@ const GAMES: &[Command] = &[
     row("rewind", "rewind", "back by 10 seconds").how(NO_FILES),
     row("port", "port [1|2]", "the port of the first joystick, or which player it is").words("1 2").how(NO_FILES).examples("port\nport 1"),
     row("disk", "disk [number|none [drive]]", "change the disk of a game that has several").words("none").examples("disk 2\ndisk none 2  # nothing in the second drive"),
-    row("option", "option [name [value]]", "settings of the running game or app alone").how(NO_FILES).examples("option floppy fast\noption modem 2400"),
+    row("option", "option [-a] [name [value]]", "settings of the running game or app alone").how(NO_FILES)
+        .options("-a  for all games of its system that don't say something else")
+        .examples("option floppy fast\noption -a run-ahead 1")
+        .more(&["option alone shows them all. Where a system has several machines, option machine 2 sets all that makes it the second one."]),
+    row("button", "button [-a] [name [action] [auto n] ...] | reset", "what the buttons of the controllers do in this game").how(NO_FILES).words("up down left right a b x y lb rb lt rt select start l3 r3 reset")
+        .options("-a  in all games of its system that don't say something else")
+        .examples("button b up\nbutton a fire auto 3 x key-2c")
+        .more(&["button alone shows them all, and in the last line what there is to choose from. key-2c is a key of the keyboard by its number: this one is the space bar.", "auto 3 presses it by itself, at every third picture. reset: as if nobody had said anything."]),
 ];
 
 const CALLS: &str = "-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't\n-p port  instead of the usual one\n-b speed  as slow as a modem with 300 to 115200 bits a second, and sounds like it";
@@ -506,13 +538,13 @@ const NETWORK: &[Command] = &[
 ];
 
 /// Those of `Event::ALL`, and all in a row.
-const SOUNDS: &str = "crash battery lost off start error done saved disk-in disk-out pad-in pad-out all";
+const SOUNDS: &str = "crash battery lost off start error done saved disk-in disk-out pad-in pad-out all left right both sweep";
 
 const DEVICE: &[Command] = &[
-    row("set", "set [name [value]] | -e, -u, -x, -f, -E, -a, -o pipefail | -- a b", "volume and the like; in scripts how they go on").how(RAW)
-        .options("-e  ends at an error\n-u  ends at a name without a value\n-x  shows each line\n-f  no patterns\n-E  functions have the trap for ERR, too\n-a  exports all that gets a value\n-o word  errexit nounset xtrace noglob errtrace allexport or pipefail\n--  new $1 $2 ...")
-        .examples("set volume 40\nset -e")
-        .more(&["set alone shows all settings, declare the values of the shell. +e is the opposite of -e.", "In a script set $x is the same as set -- $x, unless it begins with the name of a setting."]),
+    row("set", "set [name [value]] | -p | -e, -u, -x, -f, -E, -a, -o pipefail | -- a b", "volume and the like; in scripts how they go on").how(RAW)
+        .options("-p  only what you have changed, as lines for autoexec.sh\n-e  ends at an error\n-u  ends at a name without a value\n-x  shows each line\n-f  no patterns\n-E  functions have the trap for ERR, too\n-a  exports all that gets a value\n-o word  errexit nounset xtrace noglob errtrace allexport or pipefail\n--  new $1 $2 ...")
+        .examples("set volume 40\nset -p >> autoexec.sh")
+        .more(&["set alone shows all settings, each as one would type it, declare the values of the shell. +e is the opposite of -e.", "Some have parts, which stand behind them with their names: tick beep volume 40 pitch 800, effect tube glow 30, set saver clock after 5. One of them is enough, and their order doesn't matter.", "In a script set $x is the same as set -- $x, unless it begins with the name of a setting."]),
     row("bluetooth", "bluetooth [on|off|pair|remove n]", "controllers and keyboards without a cable").words("on off pair remove")
         .examples("bluetooth pair\nbluetooth remove 1")
         .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Flyback shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on. bluetooth shows what is paired, and how full its battery is if it says so.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
@@ -520,19 +552,23 @@ const DEVICE: &[Command] = &[
     row("menu", "menu [page]", "a page of the menu, or which there are").how(NO_FILES)
         .words("sound pads bluetooth usb network system diagnostics lag restart off letters mode geometry shape effects images terminal saver games open apps save load disks settings controller reset")
        .examples("menu\nmenu sound"),
-    row("mode", "mode [name]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).examples("mode\nmode 288p50")
-        .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back.", "geometry says where the picture is in each of them."]),
+    row("mode", "mode [name] | start [name|none]", "the mode of the picture, on trial for 15 seconds").how(NO_FILES).words("start").examples("mode 288p50\nmode start 576i50")
+        .more(&["It stays only if somebody says so at the screen: with Enter or A. Otherwise the one before comes back.", "mode start: the one that comes with the power; none: whichever did before.", "geometry says where the picture is in each of them."]),
     row("geometry", "geometry [mode] [x|y|width|height [number] ...]", "place and size of the picture, for each mode").words("x y width height")
         .examples("geometry x 2 y -1\ngeometry width -1.2")
         .more(&["geometry alone shows all four, geometry x only this one. x is so many steps to the right, y so many down, with a minus to the left and up. width and height are percent more than the standard's size, or less.", "The numbers count from the standard's place, not from where the picture is: x 2 twice is the same as once. 0 is none.", "Another size is on trial for 15 seconds: it stays only if somebody says so at the screen, with Enter or A. The hardware has steps, so the nearest one is taken. If a picture can't be lower, make it narrower first.", "Each mode has its own, and it holds for games, too. With a mode in front it is for that one: geometry 288p50 y 1. menu geometry shows the page, with an image for it."]),
     row("shape", "shape [mode] [side or bend [number] ...]", "black sides and bends of a PC's picture, for each mode").words("left right top bottom pincushion trapezoid slant bow")
         .examples("shape left 8 right 8\nshape 576i50 pincushion -3")
         .more(&["The PC makes the picture so, and no other picture changes: not the shell, games or apps. For them geometry has the place and the size.", "left, right, top, bottom: so many pixels stay black at this side. pincushion, trapezoid, slant and bow make straight what the tube bends, in half pixels at the corners; 0 is none. While such a picture is there, menu shape shows the page."]),
+    row("output", "output [auto|crt|hdmi]", "where the picture goes").how(NO_FILES).words("auto crt hdmi").examples("output\noutput hdmi")
+        .more(&["The device restarts for it. auto: what is on its pins decides."]),
+    row("cpu", "cpu [1500|1800]", "how fast the processor runs, in MHz").how(NO_FILES).words("1500 1800").examples("cpu\ncpu 1800")
+        .more(&["The device restarts for it, and tries it: if it doesn't get far that way, it goes back by itself. 1800 needs a cooler, and is more than the maker promises for some boards."]),
     row("overlay", "overlay [on|off]", "a box over the picture: its mode, its place, and how well a game keeps pace").words("on off").how(NO_FILES).examples("overlay\noverlay off")
         .more(&["It stays over games, too, until it is taken away: with Super+F1, or overlay once more. After a restart it is off.", "Speed: pictures that the machine makes in a second, and how many it should. fps: how many of them were different. Load: how much of the time it needs."]),
-    row("sound", "sound [name | all]", "what Flyback sounds like when something happens").how(NO_FILES).words(SOUNDS)
+    row("sound", "sound [name|all|left|right|both|sweep]", "what Flyback sounds like when something happens").how(NO_FILES).words(SOUNDS)
         .examples("sound crash\nsound all")
-        .more(&["sound alone shows the names, OK plays one. set system-sound says how loud they are: off, quiet or normal.", "While a game or music plays only a crash, a lost disk or share, an empty battery and switching off are heard."]),
+        .more(&["left, right, both: a tone there for some seconds; sweep: from the lowest to the highest.", "sound alone shows the names, OK plays one. set system-sound says how loud they are: off, quiet or normal.", "While a game or music plays only a crash, a lost disk or share, an empty battery and switching off are heard."]),
     row("columns", "columns [40|80]", "large letters or small ones: so many in a line").words("40 80").examples("columns\ncolumns 40")
         .more(&["columns alone says how many there are now. columns 40 is letters large, columns 80 is letters small.", "80 need a picture that is about 500 dots wide or more. Those with 256 or 320 always have 40.", "Very narrow ones have fewer. A terminal that came in over SSH has its own size."]),
     row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)
@@ -573,13 +609,14 @@ const DEVICE: &[Command] = &[
     row("intro", "intro", "the start screen, until a key is pressed").how(NO_FILES),
     row("saver", "saver [name]", "a screen saver, until a key is pressed").how(NO_FILES).words("intro black stars plasma bars name lines clock random")
         .examples("saver clock\nset saver random")
-        .more(&["saver alone shows the one that is set. It comes by itself when nobody has pressed a key for so many minutes: set saver NAME says which one, set saver off none, set saver-after how many minutes.", "intro is the start screen with its music, all others are silent. random has another one every five minutes. black spares a tube most.", "It never comes over a game, a film, a command that is at work, a question, a recording or somebody who looks from afar. The key that ends it does nothing else."]),
+        .more(&["saver alone shows the one that is set. It comes by itself when nobody has pressed a key for so many minutes: set saver NAME says which one, set saver off none, set saver after 5 how many minutes.", "intro is the start screen with its music, all others are silent. random has another one every five minutes. black spares a tube most.", "It never comes over a game, a film, a command that is at work, a question, a recording or somebody who looks from afar. The key that ends it does nothing else."]),
     row("about", "about", "what this is, whose work is in it, and the licenses").how(NO_FILES),
     row("history", "history [n] | -c", "the lines from before, or the last n").how(NO_FILES)
         .options("-c  forgets them all")
         .examples("history 20\nhistory | grep ssh"),
     row("clear", "clear", "empty the screen").how(NO_FILES),
-    row("reboot", "reboot", "restart the device, as Ctrl+Alt+Del does").how(NO_FILES),
+    row("reboot", "reboot [previous]", "restart the device, as Ctrl+Alt+Del does").how(NO_FILES).words("previous").examples("reboot\nreboot previous")
+        .more(&["reboot previous tries the version of Flyback that ran before the last update."]),
     row("poweroff", "poweroff", "store everything and switch off").how(NO_FILES)
         .options("!-h -P -r")
         .more(&["Games keep their states, disks and shares are stored and ended. The screen says when the plug may be pulled, then it goes dark.", "If something can't be stored it asks first. The Pi has no switch: to have it back, pull the plug and put it in again."]),

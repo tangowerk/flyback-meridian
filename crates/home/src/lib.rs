@@ -20,6 +20,7 @@ mod transcript;
 mod visits;
 pub mod wifi;
 mod world;
+pub use flyback_app::Layout;
 pub use flyback_process as process;
 mod zone;
 

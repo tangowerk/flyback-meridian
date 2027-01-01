@@ -144,6 +144,24 @@ fn files_and_places() {
     click(&mut d, "Floodgap");
 }
 
+/// Written beside its place, and there once it is whole.
+#[test]
+fn onto_a_share() {
+    let servers = Servers::start();
+    for (name, row) in [("gopher", "Everything in one file"), ("gemini", "A file")] {
+        let mut d = desk(80);
+        d.world.put("/net", flyback_home::Kind::Folder, b"");
+        d.world.put("/net/pub", flyback_home::Kind::Folder, b"");
+        run(&mut d, "cd /net/pub");
+        if name == "gopher" { open(&mut d, servers.port(name)) } else { gemini(&mut d, servers.port(name)) }
+        click(&mut d, row);
+        shows(&mut d, "Save as: all.zip");
+        d.press(ENTER);
+        shows(&mut d, "all.zip, 0.9M");
+        assert!(d.world.nodes["/net/pub/all.zip"].data.len() == 1_000_003 && !d.world.has("/net/pub/all.zip.new~"), "{name}");
+    }
+}
+
 /// Only up, down, OK and back.
 #[test]
 fn with_a_controller() {

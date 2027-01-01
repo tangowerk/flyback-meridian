@@ -21,8 +21,8 @@ pub enum Swap {
     #[default]
     No,
     Yes,
-    /// It doesn't say which form it has. A German one is ISO; one that is used as a US keyboard most likely has no such key.
-    IfGerman,
+    /// It doesn't say which form it has. A European one is ISO; one that is used as a US keyboard most likely has no such key.
+    IfEuropean,
 }
 
 impl Swap {
@@ -31,15 +31,15 @@ impl Swap {
         let does = APPLE.contains(&vendor) && (product >= FIRST_MAGIC || BEFORE.contains(&product));
         match country {
             ISO if does => Self::Yes,
-            SAYS_NOTHING if does => Self::IfGerman,
+            SAYS_NOTHING if does => Self::IfEuropean,
             _ => Self::No,
         }
     }
 
     /// The key that was meant.
-    pub fn turn(self, key: Key, german: bool) -> Key {
+    pub fn turn(self, key: Key, european: bool) -> Key {
         match key {
-            _ if self == Self::No || self == Self::IfGerman && !german => key,
+            _ if self == Self::No || self == Self::IfEuropean && !european => key,
             LEFT_OF_1 => BESIDE_SHIFT,
             BESIDE_SHIFT => LEFT_OF_1,
             _ => key,

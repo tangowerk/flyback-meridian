@@ -1,10 +1,10 @@
 //! What stays when the power goes, as text in a file of fixed length.
 
-use crate::view::Text;
+use crate::{geometry::{numbers, shape_numbers}, knobs::Knob, view::Text};
 use core::fmt::Write;
 use flyback_games::{DRIVE_SOUND_STANDARD, DRIVE_SOUNDS, Picture, System};
 use flyback_gpu::{Effect, Look};
-use flyback_home::Zone;
+use flyback_home::{Geometry, Layout, Setting, Zone};
 use flyback_proto::{Mode, Place, Scart, Shape};
 use flyback_saver::{MINUTES, Saver};
 use flyback_synth::{KINDS, Kind, LEVELS, Level, Manner};
@@ -75,10 +75,10 @@ pub struct Settings {
     pub volume: u8,
     /// Name of the mode after power on.
     pub start: Option<&'static str>,
-    /// The shell with 40 letters in a line instead of 80, and a US keyboard instead of a German one.
+    /// The shell with 40 letters in a line instead of 80.
     pub large: bool,
-    pub us: bool,
-    /// Nobody has said yet which of the two it is, on a card where nothing was ever set: whoever types there first is asked.
+    pub keyboard: Layout,
+    /// Nobody has said yet which keyboard it is, on a card where nothing was ever set: whoever types there first is asked.
     pub is_new: bool,
     pub zone: Zone,
     /// How loud disk drives are, one of `DRIVE_SOUNDS`, in all games that don't say something else.
@@ -144,7 +144,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, manner: Manner::STANDARD, bluetooth: false, wifi: false, autoexec: true, show_mode: true, saver: Saver::Intro, saver_after: MINUTES.1, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, keyboard: Layout::German, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, manner: Manner::STANDARD, bluetooth: false, wifi: false, autoexec: true, show_mode: true, saver: Saver::Intro, saver_after: MINUTES.1, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -222,6 +222,20 @@ impl Settings {
         own(mode).and_then(|i| self.shapes[i])
     }
 
+    /// The same as numbers, or (`pc`) the shape there: empty if the mode has none. `is_on`: the picture has this mode.
+    pub fn geometry(&self, mode: Mode, is_on: bool, pc: bool) -> Geometry {
+        // One that a program made for itself has no name, and the place of the general one of its kind.
+        let name = self.name(mode).unwrap_or("game");
+        let shape = || own(mode).map(|i| shape_numbers(self.shapes[i].unwrap_or_default()).to_vec());
+        Geometry { mode: name, is_on, values: if pc { shape().unwrap_or_default() } else { numbers(self.place(mode)).to_vec() } }
+    }
+
+    /// What `set` shows and changes, if there is such a one now. `hdmi`: the picture goes to a display that way.
+    pub fn setting(&self, name: &str, hdmi: bool) -> Option<Setting> {
+        let knob = Knob::of(name).filter(|k| (!k.hdmi || hdmi) && k.is_there(self))?;
+        Some(Setting { value: (knob.get)(self), min: knob.min, max: knob.max, words: knob.words })
+    }
+
     /// False for a mode without a shape.
     pub fn set_shape(&mut self, mode: Mode, shape: Shape) -> bool {
         let place = own(mode).map(|i| &mut self.shapes[i]);
@@ -251,8 +265,8 @@ impl Settings {
         if self.large {
             let _ = writeln!(t, "letters large");
         }
-        if self.us {
-            let _ = writeln!(t, "keyboard us");
+        if self.keyboard != Layout::German {
+            let _ = writeln!(t, "keyboard {}", self.keyboard.code());
         }
         for ((name, _), shape) in Mode::PRESETS.iter().zip(self.shapes) {
             if let Some(Shape { left, right, top, bottom, pincushion, trapezoid, slant, bow }) = shape {
@@ -341,8 +355,11 @@ impl Settings {
         if let Some(part) = parts.next() {
             further(part, SHAPES)?.for_each(|line| match line {
                 "letters large" => s.large = true,
-                "keyboard us" => s.us = true,
-                _ => _ = s.read_shape(line),
+                _ => match line.strip_prefix("keyboard ") {
+                    // One of a later version is the usual one here.
+                    Some(code) => s.keyboard = Layout::from_code(code).unwrap_or_default(),
+                    None => _ = s.read_shape(line),
+                },
             });
         }
         if let Some(part) = parts.next() {
@@ -495,7 +512,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, baud: Some(115_200), manner: Manner { kind: Kind::Click, volume: 100, pitch: 6000 }, bluetooth: true, wifi: true, autoexec: false, show_mode: false, saver: Saver::Plasma, saver_after: 600, is_new: true, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, keyboard: Layout::Spanish, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, baud: Some(115_200), manner: Manner { kind: Kind::Click, volume: 100, pitch: 6000 }, bluetooth: true, wifi: true, autoexec: false, show_mode: false, saver: Saver::Plasma, saver_after: 600, is_new: true, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }
@@ -521,6 +538,8 @@ mod tests {
         let c64 = read.made().find(|(name, _)| *name == "C64").unwrap().1;
         assert_eq!((read.place(c64), read.large), (Place { x: 27, y: -5, wide: -10, high: 10 }, true));
         assert_eq!(Settings::read(&read.write()), Some(read));
+        let second = |lines: &str| Settings::read((part(format!("{TITLE}\nnumber 13\nvolume 80\n")) + &part(format!("{SHAPES}\nnumber 13\n{lines}"))).as_bytes()).unwrap().keyboard;
+        assert_eq!(["", "keyboard us\n", "keyboard it\n", "keyboard xx\n"].map(second), [Layout::German, Layout::Us, Layout::Italian, Layout::German]);
         // As written before the drives were heard: nobody has said anything of them. The third part of a kernel that knows them has a line that the
         // kernels before leave out, as all they don't know.
         assert_eq!(read.drive_sound, DRIVE_SOUND_STANDARD);

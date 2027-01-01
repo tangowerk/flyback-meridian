@@ -624,7 +624,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "vectrex", "weather", "ringlet", "badapple", *LEFT)}
+        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "snes", "vectrex", "weather", "ringlet", "badapple", *LEFT)}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -7011,7 +7011,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | commands.app, https.app, mac.app, vectrex.app are missing: ')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | commands.app, https.app, mac.app, snes.app, vectrex.app are missing: ')
     ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
@@ -7160,7 +7160,7 @@ def other_flybacks(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Flyback: update Flyback. The built-in one runs"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Flyback: update Flyback. The built-in one runs | strange.app has another app in it | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Flyback: copy the one of this Flyback into /apps | amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, vectrex.app are missing: update Flyback again, or copy them into /apps")')
+        ' | weather.app is for an older Flyback: copy the one of this Flyback into /apps | amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, snes.app, vectrex.app are missing: update Flyback again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
@@ -7187,8 +7187,8 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, vectrex.app, weather.app are missing: update Flyback again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, vectrex.app, weather.app are missing: ')
+    assert wait("apps: amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, snes.app, vectrex.app, weather.app are missing: update Flyback again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, snes.app, vectrex.app, weather.app are missing: ')
     for path, name in (("/games/c64/Probe.prg", "c64"), ("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Flyback again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')
@@ -8506,7 +8506,7 @@ def test_shell():
     assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
-    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("kopie.txt", "zwei\ndrei\nvier\n"), ("zone.txt", "Central Europe")):
+    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("kopie.txt", "zwei\ndrei\nvier\n"), ("zone.txt", "zone cet  # Central Europe, ")):
         text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         # The time stands behind the zone, if the network tells it.
         assert text == said or name == "zone.txt" and text.startswith(said), (name, text)
@@ -9516,6 +9516,11 @@ def test_slow_text():
         # The letters as one likes them, kept too.
         press(*typed("tick beep"), ENTER, *typed("tick-volume 60"), ENTER, *typed("tick-pitch 2000"), ENTER, "@0.5")
         for line in ("tick|, value: 2", "tick-volume|, value: 60", "tick-pitch|, value: 2000"):
+            name, value = line.split("|, ")
+            ask(f"setting|{name}", f'Ok("Some(Setting {{ {value}')
+        # All in one line, in any order.
+        press(*typed("tick click pitch 800 volume 40"), ENTER, "@0.5")
+        for line in ("tick|, value: 3", "tick-volume|, value: 40", "tick-pitch|, value: 800"):
             name, value = line.split("|, ")
             ask(f"setting|{name}", f'Ok("Some(Setting {{ {value}')
 

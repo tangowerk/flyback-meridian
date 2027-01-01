@@ -25,6 +25,31 @@ pub struct Room {
     pub about: bool,
 }
 
+/// What the buttons of the controllers do in the program in front.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pad {
+    /// As the card has them: `button-a fire auto-3`, one a line.
+    pub lines: String,
+    /// What there is to choose from, besides `nothing` and `key-2c`.
+    pub does: Vec<&'static str>,
+}
+
+/// What this device can choose from for its next start, each with what holds now. `None`: there is nothing to choose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Board {
+    /// One of `OUTPUTS`.
+    pub output: Option<&'static str>,
+    /// One of `CLOCKS`.
+    pub clock: Option<&'static str>,
+}
+
+/// `auto`: what is on the pins decides.
+pub const OUTPUTS: [&str; 3] = ["auto", "crt", "hdmi"];
+/// Of the processor, in MHz.
+pub const CLOCKS: [&str; 2] = ["1500", "1800"];
+/// Test sounds, by the names of their buttons.
+pub const TONES: [&str; 4] = ["left", "right", "both", "sweep"];
+
 /// What of Flyback runs here, and on what.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Make {
@@ -437,6 +462,26 @@ pub trait World {
     /// What can be set for the guest, for this game alone.
     fn options(&self) -> Vec<Choice>;
     fn set_option(&mut self, name: &str, value: usize) -> Result<(), Fault>;
+    /// The same for all games of its system that don't say something else.
+    fn for_all(&self) -> Vec<Choice> {
+        Vec::new()
+    }
+    fn set_for_all(&mut self, _name: &str, _value: usize) -> Result<(), Fault> {
+        Err(Fault::NotFound)
+    }
+    /// What several options together make of it, for people, and which of these it is now.
+    fn machines(&self) -> (Vec<&'static str>, Option<usize>) {
+        (Vec::new(), None)
+    }
+    fn set_machine(&mut self, _machine: usize) {}
+    /// In this game, or in `all` of its system. `None`: nothing there can be changed.
+    fn pad(&self, _all: bool) -> Option<Pad> {
+        None
+    }
+    /// One of its lines, changed; an empty one: all as if nobody had said anything.
+    fn set_pad(&mut self, _all: bool, _line: &str) -> Result<(), Fault> {
+        Err(Fault::NotFound)
+    }
     /// The guest from the beginning, with its disks as it left them, or (`new_disk`) as they are in their files.
     fn reset(&mut self, new_disk: bool) -> Result<(), Fault>;
     /// All that are open: the guest first, then the one used last.
@@ -503,9 +548,24 @@ pub trait World {
     fn setting(&self, name: &str) -> Option<Setting>;
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault>;
     fn settings(&self) -> &'static [&'static str];
+    /// What is another way than it was from the beginning, as lines that make it so again.
+    fn changed(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// The modes that the picture may have, each with its rate in hundredths of a Hz, and which one it has now.
     fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
         (Vec::new(), None)
+    }
+
+    /// The mode that comes with the power, if somebody has chosen one.
+    fn start_mode(&self) -> Option<&'static str> {
+        None
+    }
+    fn set_start_mode(&mut self, _name: Option<&str>) -> Result<(), Fault> {
+        Err(Fault::NotFound)
+    }
+    fn board(&self) -> Board {
+        Board::default()
     }
 
     /// Where the picture is in this mode, `None`: in the one it has now; or what is done to a PC's one there. `None`: no such mode, or it isn't for a CRT.
@@ -524,6 +584,8 @@ pub trait World {
 
     /// Something has happened that can be heard. `trial`: somebody only wants to know what it is like.
     fn sound(&mut self, _event: Event, _trial: bool) {}
+    /// One of `TONES`, for some seconds.
+    fn tone(&mut self, _name: &'static str) {}
     /// Plays something longer over all others, in place of what was played like this before. False: nobody would hear it.
     fn play(&mut self, _voice: Box<dyn Voice>) -> bool {
         false

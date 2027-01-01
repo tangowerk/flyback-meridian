@@ -45,6 +45,8 @@ fn at(command: &str) -> At {
         "reset" => Page(Sheet::Reset),
         "disk" => Page(Sheet::Disks),
         "option" => Page(Sheet::Options),
+        "button" => Page(Sheet::Buttons),
+        "output" | "cpu" => Page(Sheet::System),
         "eject" | "sync" | "format" | "home" | "bootdisk" | "usb" => Page(Sheet::Usb),
         "mount" | "umount" | "ssh" | "ip" => Page(Sheet::Network),
         "allow" => Page(Sheet::Passes),
@@ -104,8 +106,7 @@ fn of_page(sheet: Sheet) -> &'static str {
         Sheet::LoadState => "load",
         Sheet::Disks => "disk",
         Sheet::Options => "option",
-        // One presses the button that one means.
-        Sheet::Buttons => "menu",
+        Sheet::Buttons => "button",
         Sheet::Reset => "reset",
     }
 }
@@ -125,6 +126,9 @@ fn of_wish(wish: &Wish) -> &'static str {
         Wish::Start(_) => "run",
         Wish::Try(_) => "mode",
         Wish::Place => "geometry",
+        Wish::Output(_) => "output",
+        Wish::Clock(_) => "cpu",
+        Wish::Previous => "reboot",
     }
 }
 
@@ -319,7 +323,7 @@ fn the_overlay() {
     for (line, is_on) in [("overlay off", false), ("overlay", true), ("overlay on", true), ("overlay", false), ("overlay on", true), ("overlay off", false)] {
         assert_eq!((d.run(line).as_str(), d.world.overlay), ("", is_on), "{line}");
     }
-    assert_eq!(d.run("overlay loud"), "overlay: on or off");
+    assert_eq!(d.run("overlay loud"), "overlay: on or off. Use: overlay [on|off]");
     // The menu shows how it is, and over a game nothing but the box comes.
     let mut d = desk(true);
     for is_on in [false, true] {
@@ -348,14 +352,14 @@ fn what_is_in_front_by_name() {
     d.run("run galaga");
     d.world.freeze();
     d.settle();
-    assert_eq!(d.run("port"), "The first joystick is in port 2");
+    assert_eq!(d.run("port"), "port 2  # where the first joystick is");
     for (line, wish) in [("port 2", None), ("port 1", Some(Wish::SwapPorts)), ("fast off", None), ("fast on", Some(Wish::Hurry)), ("fast", Some(Wish::Hurry)), ("rewind", Some(Wish::Rewind))] {
         d.world.wishes.clear();
         assert_eq!((d.run(line).as_str(), d.world.wishes.first()), ("", wish.as_ref()), "{line}");
     }
-    assert_eq!((d.run("port 3"), d.run("fast 2")), ("port: 1 or 2".into(), "fast: on or off".into()));
+    assert_eq!((d.run("port 3"), d.run("fast 2")), ("port: 1 or 2".into(), "fast: on or off. Use: fast [on|off]".into()));
     d.world.players = true;
-    assert_eq!(d.run("port"), "The first controller is player 1");
+    assert_eq!(d.run("port"), "port 1  # which player the first controller is");
     let before = d.world.resets;
     assert_eq!((d.run("reset").as_str(), d.world.resets), ("", before + 1));
     assert_eq!((d.run("reset new").as_str(), d.world.resets), ("", before + 101));

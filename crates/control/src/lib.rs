@@ -84,8 +84,8 @@ pub struct State {
     pub scene: Scene,
     /// The menu is over it.
     pub menu: bool,
-    /// The keyboard of the shell is a US one, else a German one.
-    pub us: bool,
+    /// Which keyboard the shell has: the number of its `Layout`. 0 is the German one, 1 the US one; before there were more it was whether it is a US one.
+    pub keyboard: u8,
     /// So many milliseconds somebody at the TV set still has the keys for themselves.
     pub paused: u32,
     /// Folder of the system in front, frozen or not: `/c64`.
@@ -296,7 +296,7 @@ impl State {
             Scene::Game => 2,
             Scene::Sender => 3,
         };
-        [VERSION, scene, self.menu as u8, self.us as u8, self.frozen as u8, self.disks, self.drives.len() as u8].iter().for_each(|b| w.byte(*b));
+        [VERSION, scene, self.menu as u8, self.keyboard, self.frozen as u8, self.disks, self.drives.len() as u8].iter().for_each(|b| w.byte(*b));
         self.drives.iter().for_each(|d| w.byte(or_none(*d)));
         w.number(self.paused);
         w.text(&self.system);
@@ -318,9 +318,9 @@ impl State {
             3 => Scene::Sender,
             _ => return None,
         };
-        let (menu, us, frozen, disks) = (r.yes()?, r.yes()?, r.yes()?, r.byte()?);
+        let (menu, keyboard, frozen, disks) = (r.yes()?, r.byte()?, r.yes()?, r.byte()?);
         let drives = (0..r.byte()?).map(|_| r.byte().map(some)).collect::<Option<_>>()?;
-        let mut state = State { scene, menu, us, frozen, disks, drives, paused: r.number()?, system: r.text()?, games: Vec::new() };
+        let mut state = State { scene, menu, keyboard, frozen, disks, drives, paused: r.number()?, system: r.text()?, games: Vec::new() };
         while !r.0.is_empty() {
             let (id, front, whole) = (r.number()?, r.yes()?, r.yes()?);
             state.games.push(Game { id, front, whole, title: r.text()?, folder: r.text()? });
@@ -390,7 +390,7 @@ mod tests {
             assert_eq!(data, [9]);
         }
         let game = |id, front| Game { id, title: "Größe".into(), folder: "/open/x".into(), front, whole: !front };
-        let state = State { scene: Scene::Game, menu: true, us: false, paused: 4000, system: "/c64".into(), frozen: true, disks: 3, drives: vec![Some(1), None], games: vec![game(1, true), game(9, false)] };
+        let state = State { scene: Scene::Game, menu: true, keyboard: 3, paused: 4000, system: "/c64".into(), frozen: true, disks: 3, drives: vec![Some(1), None], games: vec![game(1, true), game(9, false)] };
         for answer in [Answer::State(state), Answer::State(State::default()), Answer::Picture(320, 200, vec![1, 2, 3]), Answer::Done, Answer::Paused(5, 6), Answer::Waited(true, 7), Answer::No("why".into())] {
             let mut data = answer.write();
             assert_eq!(Answer::read(&take(&mut data, 1 << 20).unwrap().unwrap()), Some(answer));

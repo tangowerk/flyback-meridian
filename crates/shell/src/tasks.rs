@@ -51,7 +51,7 @@ pub async fn ps(ctx: &Ctx, words: &[&str]) -> Res<Input> {
     // `ps aux` and the like: here it is always all of it.
     let is_known = |w: &str| w.chars().all(|c| "aefluwx".contains(c));
     if let Some(word) = words.iter().find(|w| !is_known(w)) {
-        return Err(format!("ps: {word}? It shows everything: ps | grep {word}"));
+        return ctx.misused(format!("ps: {word}? It shows everything: ps | grep {word}"));
     }
     let tasks = tasks(ctx).await;
     let mut rows = rows(&tasks, !is_seen(ctx) || ctx.columns >= WIDE);

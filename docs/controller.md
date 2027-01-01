@@ -17,6 +17,7 @@ pressed on the third.
 | C64 | port 2, where most games want it | port 1 |
 | Amiga | port 2 | port 1, which is the mouse's, too: whoever was used last has it |
 | NES | the first socket | the second one, where a game for the light gun has the gun |
+| Super Nintendo | the first socket | the second one. Where the mouse is, the controller of player 1 has the other one |
 | Vectrex | the first socket | the second one |
 | PC | presses keys, see below | presses the same keys |
 
@@ -74,7 +75,7 @@ With most keyboards the two radios make their key from the digits, or check it w
 With those the connection is made first, and Flyback then waits for the digits as ordinary keys; until they are right nothing else hears them, and after wrong ones or 40 seconds the keyboard is forgotten again.
 That shows that the keyboard in your hands is the one that is connected. It is weaker, though: somebody nearby with the right equipment who sits in between **while you pair** and passes everything on wouldn't be noticed, and could read what is typed from then on.
 Whoever comes later finds a connection that is encrypted already. A keyboard that says it has keys for a code has to use them.
-Apple's keyboards in the ISO form (with a key between the left shift and the first letter) name that key and the one left of 1 the wrong way round; Flyback puts it right, also by cable. One that doesn't say its form counts as ISO with a German layout.
+Apple's keyboards in the ISO form (with a key between the left shift and the first letter) name that key and the one left of 1 the wrong way round; Flyback puts it right, also by cable. One that doesn't say its form counts as ISO with any layout but the US one.
 Flyback can't be found by others, and only devices that are paired get an answer.
 
 ## Trying one

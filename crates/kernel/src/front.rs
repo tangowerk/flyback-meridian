@@ -161,7 +161,7 @@ impl Front {
         let facts = Facts { is_new: facts.is_new && !self.auto.is_coming(), ..facts };
         if self.shown {
             self.post.look_at_chip(|| osd.chip());
-            let about = About { us: osd.typing().1, paired: if osd.bluetooth() { &osd.flyback.door.air.paired } else { &[] }, columns: self.home.columns(), rows: self.home.rows().0 };
+            let about = About { keyboard: osd.typing().1, paired: if osd.bluetooth() { &osd.flyback.door.air.paired } else { &[] }, columns: self.home.columns(), rows: self.home.rows().0 };
             self.post.poll(self.hurry, now, facts, &about, keys, display, status, shelf, &mut self.shell);
         } else {
             self.post.prepare(free, now, shelf);
@@ -202,8 +202,8 @@ impl Front {
             self.large = letters;
             self.home.set_large(letters);
         }
-        keys.us.set(keyboard);
-        self.shell.set_layout(if keyboard { Layout::Us } else { Layout::German });
+        keys.us.set(keyboard == Layout::Us);
+        self.shell.set_layout(keyboard);
         let (columns, rows) = (self.home.columns(), self.home.rows());
         if facts.address.is_some() {
             // Not earlier: nobody can come, and the start has better things to do.
@@ -271,7 +271,7 @@ impl Front {
             _ if sender => Scene::Sender,
             _ => Scene::Start,
         };
-        let mut eye = Eye { display, keys, scene, menu: osd.is_open() || column || (has_bar || is_pulled) && !free, over: osd.has_overlay(), us: keyboard, private: osd.private().1.clone() };
+        let mut eye = Eye { display, keys, scene, menu: osd.is_open() || column || (has_bar || is_pulled) && !free, over: osd.has_overlay(), keyboard, private: osd.private().1.clone() };
         self.remote.control(&mut osd.world(User::Remote, shelf, audio), &mut eye, &time::micros);
         let waits = eye.paused().is_some();
         let beside = self.remote.controls().and_then(|_| {

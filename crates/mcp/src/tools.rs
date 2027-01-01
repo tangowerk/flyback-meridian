@@ -4,6 +4,7 @@ use crate::keys::{Board, How, Script, button};
 use crate::link::Flyback;
 use crate::picture::{base64, png, scale};
 use flyback_control::{Answer, Ask, MOST_MS, Scene, State, Step, unpack};
+use flyback_shell::Layout;
 use flyback_usb::Buttons;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -33,7 +34,7 @@ fn tool(name: &str, about: &str, properties: Value, required: &[&str]) -> Value 
 
 pub fn list() -> Value {
     let look = json!({ "type": "boolean", "description": "Afterwards wait until the picture stands still (2 seconds at most) and return a screenshot." });
-    let board = json!({ "type": "string", "enum": ["de", "us", "c64"], "description": "What is on the keys. Left out: that of the shell's setting, c64 for a C64, us for other machines. An Amiga with a German keymap needs de." });
+    let board = json!({ "type": "string", "enum": ["de", "us", "gb", "fr", "it", "es", "c64"], "description": "What is on the keys. Left out: that of the shell's setting, c64 for a C64, us for other machines. An Amiga with a German keymap needs de." });
     json!([
         tool("status", "What is on the screen, which games and machines are open, which disk is in the drive, and whether a person has the keys right now.", json!({}), &[]),
         tool("screenshot", "The picture on the TV set as a PNG: the pixels of the machine or the shell, small ones enlarged by whole numbers (the text says how).", json!({}), &[]),
@@ -219,7 +220,7 @@ fn tell(s: &State) -> String {
     if s.paused > 0 {
         lines.push(format!("A person at the TV set has the keys, for another {} seconds at least.", s.paused.div_ceil(1000)));
     }
-    lines.push(format!("Keyboard of the shell: {}", if s.us { "us" } else { "de" }));
+    lines.push(format!("Keyboard of the shell: {}", Layout::of(s.keyboard).code()));
     for (i, inside) in s.drives.iter().enumerate() {
         lines.push(match inside {
             Some(disk) => format!("Drive {}: Disk {} of {}", i + 1, *disk as u32 + 1, s.disks),
@@ -293,10 +294,10 @@ fn board(flyback: &mut Flyback, a: &Args) -> Result<(Board, bool)> {
     let state = state(flyback)?;
     let game = state.scene == Scene::Game && !state.menu;
     let board = match a.text("layout")? {
-        Some(name) => Board::from_name(&name).ok_or("layout has to be de, us or c64")?,
+        Some(name) => Board::from_name(&name).ok_or("layout has to be de, us, gb, fr, it, es or c64")?,
         None if game && state.system == "/c64" => Board::C64,
-        None if game || state.us => Board::Us,
-        None => Board::German,
+        None if game => Board::Of(Layout::Us),
+        None => Board::Of(Layout::of(state.keyboard)),
     };
     Ok((board, state.scene == Scene::Shell))
 }

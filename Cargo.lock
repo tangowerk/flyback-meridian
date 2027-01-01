@@ -526,6 +526,7 @@ dependencies = [
  "flyback-quadra",
  "flyback-ringlet",
  "flyback-scene",
+ "flyback-snes",
  "flyback-systems",
  "flyback-term",
  "flyback-tty",
@@ -777,7 +778,9 @@ version = "0.3.0"
 dependencies = [
  "flyback-control",
  "flyback-home",
+ "flyback-menu",
  "flyback-package",
+ "flyback-proto",
  "flyback-record",
  "flyback-shell",
  "sha2",
@@ -831,17 +834,22 @@ dependencies = [
  "flyback-classic",
  "flyback-files",
  "flyback-games",
+ "flyback-gpu",
  "flyback-home",
+ "flyback-menu",
  "flyback-modem",
  "flyback-package",
  "flyback-pc",
  "flyback-pictures",
  "flyback-proto",
+ "flyback-saver",
  "flyback-sftp",
+ "flyback-signal",
  "flyback-story",
  "flyback-systems",
  "flyback-term",
  "flyback-tty",
+ "flyback-usb",
  "flyback-web",
  "flyback-zip",
  "miniz_oxide",
@@ -867,6 +875,10 @@ dependencies = [
  "hmac",
  "sha2",
 ]
+
+[[package]]
+name = "flyback-snes"
+version = "0.3.0"
 
 [[package]]
 name = "flyback-storage"

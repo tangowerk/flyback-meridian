@@ -1,41 +1,40 @@
-//! 55,555 samples a second become as many as are wanted. What is too high for these is taken away, or it would be heard as something else.
+//! So many samples a second as a machine makes become as many as are wanted. What is too high for these is taken away, or it would be heard as something else.
 
 use alloc::{boxed::Box, vec::Vec};
 use core::f32::consts::PI;
-
-use flyback_neogeo::SOUND;
 
 use crate::Error;
 use crate::state::Reader;
 
 /// Samples that make one, and places between two of them.
-const TAPS: usize = 24;
+pub const TAPS: usize = 24;
 const PLACES: usize = 64;
 
 #[derive(Clone)]
 pub struct Rate {
+    /// What comes in: samples in so many seconds.
+    source: (u32, u32),
     rate: u32,
     table: Box<[[i16; TAPS]; PLACES]>,
-    /// How far the next one is behind the first that is kept, of `SOUND.1 * rate` parts of a sample.
+    /// How far the next one is behind the first that is kept, of `source.1 * rate` parts of a sample.
     pub at: u32,
     /// What stays the same for long, 2^14 times. Capacitors keep it from the loudspeakers, and the short samples leave much of it.
     still: [i32; 2],
 }
 
-impl Default for Rate {
-    fn default() -> Self {
-        Self { rate: 0, table: Box::new([[0; TAPS]; PLACES]), at: 0, still: [0; 2] }
-    }
-}
-
 impl Rate {
-    fn set(&mut self, rate: u32) {
-        if self.rate == rate {
+    pub fn new(source: (u32, u32)) -> Self {
+        Self { source, rate: 0, table: Box::new([[0; TAPS]; PLACES]), at: 0, still: [0; 2] }
+    }
+
+    /// Nothing changes if it is the same as before.
+    pub fn set(&mut self, rate: u32) {
+        if self.rate == rate || rate == 0 {
             return;
         }
         (self.rate, self.at) = (rate, 0);
         // A bit below half of the lower one of both.
-        let cut = (rate as f32 * SOUND.1 as f32 / SOUND.0 as f32).min(1.0) * 0.92;
+        let cut = (rate as f32 * self.source.1 as f32 / self.source.0 as f32).min(1.0) * 0.92;
         for (place, taps) in self.table.iter_mut().enumerate() {
             let one = |i: usize| {
                 let x = i as f32 - (TAPS / 2 - 1) as f32 - place as f32 / PLACES as f32;
@@ -61,7 +60,8 @@ impl Rate {
         let count = r.byte()? as usize;
         from.clear();
         from.extend(r.take(4 * count)?.as_chunks::<4>().0.iter().map(|[a, b, c, d]| [i16::from_le_bytes([*a, *b]), i16::from_le_bytes([*c, *d])]));
-        self.at = r.number()?;
+        // It may have been made at another rate.
+        self.at = r.number()? % (self.source.1 * self.rate).max(1);
         self.still = [r.number()? as i32, r.number()? as i32];
         Ok(())
     }
@@ -73,7 +73,7 @@ impl Rate {
             return;
         }
         self.set(rate);
-        let whole = SOUND.1 * rate;
+        let whole = self.source.1 * rate;
         let mut first = 0;
         while let Some(some) = from.get(first..).and_then(|s| s.first_chunk::<TAPS>()) {
             let taps = &self.table[(self.at as u64 * PLACES as u64 / whole as u64) as usize % PLACES];
@@ -84,7 +84,7 @@ impl Rate {
                 self.still[side] += rest >> 10;
                 (rest >> 14).clamp(-32768, 32767) as i16
             }));
-            self.at += SOUND.0;
+            self.at += self.source.0;
             while self.at >= whole {
                 self.at -= whole;
                 first += 1;
@@ -98,12 +98,13 @@ impl Rate {
 mod tests {
     use super::*;
     use alloc::vec;
+    use flyback_neogeo::SOUND;
 
     /// How loud a tone of this frequency comes out, of 10000, and how many samples there are.
     fn tone(frequency: f32) -> (i16, usize) {
         let whole = SOUND.0 as f32 / SOUND.1 as f32;
         let mut from: Vec<[i16; 2]> = (0..55_555).map(|i| [libm::roundf(10_000.0 * libm::sinf(2.0 * PI * frequency * i as f32 / whole)) as i16, 0]).collect();
-        let (mut rate, mut out) = (Rate::default(), Vec::new());
+        let (mut rate, mut out) = (Rate::new(SOUND), Vec::new());
         rate.make(&mut from, 48_000, &mut out);
         (out[1000..].iter().map(|s| s[0]).max().unwrap(), out.len())
     }
@@ -115,7 +116,7 @@ mod tests {
             assert!((9_700..10_300).contains(&loud) && (47_950..48_010).contains(&count), "{frequency}: {loud}, {count}");
         }
         // Nothing but a level that stays goes away within a second.
-        let (mut rate, mut out) = (Rate::default(), Vec::new());
+        let (mut rate, mut out) = (Rate::new(SOUND), Vec::new());
         rate.make(&mut vec![[8_000, -8_000]; 55_555], 48_000, &mut out);
         assert!(out[100][0] > 7_000 && out.last().unwrap().iter().all(|s| s.abs() < 3), "{:?}", out.last());
         assert!(tone(26_500.0).0 < 1_000, "{}", tone(26_500.0).0);

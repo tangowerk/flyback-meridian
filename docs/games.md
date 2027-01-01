@@ -1,6 +1,6 @@
 # Games
 
-Flyback plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
+Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
 
 ## Where they go
 
@@ -9,6 +9,7 @@ Flyback plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex and 
 | `games/c64` | D64, PRG, CRT | `roms/c64`: `basic.rom`, `kernal.rom`, `chargen.rom`, and `dos1541.rom` for disks |
 | `games/amiga` | ADF (also extended ones), SCP, IPF, HDF | `roms/amiga`: Kickstart 1.3, for example as `kick13.rom` |
 | `games/nes` | NES | none |
+| `games/snes` | SFC, SMC | none |
 | `games/neogeo` | a .zip for each game, as MAME has them | `roms/neogeo/neogeo.zip` |
 | `games/mac` | IMG or HDA, the image of a hard disk; ISO, TOAST or CDR, that of a CD | `roms/mac`: that of a Quadra 800, for example as `quadra800.rom` |
 | `games/vectrex` | VEC, BIN, GAM | `roms/vectrex`: `exec_rom.bin` or `vectrex.rom` |
@@ -36,6 +37,7 @@ Machines that were all alike are to be exact to the clock. Of those that were so
 | Machine | How it is made |
 |---|---|
 | C64, Amiga 500, NES, Vectrex | Cycle by cycle. Processor, picture and sound meet at the moment they did in the real one, so effects that depend on single cycles work. |
+| Super Nintendo | Both processors, the bus and the sound cycle by cycle. The picture is drawn up to the dot where the beam is before a register changes, so what a game changes within a line is seen there; what the chips fetch while they draw has no times of its own. |
 | Neo Geo | By lines: each is drawn at once when it begins, and the two processors take turns. That is less exact. Whether a Pi 4 can do it cycle by cycle isn't known yet. |
 | PC, Macintosh | Not by cycles. The number of instructions is the clock, and timers, picture and sound follow it. Speed doesn't match any one model. |
 
@@ -82,7 +84,7 @@ beginning. There are eight more places for states of your own (in the menu, or w
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
 Super+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
-where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute, a Vectrex 40 seconds or more; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
+where the keys are let go. The C64 remembers minutes, an Amiga, a Neo Geo and a Super Nintendo about a minute, a Vectrex 40 seconds or more; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
 forward faster than time; Super+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 If an emulator crashes or hangs (it has five seconds to answer), Flyback ends it and tells why in the shell; Enter starts the game again from its last state.
@@ -103,7 +105,7 @@ one field later (20 ms). With fast forward and back only one half is shown, each
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
 last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [lag.md](lag.md) has the numbers, and how to measure them.
 
-*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES, the Neo Geo or the Vectrex answer sooner: the picture shown is the one that will be there one or two
+*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES, the Super Nintendo, the Neo Geo or the Vectrex answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
 disks are those of the game itself, which doesn't notice. It is off until somebody wants it, for this game or, one row below, for all games of the system, and it holds at once. It is work: if a
 game leaves no time for it, the screen says so, and it stays off until the next start. While a PC records there is none.
@@ -164,6 +166,19 @@ The NES has two controllers: the lower and the right button of yours are B and A
 left of it for B, Enter for Start and Tab for Select. It is made cycle by cycle and knows 78 kinds of cartridges; another one is named when the game starts. A game with `(Europe)` in its name gets a
 PAL console with 50 pictures a second. *Settings*: `region`, `palette` (`neutral`, `warm`), `overscan` (hides the edges that a TV set of the time didn't show), `sprite-limit` (`off`: nothing flickers any more
 because of more than eight figures in a line), `sound` (`famicom` has deeper basses) and `zapper` (`on`: the light gun in the place of the second controller, moved with the mouse, its left button shoots). What a cartridge keeps with a battery is kept with the game's states.
+
+## The Super Nintendo
+
+Super Nintendo or Super Famicom: the cartridge says which, a European one gets a PAL console with 50 pictures a second. It is a file of its own, `apps/snes.app`, and needs no ROM of the console: the 64 bytes with which its sound chip starts are written anew here.
+The four buttons of a controller lie as on the real one, whatever is printed on them: the lowest is B, the right one A, the left one Y, the upper one X, and L, R, Start and Select are where they were. On a keyboard the first one is the arrows, the three keys at the lower left
+(Z, X and C on an American one) Y, B and A, S is X, A and D are L and R, Enter is Start and Tab Select.
+
+Pictures always have 512 dots in a line, as some games use them, and games that show both halves of a picture in turn get an interlaced signal (*Settings*: `interlace`). `region` chooses the console, and with `mouse` the console's mouse is in `socket 1` or `socket 2`, where the game wants it; yours moves it.
+What a cartridge keeps with a battery is kept with the game's states.
+
+Some cartridges have a chip of their own that computes with them. DSP-1 to DSP-4, ST010 and ST011 are here, but not the programs inside them, which belong to their makers: they go into `roms/snes` on the card as `dsp1b.rom` (or `dsp1.rom`), `dsp2.rom`, `dsp3.rom` and `dsp4.rom`
+(8192 bytes each), `st010.rom` and `st011.rom` (53248 bytes each), and a game that misses one says which. SA-1, Super FX, CX4, S-DD1, SPC7110, OBC1 and the clocks need no file; the time is that of Flyback. What isn't here yet (ST018, and the adapter for cartridges of the Game Boy) says so.
+Games for the light guns and the adapter for five controllers don't find these.
 
 ## The PC
 

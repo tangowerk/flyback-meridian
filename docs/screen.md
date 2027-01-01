@@ -50,7 +50,7 @@ effects and where the sound goes are for HDMI.
 ## Modes
 
 Over SCART there are 240p, 288p, 480i and 576i with 720 pixels a line, 240p and 288p with 256 and 320, and 240p with 384; and each imitated machine has [a signal of its own](games.md#the-picture). Over HDMI there are 480p60, 576p50, 720p50 and 720p60.
-*View*, *Mode* changes it, or `mode 288p50` in the shell (`mode` alone shows all); `# start 480i60` in `config.txt` or *System*, *Start* in the menu says with which one Flyback begins.
+*View*, *Mode* changes it, or `mode 288p50` in the shell (`mode` alone shows all); `# start 480i60` in `config.txt` or *System*, *Start* in the menu, or `mode start 480i60`, says with which one Flyback begins.
 
 When the mode has changed, two lines in the upper right corner say for three seconds which one it is now, whoever changed it: a game, an app, the menu, the shell or a PC.
 
@@ -127,15 +127,15 @@ with `hdmi`. [hdmi-sound.md](hdmi-sound.md) tells how to try it.
 than ten seconds and is done now have a sound, and so have a recording that ends, a lost disk or share, a controller's battery that is nearly empty, the start and switching off. All of it is computed, there are no recordings.
 
 - *System* on the page *Sound*, or `set system-sound off`, `quiet` or `normal`, says how loud they are. The volume and mute hold for them, too.
-- `sound` shows them all, and OK plays one; `sound crash` plays that one, `sound all` one after the other.
+- `sound` shows them all, and OK plays one; `sound crash` plays that one, `sound all` one after the other. `sound left`, `right` and `both` are test tones, `sound sweep` goes from the lowest to the highest.
 - While a game or music plays only what matters is heard: a crash, a lost disk or share, an empty battery, switching off. Several of the same in a row are one, and what is plugged in when Flyback starts says nothing.
 
 **A terminal of the 70s.** Whatever is written on the screen comes in at 300 baud, thirty letters a second, and each letter ticks quietly, as does each key: what the shell answers, and what programs show that fill the screen (a text
 adventure, `less`, `edit`, `vi`, `mc`, `irc`, a call to another computer).
 
 - Any key, button or turn of the wheel shows the rest at once, and does what it does besides. A full screen takes about a minute at 300 baud. `baud off` ends it for good, `baud 4800` is faster, and any number up to 115200 will do. The shell says so once on each card.
-- The letters sound as you like them: `tick beep` is a clear tone, `tick click` a relay, `tick tick` the usual one and `tick off` none. `tick-volume 60` is louder (20 is usual, up to 100), `tick-pitch 2000` higher
-  (in Hz, 1200 is usual). Each of them plays a few letters at once. All of it is on the page *Terminal* in the menu *View*, too.
+- The letters sound as you like them: `tick beep` is a clear tone as from a Morse key, `tick click` a relay, `tick tick` the usual one and `tick off` none. `tick volume 60` is louder (20 is usual, up to 100), `tick pitch 2000` higher
+  (in Hz, 1200 is usual), and `tick beep volume 40 pitch 800` says all of it. Each of them plays a few letters at once. All of it is on the page *Terminal* in the menu *View*, too.
 - Only what is new has to come: a text that moves up is there, but for its new line, and so are colours. What you type is there at once. If a program shows something else before all of it has come, it goes on with that: `top` is never behind.
 - Only the picture is slow. Commands, scripts and pipes are as fast as ever, and so is everything from elsewhere: SSH, SFTP, MCP. Whoever works over SSH doesn't wait, and then the screen of the device doesn't either. Questions are there at once,
   and a call with a speed of its own (`telnet -b 2400`) has that one.

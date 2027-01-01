@@ -38,7 +38,7 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 | | `at` `cron` `batch`: nothing starts by the clock. A device in front of a TV set is off most of the time; `watch` and a loop with `sleep` wait as long as somebody lets them |
 | | `csplit` (`awk '/^#/ { n++ } { print > ("part" n) }'`), `pr`, `tsort`, `m4`, `lex`, `yacc` |
 
-Options are the usual ones, not all: `help sort` tells which.
+Options are the usual ones, not all: `help sort` tells which, and so does `sort --help`.
 
 - `scp` knows `-r`, `-P` and `-q`; it asks before it replaces a file here, and doesn't go from one other computer to another.
 - `gopher` and `gemini` have the keys of a browser, not those of the old clients; `-p` is for scripts.

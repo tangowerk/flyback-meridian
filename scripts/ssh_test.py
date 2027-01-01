@@ -122,6 +122,14 @@ class Terminal:
     def type(self, text):
         os.write(self.fd, text.encode())
 
+    def paste(self, text):
+        """As a terminal does it: a carriage return for each line, and with a mark around it if it was asked to."""
+        text = text.replace("\n", "\r")
+        self.type(f"\x1b[200~{text}\x1b[201~" if self.says_paste() else text)
+
+    def says_paste(self):
+        return self.raw.rfind(b"\x1b[?2004h") > self.raw.rfind(b"\x1b[?2004l")
+
     def ends(self, seconds=8):
         end = time.monotonic() + seconds
         while (done := os.waitpid(self.pid, os.WNOHANG))[0] == 0:
@@ -466,6 +474,34 @@ def copy(me, folder, there):
     assert {p.name: p.read_bytes() for p in back.iterdir()} == {p.name: p.read_bytes() for p in many.iterdir()}
 
 
+def pasted(me, a):
+    """What is pasted arrives as it is, and nothing of it runs by itself."""
+    code = "int main(void)\n{\n    for (;;) {\n\tputs(\"ü\");\n        if (x)\n            break;\n    }\n}\n" * 40
+    for command, before, after in [("vi", "i", "\x1b:wq\r"), ("edit", "", "\x13\x1b")]:
+        a.type(f"{command} /home/{command}.c\r")
+        a.until(r"^" + command + r"\.c  new")
+        a.type(before)
+        a.paste(code)
+        a.until(r" 321:1$")
+        a.type(after)
+        a.until(command + r" /home/" + command + r"\.c\n/$")
+        # Without the marks the lines went further and further to the right.
+        assert (said := me.says(f"cat /home/{command}.c; rm /home/{command}.c")).rstrip("\n") == code.rstrip("\n"), said
+    a.paste("echo first\necho second\n")
+    a.until(r"^/ echo first\necho second$")
+    time.sleep(0.3)
+    assert "\nfirst" not in a.read()
+    a.type("\r")
+    a.until(r"^first\nsecond\n/$")
+    # Whoever reads lines gets all of them.
+    a.type("clear\r")
+    a.until(r"\A/\Z")
+    a.type("read x; read y; echo got $y $x\r")
+    time.sleep(0.3)
+    a.paste("1 a\n2 b\n")
+    a.until(r"^got 2 b 1 a\n/$")
+
+
 def terminal(me):
     a = Terminal(me)
     a.until(r"^/$")
@@ -500,6 +536,7 @@ def terminal(me):
     a.type(":q\r")
     screen = a.until(r"vi /home/notes\.txt\n/$")
     assert "~" not in screen and "1 abcone" not in screen, screen
+    pasted(me, a)
     # The same for a text that is only read. The wheel comes as arrow keys here.
     a.type("seq 300 | less\r")
     screen = a.until(r"^the pipe  39 .*q end$")
@@ -521,7 +558,7 @@ def terminal(me):
     # The second one takes over, and leaves by itself.
     b = Terminal(me)
     b.until(r"^/$")
-    assert a.ends() == 1 and b"works here now" in a.raw and b"\x1b[?1049l" in a.raw
+    assert a.ends() == 1 and b"works here now" in a.raw and b"\x1b[?1049l" in a.raw and not a.says_paste()
     b.type("seq 100000\r")
     b.until("50|100")
     b.type("\x03")
@@ -534,11 +571,12 @@ def terminal(me):
     b.type("\x04exit\r")
     b.until(r"^got exit\n/$")
     b.type("exit\r")
-    assert b.ends() == 0 and b.raw.count(b"\x1b[?1049l") == 1
+    assert b.ends() == 0 and b.raw.count(b"\x1b[?1049l") == 1 and not b.says_paste()
     c = Terminal(me)
     c.until(r"^/$")
+    assert c.says_paste()
     c.type("\x04")
-    assert c.ends() == 0
+    assert c.ends() == 0 and not c.says_paste()
 
 
 if __name__ == "__main__":

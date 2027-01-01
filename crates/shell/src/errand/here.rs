@@ -656,7 +656,10 @@ impl Errand {
             }
             Ask::MakeFolder(path) => asks(ctx, may(&path, Deed::Folder), Reply::Done, move |w| w.make_folder(&path)),
             Ask::Remove(path) => done(may(&path, Deed::Remove), away(ctx.clone(), made.clone(), path, None)),
-            Ask::Rename(from, to) => done(leave.renames(&from, &to, &made.borrow()), away(ctx.clone(), made.clone(), from, Some((to, false)))),
+            Ask::Rename(from, to) => {
+                let may = leave.renames(&from, &to, &made.borrow()).and_then(|()| is_free(ctx, &to));
+                done(may, away(ctx.clone(), made.clone(), from, Some((to, false))))
+            }
             Ask::Replace(from, to) => {
                 let may = leave.replaces(&from, &to, &made.borrow()).and_then(|()| is_free(ctx, &to));
                 done(may, away(ctx.clone(), made.clone(), from, Some((to, true))))

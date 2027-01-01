@@ -14,6 +14,8 @@ use flyback_home::{Entry, Fault, Kind, Room};
 const AHEAD: u64 = 1 << 20;
 /// Files that stay open for the next question, and for how long. Nobody else can rename one meanwhile.
 const OPENS: usize = 8;
+/// So many files are stored by the server at the same time. A disk that is busy needs a second for each, but no longer for all of them.
+const STORES: usize = 16;
 const REST_US: u64 = 1_000_000;
 /// One that is written waits longer: storing it takes time, and the next piece may only be slow.
 const WRITTEN_US: u64 = 5_000_000;
@@ -28,6 +30,7 @@ const BUSY_US: u64 = 2_000_000;
 const SHARING: u32 = 0xC000_0043;
 const NO_MORE: u32 = 0x8000_0006;
 const NO_FILE: u32 = 0xC000_000F;
+const DENIED: u32 = 0xC000_0022;
 const CLOSED: u32 = 0xC000_0128;
 const FILE_END: u32 = 0xC000_0011;
 
@@ -104,7 +107,7 @@ pub fn status(code: u32) -> Fault {
         0xC000_0033 | 0xC000_0106 => Fault::BadName,
         0xC000_00A2 | 0xC000_0121 => Fault::ReadOnly,
         0xC000_007F | 0xC000_0044 | 0xC000_0802 => other("there is no room left on the share"),
-        0xC000_0022 => other("the server doesn't allow it"),
+        DENIED => other("the server doesn't allow it"),
         SHARING | 0xC000_0054 => other("somebody else has it open"),
         0xC000_006D | 0xC000_006A | 0xC000_0064 => other("wrong user or password"),
         0xC000_006E | 0xC000_006F | 0xC000_0070 | 0xC000_0072 | 0xC000_015B => other("the server doesn't let this user in"),
@@ -126,6 +129,8 @@ pub struct Open {
     path: String,
     id: Id,
     writes: bool,
+    /// The server lets it have another name while it is open.
+    moves: bool,
     /// Not stored for good yet.
     dirty: Cell<bool>,
     /// Whoever writes in the middle of it leaves the time of its last change as it was.
@@ -186,34 +191,35 @@ async fn pause() {
     poll_fn(|_| if core::mem::replace(&mut waited, true) { Poll::Ready(()) } else { Poll::Pending }).await
 }
 
-/// A file or a folder that nobody has used for a while.
-pub fn idle(core: &Core) -> Option<Rc<Open>> {
-    let (now, opens) = (core.now.get(), &mut *core.opens.borrow_mut());
-    let i = opens.iter().position(|o| Rc::strong_count(o) == 1 && now > o.used.get() + if o.writes { WRITTEN_US } else { REST_US })?;
-    Some(opens.swap_remove(i))
+/// A file that the server is storing and closing. For others it still has the file.
+pub struct Closing {
+    open: Rc<Open>,
+    call: Call,
 }
 
-/// A file that is being put away, which takes as long as the server needs to store it: for others it still has the file.
-struct Closing<'a>(&'a Core, Rc<Open>);
-
-impl<'a> Closing<'a> {
-    fn new(core: &'a Core, open: &Rc<Open>) -> Self {
-        core.closing.borrow_mut().push(open.clone());
-        Self(core, open.clone())
+/// Puts away what nobody has used for a while, and looks what became of what was put away before.
+pub fn tend(core: &Core) {
+    let now = core.now.get();
+    while core.closing.borrow().len() < STORES {
+        let idle = |o: &Rc<Open>| Rc::strong_count(o) == 1 && now > o.used.get() + if o.writes { WRITTEN_US } else { REST_US };
+        let i = core.opens.borrow().iter().position(idle);
+        let Some(open) = i.map(|i| core.opens.borrow_mut().swap_remove(i)) else { break };
+        core.put_away(open);
     }
-}
-
-impl Drop for Closing<'_> {
-    fn drop(&mut self) {
-        self.0.closing.borrow_mut().retain(|o| !Rc::ptr_eq(o, &self.1));
-    }
-}
-
-/// Closes a file that nobody asks about any more. What goes wrong with it is told to the next one who wants to be sure of it.
-pub async fn retire(core: &Core, open: Rc<Open>) {
-    let _closing = Closing::new(core, &open);
-    if let Err(Trouble::Fault(why)) = core.put_away(&open).await {
-        core.breaks(&open.path, why.to_string());
+    let mut done = Vec::new();
+    core.closing.borrow_mut().retain(|c| {
+        let is_done = c.call.is_done();
+        if is_done {
+            done.push((c.open.clone(), c.call.take()));
+        }
+        !is_done
+    });
+    for (open, answers) in done {
+        match answers.map_err(Trouble::from).and_then(|all| all.iter().try_for_each(|a| core.check(a, &[]))) {
+            Ok(()) => {}
+            Err(Trouble::Fault(why)) => core.breaks(&open.path, why.to_string()),
+            Err(Trouble::Lost) => core.breaks(&open.path, "the connection was lost before it was stored".into()),
+        }
     }
 }
 
@@ -328,40 +334,32 @@ impl Core {
         }
     }
 
-    /// Stores what was written there, and closes it.
-    async fn put_away(&self, open: &Open) -> Res<()> {
-        let dirty = open.dirty.take();
+    /// Has it closed, and what was written there stored before. Nobody waits for it: what goes wrong is told to the next one who wants to be
+    /// sure of it.
+    fn put_away(&self, open: Rc<Open>) {
         // Whatever is still on its way for it.
         open.queue.borrow_mut().clear();
-        if !dirty {
+        if !open.dirty.take() {
             self.line.borrow_mut().post(msg::close(&open.id), self.now.get());
-            return Ok(());
+            return;
         }
         let time = open.time.map(|t| msg::set_written(&open.id, t));
         let asks: Vec<Ask> = [Some(msg::flush(&open.id)), time, Some(msg::close(&open.id))].into_iter().flatten().collect();
-        let answers = match self.call(asks).answers().await {
-            Ok(answers) => answers,
-            Err(_) => {
-                self.breaks(&open.path, "the connection was lost before it was stored".into());
-                return Err(Trouble::Lost);
-            }
-        };
-        answers.iter().try_for_each(|a| self.check(a, &[]))
+        let call = self.call(asks);
+        self.closing.borrow_mut().push(Closing { open, call });
     }
 
-    /// Closes all files that `which` finds, and waits for those that somebody else is closing.
-    async fn quiet(&self, which: impl Fn(&Open) -> bool) -> Res<()> {
+    /// Has all files closed that `which` finds, and waits until they are stored.
+    async fn quiet(&self, which: impl Fn(&Open) -> bool) {
         loop {
             let i = self.opens.borrow().iter().position(|o| which(o));
             let Some(open) = i.map(|i| self.opens.borrow_mut().swap_remove(i)) else { break };
-            let _closing = Closing::new(self, &open);
-            self.put_away(&open).await?;
+            self.put_away(open);
         }
-        poll_fn(|_| if self.closing.borrow().iter().any(|o| which(o)) { Poll::Pending } else { Poll::Ready(()) }).await;
-        Ok(())
+        poll_fn(|_| if self.closing.borrow().iter().any(|c| which(&c.open)) { Poll::Pending } else { Poll::Ready(()) }).await;
     }
 
-    async fn keep(&self, user: u32, path: &str, made: msg::Opened, writes: bool, time: Option<u64>) -> Res<Rc<Open>> {
+    async fn keep(&self, user: u32, path: &str, made: msg::Opened, (writes, moves): (bool, bool), time: Option<u64>) -> Rc<Open> {
         while self.opens.borrow().len() >= OPENS {
             let oldest = {
                 let opens = &mut *self.opens.borrow_mut();
@@ -370,14 +368,19 @@ impl Core {
                 i.map(|i| opens.swap_remove(i))
             };
             let Some(oldest) = oldest else { break };
-            let _closing = Closing::new(self, &oldest);
-            self.put_away(&oldest).await?;
+            self.put_away(oldest);
         }
         let open = Rc::new(Open {
-            user, path: key(path), id: made.id, writes, dirty: Cell::new(false), time, size: Cell::new(made.size), used: Cell::new(self.now.get()), next: Cell::new(0), steady: Cell::new(false), queue: RefCell::default(),
+            user, path: key(path), id: made.id, writes, moves, dirty: Cell::new(false), time, size: Cell::new(made.size), used: Cell::new(self.now.get()), next: Cell::new(0), steady: Cell::new(false), queue: RefCell::default(),
         });
         self.opens.borrow_mut().push(open.clone());
-        Ok(open)
+        self.room().await;
+        open
+    }
+
+    /// Whoever writes many small files doesn't wait for the server's disk, but isn't a whole folder ahead of it, either.
+    async fn room(&self) {
+        poll_fn(|_| if self.closing.borrow().len() > STORES { Poll::Pending } else { Poll::Ready(()) }).await;
     }
 
     fn known(&self, user: u32, path: &str, writes: bool) -> Option<Rc<Open>> {
@@ -390,7 +393,7 @@ impl Core {
     /// How long a file is that is being written here. Some servers only know once it is closed, and that would take as long as storing it.
     fn written(&self, folder: &str, name: &str) -> Option<u64> {
         let (opens, closing) = (self.opens.borrow(), self.closing.borrow());
-        let mut all = opens.iter().chain(closing.iter()).filter(|o| o.writes).peekable();
+        let mut all = opens.iter().chain(closing.iter().map(|c| &c.open)).filter(|o| o.writes).peekable();
         all.peek()?;
         let key = key(&format!("{folder}/{name}"));
         all.find(|o| o.path == key).map(|o| o.size.get())
@@ -405,7 +408,7 @@ impl Core {
             Some(open) => open,
             None => {
                 let made = self.create(&known(path)?, msg::READS, msg::SHARE_ALL, msg::OPEN, msg::NO_FOLDER).await?;
-                self.keep(user, path, made, false, None).await?
+                self.keep(user, path, made, (false, false), None).await
             }
         };
         let done = self.read_open(&open, from, len).await;
@@ -413,7 +416,7 @@ impl Core {
         if done.is_err() {
             // The next one looks at it anew.
             self.forget(&open);
-            let _ = self.put_away(&open).await;
+            self.put_away(open);
         }
         done
     }
@@ -485,10 +488,15 @@ impl Core {
         if from == 0 && !patches {
             let name = there(path)?;
             let key = key(path);
-            self.quiet(|o| o.path == key).await?;
+            self.quiet(|o| o.path == key).await;
             self.broken.borrow_mut().retain(|b| b.0 != key);
-            let made = self.create(&name, msg::WRITES, msg::SHARE_READ, msg::EMPTY, msg::NO_FOLDER).await?;
-            let new = self.keep(user, path, msg::Opened { size: 0, ..made }, true, None).await?;
+            let begin = |access| self.create(&name, access, msg::SHARE_READ, msg::EMPTY, msg::NO_FOLDER);
+            let (made, moves) = match begin(msg::WRITES_AND_MOVES).await {
+                // Perhaps only that it could get another name.
+                Err(Trouble::Fault(why)) if why == status(DENIED) => (begin(msg::WRITES).await?, false),
+                made => (made?, true),
+            };
+            let new = self.keep(user, path, msg::Opened { size: 0, ..made }, (true, moves), None).await;
             // Also an empty one has to be stored.
             new.dirty.set(true);
             open = Some(new);
@@ -497,12 +505,12 @@ impl Core {
             Some(open) => open,
             None => {
                 let key = key(path);
+                self.quiet(|o| o.path == key).await;
                 if let Some(why) = self.trouble(&key) {
                     return Err(other(why).into());
                 }
-                self.quiet(|o| o.path == key).await?;
                 let made = self.create(&known(path)?, msg::WRITES, msg::SHARE_READ, msg::OPEN, msg::NO_FOLDER).await?;
-                self.keep(user, path, made, true, patches.then_some(made.written)).await?
+                self.keep(user, path, made, (true, false), patches.then_some(made.written)).await
             }
         };
         let end = from.checked_add(data.len() as u64).ok_or(Fault::BadName)?;
@@ -510,7 +518,7 @@ impl Core {
             return Err(other(if patches { "it is shorter than that" } else { "it isn't as long any more as it was" }).into());
         }
         // Whoever reads there may have asked for these bytes already, and knows how long it was.
-        self.quiet(|o| !o.writes && o.path == open.path).await?;
+        self.quiet(|o| !o.writes && o.path == open.path).await;
         open.dirty.set(true);
         let (mut calls, mut at) = (Vec::new(), from);
         for piece in data.chunks(self.most_write.get()) {
@@ -544,11 +552,8 @@ impl Core {
 
     async fn settle(&self, path: &str) -> Res<()> {
         let key = key(path);
-        let done = self.quiet(|o| o.writes && is_inside(&o.path, &key)).await;
-        match self.trouble(&key) {
-            Some(why) => Err(other(why).into()),
-            None => done,
-        }
+        self.quiet(|o| o.writes && is_inside(&o.path, &key)).await;
+        self.trouble(&key).map_or(Ok(()), |why| Err(other(why).into()))
     }
 
     async fn list(&self, path: &str, pattern: &str) -> Res<Vec<Found>> {
@@ -556,7 +561,7 @@ impl Core {
         // Whoever asks for one file wants to know its last change, too: that is certain once it is closed.
         if pattern != "*" {
             let file = key(&format!("{folder}/{pattern}"));
-            self.quiet(|o| o.writes && o.path == file).await?;
+            self.quiet(|o| o.writes && o.path == file).await;
         }
         let to_found = |n: Named| {
             let place = place(&folder, &n.name);
@@ -618,9 +623,32 @@ impl Core {
         Ok(out)
     }
 
+    /// One that was just written here gets its name first and is stored then, so nobody has to wait for the server's disk: nothing is lost if that never
+    /// happens but this file. False: it isn't one of those.
+    async fn rename_new(&self, a: &str, b: &str, to: &str) -> Res<bool> {
+        let found = self.opens.borrow().iter().find(|o| o.moves && o.path == a && Rc::strong_count(o) == 1).cloned();
+        let Some(open) = found.filter(|_| !to.is_empty()) else { return Ok(false) };
+        // It has to be the only one there.
+        self.quiet(|o| !core::ptr::eq(o, &*open) && (is_inside(&o.path, a) || is_inside(&o.path, b))).await;
+        if let Some(why) = self.trouble(a) {
+            return Err(other(why).into());
+        }
+        self.all([msg::rename(&open.id, to, false)], &[]).await?;
+        self.forget(&open);
+        self.put_away(match Rc::try_unwrap(open) {
+            Ok(open) => Rc::new(Open { path: b.into(), ..open }),
+            Err(open) => open,
+        });
+        self.room().await;
+        Ok(true)
+    }
+
     async fn rename(&self, from: &str, to: &str, over: bool) -> Res<()> {
         let (a, b) = (key(from), key(to));
-        self.quiet(|o| is_inside(&o.path, &a) || is_inside(&o.path, &b)).await?;
+        if !over && self.rename_new(&a, &b, &there(to)?).await? {
+            return Ok(());
+        }
+        self.quiet(|o| is_inside(&o.path, &a) || is_inside(&o.path, &b)).await;
         if let Some(why) = self.trouble(&a) {
             return Err(other(why).into());
         }
@@ -639,7 +667,7 @@ impl Core {
         }
         // What was written there needn't be stored any more.
         self.opens.borrow().iter().filter(|o| is_inside(&o.path, &key)).for_each(|o| o.dirty.set(false));
-        self.quiet(|o| is_inside(&o.path, &key)).await?;
+        self.quiet(|o| is_inside(&o.path, &key)).await;
         while self.trouble(&key).is_some() {}
         self.with(msg::create(&name, msg::MOVES, msg::SHARE_ALL, msg::OPEN, msg::ANY), Vec::from([msg::remove(&SAME)]), &[]).await?;
         Ok(())
@@ -686,7 +714,7 @@ impl Core {
                 Done::Room(Room { free, all, about: false })
             }
             Request::Leave => {
-                self.quiet(|_| true).await?;
+                self.quiet(|_| true).await;
                 self.all([msg::logoff()], &[]).await?;
                 self.line.borrow_mut().kill("signed off");
                 Done::Nothing
@@ -699,6 +727,7 @@ pub async fn run(core: Rc<Core>, user: u32, request: Request) -> Result<Done, Fa
     // What was lost isn't found by a new connection.
     if let Request::Settle(path) = &request
         && core.opens.borrow().is_empty()
+        && core.closing.borrow().is_empty()
     {
         return core.trouble(&key(path)).map_or(Ok(Done::Nothing), |why| Err(other(why)));
     }

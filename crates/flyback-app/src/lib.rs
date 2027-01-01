@@ -78,7 +78,7 @@ pub use desk::{Desk, Host};
 pub use field::Field;
 pub use folder::{Entry, Fault, Kind};
 pub use input::{Input, Keys, Mouse, Pad};
-pub use typing::{Key, Layout, Typing};
+pub use typing::{Key, Layout, Typing, with_accent};
 pub use wish::{Calling, DATA, JOURNAL, MOST, MOST_ENDINGS, MOST_FROM, MOST_WORDS, NOISE, PIECE, Told, Wish, are_words};
 
 /// Left and right.
