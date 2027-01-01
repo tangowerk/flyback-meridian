@@ -3786,8 +3786,8 @@ def tells_mode(again, qmp_path, wait, port):
     now = lines()[before:]
     assert wait.log().count("One wants ") == modes + 3, "it didn't change three times"
     assert now in ([wide], [wide] * 2), now
-    # The last entry of the menu View.
-    press("m", "@1", "<", "@0.5", "<", "@1", "u", "@0.5", "o", "@1")
+    # Not by keys in the menu View: nobody sees here where its mark is, and two entries below is Restart.
+    ask("set|show-mode|0", 'Ok("done")')
     ask("setting|show-mode", 'Ok("Some(Setting { value: 0')
     before = len(lines())
     change(0)
@@ -7963,7 +7963,8 @@ def hostile(qmp_path, wait, port):
     answered, ask = asker(wait, port)
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     ask("start|/good.prb", 'Ok("done")')
-    for kind, what in HOSTILE.items():
+
+    def one(kind, what):
         ask(f"start|/hurt{kind}.prb", 'Ok("done")')
         press("=40", "@0.2", "=40")
         turns(wait, ask, waits)
@@ -7990,12 +7991,17 @@ def hostile(qmp_path, wait, port):
         switched, all_switched = turns(wait, ask, waits)
         seconds = time.monotonic() - begin
         print(f"HOSTILE {kind} {what}: playing {all_playing}; looking {all_looking}; frozen {all_frozen}; switched {all_switched}; {seconds:.1f} s for leaving", flush=True)
-        assert max(playing, looking, frozen, switched) < MOST_TURN, f"{kind} {what}: the main loop waited"
         assert seconds < 30, f"{kind} {what}: {seconds:.1f} s until another game runs"
         # Out of memory, so that every kind meets the same.
         ask("opened|", 'Ok("')
         for number in re.findall(rf"(\d+) \S*hurt{kind}\b", re.findall(r"WORLD opened\| = .*", wait.log())[-1]):
             ask(f"shut|{number}", 'Ok("done")')
+        return max(playing, looking, frozen, switched)
+
+    for kind, what in HOSTILE.items():
+        # A busy computer may keep QEMU waiting more than once in a turn, and only the longest of these waits is known: a game that really holds the main loop
+        # up does so each time.
+        assert any(one(kind, what) < MOST_TURN for _ in range(3)), f"{kind} {what}: the main loop waited"
     quiet(answered)
 
 

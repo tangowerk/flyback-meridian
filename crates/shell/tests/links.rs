@@ -194,6 +194,8 @@ fn links_in_news_and_irc() {
     d.run("open -a flash");
     d.world.put("/home/news.txt", Kind::File, format!("server: 192.168.7.9 {}\nname: Kim <kim@example.org>\n", servers.port("nntp")).as_bytes());
     d.world.put("/home/.newsrc", Kind::File, b"comp.sys.tv: 1-101\n");
+    // Somebody has said yes to that server before.
+    d.world.door.visits.allow("news", std::net::SocketAddrV4::new([192, 168, 7, 9].into(), servers.port("nntp")));
     d.shell.text("news\n");
     until(&mut d, "counts", |d| screen(d).iter().any(|l| l.contains("comp.sys.tv") && l.trim_end().ends_with('4')));
     d.press(ENTER);
