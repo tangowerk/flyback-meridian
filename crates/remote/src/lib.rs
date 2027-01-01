@@ -17,8 +17,8 @@ mod files;
 pub mod keys;
 mod line;
 mod queue;
-#[doc(hidden)]
 mod pictures;
+#[doc(hidden)]
 pub mod shares;
 mod store;
 mod terminal;
