@@ -47,7 +47,7 @@ pub struct Nes {
 }
 
 /// The console by the name of the file, as collections have it: "Game (Europe).nes". The files themselves seldom say it.
-fn by_name(name: &str) -> Region {
+pub(crate) fn by_name(name: &str) -> Region {
     const SLOW: [&str; 14] = ["europe", "e", "pal", "germany", "france", "spain", "italy", "sweden", "scandinavia", "netherlands", "uk", "united kingdom", "australia", "austria"];
     let words = name.split('(').skip(1).filter_map(|w| w.split(')').next()).flat_map(|w| w.split(',')).map(str::trim);
     let (mut slow, mut fast) = (false, false);

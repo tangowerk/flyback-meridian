@@ -243,6 +243,7 @@ fn hint(source: &Source, kind: &str) -> Option<System> {
         _ if kind.starts_with("ami") => "amiga",
         _ if kind.starts_with("mac") => "mac",
         _ if kind.starts_with("vect") => "vectrex",
+        _ if kind.starts_with("atari") && kind.contains("2600") => "a2600",
         _ => kind.split_whitespace().next()?,
     };
     System::of_folder(folder)

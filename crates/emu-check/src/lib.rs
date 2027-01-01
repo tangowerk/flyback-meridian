@@ -41,6 +41,9 @@ fn nes_of_its_own() -> Vec<u8> {
 /// Shows both controllers, counts its starts and pictures in the memory with the battery.
 pub const NES_PROBE: &[u8] = include_bytes!("../nes/probe.nes");
 pub const NES_LAG: &[u8] = include_bytes!("../nes/lag.nes");
+pub const A2600_PROBE: &[u8] = include_bytes!("../../a2600/programs/probe.bin");
+pub const A2600_HEAVY: &[u8] = include_bytes!("../../a2600/programs/heavy.bin");
+
 const NES_HEAVY: &[u8] = include_bytes!("../nes/heavy.nes");
 /// A ROM of our own for the machine, and cartridges: crates/vectrex/tests/programs.
 const VECTREX_ROM: &[u8] = include_bytes!("../../vectrex/programs/rom.bin");
@@ -65,7 +68,7 @@ const JPEG: &[u8] = include_bytes!("../../pictures/tests/files/progressive.jpg")
 
 pub const EXPECTED: &str = include_str!("../expected.txt");
 type Scenario = (&'static str, fn() -> u64);
-pub const SCENARIOS: [Scenario; 9] = [
+pub const SCENARIOS: [Scenario; 10] = [
     ("heavy", heavy),
     ("ntsc", ntsc),
     ("sid-6581", || sid(SidModel::Mos6581)),
@@ -75,6 +78,7 @@ pub const SCENARIOS: [Scenario; 9] = [
     ("chacha", cipher::run),
     ("nes", nes),
     ("snes", snes_scenes),
+    ("a2600", a2600),
 ];
 
 /// The hash in expected.txt.
@@ -149,6 +153,8 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         // One that starts without a file, too.
         System::Vectrex => vec![("probe.vec", VECTREX_PROBE.to_vec()), ("", Vec::new()), ("banks.bin", two_banks()), ("heavy.gam", VECTREX_HEAVY.to_vec()), ("memory.vec", include_bytes!("../../vectrex/programs/memory.bin").to_vec())],
         System::Snes => vec![("probe.sfc", snes::probe(false)), ("probe.smc", snes::probe(true)), ("laced.sfc", snes::laced()), ("ground.sfc", snes::ground()), ("heavy.sfc", snes::heavy()), ("second.sfc", snes::second()), ("drawn.sfc", snes::drawn())],
+        // The second one is for 50 Hz and has paddles.
+        System::A2600 => vec![("probe.a26", A2600_PROBE.to_vec()), ("paddles.bin", include_bytes!("../../a2600/programs/paddles.bin").to_vec()), ("heavy.a26", A2600_HEAVY.to_vec())],
         System::Story => Vec::new(),
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
         _ => Vec::new(),
@@ -307,6 +313,11 @@ fn nes() -> u64 {
 }
 
 /// Everything that its chips for the picture can do, both halves of pictures, and the two largest chips of cartridges.
+/// Everything there is in each line, paddles, and the picture that the joystick moves.
+fn a2600() -> u64 {
+    [("heavy.a26", A2600_HEAVY), ("probe.a26", A2600_PROBE), ("probe (Europe).a26", A2600_PROBE)].iter().fold(0, |all: u64, (name, data)| all.rotate_left(1) ^ emulator(System::A2600, name, data, 60, false))
+}
+
 fn snes_scenes() -> u64 {
     [("heavy.sfc", snes::heavy()), ("laced.sfc", snes::laced()), ("second.sfc", snes::second()), ("drawn.sfc", snes::drawn())].iter().fold(0, |all: u64, (name, data)| all.rotate_left(1) ^ emulator(System::Snes, name, data, 60, false))
 }

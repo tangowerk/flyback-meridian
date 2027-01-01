@@ -520,6 +520,7 @@ name = "flyback-emu"
 version = "0.3.0"
 dependencies = [
  "badline-core",
+ "flyback-a2600",
  "flyback-a500",
  "flyback-app",
  "flyback-home",

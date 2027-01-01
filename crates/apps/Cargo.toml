@@ -69,6 +69,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "a2600"
+test = false
+bench = false
+
+[[bin]]
 name = "viewer"
 test = false
 bench = false
@@ -109,6 +114,9 @@ panic = "abort"
 
 # The chips of the Neo Geo, on a Pi: 2.8 ms a picture instead of 3.1, for 24 KB.
 [profile.release.package.flyback-neogeo]
+opt-level = 3
+
+[profile.release.package.flyback-a2600]
 opt-level = 3
 
 [profile.release.package.flyback-snes]

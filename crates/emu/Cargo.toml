@@ -13,6 +13,7 @@ probe = ["flyback-systems/probe"]
 [dependencies]
 badline-core = { path = "../badline-core" }
 flyback-app = { path = "../flyback-app", default-features = false }
+flyback-a2600 = { path = "../a2600" }
 flyback-a500 = { path = "../a500" }
 flyback-home = { path = "../home" }
 flyback-modem = { path = "../modem" }
