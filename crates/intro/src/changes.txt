@@ -1,99 +1,55 @@
 =VERSION 0.3.0
 ="MARVIN"
-*A new name: what was Beam
- is Flyback Meridian
-*Programs from the network:
- get tetris
-*Bad Apple!!, computed
- while you watch
-*Place and size of the
- picture on one page
-*Screen savers: stars,
- plasma, a clock
-*ip and hostname: the
- address, and a new name
-*art: a painting made of
- letters, each time another
+*A new name: what was Beam is Flyback Meridian
+*Programs from the network: get tetris
+*Bad Apple!!, computed while you watch
+*Place and size of the picture on one page
+*Screen savers: stars, plasma, a clock
+*ip and hostname: the address, and a new name
+*art: paintings made of letters, always another
 *Cooler while it waits
 =VERSION 0.2.0
 ="MARVIN"
-*A Macintosh with 68040, in
- colour, with CDs
-*The Vectrex: a beam for
- your beam, and free games
-*Text adventures: Zork I to
- III are on the image
-*Rogue, and a C compiler:
- tcc hello.c -o hello
-*Your own commands, in C
- or in Rust
+*A Macintosh with 68040, in colour, with CDs
+*The Vectrex: a beam for your beam, free games
+*Text adventures: Zork I to III are included
+*Rogue, and a C compiler: tcc hello.c -o hello
+*Your own commands, in C or in Rust
 *Files in two panes: mc
-*A menu for controllers, at
- the left edge
-*Beam's hotkeys have Super:
- Super+Tab, Super+Escape
-*Super+F1: all about the
- picture, and its pace
-*A modem for C64, Amiga
- and PC: ATDT
-*gopher, gemini, news, irc,
- finger, whois and ftp
-*A terminal of the 70s: 300
- baud, and letters tick
-*Beam can be heard: set
- system-sound off
-*patch, ed, dd, cksum, and
- more of POSIX
+*A menu for controllers, at the left edge
+*Hotkeys have Super: Super+Tab, Super+Escape
+*Super+F1: all about the picture, and its pace
+*A modem for C64, Amiga and PC: ATDT
+*gopher, gemini, news, irc, finger, whois, ftp
+*A terminal of the 70s: 300 baud, letters tick
+*Beam can be heard: set system-sound off
+*patch, ed, dd, cksum, and more of POSIX
 =VERSION 0.1.0
-*Beam, a bare-metal system
- of its own with a shell
- and a script language
+*Beam, a bare-metal system with its own shell
 *Write texts with edit
-*Games of C64, Amiga 500,
- NES, Neo Geo and DOS PC,
- for keys, mouse, gamepad
-*Two controllers, and what
- each button does
+*Games of C64, Amiga 500, NES, Neo Geo, DOS PC
+*Two controllers, and what each button does
 *Games start out of a .zip
-*Apps: music, web radio,
- pictures, weather, and
- Ringlet, a game of light
-*An AI on a PC can see and
- control Beam over MCP
-*Amiga: hard disk images,
- extended ADF and SCP
-*SID files with up to three
- chips and song lengths
-*Nine places to save a game
- and one step of undo
-*Back in a game, or fast
- forward: Alt+Page Up/Down
-*Run-ahead: games answer
- one or two pictures sooner
-*SSH and SFTP from a PC,
- after ssh pair
-*USB disks and shares of a
- NAS are folders
-*Beam's home on a USB disk,
- and a start without a card
+*Apps: music, web radio, pictures, weather
+*Ringlet, a game of light
+*An AI on a PC sees and controls Beam over MCP
+*Amiga: hard disk images, extended ADF and SCP
+*SID files with up to 3 chips and song lengths
+*Nine places to save a game, one step of undo
+*Back in a game, fast forward: Alt+Page Up/Down
+*Run-ahead: games answer 1 or 2 pictures sooner
+*SSH and SFTP from a PC, after ssh pair
+*USB disks and shares of a NAS are folders
+*Home on a USB disk, and starts without a card
 *Summer time: zone cet
-*A game that crashes takes
- only itself along
-*F11 freezes a game, go
- lets it go on
-*Several games are open,
- Alt+Tab goes round
-*A film drawn while you see
- it: Meridian comes home
-*Finds out by itself: a CRT
- or HDMI. One output from
- start to start
+*A game that crashes takes only itself along
+*F11 freezes a game, go lets it go on
+*Several games are open, Alt+Tab goes round
+*A film drawn as you watch: Meridian comes home
+*Finds out by itself: a CRT or HDMI
 *Tube looks over HDMI
 *A menu for remote controls
-*Geometry of the tube, set
- from the sofa
-*F10 or receive: a screen
- for a PC in the network
+*Geometry of the tube, set from the sofa
+*F10 or receive: a screen for a PC
 *One second less to boot
-*This intro, too: its bars
- show what you hear
+*This intro, too: its bars show what you hear
