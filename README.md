@@ -46,7 +46,7 @@ F2 or Guide opens the menu, `help` lists the commands. To copy games from a PC, 
 scp game.nes ADDRESS:/games/nes/
 ```
 
-More: [installation](docs/install.md), [screen](docs/screen.md), [storage](docs/storage.md).
+More: [the manual](https://tangowerk.github.io/flyback-meridian/manual/welcome.html), step by step and with pictures. In every detail: [installation](docs/install.md), [screen](docs/screen.md), [storage](docs/storage.md).
 
 ## Known limits
 

@@ -1,9 +1,9 @@
-# The page of all machines: https://tangowerk.github.io/flyback-meridian/
+# The page of all machines, and the manual: https://tangowerk.github.io/flyback-meridian/
 name: Site
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'crates/term/src/*.txt', 'crates/intro/src/font8x8.bin', '.github/workflows/site.yml']
+    paths: ['site/**', 'docs/pictures/**', 'crates/term/src/*.txt', 'crates/intro/src/font8x8.bin', '.github/workflows/site.yml']
   workflow_dispatch:
 
 permissions:
@@ -22,6 +22,7 @@ jobs:
           python-version: '3.14'
       - run: pip install -r site/requirements.txt
       - run: python site/make.py target/site
+      - run: python site/manual.py target/site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: target/site
