@@ -169,7 +169,7 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 | | |
 |---|---|
 | `run name` | a game, a song, a picture or an app (`ls /apps`). A [text adventure](stories.md) has the shell's own screen. `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
-| `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back. `ls /apps` says if a file doesn't fit this Flyback |
+| `cp /usb/T7/ringlet.app /apps` | another version of an app, instead of the one that is there. `ls /apps` says if a file doesn't fit this Flyback |
 | Super+Escape, or Back on a remote over a game | from a game or a program to the prompt and back. It stands still meanwhile |
 | Super+Tab, or select and right shoulder | the next of all that is open: games and apps, [programs of the shell](#several-programs), the prompt |
 | Super+Page Up, or select and left trigger, held | back in the game, and on from where they are let go. Not on a PC, nor on an Amiga with a hard disk |

@@ -29,8 +29,8 @@ import keys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 IMAGE, STICK = ROOT / "target/bench.img", ROOT / "target/bench-stick.bin"
 TOOL = ROOT / "target/release/flyback"
-# Those of them that are apps, see `System::has_left`.
-LEFT = ("amiga", "c64", "nes")
+# The apps of all but the PC.
+LEFT = ("amiga", "c64", "nes", "player", "ringlet")
 # What only fits with fewer of the others: it has to be asked for, when the kernel is built, too.
 MORE = ("snes",)
 GAMES = {"c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img", "pc32": "/games/pc/heavy32.img", "nes": "/games/nes/heavy.nes",
@@ -50,7 +50,7 @@ def make_stick(apps):
         subprocess.run(["cargo", "run", "--quiet", "--release", "-p", "flyback-emu-check", "--example", "bench", files], cwd=ROOT, check=True)
         (files / "saves").mkdir()
         for name in {*LEFT, *MORE} - {*apps}:
-            shutil.rmtree(files / "games" / name)
+            shutil.rmtree(files / "games" / name, ignore_errors=True)
         subprocess.run([ROOT / "scripts/apps.sh", *apps], check=True, stdout=subprocess.DEVNULL)
         # The helper that believes scripts/fake_tls.py, and the PC, if somebody has built them (scripts/apps.sh).
         (files / "apps").mkdir()

@@ -16,12 +16,12 @@ If Flyback runs from a USB disk, it has the disk stop and start after writing, a
 doesn't keep what is written to it, nothing is restarted, and the old version goes on. This can't find everything: a cheap stick may still lose its last blocks when its power goes. A good stick or an SSD is the better place for a system.
 The new version is also started with the firmware's watchdog (`kernel_watchdog_timeout`), which restarts the Pi if it hangs before it looks after itself.
 
-The apps that aren't in the kernel have files of their own, and belong to it: one that was made for another version of Flyback doesn't run. They are written beside the old ones, which make way when
+The apps have files of their own, and belong to the kernel: one that was made for another version of Flyback doesn't run. They are written beside the old ones, which make way when
 the new kernel has proved itself; if that goes back, so do they. If the card has no room for one that it doesn't have yet, or the file isn't there to be sent,
 the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.
 
-Up to version 0.2.0 the C64, the Amiga and the NES were in the kernel. A newer one that comes to such a receiver looks for `c64.app`, `amiga.app` and `nes.app` before it stays: if one of them is missing or damaged it waits 20 seconds for
-`flyback update` to bring it, and then the old kernel is back; `flyback update log ADDRESS` says why. Whoever removes one of them later has decided that, and later updates don't mind.
+Up to version 0.2.0 the C64, the Amiga and the NES were in the kernel, and up to 0.3.0 the music player, the picture viewer and Ringlet. A newer one that comes to such a receiver looks for `c64.app`, `amiga.app`, `nes.app`, `player.app`,
+`viewer.app` and `ringlet.app` before it stays: if one of them is missing or damaged it waits 20 seconds for `flyback update` to bring it, and then the old kernel is back; `flyback update log ADDRESS` says why. Whoever removes one of them later has decided that, and later updates don't mind.
 Who copies `kernel8.img` onto the card by hand has to copy these files, too: `apps.zip` beside the release has them, they go into the folder `apps`. Without them Flyback says so after the start.
 
 ## flyback, the program for the PC

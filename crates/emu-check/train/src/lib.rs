@@ -63,6 +63,9 @@ const CODE: usize = 4 << 20;
 /// Pictures of each program, about as many seconds for a slow system as for a quick one.
 const PICTURES: u32 = 150;
 
+/// Whose pictures are drawn, too: for the kernel's profile (scripts/profile.sh). None that has one of its own, for in the apps nobody draws.
+const DRAWN: [System; 2] = [System::Viewer, System::Ringlet];
+
 struct Here {
     clock: Cell<u64>,
     canvas: RefCell<Vec<u32>>,
@@ -216,8 +219,7 @@ fn play(system: System, name: &str, data: &[u8]) {
         sum.add(report.sound.iter().flatten().flat_map(|s| s.to_le_bytes()));
         if let Some(video) = report.video.filter(|_| i % 40 == 39) {
             let picture = host.canvas.borrow();
-            // Not for the apps' profile, for they don't draw.
-            if system.is_built_in() {
+            if DRAWN.contains(&system) {
                 draw(&picture[..video.width * video.height], (video.width, video.height), &mut page);
             }
             sum.add(picture[..video.width * video.height].iter().chain(&page).flat_map(|p| p.to_le_bytes()));

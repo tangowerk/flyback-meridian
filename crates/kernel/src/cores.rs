@@ -443,7 +443,7 @@ pub fn visit<W: Work, K>(room: usize, crew: bool, tell: impl FnOnce() -> &'stati
             // SAFETY: `visit` has put it on the tray, where it stays until this returns.
             W::work(unsafe { core::slice::from_raw_parts(told, len) }, sheet);
             #[cfg(feature = "probe")]
-            crate::play::spoil(sheet);
+            crate::play::built_in::spoil(sheet);
             Left { at: sheet.as_ptr() as usize, len: sheet.len() }
         })
     }

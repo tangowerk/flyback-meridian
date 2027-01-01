@@ -450,8 +450,8 @@ CARD_FILES = f"{CARD}@@1048576"
 SD = ("-drive", f"if=sd,format=raw,file={CARD}")
 
 
-# Systems that kernels up to 0.2.0 had in themselves (`System::has_left`), so every card has them.
-LEFT = ("amiga", "c64", "nes")
+# What older kernels had in themselves (`System::has_left`), so every card has them: the last three up to 0.3.0, the others up to 0.2.0.
+LEFT = ("amiga", "c64", "nes", "player", "ringlet", "viewer")
 
 
 def make_card(card=CARD, mb=64, apps=LEFT):
@@ -623,8 +623,8 @@ def test_bring():
             (tmp / "file").write_bytes(data)
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
-        # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "snes", "vectrex", "weather", "ringlet", "badapple", *LEFT)}
+        # All that come with a kernel. One of them is there, an older one.
+        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "snes", "vectrex", "weather", "badapple", *LEFT)}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -635,7 +635,7 @@ def test_bring():
             assert wait("address 10.0.2.15/24"), "no address from DHCP"
             said = update(port, "install", key, "keys", "--apps", tmp / "apps")
             assert "with the apps ringlet" in said and "neogeo.app is on the card" in said and "ringlet.app is on the card" in said and "OK installed" in said, said
-            assert "viewer" not in said and "left out" not in said, said
+            assert "meridian" not in said and "left out" not in said, said
             assert wait("written to the card"), "no kernel"
 
         log = run("apps with an update", "keys", "ready", with_kernel, extra)
@@ -710,7 +710,7 @@ LEFT_CARD = ROOT / "target/test-left-card.img"
 
 
 def test_left():
-    """The systems that kernels up to 0.2.0 had in themselves: one that comes without their apps doesn't become permanent, unless this card has had them."""
+    """What older kernels had in themselves: one that comes without these apps doesn't become permanent, unless this card has had them."""
     card = f"{LEFT_CARD}@@1048576"
     extra = ("-drive", f"if=sd,format=raw,file={LEFT_CARD}")
     trial, usual = ((*extra, *device_tree(n, 1700000000)) for n in (1, 0))
@@ -721,9 +721,10 @@ def test_left():
     with tempfile.TemporaryDirectory() as tmp:
         (new := pathlib.Path(tmp, "tryboot.txt")).write_bytes(config.replace(b"kernel8.img", b"kernelb.img"))
         image("mcopy", new, "::")
-        (large := pathlib.Path(tmp, "nes.app")).write_bytes((ROOT / f"target/apps/{LEFT[0]}.app").read_bytes()[:-1])
-        files = [f"{name}.app" for name in sorted(LEFT)]
-        are = ", ".join(files) + (" is missing: update Flyback again, or copy it into /apps" if len(files) == 1 else " are missing: update Flyback again, or copy them into /apps")
+        (cut := pathlib.Path(tmp, "cut.app")).write_bytes((ROOT / f"target/apps/{LEFT[0]}.app").read_bytes()[:-1])
+        (note := pathlib.Path(tmp, "apart.txt")).write_bytes(b"The C64, the Amiga and the NES are files in /apps, no longer in the kernel. This card has had them.\n")
+        said_of = lambda names: ", ".join(f"{name}.app" for name in sorted(names)) + " are missing: update Flyback again, or copy them into /apps"
+        files, are = [f"{name}.app" for name in LEFT], said_of(LEFT)
 
         def stays(_, wait, port):
             """And has written down what it writes then: a file that is just being replaced has two names, as it should, but fsck.fat doesn't know that."""
@@ -746,7 +747,7 @@ def test_left():
         assert b"kernelb.img" in image("mtype", "::tryboot.txt") and b"kernelb.img" not in config, config
         run("a trial without the apps", "keys", "started from Trial", functools.partial(fails, are), trial)
         bring_app(LEFT_CARD, *LEFT)
-        image("mcopy", "-D", "o", large, f"::apps/{LEFT[0]}.app")
+        image("mcopy", "-D", "o", cut, f"::apps/{LEFT[0]}.app")
         run("a trial with one that is damaged", "keys", "started from Trial", functools.partial(fails, f"{LEFT[0]}.app is damaged: copy it again"), trial)
         assert image("mtype", "::config.txt") == config, "it became permanent"
         # By hand onto the card nothing is on trial.
@@ -760,6 +761,22 @@ def test_left():
         new.write_bytes(config)
         image("mcopy", "-D", "o", new, "::")
         run("they were removed", "keys", "started from Trial", stays, trial)
+        assert b"kernelb.img" not in image("mtype", "::config.txt")
+        # A card that came through 0.3.0 has noted three of them. Whoever has removed one of those doesn't need it, but the others are missing.
+        image("mcopy", "-D", "o", note, "::system/apart.txt")
+        new.write_bytes(config.replace(b"kernel8.img", b"kernelb.img"))
+        image("mcopy", "-D", "o", new, "::")
+        run("a trial after 0.3.0", "keys", "started from Trial", functools.partial(fails, said_of(("player", "ringlet", "viewer"))), trial)
+        assert image("mtype", "::system/apart.txt") == note.read_bytes(), "noted without them"
+        bring_app(LEFT_CARD, "player", "ringlet", "viewer")
+        run("a trial after 0.3.0 with the apps", "keys", "started from Trial", stays, trial)
+        said = image("mtype", "::system/apart.txt").decode()
+        assert all(name in said for name in LEFT) and b"kernelb.img" in image("mtype", "::config.txt"), said
+        # Now these may go, too.
+        image("mdel", *(f"::apps/{name}.app" for name in ("player", "ringlet", "viewer")))
+        new.write_bytes(config)
+        image("mcopy", "-D", "o", new, "::")
+        run("all were removed", "keys", "started from Trial", stays, trial)
         assert b"kernelb.img" not in image("mtype", "::config.txt")
         # A receiver that took no apps: they come while the kernel is on trial.
         image("mdel", "::system/apart.txt")
@@ -4399,7 +4416,6 @@ def housed(folder, all, step, qmp_path, wait, port):
         # Pulled out while it copies: the card stays the home, and the next time it goes on.
         line("home T7")
         yes()
-        by("entry|/usb/T7/games/c64", "Ok(")
         ask("pull|0", "Ok(")
         time.sleep(2)
         by("home|", 'Ok("Card")')
@@ -4518,7 +4534,7 @@ def test_housed():
                 app[56:64] = struct.pack("<Q", build)
                 app[48:56] = struct.pack("<Q", app_sum(app))
                 (tmp / f"{name}.app").write_bytes(app)
-            image("mcopy", "-s", tmp / "apps", tmp / "late.app", tmp / "early.app", "::")
+            image("mcopy", "-D", "o", "-s", tmp / "apps", tmp / "late.app", tmp / "early.app", "::")
             all = Sticks(tmp)
             all.make_exfat(0, "T7") if kind == "exfat" else all.make(0, "T7", *((16, True, 16) if kind == "large" else ()))
             all.make(1, "OTHER")
@@ -4591,28 +4607,20 @@ def test_harddisk():
 
 
 def bring_app(card, *names):
-    """Puts apps on the card as files, which go before those that are built in."""
+    """Puts apps on the card."""
     subprocess.run(["mmd", "-D", "s", "-i", f"{card}@@1048576", "::apps"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["mcopy", "-D", "o", "-i", f"{card}@@1048576", *(ROOT / f"target/apps/{name}.app" for name in names), "::apps/"], check=True)
 
 
 def test_viewer():
-    for from_file in (False, True):
-        views(from_file)
-
-
-def views(from_file):
     make_card(VIEWER_CARD)
-    if from_file:
-        bring_app(VIEWER_CARD, "viewer")
     with tempfile.TemporaryDirectory() as tmp:
         (folder := pathlib.Path(tmp, "pictures")).mkdir()
         for name, picture in {"c.bmp": (1000, 700, (0, 0, 0xC0)), "B.bmp": (320, 200, (0, 0xC0, 0)), "a.bmp": (1200, 900, (0xC0, 0, 0))}.items():
             (folder / name).write_bytes(bitmap(*picture))
         (folder / "notes.txt").write_text("no picture")
         subprocess.run(["mcopy", "-s", "-i", f"{VIEWER_CARD}@@1048576", folder, "::"], check=True)
-    log = run("viewer from a file" if from_file else "viewer", "systems", "ready", viewer, ("-drive", f"if=sd,format=raw,file={VIEWER_CARD}"))
-    assert ("Pictures comes from a file, version" in log) == from_file, "the wrong viewer"
+    log = run("viewer", "systems", "ready", viewer, ("-drive", f"if=sd,format=raw,file={VIEWER_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(VIEWER_CARD)
 
@@ -4721,7 +4729,7 @@ def neogeo(turn, qmp_path, wait, port):
     assert not answered(counter, 'Ok("64 \\"\\0\\0', timeout=1), "it stands still"
     if turn == 2:
         press = functools.partial(keys.press, "127.0.0.1", port=port)
-        # Forward and back, and a picture of later, as in a system that is built in.
+        # Forward and back, and a picture of later.
         time.sleep(3)
         press("[e3+4e", "@2", "]4e+e3")
         assert wait("forward: "), "it doesn't go forward"
@@ -5042,7 +5050,7 @@ RINGLET_CARD = ROOT / "target/test-ringlet-card.img"
 
 
 def ringlet(again, qmp_path, wait, port):
-    """An app without a file: starts by its name, plays, is left by Escape, and its table outlives a reset and the power. `again`: after that."""
+    """An app that loads no file: starts by its name, plays, is left by Escape, and its table outlives a reset and the power. `again`: after that."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     answered, ask = asker(wait, port)
@@ -6148,11 +6156,7 @@ def test_player():
         subprocess.run(["mcopy", "-s", "-i", f"{PLAYER_CARD}@@1048576", songs.parent, music, "::"], check=True)
     extra = ("-drive", f"if=sd,format=raw,file={PLAYER_CARD}")
     for again in (False, True):
-        # The second time the player is a file, and goes on where the one that is built in was.
-        if again:
-            bring_app(PLAYER_CARD, "player")
         log = run("player again" if again else "player", "systems", "ready", functools.partial(player, again), extra)
-        assert ("Music player comes from a file, version" in log) == again, "the wrong player"
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
         check_card(PLAYER_CARD)
     text = subprocess.run(["mtype", "-i", f"{PLAYER_CARD}@@1048576", "::saves/PLAYER/PLAYER.CFG"], check=True, stdout=subprocess.PIPE, text=True).stdout
@@ -6174,7 +6178,7 @@ def plain_picture(red, green, blue):
 
 
 def apps(qmp_path, wait, port):
-    """Everything with the arrows, OK, Back and the menu key: an app without a file, songs and pictures folder by folder, all while others are open."""
+    """Everything with the arrows, OK, Back and the menu key: an app that loads no file, songs and pictures folder by folder, all while others are open."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     answered, ask = asker(wait, port)
@@ -6203,8 +6207,8 @@ def apps(qmp_path, wait, port):
     # Up to the first folder, where the mark is on the one that was left, and what is the device's own isn't shown.
     press("b")
     assert wait("folder /: "), "not one up"
-    rows, beside = page("1/2")
-    assert beside[0] == "music" and [r.split()[0] for r in rows[:2]] == ["music", "pictures"], (rows, beside)
+    rows, beside = page("2/3")
+    assert beside[0] == "music" and [r.split()[0] for r in rows[:3]] == ["apps", "music", "pictures"], (rows, beside)
     press("o", "@0.5", "o")
     assert wait("folder /music/Old: 1 for "), "not into the folder"
     press("@0.3", "o")
@@ -6245,7 +6249,7 @@ def apps(qmp_path, wait, port):
 
 
 def test_apps():
-    make_card(APPS_CARD, apps=())
+    make_card(APPS_CARD, apps=("player", "ringlet", "viewer"))
     with tempfile.TemporaryDirectory() as tmp:
         for name, data in {"music/Amber.mod": silent_song("a"), "music/Birch.mod": silent_song("b"), "music/Cedar.mod": silent_song("c"), "music/notes.txt": b"no song", "music/Old/Deep.mod": silent_song("d"),
                            "music/.hidden/x.mod": silent_song("x"), "pictures/lake.bmp": plain_picture(32, 64, 160), "pictures/sea.bmp": plain_picture(32, 128, 160), "pictures/song.mod": silent_song("e")}.items():
@@ -7059,7 +7063,7 @@ def crash_apps(wait, ask, press):
 
 
 def app_files(_, wait, port):
-    """An app that is a file does all that one does that is built in, beside those, and can hurt nobody."""
+    """Apps do what they should, and can hurt nobody, also those that are damaged."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     assert wait("a core that hangs can be stopped"), "cores can't be stopped"
     answered, ask = asker(wait, port)
@@ -7083,12 +7087,13 @@ def app_files(_, wait, port):
         ask("list|/", 'Ok("')
     ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | commands.app, https.app, mac.app, snes.app, vectrex.app are missing: ')
     ask("remarks|/", 'Ok("")')
-    # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
-    for n in range(1, 5):
+    # Four large rooms in 2 GB: the fifth one takes that of the one that was used longest ago. Ringlet has a small one and keeps it.
+    for n in range(1, 6):
         ask(f"start|/p{n}.prb", 'Ok("done")')
         ask("read|/probe/video/red", f'Ok("2 \\"{20 + n}')
-    assert wait("Ringlet makes room"), "no room was made"
-    ask("read|/open/p1/video/red", 'Ok("2 \\"21')
+    assert wait("p1 makes room"), "no room was made"
+    assert "Ringlet makes room" not in wait.log(), "it has a large room"
+    ask("read|/open/p2/video/red", 'Ok("2 \\"22')
     # Cores 2 and 3 are there for a file as for others.
     ask("read|/open/p4/video/hands", 'Ok("1 \\"3')
     # And it goes back like others.
@@ -7099,11 +7104,13 @@ def app_files(_, wait, port):
     press("[e3+4b")
     until_said("read|/probe/video/x", 'Ok("2 \\"40')
     press("]4b+e3")
-    # It goes on from its state.
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
-    assert wait("p1 makes room"), "no room was made"
-    # Those that are built in have their own.
+    # It goes on from its state.
+    ask("start|/p1.prb", 'Ok("done")')
+    ask("read|/probe/video/red", 'Ok("2 \\"21')
+    assert wait("p2 makes room"), "no room was made"
+    # Those that are content with a small room have their own.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     ask("read|/open/p3/video/red", 'Ok("2 \\"23')
     crash_apps(wait, ask, press)
@@ -7181,7 +7188,11 @@ def one_gigabyte(_, wait, port):
     ask("start|/apps/ringlet", 'Ok("done")')
     assert wait("Ringlet comes from a file, version 1.0"), "not the file"
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
-    # Beside one that is built in, in the same rooms.
+    for file, what, want in (("probe.xm", "player/song/number", "1"), ("large.bmp", "viewer/width", "1200")):
+        ask(f"start|/{file}", 'Ok("done")')
+        until_said(f"read|/{what}", f'Ok("{len(want)} \\"{want}')
+        ask("end|", 'Ok("done")')
+    # Beside another one, in the same rooms.
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     for n in range(1, 5):
         ask(f"start|/p{n}.prb", 'Ok("done")')
@@ -7197,7 +7208,7 @@ def one_gigabyte(_, wait, port):
     ask("start|/own.prb", 'Ok("done")')
     press("=40", "@0.1", "=40")
     until_said("read|/probe/card/bytes", 'Ok("4 \\"5120')
-    # The PC has the memory here that it has when it is built in, and starts anew: its state is of a machine with more.
+    # The PC has less memory here, and starts anew: its state is of a machine with more.
     ask("start|/games/pc/Heavy.img", 'Ok("done")')
     assert wait("IBM PC 486 comes from a file"), "not the file"
     ask("entry|/pc/memory", f'Ok("Entry {{ name: \\"memory\\", kind: File, size: {8 << 20}')
@@ -7219,7 +7230,7 @@ def one_gigabyte(_, wait, port):
     ask(f"read|/pc/memory|{7 << 20}", 'Ok("64 \\"small room')
     ask("read|/pc/memory|" + str((8 << 20) - 16), 'Ok("16 \\"07 MB and more. ')
     ask("end|", 'Ok("done")')
-    # One that is built in where a file has been before.
+    # Another one where the PC has been before.
     ask("start|/games/c64/Disk.d64", 'Ok("done")')
     quiet(answered)
 
@@ -7228,16 +7239,16 @@ def other_flybacks(_, wait, port):
     """Apps that were made for another Flyback say so."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
-    assert wait("ringlet.app is for a newer Flyback: update Flyback. The built-in one runs"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Flyback: update Flyback. The built-in one runs | strange.app has another app in it | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Flyback: copy the one of this Flyback into /apps | amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, snes.app, vectrex.app are missing: update Flyback again, or copy them into /apps")')
+    assert wait("ringlet.app is for a newer Flyback: update Flyback"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Flyback: update Flyback | strange.app has another app in it | viewer.app is no app'
+        ' | weather.app is for an older Flyback: copy the one of this Flyback into /apps | amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, player.app, snes.app, vectrex.app are missing: update Flyback again, or copy them into /apps")')
+    # Each says why it doesn't run.
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
-        ask(f"start|{path}", 'Ok("done")')
-    # Those that aren't built in say why they don't run.
+        ask(f"start|{path}", 'Err(Other("ringlet.app is for a newer Flyback: update Flyback')
     ask("start|/apps/weather", 'Err(Other("weather.app is for an older Flyback: copy the one of this Flyback into /apps')
     ask("start|/apps/radio", 'Err(Other("radio.app is no app')
-    # The built-in one has looked at it.
-    ask("start|/a.png", 'Err(Other("not a picture')
+    ask("start|/a.png", 'Err(Other("viewer.app is no app')
+    ask("start|/a.mod", 'Err(Other("player.app is missing: update Flyback again, or copy it into /apps')
     # Those that nobody knows.
     ask("start|/apps/strange.app", "Err(Other(\"this Flyback doesn't know the app strange.app")
     ask("start|/strange.app", "Err(Other(\"the file of an app has to be in /apps")
@@ -7253,16 +7264,13 @@ def other_flybacks(_, wait, port):
 
 
 def without_files(_, wait, port):
-    """The same card without the files: the app that is built in goes on where the file has left off."""
+    """The same card without the files: whatever somebody starts says what is missing."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
-    # Others need one, and say so.
-    assert wait("apps: amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, snes.app, vectrex.app, weather.app are missing: update Flyback again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, snes.app, vectrex.app, weather.app are missing: ')
-    for path, name in (("/games/c64/Probe.prg", "c64"), ("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
+    assert wait("apps: amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, vectrex.app, viewer.app, weather.app are missing: update Flyback again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, player.app, radio.app, ringlet.app, snes.app, vectrex.app, viewer.app, weather.app are missing: ')
+    for path, name in (("/games/c64/Probe.prg", "c64"), ("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/apps/ringlet", "ringlet"), ("/a.png", "viewer"), ("/a.mod", "player"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Flyback again, or copy it into /apps')
-    ask("start|/apps/ringlet", 'Ok("done")')
-    ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
     quiet(answered)
 
 
@@ -7407,11 +7415,11 @@ def test_app_files():
         (apps / "probe.app").write_bytes(with_data((apps / "probe.app").read_bytes(), own))
         for name, (data, _, _) in bad_apps((apps / "ringlet.app").read_bytes()).items():
             (apps / f"{name}.app").write_bytes(data)
-        subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
+        subprocess.run(["mcopy", "-D", "o", "-s", "-i", card, apps, "::"], check=True)
         for name in ("a.png", "a.mod", "strange.app"):
             (path := pathlib.Path(tmp, name)).write_bytes(bytes(2000))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
-        games = {f"p{n}": (20 + n, 0) for n in range(1, 5)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57), "noise": (64, 67)}
+        games = {f"p{n}": (20 + n, 0) for n in range(1, 6)} | {f"crash{kind}": (64, kind) for kind in APP_CRASHES} | {"made": (64, 56), "own": (64, 57), "noise": (64, 67)}
         for name, (red, kind) in games.items():
             (path := pathlib.Path(tmp, f"{name}.prb")).write_bytes(b"PRB1" + bytes([red, 0x80, 0xc0, kind]))
             subprocess.run(["mcopy", "-i", card, path, "::"], check=True)
@@ -7435,6 +7443,11 @@ def test_app_files():
     assert log.count(" of memory wiped") == len(APP_CRASHES) + 1, log.count(" of memory wiped")
     assert log.count("(its program or constants)") == 2 and log.count("(its data), which isn't code") == 3, "not for the right reason"
     check_card(FILES_CARD)
+    bring_app(FILES_CARD, "player", "viewer")
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([ROOT / "target/release/examples/player", "make", tmp], check=True)
+        (picture := pathlib.Path(tmp, "large.bmp")).write_bytes(bitmap(1200, 900, (0xC0, 0, 0)))
+        subprocess.run(["mcopy", "-i", card, pathlib.Path(tmp, "probe.xm"), picture, "::"], check=True)
     log = run("app files with 1 GB", "systems", "ready", one_gigabyte, extra)
     assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1 and "never came back" not in log, "not only the app"
     assert log.count(" of memory wiped") == len(APP_CRASHES) and "makes room" in log, log.count(" of memory wiped")
@@ -7789,7 +7802,7 @@ def test_others():
         taken = bytearray(hello.read_bytes().replace(b"HELLO\0", b"RADIO\0").replace(b"name: hello\n", b"name: radio\n"))
         taken[48:56] = struct.pack("<Q", app_sum(taken))
         (apps / "radio.app").write_bytes(taken)
-        subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
+        subprocess.run(["mcopy", "-D", "o", "-s", "-i", card, apps, "::"], check=True)
     extra = ("-drive", f"if=sd,format=raw,file={OTHERS_CARD}")
     server = fake_web.start()
     log = run("others", "systems", "ready", functools.partial(others, server), extra)
@@ -8922,6 +8935,8 @@ def onward(me, guest):
     terminal.until(r"^/$")
     terminal.type(f"ssh -p {guest[0]} guest@10.0.2.2\r")
     terminal.until("isn't known yet", 20)
+    # Enter within a tenth of a second after the last one is taken for the same one, held.
+    time.sleep(0.3)
     terminal.type("\r")
     terminal.until("Password for guest@10.0.2.2", 20)
     # The answer to a question, not the end of the connection.
@@ -8942,8 +8957,9 @@ def onward(me, guest):
 
 
 def app_comes(me, wait):
-    """A new version of an app over the network: on a card without a folder for it, beside the one that is built in, and gone again."""
+    """An app over the network: it starts once it is there, and is gone again."""
     app = ROOT / "target/apps/ringlet.app"
+    me.says("rm /apps/ringlet.app")
     assert "ringlet.app" not in me.says("ls /apps")
     r = me.copy(app, "me:/apps/ringlet.app")
     assert r.returncode == 0, r
@@ -8957,8 +8973,9 @@ def app_comes(me, wait):
     me.says("stop ringlet; cp /apps/ringlet.app /apps/strange.app")
     r = me.run("run /apps/strange.app")
     assert r.returncode != 0 and b"this Flyback doesn't know the app strange.app" in r.stdout + r.stderr, r
-    me.says("rm /apps/strange.app /apps/ringlet.app; run ringlet; stop ringlet")
-    assert wait.log().count("comes from a file") == 1, "the file is gone, and still it starts"
+    me.says("rm /apps/strange.app /apps/ringlet.app")
+    r = me.run("run /apps/ringlet")
+    assert r.returncode != 0 and b"ringlet.app is missing" in r.stdout + r.stderr, r
 
 
 def disk_for_dos(me, folder):
@@ -10377,10 +10394,9 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh", "others"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
-elif {"autoexec", "classics", "story", "aside", "tools", "links"} & set(sys.argv[1:]):
-    subprocess.run([ROOT / "scripts/apps.sh", "commands"], check=True, stdout=subprocess.DEVNULL)
-if sys.argv[1:]:
-    subprocess.run([ROOT / "scripts/apps.sh", *LEFT], check=True, stdout=subprocess.DEVNULL)
+else:
+    commands = ["commands"] if {"autoexec", "classics", "story", "aside", "tools", "links"} & set(sys.argv[1:]) else []
+    subprocess.run([ROOT / "scripts/apps.sh", *LEFT, *commands], check=True, stdout=subprocess.DEVNULL)
 if "vectrex" in sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", "vectrex"], check=True, stdout=subprocess.DEVNULL)
 if not sys.argv[1:] or "https" in sys.argv[1:]:

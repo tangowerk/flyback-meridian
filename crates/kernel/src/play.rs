@@ -3,6 +3,8 @@
 //! The display sets the pace. For every vsync core 1 gets what is held and computes the next picture, so late that it is just ready in time
 //! (`flyback_emu::pace`). The machine stays in its room, where core 0 never goes: it only gets copies of what comes out.
 
+#[cfg(feature = "probe")]
+pub mod built_in;
 mod files;
 mod gifts;
 mod lace;
@@ -26,7 +28,6 @@ use flyback_emu::ahead::{Ahead, Off};
 use flyback_emu::answer::{Answer as Answered, Bytes, Facts, MOST_STATE, Report};
 use flyback_emu::ask::{self, Ask, Ran, Run};
 use flyback_emu::buttons::{self, BUTTONS, Bind, Held, Layer, Layout, Seen};
-use flyback_emu::desk::{Desk, Host};
 use flyback_emu::pace::{Clock, Drawn as Came, Pace, Passed};
 use flyback_emu::{self as emu, Book, DRIVES, Dialled, Drives, Input, JOURNAL, Roms, System, Told, Video, Wish, in_zip, is_zip};
 use flyback_games::{GameId, Inside, Load, OneOf, Slow, State, Stored};
@@ -184,7 +185,7 @@ struct Start {
     roms: Roms,
     /// What the game wrote to its disk.
     changes: Option<Vec<u8>>,
-    /// The file of the app, if it isn't built in.
+    /// The file of the app. `None`: only for the one that kernels for tests have in themselves.
     program: Option<Vec<u8>>,
     /// Behind its name.
     words: String,
@@ -222,46 +223,17 @@ fn tell(ask: &Ask) -> &'static [u8] {
     heap::tell(ask.len(), |out| ask.put(out))
 }
 
-/// A guest that is built in: all of them have a desk in their room.
+/// A guest without a file. Only kernels for tests have one.
 struct BuiltIn;
 
 impl cores::Work for BuiltIn {
+    #[cfg(feature = "probe")]
     fn work(told: &[u8], out: &mut Vec<u8>) {
-        desk().answer(told, &Here, out);
-    }
-}
-
-/// As a guest.
-fn desk() -> &'static mut Desk {
-    heap::own_root(|| Desk::new(emu::built_in)).expect("not a guest")
-}
-
-struct Here;
-
-impl Host for Here {
-    fn canvas(&self, side: usize, pixels: usize) -> Option<&'static mut [u32]> {
-        heap::canvas(side, pixels)
+        built_in::desk().answer(told, &built_in::Here, out);
     }
 
-    fn micros(&self) -> u64 {
-        time::micros()
-    }
-
-    fn used(&self) -> usize {
-        heap::used()
-    }
-
-    fn free(&self) -> usize {
-        heap::free()
-    }
-
-    fn crew(&self) -> &dyn emu::Crew {
-        &cores::Helpers
-    }
-
-    fn zone(&self) -> Option<emu::Zone> {
-        heap::zone()
-    }
+    #[cfg(not(feature = "probe"))]
+    fn work(_: &[u8], _: &mut Vec<u8>) {}
 }
 
 /// What a state is for.
@@ -392,12 +364,6 @@ impl Bench {
 /// Only disks that there are: others take these numbers for places in a list.
 fn known(inside: [Option<usize>; DRIVES], disks: usize) -> [Option<usize>; DRIVES] {
     inside.map(|disk| disk.filter(|n| *n < disks))
-}
-
-/// As a guest: lets the probe damage its answer.
-#[cfg(feature = "probe")]
-pub fn spoil(answer: &mut Vec<u8>) {
-    desk().spoil(answer);
 }
 
 /// A picture for the kernel to show.
@@ -535,7 +501,7 @@ struct Files {
     past: Past,
 }
 
-/// The file of an app that isn't built in: of those of `/apps/FOLDER.app` the one that counts.
+/// The file of an app: of those of `/apps/FOLDER.app` the one that counts.
 enum Program {
     /// Still to be looked for.
     New,
@@ -545,7 +511,7 @@ enum Program {
     Reads(OwnData, usize, Vec<u8>, Sha256),
     /// Whose is it?
     Asks(OwnData, Vec<u8>, Sum),
-    /// `None`: it is built in.
+    /// `None`: the kernel has it, see `BuiltIn`.
     There(Option<Loaded>),
 }
 
@@ -576,25 +542,18 @@ impl Program {
             Program::New => {
                 *self = match ready!(shelf.app(system.folder())) {
                     Ok(Some(file)) if file.fits.is_ok() => Program::Found(file.path, file.parts),
-                    Ok(Some(_)) if system.is_built_in() => {
-                        shelf.remark(system.folder()).inspect(|r| println!("{r}"));
-                        Program::There(None)
-                    }
+                    _ if system.is_built_in() => Program::There(None),
                     Ok(Some(file)) => {
                         let why = shelf.remark(system.folder()).or_else(|| file.fits.err().map(|e| e.to_string()));
                         return Poll::Ready(Err(why.unwrap_or_default()));
                     }
-                    _ if system.is_built_in() => Program::There(None),
                     _ => return Poll::Ready(Err(shelf.remark(system.folder()).unwrap_or_default())),
                 };
             }
             Program::Found(path, parts) => {
                 *self = match ready!(shelf.find(User::Play, path)) {
-                    Ok(_) if heap::for_files().is_empty() && !system.is_built_in() => return Poll::Ready(Err("this kernel has no guards, so it runs no apps from files".to_string())),
-                    Ok(_) if heap::for_files().is_empty() => {
-                        println!("{path}: this kernel has no guards, so the app that is built in runs");
-                        Program::There(None)
-                    }
+                    Ok(_) if heap::for_files().is_empty() && system.is_built_in() => Program::There(None),
+                    Ok(_) if heap::for_files().is_empty() => return Poll::Ready(Err("this kernel has no guards, so it runs no apps from files".to_string())),
                     Ok(found) => {
                         let (len, (at, own)) = (parts.program, parts.own);
                         if len + LARGEST > heap::kernel_free() {
@@ -1092,7 +1051,7 @@ struct Memory {
     /// Sum of the game's file.
     game: u64,
     own: Option<Own>,
-    /// `None`: its program is built in.
+    /// `None`: it has none, see `BuiltIn`.
     data: Option<OwnData>,
     /// For questions about what it may do.
     caller: Caller,

@@ -1141,7 +1141,7 @@ impl Shelf {
         }
     }
 
-    /// Whether it is built in, or there is a file with it.
+    /// Whether there is a file with it, or it needs none.
     pub fn has_app(&self, system: System) -> bool {
         system.is_built_in() || self.apps.has(system.folder())
     }

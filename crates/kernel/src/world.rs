@@ -422,7 +422,7 @@ impl Turn<'_> {
         Poll::Ready(Ok(ready!(self.shelf.app(app))?.map_or(Cow::Borrowed(path), |f| Cow::Owned(f.path))))
     }
 
-    /// The folder with the apps: those that are built in, and of all files of an app the one that counts.
+    /// The folder with the apps: those that start without a file of theirs, and of all files of an app the one that counts.
     fn list_apps(&mut self) -> Answer<Vec<Entry>> {
         let files = ready!(self.shelf.apps())?;
         // The folder comes with the first file.

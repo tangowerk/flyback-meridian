@@ -1,5 +1,5 @@
 //! A guest at work: understands what it is asked (`ask.rs`), does it with its machine and says what came of it (`answer.rs`). The same for one
-//! that is built in and for one from a file. It touches nothing but its own memory and what it is asked.
+//! from a file and for the one that kernels for tests have in themselves. It touches nothing but its own memory and what it is asked.
 
 use alloc::{string::ToString, vec, vec::Vec};
 use core::task::{Poll, ready};

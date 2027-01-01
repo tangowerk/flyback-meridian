@@ -15,7 +15,7 @@ fn is_one() -> bool {
     std::env::var_os("SYSTEM").is_some()
 }
 
-/// All but those that aren't built in and get their games in pieces: tests/neogeo.rs and tests/mac.rs have the same for them. And those that are no machines here.
+/// All but those that get their games in pieces: tests/neogeo.rs and tests/mac.rs have the same for them. And those that are no machines here.
 fn systems() -> impl Iterator<Item = System> {
     let only = std::env::var("SYSTEM").ok();
     System::ALL.iter().copied().filter(move |s| !matches!(s, System::NeoGeo | System::Mac | System::Meridian) && !s.is_text() && only.as_deref().is_none_or(|o| s.folder() == o))

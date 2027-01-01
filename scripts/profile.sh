@@ -1,15 +1,16 @@
 #!/bin/sh
 # Makes crates/kernel/profile and crates/apps/profile anew: how often each branch is taken, for the compiler of the kernel and of each app that computes much.
-# crates/emu-check/train is built as the kernel is, and runs as a program for Linux on ARM (qemu-aarch64, package qemu-user), once for what is in the kernel
-# and once for each of the apps. When, why and from what: crates/kernel/profile/README.md. Needs once:
+# crates/emu-check/train is built as the kernel is, and runs as a program for Linux on ARM (qemu-aarch64, package qemu-user), once for what the kernel does
+# with a guest and once for each of the apps. When, why and from what: crates/kernel/profile/README.md. Needs once:
 # rustup target add aarch64-unknown-linux-musl; rustup component add llvm-tools
 # --check makes nothing: it builds the same program without the profile and with it, and compares what all systems compute. Words behind it go to `train`.
 set -eu
 cd "$(dirname "$0")/.."
-# The apps with a profile (`busy` in scripts/apps.sh). `words NAME`: what `train` is to run for one, or for the kernel: all the others.
-apps="amiga c64 neogeo nes pc snes"
+# The apps with a profile (`busy` in scripts/apps.sh). `words NAME`: what `train` is to run for one, or for the kernel: all the others, and the player, for
+# the start screen has its music from the same code.
+apps="amiga c64 neogeo nes pc player snes"
 words() {
-    case $1 in amiga) echo Amiga/ ;; c64) echo C64/ ;; neogeo) echo NEOGEO/ ;; nes) echo NES/ ;; pc) echo PC/ ;; snes) echo SNES/ ;; kernel) for app in $apps; do echo "-$(words "$app")"; done ;; esac
+    case $1 in amiga) echo Amiga/ ;; c64) echo C64/ ;; neogeo) echo NEOGEO/ ;; nes) echo NES/ ;; pc) echo PC/ ;; player) echo PLAYER/ ;; snes) echo SNES/ ;; kernel) for app in $apps; do [ "$app" = player ] || echo "-$(words "$app")"; done ;; esac
 }
 folder() {
     if [ "$1" = kernel ]; then echo crates/kernel/profile; else echo "crates/apps/profile/$1"; fi
@@ -59,7 +60,8 @@ if [ "${1-}" = --check ]; then
         [ -z "$of" ] || cat "$raw/sums$of.txt" >> "$raw/with.txt"
     done
     sort "$raw/sums.txt" > "$raw/without.txt"
-    sort "$raw/with.txt" | diff "$raw/without.txt" - || { echo "with the profile it computes something else" >&2; exit 1; }
+    # The player is in there twice.
+    sort -u "$raw/with.txt" | diff "$raw/without.txt" - || { echo "with the profile it computes something else" >&2; exit 1; }
     echo "the same with the profile: $(wc -l < "$raw/sums.txt") programs"
     exit
 fi
@@ -74,18 +76,19 @@ for of in kernel $apps; do
     [ $of != kernel ] || train=$build/train-kernel
     LLVM_PROFILE_FILE="$raw/$of.profraw" qemu-aarch64 -cpu cortex-a72 "$train" $(words "$of") "$@"
     # As text, to take out what is only here: the program's own functions, which have the names of others in the kernel; and those of crates that never get a
-    # profile. What never ran, as most of the others', isn't in it anyway.
+    # profile. What never ran, as most of the others', isn't in it anyway. And for the kernel what only guests do: beside that nothing of its own would count.
     "$bin/llvm-profdata" merge --sparse --text -o "$raw/all.txt" "$raw/$of.profraw"
-    python3 - "$raw/all.txt" > "$raw/$of.txt" <<'PY'
+    python3 - "$raw/all.txt" $of > "$raw/$of.txt" <<'PY'
 import re, sys
 get = re.search(r"^ *(badline-core \|[^)]*)\)", open("scripts/rustc-names.sh").read(), re.M)[1].replace("-", "_").split(" | ")
 theirs = re.compile("|".join(f"_{len(name)}{name}" for name in get))
+guests = re.compile("12badline_core|11flyback_emu(?:6player|6viewer|7ringlet|4desk|6drives|6rewind)") if sys.argv[2] == "kernel" else None
 # Two lines about the file come first.
 head, functions = re.match(r"((?:[#:][^\n]*\n)*)(.*)", open(sys.argv[1]).read(), re.S).groups()
 print(head, end="")
 for f in functions.split("\n\n"):
     name = f.lstrip().split("\n")[0].split(";")[-1]
-    if theirs.search(name) and "7___rustc" not in name and "13flyback_train" not in name:
+    if theirs.search(name) and "7___rustc" not in name and "13flyback_train" not in name and not (guests and guests.search(name)):
         print(f, end="\n\n")
 PY
     mkdir -p "$(folder "$of")"
