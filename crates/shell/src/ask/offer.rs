@@ -78,6 +78,7 @@ impl Known {
             return self.place(&first);
         }
         match table::resolve(&mut words, true) {
+            Some(known) if known.name == "cp" && nested(&words).is_some() => Err(nested(&words).unwrap_or_default()),
             Some(known) => match known.take(words.split_off(1))?.0.iter().find(|f| known.is_rash(f.0)) {
                 // Before something is lost Flyback asks, whoever had the idea.
                 Some(rash) => Err(format!("{} without -{}, so that Flyback asks first", known.name, rash.0)),
@@ -106,6 +107,14 @@ impl Known {
     }
 }
 
+/// `cp -r /usb/NAME/music /music` makes /music/music. Each model falls for it.
+fn nested(words: &[Word]) -> Option<String> {
+    let names: Vec<&str> = words.iter().skip(1).filter(|w| !w.text.starts_with('-')).map(|w| w.text.trim_end_matches('/')).collect();
+    let [from, to] = names[..] else { return None };
+    let (top, last) = (to.strip_prefix('/')?, from.rsplit('/').next()?);
+    (from.contains('/') && from != to && !top.is_empty() && path::same(top, last)).then(|| format!("that makes {to}/{last}. To put it into the {to} that is there: cp -r {from} /"))
+}
+
 /// Its letters. A value or what another command says stands there as a sign that no word has.
 fn said(word: &syntax::Word) -> Word {
     let mut all = Word { text: String::new(), quoted: false };
@@ -130,14 +139,14 @@ mod tests {
         let about = About { sticks: ["SANDISK".into()].into(), tops: ["work".into()].into(), programs: ["ringlet".into()].into(), settings: ["volume".into()].into(), ..About::default() };
         let known = Known::new(&about);
         for line in [
-            "df", "rm -r /home/x", "tar -xf a.tar", "ls -lt /home", "dir", "cp -r /pictures /usb/SANDISK", "cp '/games/c64/A B.d64' /usb/sandisk/", "set volume 40", "volume = 40", "ringlet", "for f in *.d64; do echo \"$f\"; done", "ls /work | grep -i x > /tmp/a",
+            "df", "rm -r /home/x", "tar -xf a.tar", "ls -lt /home", "dir", "cp -r /pictures /usb/SANDISK", "cp -r /usb/SANDISK/games /", "cp -r /usb/SANDISK/games/* /games", "cp /usb/SANDISK/a.sid /music", "cp '/games/c64/A B.d64' /usb/sandisk/", "set volume 40", "volume = 40", "ringlet", "for f in *.d64; do echo \"$f\"; done", "ls /work | grep -i x > /tmp/a",
             "x=$(ls /games); echo $x", "/games/c64/a.d64", "sed 's/a/b/' x", "wifi join", "find / -name '*.d64'", "ls /usb", "ls /usb/*", "if [ -e /home/a ]; then cat /home/a; fi", "$x a",
         ] {
             assert_eq!(known.check(line), Ok(()), "{line}");
         }
         for (line, why) in [
             ("apt install x", "no such command"), ("ls --human", "options with one letter"), ("ls -Q", "there is no -Q"), ("cp a /usb/STICK", "are called SANDISK"), ("ls /mnt/usb", "no /mnt"), ("cat a > /Users/x", "no /Users"), ("sudo rm a", "only one user"),
-            ("for f in a; do nonsense; done", "no such command"), ("df | pbcopy", "no such command"), ("rm -rf /games", "without -f"), ("cp -f a b", "without -f"), ("unzip -o a", "without -o"), ("echo 'a", ""), ("", ""), ("a\nb", ""), ("ls \u{1b}[2J", ""), ("ls \u{202e}x", ""),
+            ("for f in a; do nonsense; done", "no such command"), ("df | pbcopy", "no such command"), ("rm -rf /games", "without -f"), ("cp -f a b", "without -f"), ("unzip -o a", "without -o"), ("cp -r /usb/SANDISK/games /games", "cp -r /usb/SANDISK/games /"), ("echo 'a", ""), ("", ""), ("a\nb", ""), ("ls \u{1b}[2J", ""), ("ls \u{202e}x", ""),
         ] {
             let said = known.check(line);
             assert!(said.as_ref().is_err_and(|s| s.contains(why)), "{line}: {said:?}");
