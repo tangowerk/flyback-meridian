@@ -270,7 +270,7 @@ fn from_a_terminal() {
     d.run("read name; read more; echo \"$more, $name\"");
     d.shell.paste_text("1 a\n2\tb\necho c\necho d\n");
     d.settle();
-    assert_eq!((d.last().lines().last(), &*d.typing()), (Some("2 b, 1 a"), "echo c\necho d"));
+    assert_eq!((d.last().lines().last(), d.typing()), (Some("2 b, 1 a"), "echo c\necho d"));
     d.press(ENTER);
     assert_eq!(d.last(), "c\nd");
     d.run("for i in $(seq 300); do read line; echo $line; done > /home/lines.txt");
