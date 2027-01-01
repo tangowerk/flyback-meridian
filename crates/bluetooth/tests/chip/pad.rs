@@ -66,6 +66,8 @@ pub struct Pad {
     /// A random one under which it calls now.
     pub other: Option<[u8; 6]>,
     pub trick: Trick,
+    /// So many links break before anything is heard on them.
+    pub breaks: u32,
     /// Keeps the key; without, it has forgotten us.
     pub bonded: bool,
     pub connected: bool,

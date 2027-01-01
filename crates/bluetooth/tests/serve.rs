@@ -127,6 +127,24 @@ fn a_device_that_has_forgotten_us_is_left_alone_for_a_while() {
     assert_eq!(h.line.0.borrow().got.iter().filter(|c| c.0 == 0x0C03).count(), 2);
 }
 
+/// With a bad radio link the first ones break after 70 ms. Each of them took 10 s: 5 until that was noticed, and 5 until the next one.
+#[test]
+fn links_that_break_at_once_are_made_again_at_once() {
+    for (breaks, most_s) in [(1, 1), (8, 3), (14, 10)] {
+        let mut h = House::with_pads(one(Trick::None));
+        h.pair();
+        opened(h.next());
+        h.line.0.borrow_mut().pads[0].breaks = breaks;
+        h.line.0.borrow_mut().lose(0);
+        assert!(matches!(h.next(), News::Closed { .. }));
+        let before = h.line.0.borrow().now;
+        opened(h.next());
+        let took = h.line.0.borrow().now - before;
+        assert!(took < most_s * 1_000_000, "{breaks} links: {took} us");
+        assert_eq!(h.line.0.borrow().pads[0].breaks, 0);
+    }
+}
+
 #[test]
 fn a_device_that_went_away_meanwhile() {
     let mut h = House::with_pads(one(Trick::None));

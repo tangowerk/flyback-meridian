@@ -239,7 +239,16 @@ impl Radio {
         self.command(LE_ENCRYPT_LINK, &with).await?;
         // Why not, its handle, and whether it is on; the second event has no such thing.
         let is = |code, data: &[u8]| matches!(code, ENCRYPTED | KEY_CHANGED) && data.get(1..3) == Some(&handle.to_le_bytes());
-        let is_on = self.await_event(PATIENCE_US, &is).await.is_some_and(|e| e[0] == 0 && e.get(3) != Some(&0));
+        let mut event = None;
+        self.wait(PATIENCE_US, &mut |r| {
+            event = r.event(&is);
+            event.is_some() || !r.is_linked(handle)
+        })
+        .await;
+        if event.is_none() && !self.is_linked(handle) {
+            return Err(Error::Gone);
+        }
+        let is_on = event.is_some_and(|e| e[0] == 0 && e.get(3) != Some(&0));
         self.links.iter_mut().filter(|l| l.handle == handle).for_each(|l| l.is_private = is_on);
         Ok(is_on)
     }

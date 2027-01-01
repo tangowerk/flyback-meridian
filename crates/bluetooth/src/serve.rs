@@ -17,6 +17,8 @@ const AGAIN_US: u64 = 10_000_000;
 const PATIENCE_US: u64 = 3_000_000;
 /// One that couldn't be connected isn't tried again before.
 const SULK_US: u64 = 5_000_000;
+/// But a link that breaks before it is used is a matter of the radio (0x3E: nothing was heard in its first 70 ms). So often it is tried again at once.
+const AT_ONCE: u8 = 10;
 /// It called and then didn't answer: those that are paired with a computer that is on go back to that one.
 pub(crate) const ELSEWHERE: &str = "it doesn't answer. Is it connected to another computer? Hold its small button until the light blinks fast, then choose it at once";
 /// Devices at once: as many as there are players, a keyboard and a mouse.
@@ -50,6 +52,8 @@ struct Servant {
     look: u64,
     /// Those that failed, and until when.
     sulks: Vec<(Peer, u64)>,
+    /// Links in a row that broke at once.
+    broken: u8,
 }
 
 /// Everything about the radio, from its start on. It never ends. Boxed, wire and flow: nothing here may depend on a type of the kernel's, or all of it
@@ -58,7 +62,7 @@ pub fn run(wire: Box<dyn Wire>, patch: Vec<u8>, address: [u8; 6], desk: Rc<RefCe
     let radio = Radio::new(wire, desk.clone());
     let mut backwards = address;
     backwards.reverse();
-    let mut servant = Servant { radio, us: Peer { random: false, classic: false, address: backwards }, ears: Ears::Closed, hears: false, look: 0, sulks: Vec::new() };
+    let mut servant = Servant { radio, us: Peer { random: false, classic: false, address: backwards }, ears: Ears::Closed, hears: false, look: 0, sulks: Vec::new(), broken: 0 };
     Box::pin(async move {
         loop {
             let Err(why) = servant.work(&patch, address).await;
@@ -174,8 +178,13 @@ impl Servant {
             }
             if let Some(bond) = self.known(&call) {
                 self.listen(Ears::Closed).await?;
-                if mild(self.greet(call.peer, &bond).await)?.is_err() {
-                    self.sulk(call.peer);
+                match mild(self.greet(call.peer, &bond).await)? {
+                    Ok(()) => self.broken = 0,
+                    Err(Error::Gone) if self.broken < AT_ONCE => self.broken += 1,
+                    Err(_) => {
+                        self.broken = 0;
+                        self.sulk(call.peer);
+                    }
                 }
             }
         }
