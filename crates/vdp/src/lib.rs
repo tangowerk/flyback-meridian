@@ -481,7 +481,8 @@ impl Vdp {
         if v & 0xC000 == 0x8000 {
             self.set_register(now, (v >> 8) as u8 & 0x1F, v as u8);
         } else {
-            self.half = true;
+            // What is still to be read ahead isn't any more: it would count this address up before its other half is there.
+            (self.half, self.wants) = (true, false);
         }
     }
 

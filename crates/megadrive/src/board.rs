@@ -528,6 +528,6 @@ mod tests {
     #[test]
     fn an_interrupt_is_asked_for_in_step_with_the_slow_clock() {
         let all: Vec<u64> = (0..20).map(|clock| asks(clock * MAIN) / MAIN).collect();
-        assert!(all.iter().enumerate().all(|(clock, n)| (9..19).contains(n) && (clock as u64 + n) % 10 == 0), "{all:?}");
+        assert!(all.iter().enumerate().all(|(clock, n)| (9..19).contains(n) && (clock as u64 + n).is_multiple_of(10)), "{all:?}");
     }
 }
