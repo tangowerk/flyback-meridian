@@ -1,9 +1,13 @@
 //! The shell in a made-up world, for the real `ssh` of this PC: `cargo run -p flyback-remote --example serve -- 2222 [LINE ...]`.
 //! `--fast` before the lines: without the pauses that show what happens between turns, for large files. `--crawl`: the same with a card that
 //! takes 32 KB in 20 ms, and says how much waits for it in here at most.
+//! `--net`: what is called answers at this PC, whatever its address is. With a made-up key in `FLYBACK_KEY` it says when that one is kept, and ends as soon as a piece of it can be seen anywhere.
 //! The lines are typed at the device first, e.g. `ssh pair`; whoever asks is let in. Prints the transcript when it changes with `-v`.
 #[path = "../../shell/tests/common/mod.rs"]
 mod common;
+#[allow(dead_code)]
+#[path = "../../shell/tests/common/sockets.rs"]
+mod sockets;
 
 use common::Fake;
 use flyback_home::{Playing, Setting, World};
@@ -129,16 +133,33 @@ impl Wire for Net<'_> {
     }
 }
 
+/// Where a piece of the key can be seen by somebody at the device.
+fn seen(key: &str, shell: &Shell, world: &Fake) -> Option<String> {
+    let has = |text: &str| [&key[..12], &key[key.len() / 2..][..12], &key[key.len() - 12..]].iter().any(|piece| text.contains(piece));
+    let t = shell.transcript();
+    if has(&common::whole(t, 80)) || has(&t.typing) || has(&format!("{t:?}")) {
+        return Some("on the screen".into());
+    }
+    // There it belongs, and nobody gets in.
+    world.nodes.iter().filter(|(path, _)| !path.starts_with("/system/stan")).find(|(_, node)| has(&String::from_utf8_lossy(&node.data))).map(|(path, _)| format!("in {path}"))
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let port: u16 = args.next().map_or(2222, |p| p.parse().expect("a port"));
     let mut args = args.peekable();
     let crawl = args.next_if_eq("--crawl").is_some();
+    let has_net = args.next_if_eq("--net").is_some();
+    let key = std::env::var("FLYBACK_KEY").ok();
     let fast = args.next_if_eq("--fast").is_some() || crawl;
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let (mut world, mut shell, mut remote) = (Fake::new(), Shell::new(Layout::German, "/"), Remote::default());
     world.door().ready = false;
+    if has_net {
+        world.net = Box::new(sockets::Sockets::default());
+    }
+    let mut is_kept = false;
     // As on a device: only a terminal that can show it has the line below the text.
     world.values.insert("status", Setting { value: 1, min: 0, max: 1, words: &["off", "on"] });
     world.playing = Some(Playing { title: "Three Voices".into(), paused: false, at: 30, all: 90 });
@@ -187,6 +208,16 @@ fn main() {
         }
         shell.turn(&mut world, remote.size().map_or(80, |s| s.0.min(80)));
         remote.log.drain(..).for_each(|l| eprintln!("{l}"));
+        if let Some(key) = &key {
+            if let Some(place) = seen(key, &shell, &world) {
+                eprintln!("the key is {place}");
+                std::process::exit(1);
+            }
+            if is_kept != (world.door().stan.key == *key) {
+                is_kept = !is_kept;
+                eprintln!("the key is {}", if is_kept { "kept" } else { "gone" });
+            }
+        }
         if world.door().ready && !shell.is_busy()
             && let Some(line) = lines.next()
         {
