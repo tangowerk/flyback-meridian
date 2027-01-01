@@ -93,7 +93,7 @@ fn every_command_is_asked_and_misused_in_the_same_way() {
 fn the_code_says_whose_fault_it_is() {
     let mut d = real(Settings::default(), "288p50");
     for line in [
-        "volume loud", "volume 101", "volume 1 2", "tick loud", "tick beep loud", "tick beep volume", "tick beep volume 101", "keyboard French", "set nothing", "set volume x", "set -p x", "mode nothing", "mode start nothing", "geometry nothing", "geometry x", "geometry x 2 y",
+        "volume loud", "volume 101", "volume 1 2", "tick loud", "tick beep loud", "tick beep volume", "tick beep volume 101", "keyboard Finnish", "set nothing", "set volume x", "set -p x", "mode nothing", "mode start nothing", "geometry nothing", "geometry x", "geometry x 2 y",
         "shape left x", "menu nothing", "sound nothing", "saver nothing", "overlay x", "columns 50", "zone x", "zone cet uk", "pwd x", "clear x", "rmdir", "pathchk", "realpath", "readlink", "type", "which", "unalias", "time", "seq x", "history x", "dd x", "cal x", "break x",
         "cat", "cp a", "sleep", "sleep x", "hostname a b", "reboot x", "ssh pair x y",
     ] {
@@ -123,7 +123,7 @@ fn what_it_says_can_be_typed() {
         // Sliders on the screen, and for everybody else the same line.
         assert_eq!(all.lines().next(), Some("volume 0--100--100"));
         let all = text(&mut d, "set");
-        assert!(all.contains("\nkeyboard German  # or US\n") && all.contains("\ntick tick volume 20 pitch 1200  # or off, beep or click\n") && all.contains("\nset saver intro after 10  # or off,"), "{all}");
+        assert!(all.contains("\nkeyboard German  # or US, British, French, Italian or Spanish\n") && all.contains("\ntick tick volume 20 pitch 1200  # or off, beep or click\n") && all.contains("\nset saver intro after 10  # or off,"), "{all}");
         assert_eq!(all.contains("\neffect tube curvature 50 lines 80 glow 50 mask 40 sharpness 40 light 50  # or off, "), mode == "720p50", "{all}");
         assert!(!all.contains("tick-") && !all.contains("saver-"), "{all}");
         for line in all.lines().chain(["zone", "zone +5:30", "zone"]) {
