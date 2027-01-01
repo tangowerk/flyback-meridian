@@ -6212,7 +6212,8 @@ def apps(qmp_path, wait, port):
             assert time.monotonic() < end, f"no {want}: {title!r} {rows} {beside} {foot}"
             time.sleep(0.1)
 
-    # The last menu of the bar has the apps.
+    # The last menu of the bar has the apps, once they are read.
+    assert wait(".app are missing"), "the apps aren't read"
     press("m", "@0.3", "l", "@0.3", "M", "o")
     assert wait("folder /music: 4 for "), "the songs aren't read"
     rows, _ = page("1/4")
@@ -8864,6 +8865,14 @@ def modems(server, qmp_path, wait, port):
                 said += some
             there.settimeout(60)
             screenshot(qmp_path, f"qemu-modems-{name.split('/')[0]}")
+            # The state that is written by itself after a minute doesn't end the call.
+            ask("keep|", "Ok(")
+            there.settimeout(4)
+            try:
+                assert there.recv(1000) != b"", "the state has ended the call"
+            except TimeoutError:
+                pass
+            there.settimeout(60)
             press("m6", "@1")
             # The game is over, and so is the call.
             assert there.recv(1000) == b"", "it isn't hung up"
