@@ -9209,6 +9209,11 @@ def test_slow_text():
         for line in ("tick|, value: 2", "tick-volume|, value: 60", "tick-pitch|, value: 2000"):
             name, value = line.split("|, ")
             ask(f"setting|{name}", f'Ok("Some(Setting {{ {value}')
+        # All in one line, in any order.
+        press(*typed("tick click pitch 800 volume 40"), ENTER, "@0.5")
+        for line in ("tick|, value: 3", "tick-volume|, value: 40", "tick-pitch|, value: 800"):
+            name, value = line.split("|, ")
+            ask(f"setting|{name}", f'Ok("Some(Setting {{ {value}')
 
     log = run("slow text", "keys", "ready", slow, ("-drive", f"if=sd,format=raw,file={SLOW_CARD}"))
     assert "PANIC" not in log and "EXCEPTION" not in log
