@@ -1,85 +1,78 @@
 @font-face { font-family: "Flyback Wide"; src: url(wide.woff2) format("woff2"); font-display: swap }
-@font-face { font-family: "Flyback Narrow"; src: url(narrow.woff2) format("woff2"); font-display: swap }
 :root {
-  --night: #0b0920; --deep: #141033; --line: #2e2760; --text: #e8e5f7; --soft: #a9a2cf;
-  --sun: #ffc35a; --moon: #8fd0ff; --grid: #ff6fd0;
-  color-scheme: dark;
+  color-scheme: light dark;
+  --ground: light-dark(#fbfbfd, #0f0f17); --row: light-dark(#f1f1f6, #17172280); --line: light-dark(#d6d6e0, #2f2f42);
+  --text: light-dark(#1b1b26, #e4e4ee); --soft: light-dark(#5b5b70, #a0a0b8); --link: light-dark(#2850b8, #8fb8ff);
 }
 * { box-sizing: border-box }
-html { scroll-behavior: smooth; -webkit-text-size-adjust: 100% }
-body { margin: 0; background: var(--night); color: var(--text); font: 1.0625rem/1.55 system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif }
-a { color: var(--moon); text-underline-offset: .2em }
-a:focus-visible, button:focus-visible { outline: 3px solid var(--sun); outline-offset: 3px }
+body { margin: 0 auto; max-width: 100rem; padding: 0 1.5rem; background: var(--ground); color: var(--text); font: 1rem/1.5 system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif; -webkit-text-size-adjust: 100% }
+a { color: var(--link); text-underline-offset: .2em }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px }
 [hidden] { display: none !important }
-.top, main, footer { max-width: 78rem; margin: 0 auto; padding: 0 1.5rem }
-.top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem 2rem; padding-block: 1.25rem; font: 1rem/1.5 "Flyback Wide", monospace }
-.top a { color: var(--text); text-decoration: none }
-.top a:hover { color: var(--sun) }
-.top nav { display: flex; gap: 2rem }
-h1, h2, h3 { font-family: "Flyback Wide", monospace; font-weight: 400; margin: 0; text-wrap: balance }
-h1 span { display: block }
-h1 { font-size: clamp(1.7rem, 3.1vw, 2.5rem); line-height: 1.35; color: var(--sun) }
-h2 { font-size: 2rem; line-height: 1.3; color: var(--sun) }
-h3 { font-size: 1.5rem; line-height: 1.3 }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 2rem; padding-block: 1.25rem; border-bottom: 1px solid var(--line) }
+.site { font: 1rem/1.5 "Flyback Wide", monospace; color: var(--text); text-decoration: none }
+nav { display: flex; gap: 1.5rem }
+h1 { font: 2rem/1.3 "Flyback Wide", monospace; margin: 2.5rem 0 0 }
+h2 { font-size: 1.375rem; line-height: 1.3; margin: 0 0 1rem }
+p { max-width: 50rem; margin: .75rem 0 }
+section { margin-top: 2.5rem }
 
-.hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 3.5rem; align-items: center; padding-block: 2.5rem 2rem }
-.hero p { max-width: 34rem; font-size: 1.1875rem }
-.jump { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 2rem }
-.jump a { padding: .6rem 1.1rem; border: 2px solid var(--moon); text-decoration: none; font: 1rem/1.5 "Flyback Wide", monospace }
-.jump a:hover { background: var(--moon); color: var(--night) }
-figure { margin: 0 }
-figcaption { margin-top: 1rem; color: var(--soft); min-height: 1.6em }
-figcaption strong { color: var(--text); font: 1rem/1.5 "Flyback Wide", monospace }
-.note { max-width: 46rem; margin: 0 0 1rem; color: var(--soft) }
+.kinds { display: flex; flex-wrap: wrap; margin-top: 1.5rem }
+.kinds button { font: inherit; padding: .4rem 1rem; margin-right: -1px; border: 1px solid var(--line); background: none; color: var(--text); cursor: pointer }
+.kinds button:hover { background: var(--row) }
+.kinds button[aria-pressed="true"] { background: var(--text); color: var(--ground); border-color: var(--text) }
 
-.tube { aspect-ratio: 4 / 3; background: #000; border-radius: 3.5% / 4.5%; overflow: hidden; position: relative }
+table { width: 100%; border-collapse: collapse; font-size: .9375rem; line-height: 1.45; font-variant-numeric: tabular-nums }
+th, td { text-align: left; vertical-align: middle; padding: .6rem .6rem; border-bottom: 1px solid var(--line) }
+thead th { padding-block: 0; background: var(--ground); position: sticky; top: 0; z-index: 1; box-shadow: inset 0 -2px var(--text); border: 0 }
+thead th:first-child { padding-left: 0 }
+thead button { all: unset; cursor: pointer; display: block; padding: .6rem 0; font-weight: 600; white-space: nowrap }
+thead button:focus-visible { outline: 2px solid var(--link) }
+thead button:hover { text-decoration: underline; text-underline-offset: .2em }
+[aria-sort="ascending"] button::after { content: " ↑" }
+[aria-sort="descending"] button::after { content: " ↓" }
+tbody tr:hover { background: var(--row) }
+tbody th { font-weight: 600; min-width: 16.5rem; padding-left: 0 }
+tbody th > * { vertical-align: middle }
+.tube { display: inline-block; position: relative; width: 6rem; aspect-ratio: 4 / 3; margin-right: .9rem; background: #000; border-radius: 3px; overflow: hidden }
 .tube img { position: absolute; inset: 0; width: 100%; height: 100% }
 .tube.tall img { left: 21.875%; width: 56.25% }
-.hero .tube { box-shadow: 0 0 0 .9rem #17132f, 0 0 0 1rem var(--line), 0 0 6rem #5b3fd055; margin: 1rem }
+.name { display: inline-block; max-width: calc(100% - 7.2rem) }
+.maker { display: block; font-weight: 400; color: var(--soft) }
+td[data-title="Year"], td[data-title="Type"], td[data-title="Status"], td[data-title="Accuracy"] { white-space: nowrap }
+td[data-title="Processor"] { min-width: 7.5rem }
+td[data-title="Picture"] { min-width: 9rem }
+td[data-title="Notes"] { min-width: 17rem; color: var(--soft) }
 
-main > section:not(.hero) { padding-block: 4.5rem 0 }
-.lead { max-width: 46rem; margin: 1rem 0 0 }
-.also { margin-top: 3rem }
-.larges { display: grid; gap: 3.5rem; margin-top: 2.5rem }
-.large { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2.5rem; align-items: center }
-.large h3 { font-size: 2rem }
-.large p { margin: .75rem 0 0; max-width: 36rem }
-.when { font: 1rem/1.5 "Flyback Narrow", monospace; color: var(--moon) }
-.when .fresh { margin: 0 0 0 .5rem; padding-block: 0 }
-.large .when { margin: 0 0 .25rem }
-.fresh { display: inline-block; margin-top: .6rem; padding: .15rem .6rem; background: var(--sun); color: var(--night); font: 1rem/1.5 "Flyback Narrow", monospace }
+dl { max-width: 50rem; margin: 1.5rem 0 0; font-size: .9375rem }
+dl div { display: grid; grid-template-columns: 7rem 1fr; gap: 1rem; padding: .2rem 0 }
+dt { font-weight: 600 }
+dd { margin: 0; color: var(--soft) }
+footer { margin-top: 3rem; padding-block: 1.25rem 2.5rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9375rem }
 
-dl { margin: 1.25rem 0 0 }
-dl div { display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: 1rem; padding: .4rem 0; border-top: 1px solid var(--line) }
-dt { color: var(--soft) }
-dd { margin: 0 }
-.exact { max-width: 60rem }
-.exact div { grid-template-columns: 19rem minmax(0, 1fr); padding: .8rem 0 }
-.exact dt { color: var(--text) }
-.exact dd { color: var(--soft) }
-
-.kinds { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 2rem }
-.kinds button { padding: .55rem 1rem; border: 2px solid var(--line); background: none; color: var(--text); font: 1rem/1.5 "Flyback Wide", monospace; cursor: pointer }
-.kinds button:hover { border-color: var(--moon) }
-.kinds button[aria-pressed="true"] { border-color: var(--sun); background: var(--sun); color: var(--night) }
-.part { margin: 3rem 0 1.25rem; color: var(--grid) }
-.smalls { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 2.75rem 2rem }
-.small h3 { font-size: 1rem; line-height: 1.5 }
-.small p { margin: .5rem 0 0; font-size: 1rem }
-.small .when { margin-top: 1rem }
-.small dl { margin-top: .9rem; font-size: .9375rem }
-.small dl div { grid-template-columns: 6.5rem minmax(0, 1fr); gap: .75rem; padding: .3rem 0 }
-footer { margin-top: 5rem; padding-block: 2rem 3rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9375rem }
-footer p { max-width: 46rem; margin: 0 }
-
-@media (max-width: 56rem) {
-  .hero, .large { grid-template-columns: minmax(0, 1fr); gap: 1.5rem }
-  .hero { padding-top: 1rem }
-  .exact div { grid-template-columns: minmax(0, 1fr); gap: .1rem }
+@media (max-width: 98rem) {
+  table { font-size: .875rem }
+  th, td { padding-inline: .4rem }
+  thead button { white-space: normal }
+  .tube { width: 4.5rem; margin-right: .6rem }
+  .name { max-width: calc(100% - 5.4rem) }
+  tbody th { min-width: 12.5rem }
+  td[data-title="Processor"] { min-width: 5.5rem }
+  td[data-title="Picture"] { min-width: 7.5rem }
+  td[data-title="Notes"] { min-width: 13rem }
 }
-@media (max-width: 30rem) {
-  .top, main, footer { padding-inline: 1rem }
-  .large h3, h2 { font-size: 1.5rem }
-  dl div { grid-template-columns: 6.5rem minmax(0, 1fr) }
+
+/* Too narrow for a table: each machine is a block. */
+@media (max-width: 74rem) {
+  table, tbody, tr, th, td { display: block }
+  thead { display: none }
+  tbody tr { padding: 1rem 0; border-bottom: 1px solid var(--line) }
+  tbody tr:hover { background: none }
+  th, td { border: 0; padding: .15rem 0 }
+  tbody th { padding-bottom: .6rem }
+  td { display: grid; grid-template-columns: 8rem 1fr; gap: .75rem }
+  td::before { content: attr(data-title); color: var(--soft) }
+  td[data-title="Notes"] { color: inherit }
+  td[data-title] { white-space: normal; min-width: 0 }
 }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+@media (max-width: 30rem) { body { padding: 0 1rem } }

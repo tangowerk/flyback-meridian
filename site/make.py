@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Builds the page of all machines: site/make.py DIR. Wants numpy, Pillow and fontTools with brotli."""
+"""Builds the page of all machines: site/make.py DIR [--text]. Wants numpy, Pillow and fontTools with brotli."""
 import concurrent.futures
 import html
 import os
 import pathlib
+import re
 import shutil
 import sys
 import tomllib
@@ -17,13 +18,14 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 REPO = "https://github.com/tangowerk/flyback-meridian"
 
-KINDS = {"console": "Consoles", "computer": "Computers", "arcade": "Arcade"}
+KINDS = {"console": "Console", "computer": "Computer", "arcade": "Arcade"}
 EXACT = {
-    "cycle": ("Cycle by cycle", "Processor, picture and sound meet at the moment they did in the real one."),
-    "dot": ("Cycles, and the picture by dots", "Processors, bus and sound go by cycles, the picture up to the dot where the beam is."),
-    "line": ("Line by line", "Each line is drawn at once when it begins. Less exact."),
-    "speed": ("At full, even speed", "Sold in many speeds, so no program expects one."),
+    "cycle": ("Cycle", "Processor, picture and sound run cycle by cycle."),
+    "dot": ("Cycle / dot", "Processors, bus and sound run cycle by cycle, the picture dot by dot. What the video chip fetches while it draws isn't timed."),
+    "line": ("Line", "The picture is drawn line by line."),
+    "speed": ("Speed", "Full, even speed. These machines were sold in many speeds, so cycles aren't counted."),
 }
+STATUS = {"next": "Planned", "wanted": "Candidate", "measure": "To be measured"}
 
 
 # ---- The letters: those of Flyback itself.
@@ -87,43 +89,53 @@ def esc(text):
     return html.escape(text, quote=True)
 
 
-def picture(m, lazy=True):
+def machine(m):
     tall = " tall" if m["draws"].get("portrait") else ""
-    lazy = ' loading="lazy"' if lazy else ""
-    return f'<div class="tube{tall}"><img src="machines/{m["id"]}.webp" alt="The scene as the {esc(m["name"])} could have drawn it" width="800" height="600"{lazy}></div>'
+    file = f'machines/{m["id"]}.webp'
+    image = f'<a class="tube{tall}" href="{file}"><img src="{file}" alt="Test picture with the limits of the {esc(m["name"])}" width="800" height="600" loading="lazy"></a>'
+    maker = f'<span class="maker">{esc(m["maker"])}</span>' if "maker" in m else ""
+    return f'<th scope="row">{image}<span class="name">{esc(m["name"])}{maker}</span></th>'
 
 
-def rows(pairs):
-    return "<dl>" + "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in pairs if v) + "</dl>"
+def cells(m, columns):
+    """A cell for each column: what it is called, what stands there, and what it is sorted by."""
+    out = machine(m)
+    for title, text, *key in columns:
+        key = f' data-key="{key[0]}"' if key else ""
+        out += f'<td data-title="{title}"{key}>{text if text.startswith("<") else esc(text or "–")}</td>'
+    return f'<tr id="{m["id"]}" data-kind="{m["kind"]}">{out}</tr>'
 
 
-def large(m):
-    fresh = '<span class="fresh">in the next release</span>' if m.get("fresh") else ""
-    facts = rows([("Processor", m["cpu"]), ("Picture", m["picture"]), ("Signal", m.get("hz")), ("Made", EXACT[m["exact"]][0]), ("Files", m["files"]), ("You bring", m["rom"]), ("Not yet", m.get("lacks"))])
-    return f'<article class="large" id="{m["id"]}">{picture(m)}<div class="text"><p class="when">{m["year"]} {esc(m["maker"])}</p><h3>{esc(m["name"])}</h3>{fresh}<p>{esc(m["line"])}</p>{facts}</div></article>'
+def supported(m):
+    note = m.get("note", "") + (f' Not supported: {m["lacks"][0].lower() + m["lacks"][1:] if m["lacks"][1:2].islower() else m["lacks"]}' if "lacks" in m else "")
+    status = "Next release" if m.get("fresh") else "Released"
+    return cells(m, [("Year", str(m["year"])), ("Type", KINDS[m["kind"]]), ("Status", status), ("Accuracy", EXACT[m["exact"]][0]), ("Processor", m["cpu"]), ("Picture", m["picture"]),
+                     ("Refresh", m.get("hz", "")), ("Files", m["files"]), ("ROMs needed", m["rom"]), ("Notes", note)])
 
 
-def small(m):
-    facts = rows([("Processor", m["cpu"]), ("Picture", m["picture"]), ("Here already", m.get("have")), ("To be made", m["new"])])
-    decided = ' <span class="fresh">decided</span>' if m["status"] == "next" else ""
-    return f'<article class="small" id="{m["id"]}" data-kind="{m["kind"]}">{picture(m)}<p class="when">{m["year"]}{decided}</p><h3>{esc(m["name"])}</h3><p>{esc(m["line"])}</p>{facts}</article>'
+def planned(m):
+    return cells(m, [("Year", str(m["year"])), ("Type", KINDS[m["kind"]]), ("Status", STATUS[m["status"]], list(STATUS).index(m["status"])), ("Processor", m["cpu"]), ("Picture", m["picture"]),
+                     ("Already there", m.get("have", "")), ("Missing", m["new"]), ("Notes", m.get("note", ""))])
+
+
+def table(name, machines, row):
+    """Sorted by year; the heads come from the first row."""
+    body = [row(m) for m in sorted(machines, key=lambda m: (m["year"], m["name"]))]
+    heads = ["Machine"] + re.findall(r'data-title="([^"]+)"', body[0])
+    head = "".join(f'<th scope="col"{" aria-sort=" + chr(34) + "ascending" + chr(34) if h == "Year" else ""}><button type="button">{h}</button></th>' for h in heads)
+    return f'<table id="{name}"><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>'
 
 
 def page(machines):
-    of = {s: sorted((m for m in machines if m["status"] == s), key=lambda m: (m["year"], m["name"])) for s in ("plays", "next", "wanted", "measure")}
-    waiting = of["next"] + of["wanted"] + of["measure"]
-    assert sum(map(len, of.values())) == len(machines)
-    shown = [m for i in ("amiga", "c64", "spectrum", "vectrex", "nes", "cga", "megadrive", "macplus", "atari2600", "atarivector") for m in machines if m["id"] == i]
+    plays = [m for m in machines if m["status"] == "plays"]
+    others = [m for m in machines if m["status"] in STATUS]
+    assert len(plays) + len(others) == len(machines)
     fill = {
         "REPO": REPO,
-        "PLAYS": str(len(of["plays"])),
-        "WAITS": str(len(waiting)),
-        "FIRST": shown[0]["id"],
-        "FIRST_NAME": esc(shown[0]["name"]),
-        "SHOWN": esc("|".join(f'{m["id"]}:{m["name"]}' for m in shown)),
-        "PLAYING": "".join(map(large, of["plays"])),
-        "WANTED": "".join(map(small, of["next"] + of["wanted"])),
-        "MEASURE": "".join(map(small, of["measure"])),
+        "PLAYS": str(len(plays)),
+        "OTHERS": str(len(others)),
+        "SUPPORTED": table("t-supported", plays, supported),
+        "PLANNED": table("t-planned", others, planned),
         "KINDS": '<button type="button" aria-pressed="true" data-kind="">All</button>' + "".join(f'<button type="button" aria-pressed="false" data-kind="{k}">{v}</button>' for k, v in KINDS.items()),
         "EXACT": "".join(f"<div><dt>{a}</dt><dd>{b}</dd></div>" for a, b in EXACT.values()),
     }
@@ -142,6 +154,11 @@ def main():
     out = pathlib.Path(sys.argv[1])
     (out / "machines").mkdir(parents=True, exist_ok=True)
     machines = tomllib.loads((HERE / "machines.toml").read_text())["machine"]
+    if "--text" in sys.argv:
+        # The pictures are there already.
+        shutil.copy(HERE / "style.css", out)
+        (out / "index.html").write_text(page(machines))
+        return
     # Both large ones before the others begin: they all take theirs from there.
     pictures.shrunk(4, 3)
     pictures.shrunk(3, 4, True)
@@ -149,7 +166,6 @@ def main():
         for job in [pool.submit(draw, m, out / f'machines/{m["id"]}.webp') for m in machines]:
             job.result()
     font("wide", "Flyback Wide", out / "wide.woff2", 8)
-    font("narrow", "Flyback Narrow", out / "narrow.woff2", 6)
     shutil.copy(HERE / "style.css", out)
     (out / "index.html").write_text(page(machines))
 

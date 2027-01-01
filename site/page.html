@@ -3,88 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>The machines of Flyback Meridian</title>
-<meta name="description" content="Every machine that Flyback Meridian plays on a tube today, and those that are to follow.">
-<link rel="preload" href="wide.woff2" as="font" type="font/woff2" crossorigin>
+<title>Machines – Flyback Meridian</title>
+<meta name="description" content="The machines that Flyback Meridian emulates on a Raspberry Pi 4, and those that it may emulate later.">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-<a class="name" href="{{REPO}}">Flyback Meridian</a>
-<nav><a href="{{REPO}}/releases">Download</a><a href="{{REPO}}">Source</a></nav>
+<header>
+<a class="site" href="{{REPO}}">Flyback Meridian</a>
+<nav><a href="{{REPO}}/blob/main/docs/games.md">Documentation</a><a href="{{REPO}}/releases">Releases</a></nav>
 </header>
 <main>
-<section class="hero">
-<div>
-<h1><span>{{PLAYS}} machines play.</span> <span>{{WAITS}} wait.</span></h1>
-<p>Flyback Meridian is an operating system for a Raspberry Pi 4 and a picture tube. These are the machines it plays today, and those from the seventies, eighties and nineties that belong on a tube as well.</p>
-<p class="jump"><a href="#plays">What plays</a><a href="#waits">What waits</a></p>
-</div>
-<figure>
-<div class="tube" id="show" data-shown="{{SHOWN}}"><img src="machines/{{FIRST}}.webp" alt="A ship flies over mountains towards a large moon" width="800" height="600"></div>
-<figcaption>One scene, as this machine draws it: <strong id="by">{{FIRST_NAME}}</strong></figcaption>
-</figure>
-</section>
-<p class="note">Every picture on this page is that same scene, made for this page and drawn by the rules of each machine: its dots, its colours, and how many of them may meet in one place. None of them is a screenshot.</p>
+<h1>Machines</h1>
+<p>Flyback Meridian is an operating system for the Raspberry Pi 4 and CRT displays. It emulates {{PLAYS}} machines. {{OTHERS}} more are listed below as possible later additions.</p>
+<div class="kinds" role="group" aria-label="Type of machine">{{KINDS}}</div>
 
-<section id="plays">
-<h2>They play</h2>
-<p class="lead">On a CRT the consoles and home computers have the signal that they had: the same lines, the same dots, the same number of pictures a second. All of them save their state every minute and go on where you stopped.</p>
-<div class="larges">{{PLAYING}}</div>
-<p class="lead also">Text adventures play, too: Zork I to III are on the card. <a href="{{REPO}}/blob/main/docs/games.md">How to play all of it</a></p>
+<section>
+<h2>Supported</h2>
+{{SUPPORTED}}
+<dl>
+{{EXACT}}
+</dl>
 </section>
 
-<section id="exact">
-<h2>How exact they are</h2>
-<p class="lead">Machines that were all alike are to be exact to the cycle. That is the aim for all of them, and where it isn't reached it says so.</p>
-<dl class="exact">{{EXACT}}</dl>
-</section>
-
-<section id="waits">
-<h2>They wait</h2>
-<p class="lead">A list of wishes, and no promise. Before each new machine comes a measurement: what a Raspberry Pi 4 can't do properly isn't made. Every emulator is written for Flyback, so each one brings the next one nearer, and <em>Here already</em> says what it would find.</p>
-<div class="kinds" role="group" aria-label="Show only">{{KINDS}}</div>
-<h3 class="part">Wanted</h3>
-<div class="smalls">{{WANTED}}</div>
-<h3 class="part">First to be measured</h3>
-<div class="smalls">{{MEASURE}}</div>
-</section>
-
-<section id="never">
-<h2>Not here</h2>
-<p class="lead"><strong>Nintendo 64, Dreamcast and later:</strong> too much for a Raspberry Pi 4, if it is to be right.</p>
-<p class="lead"><strong>Game Boy, Game Gear, Lynx and other handhelds:</strong> they had a screen of their own and never saw a tube. The one exception could be the Super Game Boy, the adapter that put a Game Boy on the TV set.</p>
-</section>
-
-<section class="last">
-<h2>Yours is missing?</h2>
-<p class="lead"><a href="{{REPO}}/issues">Say which, and why</a>. Whoever has the real machine and a tube beside it helps most.</p>
+<section>
+<h2>Not supported yet</h2>
+<p>This list is no promise and has no dates. <b>Planned</b>: decided. <b>Candidate</b>: suitable. <b>To be measured</b>: it isn't known whether a Raspberry Pi 4 is fast enough, or whether a 15 kHz display can show the picture.</p>
+{{PLANNED}}
+<p>Not considered: Nintendo 64, Dreamcast and later machines, which need more than a Raspberry Pi 4 has, and handhelds, which have a display of their own.</p>
 </section>
 </main>
 <footer>
-<p>Flyback Meridian is free software under the GPL 3.0. It brings no system ROMs and no games but free ones. The names of the machines belong to their owners, who have nothing to do with this project.</p>
+<p>The pictures are one test scene, drawn for this page within the resolution, palette and colour limits of each machine. They are not screenshots.</p>
+<p>System ROMs and commercial games are not included. Names of machines are trademarks of their owners. <a href="{{REPO}}/issues">Report an error</a></p>
 </footer>
 <script>
-const show = document.getElementById("show"), by = document.getElementById("by");
-const all = show.dataset.shown.split("|").map(s => s.split(":"));
-if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-  let at = 0;
-  setInterval(async () => {
-    if (document.hidden) return;
-    at = (at + 1) % all.length;
-    const next = new Image(800, 600);
-    next.src = `machines/${all[at][0]}.webp`;
-    next.alt = show.firstElementChild.alt;
-    try { await next.decode(); } catch { return; }
-    show.replaceChildren(next);
-    by.textContent = all[at][1];
-  }, 2600);
-}
-const kinds = document.querySelectorAll(".kinds button");
-kinds.forEach(b => b.addEventListener("click", () => {
-  kinds.forEach(k => k.setAttribute("aria-pressed", k === b));
-  document.querySelectorAll(".small").forEach(a => a.hidden = b.dataset.kind && a.dataset.kind !== b.dataset.kind);
-  document.querySelectorAll(".part").forEach(p => p.hidden = !p.nextElementSibling.querySelector(".small:not([hidden])"));
+const buttons = document.querySelectorAll(".kinds button");
+buttons.forEach(b => b.addEventListener("click", () => {
+  buttons.forEach(k => k.setAttribute("aria-pressed", k === b));
+  document.querySelectorAll("tbody tr").forEach(r => r.hidden = b.dataset.kind && r.dataset.kind !== b.dataset.kind);
+}));
+const key = (row, i) => { const c = row.cells[i]; return c.dataset.key ?? (i ? c : c.querySelector(".name").firstChild).textContent; };
+document.querySelectorAll("thead button").forEach(b => b.addEventListener("click", () => {
+  const head = b.parentElement, i = head.cellIndex, body = head.closest("table").tBodies[0];
+  const up = head.getAttribute("aria-sort") !== "ascending";
+  head.parentElement.querySelectorAll("th").forEach(h => h.removeAttribute("aria-sort"));
+  head.setAttribute("aria-sort", up ? "ascending" : "descending");
+  const order = new Intl.Collator("en", { numeric: true });
+  body.append(...[...body.rows].sort((a, c) => (up ? 1 : -1) * order.compare(key(a, i), key(c, i))));
 }));
 </script>
 </body>
