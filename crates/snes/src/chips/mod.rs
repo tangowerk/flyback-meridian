@@ -60,6 +60,11 @@ pub(crate) trait Partner: Keep + Send {
         false
     }
 
+    /// It took the ROM for itself (`true`) or gave it back: all pages of this kind are of the other one now. Quicker than asking for each.
+    fn takes_rom(&mut self) -> Option<bool> {
+        None
+    }
+
     /// Before all pages are asked for.
     fn settle(&mut self, cart: &Cart) {
         let _ = cart;

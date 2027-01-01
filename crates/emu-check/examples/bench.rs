@@ -20,6 +20,7 @@ fn main() {
     write("games/snes/plain.sfc", &snes::probe(false));
     write("games/snes/ground.sfc", &snes::ground());
     write("games/snes/second.sfc", &snes::second());
+    write("games/snes/drawn.sfc", &snes::drawn());
     // How long a button takes to be seen.
     write("games/c64/lag.prg", LAG);
     write("games/amiga/lag.adf", &amiga::lag());

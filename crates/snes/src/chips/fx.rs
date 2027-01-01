@@ -66,19 +66,19 @@ pub struct Fx {
     row_y: u8,
     dots: u8,
 
-    /// The console's memory map is another one while it has the ROM.
-    remap: bool,
+    /// What the console's memory map says: whether this has the ROM.
+    taken: bool,
 }
 kept!(Fx {
     time latch r flags from to next jumped bank rom_bank ram_bank config base fast mode cache_at cache there colour plot ahead ahead_at ram_until last row row_x row_y dots;
-    remap
+    taken
 });
 
 impl Fx {
     pub fn new() -> Fx {
         Fx {
             time: 0, latch: 0, r: [0; 16], flags: 0, from: 0, to: 0, next: 1, jumped: false, bank: 0, rom_bank: 0, ram_bank: 0, config: 0, base: 0, fast: false, mode: 0, cache_at: 0, cache: Box::new([0; 512]),
-            there: 0, colour: 0, plot: 0, ahead: 0, ahead_at: 0, ram_until: 0, last: 0, row: [0; 8], row_x: 0, row_y: 0, dots: 0, remap: true,
+            there: 0, colour: 0, plot: 0, ahead: 0, ahead_at: 0, ram_until: 0, last: 0, row: [0; 8], row_x: 0, row_y: 0, dots: 0, taken: false,
         }
     }
 
@@ -575,8 +575,13 @@ impl Partner for Fx {
         self.time < 1 << 50 && self.from < 16 && self.to < 16 && self.ahead_at < soon && self.ram_until < soon
     }
 
-    fn wants_map(&mut self) -> bool {
-        core::mem::take(&mut self.remap)
+    fn takes_rom(&mut self) -> Option<bool> {
+        let has = self.has(ROM);
+        (core::mem::replace(&mut self.taken, has) != has).then_some(has)
+    }
+
+    fn settle(&mut self, _: &Cart) {
+        self.taken = self.has(ROM);
     }
 
     fn calls(&self) -> bool {
@@ -620,7 +625,6 @@ impl Partner for Fx {
             }
             return;
         }
-        let was = self.has(ROM);
         match at & 0x3F {
             n @ 0..0x20 => {
                 let register = n as usize / 2;
@@ -650,7 +654,6 @@ impl Partner for Fx {
             0x2A | 0x3A => self.mode = value,
             _ => {}
         }
-        self.remap |= was != self.has(ROM);
     }
 
     fn look(&mut self, at: u32, _: bool, cart: &Cart) -> Option<u8> {
@@ -695,7 +698,6 @@ impl Partner for Fx {
             self.step(cart);
         }
         if self.flags & GO == 0 {
-            self.remap = true;
             self.time = self.time.max(until);
         }
     }

@@ -272,9 +272,22 @@ impl Board {
     fn chip_up(&mut self) {
         if let Some(partner) = &mut self.chips.partner {
             partner.run(self.now, &mut self.cart);
-            self.called = partner.calls();
-            if partner.wants_map() {
-                self.map();
+            self.follow_chip();
+        }
+    }
+
+    /// What it did may change what the console sees.
+    #[inline(always)]
+    fn follow_chip(&mut self) {
+        let Some(partner) = &mut self.chips.partner else { return };
+        self.called = partner.calls();
+        if partner.wants_map() {
+            return self.map();
+        }
+        if let Some(takes) = partner.takes_rom() {
+            let (from, to) = if takes { (Kind::Rom, Kind::Vectors) } else { (Kind::Vectors, Kind::Rom) };
+            for page in self.pages.iter_mut() {
+                page.kind = if page.kind == from { to } else { page.kind };
             }
         }
     }
@@ -292,10 +305,7 @@ impl Board {
         self.chip_up();
         if let Some(partner) = &mut self.chips.partner {
             partner.write(at, value, &mut self.cart);
-            self.called = partner.calls();
-            if partner.wants_map() {
-                self.map();
-            }
+            self.follow_chip();
         }
     }
 
