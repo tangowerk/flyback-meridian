@@ -38,6 +38,7 @@ mod expand;
 mod fetch;
 mod get;
 mod filters;
+mod fit;
 mod format;
 mod ftp;
 mod gemini;

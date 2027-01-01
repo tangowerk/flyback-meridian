@@ -649,7 +649,7 @@ impl Untaring<'_> {
                 Kind::Link => "link".into(),
                 Kind::Other => "device".into(),
             };
-            self.rows.push(if take.tells { format!("{size:>6}  {} {}  {shown}", text::date(time), text::clock(time)) } else { shown });
+            self.rows.push(if take.tells { crate::fit::member(self.ctx, &size, time, &shown) } else { shown });
             return Ok(());
         }
         let why = match (m.kind, &path) {

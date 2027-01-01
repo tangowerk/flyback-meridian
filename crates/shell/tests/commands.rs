@@ -39,7 +39,7 @@ fn folders() {
     assert_eq!(d.run("ls c64/*.crt"), "Hessian.crt (1.9k)");
     assert_eq!(d.run("ls *.x"), "ls: *.x: nothing fits in /games");
     assert_eq!(d.run("ls list.txt"), "list.txt (27)");
-    assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 22:00"));
+    assert!(d.run("ls -l").contains("list.txt      27  2026-12-27 22:00"));
     assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]");
     assert_eq!(d.run("mkdir \"Neue Töne\""), "");
     assert!(d.world.has("/games/Neue Töne"));
@@ -536,7 +536,7 @@ fn ls_l_is_sorted_by_what_it_shows() {
     assert_eq!(names(d.run("ls -l | sort time")), names(run(&mut d, "ls | sort time")));
     // Text as ever for all others: capitals first, and the same letters.
     assert_eq!(names(d.run("ls -l | sort")), "C.txt a.txt b.txt d.txt");
-    let shown = d.run("ls -l");
+    let shown = d.run("ls -l").replace("txt   900", "txt  900");
     assert_eq!(d.run("ls -l | cat"), shown);
     d.run("ls -l > /list");
     assert_eq!((d.run("cat /list"), d.run("ls -l | grep b.txt")), (shown.clone(), shown.lines().find(|l| l.starts_with("b.txt")).unwrap().to_string()));
@@ -1014,7 +1014,7 @@ fn zones() {
     assert_eq!(d.run("zone").lines().next(), Some("zone utc  # 00:00 UTC"));
     assert_eq!(d.run("zone cet"), "zone cet  # Central Europe, 01:00 CET");
     assert_eq!((d.run("date"), d.run("date +%z")), ("2026-12-28 01:00 CET".into(), "+0100".into()));
-    assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 23:00"));
+    assert!(d.run("ls -l").contains("list.txt      27  2026-12-27 23:00"));
     assert_eq!(d.run("zone -3:30; date"), "zone -3:30  # 20:30 UTC-3:30\n2026-12-27 20:30 UTC-3:30");
     // In a pipe only the words, with a person a choice.
     assert_eq!(d.run("zone | wc -l"), "1");

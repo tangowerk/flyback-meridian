@@ -1,7 +1,7 @@
 //! `wifi`: the network without a cable.
 
-use crate::work::{Ctx, Res, pause};
-use alloc::{format, string::String, vec::Vec};
+use crate::{fit::{self, Column}, work::{Ctx, Res, pause}};
+use alloc::{format, string::String, vec, vec::Vec};
 use flyback_home::{Tune, Wave, Wifi, wifi::{Kept, is_password}};
 
 /// The chip gets its firmware first.
@@ -52,7 +52,8 @@ pub async fn wifi(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
             if near.is_empty() {
                 return Err("wifi: there is no network around".into());
             }
-            return Ok(near.iter().map(|n| format!("{:7} {:13} {}", strength(n.strength), n.lock, n.name)).collect());
+            let full = near.iter().map(|n| format!("{:7} {:13} {}", strength(n.strength), n.lock, n.name)).collect();
+            return Ok(fit::table(ctx, full, &[Column::Left, Column::Left, Column::Name], 16, |i| vec![strength(near[i].strength).into(), near[i].lock.into(), near[i].name.clone()]));
         }
         ["join"] => {
             let name = choose(ctx).await?;

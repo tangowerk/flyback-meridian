@@ -2,7 +2,7 @@
 //! a button isn't enough.
 
 use crate::{
-    parse, path,
+    fit, parse, path,
     streams::Input,
     table::how_to,
     text,
@@ -58,7 +58,7 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
         if all.is_empty() {
             return Ok(crate::commands::say("Nothing is plugged in that could be formatted."));
         }
-        let mut lines = list(&all);
+        let mut lines: Vec<String> = list(&all).into_iter().flat_map(|l| fit::hanging(ctx, l, 3)).collect();
         lines.push(format!("format {} erases that one and makes it new. It asks before.", all[0].number));
         return Ok(crate::commands::say_all(lines));
     };

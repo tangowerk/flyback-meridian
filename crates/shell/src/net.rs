@@ -363,7 +363,9 @@ async fn ping(ctx: &Ctx, told: &Told, mut flags: Flags) -> Res<bool> {
                         let Some(began) = open.remove(&number) else { continue };
                         let time = at.saturating_sub(began);
                         (back, times) = (back + 1, (times.0.min(time), times.1 + time, times.2.max(time)));
-                        told.say(format!("{number}: {bytes} bytes from {from}, ttl {ttl}, {}", ms(time)));
+                        // How many bytes stands above already.
+                        let much = if ctx.width().is_some_and(|room| room < 60) { String::new() } else { format!("{bytes} bytes from ") };
+                        told.say(format!("{number}: {much}{from}, ttl {ttl}, {}", ms(time)));
                     }
                     News::Lost { from, number, why: w, .. } if open.remove(&number).is_some() => told.say(format!("{number}: {from} says: {}", why(w))),
                     _ => (),

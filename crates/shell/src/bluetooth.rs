@@ -1,7 +1,7 @@
 //! `bluetooth`: controllers, keyboards and mice without a cable.
 
-use crate::work::{Ctx, Res, pause};
-use alloc::{format, string::String, vec::Vec};
+use crate::{fit::{self, Column}, work::{Ctx, Res, pause}};
+use alloc::{format, string::String, vec, vec::Vec};
 use flyback_home::{Air, Seek};
 
 const SECONDS: u8 = 60;
@@ -45,9 +45,13 @@ pub async fn bluetooth(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
     }
     let (state, paired) = air(ctx, |a| (a.state.clone(), a.paired.iter().map(|p| (p.name.clone(), p.here, p.battery.clone())).collect::<Vec<_>>())).await;
     let mut said = Vec::from([format!("Bluetooth {}", if !state.is_empty() { &state } else if words.is_empty() { "is off" } else { "starts" })]);
-    said.extend(paired.iter().enumerate().map(|(i, (name, here, battery))| {
+    let full = paired.iter().enumerate().map(|(i, (name, here, battery))| {
         let battery = battery.as_ref().map_or(String::new(), |b| format!(", battery {b}"));
         format!("{}  {name}{}{battery}", i + 1, if *here { ", here" } else { "" })
+    });
+    said.extend(fit::table(ctx, full.collect(), &[Column::Right, Column::Name, Column::Left, Column::Extra(1)], 16, |i| {
+        let (name, here, battery) = paired[i].clone();
+        vec![format!("{}", i + 1), name, if here { "here".into() } else { String::new() }, battery.unwrap_or_default()]
     }));
     if paired.is_empty() {
         said.push("Nothing is paired. bluetooth pair does it".into());

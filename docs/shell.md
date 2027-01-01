@@ -87,7 +87,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 
 | | |
 |---|---|
-| `ls -l` | with size, date and time, saved states of games, too (`ls -l /c64/states`) |
+| `ls -l` | with size, date and time, saved states of games, too (`ls -l /c64/states`). On a screen of 40 columns the time of day stays away and long names are shortened in the middle, `The Great Gi…+9].d64`; so it is with all tables. Through a pipe, into a file and over SSH all of it goes |
 | `cat notes.txt` | shows a text |
 | `less notes.txt`, `ls -l \| less` | page by page, on the whole screen: Space goes on, `b` back, `/word` finds, `n` the next one, `q` ends it. The wheel works, too. `man cp` shows the help of a command like that |
 | `edit notes.txt` | writes one (UTF-8, up to 256 KB) in a frame below the line. Ctrl+S saves, and nothing else does; Ctrl+F finds, Ctrl+Z and Ctrl+Y go back and again, Ctrl+C, X and V copy, cut and paste what Shift marks, Escape leaves. While it saves, the new text is beside the old one until all of it is on the card. `vi` is there, too, on the whole screen; `:q` gives it back |

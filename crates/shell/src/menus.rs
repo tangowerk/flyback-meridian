@@ -2,6 +2,7 @@
 
 use crate::{
     commands::{Args, may_lose, none, say, say_all},
+    fit,
     path,
     streams::Input,
     table,
@@ -290,13 +291,14 @@ async fn option(ctx: &Ctx, all: bool, words: &[&str]) -> Res<Input> {
     };
     let whole = |i: usize| format!("{set} {MACHINE} {}  # {}{}", i + 1, machines[i], if machine == Some(i) { ", now" } else { "" });
     let Some((name, value)) = words.split_first() else {
-        return Ok(say_all(options.iter().map(line).chain((0..machines.len()).map(whole))));
+        // What it could be is why somebody looks.
+        return Ok(say_all(options.iter().map(line).chain((0..machines.len()).map(whole)).flat_map(|l| fit::hanging(ctx, l, 2)).collect::<Vec<_>>()));
     };
     // Some have two words.
     let value = value.join(" ");
     if !machines.is_empty() && name.eq_ignore_ascii_case(MACHINE) {
         if value.is_empty() {
-            return Ok(say_all((0..machines.len()).map(whole)));
+            return Ok(say_all((0..machines.len()).map(whole).flat_map(|l| fit::hanging(ctx, l, 2)).collect::<Vec<_>>()));
         }
         let at = value.parse::<usize>().ok().filter(|n| (1..=machines.len()).contains(n)).map_or_else(|| ctx.misused(format!("option: {MACHINE} is a number from 1 to {}", machines.len())), Ok)?;
         ctx.now(move |w| w.set_machine(at - 1)).await;
@@ -324,7 +326,7 @@ async fn button(ctx: &Ctx, all: bool, words: &[&str]) -> Res<Input> {
     match *words {
         [] => {
             let rows = BUTTONS.iter().map(|b| format!("{set} {} {}", b.0, now(b.0)));
-            return Ok(say_all(rows.chain([format!("# {}", there())])));
+            return Ok(say_all(rows.chain([format!("# {}", there())]).flat_map(|l| fit::hanging(ctx, l, 2)).collect::<Vec<_>>()));
         }
         ["reset"] => {
             ctx.now(move |w| w.set_pad(all, "")).await.map_err(|f| format!("button: {f}"))?;

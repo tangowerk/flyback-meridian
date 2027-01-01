@@ -81,13 +81,14 @@ impl Window {
     }
 }
 
-pub fn xxd(input: Input, flags: &Flags) -> Res<Input> {
+/// `room`: letters in a line, if somebody looks at it. With fewer than 68 it shows eight bytes in one.
+pub fn xxd(input: Input, flags: &Flags, room: Option<usize>) -> Res<Input> {
     let has = |c: char| flags.iter().any(|f| f.0 == c);
     let plain = has('p');
     if has('r') {
         return Ok(if plain { from_plain(input) } else { from_xxd(input) });
     }
-    let width = number("xxd", flags, 'c')?.unwrap_or(if plain { 30 } else { 16 }).clamp(1, 256) as usize;
+    let width = number("xxd", flags, 'c')?.unwrap_or(match room { Some(n) if plain => (n as u64 / 2).clamp(1, 30), Some(..68) => 8, _ if plain => 30, _ => 16 }).clamp(1, 256) as usize;
     let group = number("xxd", flags, 'g')?.map_or(2, |g| if g == 0 { width } else { g.min(256) as usize });
     let mut window = Window { skip: number("xxd", flags, 's')?.unwrap_or(0), most: number("xxd", flags, 'l')?.unwrap_or(u64::MAX) };
     let (large, mut at, mut rest) = (has('u'), window.skip, Vec::new());
@@ -221,7 +222,7 @@ impl Shape {
     }
 }
 
-pub fn od(input: Input, flags: &Flags) -> Res<Input> {
+pub fn od(input: Input, flags: &Flags, room: Option<usize>) -> Res<Input> {
     let mut shapes = Vec::new();
     for (c, typed) in flags {
         match c {
@@ -244,7 +245,9 @@ pub fn od(input: Input, flags: &Flags) -> Res<Input> {
         Some(b @ ("d" | "x" | "n")) => char::from(b.as_bytes()[0]),
         Some(other) => return Err(format!("od: -A {other} isn't d, o, x or n")),
     };
-    let width = number("od", flags, 'w')?.unwrap_or(16) as usize;
+    // The address, and behind the bytes their letters, if they are wanted.
+    let fits = |bytes: usize| 7 + bytes / block * wide + if shapes.iter().any(|s| s.letters) { bytes + 4 } else { 0 } <= room.unwrap_or(usize::MAX);
+    let width = number("od", flags, 'w')?.map_or_else(|| [16, 8, 4].into_iter().find(|n| *n >= block && fits(*n)).unwrap_or(block.max(4)), |w| w as usize);
     if width == 0 || width > 256 || !width.is_multiple_of(block) {
         return Err(format!("od: -w {width} doesn't fit"));
     }

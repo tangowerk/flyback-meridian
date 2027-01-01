@@ -3,6 +3,7 @@
 
 use crate::{
     commands::{none, say, say_all, setting_name},
+    fit,
     parse::Word,
     path,
     streams::{Fixed, Input},
@@ -58,8 +59,9 @@ fn others(now: Setting) -> String {
     }
 }
 
-/// How it is, as one would type it. One that is a number and nothing else has a slider.
-fn shown(world: &dyn World, name: &'static str) -> Option<Thing> {
+/// How it is, as one would type it. One that is a number and nothing else has a slider. In a list, which has to fit into `room` letters, what else it could
+/// be may lose its end.
+fn shown(world: &dyn World, name: &'static str, room: Option<usize>) -> Option<Thing> {
     let now = world.setting(name)?;
     let parts: Vec<_> = parts(world.settings(), name).filter_map(|(part, whole)| Some(format!(" {part} {}", value(world.setting(whole)?)))).collect();
     if now.words.is_empty() && parts.is_empty() {
@@ -67,7 +69,15 @@ fn shown(world: &dyn World, name: &'static str) -> Option<Thing> {
     }
     // The command of this name does something else with a word.
     let set = if table::find(name).is_some() { "set " } else { "" };
-    Some(Thing::Row(text::line(Ink::Normal, format!("{set}{name} {}{}  # or {}", value(now), parts.concat(), others(now))), None))
+    let line = format!("{set}{name} {}{}", value(now), parts.concat());
+    let more = format!("  # or {}", others(now));
+    let more = match room.map(|room| room.saturating_sub(line.chars().count())) {
+        // Less says nothing any more.
+        Some(..12) => String::new(),
+        Some(left) => fit::end(&more, left),
+        None => more,
+    };
+    Some(Thing::Row(text::line(Ink::Normal, line + &more), None))
 }
 
 /// With the first letter of a button or the arrows and Enter: they are where they are on all of them.
@@ -117,7 +127,7 @@ pub async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input
     let parts: Vec<_> = ctx.now(move |w| parts(w.settings(), name).collect()).await;
     let part = |word: &str| parts.iter().find(|p| path::same(p.0, word)).copied();
     if words.is_empty() {
-        return Ok(Fixed::of(ctx.now(move |w| shown(w, name)).await));
+        return Ok(Fixed::of(ctx.now(move |w| shown(w, name, None)).await));
     }
     if let [one] = words[..]
         && let Some((said, whole)) = part(one)
@@ -159,7 +169,8 @@ pub async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input
 
 /// `set`: all of them, one of them, or (`-p`) what is another way than Flyback came with, as lines for a script.
 pub async fn set(ctx: &Ctx, words: &[Word]) -> Res<Input> {
-    let all = |w: &dyn World| w.settings().iter().filter(|s| !is_part(w.settings(), s)).filter_map(|s| shown(w, s)).collect::<Vec<_>>();
+    let room = ctx.width();
+    let all = move |w: &dyn World| w.settings().iter().filter(|s| !is_part(w.settings(), s)).filter_map(|s| shown(w, s, room)).collect::<Vec<_>>();
     let Some((first, rest)) = words.split_first() else { return Ok(Fixed::of(ctx.now(move |w| all(w)).await)) };
     if first.text == "-p" && !first.quoted {
         if !rest.is_empty() {

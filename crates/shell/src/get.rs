@@ -9,6 +9,7 @@ use crate::{
     errand::{Favour, favour},
     board::Board,
     commands::{is_seen, none, piece, say_all},
+    fit::{self, Column},
     fetch, notes,
     parse::{Word, quote},
     path,
@@ -739,7 +740,12 @@ async fn by_words(ctx: &Ctx, told: &Told, source: &Source, words: &str, page: us
         return by_found(ctx, told, source, found, None).await;
     }
     let all = list.all.filter(|all| *all > (before + list.found.len()) as u64);
-    let mut lines: Vec<String> = list.found.iter().enumerate().map(|(i, f)| format!("{:>3}  {}  {}{}", before + i + 1, address(f, source), f.title, Some(about(f)).filter(|a| !a.is_empty()).map_or(String::new(), |a| format!(", {a}")))).collect();
+    let full = list.found.iter().enumerate().map(|(i, f)| format!("{:>3}  {}  {}{}", before + i + 1, address(f, source), f.title, Some(about(f)).filter(|a| !a.is_empty()).map_or(String::new(), |a| format!(", {a}")))).collect();
+    // The number is enough to load it.
+    let mut lines = fit::table(ctx, full, &[Column::Right, Column::Extra(2), Column::Name, Column::Extra(1)], 28, |i| {
+        let f = &list.found[i];
+        vec![format!("{}", before + i + 1), address(f, source), f.title.clone(), about(f)]
+    });
     if let Some(all) = all
         && is_seen(ctx)
     {
@@ -820,7 +826,9 @@ pub async fn get(ctx: &Ctx, flags: Flags, words: Vec<Word>) -> Res<Input> {
     }
     if words.is_empty() {
         if has('l') && nth.is_none() {
-            return Ok(say_all(all.iter().map(|s| if let Source::Own(own) = s { format!("{}  {}", own.name, own.place()) } else { format!("{}  {}", s.name(), s.title()) }).chain(bad)));
+            let named: Vec<[String; 2]> = all.iter().map(|s| if let Source::Own(own) = s { [own.name.clone(), own.place()] } else { [s.name().into(), s.title().into()] }).collect();
+            let lines = fit::table(ctx, named.iter().map(|n| n.join("  ")).collect(), &[Column::Left, Column::Words], 20, |i| named[i].to_vec());
+            return Ok(say_all(lines.into_iter().chain(bad)));
         }
         return Err(usage("which words?"));
     }

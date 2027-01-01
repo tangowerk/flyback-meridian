@@ -7,7 +7,7 @@ use crate::{
     awk::Source,
     grep::{Grep, How, MOST_AROUND},
     menus,
-    bytes, history, info, less, marks, more,
+    bytes, fit::{self, Column}, history, info, less, marks, more,
     pack::{self, Does, How as GzipHow, Make, Take},
     parse::{self, Word},
     path, program, rare,
@@ -379,8 +379,8 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             Ok(if args.has('d') { sums::decode(input, args.has('i')) } else { sums::encode(input, width) })
         }
         "strings" => bytes::strings(read_from(ctx, &args, input).await?, &args.flags),
-        "xxd" => bytes::xxd(read_from(ctx, &args, input).await?, &args.flags),
-        "od" => bytes::od(read_from(ctx, &args, input).await?, &args.flags),
+        "xxd" => bytes::xxd(read_from(ctx, &args, input).await?, &args.flags, ctx.width()),
+        "od" => bytes::od(read_from(ctx, &args, input).await?, &args.flags, ctx.width()),
         "yes" => Ok(bytes::yes(&args.texts())),
         "join" => {
             let mut both = each(ctx, &args, input, 2).await?.into_iter();
@@ -738,17 +738,24 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             args.at_most(1)?;
             let others = if args.words.is_empty() { others(ctx).await } else { Vec::new() };
             if others.is_empty() {
-                return Ok(say(room(ctx, ctx.whole(args.words.first().map_or("", |w| &w.text))).await?));
+                return Ok(say(room(ctx, ctx.whole(args.words.first().map_or("", |w| &w.text))).await?.join(" ")));
             }
-            let mut all = vec![format!("{}  /", room(ctx, "/".into()).await?)];
+            let mut all = vec![(room(ctx, "/".into()).await?, String::from("/"))];
+            let mut silent = Vec::new();
             for path in others {
                 // One that doesn't answer says nothing about the others.
-                all.push(match room(ctx, path.clone()).await {
-                    Ok(room) => format!("{room}  {}", path::shown(&path)),
-                    Err(why) => why,
-                });
+                match room(ctx, path.clone()).await {
+                    Ok(room) => all.push((room, path::shown(&path))),
+                    Err(why) => silent.push(why),
+                }
             }
-            Ok(say_all(all))
+            let full = all.iter().map(|(room, path)| format!("{}  {path}", room.join(" "))).collect();
+            let mut lines = fit::table(ctx, full, &[Column::Left, Column::Extra(1), Column::Name], 20, |i| {
+                let ([free, of], path) = all[i].clone();
+                vec![free, of, path]
+            });
+            lines.extend(silent);
+            Ok(say_all(lines))
         }
         "usb" => {
             args.at_most(0)?;
@@ -861,10 +868,14 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         }
         "open" => {
             let open = ctx.now(|w| w.opened()).await;
-            let programs: Vec<String> = ctx.port.borrow().rack.borrow().all.iter().rev().map(|o| format!("{}: {}, go {}", o.title, o.state(), o.number)).collect();
+            let programs: Vec<(String, String, String)> = ctx.port.borrow().rack.borrow().all.iter().rev().map(|o| (o.title.clone(), o.state().into(), format!("go {}", o.number))).collect();
             if open.is_empty() && programs.is_empty() {
                 return Ok(say("Nothing is open. run starts a game or an app."));
             }
+            let programs = fit::table(ctx, programs.iter().map(|(title, state, n)| format!("{title}: {state}, {n}")).collect(), &[Column::Name, Column::Extra(1), Column::Left], 16, |i| {
+                let (title, state, n) = programs[i].clone();
+                vec![title, state, n]
+            });
             let programs = programs.into_iter().map(|p| Thing::Row(text::line(Ink::Normal, p), None));
             Ok(Fixed::of(open.into_iter().map(|o| {
                 let entry = Entry { name: path::name(&o.folder).into(), kind: Kind::Folder, size: 0, time: 0 };
@@ -1284,7 +1295,7 @@ async fn ls(ctx: &Ctx, mut args: Args) -> Res<Input> {
         all.below(&title, &path, inside).map_err(named_ls)?;
     }
     if long {
-        all.long(ctx.columns.saturating_sub(26).max(12), ctx.now(|w| w.zone()).await);
+        all.long(ctx.width(), ctx.now(|w| w.zone()).await);
     }
     if long || deep || !sorted {
         return Ok(all.on());
@@ -1447,10 +1458,11 @@ async fn sticks(ctx: &Ctx) -> Vec<String> {
     ctx.now(|w| w.volumes()).await.into_iter().map(|v| v.name).filter(|n| !n.is_empty()).collect()
 }
 
-async fn room(ctx: &Ctx, path: String) -> Res<String> {
+/// What is free, and of how much.
+async fn room(ctx: &Ctx, path: String) -> Res<[String; 2]> {
     let p = path.clone();
     let room = ctx.world(move |w| w.room(&p)).await.map_err(|f| says(&path, &f))?;
-    Ok(format!("{}{} free of {}", if room.about { "about " } else { "" }, text::size(room.free), text::size(room.all)))
+    Ok([format!("{}{} free", if room.about { "about " } else { "" }, text::size(room.free)), format!("of {}", text::size(room.all))])
 }
 
 async fn usb(ctx: &Ctx) -> Res<Input> {
@@ -1459,18 +1471,21 @@ async fn usb(ctx: &Ctx) -> Res<Input> {
         return Ok(say("Nothing is plugged in."));
     }
     let sum: u32 = devices.iter().map(|d| d.milliamperes).sum();
-    let mut lines: Vec<String> = devices.into_iter().map(|d| {
+    let name = |d: &flyback_home::Device| if d.name.is_empty() { "(without a name)".into() } else { d.name.clone() };
+    let full = devices.iter().map(|d| {
         let takes = if d.milliamperes > 0 { format!(", up to {} mA", d.milliamperes) } else { String::new() };
-        format!("{}: {}{takes}", if d.name.is_empty() { "(without a name)" } else { &d.name }, d.speed)
+        format!("{}: {}{takes}", name(d), d.speed)
     }).collect();
+    let mut lines = fit::table(ctx, full, &[Column::Name, Column::Extra(2), Column::Extra(1)], 20, |i| vec![name(&devices[i]), devices[i].speed.into(), format!("{} mA", devices[i].milliamperes)]);
     if sum > most {
         lines.push(format!("Together they may take {sum} mA, the sockets deliver {most} mA: use a hub with a power supply."));
     }
-    lines.extend(volumes.into_iter().map(|v| {
-        let place = if v.name.is_empty() { v.device } else { path::shown(&path::join(STICKS, &v.name)) };
-        let why = if v.why.is_empty() { v.why } else { format!(": {}", v.why) };
-        format!("{place}  {} {}{why}", text::size(v.bytes), v.kind)
-    }));
+    let place = |v: &flyback_home::Volume| if v.name.is_empty() { v.device.clone() } else { path::shown(&path::join(STICKS, &v.name)) };
+    // Why one can't be used is for reading, not for a column.
+    let (good, bad): (Vec<_>, Vec<_>) = volumes.into_iter().partition(|v| v.why.is_empty());
+    let full = good.iter().map(|v| format!("{}  {} {}", place(v), text::size(v.bytes), v.kind)).collect();
+    lines.extend(fit::table(ctx, full, &[Column::Name, Column::Left, Column::Extra(1)], 20, |i| vec![place(&good[i]), text::size(good[i].bytes), good[i].kind.clone()]));
+    lines.extend(bad.iter().flat_map(|v| fit::hanging(ctx, format!("{}  {} {}: {}", place(v), text::size(v.bytes), v.kind, v.why), 2)));
     Ok(say_all(lines))
 }
 
@@ -1564,14 +1579,19 @@ async fn allow(ctx: &Ctx, words: &[&str]) -> Res<Input> {
         return Ok(say("No app wants the internet or your files."));
     }
     let width = all.iter().map(|a| &a.0).chain(openers.iter().map(|o| &o.1)).map(|a| a.chars().count() + 2).max().unwrap_or(0).max(10);
+    let most = ctx.width().unwrap_or(usize::MAX);
+    // What an app is asked for and the longest answer stand behind its name.
+    let width = width.min(most.saturating_sub(10 + 12)).max(10);
+    let asks = if most < width + 10 + 22 { "asks first" } else { "it asks the first time" };
+    let row = |app: String, what: &str, may: String| Thing::Row([text::span(Ink::Normal, format!("{:<width$}{what:<10}", fit::middle(&app, width - 2))), text::span(Ink::Dim, may)].into(), None);
     Ok(Fixed::of(all.into_iter().map(|(app, what, may)| {
         let may = match may {
             Some(true) => "yes",
             Some(false) => "no",
-            None => "it asks the first time",
+            None => asks,
         };
-        Thing::Row([text::span(Ink::Normal, format!("{app:<width$}{:<10}", what.word())), text::span(Ink::Dim, may)].into(), None)
-    }).chain(openers.into_iter().map(|(kind, app)| Thing::Row([text::span(Ink::Normal, format!("{app:<width$}{:<10}", "opens")), text::span(Ink::Dim, format!("{kind} links"))].into(), None)))))
+        row(app, what.word(), may.into())
+    }).chain(openers.into_iter().map(|(kind, app)| row(app, "opens", format!("{kind} links"))))))
 }
 
 /// The stick, the share or machine that a path belongs to, `None`: the card. Nothing can be renamed from one to the other.
@@ -2266,7 +2286,9 @@ async fn wc(ctx: &Ctx, args: Args, input: Option<Input>, last: bool) -> Res<Inpu
     let width = if lone { 1 } else if files.is_empty() { 7 } else { format!("{bytes}").len() };
     let row = |c: &streams::Count, name: &str| {
         let numbers: Vec<String> = c.numbers(&only).iter().map(|n| format!("{n:width$}")).collect();
-        format!("{}{}{name}", numbers.join(" "), if name.is_empty() { "" } else { " " })
+        let numbers = numbers.join(" ");
+        let name = fit::middle(name, ctx.width().map_or(usize::MAX, |room| room.saturating_sub(numbers.len() + 1).max(8)));
+        format!("{numbers}{}{name}", if name.is_empty() { "" } else { " " })
     };
     let said = only.is_empty() && last && ctx.screen;
     if files.is_empty() {
