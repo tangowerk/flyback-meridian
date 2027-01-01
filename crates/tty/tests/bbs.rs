@@ -1,7 +1,7 @@
 //! What isn't as in xterm: PCs, the C64, the Amiga; keys; telnet.
 use flyback_tty::{Held, Key, Kind, Terminal, telnet::Telnet};
 
-const NO: Held = Held { shift: false, ctrl: false, alt: false };
+const NO: Held = Held { shift: false, ctrl: false, alt: false, how: flyback_tty::How::Anew };
 const CTRL: Held = Held { ctrl: true, ..NO };
 const ALT: Held = Held { alt: true, ..NO };
 

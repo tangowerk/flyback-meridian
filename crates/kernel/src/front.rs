@@ -230,6 +230,9 @@ impl Front {
         if cfg!(feature = "test-keys") && let Some(why) = self.shell.take_complaint() {
             println!("shell: no: {why}");
         }
+        if cfg!(feature = "test-keys") {
+            osd.flyback.question = self.shell.question().filter(|_| free);
+        }
         if self.shell.take_ran() {
             (self.started, self.awake, self.used, self.intro) = (true, true, now, false);
         }

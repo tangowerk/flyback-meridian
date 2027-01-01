@@ -101,7 +101,8 @@ something, moves the file to where others like it are, and starts it if that was
 
 - `Told::Given { path, started }`: it is there now, and no longer in the app's folder.
 - `Told::Failed(why)`: the person said no, or Flyback doesn't know what to do with it. Then the file is still where it was, and the app may show it, keep it or remove it.
-- The answer may take minutes. If Flyback had to put the app away meanwhile, `Told::Given` still comes when it is back, with a `Wish::Give` whose `file` is empty; a no doesn't.
+- The answer may take minutes. Somebody may also go back to the app before it: the question waits in the shell, and once the app was in front for three minutes without an answer it hears
+  `Told::Failed`, and nobody is asked any more. If Flyback had to put the app away meanwhile, `Told::Given` still comes when it is back, with a `Wish::Give` whose `file` is empty; a no doesn't.
 - One file at a time, and until it is done the app's folder can't be changed. After one that stayed the next within 10 seconds fails without a question.
 - `Wish::Knows` tells the endings that Flyback puts away without asking for the machine: `Told::Knows(["crt", "d64", ...])`, for a page that wants to mark such links.
 
