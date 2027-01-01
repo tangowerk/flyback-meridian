@@ -97,6 +97,8 @@ pub struct Vdp {
     wants: bool,
     moves: Moves,
     copied: u8,
+    /// Both counters as they were when somebody wanted them to stand still.
+    still: u16,
     pal: bool,
     called: bool,
     line_called: bool,
@@ -144,7 +146,7 @@ impl Clone for Vdp {
 impl Keep for Vdp {
     fn keep(&mut self, k: &mut Keeper) {
         let Self {
-            vram, cram, vsram, regs, code, at, half, queue, first, waits, begun, ahead, is_ahead, wants, moves, copied, pal, called, line_called, too_many, hit, second, lines_left, line, began, slot, event, wide, scroll, fetched, shown,
+            vram, cram, vsram, regs, code, at, half, queue, first, waits, begun, ahead, is_ahead, wants, moves, copied, still, pal, called, line_called, too_many, hit, second, lines_left, line, began, slot, event, wide, scroll, fetched, shown,
             sprites, called_at, pictures, over_at, planes: _, colours: _, frame: _, wides: _, next: _,
         } = self;
         k.bytes(&mut vram[..]);
@@ -154,7 +156,7 @@ impl Keep for Vdp {
         }
         let mut kind = [Moves::Nothing, Moves::Bus, Moves::FillWaits, Moves::Fill, Moves::Copy].iter().position(|m| m == moves).unwrap_or(0) as u8;
         for part in [
-            &mut kind as &mut dyn Keep, cram, vsram, regs, code, at, half, first, waits, begun, ahead, is_ahead, wants, copied, pal, called, line_called, too_many, hit, second, lines_left, line, began, slot, event, wide, scroll, fetched, shown, sprites,
+            &mut kind as &mut dyn Keep, cram, vsram, regs, code, at, half, first, waits, begun, ahead, is_ahead, wants, copied, still, pal, called, line_called, too_many, hit, second, lines_left, line, began, slot, event, wide, scroll, fetched, shown, sprites,
             called_at, pictures, over_at,
         ] {
             part.keep(k);
@@ -168,7 +170,7 @@ impl Vdp {
     pub fn new(pal: bool) -> Self {
         // Behind the first line without a picture, so that the first picture is a whole one.
         let mut new = Self {
-            vram: memory::empty(), cram: [0; 64], vsram: [0; 40], regs: [0; 32], code: 0, at: 0, half: false, queue: [Word::default(); 4], first: 0, waits: 0, begun: false, ahead: 0, is_ahead: false, wants: false, moves: Moves::Nothing, copied: 0, pal,
+            vram: memory::empty(), cram: [0; 64], vsram: [0; 40], regs: [0; 32], code: 0, at: 0, half: false, queue: [Word::default(); 4], first: 0, waits: 0, begun: false, ahead: 0, is_ahead: false, wants: false, moves: Moves::Nothing, copied: 0, still: 0, pal,
             called: false, line_called: false, too_many: false, hit: false, second: false, lines_left: 0, line: 225, began: 0, slot: 0, event: 0, wide: false, scroll: [0; 2], fetched: 0, shown: -(LEFT as i16), sprites: sprites::Sprites::default(),
             called_at: 0, pictures: 0, over_at: 0, planes: [[0; 384]; 2], colours: [0; 192], frame: vec![0; WIDTH * HEIGHT], wides: [false; HEIGHT], next: 0,
         };
@@ -385,6 +387,9 @@ impl Vdp {
 
     /// How the processor sees where the beam is: down and across.
     pub fn counters(&mut self, now: u64) -> u16 {
+        if self.regs[0] & 2 != 0 {
+            return self.still;
+        }
         self.run(now);
         let kind = self.kind();
         let slot = kind.slot(now.saturating_sub(self.began) as u32);
@@ -415,7 +420,7 @@ impl Vdp {
         let blank = !self.is_on() || next >= self.height() && next + 1 < self.lines();
         let flags = [
             (self.waits == 0, QUEUE_EMPTY), (self.waits == 4, QUEUE_FULL), (self.called, CALLED), (self.too_many, TOO_MANY), (self.hit, HIT), (self.second, SECOND_FIELD), (blank, BLANK), (slot < kind.gap[0] || slot >= kind.gap[1], GAP),
-            (matches!(self.moves, Moves::Fill | Moves::Copy | Moves::Bus), MOVES), (self.pal, PAL),
+            (self.moves != Moves::Nothing, MOVES), (self.pal, PAL),
         ];
         flags.iter().filter(|(is, _)| *is).fold(0, |all, (_, bit)| all | bit)
     }
@@ -472,6 +477,9 @@ impl Vdp {
             return;
         }
         let slot = self.kind().slot(now.saturating_sub(self.began) as u32);
+        if i == 0 && old & 2 == 0 {
+            self.still = self.counters(now);
+        }
         match i {
             10 | 15 | 19..=23 => {}
             // What is behind everything, and whether anything is there, is seen at once.
