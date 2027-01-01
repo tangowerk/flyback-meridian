@@ -2057,6 +2057,10 @@ def world(again, qmp_path, wait, port):
     ask("read|/c64/disk/new.seq", 'Ok("4 \\"text')
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     ask("remove|/home/grüße.txt", 'Ok("done")')
+    if not again:
+        # The volume that was set above.
+        assert wait("autoexec: the settings are in it"), "a setting isn't in autoexec.sh"
+        ask("remove|/home/autoexec.sh", 'Ok("done")')
     ask("remove|/home", 'Ok("done")')
     ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | saves:Folder:0 | ')
     ask("room|/", 'Ok("Room { free: ')
@@ -3578,7 +3582,8 @@ def systems(again, qmp_path, wait, port):
     c64 = lambda what: until(what, lambda width, height, _: (width, height) == (384, 272) and sprite(qmp_path, "qemu-systems") == (168, 145))
     if again:
         ask("last|", 'Ok("(\\"One\\", \\"/games/probe/One.prb\\")")')
-        ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | probe:Folder:0 | ')
+        # The home came with the first setting.
+        ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | home:Folder:0 | probe:Folder:0 | ')
         ask("list|/c64", "Err(NotFound)")
         ask("start|/probe/states/last", 'Ok("done")')
         assert wait("goes on"), "didn't go on"
@@ -9831,7 +9836,8 @@ def test_kept():
         ask("set|volume|50", 'Ok("done")')
         assert wait("settings 2 saved", timeout=20), "not saved while a game runs"
         # The shell always wants the card for something else.
-        ask("folder|/home", 'Ok("done")')
+        # It came with the first setting, which was in there before the other kernel began.
+        ask("entry|/home/autoexec.sh", 'Ok("Entry')
         ask("pour|/home/long.bin|64|8", 'Ok("')
         ask("freeze|", 'Ok("done")')
         press = functools.partial(keys.press, "127.0.0.1", port=port)
@@ -10067,6 +10073,98 @@ def test_autoexec():
     start("the switch", "echo begun >> /home/times.txt\n", switch)
     start("switched off", game, off)
     assert has("home/times.txt") == b"begun\nbegun\n"
+
+
+MENU_PART_CARD = ROOT / "target/test-menu-part-card.img"
+
+
+def test_menu_part():
+    """What is set in the menu gets into its part of /home/autoexec.sh, comes back with the next start, also on a card without any settings, and
+    nobody's own lines change. In doubt the file stays as it is."""
+    fill_states(MENU_PART_CARD)
+    card = f"{MENU_PART_CARD}@@1048576"
+    has = lambda path: subprocess.run(["mtype", "-i", card, f"::{path}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    written, only_part = "autoexec: the settings are in it", "autoexec: has only the menu's settings"
+    begin, end = b"# --- settings from the menu ---", b"# --- end of the menu's settings ---"
+    # As another system writes it, with an end that no line has.
+    own = b"# mine: \xe4\r\nalias ll='ls -l'\r\n\r\necho begun >> /home/times.txt"
+
+    def put(data):
+        subprocess.run(["mmd", "-D", "s", "-i", card, "::home"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(data)
+            f.flush()
+            subprocess.run(["mcopy", "-o", "-i", card, f.name, "::home/autoexec.sh"], check=True)
+
+    def start(name, then):
+        def go(_, wait, port):
+            assert wait("address 10.0.2.15/24"), "no address from DHCP"
+            answered, ask = asker(wait, port)
+            then(wait, functools.partial(keys.press, "127.0.0.1", port=port), ask)
+            quiet(answered)
+        log = run(f"the menu's part, {name}", "keys", "ready", go, ("-drive", f"if=sd,format=raw,file={MENU_PART_CARD}", *device_tree(0, 1700000000)))
+        assert "PANIC" not in log and "EXCEPTION" not in log
+        check_card(MENU_PART_CARD, behind=True)
+        assert not has("home/autoexec.sh.new0~"), "something is left beside it"
+        return log, has("home/autoexec.sh")
+
+    def is_set(ask, volume):
+        ask("setting|volume", f'Ok("Some(Setting {{ value: {volume},')
+
+    def sets(wait, press, ask):
+        assert wait("autoexec: noted that it is over: Ok", timeout=60), "it doesn't run"
+        # Some seconds later nothing was written just because of the start.
+        time.sleep(5)
+        assert written not in wait.log() and " saved" not in wait.log(), "written without a change"
+        # A mode that has a place, the place of the picture on its page, and the volume.
+        press("=2c", "@0.5", "m1", "3o")
+        assert wait("mode 480i60 after"), "no other mode"
+        press("bb", "m2", "rrd", "b", "b", "---")
+        assert wait(written, timeout=30), "not written"
+
+    def same(volume, *begins):
+        def go(wait, press, ask):
+            assert wait(begins[0] if begins else "autoexec: noted that it is over: Ok", timeout=60), "it doesn't run"
+            time.sleep(5)
+            is_set(ask, volume)
+            assert written not in wait.log() and "it says the same" not in wait.log(), "written by the start"
+        return go
+
+    put(own)
+    _, file = start("set", sets)
+    lines = file.removesuffix(own).split(b"\r\n")
+    assert file.endswith(own) and lines[0] == begin and lines[-2:] == [end, b""] and b"\n" not in b"".join(lines), file
+    settings = [l for l in lines[1:-2] if not l.startswith(b"#")]
+    volume = next(int(l.split()[1]) for l in settings if l.startswith(b"volume "))
+    assert volume < 100 and b"geometry 480i60 x 2 y 1" in settings, settings
+
+    log, after = start("the next start", same(volume))
+    assert after == file and " saved" not in log, "the start changes something"
+
+    # Another card: all that is known is in the file.
+    for name in ("BEAM-A.CFG", "BEAM-B.CFG"):
+        subprocess.run(["mdel", "-i", card, f"::system/{name}"], stderr=subprocess.DEVNULL)
+        assert not has(f"system/{name}")
+    log, after = start("without the card's settings", same(volume))
+    assert after == file and " saved" in log, "not kept on the card"
+    assert has("home/times.txt") == b"begun\n" * 3, has("home/times.txt")
+
+    # With nothing else in it the start screen stays, and there is no note that could keep it from the next start.
+    put(file.removesuffix(own))
+    log, after = start("nothing but the part", same(volume, only_part))
+    assert after == file.removesuffix(own) and "noted that" not in log and not has("system/begun.txt")
+
+    # Half a part is nobody's to mend.
+    damaged = file.replace(end + b"\r\n", b"")
+    put(damaged)
+
+    def louder(wait, press, ask):
+        assert wait("autoexec: noted that it is over: Ok", timeout=60), "it doesn't run"
+        ask("set|volume|90", 'Ok("done")')
+        assert wait("autoexec: not written: ", timeout=30), "nothing is said"
+        is_set(ask, 90)
+    _, after = start("damaged", louder)
+    assert after == damaged, after
 
 
 NEWEST_CARD = ROOT / "target/test-newest-card.img"
@@ -10387,7 +10485,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_menu_part, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -10403,7 +10501,7 @@ make_key("test")
 os.environ["FLYBACK_UPDATE_PUB"] = str(ROOT / "target/test.pub")
 KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,short-trial", "fault": "fault-test", "keys": "test-keys,qemu-card", "home": "home-test", "systems": "test-keys,qemu-card,probe", "sticks": "test-keys,qemu-card,probe,usb-sim", "sticks-trial": "test-keys,qemu-card,usb-sim,short-trial"}
 # What single tests need, if it isn't all: building takes longer than most of them.
-NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
+NEEDS = {name: {"keys"} for name in ("autoexec", "menu_part", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring", "left")}
 NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "held", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record", "links")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}

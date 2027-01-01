@@ -11,7 +11,7 @@ use flyback_home::{PLACE, SHAPE, Zone};
 use flyback_proto::Mode;
 
 /// The commands of these names do something else, or say something.
-const COMMANDS: [&str; 3] = ["saver", "bluetooth", "wifi"];
+pub(crate) const COMMANDS: [&str; 3] = ["saver", "bluetooth", "wifi"];
 
 impl Knob {
     /// The setting that this one is a part of, and its word behind that: `tick` and `volume`.
@@ -35,7 +35,7 @@ impl Knob {
     }
 
     /// Its value as it is typed.
-    fn word(&self, settings: &Settings) -> String {
+    pub(crate) fn word(&self, settings: &Settings) -> String {
         let value = (self.get)(settings);
         self.words.get((value - self.min) as usize).map_or_else(|| format!("{value}"), |w| (*w).into())
     }
@@ -50,7 +50,7 @@ impl Settings {
     /// Everything that is another way than Flyback came with. `hdmi`: there is a picture for such a display; without one its settings can't be typed.
     pub fn lines(&self, hdmi: bool) -> Vec<String> {
         // Grows with the lines: some begin where the ones before have led.
-        let mut before = Self::default();
+        let mut before = self.standard();
         let mut all = Vec::new();
         for knob in KNOBS.iter().filter(|k| k.whole().is_none()) {
             let mut lines = Vec::new();
@@ -59,7 +59,7 @@ impl Settings {
                 let mut now = *self;
                 let others = Effect::ALL.into_iter().filter(|e| *e != self.effect);
                 for effect in others.chain([self.effect]) {
-                    let mut standard = Self::default();
+                    let mut standard = self.standard();
                     (now.effect, standard.effect) = (effect, effect);
                     let look = knob.line(&standard, &now).map_or(String::new(), |l| l["effect".len()..].into());
                     let is_last = effect == self.effect;

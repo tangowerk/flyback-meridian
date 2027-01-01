@@ -532,6 +532,11 @@ impl Fake {
         !self.waits.is_empty()
     }
 
+    /// A question that begins like this has no answer yet.
+    pub fn is_asked(&self, begins: &str) -> bool {
+        self.waits.values().any(|w| w.0.starts_with(begins))
+    }
+
     fn wait(&mut self, question: String) -> bool {
         self.asked += 1;
         let place = self.apart.and_then(|_| question.split("/usb/").nth(1)).and_then(|p| p.split_once('/')).map_or(String::new(), |p| p.0.to_string());
@@ -1237,7 +1242,7 @@ impl World for Fake {
     }
 
     fn setting(&self, name: &str) -> Option<Setting> {
-        self.real.as_ref().map_or_else(|| self.values.get(name).copied(), |r| r.0.settings.setting(name, !self.is_crt))
+        self.real.as_ref().map_or_else(|| self.values.get(name).copied(), |r| r.0.settings.setting(name, !self.is_crt || r.0.is_by_file()))
     }
 
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault> {
@@ -1246,7 +1251,7 @@ impl World for Fake {
             assert!((s.min..=s.max).contains(&value));
         }
         if let Some((menu, _)) = &mut self.real {
-            (flyback_menu::Knob::of(name).unwrap().set)(&mut menu.settings, value);
+            menu.change(0, |s| (flyback_menu::Knob::of(name).unwrap().set)(s, value));
             return Ok(());
         }
         let s = self.values.get_mut(name).ok_or(Fault::NotFound)?;
@@ -1323,7 +1328,7 @@ impl World for Fake {
 
     fn set_zone(&mut self, zone: Zone) {
         match &mut self.real {
-            Some((menu, _)) => menu.settings.zone = zone,
+            Some((menu, _)) => menu.change(0, |s| s.zone = zone),
             None => self.zone = zone,
         }
     }

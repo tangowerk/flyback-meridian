@@ -12,7 +12,7 @@ use crate::{
 };
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, vec::Vec};
 use core::{cell::RefCell, task::{Context, Poll}};
-use flyback_home::{Ink, World};
+use flyback_home::{Ink, World, places};
 
 /// So many may stand still: each has its memory, and nobody keeps more of them in mind.
 pub const MOST: usize = 4;
@@ -177,6 +177,13 @@ impl Shell {
     /// The file of an open text that isn't on the card yet.
     pub fn unsaved(&self) -> Option<String> {
         self.port.borrow().page.as_ref().and_then(|p| p.unsaved()).or_else(|| self.asides.all.iter().find_map(|a| a.unsaved.clone()))
+    }
+
+    /// Whether the file that runs with the start is open as a text, in front or aside: saving that would write over what comes there meanwhile.
+    pub fn edits_start(&self) -> bool {
+        // By the same name on a disk that is the home, too.
+        let is_it = |p: &Port| p.page.as_ref().is_some_and(|p| p.path.to_lowercase().ends_with(places::AUTOEXEC));
+        is_it(&self.port.borrow()) || self.asides.all.iter().any(|a| is_it(&a.port.borrow()))
     }
 
     /// Goes to one of its programs, or to the prompt, in one of the next turns. What is in front stands still.
