@@ -1,5 +1,5 @@
 The data of "Meridian comes home"
-A film of three minutes for Flyback, https://github.com/tangowerk/luneo-beam
+A film of three minutes for Flyback, https://github.com/tangowerk/flyback-meridian
 
   meridian.bin         land, city, ship, sky, music and course of the film,
                        packed as the app reads it

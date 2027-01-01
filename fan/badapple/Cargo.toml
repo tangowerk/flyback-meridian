@@ -4,7 +4,7 @@ description = "A shadow play in real time for the tube, a fan work based on Touh
 version = "0.1.1"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/tangowerk/luneo-beam"
+repository = "https://github.com/tangowerk/flyback-meridian"
 publish = false
 
 # A workspace of its own, built by scripts/apps.sh as anybody builds an app. See README.md for whose work this is based on.

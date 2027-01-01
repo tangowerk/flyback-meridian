@@ -6,7 +6,7 @@ every Unix, so it works in pipes, redirections and scripts like a command of the
 ## Hello in five minutes
 
 You need a PC with Linux, a C compiler for ARM, and `flyback`, the program in `flyback-tools-x86_64-linux.tar.gz` of the
-[release](https://github.com/tangowerk/luneo-beam/releases) (or `cargo run -p flyback-tool --` in Flyback's repository). The compiler is one package:
+[release](https://github.com/tangowerk/flyback-meridian/releases) (or `cargo run -p flyback-tool --` in Flyback's repository). The compiler is one package:
 [zig](https://ziglang.org/download/), which has a complete C compiler in it, or `gcc-aarch64-linux-gnu` (Debian, Ubuntu), `aarch64-linux-gnu-gcc` (Arch).
 
 ```sh

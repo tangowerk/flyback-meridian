@@ -15,7 +15,7 @@ cp target/apps/meridian.app "$dir/showcase/"
 cp LICENSE "$dir/showcase/LICENSE.txt"
 cat > "$dir/showcase/README.txt" <<'TEXT'
 Meridian comes home
-A film of three minutes, drawn by the graphics chip of a Raspberry Pi 4 while you see it. For Flyback, https://github.com/tangowerk/luneo-beam
+A film of three minutes, drawn by the graphics chip of a Raspberry Pi 4 while you see it. For Flyback, https://github.com/tangowerk/flyback-meridian
 
 It needs a Pi 4 with 2 GB or more, and 40 MB of room.
 

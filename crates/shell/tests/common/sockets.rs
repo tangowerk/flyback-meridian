@@ -14,6 +14,12 @@ pub fn sftp_server() -> Option<&'static str> {
     ["/usr/lib/ssh/sftp-server", "/usr/lib/openssh/sftp-server"].into_iter().find(|p| std::path::Path::new(p).exists())
 }
 
+/// Nothing is there yet. A turn of the shell is a millisecond for it, so this is what a server that gets no processor for a while has until the shell loses its
+/// patience: 50 us were 0.3 s where it waits for 3.
+fn calm() {
+    std::thread::sleep(std::time::Duration::from_micros(400));
+}
+
 /// A program at the other end, that speaks through its pipes.
 struct Program {
     child: Child,
@@ -133,7 +139,7 @@ impl Net for Sockets {
         if let Some(socket) = self.packets.get(&line.0) {
             let mut data = vec![0; 2000];
             let Ok((n, from)) = socket.recv_from(&mut data) else {
-                std::thread::sleep(std::time::Duration::from_micros(50));
+                calm();
                 return None;
             };
             data.truncate(n);
@@ -147,7 +153,7 @@ impl Net for Sockets {
                     p.most -= data.len();
                     return Some(News::Bytes(data, false));
                 }
-                Err(TryRecvError::Empty) => std::thread::sleep(std::time::Duration::from_micros(50)),
+                Err(TryRecvError::Empty) => calm(),
                 _ => *stage = Stage::Ended(None),
             }
             return None;
@@ -159,7 +165,7 @@ impl Net for Sockets {
         match socket.as_mut()?.read(&mut data) {
             Ok(0) => *stage = Stage::Ended(None),
             Ok(n) => return Some(News::Bytes(data[..n].to_vec(), false)),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(std::time::Duration::from_micros(50)),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => calm(),
             Err(e) => *stage = Stage::Failed(Fault::Other(e.to_string())),
         }
         None

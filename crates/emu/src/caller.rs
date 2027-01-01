@@ -14,7 +14,7 @@ const SILENT_MS: u32 = 20_000;
 /// So often an answer may lead to another address.
 const FOLLOWS: u8 = 5;
 /// Who asks: some of the servers want to know.
-const NAME: &str = concat!("flyback/", env!("CARGO_PKG_VERSION"), " (github.com/tangowerk/luneo-beam)");
+const NAME: &str = concat!("flyback/", env!("CARGO_PKG_VERSION"), " (github.com/tangowerk/flyback-meridian)");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
