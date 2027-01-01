@@ -1,23 +1,25 @@
 # Flyback Meridian
 
-**An operating system for the tube.**\
+**An operating system for your tube.**\
 One user, one app, every cycle.
 
 ![The start screen: a picture tube with its three rays and the name FLYBACK MERIDIAN before a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
 
-Flyback Meridian, short Flyback, is an operating system for the Raspberry Pi 4 and CRT displays. It is written in Rust and runs without Linux. It emulates consoles and home computers, and has a shell, a menu, apps and a network of its own.
+Flyback Meridian, short Flyback, is an operating system for the Raspberry Pi 4 and CRT displays. It is written in Rust and runs on the bare metal, without Linux. It emulates consoles and home computers, and has a shell, a menu, apps and a network of its own.
 
 Version 0.3, in early development. Up to 0.2.0 it was called Beam, or luneo-beam.
 
 ## Features
 
+- **Bare metal.** Kernel, drivers, emulators and apps are written from scratch, for speed and efficiency.
 - **Eight machines**, with emulators of our own: C64, Amiga 500, NES, Super Nintendo¹, Neo Geo, Vectrex, Macintosh Quadra and a 486 PC. [Table of all machines](https://tangowerk.github.io/flyback-meridian/), also those that may follow. [Games](docs/games.md)
 - **The original signal.** Over SCART, games have the lines and the refresh rate of their machine, for example 50.12 Hz for the C64.
 - **Cycle accuracy** for the C64, Amiga, NES and Vectrex. [How exact each machine is](docs/games.md)
 - **States and rewind.** Games save themselves every minute and continue where you stopped. Most can be rewound.
 - **A shell** with pipes, scripts and an editor, close to [POSIX](docs/posix.md). Everything is also in a menu, for a mouse, a controller or a remote. [Shell](docs/shell.md)
-- **Network:** SSH and SFTP, shares of a NAS, Wi-Fi¹, BBSes by modem, and [programs from the Internet Archive](docs/get.md). [Network](docs/network.md)
+- **Network:** SSH and SFTP, shares of a NAS (SMB/CIFS), Wi-Fi¹, BBSes by modem, and [programs from the Internet Archive](docs/get.md). [Network](docs/network.md)
 - **Apps** for music, web radio, pictures and weather, each in protected memory of its own. [Write one](docs/apps.md)
+- **A web browser.** flash is modern, fast and lightweight, with an engine of its own. It isn't in the card image yet: [source](https://github.com/tangowerk/luneo-flash)
 - **AI access.** An MCP server lets an AI on your PC see the screen and use the device. [MCP](docs/mcp.md)
 - **Safe updates.** They are signed, and the old version comes back if a new one doesn't start. [Updates](docs/updates.md)
 
@@ -30,9 +32,9 @@ Version 0.3, in early development. Up to 0.2.0 it was called Beam, or luneo-beam
 ## Requirements
 
 - Raspberry Pi 4 Model B with 2 GB or more, and an SD card. Other models don't work.
-- A CRT TV set with RGB over SCART and a [Pi2SCART](https://arcadeforge.net) HAT, or a display with HDMI.
+- A CRT TV set with RGB over SCART and a [Pi2SCART](https://arcadeforge.net) HAT, or a display with HDMI. Composite video for a CRT is planned.
 - A USB keyboard or a [controller](docs/controller.md).
-- System ROMs for the C64, Amiga, Neo Geo, Vectrex and Macintosh, and a DOS for the PC. They are not included. Commercial games aren't either.
+- Games, and for most machines their system ROMs; the PC needs a DOS. They are not included. [What goes where](docs/games.md#where-they-go)
 
 ## Install
 
@@ -51,7 +53,7 @@ More: [the manual](https://tangowerk.github.io/flyback-meridian/manual/welcome.h
 ## Known limits
 
 - HDMI, Wi-Fi and Bluetooth have had far less testing than SCART and Ethernet.
-- The program for the PC, `flyback`, is for Linux only.
+- The companion program for the PC, `flyback`, is for Linux only. Windows and macOS are planned.
 - It is made for a home network: anybody in it can read the device's log. [Safety](docs/network.md#safety)
 
 [All known limits](docs/limits.md)
@@ -71,4 +73,4 @@ scripts/sdcard.sh       # target/flyback.img, for an SD card
 
 ## License
 
-GPL-3.0-only. Parts of others and their licenses are in [docs/third-party.md](docs/third-party.md). The boot firmware and the firmware of the Bluetooth chip on the card aren't free software: they may only be used with a Raspberry Pi and with chips of that maker.
+GPL-3.0-only. Parts of others and their licenses are in [docs/third-party.md](docs/third-party.md). The boot firmware and the firmware of the radio chip (Bluetooth and Wi-Fi¹) on the card aren't free software: they may only be used with a Raspberry Pi and with chips of that maker.
