@@ -121,6 +121,19 @@ def main():
         text = subprocess.run([TOOL, "build", name], cwd=WORK, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
         said(words, text)
 
+    # Words, links and a file for Beam, in the window's way. G makes the file and gives it away.
+    reader = new("reader", (main_rs, (WORK / "ball" / main_rs).read_text(), (ROOT / "scripts/links_app.rs").read_text()), ("app.txt", "memory: 32", "uses: give colours\nopens: http https"))
+    shots = {}
+    for folder, args in (("none", []), ("one", ["https://a.example/"]), ("two", ["https://a.example/", "--tell", "5=https://b.example/"])):
+        subprocess.run(["cargo", "run", "--quiet", "--release", "--", *args, "--yes", "--press", "20=0a", "--shots", WORK / f"reader-{folder}", "10,60"], cwd=reader, check=True, stdin=subprocess.DEVNULL)
+        shots[folder] = (WORK / f"reader-{folder}/10.ppm").read_bytes()
+        given = reader / "target/card/games/c64/Example.d64"
+        assert given.stat().st_size == 174848 and not (reader / "target/card/home/apps/reader/load/Example.d64").exists()
+        given.unlink()
+    assert len(set(shots.values())) == 3
+    print("ok  words, words for one that is open, and a file handed over")
+    said("made 50 pictures", run(TOOL, "build", "reader"))
+
     # A program of 12 MB with 64 MB in use, as a browser has.
     big = new("big", ("app.txt", "memory: 32\n", ""), (main_rs, "        // The first option", "        let all: Vec<Vec<u8>> = (0..64 << 10).map(|i| alloc::vec![i as u8; 1000]).collect();\n        core::mem::forget(all);\n        assert!(core::hint::black_box(DATA)[5 << 20] == 0);\n        // The first option"),
               (main_rs, "beam_app::app!(Hello);", "static DATA: &[u8] = include_bytes!(\"../data.bin\");\nbeam_app::app!(Hello, stack = 16);"))
