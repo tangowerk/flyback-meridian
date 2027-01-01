@@ -1,0 +1,58 @@
+Plug in a stick or a disk with FAT16, FAT32 or exFAT. It becomes a folder with its name:
+
+```sh
+usb                 # what is plugged in
+ls /usb/HOLIDAY
+```
+
+Games on it are in the list if they are in folders such as `games/c64`.
+
+### Before you pull it out
+
+```sh
+eject HOLIDAY
+```
+
+It says when everything is stored. *USB disks* in the menu *Flyback* does the same.
+
+### Make one new
+
+```sh
+format              # which disks there are, with numbers
+format 1 exfat Holiday
+```
+
+!!! warning
+    This erases **all** of the disk. Flyback shows what is on it, asks twice, and you have to type its name.
+
+FAT32 is read by everything, but has no files of 4 GB and more. exFAT has them.
+
+### All games on a disk
+
+A large disk can be the home of Flyback. Games, ROMs, states, music and pictures are there then, and no longer on the card:
+
+```sh
+home /usb/T7
+```
+
+Flyback copies everything, compares every file and restarts. On the card all stays as it was, and `home card` goes back.
+
+![The home on the card, or on a USB disk: the same folders, once here and once there](draw:home)
+
+If the disk isn't plugged in at a start, Flyback waits for it for 8 seconds, and then takes the card for that time. States of the card and of the disk are never mixed.
+
+### Start without a card
+
+The system fits on a disk, too. `format 1 system T7` erases a disk and makes two partitions: a small one for the system and a large one for everything else. Then:
+
+```sh
+home /usb/T7
+bootdisk /usb/FLYBACK-SYS
+```
+
+Switch off, take the card out, and switch on again. [All about it](docs:storage.md#starting-without-a-card)
+
+### It isn't there
+
+- NTFS and ext4 can't be read. They are never touched.
+- All USB sockets of a Pi 4 together deliver 1.2 A. A disk that needs more wants a hub with a power supply.
