@@ -1,0 +1,15 @@
+# Known limits
+
+Flyback Meridian is young. It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. This is what doesn't work, and what was hardly tried.
+
+- Wi-Fi was only tried between two Raspberry Pis, not yet with a router. WPA3 alone doesn't work.
+- https works, for `curl`, `wget`, the weather, the radio and other apps, with rustls and ring. [What it doesn't promise](https.md#what-it-doesnt-promise).
+- HDMI had far less testing than SCART. Its effects and its sound were measured, but hardly seen and heard on a real display.
+- Shares were only tried with Samba and one NAS, not yet with Windows.
+- By Bluetooth an Xbox controller and Apple's keyboard, which is paired with a code, were tried. Others should work, too, also those with Low Energy, and mice; no real one was tried yet.
+- Of the controllers by cable or with a receiver few were tried with a real one: [the list](controller.md#which-ones-work).
+- Neo Geo cartridges with encrypted chips don't run. The Vectrex has no 3D glasses. The PC has no joystick: a controller presses keys there.
+- The program for the PC, `flyback`, is for Linux only.
+- Anybody in your network can read the device's log, and send a picture while it receives. [Use it at home](network.md#safety).
+
+[Games](games.md) says for each machine what it can't do yet, and how exact it is.
