@@ -207,6 +207,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-platter"
+version = "0.3.0"
+dependencies = [
+ "flyback-storage",
+]
+
+[[package]]
 name = "flyback-process"
 version = "0.3.0"
 
@@ -235,7 +242,9 @@ dependencies = [
  "flyback-modem",
  "flyback-package",
  "flyback-pictures",
+ "flyback-platter",
  "flyback-sftp",
+ "flyback-storage",
  "flyback-story",
  "flyback-systems",
  "flyback-term",
@@ -245,6 +254,15 @@ dependencies = [
  "flyback-zip",
  "miniz_oxide",
  "sha2",
+]
+
+[[package]]
+name = "flyback-storage"
+version = "0.3.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-files",
+ "flyback-home",
 ]
 
 [[package]]

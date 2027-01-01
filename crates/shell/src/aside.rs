@@ -427,10 +427,11 @@ impl Shell {
 
 /// Closes what a command has left behind.
 pub(crate) fn drop_lines(port: &RefCell<Port>, world: &mut dyn World) {
-    let (hung, ended) = {
+    let (hung, ended, disks) = {
         let mut port = port.borrow_mut();
-        (port.hung.take(), core::mem::take(&mut port.ended))
+        (port.hung.take(), core::mem::take(&mut port.ended), core::mem::take(&mut port.disks))
     };
+    disks.into_iter().for_each(|disk| _ = world.platter(disk, &flyback_home::BlockDeed::GiveBack));
     hung.into_iter().for_each(|line| world.net().close(line));
     ended.into_iter().for_each(|tool| world.end_tool(tool));
 }

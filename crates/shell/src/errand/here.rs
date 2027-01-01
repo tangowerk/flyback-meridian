@@ -21,7 +21,7 @@ use crate::{
 use alloc::{boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec::Vec};
 use core::{cell::RefCell, future::{Future, poll_fn}, mem::take, pin::Pin, task::Poll::{Pending, Ready}};
 use flyback_package::App;
-use flyback_home::{Answer, Cells, Fault, Gift, Given, Ipv4Addr, Kind, LineId, Link, Look, News as Line, SocketAddrV4, Way, World, is_outside, process::{self, Begin, End, News, Want, errno}};
+use flyback_home::{Answer, BlockDeed, Cells, Fault, Gift, Given, Ipv4Addr, Kind, LineId, Link, Look, News as Line, SocketAddrV4, Way, World, is_outside, process::{self, Begin, End, News, Want, errno}};
 
 /// So long nothing is said if nothing happens: whatever the other side wants.
 const LONGEST_US: u32 = 100_000;
@@ -87,7 +87,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
     })?;
     let talks = command == "ask" && (job.words.is_empty() || job.about.as_ref().is_some_and(|a| a.talks));
     let mut errand = Errand {
-        talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed,
+        talks, held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed, disk: None,
     };
     match errand.step().await? {
         Step::Began(begun) => {
@@ -221,6 +221,8 @@ struct Errand {
     time: u64,
     /// For `get -g`.
     handed: Option<Handed>,
+    /// The disk that it may write.
+    disk: Option<u32>,
 }
 
 impl Drop for Errand {
@@ -243,6 +245,7 @@ impl Drop for Errand {
         if self.state.escape {
             port.escape = None;
         }
+        port.disks.extend(self.disk.take());
     }
 }
 
@@ -565,6 +568,8 @@ impl Errand {
                 let yes = self.asks("Loaded", &words, &["Start", "Not now"]).await == Some(0);
                 granted(if yes { Box::pin(favour(&ctx, Favour::Launch(path))).await } else { Ok(()) })
             }
+            Ask::Favour(Favour::Takes(number, what)) => granted(Box::pin(self.takes(number, &what)).await),
+            Ask::Platters if self.leave.has_disks() => Reply::Platters(ctx.now(|w| w.platters()).await),
             // What they say goes back to it.
             Ask::Favour(Favour::See(line)) => Reply::Favour(Box::pin(crate::stan::see(&ctx, &line)).await),
             Ask::Favour(Favour::Offer(plan)) => {
@@ -667,6 +672,58 @@ impl Errand {
         answer
     }
 
+    /// Nobody changes a disk before a person has read which one, and has typed its name. All of that is the shell's own: the program only says what it means to do.
+    async fn takes(&mut self, number: u32, what: &str) -> Res<()> {
+        let ctx = self.ctx.clone();
+        if !ctx.screen || ctx.sure {
+            return Err(format!("{}: only a person can do that, not a script", self.name));
+        }
+        let Some(disk) = ctx.now(|w| w.platters()).await.into_iter().find(|d| d.number == number) else { return Err("it isn't there any more".into()) };
+        if !disk.locked.is_empty() {
+            return Err(disk.locked);
+        }
+        let names: Vec<&str> = disk.volumes.iter().map(|v| v.0.as_str()).collect();
+        let typed = crate::disks::called(&names, &disk.name);
+        let on_it = if names.is_empty() { String::new() } else { format!(", with {}", names.join(" and ")) };
+        let words = format!("{}, {}{on_it}. {}", disk.name, text::size(disk.blocks * 512), flyback_classic::text::clean(what));
+        const NOT: &str = "Nothing was changed.";
+        if self.asks("Change a disk", &words, &["Not now", "Go on"]).await != Some(1) {
+            return Err(NOT.into());
+        }
+        let question = format!("To do it type its name: {typed}");
+        let said = match self.cells.clone() {
+            None => {
+                ctx.out(Out::Lines(alloc::vec![text::line(flyback_home::Ink::Bright, question)]));
+                ctx.ask_line().await
+            }
+            Some(cells) => {
+                let call = ctx.port.borrow_mut().call.take();
+                let said = Board::over(&ctx, &cells).ask(&question, "", false).await;
+                ctx.port.borrow_mut().call = call;
+                ctx.out(Out::Cells(cells));
+                said.unwrap_or_default()
+            }
+        };
+        if !said.trim().eq_ignore_ascii_case(typed) {
+            return Err(format!("That isn't its name. {NOT}"));
+        }
+        // Somebody else may have got it while the questions stood there. Who begins in this moment has it alone.
+        let begun = ctx.now(move |w| match w.platters().into_iter().find(|d| d.number == number) {
+            None => Err("it isn't there any more".into()),
+            Some(d) if !d.locked.is_empty() => Err(d.locked),
+            Some(_) => match w.platter(number, &BlockDeed::Take) {
+                Ready(Err(why)) => Err(why.to_string()),
+                begun => Ok(begun.is_ready()),
+            },
+        }).await?;
+        // From now on it has to be given back, also if this is stopped.
+        self.disk = Some(number);
+        if begun {
+            return Ok(());
+        }
+        ctx.world(move |w| w.platter(number, &BlockDeed::Take)).await.map(drop).map_err(|why| why.to_string())
+    }
+
     async fn link_out(&mut self, address: &str) -> Res<()> {
         let ctx = self.ctx.clone();
         let found = links::Found::new(&ctx, address).await?;
@@ -762,6 +819,12 @@ impl Errand {
                     }
                     Reply::Input(some)
                 })
+            }
+            Ask::Platter(number, deed) if leave.has_disks() && (matches!(deed, BlockDeed::Read { .. }) || self.disk == Some(number)) => {
+                if deed == BlockDeed::GiveBack {
+                    self.disk = None;
+                }
+                asks(ctx, Ok(()), Reply::Bytes, move |w| w.platter(number, &deed).map_ok(Raw))
             }
             Ask::Steer(message) if leave.steers() => {
                 let (ctx, acts) = (ctx.clone(), self.name == "press");
@@ -883,7 +946,7 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
             shown
         }
         // `Errand::at_once`.
-        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) | Favour::Search(_) | Favour::Page(_) | Favour::Weigh(_) | Favour::Offer(_) => Ok(()),
+        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) | Favour::Search(_) | Favour::Page(_) | Favour::Weigh(_) | Favour::Offer(_) | Favour::Takes(..) => Ok(()),
     }
 }
 

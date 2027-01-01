@@ -79,6 +79,8 @@ pub struct Fake {
     pub net: Box<dyn Net>,
     /// Of whatever game runs.
     pub disks: Option<Disks>,
+    /// Disks with all their blocks, and whether somebody has one for himself.
+    pub platters: Vec<(Platter, Vec<u8>, bool)>,
     pub options: Vec<Choice>,
     pub for_all: Vec<Choice>,
     pub machines: (Vec<&'static str>, Option<usize>),
@@ -443,6 +445,7 @@ impl Fake {
             net: Box::new(NoNet),
             door: Door { ready: true, address: Some("192.0.2.17".into()), name: "beam".into(), host: Some("SHA256:device".into()), ..Door::default() },
             disks: None,
+            platters: Vec::new(),
             options: Vec::new(),
             for_all: Vec::new(),
             machines: (Vec::new(), None),
@@ -857,6 +860,27 @@ impl World for Fake {
     fn media(&self) -> Vec<Media> {
         let volume = |n: &String| Volume { name: n.clone(), device: self.maker.into(), kind: "FAT32".into(), bytes: 32 << 30, why: String::new() };
         self.sticks.iter().zip(4..).map(|(n, number)| Media { number, name: self.maker.into(), bytes: 32 << 30, protected: false, volumes: vec![volume(n)] }).collect()
+    }
+
+    fn platters(&mut self) -> Vec<Platter> {
+        let locked = |p: &(Platter, Vec<u8>, bool)| if p.2 { "somebody is changing it".into() } else { p.0.locked.clone() };
+        self.platters.iter().map(|p| Platter { locked: locked(p), ..p.0.clone() }).collect()
+    }
+
+    fn platter(&mut self, number: u32, deed: &BlockDeed) -> Answer<Vec<u8>> {
+        slowly!(self, "platter {number} {deed:?}");
+        let Some((about, data, taken)) = self.platters.iter_mut().find(|p| p.0.number == number) else { return Poll::Ready(Err(Fault::NotFound)) };
+        let is_there = |at: u64, count: u64| at.checked_add(count).is_some_and(|end| end <= about.blocks);
+        let mut read = Vec::new();
+        match deed {
+            BlockDeed::Read { at, count } if is_there(*at, *count as u64) => read = data[*at as usize * 512..][..*count as usize * 512].to_vec(),
+            BlockDeed::Take if about.locked.is_empty() => *taken = true,
+            BlockDeed::GiveBack => *taken = false,
+            BlockDeed::Write { at, data: new } if *taken && is_there(*at, new.len() as u64 / 512) => data[*at as usize * 512..][..new.len()].copy_from_slice(new),
+            BlockDeed::Store if *taken => (),
+            _ => return Poll::Ready(Err(Fault::ReadOnly)),
+        }
+        Poll::Ready(Ok(read))
     }
 
     fn is_from_usb(&self) -> bool {

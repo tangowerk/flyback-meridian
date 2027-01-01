@@ -17,7 +17,7 @@ use crate::{
 use alloc::{boxed::Box, format, collections::VecDeque, string::{String, ToString}, sync::Arc, task::Wake, vec::Vec};
 use core::{future::Future, mem::take, pin::{Pin, pin}, sync::atomic::{AtomicBool, Ordering::Relaxed}, task::{Context, Poll::{self, Pending, Ready}, Waker}};
 use flyback_home::{
-    Answer, Choice, Disks, Door, Entry, Fault, Guest, Ipv4Addr, LineId, Link, Net, News, Open, Picture, Room, Setting, SocketAddrV4, Stage, Way, World, Zone,
+    Answer, BlockDeed, Choice, Disks, Door, Entry, Fault, Guest, Ipv4Addr, LineId, Link, Net, News, Open, Picture, Platter, Room, Setting, SocketAddrV4, Stage, Way, World, Zone,
 };
 
 /// To the shell and back.
@@ -150,6 +150,14 @@ impl World for Remote<'_> {
 
     fn steer(&mut self, message: &[u8]) -> Answer<Vec<u8>> {
         self.some_time(Ask::Steer(Raw(message.into()))).map(|reply| if let Some(Reply::Bytes(said)) = reply { said.map(|s| s.0) } else { Err(lost()) })
+    }
+
+    fn platters(&mut self) -> Vec<Platter> {
+        if let Some(Reply::Platters(all)) = self.at_once(Ask::Platters) { all } else { Vec::new() }
+    }
+
+    fn platter(&mut self, number: u32, deed: &BlockDeed) -> Answer<Vec<u8>> {
+        self.some_time(Ask::Platter(number, deed.clone())).map(|reply| if let Some(Reply::Bytes(said)) = reply { said.map(|s| s.0) } else { Err(lost()) })
     }
 
     /// Only its folder is known here, and nobody asks for more.
@@ -364,6 +372,7 @@ fn begin(ctx: Ctx, job: Job, books: &'static [Book]) -> Going {
             "whois" => crate::query::whois(ctx, &flags, words),
             "screen" => crate::steer::screen(ctx, &flags, words).await,
             "press" => crate::steer::press(ctx, &flags, words).await,
+            "part" => crate::part::part(ctx, flags, words).await,
             "irc" => crate::irc::irc(ctx, flags, words).await,
             "news" => crate::news::news(ctx, flags, words).await,
             "gopher" | "gemini" => crate::gopher::gopher(ctx, command.unwrap_or_default(), flags, words).await,

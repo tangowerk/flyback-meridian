@@ -27,6 +27,18 @@ format -t exfat -n Holiday 1
 
 FAT32 is read by everything, but has no files of 4 GB and more. exFAT has them.
 
+### Partitions and copies {next}
+
+```sh
+part                                 # all disks, with what is on them
+part check 1:1                       # do its files and folders fit together?
+part copy 1 /net/nas/stick.img.gz    # a whole disk into a file
+part copy /net/nas/stick.img.gz 1    # and back
+part resize 1:1 20G                  # larger or smaller, the files stay
+```
+
+*Partitions* in the menu *Apps* has the same on the whole screen: Enter on a line says what can be done with it. Whatever changes a disk asks twice. [All about it](docs:storage.md#partitions-and-copies-of-whole-disks)
+
 ### All games on a disk
 
 A large disk can be the home of Flyback. Games, ROMs, states, music and pictures are there then, and no longer on the card:

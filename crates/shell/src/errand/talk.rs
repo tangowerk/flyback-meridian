@@ -2,7 +2,7 @@
 
 use super::{Favour, Plan, pack::{Bytes, Pack, Raw, enums, structs}};
 use alloc::{string::String, sync::Arc, vec::Vec};
-use flyback_home::{Cell, Cells, Entry, Fault, Ink, Letters, Line, Link, News, Photo, SocketAddrV4, Span, Stage, Way, Why, Zone};
+use flyback_home::{BlockDeed, Cell, Cells, Entry, Fault, Ink, Letters, Line, Link, News, Photo, Platter, SocketAddrV4, Span, Stage, Way, Why, Zone};
 use flyback_tty::{Held, How, Key, Mouse, MouseAct, MouseButton};
 
 /// Of a file, or for the network, at a time.
@@ -135,6 +135,10 @@ pub enum Ask {
     Favour(Favour),
     /// More of what comes through the pipe.
     Input,
+    /// The disks, for `part`.
+    Platters,
+    /// Blocks of one of them.
+    Platter(u32, BlockDeed),
     /// To the screen and the keys: a message of `flyback_control`. The answer is one, too.
     Steer(Raw),
 }
@@ -154,6 +158,7 @@ pub enum Reply {
     Sent(Option<u64>),
     /// With what there was to be seen, if it was for that.
     Favour(Result<String, String>),
+    Platters(Vec<Platter>),
     /// `None`: that was all.
     Input(Result<Option<Raw>, String>),
 }
@@ -234,18 +239,20 @@ structs! {
     Link { address, prefix, router, names, mac }
     Held { shift, ctrl, alt, how }
     Mouse { row, column, act, held }
+    Platter { number, name, blocks, volumes, locked }
 }
 enums! {
     Tell { 0 More(a); 1 Lines(a); 2 Status(a); 3 Question(a, b); 4 Cells(a); 5 Fault(a); 6 Code(a); 7 Bells(a); 8 Rescue(a, b); }
     Ask {
         0 Job(a); 1 List(a); 2 Entry(a); 3 Read { path, from, len }; 4 Write { path, from, data }; 5 MakeFolder(a); 6 Remove(a); 7 Rename(a, b); 8 Replace(a, b); 9 Settle(a); 10 Guest;
         11 Link; 12 Open(a); 13 Stage(a); 14 Turn { line, out, most }; 15 SendTo { line, to, data }; 16 Finish(a); 17 Close(a); 18 Favour(a); 19 Input; 20 Steer(a);
+        21 Platters; 22 Platter(a, b);
     }
     Reply {
-        0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a);
+        0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a); 13 Platters(a);
     }
     Step { 0 Works { us }; 1 Began(a); 2 Lines { rows, open }; 3 Bytes { data, open }; 4 Ends(a); }
-    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); 5 Offer(a); 6 See(a); 7 Check(a); 8 Weigh(a); 9 Search(a); 10 Page(a); }
+    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); 5 Offer(a); 6 See(a); 7 Check(a); 8 Weigh(a); 9 Search(a); 10 Page(a); 11 Takes(a, b); }
     Did { 0 Key(a, b); 1 Mouse(a); 2 Menu; }
     How { 0 Anew; 1 Held; 2 Perhaps; }
     Ink { 0 Shade; 1 Dim; 2 Normal; 3 Bright; }
@@ -260,6 +267,30 @@ enums! {
     Way { 0 Tcp(a); 1 Listen(a); 2 Udp(a); 3 Tls { to, host }; 4 Private { to, host }; 5 Trust { to, host }; }
     Stage { 0 Opening; 1 Open(a); 2 Ended(a); 3 Failed(a); }
     Why { 0 Hops; 1 NoHost; 2 NoPort; 3 Other(a, b); }
+}
+
+/// The blocks at once.
+impl Pack for BlockDeed {
+    fn put(&self, out: &mut Vec<u8>) {
+        match self {
+            BlockDeed::Read { at, count } => (0u8, *at, *count).put(out),
+            BlockDeed::Write { at, data } => (1u8, *at, Raw(data.clone())).put(out),
+            BlockDeed::Store => 2u8.put(out),
+            BlockDeed::Take => 3u8.put(out),
+            BlockDeed::GiveBack => 4u8.put(out),
+        }
+    }
+
+    fn get(from: &mut Bytes) -> Option<Self> {
+        Some(match u8::get(from)? {
+            0 => <(u64, u32)>::get(from).map(|(at, count)| BlockDeed::Read { at, count })?,
+            1 => <(u64, Raw)>::get(from).map(|(at, data)| BlockDeed::Write { at, data: data.0 })?,
+            2 => BlockDeed::Store,
+            // `Favour::Takes` is the way to that.
+            4 => BlockDeed::GiveBack,
+            _ => return None,
+        })
+    }
 }
 
 /// Its dots at once, as there are many.

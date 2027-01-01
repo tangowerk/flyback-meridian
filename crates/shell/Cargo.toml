@@ -16,8 +16,10 @@ flyback-files = { path = "../files" }
 flyback-games = { path = "../games" }
 flyback-home = { path = "../home" }
 flyback-modem = { path = "../modem" }
+flyback-platter = { path = "../platter" }
 flyback-pictures = { path = "../pictures" }
 flyback-sftp = { path = "../sftp" }
+flyback-storage = { path = "../storage" }
 flyback-story = { path = "../story" }
 flyback-systems = { path = "../systems" }
 flyback-term = { path = "../term" }

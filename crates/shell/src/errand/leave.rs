@@ -35,6 +35,8 @@ enum Kind {
     Own,
     /// And saves something where a person wants to have it. Its own code asks for the place, so that isn't known here.
     Saves,
+    /// Any file may be an image of a disk, and a new one goes where a person says.
+    Images,
     /// Brings and takes any file.
     Carries,
 }
@@ -81,6 +83,7 @@ impl Leave {
             "ftp" => (Kind::Carries, &[]),
             // Only for addresses with ftp://.
             "curl" | "wget" => (Kind::Carries, &[]),
+            "part" => (Kind::Images, &[]),
             "irc" => (Kind::Own, &[places::IRC]),
             "ask" => (Kind::Own, &[places::TALK]),
             STORY => (Kind::Own, &[crate::story::FOLDER]),
@@ -243,7 +246,7 @@ impl Leave {
             }
             Kind::Packs => self.gives && self.folder.is_empty() && called(path) || self.is_below(path) && (!is_kept(path) || is_kept(&self.folder)),
             Kind::Asks | Kind::Own => false,
-            Kind::Saves | Kind::Carries => !is_beams(path) && !reach::is_short(path) && !leads(path) && self.may_touch(path),
+            Kind::Saves | Kind::Carries | Kind::Images => !is_beams(path) && !reach::is_short(path) && !leads(path) && self.may_touch(path),
         }
     }
 
@@ -277,8 +280,8 @@ impl Leave {
         }
         let more = match self.kind {
             _ if matches!(deed, Deed::Look | Deed::Read) => return Fault::Other(format!("{} has no business there", self.command)),
-            Kind::Edits | Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries if starts(path) => "may not write there, as Flyback starts what is there",
-            Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries if is_kept(path) => "may not write there, as a game or an app keeps it",
+            Kind::Edits | Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries | Kind::Images if starts(path) => "may not write there, as Flyback starts what is there",
+            Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries | Kind::Images if is_kept(path) => "may not write there, as a game or an app keeps it",
             _ => return Fault::Other(format!("{} has no business there", self.command)),
         };
         Fault::Other(match self.kind {
@@ -298,6 +301,9 @@ impl Leave {
             (Kind::Edits | Kind::Patches, Deed::Look | Deed::Read) => true,
             (Kind::Edits, Deed::Folder) | (Kind::Asks, _) => false,
             (Kind::Packs, Deed::Look) => true,
+            (Kind::Images, Deed::Look | Deed::Read) => !is_beams(path),
+            (Kind::Images, Deed::Remove) => self.is_open(path) && made.has(path),
+            (Kind::Images, _) => deed == Deed::Write && self.is_open(path),
             // What a person keeps secret there is no business of an archive.
             (Kind::Packs, Deed::Read) => !is_beams(path) && (self.gives || self.is_named(|n| path::same(n, path)) || self.is_open(path)),
             (Kind::Packs, Deed::Folder) if !is_beams(path) && path::inside(&self.folder, path).is_some() => true,
@@ -357,7 +363,7 @@ impl Leave {
             },
             // And nobody else gets there: the key of the person would go with it.
             Way::Tcp(TO_TALK | TO_MODELS | TO_SEARCH) => false,
-            _ if matches!(self.kind, Kind::Edits | Kind::Patches | Kind::Packs) || self.command == STORY => false,
+            _ if matches!(self.kind, Kind::Edits | Kind::Patches | Kind::Packs | Kind::Images) || self.command == STORY => false,
             // Names of computers.
             Way::Udp(None) | Way::Tcp(_) => true,
             Way::Trust { .. } => matches!(self.command, "gopher" | "gemini"),
@@ -390,11 +396,17 @@ impl Leave {
             // The shell shows it and asks first.
             ("gopher" | "gemini" | "news" | "irc", Favour::Open(_)) => true,
             // They come from a stranger: what only looks like a line never gets there.
+            ("part", Favour::Takes(..)) => true,
             ("ask", Favour::See(line) | Favour::Check(line) | Favour::Weigh(line)) => crate::ask::is_line(line),
             ("ask", Favour::Search(words) | Favour::Page(words)) => self.searches && crate::ask::is_query(words),
             ("ask", Favour::Offer(plan)) => plan.lines.len() <= crate::ask::MOST_OFFERED && plan.lines.iter().all(|l| crate::ask::is_line(l)) && plan.file.as_ref().is_none_or(|(path, text)| crate::ask::is_file(path, text)),
             _ => false,
         }
+    }
+
+    /// It may see disks down to their blocks.
+    pub fn has_disks(&self) -> bool {
+        self.command == "part"
     }
 
     /// It may look at the screen, and wish for keys.
@@ -404,7 +416,7 @@ impl Leave {
 
     /// With the whole screen, and the keys.
     fn has_screen(&self) -> bool {
-        matches!(self.command, "gopher" | "gemini" | "news" | "irc" | "get" | STORY)
+        matches!(self.command, "gopher" | "gemini" | "news" | "irc" | "get" | "part" | STORY)
     }
 
     pub fn tell(&self, tell: &Tell) -> bool {
@@ -412,7 +424,7 @@ impl Leave {
             Tell::Cells(cells) => self.has_screen() || self.command == "art" && !cells.open,
             Tell::Rescue(..) => self.command == "ed",
             Tell::Bells(_) => self.command == STORY,
-            Tell::Question(..) => matches!(self.kind, Kind::Saves | Kind::Carries),
+            Tell::Question(..) => matches!(self.kind, Kind::Saves | Kind::Carries | Kind::Images),
             _ => true,
         }
     }
@@ -424,7 +436,7 @@ impl Leave {
             2 => self.command == STORY,
             _ => false,
         };
-        call && (!state.awake || self.command == "irc") && (!state.secret || self.command == "ftp") && (!state.reading || matches!(self.command, "ed" | "ftp" | "ask")) && (!state.escape || self.command == "ask")
+        call && (!state.awake || self.command == "irc") && (!state.secret || self.command == "ftp") && (!state.reading || matches!(self.command, "ed" | "ftp" | "ask")) && (!state.escape || matches!(self.command, "ask" | "part"))
             && (state.farewell.is_empty() && !state.has_read || self.command == "ed") && (state.failure.is_none() || matches!(self.command, "ftp" | "curl" | "wget"))
     }
 }

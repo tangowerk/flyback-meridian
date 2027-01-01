@@ -113,6 +113,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `ver` | which Flyback this is, when it was built, the file it was started from, and what Raspberry Pi |
 | `format -t fat32 -n HOLIDAY 1` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
 | `format -t system -n T7 1` | the same with two partitions: a small one that Flyback can start from, `/usb/FLYBACK-SYS`, and the rest as `/usb/T7` |
+| `part`, `part screen` | all disks with their partitions, and what can be done with them: `part check 1:1`, `part copy 1 /net/nas/stick.img.gz`, `part add`, `remove`, `format`, `name`, `resize`. [More](storage.md#partitions-and-copies-of-whole-disks) |
 | `home set /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home set card` goes back, `home` tells how it is |
 | `bootdisk /usb/STICK` | copies the system to a stick or disk with FAT32, so that Flyback starts from it without the card; it can be the home, too |
 | `mount -u kim //nas/music` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` or "Keep it" keeps it for the next start, `umount music` ends it |

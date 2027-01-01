@@ -673,6 +673,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-platter"
+version = "0.3.0"
+dependencies = [
+ "flyback-storage",
+]
+
+[[package]]
 name = "flyback-post"
 version = "0.3.0"
 
@@ -760,7 +767,9 @@ dependencies = [
  "flyback-modem",
  "flyback-package",
  "flyback-pictures",
+ "flyback-platter",
  "flyback-sftp",
+ "flyback-storage",
  "flyback-story",
  "flyback-systems",
  "flyback-term",
