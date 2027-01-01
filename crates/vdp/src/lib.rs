@@ -30,6 +30,9 @@ pub const HEIGHT: usize = 288;
 /// Dots to the left of the picture.
 pub const LEFT: usize = 13;
 
+/// Clocks until an interrupt that was just allowed gets to the processor.
+const LATE: u64 = 60;
+
 /// Bits of the status.
 const QUEUE_EMPTY: u16 = 0x200;
 const QUEUE_FULL: u16 = 0x100;
@@ -99,6 +102,9 @@ pub struct Vdp {
     copied: u8,
     /// Both counters as they were when somebody wanted them to stand still.
     still: u16,
+    /// Until when the level of its interrupts is still this one.
+    late: u64,
+    level_before: u8,
     pal: bool,
     called: bool,
     line_called: bool,
@@ -146,7 +152,7 @@ impl Clone for Vdp {
 impl Keep for Vdp {
     fn keep(&mut self, k: &mut Keeper) {
         let Self {
-            vram, cram, vsram, regs, code, at, half, queue, first, waits, begun, ahead, is_ahead, wants, moves, copied, still, pal, called, line_called, too_many, hit, second, lines_left, line, began, slot, event, wide, scroll, fetched, shown,
+            vram, cram, vsram, regs, code, at, half, queue, first, waits, begun, ahead, is_ahead, wants, moves, copied, still, late, level_before, pal, called, line_called, too_many, hit, second, lines_left, line, began, slot, event, wide, scroll, fetched, shown,
             sprites, called_at, pictures, over_at, planes: _, colours: _, frame: _, wides: _, next: _,
         } = self;
         k.bytes(&mut vram[..]);
@@ -156,7 +162,7 @@ impl Keep for Vdp {
         }
         let mut kind = [Moves::Nothing, Moves::Bus, Moves::FillWaits, Moves::Fill, Moves::Copy].iter().position(|m| m == moves).unwrap_or(0) as u8;
         for part in [
-            &mut kind as &mut dyn Keep, cram, vsram, regs, code, at, half, first, waits, begun, ahead, is_ahead, wants, copied, still, pal, called, line_called, too_many, hit, second, lines_left, line, began, slot, event, wide, scroll, fetched, shown, sprites,
+            &mut kind as &mut dyn Keep, cram, vsram, regs, code, at, half, first, waits, begun, ahead, is_ahead, wants, copied, still, late, level_before, pal, called, line_called, too_many, hit, second, lines_left, line, began, slot, event, wide, scroll, fetched, shown, sprites,
             called_at, pictures, over_at,
         ] {
             part.keep(k);
@@ -170,7 +176,7 @@ impl Vdp {
     pub fn new(pal: bool) -> Self {
         // Behind the first line without a picture, so that the first picture is a whole one.
         let mut new = Self {
-            vram: memory::empty(), cram: [0; 64], vsram: [0; 40], regs: [0; 32], code: 0, at: 0, half: false, queue: [Word::default(); 4], first: 0, waits: 0, begun: false, ahead: 0, is_ahead: false, wants: false, moves: Moves::Nothing, copied: 0, still: 0, pal,
+            vram: memory::empty(), cram: [0; 64], vsram: [0; 40], regs: [0; 32], code: 0, at: 0, half: false, queue: [Word::default(); 4], first: 0, waits: 0, begun: false, ahead: 0, is_ahead: false, wants: false, moves: Moves::Nothing, copied: 0, still: 0, late: 0, level_before: 0, pal,
             called: false, line_called: false, too_many: false, hit: false, second: false, lines_left: 0, line: 225, began: 0, slot: 0, event: 0, wide: false, scroll: [0; 2], fetched: 0, shown: -(LEFT as i16), sprites: sprites::Sprites::default(),
             called_at: 0, pictures: 0, over_at: 0, planes: [[0; 384]; 2], colours: [0; 192], frame: vec![0; WIDTH * HEIGHT], wides: [false; HEIGHT], next: 0,
         };
@@ -263,8 +269,14 @@ impl Vdp {
         self.next
     }
 
+    /// The level of its interrupts. Right after one was allowed it is still what it was: the processor does one more instruction then.
     #[inline(always)]
-    pub fn level(&self) -> u8 {
+    pub fn level(&self, now: u64) -> u8 {
+        if now < self.late { self.level_before } else { self.level_now() }
+    }
+
+    #[inline(always)]
+    fn level_now(&self) -> u8 {
         if self.called && self.regs[1] & 0x20 != 0 {
             6
         } else if self.line_called && self.regs[0] & 0x10 != 0 {
@@ -274,9 +286,9 @@ impl Vdp {
         }
     }
 
-    /// The processor has taken the interrupt.
-    pub fn acknowledge(&mut self, level: u8) {
-        if level == 6 { self.called = false } else { self.line_called = false }
+    /// The processor has taken an interrupt. The chip isn't told which one: it forgets the highest that is allowed by now.
+    pub fn acknowledge(&mut self) {
+        if self.called && self.regs[1] & 0x20 != 0 { self.called = false } else { self.line_called = false }
     }
 
     /// Something waits for a free slot.
@@ -353,7 +365,8 @@ impl Vdp {
             }
             Event::Fetched => self.fetch_sprites(),
             Event::Count => {
-                if self.line >= self.height() {
+                // The step to line 0 counts already: with 1 in the register the first one comes as line 1 begins.
+                if self.line >= self.height() && self.line + 1 < self.lines() {
                     self.lines_left = self.regs[10];
                 } else if self.lines_left == 0 {
                     (self.lines_left, self.line_called) = (self.regs[10], true);
@@ -496,7 +509,11 @@ impl Vdp {
             }
             _ => self.fetch(slot),
         }
+        let before = self.level(now);
         self.regs[i as usize] = v;
+        if self.level_now() > before {
+            (self.late, self.level_before) = (now + LATE, before);
+        }
     }
 
     /// A word for the port of the data. When the processor can go on.

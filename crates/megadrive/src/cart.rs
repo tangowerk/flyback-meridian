@@ -120,10 +120,19 @@ impl Cart {
         });
         let size = saves.map_or(kind.map_or(0, |k| k.size), |s| (s.to - s.from + 1) as usize);
         let rom: Vec<u16> = data.chunks(2).map(|w| u16::from_be_bytes([w[0], *w.get(1).unwrap_or(&0xFF)])).collect();
-        // Within the space that its chips would have it is seen again and again.
-        let (whole, len) = (rom.len().next_power_of_two().max(0x8000), rom.len());
-        let rom: Arc<[u16]> = if whole == len { rom.into() } else { (0..whole).map(|i| if len.is_power_of_two() { rom[i % len] } else { rom.get(i).copied().unwrap_or(0xFFFF) }).collect() };
-        let saves_on = saves.is_some_and(|s| len * 2 <= s.from as usize);
+        let len = rom.len();
+        // One has its second half at 1 MB, and its header says so.
+        let is_split = len == 0x4_0000 && long(0x1A4) == 0x13_FFFF;
+        // A small one is seen again and again in the lower 2 MB. Above them nothing is: some look there for another cartridge.
+        let whole = len.next_power_of_two().max(0x10_0000);
+        let word = |i: usize| match i {
+            _ if is_split => rom[i & 0x1_FFFF | i >> 2 & 0x2_0000],
+            _ if len.is_power_of_two() => rom[i % len],
+            _ => rom.get(i).copied().unwrap_or(0xFFFF),
+        };
+        let rom: Arc<[u16]> = if whole == len { rom.into() } else { (0..whole).map(word).collect() };
+        let rom_there = len * 2;
+        let saves_on = saves.is_some_and(|s| rom_there <= s.from as usize) || kind.is_some_and(|k| rom_there <= k.wires.read_at as usize);
         Ok(Self { rom, banks: [0, 1, 2, 3, 4, 5, 6, 7], saves, saves_on, wires: kind.map(Eeprom::new), ram: vec![0xFF; size], written: false, region: region(&data[0x1F0..0x1F3]) })
     }
 
@@ -133,14 +142,14 @@ impl Cart {
 
     #[inline(always)]
     pub fn read(&self, at: u32) -> u16 {
-        if at >= 0x20_0000 && (self.saves_on || self.wires.is_some())
+        if at >= 0x20_0000 && self.saves_on
             && let Some(v) = self.read_kept(at)
         {
             return v;
         }
         let at = at as usize >> 1 & 0x1F_FFFF;
-        let at = (self.banks[at / BANK] as usize * BANK + at % BANK) & (self.rom.len() - 1);
-        self.rom[at]
+        let at = self.banks[at / BANK & 7] as usize * BANK + at % BANK;
+        self.rom.get(at).copied().unwrap_or(0xFFFF)
     }
 
     #[cold]
@@ -183,7 +192,7 @@ impl Cart {
     /// A register of the cartridge, A130F1h to A130FFh.
     pub fn set(&mut self, at: u32, v: u8) {
         match at & 0xFF {
-            0xF1 => self.saves_on = v & 1 != 0 && self.saves.is_some(),
+            0xF1 => self.saves_on = v & 1 != 0 && !self.ram.is_empty(),
             n @ 0xF3..=0xFF if n & 1 != 0 => self.banks[(n as usize >> 1) & 7] = v & 0x3F,
             _ => {}
         }
@@ -228,7 +237,7 @@ mod tests {
         let turned: Vec<u8> = data.chunks(2).flat_map(|w| [w[1], w[0]]).collect();
         for file in [&data, &copier, &turned] {
             let cart = Cart::new(file).ok().unwrap();
-            assert!((0..0x2_0000).step_by(2).all(|at| cart.read(at) == u16::from_be_bytes([data[at as usize & 0xFFFF], data[at as usize & 0xFFFF | 1]])));
+            assert!((0..0x20_0000).step_by(2).all(|at| cart.read(at) == u16::from_be_bytes([data[at as usize & 0xFFFF], data[at as usize & 0xFFFF | 1]])));
             assert_eq!(cart.region, Region::Europe);
         }
     }

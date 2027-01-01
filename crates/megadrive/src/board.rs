@@ -385,12 +385,12 @@ impl Bus for Board {
                 self.catch_up();
             }
         }
-        self.vdp.level()
+        self.vdp.level(self.now)
     }
 
     fn acknowledge(&mut self, level: u8) -> u8 {
         self.now += 4 * MAIN;
-        self.vdp.acknowledge(level);
+        self.vdp.acknowledge();
         24 + level
     }
 
