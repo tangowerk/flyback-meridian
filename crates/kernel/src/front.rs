@@ -209,7 +209,7 @@ impl Front {
             // Not earlier: nobody can come, and the start has better things to do.
             self.remote.poll(&mut self.shell, &mut osd.world(User::Remote, shelf, audio), columns, now);
             self.remote.files(&mut osd.world(User::Files, shelf, audio));
-        } else if osd.bluetooth() || osd.flyback.door.air.changed {
+        } else if osd.bluetooth() || osd.wifi() || osd.flyback.door.air.changed || osd.flyback.door.wifi.changed {
             self.remote.keep(&mut osd.world(User::Remote, shelf, audio), now);
         }
         self.remote.log.drain(..).for_each(|l| println!("{l}"));

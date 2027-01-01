@@ -49,6 +49,7 @@ fn at(command: &str) -> At {
         "mount" | "umount" | "ssh" | "ip" => Page(Sheet::Network),
         "allow" => Page(Sheet::Passes),
         "bluetooth" => Page(Sheet::Bluetooth),
+        "wifi" => Page(Sheet::Network),
         "pads" => Page(Sheet::Pads),
         "mode" => Page(Sheet::Mode),
         "geometry" => Page(Sheet::Position),

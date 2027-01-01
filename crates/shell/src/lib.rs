@@ -89,6 +89,7 @@ mod unzip;
 mod vi;
 mod walk;
 mod when;
+mod wifi;
 mod work;
 
 use alloc::{

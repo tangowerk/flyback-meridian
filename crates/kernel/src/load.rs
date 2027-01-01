@@ -135,6 +135,7 @@ pub fn start(address: usize, len: usize, tree: usize) -> ! {
     uart::flush();
     uart::drain();
     crate::bluetooth::stop();
+    crate::wifi::stop();
     eth::stop();
     sd::stop();
     pcie::stop();

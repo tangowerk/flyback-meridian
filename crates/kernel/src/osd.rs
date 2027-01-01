@@ -744,6 +744,11 @@ impl Osd {
         self.menu.settings.bluetooth && !self.flyback.off.is_leaving()
     }
 
+    /// Whether the network without a cable is to be on.
+    pub fn wifi(&self) -> bool {
+        self.menu.settings.wifi && !self.flyback.off.is_leaving()
+    }
+
     /// Whether the file of the start runs.
     pub fn starts_file(&self) -> bool {
         self.menu.settings.autoexec

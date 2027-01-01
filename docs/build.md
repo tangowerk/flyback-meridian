@@ -52,6 +52,7 @@ QEMU has no video signal, no graphics chip, and not the way to the Pi's USB sock
 | `crates/usb`, `crates/usb-check` | devices and their reports; the USB driver against the devices that QEMU has, without the rest of the kernel |
 | `crates/update` | signed updates |
 | `crates/bluetooth` | controllers, keyboards and mice without a cable |
+| `crates/wifi` | the network without a cable: how the chip starts, looks around and joins |
 | `crates/catalog` | what `get` asks the Internet Archive, CSDb and sources of one's own, and what they answer |
 | `crates/classic` | the asking side of FTP, Gopher, Gemini, news, IRC and TFTP, and what mails are made of, for the shell |
 | `crates/tty`, `crates/web` | a terminal for SSH, Telnet and BBS systems; what the apps need to understand of the web |

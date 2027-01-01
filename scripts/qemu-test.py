@@ -3435,6 +3435,7 @@ def nas(again, server, big, qmp_path, wait, port):
         ask("list|/net", 'Ok("")')
         return
     ask("read|/system/mounts|0", 'Err(Other("nobody gets to read this key"))')
+    ask("read|/system/wifi|0", 'Err(Other("nobody gets to read this key"))')
     assert says(f"mount //10.0.2.2:{server.port}/OPEN Public") == "/net/Public is there\n"
     # What went wrong is told on the screen, and nothing would go into the pipe.
     said = says("mount //10.0.2.2:1/x; echo $?")

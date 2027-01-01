@@ -1,6 +1,6 @@
 # Network
 
-Gigabit ethernet, with DHCP or a fixed address, no Wi-Fi. A new card is called `flyback` there, by the line `# name flyback` in its `config.txt`; two of them in one network need different names. A card from before 0.3.0 has no such line and keeps its old name, `luneo-beam`. `hostname flyback-two` in the shell does the same, without the card in a PC (`hostname -r` takes it back).
+Gigabit ethernet, with DHCP or a fixed address, or [Wi-Fi](#without-a-cable). A new card is called `flyback` there, by the line `# name flyback` in its `config.txt`; two of them in one network need different names. A card from before 0.3.0 has no such line and keeps its old name, `luneo-beam`. `hostname flyback-two` in the shell does the same, without the card in a PC (`hostname -r` takes it back).
 
 ## The address
 
@@ -19,6 +19,31 @@ the change, comes back at the new address and says `ip keep` there: a wrong addr
 
 SSH, shares, the clock, apps and what a PC sends follow the new address without a restart. What is kept stands in `/system/network` on the card. If that file is damaged or gone the address comes from the network, and
 kernels from before don't read it.
+
+## Without a cable
+
+Wi-Fi is off until somebody wants it. The cable goes first: as long as one is plugged in everything goes over it, and without it over Wi-Fi.
+
+1. The radio's chip wants three files of its maker, which Flyback doesn't bring. They are in [Raspberry Pi's collection](https://github.com/RPi-Distro/firmware-nonfree/tree/bookworm/debian/config/brcm80211), and
+   belong into `/system/firmware` on the card: `cypress/cyfmac43455-sdio-minimal.bin`, `cypress/cyfmac43455-sdio.clm_blob` and `brcm/brcmfmac43455-sdio.txt`. With a PC that may come in: `scp FILES ADDRESS:/system/firmware/`.
+   They are for the chip on the Raspberry Pi, and only for that (`LICENCE.cypress`).
+2. `wifi join` shows the strongest networks and asks for the password of the one you choose, which isn't shown. In the menu it is on the page *Network*.
+3. From then on Flyback goes there by itself, also after a restart.
+
+| | |
+|---|---|
+| `wifi` | whether it is on, in which network, and which ones it knows |
+| `wifi scan` | the networks around: how strong, how they are closed, their names |
+| `wifi join NAME` | goes to this one |
+| `wifi remove NAME` | forgets it, and its password |
+| `wifi on`, `wifi off` | the radio |
+
+- Networks with WPA2 and a password work, and open ones, in which anybody can listen. Those that only have WPA3, and those where each person has an account, don't. Nor do hidden ones, which don't tell their name.
+- A fixed address of `ip set` holds for both, the cable and Wi-Fi.
+- The maker's program for the chip is from 2021: the newer ones leave WPA2 to the computer, which Flyback can't do yet. Faults that were found in it since stay.
+- Wi-Fi and Bluetooth share one antenna. How well a controller plays beside it wasn't tried.
+- Names and passwords are on the card in `/system/wifi`. Neither the shell nor SSH shows that file, but whoever has the card can read it.
+- Measured between two Raspberry Pis beside each other: about 7 MB in a second, and a ping takes 1 ms. Only tried with them, **not yet with a router**.
 
 ## From a PC
 

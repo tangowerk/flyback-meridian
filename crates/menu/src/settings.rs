@@ -95,6 +95,8 @@ pub struct Settings {
     pub manner: Manner,
     /// The radio for controllers and keyboards without a cable.
     pub bluetooth: bool,
+    /// The network without a cable.
+    pub wifi: bool,
     /// `/home/autoexec.sh` runs with the start.
     pub autoexec: bool,
     /// A new mode of the picture is told over it.
@@ -142,7 +144,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, manner: Manner::STANDARD, bluetooth: false, autoexec: true, show_mode: true, saver: Saver::Intro, saver_after: MINUTES.1, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, us: false, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, manner: Manner::STANDARD, bluetooth: false, wifi: false, autoexec: true, show_mode: true, saver: Saver::Intro, saver_after: MINUTES.1, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -286,6 +288,9 @@ impl Settings {
         if self.bluetooth {
             let _ = writeln!(t, "bluetooth on");
         }
+        if self.wifi {
+            let _ = writeln!(t, "wifi on");
+        }
         if !self.autoexec {
             let _ = writeln!(t, "autoexec off");
         }
@@ -349,6 +354,7 @@ impl Settings {
                 Some(("baud", word)) => s.baud = if word == "off" { Some(0) } else { word.parse().ok().filter(|b| *b <= BAUD_MOST) },
                 Some(("tick", words)) => s.manner = manner(words).unwrap_or(Manner::STANDARD),
                 Some(("bluetooth", word)) => s.bluetooth = word == "on",
+                Some(("wifi", word)) => s.wifi = word == "on",
                 Some(("autoexec", word)) => s.autoexec = word != "off",
                 Some(("show-mode", word)) => s.show_mode = word != "off",
                 Some(("saver", words)) => {
@@ -489,7 +495,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, baud: Some(115_200), manner: Manner { kind: Kind::Click, volume: 100, pitch: 6000 }, bluetooth: true, autoexec: false, show_mode: false, saver: Saver::Plasma, saver_after: 600, is_new: true, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, us: true, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, baud: Some(115_200), manner: Manner { kind: Kind::Click, volume: 100, pitch: 6000 }, bluetooth: true, wifi: true, autoexec: false, show_mode: false, saver: Saver::Plasma, saver_after: 600, is_new: true, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }

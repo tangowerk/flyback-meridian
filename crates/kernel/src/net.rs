@@ -2,9 +2,10 @@
 //!
 //! No pairing yet: any host in the network can send a picture.
 
-use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, rest, restart::{self, Start}, seat, spent::Part, status::{self, Status}, sticks::Sticks, time, uart, usb};
+use crate::{audio::Audio, card::{self, Shelf}, cores, date, front::Front, display::Display, eth::Ethernet, global::Global, heat, led, load::Loader, osd::{self, Keys, Osd, Report}, ota::Ota, picture::Picture, post::Facts, println, record::Tape, rest, restart::{self, Start}, seat, spent::Part, status::{self, Status}, sticks::Sticks, time, uart, usb, wifi::Way};
 use alloc::{format, vec::Vec};
 use flyback_menu::Settings;
+use flyback_home::BY_AIR;
 use flyback_net::{Addresses, Moved};
 use flyback_proto::{Error, MAX_PACKET, PORT, Packet, VERSION, VSYNC_LEN, Vsync, hello};
 use flyback_signal::output::Output;
@@ -115,6 +116,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let mut told = 0;
     let mut usb_longest = 0;
     let mut bluetooth = crate::bluetooth::Bluetooth::new(osd.flyback.radio.clone());
+    let mut wifi = crate::wifi::Wifi::default();
     let mut heat = heat::Watch::default();
     let mut last_turn = time::micros();
     let mut asleep = (0, time::micros());
@@ -135,7 +137,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         cores::check();
         // A bounded number of frames, so the rest gets its turn under full load.
         for _ in 0..16 {
-            match interface.poll_ingress_single(now(), &mut eth, &mut sockets) {
+            match interface.poll_ingress_single(now(), &mut wifi.ways(&mut eth), &mut sockets) {
                 PollIngressSingleResult::None => break,
                 PollIngressSingleResult::PacketProcessed => {}
                 PollIngressSingleResult::SocketStateChanged => {
@@ -145,7 +147,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                         let only = sender.map(|(_, session, _)| session);
                         picture.count(data.len());
                         #[cfg(feature = "test-keys")]
-                        if osd::test_key(keys, data) || bluetooth.pretend(data, keys, &mut osd.flyback.door.air) {
+                        if osd::test_key(keys, data) || bluetooth.pretend(data, keys, &mut osd.flyback.door.air) || wifi.pretend(data) {
                             continue;
                         }
                         if !osd.flyback.receiving {
@@ -273,14 +275,14 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         if osd.wants_report() && turn >= next_report {
             next_report = turn + REPORT_US;
             let sending = sender.is_some().then(|| status.last_sender()).flatten();
-            report = write_report(&display, &last, sending, interface.ipv4_addr(), eth.link().map(|l| l.mbit), keys, &mut status);
+            report = write_report(&display, &last, sending, interface.ipv4_addr(), osd.flyback.door.wired.cable.map(|c| c.0), keys, &mut status);
             if let Some(name) = tape.name() {
                 osd::line(&mut report, "Recorded", format_args!("by {name}"));
             }
         }
         if turn >= next_words {
             next_words = turn + REPORT_US;
-            let words = status.reception(eth.link().map(|l| l.mbit), interface.ipv4_addr());
+            let words = status.reception(osd.flyback.door.wired.cable.map(|c| c.0), interface.ipv4_addr());
             if words != osd.flyback.reception {
                 if osd.flyback.receiving {
                     println!("receive: {words}");
@@ -300,7 +302,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         part(2, before);
         parts.done(Part::Drawing, "game and menu");
         let before = time::micros();
-        let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), is_fixed: osd.flyback.door.wired.fixed.is_some(), zone: osd.zone(), is_new: osd.is_new() };
+        let facts = Facts { mbit: osd.flyback.door.wired.cable.map(|c| c.0), address: interface.ipv4_addr(), is_fixed: osd.flyback.door.wired.fixed.is_some(), zone: osd.zone(), is_new: osd.is_new() };
         front.poll(facts, keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_used();
         part(3, before);
@@ -342,7 +344,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         shelf.nets.poll(&mut interface, &mut sockets, &names, &mut flyback.door, shelf.careful, date::now());
         interface.poll_maintenance(now());
         for _ in 0..tape.packets().max(ssh.packets(&sockets)).max(shelf.nets.packets(&sockets)) {
-            if interface.poll_egress(now(), &mut eth, &mut sockets) == PollResult::None {
+            if interface.poll_egress(now(), &mut wifi.ways(&mut eth), &mut sockets) == PollResult::None {
                 break;
             }
         }
@@ -373,9 +375,16 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     Some(l) => println!("link {} Mbit/s{}", l.mbit, if l.full_duplex { "" } else { " half duplex" }),
                     None => println!("link down"),
                 }
-                // Maybe another network: ask again.
-                addresses.plugged(eth.link().map(|l| (l.mbit, l.full_duplex)), &mut sockets, &mut osd.flyback.door);
             }
+        }
+        if let Some((way, mac)) = wifi.turns(eth.link().map(|l| (l.mbit, l.full_duplex)), mac) {
+            let link = match way {
+                Way::None => None,
+                Way::Cable(mbit, both) => Some((mbit, both)),
+                Way::Air(_) => Some((BY_AIR, true)),
+            };
+            // Maybe another network: ask again.
+            addresses.plugged(link, mac, &mut interface, &mut sockets, &mut osd.flyback.door);
         }
         parts.done(Part::Network, "the link");
         led::set(up / 500_000 % 2 == 1);
@@ -448,6 +457,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         bluetooth.poll(osd.bluetooth(), mac, keys, &mut shelf, &mut osd.flyback.door.air);
         part(5, before);
         parts.done(Part::Bluetooth, "the radio");
+        wifi.poll(osd.wifi(), &mut shelf, &mut osd.flyback.door.wifi);
+        parts.done(Part::Network, "Wi-Fi");
         uart::poll();
         loader.poll();
     }
@@ -474,6 +485,7 @@ fn write_report(
         None => line(&mut r, "Address", format_args!("none")),
     }
     match mbit {
+        Some(BY_AIR) => line(&mut r, "Link", format_args!("Wi-Fi")),
         Some(m) => line(&mut r, "Link", format_args!("{m} Mbit/s")),
         None => line(&mut r, "Link", format_args!("down")),
     }
