@@ -473,6 +473,36 @@ fn a_task() {
     assert!(!all(&d).contains("ask next") && d.run("ask next").contains("isn't in the middle"), "{}", all(&d));
 }
 
+/// Whoever only presses Enter at a question that a line of his has led to loses nothing.
+#[test]
+fn enter_loses_nothing() {
+    for (asked, line) in [("empty it", "cp /dev/null /home/keep.txt"), ("how do I make a copy of it?", "cp /home/new.txt /home/keep.txt")] {
+        let (servers, mut d) = start();
+        lead(&mut d, &servers, "");
+        d.world.put("/home/keep.txt", flyback_home::Kind::File, b"mine");
+        d.world.put("/home/new.txt", flyback_home::Kind::File, b"new");
+        begin(&mut d, &format!("ask {asked}"));
+        if asked.starts_with("how") {
+            // That one only stands in the line, and a person runs it.
+            until(&mut d, "a line", |d| typed(d) == line && rests(d));
+            d.shell.text("\n");
+        }
+        until(&mut d, "a question", |d| d.shell.question().is_some());
+        assert!(d.shell.question().unwrap().ends_with("is there already. Replace it? <Replace> <Keep>"), "{:?}", d.shell.question());
+        d.shell.text("\n");
+        until(&mut d, "the end", rests);
+        assert_eq!(d.world.data("/home/keep.txt"), "mine", "{}", all(&d));
+        // The person's own line is as ever: also the same one, a letter longer.
+        d.shell.press_key(Key::Ctrl('u'), false, true, false);
+        d.run(&format!("{line} "));
+        d.run(&format!("echo; {line}"));
+        d.shell.text("\n");
+        d.settle();
+        let new = if asked == "empty it" { "" } else { "new" };
+        assert_eq!(d.world.data("/home/keep.txt"), new, "{}", all(&d));
+    }
+}
+
 /// Somebody is too lazy to press Enter.
 #[test]
 fn he_starts_it_himself() {

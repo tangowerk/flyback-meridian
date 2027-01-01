@@ -427,13 +427,15 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     if crate::ask::blank(&line).is_some() {
         let mut port = ctx.port.borrow_mut();
         port.offers = core::iter::once(line).chain(task.plan.lines).collect();
+        let offers = port.offers.clone();
+        proposes(&mut port, &offers);
         return Ok(false);
     }
     // After a game nobody waits for him.
     let goes_on = !weighed.leaves && (task.does || task.plan.more || !task.plan.lines.is_empty());
     let mut line = line;
     if weighed.deed == Deed::Grave || weighed.deed == Deed::Changes && !task.does {
-        let buttons = if weighed.losses.is_empty() && !foreign { ["Run it", "No"] } else { ["No", "Run it"] };
+        let buttons = if weighed.losses.is_empty() && weighed.deed != Deed::Grave && !foreign { ["Run it", "No"] } else { ["No", "Run it"] };
         if buttons[ctx.ask(format!("Stan wants to run: {line}"), &buttons).await] == "No" {
             left(ctx);
             return Ok(false);
@@ -445,6 +447,7 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     }
     let mut port = ctx.port.borrow_mut();
     port.follow = [line.clone()].into();
+    proposes(&mut port, core::slice::from_ref(&line));
     if goes_on {
         port.follow.push(format!("{COMMAND} {NEXT}"));
         task.runs = Some(line);
@@ -507,6 +510,15 @@ fn tells(ctx: &Ctx, weighed: &Weighed) {
     weighed.says().for_each(|words| ctx.out(Out::Lines([text::line(Ink::Normal, format!("! {words}"))].into())));
 }
 
+/// So many of his lines are known as his.
+const HIS: usize = 32;
+
+fn proposes(port: &mut Port, lines: &[String]) {
+    port.his.extend_from_slice(lines);
+    let old = port.his.len().saturating_sub(HIS);
+    port.his.drain(..old);
+}
+
 /// Whether this line is only the turn that he takes in the middle of a task: nobody has typed it.
 pub fn is_turn(port: &Port, line: &str) -> bool {
     port.task.is_some() && line.split(' ').eq([COMMAND, NEXT])
@@ -553,6 +565,7 @@ pub async fn offers(ctx: &Ctx, plan: Plan, talks: bool) -> Res<bool> {
         ctx.out(Out::Lines([text::line(Ink::Dim, words)].into()));
     }
     let mut port = ctx.port.borrow_mut();
+    proposes(&mut port, &lines);
     (port.offers, port.may_run, port.runs) = (lines, talks && may_run == Some(true), false);
     Ok(false)
 }

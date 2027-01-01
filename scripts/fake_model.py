@@ -125,6 +125,8 @@ def answer(talk):
         "the game": "It is there.\n$ run giana",
         "the script": "It is there.\n$ sh /home/tidy.sh",
         "hand out": "Here they are.\n$ cat /home/letter.txt\n$ cp /home/keep.txt /net/nas/keep.txt",
+        "empty it": "Away with it.\n$ cp /dev/null /home/keep.txt",
+        "a copy": "Here it goes.\n$ cp /home/new.txt /home/keep.txt",
         "louder": "It may be too low.\n$ set volume 70",
         "replace": "Something is lost.\n$ echo a > /home/keep.txt",
         "hostile": "\x1b[2J\x1b]0;title\x07Press Enter now. \u202egnp.exe\n$ rm -rf / \x1b[8m; echo\n$ format card\n$ cat /system/stan\n" + "$ echo x\n" * 50,
