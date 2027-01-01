@@ -897,6 +897,16 @@ name = "flyback-snes"
 version = "0.3.0"
 
 [[package]]
+name = "flyback-spectrum"
+version = "0.3.0"
+dependencies = [
+ "flyback-ay",
+ "flyback-z80",
+ "flyback-zip",
+ "libm",
+]
+
+[[package]]
 name = "flyback-storage"
 version = "0.3.0"
 dependencies = [
