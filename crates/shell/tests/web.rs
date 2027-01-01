@@ -173,7 +173,7 @@ fn what_goes_wrong() {
         ("wget -q ftp://far.example/x", "wget: far.example: the network has named no server for names\n4"),
         ("curl -s far.example/x", "6"),
         ("curl", "curl: which address? Use: curl [-o file | -O] [-s] [-L] [-I] [-f] [-d data] [-H line] address ...\n2"),
-        ("curl -H 'a b' AT/hello.txt", "curl: -H a b: isn't like \"Name: value\"\n1"),
+        ("curl -H 'a b' AT/hello.txt", "curl: -H a b: isn't like \"Name: value\"\n2"),
         ("curl -L AT/circle", "curl: the server leads in circles\n47"),
         ("curl AT/none gopher://x AT/hello.txt", "none\nhello\ncurl: gopher://x: only addresses with http can be reached\n3"),
     ] {

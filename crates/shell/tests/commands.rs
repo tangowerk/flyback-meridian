@@ -559,7 +559,7 @@ fn values() {
     d.run("scanlines off");
     assert_eq!(d.world.values["scanlines"].value, 0);
     assert_eq!(d.run("set | grep bright"), "brightness 0--10--20");
-    assert_eq!(d.run("set | wc"), "3 lines  9 words  42 bytes");
+    assert_eq!(d.run("set | wc"), "3 lines  6 words  36 bytes");
     assert_eq!(d.run("set nothing"), "set: nothing: no such setting. set shows them all");
 }
 
@@ -968,17 +968,17 @@ fn screen_savers() {
 fn zones() {
     let mut d = Desk::new(Fake::new(), "/games", 80);
     // Not set by anybody.
-    assert_eq!(d.run("zone").lines().next(), Some("UTC. It is 00:00 UTC"));
-    assert_eq!(d.run("zone cet"), "Central Europe. It is 01:00 CET");
+    assert_eq!(d.run("zone").lines().next(), Some("zone utc  # 00:00 UTC"));
+    assert_eq!(d.run("zone cet"), "zone cet  # Central Europe, 01:00 CET");
     assert_eq!((d.run("date"), d.run("date +%z")), ("2026-12-28 01:00 CET".into(), "+0100".into()));
     assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 23:00"));
-    assert_eq!(d.run("zone -3:30; date"), "UTC-3:30. It is 20:30 UTC-3:30\n2026-12-27 20:30 UTC-3:30");
+    assert_eq!(d.run("zone -3:30; date"), "zone -3:30  # 20:30 UTC-3:30\n2026-12-27 20:30 UTC-3:30");
     // In a pipe only the words, with a person a choice.
     assert_eq!(d.run("zone | wc -l"), "1");
-    assert_eq!(d.run("zone > z; cat z; echo $(zone)"), "UTC-3:30. It is 20:30 UTC-3:30\nUTC-3:30. It is 20:30 UTC-3:30");
+    assert_eq!(d.run("zone > z; cat z; echo $(zone)"), "zone -3:30  # 20:30 UTC-3:30\nzone -3:30 # 20:30 UTC-3:30");
     assert!(d.run("zone").contains("Central Europe"));
     assert_eq!(d.run("zone mars"), "zone: mars isn't known. Use: zone [cet|uk|utc|+5:30]");
-    assert_eq!(d.run("zone UTC"), "UTC. It is 00:00 UTC");
+    assert_eq!(d.run("zone UTC"), "zone utc  # 00:00 UTC");
 }
 
 #[test]
@@ -1072,15 +1072,15 @@ fn the_disk_of_a_game_can_be_changed() {
     let mut d = guest();
     assert!(d.run("disk").contains("nothing to change"));
     d.world.disks = Some(Disks { count: 3, drives: vec![Some(0)] });
-    assert_eq!(d.run("disk"), "Disk 1 of 3");
+    assert_eq!(d.run("disk"), "disk 1  # of 3");
     assert_eq!(d.run("disk 3"), "Disk 3 of 3 is in the drive");
     assert_eq!(d.world.disks.as_ref().unwrap().drives, [Some(2)]);
     for bad in ["disk 4", "disk 0", "disk x"] {
         assert!(d.run(bad).contains("a number from 1 to 3"), "{bad}");
     }
-    assert_eq!(d.run("disk"), "Disk 3 of 3");
+    assert_eq!(d.run("disk"), "disk 3  # of 3");
     d.world.disks = Some(Disks { count: 3, drives: vec![Some(0), None] });
-    assert_eq!(d.run("disk"), "Drive 1: Disk 1 of 3\nDrive 2: Empty");
+    assert_eq!(d.run("disk"), "disk 1 1  # of 3, in drive 1\ndisk none 2  # empty, in drive 2");
     assert_eq!(d.run("disk 2 2"), "Disk 2 of 3 is in drive 2");
     assert_eq!(d.run("disk none"), "Nothing is in drive 1");
     assert_eq!(d.world.disks.as_ref().unwrap().drives, [None, Some(1)]);
@@ -1094,14 +1094,14 @@ fn a_game_has_settings_of_its_own() {
     let mut d = guest();
     assert!(d.run("option").contains("nothing to set"));
     d.world.options = vec![Choice { name: "chips", values: &["ocs", "ecs"], now: 0, at_once: false, means: None }, Choice { name: "memory", values: &["512k", "1m", "2m"], now: 1, at_once: true, means: None }];
-    assert_eq!(d.run("option"), "chips ocs (ecs)\nmemory 1m (512k, 2m)");
+    assert_eq!(d.run("option"), "option chips ocs  # or ecs\noption memory 1m  # or 512k, 2m");
     assert_eq!(d.run("option CHIPS ecs"), "chips ecs from the next reset on");
-    assert_eq!(d.run("option chips"), "chips ecs (ocs)");
+    assert_eq!(d.run("option chips"), "option chips ecs  # or ocs");
     assert_eq!(d.run("option memory 2m"), "memory 2m from now on");
     assert!(d.run("option chips aga").contains("ocs or ecs") && d.run("option speed").contains("there is no speed"));
     // One that may follow what is set for all games.
     d.world.options = vec![Choice { name: "drive-sound", values: &["as set", "off", "loud"], now: 0, at_once: true, means: Some("off") }];
-    assert_eq!(d.run("option"), "drive-sound as set (off) (off, loud)");
+    assert_eq!(d.run("option"), "option drive-sound as set  # or off, loud; that is off now");
     assert_eq!(d.run("option drive-sound loud"), "drive-sound loud from now on");
     assert_eq!(d.run("option drive-sound as set"), "drive-sound as set (off) from now on");
     assert_eq!(d.run("option drive-sound \"as set\""), "drive-sound as set (off) from now on");
@@ -1113,7 +1113,7 @@ fn a_game_has_settings_of_its_own() {
 fn a_setting_may_have_words() {
     let mut d = desk();
     d.world.values.insert("drive-sound", Setting { value: 2, min: 0, max: 3, words: &["off", "soft", "normal", "loud"] });
-    assert_eq!(d.run("set drive-sound"), "drive-sound normal (off, soft, loud)");
+    assert_eq!(d.run("set drive-sound"), "drive-sound normal  # or off, soft or loud");
     for (line, value) in [("set drive-sound off", 0), ("drive-sound LOUD", 3), ("set drive-sound = soft", 1)] {
         assert_eq!((d.run(line).as_str(), d.world.values["drive-sound"].value), ("", value), "{line}");
     }

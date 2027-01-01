@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Desk, Fake};
-use luneo_beam_home::Event;
+use luneo_beam_home::{Event, TONES};
 use luneo_beam_shell::Key;
 
 fn desk() -> Desk {
@@ -76,16 +76,19 @@ fn nobody_hears_what_somebody_elsewhere_does() {
 fn each_one_can_be_tried() {
     let mut d = desk();
     d.run("sound");
-    assert_eq!(d.shell.transcript().blocks.last().unwrap().parts[0].choices(), Event::ALL.len());
+    assert_eq!(d.shell.transcript().blocks.last().unwrap().parts[0].choices(), Event::ALL.len() + TONES.len());
     assert_eq!(d.run("sound crash"), "");
     assert_eq!(std::mem::take(&mut d.world.sounds), [(Event::Crash, true)]);
     assert_eq!(d.run("sound boom"), "sound: boom: there is no such one. sound shows them all");
     heard(&mut d);
+    // Test tones are no events.
+    assert_eq!((d.run("sound left").as_str(), d.run("sound SWEEP; sound LOST").as_str(), &d.world.tones[..]), ("", "", &["left", "sweep"][..]));
+    assert_eq!(std::mem::take(&mut d.world.sounds), [(Event::Lost, true)]);
     d.shell.text("sound all\n");
     wait(&mut d);
     let all: Vec<_> = d.world.sounds.iter().filter(|(_, trial)| *trial).map(|(event, _)| *event).collect();
     assert_eq!(all, Event::ALL);
     // For the names in the help and behind Tab.
     let help = d.run("help sound");
-    assert!(help.contains("sound [name | all]"), "{help}");
+    assert!(help.contains("sound [name|all|left|right|both|sweep]"), "{help}");
 }

@@ -528,7 +528,7 @@ pub async fn assign(env: &Env, name: &str, value: String) -> Res<()> {
     }
     let setting = env.state.borrow().settings.iter().copied().find(|s| *s == name);
     match setting {
-        Some(name) => crate::commands::change(&env.ctx(), name, &value).await,
+        Some(name) => crate::settings::change(&env.ctx(), name, &value).await,
         None => {
             let mut s = env.state.borrow_mut();
             // It ends the script, not only this line.

@@ -1585,7 +1585,9 @@ async fn command(env: &Env, first: &str, mut words: Vec<parse::Word>, input: Opt
 
 /// An error of a command begins with its name, and says by its code whether it was used wrongly.
 fn blamed(env: &Env, known: &table::Command, name: &str, why: String) -> String {
-    env.port.borrow_mut().failure.get_or_insert(if why.contains("Use: ") { 2 } else { known.trouble() });
+    // What only a wrong word can be the reason for.
+    const MISUSED: [&str; 3] = ["Use: ", " isn't a number", " isn't like "];
+    env.port.borrow_mut().failure.get_or_insert(if MISUSED.iter().any(|m| why.contains(m)) { 2 } else { known.trouble() });
     // Also by the one before it in the pipe. An address like gopher://x begins with no command.
     let is_named = why.split_once(": ").is_some_and(|(first, _)| first == name || table::find(first).is_some());
     if is_named || why.is_empty() { why } else { format!("{name}: {why}") }
@@ -1656,6 +1658,9 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
         words.extend(rest);
     }
     let flags = &flags[..];
+    if words.len() == 1 && (matches!(first, "rmdir" | "realpath" | "readlink" | "type" | "which") || first == "unalias" && flags.is_empty()) {
+        return Err(format!("{first}: which name? {}", table::how_to(first)));
+    }
     if first == "sh" {
         // Any text is a script then, whatever its name is.
         let read = |text: &str| sized(env, text, false).and_then(|(list, size)| Ok(Kept::new(Rc::new(list), purse.take(size)?)));
@@ -2258,7 +2263,7 @@ async fn each(env: &Env, words: &[parse::Word], flags: table::Flags) -> Res<Flow
         }
         let input: Input = match &env.input {
             Some(source) => Box::new(Shared(source.clone())),
-            None => return Err(format!("xargs: takes words out of a pipe. {}", table::how_to("xargs"))),
+            None => return env.ctx().misused(format!("xargs: takes words out of a pipe. {}", table::how_to("xargs"))),
         };
         commands.push(if rest.is_empty() { vec![quoted("echo".into())] } else { rest.to_vec() });
         crate::more::Words::on(&env.ctx(), input, lines)
@@ -2731,7 +2736,7 @@ async fn quick(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
             let n = number(1)?.max(0) as usize;
             if n > env.state.borrow().args.list().len() { status = 1 } else { env.state.borrow_mut().args.shift(n) }
         }
-        "time" => return Err("time: of which command? date says what time it is".into()),
+        "time" => return env.ctx().misused("time: of which command? date says what time it is".into()),
         "getopts" => status = !getopts(env, &args)? as i32,
         "local" | "export" | "readonly" | "declare" => {
             if has('a') || has('A') {
@@ -2843,7 +2848,7 @@ async fn quick(env: &Env, first: &str, flags: &[(char, String)], words: &[parse:
             }
         }
         // `set $x` in a script means $1 and the rest, unless it is one of the settings.
-        "set" if args.first().is_some_and(|a| a.starts_with(['-', '+']) || env.state.borrow().is_words(a)) => {
+        "set" if args.first().is_some_and(|a| a.starts_with(['-', '+']) && *a != "-p" || env.state.borrow().is_words(a)) => {
             let mut s = env.state.borrow_mut();
             let mut i = 0;
             while let Some(a) = args.get(i) {

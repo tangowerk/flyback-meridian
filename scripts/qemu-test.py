@@ -8197,7 +8197,7 @@ def test_shell():
     assert row.startswith(before) and row.endswith(after) and 3 <= len(row) - len(before + after) <= 10, marked
     text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", "::home/neu.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout
     assert text == "if test 1\n  echo Hallo\n  fi", text
-    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("kopie.txt", "zwei\ndrei\nvier\n"), ("zone.txt", "Central Europe")):
+    for name, said in (("vi.txt", "hallo one\ntwo\n"), ("zahlen.txt", "6\n8\n"), ("ende.txt", "3000 6 8\n"), ("danach.txt", "zurueck\n"), ("klick.txt", "123\n"), ("kopie.txt", "zwei\ndrei\nvier\n"), ("zone.txt", "zone cet  # Central Europe, ")):
         text = subprocess.run(["mtype", "-i", f"{SHELL_CARD}@@1048576", f"::home/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         # The time stands behind the zone, if the network tells it.
         assert text == said or name == "zone.txt" and text.startswith(said), (name, text)

@@ -14,6 +14,7 @@ use crate::{
     regex::Regex,
     safe::Writer,
     sed::Sed,
+    settings,
     share::NET,
     streams::{self, By, Bytes, Chain, Key, LastBytes, Lines, Order, Files, Fixed, Follow, From, Head, Hex, Input, Sort, Tail},
     table,
@@ -27,7 +28,7 @@ use crate::{
 use alloc::{boxed::Box, collections::{BTreeMap, VecDeque}, format, string::String, vec, vec::Vec};
 use core::{future::{Future, poll_fn}, iter::Peekable, pin::Pin, task::Poll::{Pending, Ready}};
 use luneo_beam_games::OneOf;
-use luneo_beam_home::{Choice, Disks, Entry, Event, Fault, Ink, Kind, Open, Setting, Unsaid, Use, Where, Zone};
+use luneo_beam_home::{Disks, Entry, Event, Fault, Ink, Kind, Open, TONES, Unsaid, Use, Where, Wish, Zone};
 use luneo_beam_systems::{System, is_zip};
 
 /// What the GPL wants a program with a prompt to say (section 5d), and where the names of all are.
@@ -71,7 +72,7 @@ pub struct Args {
 }
 
 impl Args {
-    fn has(&self, option: char) -> bool {
+    pub fn has(&self, option: char) -> bool {
         self.flags.iter().any(|f| f.0 == option)
     }
 
@@ -149,7 +150,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         None => {
             let name = first.text.clone();
             if let Some(name) = ctx.now(move |w| setting_name(w.settings(), &name)).await {
-                return setting(ctx, name, &words).await;
+                return if table::asks_alone(&words) { crate::help::help(ctx, Some(name)).await } else { settings::setting(ctx, name, &words).await };
             }
             // A path alone does what choosing the thing would do.
             let found = ctx.look(&ctx.whole(&first.text)).await.ok().flatten().filter(|_| words.is_empty() && input.is_none());
@@ -209,7 +210,10 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
     match command {
         "ls" => ls(ctx, args).await,
         "cd" => cd(ctx, args).await,
-        "pwd" => Ok(say(ctx.folder.clone())),
+        "pwd" => {
+            args.at_most(0)?;
+            Ok(say(ctx.folder.clone()))
+        }
         "cat" => {
             let numbered = args.has('n');
             // `-` is what comes through the pipe.
@@ -354,6 +358,9 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             rare::stamped(ctx, input, args.texts().first().copied())
         }
         "pathchk" => {
+            if args.words.is_empty() {
+                return Err(format!("pathchk: which name? {}", args.usage()));
+            }
             for name in args.texts() {
                 if let Some(why) = rare::unfit(name, args.has('p')) {
                     ctx.fault(format!("{name}: {why}"));
@@ -776,13 +783,21 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             power_off(ctx).await
         }
         "reboot" | "poweroff" => {
-            args.at_most(if args.has('r') { 1 } else { 0 })?;
+            // `shutdown -r now`
+            args.at_most(if args.has('r') || command == "reboot" { 1 } else { 0 })?;
+            let is_previous = command == "reboot" && args.name().as_deref() == Some("previous");
+            if command == "reboot" && !is_previous && !args.words.is_empty() && !args.has('r') {
+                return Err(format!("reboot: only previous can stand behind it. {}", args.usage()));
+            }
             // Unless somebody asked for just that from elsewhere.
             if ctx.sure && !ctx.elsewhere {
                 return Err("reboot: not in a script, it might never end".into());
             }
             if !may_lose(ctx, "reboot", &["Not now", "Restart anyway"]).await? {
                 return Ok(none());
+            }
+            if is_previous {
+                return menus::wish(ctx, Wish::Previous).await;
             }
             ctx.world(|w| w.restart()).await.map_err(|f| format!("reboot: {f}"))?;
             Ok(say("It restarts"))
@@ -799,41 +814,20 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             let Disks { count, drives } = ctx.now(|w| w.disks()).await.ok_or_else(|| format!("disk: {} has nothing to change", guest.title))?;
             let name = |i: usize| if drives.len() > 1 { format!("drive {}", i + 1) } else { "the drive".into() };
             let Some(number) = args.words.first().map(|w| w.text.clone()) else {
-                let disk = |d: &Option<usize>| d.map_or("Empty".into(), |d| format!("Disk {} of {count}", d + 1));
-                let line = |(i, d)| if drives.len() > 1 { format!("Drive {}: {}", i + 1, disk(d)) } else { disk(d) };
+                let line = |(i, d): (usize, &Option<usize>)| {
+                    let (disk, why) = d.map_or(("none".into(), "empty".into()), |d| (format!("{}", d + 1), format!("of {count}")));
+                    if drives.len() > 1 { format!("disk {disk} {}  # {why}, in drive {}", i + 1, i + 1) } else { format!("disk {disk}  # {why}") }
+                };
                 return Ok(say_all(drives.iter().enumerate().map(line)));
             };
-            let drive = args.words.get(1).map_or(Some(1), |w| w.text.parse().ok()).filter(|n| (1..=drives.len()).contains(n)).ok_or_else(|| format!("disk: a drive from 1 to {}", drives.len()))? - 1;
+            let drive = args.words.get(1).map_or(Some(1), |w| w.text.parse().ok()).filter(|n| (1..=drives.len()).contains(n)).map_or_else(|| ctx.misused(format!("disk: a drive from 1 to {}", drives.len())), Ok)? - 1;
             if number == "none" {
                 ctx.now(move |w| w.insert_disk(drive, None)).await.map_err(|_| format!("disk: {} can't be empty", name(drive)))?;
                 return Ok(say(format!("Nothing is in {}", name(drive))));
             }
-            let wanted = number.parse::<usize>().ok().filter(|n| (1..=count).contains(n)).ok_or_else(|| format!("disk: a number from 1 to {count}"))?;
+            let wanted = number.parse::<usize>().ok().filter(|n| (1..=count).contains(n)).map_or_else(|| ctx.misused(format!("disk: a number from 1 to {count}")), Ok)?;
             ctx.now(move |w| w.insert_disk(drive, Some(wanted - 1))).await.map_err(|f| format!("disk: {f}"))?;
             Ok(say(format!("Disk {wanted} of {count} is in {}", name(drive))))
-        }
-        "option" => {
-            let guest = ctx.now(|w| w.guest()).await.ok_or("option: nothing is running")?;
-            let options = ctx.now(|w| w.options()).await;
-            if options.is_empty() {
-                return Ok(say(format!("{} has nothing to set", guest.title)));
-            }
-            let line = |o: &Choice| {
-                let others: Vec<_> = o.values.iter().enumerate().filter(|(i, _)| *i != o.now).map(|(_, v)| *v).collect();
-                format!("{} {} ({})", o.name, o.said(o.now), others.join(", "))
-            };
-            let Some(name) = args.words.first().map(|w| w.text.clone()) else { return Ok(say_all(options.iter().map(line))) };
-            let option = options.iter().find(|o| o.name.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("option: there is no {name}"))?;
-            // One of them has two words.
-            let value = args.words[1..].iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-            if value.is_empty() {
-                return Ok(say(line(option)));
-            }
-            let at = option.values.iter().position(|v| v.eq_ignore_ascii_case(&value)).ok_or_else(|| format!("option: {} is {}", option.name, option.values.join(" or ")))?;
-            let name = option.name;
-            let when = if option.at_once { "from now on" } else { "from the next reset on" };
-            ctx.now(move |w| w.set_option(name, at)).await.map_err(|f| format!("option: {f}"))?;
-            Ok(say(format!("{name} {} {when}", option.said(at))))
         }
         "reset" => {
             args.at_most(1)?;
@@ -845,7 +839,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             ctx.now(move |w| w.reset(new_disk)).await.map_err(|_| "reset: nothing is running")?;
             Ok(none())
         }
-        "menu" | "mode" | "geometry" | "shape" | "overlay" | "port" | "fast" | "rewind" | "pads" => Box::pin(menus::run(ctx, command, args)).await,
+        "menu" | "mode" | "geometry" | "shape" | "overlay" | "port" | "fast" | "rewind" | "pads" | "option" | "button" | "output" | "cpu" => Box::pin(menus::run(ctx, command, args)).await,
         // These are large, and every command within a command would have the room for them on its stack.
         "dial" => Box::pin(crate::dial::dial(ctx, args.words.into_iter().map(|w| w.text).collect(), last)).await,
         "telnet" => Box::pin(crate::call::telnet(ctx, args.flags, args.words, None)).await.map(|()| none()),
@@ -893,7 +887,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
             };
             Ok(say(format!("{title} ended. Its state is kept.")))
         }
-        "set" => set(ctx, args).await,
+        "set" => settings::set(ctx, &args.words).await,
         "about" => {
             args.at_most(0)?;
             Ok(say_all(ABOUT.lines().map(String::from)))
@@ -962,6 +956,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "zone" => zone(ctx, &args).await,
         "sound" => sound(ctx, &args).await,
         "clear" => {
+            args.at_most(0)?;
             ctx.out(Out::Clear);
             Ok(none())
         }
@@ -987,7 +982,7 @@ async fn saver(ctx: &Ctx, args: &Args) -> Res<Input> {
     args.at_most(1)?;
     let Some(setting) = ctx.now(|w| w.setting("saver")).await else { return Err("saver: there is none here".into()) };
     let name = match args.texts().first() {
-        Some(typed) => *setting.words.iter().find(|w| w.eq_ignore_ascii_case(typed)).ok_or_else(|| format!("saver: {typed}: there is no such one. There are {}", setting.words[1..].join(" ")))?,
+        Some(typed) => *setting.words.iter().find(|w| w.eq_ignore_ascii_case(typed)).map_or_else(|| ctx.misused(format!("saver: {typed}: there is no such one. There are {}", setting.words[1..].join(" "))), Ok)?,
         None => setting.words.get(setting.value as usize).copied().unwrap_or("off"),
     };
     if name == "off" {
@@ -1006,13 +1001,19 @@ async fn saver(ctx: &Ctx, args: &Args) -> Res<Input> {
 /// Lets somebody hear what events sound like.
 async fn sound(ctx: &Ctx, args: &Args) -> Res<Input> {
     args.at_most(1)?;
-    let events = match args.texts().first() {
+    let name = args.name().map(|n| n.to_lowercase());
+    let events = match name.as_deref() {
         None => {
-            ctx.out(Out::Buttons(Event::ALL.iter().map(|e| (e.name().into(), format!("sound {}", e.name()))).collect()));
+            ctx.out(Out::Buttons(Event::ALL.iter().map(|e| e.name()).chain(TONES).map(|name| (name.into(), format!("sound {name}"))).collect()));
             return Ok(none());
         }
-        Some(&"all") => Vec::from(Event::ALL),
-        Some(name) => Vec::from([Event::from_name(name).ok_or_else(|| format!("sound: {name}: there is no such one. sound shows them all"))?]),
+        // To see whether left is left, and what the speaker can do.
+        Some(typed) if let Some(tone) = TONES.into_iter().find(|t| *t == typed) => {
+            ctx.now(move |w| w.tone(tone)).await;
+            return Ok(none());
+        }
+        Some("all") => Vec::from(Event::ALL),
+        Some(name) => Vec::from([Event::from_name(name).map_or_else(|| ctx.misused(format!("sound: {name}: there is no such one. sound shows them all")), Ok)?]),
     };
     let several = events.len() > 1;
     for event in events {
@@ -1036,11 +1037,15 @@ async fn zone(ctx: &Ctx, args: &Args) -> Res<Input> {
     if let Some(w) = args.words.first() {
         let zone = Zone::parse(&w.text).ok_or_else(|| format!("zone: {} isn't known. {}", w.text, args.usage()))?;
         ctx.now(move |w| w.set_zone(zone)).await;
+        // autoexec.sh may say it at every start.
+        if !ctx.screen {
+            return Ok(none());
+        }
     }
     let (now, zone) = ctx.now(|w| (w.now(), w.zone())).await;
-    let title = Zone::NAMED.iter().find(|n| n.1 == zone).map_or_else(|| format!("UTC{zone}"), |n| n.2.into());
-    let time = if now == 0 { String::new() } else { format!(". It is {}", when::date("%H:%M %Z", now, zone)?) };
-    let words = format!("{title}{time}");
+    let named = Zone::NAMED.iter().find(|n| n.1 == zone);
+    let time = if now == 0 { "the clock isn't set".into() } else { when::date("%H:%M %Z", now, zone)? };
+    let words = named.map_or_else(|| format!("zone {zone}  # {time}"), |n| format!("zone {}  # {}{time}", n.0, if zone == Zone::Utc { String::new() } else { format!("{}, ", n.2) }));
     if !args.words.is_empty() || !ctx.screen {
         return Ok(say(words));
     }
@@ -2779,63 +2784,8 @@ async fn small_text(ctx: &Ctx, command: &str, name: &str) -> Res<String> {
     Ok(text::decode(&bytes))
 }
 
-/// A setting as it is: with a slider, or its word and the others.
-fn shown(name: &str, now: Setting) -> Thing {
-    let word = now.words.get((now.value - now.min) as usize);
-    if now.has_numbers() && let [first, ..] = now.words {
-        let value = word.map_or_else(|| format!("{}", now.value), |w| String::from(*w));
-        return Thing::Row(text::line(Ink::Normal, format!("{name} {value} ({first}, or a number up to {})", now.max)), None);
-    }
-    let Some(word) = word else { return Thing::Setting(name.into(), now.value) };
-    let others: Vec<_> = now.words.iter().filter(|w| *w != word).copied().collect();
-    Thing::Row(text::line(Ink::Normal, format!("{name} {word} ({})", others.join(", "))), None)
-}
-
 pub fn setting_name(all: &'static [&'static str], typed: &str) -> Option<&'static str> {
     all.iter().copied().find(|s| path::same(s, typed))
-}
-
-/// With the first letter of a button or the arrows and Enter: they are where they are on both.
-async fn ask_keyboard(ctx: &Ctx) -> Res<Input> {
-    ctx.port.borrow_mut().optional = true;
-    let which = ctx.ask("Which keyboard do you have?".into(), &["German", "US"]).await;
-    ctx.port.borrow_mut().optional = false;
-    ctx.now(move |w| w.set("keyboard", 1 + which as i32)).await.map_err(|f| format!("keyboard: {f}"))?;
-    Ok(say(if which == 0 { "A German one. keyboard US makes it a US one." } else { "A US one. keyboard German makes it a German one." }))
-}
-
-async fn setting(ctx: &Ctx, name: &'static str, words: &[Word]) -> Res<Input> {
-    if name == "keyboard" && matches!(words, [one] if one.text == "ask") {
-        return ask_keyboard(ctx).await;
-    }
-    let (now, outputs) = ctx.now(move |w| (w.setting(name), w.outputs())).await;
-    let now: Setting = now.ok_or_else(|| match outputs {
-        (true, false) => format!("{name}: only for a display over HDMI, and this picture is for a CRT"),
-        _ => format!("{name}: can't be set now"),
-    })?;
-    let words: Vec<&str> = words.iter().map(|w| w.text.as_str()).skip_while(|w| *w == "=").collect();
-    let value = match words[..] {
-        [] => return Ok(Fixed::of([shown(name, now)])),
-        [one] => one,
-        _ => return Err(format!("{name}: one value is enough")),
-    };
-    let word = now.words.iter().position(|w| w.eq_ignore_ascii_case(value)).map(|i| now.min + i as i32);
-    let value = match value {
-        _ if word.is_some() => word,
-        "on" if (now.min, now.max) == (0, 1) => Some(1),
-        "off" if (now.min, now.max) == (0, 1) => Some(0),
-        v => match v.strip_prefix('-') {
-            Some(v) => text::number(v).and_then(|n| i32::try_from(n).ok()).map(|n| -n),
-            None => text::number(v).and_then(|n| i32::try_from(n).ok()),
-        },
-    };
-    let value = value.filter(|v| (now.min..=now.max).contains(v)).ok_or_else(|| match now.words {
-        [] => format!("{name}: goes from {} to {}", now.min, now.max),
-        [first, ..] if now.has_numbers() => format!("{name} is {first} or a number up to {}", now.max),
-        words => format!("{name} is {}", words.join(" or ")),
-    })?;
-    ctx.now(move |w| w.set(name, value)).await.map_err(|f| format!("{name}: {f}"))?;
-    Ok(none())
 }
 
 /// The size of the letters by what comes of it. Whether 80 fit is up to the picture, so it tells how many there are.
@@ -2864,26 +2814,10 @@ async fn columns(ctx: &Ctx, args: Args) -> Res<Input> {
     })
 }
 
-async fn set(ctx: &Ctx, mut args: Args) -> Res<Input> {
-    if args.words.is_empty() {
-        let all = ctx.now(|w| w.settings().iter().filter_map(|s| w.setting(s).map(|v| shown(s, v))).collect::<Vec<_>>()).await;
-        return Ok(Fixed::of(all));
-    }
-    let first = args.words.remove(0).text;
-    let typed = first.clone();
-    let name = ctx.now(move |w| setting_name(w.settings(), &typed)).await;
-    setting(ctx, name.ok_or_else(|| format!("{first}: no such setting. set shows them all"))?, &args.words).await
-}
-
-/// A new value for a setting.
-pub async fn change(ctx: &Ctx, name: &'static str, value: &str) -> Res<()> {
-    setting(ctx, name, &[Word { text: value.into(), quoted: true }]).await.map(|_| ())
-}
-
 pub async fn assign(ctx: &Ctx, name: &str, value: &str) -> Res<()> {
     let typed = String::from(name);
     if let Some(name) = ctx.now(move |w| setting_name(w.settings(), &typed)).await {
-        return change(ctx, name, value).await;
+        return settings::change(ctx, name, value).await;
     }
     let found = ctx.find(&ctx.whole(name)).await?;
     if found.entry.kind != Kind::Value {
@@ -2918,9 +2852,9 @@ pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
             let options = ctx.now(|w| w.options()).await;
             options.iter().find(|o| o.name.eq_ignore_ascii_case(of)).map_or(Vec::new(), |o| o.values.iter().map(|v| (*v).into()).collect())
         }
-        Names::Words(of) => {
-            let of = of.clone();
-            ctx.now(move |w| setting_name(w.settings(), &of).and_then(|n| w.setting(n))).await.map_or(Vec::new(), |s| s.words.iter().map(|w| (*w).into()).collect())
+        Names::Words { of, first, before } => {
+            let (of, first, before) = (of.clone(), first.clone(), *before);
+            ctx.now(move |w| setting_name(w.settings(), &of).map_or(Vec::new(), |n| settings::words(w, n, &first, before))).await
         }
     };
     all.into_iter().map(|name| Entry { name, kind: Kind::Value, size: 0, time: 0 }).collect()
@@ -2930,7 +2864,7 @@ pub async fn named(ctx: &Ctx, names: &Names) -> Vec<Entry> {
 const BYTES_A_SECOND: u64 = 8_000_000;
 
 /// Whether it may go on: a text in a program that stands still may not be on the card yet.
-async fn may_lose(ctx: &Ctx, command: &str, buttons: &[&str]) -> Res<bool> {
+pub async fn may_lose(ctx: &Ctx, command: &str, buttons: &[&str]) -> Res<bool> {
     let open = ctx.port.borrow().rack.borrow().all.iter().find_map(|o| Some((o.unsaved.clone()?, o.number)));
     let Some((file, number)) = open else { return Ok(true) };
     if ctx.sure || !is_seen(ctx) {

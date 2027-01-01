@@ -25,7 +25,12 @@ luneo-beam-zip = { path = "../zip" }
 sha2 = { version = "0.11", default-features = false }
 
 [dev-dependencies]
+luneo-beam-gpu = { path = "../gpu" }
+luneo-beam-menu = { path = "../menu" }
 luneo-beam-pc = { path = "../pc" }
 luneo-beam-proto = { path = "../proto" }
+luneo-beam-saver = { path = "../saver" }
+luneo-beam-signal = { path = "../signal" }
 luneo-beam-term = { path = "../term" }
+luneo-beam-usb = { path = "../usb" }
 miniz_oxide = { version = "0.9", features = ["with-alloc"] }

@@ -80,6 +80,16 @@ pub struct Fake {
     /// Of whatever game runs.
     pub disks: Option<Disks>,
     pub options: Vec<Choice>,
+    pub for_all: Vec<Choice>,
+    pub machines: (Vec<&'static str>, Option<usize>),
+    pub pad: Option<Pad>,
+    /// What came for it, and for which games.
+    pub pads: Vec<(bool, String)>,
+    pub board: Board,
+    pub tones: Vec<&'static str>,
+    pub start: Option<&'static str>,
+    /// The settings are those of the device, and the picture has this mode.
+    pub real: Option<(luneo_beam_menu::Menu, luneo_beam_proto::Mode)>,
     pub resets: u32,
     /// Of the pictures of a guest.
     pub size: (usize, usize),
@@ -427,6 +437,14 @@ impl Fake {
             door: Door { ready: true, address: Some("192.0.2.17".into()), name: "beam".into(), host: Some("SHA256:device".into()), ..Door::default() },
             disks: None,
             options: Vec::new(),
+            for_all: Vec::new(),
+            machines: (Vec::new(), None),
+            pad: None,
+            pads: Vec::new(),
+            board: Board::default(),
+            tones: Vec::new(),
+            start: None,
+            real: None,
             resets: 0,
             size: (1, 1),
             zone: Zone::Utc,
@@ -1067,6 +1085,60 @@ impl World for Fake {
         Ok(())
     }
 
+    fn for_all(&self) -> Vec<Choice> {
+        self.for_all.clone()
+    }
+
+    fn set_for_all(&mut self, name: &str, value: usize) -> Result<(), Fault> {
+        self.for_all.iter_mut().find(|o| o.name == name).ok_or(Fault::NotFound)?.now = value;
+        Ok(())
+    }
+
+    fn machines(&self) -> (Vec<&'static str>, Option<usize>) {
+        self.machines.clone()
+    }
+
+    fn set_machine(&mut self, machine: usize) {
+        self.machines.1 = Some(machine);
+    }
+
+    fn pad(&self, _: bool) -> Option<Pad> {
+        self.pad.clone()
+    }
+
+    fn set_pad(&mut self, all: bool, line: &str) -> Result<(), Fault> {
+        let what = line.split(' ').nth(1).unwrap_or("nothing");
+        if what != "nothing" && !what.starts_with("key-") && !self.pad.as_ref().ok_or(Fault::NoGuest)?.does.contains(&what) {
+            return Err(Fault::NotFound);
+        }
+        self.pads.push((all, line.into()));
+        Ok(())
+    }
+
+    fn board(&self) -> Board {
+        self.board
+    }
+
+    fn tone(&mut self, name: &'static str) {
+        self.tones.push(name);
+    }
+
+    fn start_mode(&self) -> Option<&'static str> {
+        self.real.as_ref().map_or(self.start, |r| r.0.settings.start)
+    }
+
+    fn set_start_mode(&mut self, name: Option<&str>) -> Result<(), Fault> {
+        if let Some((menu, _)) = &mut self.real {
+            return menu.start_with(name, 0).then_some(()).ok_or(Fault::NotFound);
+        }
+        self.start = name.map(|n| ["288p50", "576i50"].into_iter().find(|m| *m == n).ok_or(Fault::NotFound)).transpose()?;
+        Ok(())
+    }
+
+    fn changed(&self) -> Vec<String> {
+        self.real.as_ref().map_or(Vec::new(), |r| r.0.settings.lines(!self.is_crt))
+    }
+
     fn reset(&mut self, new_disk: bool) -> Result<(), Fault> {
         self.guest.as_ref().ok_or(Fault::NoGuest)?;
         self.resets += if new_disk { 100 } else { 1 };
@@ -1141,10 +1213,18 @@ impl World for Fake {
     }
 
     fn setting(&self, name: &str) -> Option<Setting> {
-        self.values.get(name).copied()
+        self.real.as_ref().map_or_else(|| self.values.get(name).copied(), |r| r.0.settings.setting(name, !self.is_crt))
     }
 
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault> {
+        if self.real.is_some() {
+            let s = self.setting(name).ok_or(Fault::NotFound)?;
+            assert!((s.min..=s.max).contains(&value));
+        }
+        if let Some((menu, _)) = &mut self.real {
+            (luneo_beam_menu::Knob::of(name).unwrap().set)(&mut menu.settings, value);
+            return Ok(());
+        }
         let s = self.values.get_mut(name).ok_or(Fault::NotFound)?;
         assert!((s.min..=s.max).contains(&value));
         s.value = value;
@@ -1161,14 +1241,23 @@ impl World for Fake {
     }
 
     fn settings(&self) -> &'static [&'static str] {
-        &["volume", "keyboard", "brightness", "scanlines", "drive-sound", "show-mode"]
+        if self.real.is_some() { &luneo_beam_menu::KNOB_NAMES } else { &["volume", "keyboard", "brightness", "scanlines", "drive-sound", "show-mode"] }
     }
 
     fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
+        if let Some((menu, on)) = &self.real {
+            let all = menu.list_modes(self.outputs().0);
+            let now = all.iter().position(|m| m.1 == *on);
+            return (all.into_iter().map(|m| (m.0, 5000)).collect(), now);
+        }
         (vec![("288p50", 5008), ("576i50", 5000)], Some(0))
     }
 
     fn geometry(&self, mode: Option<&str>, pc: bool) -> Option<Geometry> {
+        if let Some((menu, on)) = &self.real {
+            let mode = mode.map_or(Some(*on), |name| Some(menu.list_modes(true).into_iter().find(|m| m.0 == name)?.1))?;
+            return Some(menu.settings.geometry(mode, mode == *on, pc));
+        }
         let mode = ["288p50", "576i50"].into_iter().find(|m| mode.is_none_or(|name| *m == name))?;
         let (place, shape) = self.geometry.get(mode)?;
         let is_on = mode == "288p50";
@@ -1176,6 +1265,10 @@ impl World for Fake {
     }
 
     fn set_geometry(&mut self, mode: Option<&str>, pc: bool, values: &[i16]) -> Result<Vec<i16>, Fault> {
+        if let Some((menu, on)) = &mut self.real {
+            let mode = mode.map_or(*on, |name| menu.list_modes(true).into_iter().find(|m| m.0 == name).unwrap().1);
+            return if pc { menu.set_shape(mode, values.try_into().unwrap(), 0).map(|v| v.to_vec()) } else { menu.set_place(mode, mode == *on, values.try_into().unwrap(), 0).map(|v| v.to_vec()) }.map_err(Fault::Other);
+        }
         let (place, shape) = self.geometry.get_mut(mode.unwrap_or("288p50")).ok_or(Fault::NotFound)?;
         if pc {
             shape.copy_from_slice(values);
@@ -1201,11 +1294,14 @@ impl World for Fake {
     }
 
     fn zone(&self) -> Zone {
-        self.zone
+        self.real.as_ref().map_or(self.zone, |r| r.0.settings.zone)
     }
 
     fn set_zone(&mut self, zone: Zone) {
-        self.zone = zone;
+        match &mut self.real {
+            Some((menu, _)) => menu.settings.zone = zone,
+            None => self.zone = zone,
+        }
     }
 }
 

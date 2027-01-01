@@ -343,6 +343,12 @@ fn put(port: &RefCell<Port>, ask: &mut Option<Ask>) {
 }
 
 impl Ctx {
+    /// For an error that says how it is typed: the code is 2 then, as everywhere where a command was used wrongly.
+    pub fn misused<T>(&self, why: String) -> Res<T> {
+        self.port.borrow_mut().failure = Some(2);
+        Err(why)
+    }
+
     pub fn world<T: 'static>(&self, mut f: impl FnMut(&mut dyn World) -> Poll<T> + 'static) -> Asked<'_, T> {
         let slot = Rc::new(Cell::new(None));
         let put = slot.clone();
@@ -576,7 +582,7 @@ impl Thing {
         match self {
             Thing::Row(line, _) => text::flat(line),
             Thing::Entry(f) => f.entry.name.clone(),
-            Thing::Setting(name, value) => format!("{name} = {value}"),
+            Thing::Setting(name, value) => format!("{name} {value}"),
         }
     }
 }
