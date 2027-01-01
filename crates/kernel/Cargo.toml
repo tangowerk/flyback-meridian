@@ -39,6 +39,7 @@ flyback-synth = { path = "../synth" }
 flyback-term = { path = "../term" }
 flyback-update = { path = "../update" }
 flyback-usb = { path = "../usb" }
+flyback-wifi = { path = "../wifi" }
 sha2 = { version = "0.11", default-features = false }
 smoltcp = { version = "0.14", default-features = false, features = [
     "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-udp", "socket-tcp", "socket-dhcpv4", "socket-dns", "auto-icmp-echo-reply",
@@ -49,7 +50,7 @@ flyback-zip = { path = "../zip" }
 
 [features]
 # Takes key presses as packets from the network, for tests (scripts/keys.py).
-test-keys = ["flyback-bluetooth/count"]
+test-keys = ["flyback-bluetooth/count", "flyback-wifi/host"]
 # The made-up system of crates/emu/src/probe.rs, to test with two systems.
 probe = ["flyback-emu/probe"]
 # Shows made-up transcripts of the shell instead of everything else.
@@ -226,6 +227,9 @@ opt-level = "s"
 opt-level = "s"
 
 [profile.release.package.flyback-bluetooth]
+opt-level = "z"
+
+[profile.release.package.flyback-wifi]
 opt-level = "z"
 
 [profile.release.package.flyback-modem]

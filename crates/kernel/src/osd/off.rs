@@ -2,7 +2,7 @@
 //! anything has ended, as far as that can be known, and else before the power goes: then somebody has to decide.
 
 use super::{Osd, SAID_US, STICKS_US};
-use crate::{audio::{self, Audio}, bluetooth, card::Shelf, display::{self, Display, Pulled}, grow, led, println, restart, scart, sd, seat, time, uart, usb};
+use crate::{audio::{self, Audio}, bluetooth, card::Shelf, display::{self, Display, Pulled}, grow, led, println, restart, scart, sd, seat, time, uart, usb, wifi};
 use alloc::{format, string::String};
 use core::task::Poll;
 use flyback_menu::View;
@@ -160,6 +160,7 @@ fn off(display: &mut Display, audio: &mut Audio, shelf: &mut Shelf, lost: bool) 
         usb::turn();
     }
     bluetooth::stop();
+    wifi::stop();
     println!("off: the plug may be pulled");
     uart::flush();
     led::set(false);

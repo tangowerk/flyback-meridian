@@ -136,6 +136,8 @@ fn keys() {
     t.press(SPACE);
     t.pictures(2);
     assert_eq!(t.number("song/paused"), 1);
+    // For the shell's status line.
+    assert!(t.text("song/now").starts_with("0 ") && t.text("song/now").splitn(4, ' ').count() == 4, "{}", t.text("song/now"));
     let (seconds, before) = (t.number("song/row"), t.sound.len());
     t.pictures(50);
     assert!(t.sound[before..].iter().all(|s| *s == [0; 2]) && t.number("song/row") == seconds);

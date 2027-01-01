@@ -845,6 +845,7 @@ pub async fn stage(ctx: &Ctx, mut words: Vec<Word>, input: Option<Input>, last: 
         "telnet" => Box::pin(crate::call::telnet(ctx, args.flags, args.words, None)).await.map(|()| none()),
         "allow" => allow(ctx, &args.texts()).await,
         "bluetooth" => Ok(say_all(crate::bluetooth::bluetooth(ctx, &args.texts()).await?)),
+        "wifi" => Ok(say_all(crate::wifi::wifi(ctx, &args.texts()).await?)),
         "ssh" => match Box::pin(crate::call::ssh(ctx, args.flags.clone(), args.words.clone(), input, last, None)).await? {
             Some(input) => Ok(input),
             None => crate::ssh::ssh(ctx, &args.texts()).await,

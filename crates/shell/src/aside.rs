@@ -132,7 +132,7 @@ impl Port {
     fn pass_on(&mut self, to: &mut Self) {
         use core::mem::take;
         to.stack.most = self.stack.most;
-        (to.now, to.asleep, to.terminal, to.screen) = (self.now, self.asleep, self.terminal, self.screen);
+        (to.now, to.asleep, to.terminal, to.dressed, to.screen) = (self.now, self.asleep, self.terminal, self.dressed, self.screen);
         (to.heard, to.complaints) = (take(&mut self.heard), self.complaints);
         (to.receiving, to.asked_to_keep, to.clipboard, to.programs) = (self.receiving.take(), take(&mut self.asked_to_keep), take(&mut self.clipboard), take(&mut self.programs));
         to.files = self.files.take().or(to.files.take());

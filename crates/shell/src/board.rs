@@ -188,7 +188,7 @@ impl Board {
 
     fn publish(&mut self, open: bool) {
         self.drawn = self.now();
-        let cells = Cells { columns: self.columns, rows: self.rows, cells: self.cells.clone(), colours: COLOURS.into(), border: COLOURS[0], letters: Letters::Ansi, cursor: self.cursor, status: vec![], open };
+        let cells = Cells { columns: self.columns, rows: self.rows, cells: self.cells.clone(), colours: COLOURS.into(), border: COLOURS[0], letters: Letters::Ansi, cursor: self.cursor, status: vec![], open, photo: None };
         self.ctx.out(Out::Cells(Arc::new(cells)));
     }
 

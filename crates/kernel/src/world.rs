@@ -9,7 +9,7 @@ use flyback_package::{self as app, choice::Step};
 use flyback_bluetooth::Desk;
 use flyback_emu::{System, answer::Answer as Answered, ask::Look};
 use flyback_games::{buttons::Layer, member, members};
-use flyback_home::{CLOCKS, OUTPUTS, process::{Begin, Reply}, Answer, Board, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Make, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, Pad, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
+use flyback_home::{CLOCKS, OUTPUTS, process::{Begin, Reply}, Answer, Board, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Make, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, Pad, places, Picture, Playing, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
 use flyback_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings, Tone};
 use flyback_saver::Saver;
 use flyback_net::Lines;
@@ -27,6 +27,8 @@ const PIECE_US: u64 = 1000;
 pub struct Flyback {
     states: States,
     pub receiving: bool,
+    /// Why the processor is slower than it could be, if it is.
+    pub strain: Option<&'static str>,
     /// A text that is open in the shell and isn't on the card yet.
     pub unsaved: Option<String>,
     /// The question that the shell shows, in kernels for tests.
@@ -75,7 +77,7 @@ impl Flyback {
 impl Default for Flyback {
     fn default() -> Self {
         let taken = &[flyback_proto::PORT, flyback_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, unsaved: None, question: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), make: Make::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
+        Self { states: States::default(), receiving: false, strain: None, unsaved: None, question: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), make: Make::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -1170,6 +1172,8 @@ impl World for Turn<'_> {
     fn freeze(&mut self) -> Result<(), Fault> {
         self.play.guest().ok_or(Fault::NoGuest)?;
         self.play.freeze();
+        // Whoever types that wants it quiet.
+        self.play.hush();
         Ok(())
     }
 
@@ -1279,10 +1283,19 @@ impl World for Turn<'_> {
         menus
     }
 
+    fn playing(&self) -> Option<Playing> {
+        self.play.playing()
+    }
+
+    fn strain(&self) -> Option<&'static str> {
+        self.flyback.strain
+    }
+
     fn wish(&mut self, wish: Wish) {
         match wish {
             // The menu that is still open shows it at once.
             Wish::SwapPorts => self.play.swap_ports(),
+            Wish::Pause => self.play.pause_song(),
             _ => self.flyback.wishes.push(wish),
         }
     }
@@ -1791,6 +1804,11 @@ impl Test {
             "room" => w.room(path).map_ok(|r| format!("{r:?}")),
             "start" => w.start(path).map(small),
             "guest" => Poll::Ready(Ok(format!("{:?} {:?}", w.guest(), w.guest_picture().map(|p| (p.width, p.height))))),
+            "playing" => Poll::Ready(Ok(format!("{:?}", w.playing()))),
+            "pause" => {
+                w.wish(Wish::Pause);
+                Poll::Ready(Ok("done".to_string()))
+            }
             // What a TV set has got since the last time, see `play::lace::Seen`.
             "hdmi" => Poll::Ready(Ok(w.audio.hdmi.tell())),
             "fields" => Poll::Ready(Ok(w.play.seen.take())),

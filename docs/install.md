@@ -7,7 +7,7 @@ The short way is in the [README](../README.md#install).
 - **Raspberry Pi 4 Model B** with 2 GB or more. Other models don't work. With 1 GB, which was never tried, there is no Neo Geo, and of the [apps that are files](programs.md#apps-as-files) only those that need little memory.
 - **CRT**: a [Pi2SCART](https://arcadeforge.net) HAT and a TV set that takes RGB over SCART. Other HATs with the same wiring (vga666, RGB666 on GPIO 2-21) are untested.
 - **HDMI**: the port next to USB-C.
-- **Network**: gigabit ethernet with DHCP. There is no Wi-Fi. Without any network games can be put on the card in a PC.
+- **Network**: gigabit ethernet with DHCP, or [Wi-Fi](network.md#without-a-cable) once Flyback runs. Without any network games can be put on the card in a PC.
 - **A USB keyboard**, at least to let a PC in and for DOS games: German, US, British, French, Italian or Spanish. For all else a wireless remote with a USB receiver will do, too (one was tested, 1915:1025), or a controller: which ones is in
   [controller.md](controller.md). Guide, or Start and Back together, is the menu key. Two controllers are two players, whichever kinds they are.
 - **System ROMs** for the C64, the Amiga, the Neo Geo and the Vectrex, and a DOS for the PC, are not included: [Games](games.md#where-they-go). A NES and a Super Nintendo need nothing.

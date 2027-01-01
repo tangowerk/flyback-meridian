@@ -349,7 +349,7 @@ impl Errand {
     /// For whoever is in the middle of something, and only wants this answer: what a person has done has to wait.
     fn brief(&self, reply: Option<Reply>) -> Hear {
         let port = self.ctx.port.borrow();
-        Hear { now: port.now, time: self.time, asleep: port.asleep, screen: port.screen, terminal: port.terminal, reply, ..Hear::default() }
+        Hear { now: port.now, time: self.time, asleep: port.asleep, screen: port.screen, terminal: port.terminal, dressed: port.dressed, reply, ..Hear::default() }
     }
 
     /// What there is to be known.
@@ -801,6 +801,7 @@ fn is_free(ctx: &Ctx, path: &str) -> Result<(), Fault> {
 
 fn fits(cells: &Cells) -> bool {
     cells.columns <= COLUMNS && cells.rows <= ROWS && cells.cells.len() == cells.columns * cells.rows && cells.status.len() <= 2
+        && cells.photo.as_ref().is_none_or(|p| p.fits(cells.columns, cells.rows))
 }
 
 /// What the shell does itself, while the command waits.

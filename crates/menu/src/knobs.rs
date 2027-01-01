@@ -73,7 +73,7 @@ const PITCHES: [i32; 12] = [400, 600, 800, 1000, 1200, 1500, 1800, 2200, 2600, 3
 /// Minutes.
 const AFTER: [i32; 10] = [1, 2, 5, 10, 15, 20, 30, 45, 60, 120];
 
-pub static KNOBS: [Knob; 23] = [
+pub static KNOBS: [Knob; 25] = [
     Knob { name: "volume", title: "Volume", place: Place::Page(Sheet::Sound), words: &[], unit: " %", steps: &[], min: 0, max: 100, hdmi: false, control: None, get: |s| s.volume.into(), set: |s, v| s.volume = v as u8 },
     words("letters", "Letters", Place::Menu(Section::View), &["small", "large"], 1, |s| 1 + s.large as i32, |s, v| s.large = v == 2),
     words("keyboard", "Keyboard", Place::Page(Sheet::System), &KEYBOARDS, 1, |s| 1 + s.keyboard as i32, |s, v| (s.keyboard, s.is_new) = (Layout::of(v as u8 - 1), false)),
@@ -95,8 +95,10 @@ pub static KNOBS: [Knob; 23] = [
     Knob { name: "saver-after", title: "Comes after", place: Place::Page(Sheet::Saver), words: &[], unit: " min", steps: &AFTER, min: MINUTES.0 as i32, max: MINUTES.2 as i32, hdmi: false, control: None, get: |s| s.saver_after.into(), set: |s, v| s.saver_after = v as u16 },
     Knob { hdmi: true, ..words("sound-out", "Goes to", Place::Page(Sheet::Sound), &SOUND_OUTS, 0, |s| s.sound_out as i32, |s, v| s.sound_out = SoundOut::ALL[v as usize]) },
     words("bluetooth", "Bluetooth", Place::Page(Sheet::Bluetooth), SWITCH, 0, |s| s.bluetooth as i32, |s, v| s.bluetooth = v == 1),
+    words("wifi", "Wi-Fi", Place::Page(Sheet::Network), SWITCH, 0, |s| s.wifi as i32, |s, v| s.wifi = v == 1),
     words("autoexec", "Run autoexec.sh", Place::Menu(Section::Flyback), SWITCH, 0, |s| s.autoexec as i32, |s, v| s.autoexec = v == 1),
     words("show-mode", "Tell a new mode", Place::Menu(Section::View), SWITCH, 0, |s| s.show_mode as i32, |s, v| s.show_mode = v == 1),
+    words("status", "Status line", Place::Menu(Section::View), SWITCH, 0, |s| s.status as i32, |s, v| s.status = v == 1),
 ];
 
 /// All names, in this order.

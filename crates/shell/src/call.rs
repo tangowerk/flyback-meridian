@@ -553,6 +553,7 @@ pub fn cells(terminal: &Terminal, words: String, open: bool) -> Cells {
         cursor: s.cursor(),
         status: if words.is_empty() { Vec::new() } else { vec![text::line(Ink::Dim, words)] },
         open,
+        photo: None,
     }
 }
 

@@ -1,6 +1,6 @@
 //! What was typed and answered. Answers stay alive: whoever goes back to one can still use it.
 
-use crate::{Bar, Cells, Point};
+use crate::{Bar, Cells, Point, Status};
 use alloc::{string::String, sync::Arc, vec::Vec};
 use core::ops::Range;
 
@@ -175,6 +175,8 @@ pub struct Transcript {
     /// What the mouse has marked, from the first to the last place.
     pub marked: Option<(Point, Point)>,
     pub bar: Bar,
+    /// Not counted in `version`: it is compared by itself.
+    pub status: Status,
     /// Lines the screen was moved back, 0: the end is in sight.
     pub back: usize,
     /// The system still tells how its start went: no line to type in yet.
@@ -183,7 +185,17 @@ pub struct Transcript {
     pub version: u32,
 }
 
+/// What the screen shows of a folder before what was typed there. With the status line (`brief`) only its name, as the whole path stands below already.
+pub fn shown_folder(folder: &str, brief: bool) -> &str {
+    folder.rsplit_once('/').map(|(_, last)| last).filter(|last| brief && !last.is_empty()).unwrap_or(folder)
+}
+
 impl Transcript {
+    /// See `shown_folder`.
+    pub fn prompt<'a>(&self, folder: &'a str) -> &'a str {
+        shown_folder(folder, !self.status.folder.is_empty())
+    }
+
     /// A text or another computer has the whole screen: the bar isn't there, unless it is called.
     pub fn is_whole(&self) -> bool {
         let part = self.focus.and_then(|f| self.blocks.get(f.block)?.parts.get(f.part));

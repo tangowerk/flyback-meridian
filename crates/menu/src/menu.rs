@@ -423,7 +423,7 @@ const ONE: [&str; 3] = ["Go on", "End, keep its state", "End at once"];
 const SHARE: [&str; 2] = ["Keep it for later", "End it"];
 /// Before what is paired, and before the shares.
 const RADIO: usize = 2;
-const NET: usize = 4;
+const NET: usize = 6;
 /// On the page of the address. The last two are only there while a new one is on trial.
 const PLACE: [&str; 6] = ["From", "Address", "Gateway", "Name server", "Keep it", "Go back"];
 const ASK_AGAIN: &str = "Ask the network again";
@@ -1048,6 +1048,10 @@ impl Menu {
                     None
                 }
                 (_, 0) => Some(Action::LetIn(!facts.around.lets_in)),
+                (_, 4) => {
+                    self.turn("wifi", true, now);
+                    None
+                }
                 (Pick::Side(_), _) => None,
                 (_, 1) => self.shell(line(format_args!("ssh pair")), now),
                 (_, 2) => {
@@ -1058,6 +1062,7 @@ impl Menu {
                     self.open(Page::Address, 0);
                     None
                 }
+                (_, 5) => self.shell(line(format_args!("wifi join")), now),
                 (_, row) => {
                     self.open(Page::Share { share: row - NET }, 0);
                     None
@@ -1922,6 +1927,11 @@ impl Menu {
                                 None => p.faint(y, format_args!("{}", if around.place.is_fixed { "fixed" } else { "DHCP" })),
                             }
                         }
+                        4 => {
+                            let y = p.row(at, is_marked, "Wi-Fi");
+                            p.choice(4, y, format_args!("{}", Knob::of("wifi").map_or(Said::Word(""), |k| k.said(&self.settings))));
+                        }
+                        5 => _ = p.row(at, is_marked, "Join a Wi-Fi"),
                         _ => {
                             let name = plain(&around.shares[i - NET].name);
                             let (name, dots) = cut(&name, p.form.letters() - 6);
@@ -3580,7 +3590,7 @@ mod tests {
         let mut m = menu();
         for (sheet, keys, line) in [
             (Sheet::Open, &[Ok, Ok][..], "go Gal"), (Sheet::Open, &[Down, Ok, Down, Ok], "stop 'Kim'\\''s Game; rm x'"), (Sheet::Open, &[Ok, Up, Ok], "kill Gal"),
-            (Sheet::Network, &[Digit(2)], "ssh pair"), (Sheet::Network, &[Digit(6), Ok], "mount -k 'a b'"), (Sheet::Network, &[Digit(5), Down, Ok], "umount music"),
+            (Sheet::Network, &[Digit(2)], "ssh pair"), (Sheet::Network, &[Digit(8), Ok], "mount -k 'a b'"), (Sheet::Network, &[Digit(7), Down, Ok], "umount music"),
             (Sheet::Bluetooth, &[Digit(2)], "bluetooth pair"), (Sheet::Bluetooth, &[Digit(4), Down, Ok], "bluetooth remove 2"),
             (Sheet::Usb, &[Ok, Digit(4)], "home card"), (Sheet::Usb, &[Digit(2), Digit(4)], "home '/usb/MY DISK'"), (Sheet::Usb, &[Ok, Digit(5)], "bootdisk /usb/STICK"),
         ] {
@@ -3591,8 +3601,8 @@ mod tests {
         assert_eq!(open(&mut m, S, &f, Sheet::Network, &[Ok]), Some(Action::LetIn(false)));
         assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(3)]), m.page), (None, Page::Passes));
         // It is kept already, and one never is on a long way to an accident.
-        assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(5), Ok]), m.is_open()), (None, true));
-        for (sheet, keys, back) in [(Sheet::Open, &[Ok, Back][..], Page::Open), (Sheet::Bluetooth, &[Digit(3), Ok], Page::Bluetooth), (Sheet::Network, &[Digit(5), Back], Page::Network), (Sheet::Network, &[Digit(4), Back], Page::Network), (Sheet::Network, &[Digit(4), Down, Left], Page::Address)] {
+        assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(7), Ok]), m.is_open()), (None, true));
+        for (sheet, keys, back) in [(Sheet::Open, &[Ok, Back][..], Page::Open), (Sheet::Bluetooth, &[Digit(3), Ok], Page::Bluetooth), (Sheet::Network, &[Digit(7), Back], Page::Network), (Sheet::Network, &[Digit(4), Back], Page::Network), (Sheet::Network, &[Digit(4), Down, Left], Page::Address)] {
             assert_eq!((open(&mut m, S, &f, sheet, keys), m.page), (None, back));
         }
         // The address: what there is to do with it follows from how it stands.
@@ -3605,7 +3615,7 @@ mod tests {
             assert_eq!((open(&mut m, S, &f, Sheet::Network, &[Digit(4), Digit(lines.len() as u8 + 1)]), m.is_open()), (None, true));
         }
         // They have gone meanwhile.
-        for (sheet, keys) in [(Sheet::Open, &[Ok][..]), (Sheet::Bluetooth, &[Digit(4), Down]), (Sheet::Network, &[Digit(6)])] {
+        for (sheet, keys) in [(Sheet::Open, &[Ok][..]), (Sheet::Bluetooth, &[Digit(4), Down]), (Sheet::Network, &[Digit(8)])] {
             open(&mut m, S, &f, sheet, keys);
             assert_eq!((press(&mut m, S, &facts("576i50"), &[Ok]), m.is_open()), (None, true), "{sheet:?}");
         }

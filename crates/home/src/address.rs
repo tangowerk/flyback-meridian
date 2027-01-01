@@ -174,11 +174,14 @@ pub struct Trial {
     pub until: u64,
 }
 
+/// For the speed of the cable: there is none, and the network comes without it.
+pub const BY_AIR: u32 = 0;
+
 /// How it stands. Address, gateway and name servers are in `Link`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wired {
     pub mac: [u8; 6],
-    /// Megabits in a second, and whether both sides may speak at once. `None`: there is no cable, or nobody at its other end.
+    /// Megabits in a second, and whether both sides may speak at once. `None`: there is no cable, or nobody at its other end. `BY_AIR`: Wi-Fi does for it.
     pub cable: Option<(u32, bool)>,
     /// The address in use, or about to be. `None`: from the network.
     pub fixed: Option<Fixed>,

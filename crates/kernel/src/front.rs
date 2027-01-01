@@ -111,6 +111,7 @@ impl Front {
     pub fn poll(&mut self, facts: Facts, keys: &Keys, sender: bool, osd: &mut Osd, status: &mut Status, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
         let now = time::micros();
         let free = !sender && !picture.playing;
+        let has_status = !self.shell.transcript().status.folder.is_empty();
         self.shell.time(now);
         self.shell.set_pull(self.pull.can());
         if picture.playing {
@@ -161,7 +162,7 @@ impl Front {
         let facts = Facts { is_new: facts.is_new && !self.auto.is_coming(), ..facts };
         if self.shown {
             self.post.look_at_chip(|| osd.chip());
-            let about = About { keyboard: osd.typing().1, paired: if osd.bluetooth() { &osd.flyback.door.air.paired } else { &[] }, columns: self.home.columns(), rows: self.home.rows().0 };
+            let about = About { keyboard: osd.typing().1, paired: if osd.bluetooth() { &osd.flyback.door.air.paired } else { &[] }, columns: self.home.columns(), rows: self.home.rows(has_status).0 };
             self.post.poll(self.hurry, now, facts, &about, keys, display, status, shelf, &mut self.shell);
         } else {
             self.post.prepare(free, now, shelf);
@@ -204,12 +205,12 @@ impl Front {
         }
         keys.us.set(keyboard == Layout::Us);
         self.shell.set_layout(keyboard);
-        let (columns, rows) = (self.home.columns(), self.home.rows());
+        let (columns, rows) = (self.home.columns(), self.home.rows(has_status));
         if facts.address.is_some() {
             // Not earlier: nobody can come, and the start has better things to do.
             self.remote.poll(&mut self.shell, &mut osd.world(User::Remote, shelf, audio), columns, now);
             self.remote.files(&mut osd.world(User::Files, shelf, audio));
-        } else if osd.bluetooth() || osd.flyback.door.air.changed {
+        } else if osd.bluetooth() || osd.wifi() || osd.flyback.door.air.changed || osd.flyback.door.wifi.changed {
             self.remote.keep(&mut osd.world(User::Remote, shelf, audio), now);
         }
         self.remote.log.drain(..).for_each(|l| println!("{l}"));
@@ -749,6 +750,12 @@ impl Front {
                 Button::Context if down => self.shell.context(hit),
                 Button::Middle if down => self.shell.middle(hit),
                 _ => (),
+            }
+            return;
+        }
+        if let (Some(MouseButton::Left), Some(spot)) = (of_mouse, self.home.pointer.and_then(|(x, y)| self.home.status(x, y))) {
+            if down {
+                self.shell.status_down(spot);
             }
             return;
         }

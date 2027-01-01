@@ -18,13 +18,18 @@ static MUTE: [Value<Player>; 32] = mutes!(
     "17" 16 "18" 17 "19" 18 "20" 19 "21" 20 "22" 21 "23" 22 "24" 23 "25" 24 "26" 25 "27" 26 "28" 27 "29" 28 "30" 29 "31" 30 "32" 31
 );
 
-static SONG: [Value<Player>; 18] = [
+static SONG: [Value<Player>; 19] = [
     Value::new("again", 1, |c: &Player| c.desk.again.into(), |c, v| c.desk.again = v != 0),
     Value::words("author", |c| c.record.source.sid.as_ref().map_or("", |s| &s.author).into()),
     Value::fixed("channels", |c| c.record.source.song.channels as u32),
     Value::words("file", |c| c.record.name.clone()),
     // Seconds that a tune of a SID file plays, 0: for ever.
     Value::new("length", 5999, |c| c.desk.length.into(), |c, v| c.desk.length = v),
+    // All that the shell's status line says: whether it plays, where it is and its end in seconds, and its name.
+    Value::words("now", |c| {
+        let title = c.record.source.song.title.trim();
+        format!("{} {} {} {}", !c.desk.paused as u8, c.tune.time() / 1_000_000, c.seconds(), if title.is_empty() { &c.record.name } else { title })
+    }),
     // In the folder, from 1; what is written there is played.
     Value::new("number", 9999, |c| c.playing() as u32 + 1, |c, v| {
         if let Some(i) = (v as usize).checked_sub(1).filter(|i| !c.is_broken(*i)) {
@@ -37,7 +42,7 @@ static SONG: [Value<Player>; 18] = [
     Value::fixed("row", |c| c.tune.now().1.into()),
     // Of the song and of the folder.
     Value::fixed("seconds", |c| (c.tune.time() / 1_000_000) as u32),
-    Value::fixed("seconds-all", |c| if c.tune.sid().is_some() { c.limit().into() } else { (c.record.source.song.length / 1_000_000) as u32 }),
+    Value::fixed("seconds-all", |c| c.seconds()),
     Value::fixed("songs", |c| c.songs().len() as u32),
     Value::new("speed", 31, |c| c.tune.module().map_or(0, |m| m.speed().0), |c, v| _ = c.tune.module_mut().map(|m| m.set_speed(v.into()))),
     Value::new("tempo", 255, |c| c.tune.module().map_or(0, |m| m.speed().1), |c, v| _ = c.tune.module_mut().map(|m| m.set_tempo(v.into()))),
@@ -58,6 +63,11 @@ static SOUND: [Value<Player>; 3] = [
 static VIDEO: [Value<Player>; 1] = [Value::new("view", super::picture::VIEWS as u16 - 1, |c: &Player| c.desk.view.into(), |c, v| c.desk.view = v as u8)];
 
 impl Player {
+    /// How long the song is, 0: nobody knows.
+    fn seconds(&self) -> u32 {
+        if self.tune.sid().is_some() { self.limit().into() } else { (self.record.source.song.length / 1_000_000) as u32 }
+    }
+
     /// The words of the song, as its musician wrote them.
     fn words(&self) -> String {
         let song = &self.record.source.song;

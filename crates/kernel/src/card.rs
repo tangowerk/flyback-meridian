@@ -550,6 +550,8 @@ pub enum User {
     States,
     /// The firmware of the Bluetooth chip.
     Radio,
+    /// That of the Wi-Fi chip.
+    Wifi,
     /// Looks for games on sticks.
     Lists,
     /// Looks for Flyback's home, and writes states there.

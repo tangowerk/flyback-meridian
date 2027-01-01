@@ -78,6 +78,7 @@ mod share;
 mod sheet;
 mod slow;
 mod ssh;
+mod status;
 mod story;
 mod streams;
 mod sums;
@@ -91,6 +92,7 @@ mod unzip;
 mod vi;
 mod walk;
 mod when;
+mod wifi;
 mod work;
 
 use alloc::{
@@ -278,6 +280,7 @@ pub struct Shell {
     /// The question that was there when the last key came.
     asked: Option<Place>,
     bar: bar::State,
+    status: status::State,
     asides: aside::Asides,
 }
 
@@ -327,6 +330,7 @@ impl Shell {
             hushed: false,
             asked: None,
             bar: bar::State::default(),
+            status: status::State::default(),
             asides: aside::Asides::default(),
         };
         shell.sync();
@@ -471,6 +475,11 @@ impl Shell {
                 stage.leave();
             }
         }
+    }
+
+    /// Whether that terminal has the menu bar, the status line and pictures, as the device's own screen does.
+    pub fn set_dressed(&mut self, dressed: bool) {
+        self.port.borrow_mut().dressed = dressed;
     }
 
     /// A command waits for an answer that only a person can give, and has to.
@@ -832,6 +841,7 @@ impl Shell {
     pub fn turn(&mut self, world: &mut dyn World, columns: usize) {
         self.columns = columns.max(1);
         self.tend_bar(world);
+        self.tend_status(world);
         if self.transcript().starting {
             return;
         }
@@ -1059,6 +1069,9 @@ impl Shell {
             }
             port.heard.done = Some(if result.is_err() { 2 } else { code });
         }
+        if !job.elsewhere && !job.startup {
+            self.status.code = self.state.borrow().status;
+        }
         // Whoever works elsewhere doesn't hear it, and others would wonder.
         if !job.far && !job.elsewhere && !job.startup {
             let port = self.port.borrow();
@@ -1104,6 +1117,7 @@ impl Shell {
             let farewell = core::mem::take(&mut self.port.borrow_mut().farewell);
             farewell.into_iter().for_each(|words| self.answers.add_line(job.id, text::line(Ink::Normal, words)));
             self.answers.add_line(job.id, text::line(Ink::Dim, "stopped"));
+            self.status.code = STOPPED;
             let last = script::stopped(&self.port);
             self.clean_up();
             match last {
@@ -1802,5 +1816,6 @@ impl Shell {
         let (secret, typed) = (self.port.borrow().secret, self.editor.text());
         let typed = if secret { typed.chars().map(|_| '*').collect() } else { typed };
         self.answers.line(path::shown(&self.folder), typed, self.editor.cursor, hint);
+        self.look_at_status();
     }
 }

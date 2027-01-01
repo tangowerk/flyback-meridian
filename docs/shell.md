@@ -21,6 +21,7 @@ run gal             # start the only game whose name begins like that
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, large and small). Pictures that are only 256 or 320 wide always have 40.
 - `keyboard US` says that it is a US keyboard; there are `German`, `US`, `British`, `French`, `Italian` and `Spanish`, with AltGr and the keys for accents as on other systems. `keyboard ask` asks as it did at the first start. This is for text: games and the machines themselves go by where a key is, as before. `volume` alone shows a slider. `set` lists all settings, `set -p` only [what you have changed](#with-the-start). `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set system-sound off`, `quiet` or `normal`: how loud Flyback itself is when [something happens](screen.md#sound), `sound` lets you hear it. `set modem-sound off`, `on` or `all`: whether `telnet` and `dial`, or `ssh` as well, sound like a modem. `baud off`, `300`, `1200`, `2400` or `9600`: how fast text [comes in](screen.md#sound) on the screen. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect tube`: how games look, `off` is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
+- `wifi join` goes into a network without a cable, see [network.md](network.md#without-a-cable).
 - `menu` names all pages of the menu, `menu sound` opens one. `mode` shows the modes of the picture, `mode 288p50` puts one on trial for 15 seconds, as the page does, `mode start 288p50` has Flyback begin with it (`none`: whichever it is). `output hdmi`, `crt` or `auto` says where the picture goes, `cpu 1800` or `1500` how fast the processor runs; both restart the device and ask first. `geometry` shows [place and size](screen.md#place-and-size) of the picture in this mode, `geometry x 2 y -1` moves it, `geometry width -1.2` makes it narrower, on trial as well; `shape` has the black sides and bends of a PC's picture. `overlay` shows all about the picture and how well a game keeps pace, in [a box over it](screen.md#the-overlay), and takes it away again, as Super+F1 does; `overlay on` and `overlay off` say which.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
 
@@ -40,6 +41,19 @@ Any USB mouse will do. What lights up under the pointer does something.
 
 Several lines that are pasted stay several, and none of them runs before Enter. In `edit` they go to the cursor, in `vi` only while letters are typed (`i` first). What is pasted in the terminal of another computer, over SSH, is treated the same, and `edit` and `vi` don't indent it further. Ctrl+Shift+C copies again what is
 marked. `ls | clip` copies what a command says, `clip` alone says what was copied, and `clip > file` keeps it.
+
+### The status line
+
+The line below the text says where you are, so the prompt only has the name of the folder. To the right of it stands what there is to say just now, and then the time:
+
+- **What plays.** Music goes on when you go from the music player or the radio to the shell with Super+Escape: its name stands here, with a bar that says how far it is. A click on the sign before it pauses the music or lets it go on, as does the play key of a
+  remote or a keyboard; a click on the name leads to the player, as does `go`. Without a mouse `freeze` makes it quiet, and `echo 2 > /player/song/number` plays the second song of the folder. A game that is started ends the music.
+- `exit 1`: the last line ended with that, until one goes well. It is the same as `$?`.
+- `warm`, `slowed down` or `too little voltage`: why the processor is slower than it could be. Most devices never show that.
+- `2 open`: so many games and programs stand still. `open` lists them.
+
+Where there is little room the bar of the song goes first, then long names and paths are made short. A program that fills the screen has all of it, without this line and without the menu bar. `set status off`, or *Status line* in the menu *View*, switches it off: then the clock is in the
+menu bar again and the prompt shows the whole path. In a script `status=...` and `$status` are an ordinary variable, unlike `volume=15`: too many scripts call one so.
 
 ### Several programs
 

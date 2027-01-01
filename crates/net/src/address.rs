@@ -6,7 +6,7 @@ use flyback_home::{Door, Fixed, Kept, Link, Move, TRIAL_US, Trial, is_name};
 use smoltcp::iface::{Interface, SocketHandle, SocketSet};
 use smoltcp::socket::dhcpv4;
 use smoltcp::time::Duration;
-use smoltcp::wire::{DhcpOption, IpCidr, Ipv4Cidr};
+use smoltcp::wire::{DhcpOption, EthernetAddress, IpCidr, Ipv4Cidr};
 
 /// The DHCP option for what a device is called.
 const HOST_NAME: u8 = 12;
@@ -52,9 +52,13 @@ impl Addresses {
         Self { mac, usual, dhcp: None, begun: false, link: None, asked: None, renews: None, log: Vec::new() }
     }
 
-    /// Another cable, or none: maybe another network.
-    pub fn plugged(&mut self, cable: Option<(u32, bool)>, sockets: &mut SocketSet, door: &mut Door) {
-        door.wired.cable = cable;
+    /// Another cable, or none: maybe another network. `mac`: ours there.
+    pub fn plugged(&mut self, cable: Option<(u32, bool)>, mac: [u8; 6], interface: &mut Interface, sockets: &mut SocketSet, door: &mut Door) {
+        (door.wired.cable, door.wired.mac) = (cable, mac);
+        if self.mac != mac {
+            self.mac = mac;
+            interface.set_hardware_addr(EthernetAddress(mac).into());
+        }
         self.renews = None;
         if let Some(dhcp) = self.dhcp {
             sockets.get_mut::<dhcpv4::Socket>(dhcp).reset();

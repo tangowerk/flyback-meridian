@@ -118,6 +118,8 @@ pub struct Port {
     pub awake: bool,
     /// Letters in a line and lines of the terminal that shows the shell, too, if somebody has come in from elsewhere.
     pub terminal: Option<(usize, usize)>,
+    /// It has the menu bar, the status line and pictures in it.
+    pub dressed: bool,
     /// Letters in a line of the device's own screen.
     pub screen: usize,
     /// The command that started one still comes to its end.

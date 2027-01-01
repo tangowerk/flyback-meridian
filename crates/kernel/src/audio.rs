@@ -140,6 +140,8 @@ pub struct Audio {
     tune: &'static mut Music,
     spectrum: &'static mut Spectrum,
     music: bool,
+    /// A program is heard behind the shell: no other music then.
+    pub is_taken: bool,
     /// Of the music, up to FULL.
     volume: i32,
     /// Of everything, up to FULL, and where it is going: a jump would crack.
@@ -187,6 +189,7 @@ impl Audio {
             tune,
             spectrum,
             music: false,
+            is_taken: false,
             volume: 0,
             gain: FULL,
             gain_to: FULL,
@@ -260,6 +263,7 @@ impl Audio {
 
     /// The own music, from the beginning each time.
     pub fn music(&mut self, on: bool) {
+        let on = on && !self.is_taken;
         if on && !self.music && self.volume == 0 {
             self.tune.restart();
         }

@@ -534,6 +534,7 @@ dependencies = [
  "flyback-term",
  "flyback-update",
  "flyback-usb",
+ "flyback-wifi",
  "flyback-zip",
  "getrandom",
  "linked_list_allocator",
@@ -678,6 +679,7 @@ dependencies = [
  "flyback-home",
  "flyback-record",
  "flyback-shell",
+ "flyback-term",
  "sha2",
  "sunset",
 ]
@@ -822,6 +824,10 @@ dependencies = [
 
 [[package]]
 name = "flyback-web"
+version = "0.3.0"
+
+[[package]]
+name = "flyback-wifi"
 version = "0.3.0"
 
 [[package]]

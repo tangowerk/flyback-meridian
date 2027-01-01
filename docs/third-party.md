@@ -27,6 +27,8 @@ flyback itself is GPL-3.0-only, see `LICENSE`. Only `crates/flyback-app`, which 
 | ring, the cryptography of https, with parts of BoringSSL, fiat-crypto and once_cell | `vendor/ring`, `/apps/https.app` | [ring](https://github.com/briansmith/ring), Brian Smith and others; the authors of BoringSSL, fiat-crypto and once_cell | Apache-2.0 AND ISC |
 | Rust crates | the kernel, `/apps/https.app`, `/apps/commands.app` | listed one by one in `licenses.txt` | MIT, ISC, BSD-3-Clause, 0BSD, Apache-2.0 |
 | Program for the Bluetooth chip | only the card image: `/system/firmware/BCM4345C0.hcd`, fetched by `scripts/sdcard.sh` | Cypress Semiconductor (Infineon), from Raspberry Pi's [bluez-firmware](https://github.com/RPi-Distro/bluez-firmware) | `LICENSE.cypress` beside it: only for use with chips of Cypress |
+| Program for the Wi-Fi chip, with two files beside it | nowhere: whoever wants Wi-Fi puts it on the card | Cypress Semiconductor (Infineon), from Raspberry Pi's [firmware-nonfree](https://github.com/RPi-Distro/firmware-nonfree) | `LICENCE.cypress`: only for use with chips of Cypress |
+| The order of steps and the names of registers for that chip, no code | `crates/wifi` | [embassy](https://github.com/embassy-rs/embassy)'s cyw43 and Linux's brcmfmac | MIT OR Apache-2.0; ISC |
 | Boot firmware | only the card image | Raspberry Pi Ltd, Broadcom | `LICENCE.broadcom`: only for use with a Raspberry Pi |
 
 The weather app shows data of [Open-Meteo.com](https://open-meteo.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and names it on the screen. The radio finds
