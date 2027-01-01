@@ -234,7 +234,7 @@ self.state = State::On(flyback_bluetooth::run(Box::new(Line::new()), core::mem::
                 if reader.is_none() && decoder.is_none() {
                     println!("bluetooth: {:04x}:{:04x} is of no use; its description: {:02x?}", id.0, id.1, input.description);
                     if is_new {
-                        air.why = Some("Beam doesn't know what to do with it".into());
+                        air.why = Some("Flyback doesn't know what to do with it".into());
                         let mut desk = self.desk.borrow_mut();
                         desk.wish = desk.bonds.iter().position(|b| b.who() == who).map(Wish::Forget);
                     }

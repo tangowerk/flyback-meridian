@@ -821,7 +821,7 @@ pub(crate) fn of_shape(row: usize, value: i16) -> Icon {
 
 pub(crate) fn of_section(section: Section) -> Icon {
     match section {
-        Section::Beam => &MENU_BEAM,
+        Section::Flyback => &MENU_BEAM,
         Section::File => &MENU_FILE,
         Section::Edit => &MENU_EDIT,
         Section::View => &MENU_VIEW,

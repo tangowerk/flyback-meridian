@@ -2,14 +2,14 @@
 
 | Folder | |
 |---|---|
-| `/games`, `/roms`, `/saves`, `/music`, `/pictures`, `/home` | yours: on the SD card, or on the USB disk that is [Beam's home](#beams-home-on-a-usb-disk) |
+| `/games`, `/roms`, `/saves`, `/music`, `/pictures`, `/home` | yours: on the SD card, or on the USB disk that is [Flyback's home](#flybacks-home-on-a-usb-disk) |
 | `/apps` | [apps that are files](programs.md#apps-as-files) |
 | `/home/bin` | your scripts |
 | `/tmp` | empty after each start |
 | `/usb/NAME` | [USB disks and sticks](#usb-disks-and-sticks) |
 | `/net/NAME` | [storage in the network](#storage-in-the-network) |
 | `/card` | the card, if a USB disk is the home |
-| `/system` | Beam's own: settings, keys, what is paired, licenses. `ls -a /` shows it, together with what the Raspberry Pi starts from; the shell changes neither |
+| `/system` | Flyback's own: settings, keys, what is paired, licenses. `ls -a /` shows it, together with what the Raspberry Pi starts from; the shell changes neither |
 
 ## The SD card
 
@@ -29,16 +29,16 @@ or a GPT one, up to eight volumes at once. Each is a folder with its name in `/u
 plugged in, `df` how much room is left. Files are copied to it and from it like anywhere else. `mv` reads the copy again before it removes the original.
 
 **Before pulling one out: `eject`** (or `eject HOLIDAY`, if there are several; in the menu: *USB disks*). It says when everything is stored. Whoever pulls it out too early loses at most what was
-written last: the files that were there before stay whole. If something wasn't stored yet, Beam says so: put it back within ten seconds, and it goes on where it was. The same happens by itself with a stick that
+written last: the files that were there before stay whole. If something wasn't stored yet, Flyback says so: put it back within ten seconds, and it goes on where it was. The same happens by itself with a stick that
 hangs for a moment. Nothing goes to another disk, or to one that was changed meanwhile.
 
 At most two disks are written at the same time, a third one takes turns with them: three old sticks at once were too much for a Pi 4, one after the other hung.
 
 - Games on a stick are in the list, with its name below them, if they are in the [folders for them](games.md#where-they-go); the apps show its folders `music` and `pictures`. A game whose stick is pulled out goes on as far as it
-  can. States are on the SD card, not on the stick, unless the disk is Beam's home (below). The device's settings and keys are always on the card.
-- On exFAT files may be larger than 4 GB. If an exFAT disk was pulled out of something in the middle of a change, Beam looks through all of it before it writes there for the first time, which takes a while on a
+  can. States are on the SD card, not on the stick, unless the disk is Flyback's home (below). The device's settings and keys are always on the card.
+- On exFAT files may be larger than 4 GB. If an exFAT disk was pulled out of something in the middle of a change, Flyback looks through all of it before it writes there for the first time, which takes a while on a
   full one; if two files share the same place, it is only read, and wants to be checked on a PC.
-- Not possible yet: NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. By itself Beam never formats anything.
+- Not possible yet: NTFS, ext4 and other file systems (they are named, and never touched), devices with blocks of 4096 bytes. By itself Flyback never formats anything.
 - A volume whose file system has errors, or that is write protected, can only be read.
 - All USB sockets of a Pi 4 together deliver 1.2 A. `usb` and the log tell when the devices may need more: then take a hub with a power supply.
 
@@ -50,16 +50,16 @@ MBR reaches 2 TB; the rest of a larger disk stays unused. **FAT32** (what it tak
 `format 1 system T7` makes **two partitions**: a small one with FAT32, 1 GB (a quarter of a disk below 4 GB), named `FLYBACK-SYS`, and all the rest with exFAT, named `T7`. The Raspberry Pi starts from the small one, the large one is for games and
 states: see [Starting without a card](#starting-without-a-card). Windows, macOS and Linux show both.
 
-## Beam's home on a USB disk
+## Flyback's home on a USB disk
 
-`home /usb/NAME` copies the folders `games`, `roms`, `saves`, `music`, `pictures` and `home` from the SD card to that disk, compares every file, and restarts Beam. From then on these folders are those of
+`home /usb/NAME` copies the folders `games`, `roms`, `saves`, `music`, `pictures` and `home` from the SD card to that disk, compares every file, and restarts Flyback. From then on these folders are those of
 the disk: `/games` is the disk's, also in the list of games and over `sftp`. FAT32 and exFAT both do. On the card everything stays as it was, as `/card/games` and so on. The card still starts the
 Raspberry Pi, and keeps the kernel, `config.txt`, the settings of the device and the keys. No game can be played while it copies.
 
-**With its start Beam looks for that disk, for 8 seconds, and what it takes then it keeps until the next start:**
+**With its start Flyback looks for that disk, for 8 seconds, and what it takes then it keeps until the next start:**
 
 - The disk is there: it is the home. It is known by a number that is on both, not by its name; another disk, also one that was somebody else's home, never takes its place.
-- The disk isn't there: this time it is the card, with the games and states that are on it, and Beam says so. What you save then stays on the card. If the disk comes later, it counts from the next start on.
+- The disk isn't there: this time it is the card, with the games and states that are on it, and Flyback says so. What you save then stays on the card. If the disk comes later, it counts from the next start on.
 - It is pulled out in the middle: its folders are gone until it is back, and nothing can be saved, on the card neither. It loses at most what was written last. `eject NAME` first is better; games have to be closed for that.
 
 Nothing is ever merged: states of the card and those of the disk stay apart. `home` alone tells how it is. `home card` goes back to the card as it was; the disk keeps everything, and `home /usb/NAME` takes it again as it
@@ -68,7 +68,7 @@ is, without a copy. To fetch something from the other one: `cp /card/games/c64/n
 ## To a PC and back
 
 `scripts/disk-copy.py fetch ADDRESS /usb/NAME FOLDER` copies a USB disk to a computer over `sftp`, reads it a second time and compares every file by its checksum, in both directions; `back` does the same the other way,
-onto an empty disk, and `check` only compares. The computer has to be paired. Then `home /usb/NAME` takes the disk as it is. Images of hard disks are known by where they lie, so the script lets Beam note them first (`home note`); without that
+onto an empty disk, and `check` only compares. The computer has to be paired. Then `home /usb/NAME` takes the disk as it is. Images of hard disks are known by where they lie, so the script lets Flyback note them first (`home note`); without that
 they wouldn't find their states after a copy.
 
 ## Starting without a card
@@ -76,17 +76,17 @@ they wouldn't find their states after a copy.
 `bootdisk /usb/NAME` copies the system from the SD card to a USB disk or stick: firmware, kernel, settings and apps. It asks before, compares every file, and erases and formats nothing.
 Before the disk can be started from, everything is read again from the disk itself; one that doesn't keep what is written to it is refused.
 
-- The disk has to be FAT32, `format` makes one of any size, with clusters of at most 32 KB. From exFAT a Raspberry Pi can't start. **One disk can be both**, Beam's home and what it starts from: `home /usb/NAME` first,
+- The disk has to be FAT32, `format` makes one of any size, with clusters of at most 32 KB. From exFAT a Raspberry Pi can't start. **One disk can be both**, Flyback's home and what it starts from: `home /usb/NAME` first,
   then `bootdisk /usb/NAME`. A large disk with exFAT stays the home, and a small stick beside it has the system: leave both plugged in.
 - **Or one disk with two partitions**, the best for a large one. It has files over 4 GB, and another computer it is plugged into has nothing to write where the system is, so pulling it out too early there can't hurt that.
-  `format 1 system T7` ERASES it and makes both; then `home /usb/T7`, and after the restart `bootdisk /usb/FLYBACK-SYS`. Started from it, the small one is `/`, and the large one is Beam's home and `/usb/T7`. Pulling it out
-  always means both. So does `eject` when Beam was started from the card; while it runs from the disk, `eject` is refused: switch off before you pull it out.
+  `format 1 system T7` ERASES it and makes both; then `home /usb/T7`, and after the restart `bootdisk /usb/FLYBACK-SYS`. Started from it, the small one is `/`, and the large one is Flyback's home and `/usb/T7`. Pulling it out
+  always means both. So does `eject` when Flyback was started from the card; while it runs from the disk, `eject` is refused: switch off before you pull it out.
 - Then switch off, take the card out, and switch on. Most Raspberry Pis look at the card first, so putting it back is the way back. Some look at USB first and start from the stick also with the card in; there
   pulling the stick out is the way back. `bootdisk` says which one yours is, or that it doesn't start from USB at all. Nothing in its bootloader is changed.
-- While Beam runs from the disk it doesn't touch the card. Settings and updates are those of the disk, an update is tried there and taken back if it fails, as on the card. SSH has to be paired anew.
+- While Flyback runs from the disk it doesn't touch the card. Settings and updates are those of the disk, an update is tried there and taken back if it fails, as on the card. SSH has to be paired anew.
   If something is paired by Bluetooth, `bootdisk` asks whether the pairings come along. They are keys, so *Leave them here* comes first: right for a disk that somebody else gets.
 - So card and disk may have different versions. With the card in, `home` says whether the disk has a system, too, and whether it is another one.
-- If the disk is the home, too, its games and states are the same either way: with the card as `/usb/NAME` and Beam's home, without it as the only disk there is.
+- If the disk is the home, too, its games and states are the same either way: with the card as `/usb/NAME` and Flyback's home, without it as the only disk there is.
 - Until the disk is found the picture is 480p60 over HDMI, on a CRT nothing: about a second longer than with a card.
 
 ## Storage in the network
@@ -99,13 +99,13 @@ spoken. The server is a name or an address, `//nas:4450/music` has another port.
 - `ls`, `cp`, `mv`, `rm`, `find`, `df`, `run` and `sftp` work there as on a USB stick, and games in [their folders](games.md#where-they-go) on a share are in the list, too.
 - A file that is copied there is called `NAME.new~` until all of it has arrived. If the connection is lost in the middle, the command says so, and nothing half done has the real name. The
   next one who wants something there makes a new connection by itself.
-- After the first time that a share is there Beam asks whether it shall come back after each start: "Not now" or "Keep it". It asks once for each share until the next start of Beam, and
+- After the first time that a share is there Flyback asks whether it shall come back after each start: "Not now" or "Keep it". It asks once for each share until the next start of Flyback, and
   never in a script, in `autoexec.sh` or for a single line over SSH.
 - `mount -k music` says the same without a question: it comes back after each start, until `umount music`. The start doesn't wait for it.
 
 **How safe that is.** With a password everything is signed: nobody on the way can change it, and a server that doesn't know the password is refused. It is encrypted only if the server
 demands it (Samba: `server smb encrypt = required`); else whoever listens in the network can read the files, and try passwords against what they heard of the login: a long one is what helps. As a guest there are neither signatures nor
 encryption. For a share that is kept, what opens the server lies in `/system/mounts` on the SD card: not the password itself, but a hash that does the same there. No command, app, `sftp` or `flyback mcp` gets to
-read it, but it isn't encrypted: **whoever takes the card out has it.** So give Beam a user of its own that may do nothing else on the server.
+read it, but it isn't encrypted: **whoever takes the card out has it.** So give Flyback a user of its own that may do nothing else on the server.
 
 Not there: Kerberos and Windows domains, AES-256, links between servers (DFS). States and settings of games are never kept there.

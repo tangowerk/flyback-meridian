@@ -38,7 +38,7 @@ fn rows(tasks: &[Task], wide: bool) -> Vec<String> {
     rows
 }
 
-/// Games and apps, then the shell's programs that stand still, then the parts of Beam.
+/// Games and apps, then the shell's programs that stand still, then the parts of Flyback.
 async fn tasks(ctx: &Ctx) -> Vec<Task> {
     let mut tasks = ctx.now(|w| w.tasks()).await;
     let programs: Vec<Task> = ctx.port.borrow().rack.borrow().all.iter().map(|o| Task { id: Some(o.number), name: o.title.clone(), state: o.state(), memory: None, spent: None, share: 0 }).collect();
@@ -138,7 +138,7 @@ pub async fn kill(ctx: &Ctx, words: Vec<String>, anyway: bool) -> Res<Input> {
             Err(why) => {
                 let n = name.clone();
                 let is_part = ctx.now(move |w| w.tasks().iter().any(|t| t.id.is_none() && path::same(&t.name, &n))).await;
-                ctx.fault(if is_part { format!("kill: {name} is a part of Beam and can't be ended") } else { why });
+                ctx.fault(if is_part { format!("kill: {name} is a part of Flyback and can't be ended") } else { why });
                 continue;
             }
         };

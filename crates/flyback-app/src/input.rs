@@ -6,7 +6,7 @@ pub struct Input {
     pub pads: [Pad; 2],
     pub keys: Keys,
     pub mouse: Mouse,
-    /// How far each player's stick is pushed, to the right and up. So far only for some of Beam's own machines, for all others [0, 0]. As with a pad that
+    /// How far each player's stick is pushed, to the right and up. So far only for some of Flyback's own machines, for all others [0, 0]. As with a pad that
     /// has no stick: then the four directions of `pads` count, which are set as well when a stick goes far.
     pub sticks: [[i8; 2]; 2],
 }

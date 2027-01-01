@@ -1,23 +1,23 @@
-//! Apps for Beam. One is a value with a few functions, called for every picture:
+//! Apps for Flyback. One is a value with a few functions, called for every picture:
 //!
 //! ```
-//! use flyback_app::{App, Beam, Crew, Input, Pad, Size, Start};
+//! use flyback_app::{App, Flyback, Crew, Input, Pad, Size, Start};
 //!
 //! struct Square { x: usize }
 //!
 //! impl App for Square {
-//!     fn start(_: &Start, _: &mut Beam) -> Result<Self, String> {
+//!     fn start(_: &Start, _: &mut Flyback) -> Result<Self, String> {
 //!         Ok(Square { x: 0 })
 //!     }
 //!     fn size(&self) -> Size {
 //!         Size::PAL
 //!     }
-//!     fn run(&mut self, input: &Input, beam: &mut Beam) {
+//!     fn run(&mut self, input: &Input, flyback: &mut Flyback) {
 //!         if input.pads[0].has(Pad::RIGHT) {
 //!             self.x = (self.x + 1) % 300;
 //!         }
 //!         if input.keys.has(0x29) {
-//!             beam.leave(); // Escape
+//!             flyback.leave(); // Escape
 //!         }
 //!     }
 //!     fn draw(&mut self, picture: &mut [u32], _: &dyn Crew) {
@@ -29,13 +29,13 @@
 //! }
 //! ```
 //!
-//! `app!(Square);` makes a program of it: for Beam, or for a PC, where it opens a window. `docs/apps.md` in Beam's repository begins at the
+//! `app!(Square);` makes a program of it: for Flyback, or for a PC, where it opens a window. `docs/apps.md` in Flyback's repository begins at the
 //! beginning, with a folder to copy and the tool `flyback app`, which builds and packs.
 //!
-//! An app has no operating system below it: no threads, no files, no sockets. It never waits. Whatever it wants of Beam it asks for with
-//! [`Beam::ask`], and hears of it in [`App::told`] some pictures later.
+//! An app has no operating system below it: no threads, no files, no sockets. It never waits. Whatever it wants of Flyback it asks for with
+//! [`Flyback::ask`], and hears of it in [`App::told`] some pictures later.
 //!
-//! `ask` and `answer` are what goes back and forth as bytes, for Beam itself.
+//! `ask` and `answer` are what goes back and forth as bytes, for Flyback itself.
 #![no_std]
 #![deny(unsafe_code)]
 
@@ -84,12 +84,12 @@ pub use wish::{Calling, DATA, JOURNAL, MOST, MOST_ENDINGS, MOST_FROM, MOST_WORDS
 /// Left and right.
 pub type Sample = [i16; 2];
 
-/// Why there is no app, as Beam understands it. One of an app's own only ever is `Game` or `State`.
+/// Why there is no app, as Flyback understands it. One of an app's own only ever is `Game` or `State`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// A file that it can't load, by its ending.
     Ending,
-    /// By their places in Beam's own list.
+    /// By their places in Flyback's own list.
     Roms(Vec<usize>),
     /// Why it can't begin, in words for a person.
     Game(String),
@@ -131,7 +131,7 @@ pub struct Start<'a> {
     /// Which value holds of each option in its description, from 0.
     pub options: &'a [usize],
     /// What somebody has typed behind its name (`hello you there`), or the link that they have opened: at most [`MOST_WORDS`] bytes without control characters.
-    /// Beam knows nothing of them, so the app looks whether they are of any use. Empty: there are none. Only for an app whose app.txt says `words: yes` or `opens: http`.
+    /// Flyback knows nothing of them, so the app looks whether they are of any use. Empty: there are none. Only for an app whose app.txt says `words: yes` or `opens: http`.
     ///
     /// With them it may also go on from a state (`restore` comes after `start`): the words count then, they are newer.
     pub words: &'a str,
@@ -144,28 +144,28 @@ impl Start<'_> {
     }
 }
 
-/// An app. Every function returns soon: it has a 50th of a second for a picture, and after five seconds Beam ends it.
+/// An app. Every function returns soon: it has a 50th of a second for a picture, and after five seconds Flyback ends it.
 pub trait App: Sized + 'static {
     /// `Err`: why it can't, in words for a person.
-    fn start(start: &Start, beam: &mut Beam) -> Result<Self, String>;
+    fn start(start: &Start, flyback: &mut Flyback) -> Result<Self, String>;
 
     /// Of its next picture: at most 768 x 576. A TV set's picture is 4:3, whatever this is. It may change, but the display keeps the lines
     /// that it had at the start, and stretches.
     fn size(&self) -> Size;
 
-    /// One picture further, with what is held in the meantime. Its sound goes to [`Beam::sound`].
-    fn run(&mut self, input: &Input, beam: &mut Beam);
+    /// One picture further, with what is held in the meantime. Its sound goes to [`Flyback::sound`].
+    fn run(&mut self, input: &Input, flyback: &mut Flyback);
 
     /// The picture as it is now, line by line, 0x00RRGGBB: `size`'s width times its height. What was there before is not the last one. Now and then
     /// it is asked for twice, or not at all.
     fn draw(&mut self, picture: &mut [u32], crew: &dyn Crew);
 
     /// What became of something that it asked for. Only [`Told::Words`] comes by itself.
-    fn told(&mut self, wish: Wish, told: Told, beam: &mut Beam) {
-        let _ = (wish, told, beam);
+    fn told(&mut self, wish: Wish, told: Told, flyback: &mut Flyback) {
+        let _ = (wish, told, flyback);
     }
 
-    /// Everything that it needs to go on from here later: Beam keeps that when somebody else needs its memory, and when a person wants it to.
+    /// Everything that it needs to go on from here later: Flyback keeps that when somebody else needs its memory, and when a person wants it to.
     /// Nothing, as long as an app doesn't say more: then it begins anew.
     fn keep(&mut self) -> Vec<u8> {
         Vec::new()
@@ -173,12 +173,12 @@ pub trait App: Sized + 'static {
 
     /// Goes on from what `keep` has written, perhaps in an older version of this app, after a `start`. `Err`: it can't, and nothing has changed.
     #[allow(clippy::result_unit_err)]
-    fn restore(&mut self, kept: &[u8], beam: &mut Beam) -> Result<(), ()> {
-        let (_, _) = (kept, beam);
+    fn restore(&mut self, kept: &[u8], flyback: &mut Flyback) -> Result<(), ()> {
+        let (_, _) = (kept, flyback);
         Ok(())
     }
 
-    /// The name of the mode it is made for, one of Beam's list: `576i50`, `288p50`. `None`: the one that suits its size.
+    /// The name of the mode it is made for, one of Flyback's list: `576i50`, `288p50`. `None`: the one that suits its size.
     fn mode(&self) -> Option<&str> {
         None
     }
@@ -188,7 +188,7 @@ pub trait App: Sized + 'static {
         None
     }
 
-    /// The value of an option that can also be set within: Beam keeps it for the next time. `None`: this one can't.
+    /// The value of an option that can also be set within: Flyback keeps it for the next time. `None`: this one can't.
     fn option(&self, i: usize) -> Option<usize> {
         let _ = i;
         None
@@ -212,7 +212,7 @@ pub trait App: Sized + 'static {
 }
 
 /// What an app has of the world while it is at work.
-pub struct Beam<'a> {
+pub struct Flyback<'a> {
     sound: &'a mut Vec<Sample>,
     rate: u32,
     wishes: &'a mut VecDeque<Wish>,
@@ -221,13 +221,13 @@ pub struct Beam<'a> {
     host: &'a dyn Host,
 }
 
-impl Beam<'_> {
+impl Flyback<'_> {
     /// Samples per second, usually 48000. 0: nobody listens.
     pub fn rate(&self) -> u32 {
         self.rate
     }
 
-    /// Left and right, behind what is there. As much as one picture lasts, or it is heard: [`Beam::samples`] says how many those are.
+    /// Left and right, behind what is there. As much as one picture lasts, or it is heard: [`Flyback::samples`] says how many those are.
     pub fn sound(&mut self) -> &mut Vec<Sample> {
         self.sound
     }
@@ -238,7 +238,7 @@ impl Beam<'_> {
         (until(n + 1) - until(n)) as usize
     }
 
-    /// Beam does one after the other, in this order, and says what became of each in [`App::told`].
+    /// Flyback does one after the other, in this order, and says what became of each in [`App::told`].
     pub fn ask(&mut self, wish: Wish) {
         self.wishes.push_back(wish);
     }
@@ -275,7 +275,7 @@ impl Beam<'_> {
     }
 }
 
-/// [`Beam::micros`], for whoever has no `Beam` at hand: deep in a library, or while it draws. Only a program has it, not Beam itself.
+/// [`Flyback::micros`], for whoever has no `Flyback` at hand: deep in a library, or while it draws. Only a program has it, not Flyback itself.
 #[cfg(any(feature = "program", not(target_os = "none")))]
 pub fn micros() -> u64 {
     #[cfg(target_os = "none")]
@@ -284,7 +284,7 @@ pub fn micros() -> u64 {
     pc::micros()
 }
 
-/// [`Beam::memory`], the same way.
+/// [`Flyback::memory`], the same way.
 #[cfg(any(feature = "program", not(target_os = "none")))]
 pub fn memory() -> (usize, usize) {
     #[cfg(target_os = "none")]

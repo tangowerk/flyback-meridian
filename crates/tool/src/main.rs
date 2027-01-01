@@ -1,4 +1,4 @@
-//! `flyback`, the program for a PC beside Beam: the first word says what it does, and what follows belongs to that word.
+//! `flyback`, the program for a PC beside Flyback: the first word says what it does, and what follows belongs to that word.
 //!
 //! Until 0.2.0 each of these words was a program of its own, called `beam-` and the word. Scripts and settings of people name those: through a link, or
 //! as a copy that is called so, this one is still what they were, to the letter.
@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 const HELP: &str = "usage: {me} WORD ...
 
-The program for a PC beside Beam. The word says what it does:
+The program for a PC beside Flyback. The word says what it does:
 
   update   brings new versions and apps, and tells what the device has to say
   app      makes apps, and programs for the shell: from an empty folder to the

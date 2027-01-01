@@ -1,6 +1,6 @@
 # From a button to the picture
 
-How long it takes until a button is seen in a game that runs on the Pi, what of it is Beam's, and how to measure it again. Without the controller and the display: what they take comes on top.
+How long it takes until a button is seen in a game that runs on the Pi, what of it is Flyback's, and how to measure it again. Without the controller and the display: what they take comes on top.
 
 ## When a picture is begun
 
@@ -19,7 +19,7 @@ faster, there are two pictures for one vsync now and then, and only the second i
 Measured on 2026-12-30 on a Raspberry Pi 4 with 8 GB at 1500 MHz, 40 changes of the button each, on average. The first column is an earlier kernel that began each picture right at the vsync, measured with the
 same programs. The other ones are of one run of the command below; the same run half an hour before differed by up to 0.2 vsyncs.
 
-| Game, mode | Vsyncs, begun at the vsync | Vsyncs now | ms now | of it: until it is read | the game's own | Beam: compute, draw | to the vsync | Begun after the vsync |
+| Game, mode | Vsyncs, begun at the vsync | Vsyncs now | ms now | of it: until it is read | the game's own | Flyback: compute, draw | to the vsync | Begun after the vsync |
 |---|---|---|---|---|---|---|---|---|
 | C64, its own mode | 4.50 | 3.33 | 57.1 | 9.8 | 39.9 | 4.8 | 2.6 | 12.5 ms |
 | Amiga, its own mode | 4.50 | 3.38 | 56.2 | 10.2 | 40.1 | 3.4 | 2.6 | 14.1 ms |
@@ -28,7 +28,7 @@ same programs. The other ones are of one run of the command below; the same run 
 | C64, 720p60 | 5.00 | 4.20 | 61.4 | 11.2 | 40.4 | 7.1 | 2.6 | 6.9 ms |
 | C64, its own mode, one picture ahead | 3.50 | 2.60 | 41.0 | 10.8 | 19.9 | 7.7 | 2.6 | 9.7 ms |
 
-About 17 ms of the first line are Beam's, more than half of it because a button is read once in a picture and on average half a picture passes until then. The rest is the program's: it shows two pictures later what it has
+About 17 ms of the first line are Flyback's, more than half of it because a button is read once in a picture and on average half a picture passes until then. The rest is the program's: it shows two pictures later what it has
 seen. Only `run-ahead` takes something of that away.
 
 How steady it is, from the lines that begin with `game:` in the log (`flyback update log ADDRESS`): among the last 500 pictures of each of these runs none missed its vsync, and

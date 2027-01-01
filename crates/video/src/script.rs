@@ -2,7 +2,7 @@
 
 use crate::{Result, is_stopped};
 use flyback_control::Scene;
-use flyback_mcp::{link::Beam, tools};
+use flyback_mcp::{link::Flyback, tools};
 use flyback_term::font::{COUNT, DOTS, Font, SPACE, index};
 use flyback_term::GROUND;
 use serde_json::{Value, json};
@@ -127,10 +127,10 @@ fn action(word: &str, rest: &str) -> Result<Action> {
 }
 
 /// Everything, or up to the first line that doesn't work.
-pub fn play(mut beam: Beam, lines: &[Line]) -> Result<()> {
+pub fn play(mut flyback: Flyback, lines: &[Line]) -> Result<()> {
     // The device may just have started.
     let arrived = Instant::now();
-    while let Err(why) = tools::state(&mut beam) {
+    while let Err(why) = tools::state(&mut flyback) {
         if arrived.elapsed() > ARRIVAL || is_stopped() {
             return Err(why);
         }
@@ -141,12 +141,12 @@ pub fn play(mut beam: Beam, lines: &[Line]) -> Result<()> {
         if is_stopped() {
             break;
         }
-        act(&mut beam, &line.action, &mut hand).map_err(|why| format!("line {}: {why}", line.number))?;
+        act(&mut flyback, &line.action, &mut hand).map_err(|why| format!("line {}: {why}", line.number))?;
     }
     Ok(())
 }
 
-fn act(beam: &mut Beam, action: &Action, hand: &mut Hand) -> Result<()> {
+fn act(flyback: &mut Flyback, action: &Action, hand: &mut Hand) -> Result<()> {
     match action {
         Action::Sleep(s) => {
             let end = Instant::now() + Duration::from_secs_f64(*s);
@@ -154,34 +154,34 @@ fn act(beam: &mut Beam, action: &Action, hand: &mut Hand) -> Result<()> {
                 std::thread::sleep((end - Instant::now()).min(Duration::from_millis(50)));
             }
         }
-        Action::Wake => tools::wake(beam)?,
-        Action::Type(text) => tools::type_at(beam, text, &mut |c| hand.rest(c))?,
-        Action::Tool(name, args) => _ = tools::call(beam, name, args)?,
+        Action::Wake => tools::wake(flyback)?,
+        Action::Type(text) => tools::type_at(flyback, text, &mut |c| hand.rest(c))?,
+        Action::Tool(name, args) => _ = tools::call(flyback, name, args)?,
         Action::Run(line) => {
-            let output = beam.run(line, Duration::from_secs(60))?;
+            let output = flyback.run(line, Duration::from_secs(60))?;
             if output.code != Some(0) {
                 return Err(format!("{line}: {}", output.errors.trim()));
             }
         }
-        Action::Until(until, within) => wait(beam, until, *within)?,
+        Action::Until(until, within) => wait(flyback, until, *within)?,
     }
     Ok(())
 }
 
-fn wait(beam: &mut Beam, until: &Until, within: f64) -> Result<()> {
+fn wait(flyback: &mut Flyback, until: &Until, within: f64) -> Result<()> {
     if matches!(until, Until::Still | Until::Change) {
         let kind = if *until == Until::Still { "still" } else { "change" };
-        return tools::call(beam, "wait", &json!({ "for": kind, "timeout_ms": (within * 1000.0) as u64 })).map(|_| ());
+        return tools::call(flyback, "wait", &json!({ "for": kind, "timeout_ms": (within * 1000.0) as u64 })).map(|_| ());
     }
     let end = Instant::now() + Duration::from_secs_f64(within);
     loop {
         let is_there = match until {
             Until::Text(text) => {
-                let (width, _, pixels) = tools::pixels(beam)?;
+                let (width, _, pixels) = tools::pixels(flyback)?;
                 shows(&pixels, width, text)
             }
             _ => {
-                let state = tools::state(beam)?;
+                let state = tools::state(flyback)?;
                 let is_front = |name: &String| state.games.iter().any(|g| g.front && g.title.to_lowercase().starts_with(name));
                 !state.menu && match until {
                     Until::Start => state.scene == Scene::Start,

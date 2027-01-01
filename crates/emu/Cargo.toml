@@ -1,6 +1,6 @@
 [package]
 name = "flyback-emu"
-description = "Emulators of the luneo-beam receiver behind one interface"
+description = "Emulators of the flyback receiver behind one interface"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

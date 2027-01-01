@@ -1,8 +1,8 @@
 # Programs from the network
 
-`get tetris` looks for programs with that word in the network. Its page is a list with title, who has made it, year, size and licence, if one is said. Enter shows all about one of them, a key loads it, and Beam asks whether it is to start. `get` alone, or *Find programs* in the menu *Apps*, begins with the places to look at.
+`get tetris` looks for programs with that word in the network. Its page is a list with title, who has made it, year, size and licence, if one is said. Enter shows all about one of them, a key loads it, and Flyback asks whether it is to start. `get` alone, or *Find programs* in the menu *Apps*, begins with the places to look at.
 
-What is there is the work of others. **Whether you may load and use it is up to you to know**: the page says so the first time. Beam only fetches it, and knows no place that is made for copies nobody may give away. In the list of the Internet Archive F1 has *Only with a licence*, which leaves out what says nothing about its rights.
+What is there is the work of others. **Whether you may load and use it is up to you to know**: the page says so the first time. Flyback only fetches it, and knows no place that is made for copies nobody may give away. In the list of the Internet Archive F1 has *Only with a licence*, which leaves out what says nothing about its rights.
 
 | Key | |
 | --- | --- |
@@ -19,10 +19,10 @@ What is there is the work of others. **Whether you may load and use it is up to 
 ## Where it looks
 
 - **[Internet Archive](https://archive.org)**: programs for every system. Its search is open to programs. What it only lends or shows in a browser can't be loaded.
-- **[CSDb](https://csdb.dk)**, the database of the C64 scene. It is made for people, so Beam asks it only when you press a key: one question for the words, one for what you open, one for a file, with a pause of some seconds between them. Nothing is fetched ahead, a list is forgotten with its page, and scripts can't use it.
+- **[CSDb](https://csdb.dk)**, the database of the C64 scene. It is made for people, so Flyback asks it only when you press a key: one question for the words, one for what you open, one for a file, with a pause of some seconds between them. Nothing is fetched ahead, a list is forgotten with its page, and scripts can't use it.
 - **Your own**: lines in the text `/home/sources.txt`, which E opens.
 
-None of them hears more than your words and the name and version of Beam.
+None of them hears more than your words and the name and version of Flyback.
 
 ## Where it goes
 

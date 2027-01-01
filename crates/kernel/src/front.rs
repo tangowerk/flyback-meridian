@@ -91,7 +91,7 @@ impl Front {
         let mut shell = Shell::new(Layout::German, "/");
         shell.wait();
         Self {
-            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, greeted: false, intro: false, asked: Saver::Intro, saves: false, receiving: osd.beam.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
+            shell, post: Post::default(), auto: Autoexec::new(origin), hurry: false, home: Home::new(display.mode(), false), letters: OwnLetters::default(), awake: false, started: false, greeted: false, intro: false, asked: Saver::Intro, saves: false, receiving: osd.flyback.receiving, used: time::micros(), shown: false, keys: false, back: 0, large: false, moved: 0, drag: None, marks: None, pressed: None, tip: None, size: (0, 0), along: Along::default(), on_bar: false, lost: 0, held: 0, pace: Pace::default(), push: Push::default(), over: false, afar: false,
             pull: Pull::new(),
             from: None,
             below: None,
@@ -118,7 +118,7 @@ impl Front {
             (self.used, self.intro) = (now, false);
         }
         // A program that has the screen is as good as a person when it is recorded: what the device says about itself belongs to that.
-        let is_recorded = osd.beam.door.records.is_some();
+        let is_recorded = osd.flyback.door.records.is_some();
         if self.remote.is_apart() || self.remote.is_here() && !is_recorded {
             // Nobody has to press a key here for somebody elsewhere.
             self.post.skip(&mut self.shell);
@@ -161,12 +161,12 @@ impl Front {
         let facts = Facts { is_new: facts.is_new && !self.auto.is_coming(), ..facts };
         if self.shown {
             self.post.look_at_chip(|| osd.chip());
-            let about = About { us: osd.typing().1, paired: if osd.bluetooth() { &osd.beam.door.air.paired } else { &[] }, columns: self.home.columns(), rows: self.home.rows().0 };
+            let about = About { us: osd.typing().1, paired: if osd.bluetooth() { &osd.flyback.door.air.paired } else { &[] }, columns: self.home.columns(), rows: self.home.rows().0 };
             self.post.poll(self.hurry, now, facts, &about, keys, display, status, shelf, &mut self.shell);
         } else {
             self.post.prepare(free, now, shelf);
         }
-        if core::mem::replace(&mut self.receiving, osd.beam.receiving) != osd.beam.receiving {
+        if core::mem::replace(&mut self.receiving, osd.flyback.receiving) != osd.flyback.receiving {
             // Whoever switches it wants to see what the shell says about it.
             (self.started, self.used, self.intro) = (true, now, false);
             if !self.receiving {
@@ -209,7 +209,7 @@ impl Front {
             // Not earlier: nobody can come, and the start has better things to do.
             self.remote.poll(&mut self.shell, &mut osd.world(User::Remote, shelf, audio), columns, now);
             self.remote.files(&mut osd.world(User::Files, shelf, audio));
-        } else if osd.bluetooth() || osd.beam.door.air.changed {
+        } else if osd.bluetooth() || osd.flyback.door.air.changed {
             self.remote.keep(&mut osd.world(User::Remote, shelf, audio), now);
         }
         self.remote.log.drain(..).for_each(|l| println!("{l}"));
@@ -223,7 +223,7 @@ impl Front {
         }
         if osd.is_open() && now > self.looked + LOOK_US {
             // Only the pages of the menu want to know.
-            (osd.programs, osd.beam.unsaved, self.looked) = (self.shell.standing(), self.shell.unsaved(), now);
+            (osd.programs, osd.flyback.unsaved, self.looked) = (self.shell.standing(), self.shell.unsaved(), now);
         }
         // What a person reads on the screen, a test has only here. Not in other kernels: names of files are in it.
         if cfg!(feature = "test-keys") && let Some(why) = self.shell.take_complaint() {
@@ -305,17 +305,17 @@ impl Front {
         if let Some(gift) = osd.take_gift() {
             self.post.skip(&mut self.shell);
             let path = gift.path.clone();
-            osd.beam.door.gift = Some(gift);
+            osd.flyback.door.gift = Some(gift);
             if self.shell.take_gift(&path) {
                 (self.started, self.used, self.intro) = (true, now, false);
                 osd.jump(None);
             } else {
-                osd.beam.door.gift = None;
+                osd.flyback.door.gift = None;
                 osd.tell(format_args!("Close what is open in the shell first"));
             }
-        } else if osd.beam.door.gift.is_some() && !self.shell.is_at_work() {
+        } else if osd.flyback.door.gift.is_some() && !self.shell.is_at_work() {
             // The line that was to ask is gone.
-            osd.beam.door.gift = None;
+            osd.flyback.door.gift = None;
         }
         // Not before the last words of the command.
         if !self.shell.is_at_work()

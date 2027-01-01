@@ -47,7 +47,7 @@ pub(crate) fn view(v: &mut View, seats: &[Option<Seat>; PLAYERS], now: u64) {
         }
     }
     if seats.iter().all(Option::is_none) {
-        for (i, words) in ["None is there.", "", "By cable: plug one in", "Without: Beam > Bluetooth"].into_iter().enumerate() {
+        for (i, words) in ["None is there.", "", "By cable: plug one in", "Without: Flyback > Bluetooth"].into_iter().enumerate() {
             v.text(x + 8, y + 24 + i as i32 * 12, LIGHT, format_args!("{words}"));
         }
         v.hints(x + 8, bottom - 3, "B back");

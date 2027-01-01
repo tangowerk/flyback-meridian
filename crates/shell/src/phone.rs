@@ -9,7 +9,7 @@ use flyback_modem::{Course, Met, Playing};
 
 /// For all calls; for those with a telephone in the old days; for none.
 pub const SETTING: &str = "modem-sound";
-/// Next to an event of Beam itself.
+/// Next to an event of Flyback itself.
 const LOUD: f32 = 0.6;
 /// The sound didn't go on for so long: nothing plays it.
 const STUCK: u64 = 300_000;

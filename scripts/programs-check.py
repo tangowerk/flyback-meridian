@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Whether a programs.zip may go beside a release: scripts/programs-check.py ZIP
 
-It has what scripts/programs-c.sh puts in and nothing else: Rogue and TinyCC as programs that Beam starts, the licence of each, what the compiler reads,
+It has what scripts/programs-c.sh puts in and nothing else: Rogue and TinyCC as programs that Flyback starts, the licence of each, what the compiler reads,
 and the free games for the Vectrex with their licences, just as they are in boot/card. Nothing in it goes elsewhere on a card, and it names no home of whoever has built it."""
 import pathlib
 import re

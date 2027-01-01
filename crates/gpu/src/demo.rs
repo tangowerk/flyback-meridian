@@ -62,7 +62,7 @@ fn colour(x: usize, y: usize) -> usize {
 
 fn text(x: usize, y: usize) -> Option<usize> {
     const LINES: [(usize, usize, &[u8], usize); 4] =
-        [(8, 4, b"SCORE 048250", WHITE), (232, 4, b"LIVES 3", YELLOW), (120, 40, b"LUNEO BEAM", WHITE), (104, 52, b"PRESS FIRE", CYAN)];
+        [(8, 4, b"SCORE 048250", WHITE), (232, 4, b"LIVES 3", YELLOW), (120, 40, b"FLYBACK", WHITE), (104, 52, b"PRESS FIRE", CYAN)];
     LINES.iter().find_map(|&(left, top, text, colour)| {
         let (x, y) = (x.checked_sub(left)?, y.checked_sub(top).filter(|y| *y < 8)?);
         let bits = FONT[(text.get(x / 8)? - b' ') as usize * 8 + y];

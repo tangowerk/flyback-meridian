@@ -342,7 +342,7 @@ fn texts() -> Vec<Vec<u8>> {
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f me@pc\noff\n",
         "[pc]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f x\n",
         "music\t//nas:4450/My Music\nx\t//nas/x\tkim\ta5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5\n",
-        "Beam's home is on a USB disk.\nid: 0123456789abcdef0123456789abcdef\ndisk: STICK\n",
+        "Flyback's home is on a USB disk.\nid: 0123456789abcdef0123456789abcdef\ndisk: STICK\n",
         "#EXTM3U\n#EXTINF:-1 logo=\"a,b\",One, two\nhttp://one.example/live\nhttp://b.example:8000\n",
         "[playlist]\nNumberOfEntries=2\nTitle2=Zwei\nFile1=http://one.example/\nFile2=https://two.example/x\nLength1=-1\n",
         "http://user@www.example.com:8080/a/b/../c?x=y#z\n//other/x\n../up\n",

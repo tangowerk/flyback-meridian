@@ -76,7 +76,7 @@ static TAPPED: Global<[Sample; TAP]> = Global::new([[0; 2]; TAP]);
 static TOLD: AtomicU32 = AtomicU32::new(0);
 /// When this kernel began, in seconds: the timer goes on from one kernel to the next.
 static BEGAN: AtomicU32 = AtomicU32::new(0);
-/// What is plugged in when Beam starts, or comes soon after that, is nothing new.
+/// What is plugged in when Flyback starts, or comes soon after that, is nothing new.
 const SETTLED_S: u32 = 12;
 
 fn seconds() -> u32 {
@@ -146,7 +146,7 @@ pub struct Audio {
     gain: i32,
     gain_to: i32,
     player: Player,
-    /// What Beam itself has to say, over all others.
+    /// What Flyback itself has to say, over all others.
     pub desk: Desk,
     /// False in QEMU, which has no PWM: time passes, nothing is heard.
     hardware: bool,

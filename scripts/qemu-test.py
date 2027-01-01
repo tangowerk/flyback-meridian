@@ -433,7 +433,7 @@ def updates(_, wait, port):
         assert time.monotonic() < end, "the new kernel never answers"
     log = r.stdout
     before, now = log.split("--- this start\n")
-    assert before.startswith("--- the start before\n\nluneo-beam ") and "update refused: wrong signature" in before, log
+    assert before.startswith("--- the start before\n\nflyback ") and "update refused: wrong signature" in before, log
     assert before.rstrip().endswith("starting the update") and "started from Ram" in now, log
 
 
@@ -546,8 +546,8 @@ def installs():
     assert b"kernel=kernel8.img" in card_file("tryboot.txt") and b"kernel=kernelb.img" in card_file("config.txt")
     # With a card QEMU sometimes sleeps after the reset until something else happens, up to 13 s.
     log = run("trial without network", "short-trial", "started from Trial",
-              lambda _, wait, port: wait("going back") and wait("luneo-beam 0", 2, timeout=20), trial, network=False)
-    assert "going back" in log and log.count("luneo-beam 0") >= 2, "no restart after a failed trial"
+              lambda _, wait, port: wait("going back") and wait("flyback 0", 2, timeout=20), trial, network=False)
+    assert "going back" in log and log.count("flyback 0") >= 2, "no restart after a failed trial"
     assert b"kernel=kernelb.img" in card_file("config.txt"), "failed trial became permanent"
     start_modes()
 
@@ -642,10 +642,10 @@ def test_bring():
         assert "PANIC" not in log and "EXCEPTION" not in log
         check_card(BRING_CARD)
         assert names() == all_of_it and all(content(f"apps/{name}") == (tmp / "apps" / name).read_bytes() for name in all_of_it), names()
-        # But it came with an update that is signed: from now on it is Beam's own.
+        # But it came with an update that is signed: from now on it is Flyback's own.
         assert content("system/programs").decode() == f"WEATHER {program_sum(later)}\n", content("system/programs")
 
-        # One for another Beam waits beside the one that this one has, and goes when its kernel doesn't come.
+        # One for another Flyback waits beside the one that this one has, and goes when its kernel doesn't come.
         (tmp / "other.app").write_bytes(other := changed_app("neogeo", contract=1000, build=9000000000))
         subprocess.run([ROOT / "target/release/examples/sign_app", key, tmp / "other.app", "neogeo", "9000000000", tmp / "other.update"], check=True)
 
@@ -658,7 +658,7 @@ def test_bring():
             ask("list|/apps", 'Ok("')
             assert "neogeo.next" not in wait.log()[wait.log().rindex("WORLD list|/apps"):], "it is in the list"
 
-        log = run("an app for another Beam", "keys", "ready", for_another, extra)
+        log = run("an app for another Flyback", "keys", "ready", for_another, extra)
         assert "PANIC" not in log and "apps: Remove" not in log
         assert names() == all_of_it | {"neogeo.next"} and content("apps/neogeo.next") == other and content("apps/neogeo.app") == app("neogeo"), names()
         # Only one from the card tidies up: that one stays.
@@ -723,7 +723,7 @@ def test_left():
         image("mcopy", new, "::")
         (large := pathlib.Path(tmp, "nes.app")).write_bytes((ROOT / f"target/apps/{LEFT[0]}.app").read_bytes()[:-1])
         files = [f"{name}.app" for name in sorted(LEFT)]
-        are = ", ".join(files) + (" is missing: update Beam again, or copy it into /apps" if len(files) == 1 else " are missing: update Beam again, or copy them into /apps")
+        are = ", ".join(files) + (" is missing: update Flyback again, or copy it into /apps" if len(files) == 1 else " are missing: update Flyback again, or copy them into /apps")
 
         def stays(_, wait, port):
             """And has written down what it writes then: a file that is just being replaced has two names, as it should, but fsck.fat doesn't know that."""
@@ -736,7 +736,7 @@ def test_left():
 
         def fails(why, _, wait, port):
             assert wait(f"trial: {why}"), "it doesn't say why"
-            assert wait("going back", timeout=30) and wait("luneo-beam 0", 2, timeout=20), "it stays"
+            assert wait("going back", timeout=30) and wait("flyback 0", 2, timeout=20), "it stays"
 
         def tells(why, _, wait, port):
             answered, ask = asker(wait, port)
@@ -884,7 +884,7 @@ def menu(qmp_path, wait, port):
     assert sender.wait() == 0
     # Where the sender's picture ends just now, the page takes a moment: the digits wait for it.
     press("m8", "2", "2")
-    assert wait("luneo-beam 0", 2, timeout=20), "no restart"
+    assert wait("flyback 0", 2, timeout=20), "no restart"
 
 
 def remote(_, wait, port):
@@ -1129,7 +1129,7 @@ def play(qmp_path, wait, port):
     assert wait("mode 480p60"), "the mode before isn't back"
     # A disk needs one more ROM.
     press("@0.5", "m0", "@0.2", "D", "o")
-    assert wait("the 1541 DOS isn't included with Beam: copy it to /roms/c64/dos1541.rom (16384 bytes)"), "nothing said"
+    assert wait("the 1541 DOS isn't included with Flyback: copy it to /roms/c64/dos1541.rom (16384 bytes)"), "nothing said"
     # The Amiga's is there, but another one.
     press("@0.5", "m0", "@0.2", "Z", "o")
     assert wait("wrong ROM: roms/amiga/old.rom is Kickstart 1.2, 33.180. Needed: Kickstart 1.3, 262144 bytes, for example as kick13.rom"), "not looked at"
@@ -1173,7 +1173,7 @@ def test_off():
         log = run(f"off by the {how}", "keys", "ready", functools.partial(off, how), ("-drive", f"if=sd,format=raw,file={OFF_CARD}"))
         assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
         assert "usb: everything stored" in log and "off: everything stored" in log and "card: all written" in log
-        assert log.count("luneo-beam 0") == 1, "it starts again"
+        assert log.count("flyback 0") == 1, "it starts again"
         check_card(OFF_CARD)
         size, data = [(ROOT / f"target/qemu-off-{how}.ppm").read_bytes().split(b"\n", 3)[i] for i in (1, 3)]
         lit = sum(1 for i in range(0, len(data), 3) if max(data[i:i + 3]) > 60) * 3 / len(data)
@@ -1778,7 +1778,7 @@ def check_grown(card):
         check_files(f.name)
 
 
-def grow_boot(name, card, partition, after, until="luneo-beam 0", kernel="keys", trial=0):
+def grow_boot(name, card, partition, after, until="flyback 0", kernel="keys", trial=0):
     """What the firmware does: starts from this partition. QEMU ends where the Raspberry Pi would start anew."""
     tree = device_tree(trial, 1700000001, partition)[1]  # not the file of another test
     log = run(name, kernel, until, after, ("-drive", f"if=sd,format=raw,file={card}", "-dtb", tree, "-no-reboot"))
@@ -2202,7 +2202,7 @@ class Sticks:
         return out
 
     def check_two(self, n, cut=False):
-        """The small partition for the system and the large one, by those who know nothing of Beam."""
+        """The small partition for the system and the large one, by those who know nothing of Flyback."""
         check_files(self.part(n, 0), cut)
         r = subprocess.run(["fsck.exfat", "-n", self.part(n, 1)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if cut:
@@ -2717,7 +2717,7 @@ def test_seat():
 
 
 def test_bootdisk():
-    """The home moves to a disk with exFAT, a stick gets the system, and Beam starts from that without a card and finds its home."""
+    """The home moves to a disk with exFAT, a stick gets the system, and Flyback starts from that without a card and finds its home."""
     card = ROOT / "target/test-boot-card.img"
     make_card(card)
     with tempfile.TemporaryDirectory() as tmp:
@@ -2765,7 +2765,7 @@ def test_bootdisk():
 
         def copies(qmp_path, wait, port):
             up(wait, port)
-            assert wait("Beam's home is /usb/T7", timeout=30), "no home"
+            assert wait("Flyback's home is /usb/T7", timeout=30), "no home"
             answered, _ = asker(wait, port)
             line(port, "bootdisk SYS")
             # The pairings come along: the second question.
@@ -2779,7 +2779,7 @@ def test_bootdisk():
                 all.fetch(qmp_path, n)
 
         def starts(_, wait, port):
-            assert wait("start disk: SYS, FAT32", timeout=30) and wait("Beam's home is /usb/T7", timeout=30), "no home"
+            assert wait("start disk: SYS, FAT32", timeout=30) and wait("Flyback's home is /usb/T7", timeout=30), "no home"
             _, ask = asker(wait, port)
             ask("home|", 'Ok("Disk(\\"T7\\")")')
             ask("list|/games/c64", 'Ok("Probe.prg')
@@ -2813,9 +2813,9 @@ def test_two_parts():
 
 
 def one_disk(two):
-    """One disk of 2 TB with FAT32 for everything: it becomes the home, gets the system, and Beam starts from it without a card. What was saved
+    """One disk of 2 TB with FAT32 for everything: it becomes the home, gets the system, and Flyback starts from it without a card. What was saved
     while it was only the home is there, also the states of hard disks, and the other way round. Then a PC copies all of it to a new disk.
-    `two`: Beam formats the empty disk, with a small partition for the system and the rest with exFAT for the home."""
+    `two`: Flyback formats the empty disk, with a small partition for the system and the rest with exFAT for the home."""
     card = ROOT / f"target/test-{'two' if two else 'one'}-card.img"
     fill_states(card, 128)
     subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "flyback-emu-check", "--example", "harddisk"], cwd=ROOT, check=True)
@@ -2842,7 +2842,7 @@ def one_disk(two):
         all = Sticks(tmp)
         new = (lambda: all.make_empty(0)) if two else lambda: all.make_large(0, "T7", 64)
         look = all.check_two if two else all.check_large
-        # What Beam is started from, all the volumes, and files of the home.
+        # What Flyback is started from, all the volumes, and files of the home.
         system, volumes = ("FLYBACK-SYS", "FLYBACK-SYS:Folder:0 | T7:Folder:0") if two else ("T7", "T7:Folder:0")
         mine = lambda name: all.get_large(0, name) if two else all.get(0, name)
         new()
@@ -2917,7 +2917,7 @@ def one_disk(two):
 
         def copies(qmp_path, wait, port):
             up(wait, port)
-            assert wait("Beam's home is /usb/T7", timeout=patience), "no home"
+            assert wait("Flyback's home is /usb/T7", timeout=patience), "no home"
             answered, ask = asker(wait, port)
             turned(wait, answered, "longest turn until the home is there")
             plays(wait, port, 15, 25)
@@ -2940,7 +2940,7 @@ def one_disk(two):
 
         def without(qmp_path, wait, port):
             up(wait, port)
-            assert wait(f"start disk: {system}, FAT32") and wait("Beam's home is /usb/T7" if two else "home: the disk that Beam was started from", timeout=patience), "not from the disk"
+            assert wait(f"start disk: {system}, FAT32") and wait("Flyback's home is /usb/T7" if two else "home: the disk that Flyback was started from", timeout=patience), "not from the disk"
             answered, ask = asker(wait, port)
             assert not two or " | exFAT +1 | 2 TB free | boot | home" in wait.log(), "the start doesn't show the large one"
             turned(wait, answered, "longest turn of the start")
@@ -2990,7 +2990,7 @@ def one_disk(two):
 
         def fetched(qmp_path, wait, port):
             up(wait, port)
-            assert wait("Beam's home is /usb/T7", timeout=patience), "no home"
+            assert wait("Flyback's home is /usb/T7", timeout=patience), "no home"
             assert not two or " | exFAT +1 | 2 TB free | home" in wait.log(), "the start doesn't show the large one"
             plays(wait, port, 35, 45)
             me.call(ssh_ports[port])
@@ -3019,7 +3019,7 @@ def one_disk(two):
 
         def again(qmp_path, wait, port):
             up(wait, port)
-            assert wait("Beam's home is /usb/T7", timeout=patience), "no home"
+            assert wait("Flyback's home is /usb/T7", timeout=patience), "no home"
             plays(wait, port, 45, 50)
             keep(qmp_path)
 
@@ -4082,10 +4082,10 @@ def harddisk(folder, step, qmp_path, wait, port):
         while value("d5") >= held:
             assert time.monotonic() < end, "not loaded"
         until(60)
-        # In the middle of its work: Ctrl+Alt+Del, which is Beam's own over the bar.
+        # In the middle of its work: Ctrl+Alt+Del, which is Flyback's own over the bar.
         press("=2c+e3", "@0.5", "=4c+e0+e2")
         assert wait("restart by Ctrl+Alt+Del"), "no restart"
-        assert wait("luneo-beam 0.", 2, timeout=30), "it doesn't restart"
+        assert wait("flyback 0.", 2, timeout=30), "it doesn't restart"
     elif step == 1:
         assert wait("goes on"), "it begins anew"
         assert value("d5") >= 55
@@ -4343,7 +4343,7 @@ def two_places(ask, wait):
 
 
 def housed(folder, all, step, qmp_path, wait, port):
-    """Beam's home on a USB disk: copied, broken off and copied again; then it is there, pulled out and back; then it isn't there at the start."""
+    """Flyback's home on a USB disk: copied, broken off and copied again; then it is there, pulled out and back; then it isn't there at the start."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     value, until = rounds(wait, port)
@@ -4402,7 +4402,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         ask(f"plug|1|{STICK_MB << 10}", 'Ok("done")')
         assert answered("list|/games", "Ok", timeout=2) is False, "it doesn't wait for its home"
         ask(plug, 'Ok("done")')
-        assert wait("Beam's home is /usb/T7"), "no home"
+        assert wait("Flyback's home is /usb/T7"), "no home"
         ask("home|", 'Ok("Disk(\\"T7\\")")')
         by("list|/", 'Ok("amiga:Folder:0 | apps:Folder:0 | card:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0 | system:Folder:0 | usb:Folder:0 | ')
         by("list|/card", 'Ok("apps:Folder:0 | games:Folder:0 | home:Folder:0 | roms:Folder:0 | saves:Folder:0")')
@@ -4440,12 +4440,12 @@ def housed(folder, all, step, qmp_path, wait, port):
         ask("go on|", 'Ok("done")')
         until(kept + 5)
         assert value("d3") == 0
-        ask("eject|T7", 'Err(Other("Beam\'s home is there')
+        ask("eject|T7", 'Err(Other("Flyback\'s home is there')
         # Out in the middle of it.
         ask("pull|0", "Ok(")
-        assert wait("Beam's home T7 is gone"), "nobody says so"
+        assert wait("Flyback's home T7 is gone"), "nobody says so"
         ask("home|", 'Ok("Gone')
-        ask("write|/saves/x.txt|0|text", 'Err(Other("Beam\'s home, the disk T7')
+        ask("write|/saves/x.txt|0|text", 'Err(Other("Flyback\'s home, the disk T7')
         ask("list|/card/saves", 'Ok("AMIGA')
         assert answered(f"save|{number}|4", "Err(", 60), "saved without its disk"
         # Switched off now, what it has reached would be lost: that is asked before anything ends.
@@ -4454,7 +4454,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         ask("end|", 'Ok("done")')
         time.sleep(3)
         ask(plug, 'Ok("done")')
-        assert wait("Beam's home is /usb/T7", 2), "it isn't the home again"
+        assert wait("Flyback's home is /usb/T7", 2), "it isn't the home again"
         by("read|/home/note.txt|0", 'Ok("4 ')
         begun = wait.log().count("game in ")
         ask(game, 'Ok("done")')
@@ -4478,7 +4478,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         ask(plug, 'Ok("done")')
         assert wait("It counts from the next start on"), "nobody says that it came late"
         ask("home|", 'Ok("Missed(\\"T7\\", true)')
-        ask("may format|1", 'Err(Other("it is Beam\'s home')
+        ask("may format|1", 'Err(Other("it is Flyback\'s home')
         line("home card")
         yes()
         assert wait("home: the card, with the next start"), "it doesn't go back"
@@ -4698,7 +4698,7 @@ def neogeo(turn, qmp_path, wait, port):
 
     game, counter = "/games/neogeo/game.zip", "read|/neogeo/memory|1048576"
     if turn == 0:
-        ask(f"start|{game}", 'Err(Other("neogeo.app is missing: update Beam again, or copy it into /apps"))')
+        ask(f"start|{game}", 'Err(Other("neogeo.app is missing: update Flyback again, or copy it into /apps"))')
         return
     ask(f"start|{game}", 'Ok("done")')
     if turn == 1:
@@ -4801,7 +4801,7 @@ def vectrex(turn, qmp_path, wait, port):
     probe, seen = "/games/vectrex/Probe.vec", "peek|/vectrex/memory|51329"
     if turn == 0:
         for path in (probe, "/games/vectrex/Plain.bin"):
-            ask(f"start|{path}", 'Err(Other("vectrex.app is missing: update Beam again, or copy it into /apps"))')
+            ask(f"start|{path}", 'Err(Other("vectrex.app is missing: update Flyback again, or copy it into /apps"))')
         # Anything has this ending: only in its folder it is a game.
         ask("list|/games/vectrex", "")
         listed = wait.log().rsplit("WORLD list|/games/vectrex = ", 1)[1].split("\n")[0]
@@ -4809,9 +4809,9 @@ def vectrex(turn, qmp_path, wait, port):
         ask("entry|/games/Plain.bin", 'Ok("Entry { name: \\"Plain.bin\\", kind: File')
         return
     if turn == 1:
-        # Who has only what is on the card image: the console itself, and a game that came with Beam.
+        # Who has only what is on the card image: the console itself, and a game that came with Flyback.
         for path in ("/apps/vectrex", f"{HOMEBREW}/Quartz's Quest.bin", f"{HOMEBREW}/Demos/Springs.bin"):
-            ask(f"start|{path}", 'Err(Other("the Vectrex ROM isn\'t included with Beam: copy it to /roms/vectrex/vectrex.rom (8192 bytes)"))')
+            ask(f"start|{path}", 'Err(Other("the Vectrex ROM isn\'t included with Flyback: copy it to /roms/vectrex/vectrex.rom (8192 bytes)"))')
         return
     press("=2c")
     assert wait("post: over"), "the start was never told to its end"
@@ -5059,11 +5059,11 @@ def ringlet(again, qmp_path, wait, port):
     press("=29", "@0.5", "=29")
     until_said("guest|", 'Ok("None')
     quiet(answered)
-    # It is no imitated machine: Ctrl+Alt+Del is Beam's own there.
+    # It is no imitated machine: Ctrl+Alt+Del is Flyback's own there.
     ask("start|/apps/ringlet", 'Ok("done")')
     until_said("read|/ringlet/memory|0", 'Ok("64 ')
     press("=4c+e0+e2")
-    assert wait("restart by Ctrl+Alt+Del") and wait("card: all written") and wait("luneo-beam 0", 2, timeout=20), "no restart"
+    assert wait("restart by Ctrl+Alt+Del") and wait("card: all written") and wait("flyback 0", 2, timeout=20), "no restart"
 
 
 def test_ringlet():
@@ -5077,7 +5077,7 @@ def test_ringlet():
 
 BUTTONS_CARD = ROOT / "target/test-buttons-card.img"
 JOYSTICKS_CARD = ROOT / "target/test-joysticks-card.img"
-# What somebody has written there before, some of it by a Beam that knew more.
+# What somebody has written there before, some of it by a Flyback that knew more.
 OLD_SETTINGS = "tone high\nfuture-thing 7\nbutton-b dance\n"
 
 
@@ -5293,7 +5293,7 @@ def joysticks(qmp_path, wait, port):
     press("[4c+e0+e2", "@1", "]4c+e2+e0")
     assert wait("reset, as Ctrl+Alt+Del didn't start it again", timeout=60) and wait("it has begun ", begun + 1, timeout=30), "it stays hung"
     sees("the hung one anew", f"peek|/pc/memory|{0x7D00}", lambda text: text[:8] == "0" * 8, 60)
-    assert "restart by" not in wait.log(), "all of Beam"
+    assert "restart by" not in wait.log(), "all of Flyback"
 
 
 def pads(qmp_path, wait, port):
@@ -6042,7 +6042,7 @@ def player(again, qmp_path, wait, port):
     # The file before it is a SID file. It has three tunes: then right is the next one of these, not the next file.
     press("=50")
     until_said("read|/player/song/title", 'Ok("12 \\"Three Voices')
-    until_said("read|/player/song/author", 'Ok("10 \\"luneo-beam')
+    until_said("read|/player/song/author", 'Ok("10 \\"flyback')
     press("=4f")
     until_said("read|/player/song/tune", 'Ok("1 \\"2')
     ask("write|/player/song/tune|0|3", 'Ok("done")')
@@ -6270,7 +6270,7 @@ def mcp(me, other, qmp_path, wait, port):
     assert "the shell" in ai.call("status")
     # No menu that hangs from the bar is covered by the sign, which is beside it. (Over a game that stands still QEMU shows neither.)
     ai.call("press", keys=["super+space"])
-    # Those of Beam and that of the game which is open, from whichever it begins with.
+    # Those of Flyback and that of the game which is open, from whichever it begins with.
     for title in range(6):
         ai.call("wait", **{"for": "still"}, still_ms=300)
         assert signs(), f"no sign beside menu {title}"
@@ -6414,7 +6414,7 @@ def record(folder, me, qmp_path, wait, port):
     script.write_text(RECORD_SCRIPT)
     recorder = subprocess.Popen([*program, f"{folder}/rec.mkv", "--restart", "--raw", "--keep", "--script", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
-        assert wait("luneo-beam 0", 2, timeout=30), "no restart"
+        assert wait("flyback 0", 2, timeout=30), "no restart"
         assert wait("record: for the PC that asked before the start"), "the note is lost"
         assert wait(" is here, ", timeout=60), "the PC never came"
         shots, is_interlaced = [], False
@@ -6891,21 +6891,21 @@ def test_crashes():
     log = run("crashes", "systems", "ready", crashes, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
     assert "guests are kept in their rooms" in log, "guests have the kernel's rights"
     assert log.count("(a guest's room), which isn't its own") == 2 and "(a guest's room), which isn't code" in log and "(the program), which isn't its own" in log, "not for the right reason"
-    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1 and "never came back" not in log, "not only the game"
     assert log.count(" of memory wiped") == len(CRASHES), log.count(" of memory wiped")
     # From the second one on the good game is open besides them.
     kept = [int(k) for k in re.findall(r"wiped, (\d+) KB are the kernel's", log)][1:]
     assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every crash: {kept} KB"
     check_card(CRASH_CARD)
     log = run("odd", "systems", "ready", odd, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
-    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "crash28 crashed" not in log and "crash53 crashed" not in log, "not only the game"
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1 and "crash28 crashed" not in log and "crash53 crashed" not in log, "not only the game"
     kept = [int(k) for k in re.findall(r"crash29 crashed.* wiped, (\d+) KB are the kernel's", log)][1:]
     assert len(kept) > 2, "nothing was damaged"
     # What was fetched before the damage was found is given back.
     assert kept[-1] - kept[0] < 100, f"the kernel's memory grows with every answer that is refused: {kept} KB"
     check_card(CRASH_CARD)
     log = run("killed", "systems", "ready", killed, ("-drive", f"if=sd,format=raw,file={CRASH_CARD}"))
-    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1, "not only the games"
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1, "not only the games"
     # The good one may be in the middle of a picture: then it is stopped there like the one that hangs.
     stopped = re.findall(r"game: (\w+) was stopped to end it: it doesn't answer any more", log)
     assert log.count(" was killed") == 3 and stopped.count("crash2") == 1 and set(stopped) <= {"crash2", "good"}, f"not killed as it should be: {stopped}"
@@ -7154,21 +7154,21 @@ def one_gigabyte(_, wait, port):
 
 
 def other_beams(_, wait, port):
-    """Apps that were made for another Beam say so."""
+    """Apps that were made for another Flyback say so."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
-    assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | strange.app has another app in it | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, vectrex.app are missing: update Beam again, or copy them into /apps")')
+    assert wait("ringlet.app is for a newer Flyback: update Flyback. The built-in one runs"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Flyback: update Flyback. The built-in one runs | strange.app has another app in it | viewer.app is no app. The built-in one runs'
+        ' | weather.app is for an older Flyback: copy the one of this Flyback into /apps | amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, vectrex.app are missing: update Flyback again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
-    ask("start|/apps/weather", 'Err(Other("weather.app is for an older Beam: copy the one of this Beam into /apps')
+    ask("start|/apps/weather", 'Err(Other("weather.app is for an older Flyback: copy the one of this Flyback into /apps')
     ask("start|/apps/radio", 'Err(Other("radio.app is no app')
     # The built-in one has looked at it.
     ask("start|/a.png", 'Err(Other("not a picture')
     # Those that nobody knows.
-    ask("start|/apps/strange.app", "Err(Other(\"this Beam doesn't know the app strange.app")
+    ask("start|/apps/strange.app", "Err(Other(\"this Flyback doesn't know the app strange.app")
     ask("start|/strange.app", "Err(Other(\"the file of an app has to be in /apps")
     for path in ("/apps/strange.app", "/apps/weather.app"):
         ask(f"remove|{path}", 'Ok("')
@@ -7186,10 +7186,10 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, vectrex.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
+    assert wait("apps: amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, vectrex.app, weather.app are missing: update Flyback again, or copy them into /apps"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, vectrex.app, weather.app are missing: ')
     for path, name in (("/games/c64/Probe.prg", "c64"), ("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
-        ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Beam again, or copy it into /apps')
+        ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Flyback again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')
     ask("read|/ringlet/memory|0", 'Ok("64 \\"\\\\u{7}')
     quiet(answered)
@@ -7208,7 +7208,7 @@ def https(server, qmp_path, wait, port):
     answered, ask = asker(wait, port)
     to = f"10.0.2.2:{server.server_address[1]}"
     # Without the time no certificate can be judged.
-    ask(f"fetch|{to}|a.example|10", 'Ok("no https: nobody has told Beam the time yet 0')
+    ask(f"fetch|{to}|a.example|10", 'Ok("no https: nobody has told Flyback the time yet 0')
     ask(f"now|{int(time.time())}", "Ok")
     for n in (0, 10, 300_000):
         ask(f"fetch|{to}|a.example|{n}", f'Ok("ended {fake_tls.told(n)};')
@@ -7311,13 +7311,13 @@ def test_https():
         stranger = bytearray(helper)
         stranger[56] ^= 1
         stranger[48:56] = struct.pack("<Q", app_sum(stranger))
-        for name, data, why in (("no helper", None, "https.app is missing: update Beam again"), ("a damaged helper", damaged, "https.app: "), ("a helper cut off", helper[:300_000], ""),
-                                ("a helper of others", stranger, "https.app came neither with this Beam nor with an update"), ("https", helper, None)):
+        for name, data, why in (("no helper", None, "https.app is missing: update Flyback again"), ("a damaged helper", damaged, "https.app: "), ("a helper cut off", helper[:300_000], ""),
+                                ("a helper of others", stranger, "https.app came neither with this Flyback nor with an update"), ("https", helper, None)):
             if data:
                 (apps / "https.app").write_bytes(data)
                 subprocess.run(["mcopy", "-o", "-s", "-i", card, apps, "::"], check=True)
             log = run(name, "systems", "ready", functools.partial(https, server) if why is None else functools.partial(https_without, why, server), extra)
-            assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1, name
+            assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1, name
             check_card(HTTPS_CARD)
         server.shutdown()
         page, codes = (subprocess.run(["mtype", "-i", card, f"::home/{name}"], check=True, stdout=subprocess.PIPE).stdout for name in ("page", "codes"))
@@ -7360,12 +7360,12 @@ def test_app_files():
         subprocess.run(["mcopy", "-s", "-i", card, disks, "::games/"], check=True)
     extra = ("-drive", f"if=sd,format=raw,file={FILES_CARD}")
     log = run("app files", "systems", "ready", app_files, extra)
-    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the app"
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1 and "never came back" not in log, "not only the app"
     assert log.count(" of memory wiped") == len(APP_CRASHES) + 1, log.count(" of memory wiped")
     assert log.count("(its program or constants)") == 2 and log.count("(its data), which isn't code") == 3, "not for the right reason"
     check_card(FILES_CARD)
     log = run("app files with 1 GB", "systems", "ready", one_gigabyte, extra)
-    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the app"
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1 and "never came back" not in log, "not only the app"
     assert log.count(" of memory wiped") == len(APP_CRASHES) and "makes room" in log, log.count(" of memory wiped")
     check_card(FILES_CARD)
     subprocess.run(["mdeltree", "-i", card, "::apps"], check=True)
@@ -7376,7 +7376,7 @@ def test_app_files():
         for name, data in files.items():
             (apps / f"{name}.app").write_bytes(data)
         subprocess.run(["mcopy", "-s", "-i", card, apps, "::"], check=True)
-    log = run("apps for other Beams", "systems", "ready", other_beams, extra)
+    log = run("apps for other Flybacks", "systems", "ready", other_beams, extra)
     assert "comes from a file" not in log, "one of them was taken"
     assert "PANIC" not in log and "EXCEPTION" not in log
     check_card(FILES_CARD)
@@ -7390,14 +7390,14 @@ OTHERS_CARD = ROOT / "target/test-others-card.img"
 OTHERS = ROOT / "target/others"
 # The app of docs/apps.md, and one that calls somebody again and again, on 6 lines if `lines` says so.
 CALLER = """
-    fn told(&mut self, wish: Wish, told: Told, beam: &mut Beam) {
+    fn told(&mut self, wish: Wish, told: Told, flyback: &mut Flyback) {
         match (wish, told) {
             (Wish::Notes, Told::Notes(text)) => self.most = self.most.max(text.trim().parse().unwrap_or(0)),
-            (Wish::Call { .. }, Told::Call(call)) => beam.ask(Wish::Say { call, data: b"GET /v1/search?name=berlin HTTP/1.1\\r\\nHost: a.example\\r\\n\\r\\n".into() }),
+            (Wish::Call { .. }, Told::Call(call)) => flyback.ask(Wish::Say { call, data: b"GET /v1/search?name=berlin HTTP/1.1\\r\\nHost: a.example\\r\\n\\r\\n".into() }),
             (Wish::Call { .. }, Told::Failed(why)) => self.says = why,
             // Not before it is open, and that takes as long as a person thinks.
-            (Wish::Say { call, data }, Told::Said(0)) if self.pictures < 100_000 => beam.ask(Wish::Say { call, data }),
-            (Wish::Say { call, .. }, _) => beam.ask(Wish::Take { call, len: flyback_app::PIECE }),
+            (Wish::Say { call, data }, Told::Said(0)) if self.pictures < 100_000 => flyback.ask(Wish::Say { call, data }),
+            (Wish::Say { call, .. }, _) => flyback.ask(Wish::Take { call, len: flyback_app::PIECE }),
             (Wish::Take { call, .. }, Told::Taken(data, how)) => {
                 if data.starts_with(b"HTTP/1.1 200") {
                     self.says = "heard".into();
@@ -7405,7 +7405,7 @@ CALLER = """
                     self.says = why;
                 } else {
                     self.says = format!("{how:?}");
-                    beam.ask(Wish::Take { call, len: flyback_app::PIECE });
+                    flyback.ask(Wish::Take { call, len: flyback_app::PIECE });
                 }
             }
             (Wish::List(_), told) => self.says = format!("{told:?}"),
@@ -7437,7 +7437,7 @@ def app_of_others(name, *changes, text=()):
 
 # An app that does with files what is written to its value `do`, and says in `says` what came of it.
 KEEPER = """
-    fn told(&mut self, wish: Wish, told: Told, _: &mut Beam) {
+    fn told(&mut self, wish: Wish, told: Told, _: &mut Flyback) {
         self.says = match (wish, told) {
             (Wish::Notes | Wish::Note(_), _) => return,
             (_, Told::Read(data)) if data.len() > 99 => format!("{} bytes, the last one {}", data.len(), data[data.len() - 1]),
@@ -7469,22 +7469,22 @@ KEEPER_DO = """fn set_value(&mut self, _: &str, text: &str) -> bool {
 
 def keeper():
     main = (ROOT / "examples/hello-app/src/main.rs").read_text()
-    told = main[main.index("    fn told("):main.index("    /// Beam keeps an app")]
+    told = main[main.index("    fn told("):main.index("    /// Flyback keeps an app")]
     return app_of_others("keeper", (told, KEEPER.lstrip("\n") + "\n"), ("    held: bool,\n}", "    held: bool,\n    says: String,\n    wants: Option<Wish>,\n    wheel: i32,\n}"), ("held: false })", "held: false, says: String::new(), wants: None, wheel: 0 })"),
                          ("fn values(&mut self) -> Vec<(&'static str, String)> {\n", "fn values(&mut self) -> Vec<(&'static str, String)> {\n        if true { return [(\"do\", String::new()), (\"says\", self.says.clone()), (\"wheel\", format!(\"{}\", self.wheel))].into(); }\n"),
                          ("fn set_value(&mut self, name: &str, text: &str) -> bool {\n", KEEPER_DO), ('        name == "bounces" && text.parse().map(|n| self.bounces = n).is_ok()\n', "        false\n"),
-                         ("        if input.keys.has(ESCAPE) {", "        self.wheel += input.mouse.wheel as i32;\n        self.wants.take().into_iter().for_each(|w| beam.ask(w));\n        if input.keys.has(ESCAPE) {"),
+                         ("        if input.keys.has(ESCAPE) {", "        self.wheel += input.mouse.wheel as i32;\n        self.wants.take().into_iter().for_each(|w| flyback.ask(w));\n        if input.keys.has(ESCAPE) {"),
                          text=(("title: Hello", "title: Keeper"), ("author: Somebody", "author: Somebody else\nuses: files\nendings: txt")))
 
 
 def callers(version):
     main = (ROOT / "examples/hello-app/src/main.rs").read_text()
-    told = main[main.index("    fn told("):main.index("    /// Beam keeps an app")]
+    told = main[main.index("    fn told("):main.index("    /// Flyback keeps an app")]
     return app_of_others("caller", (told, CALLER.lstrip("\n") + "\n"), ("    held: bool,\n}", "    held: bool,\n    says: String,\n}"), ("held: false })", "held: false, says: String::new() })"),
                          ("fn values(&mut self) -> Vec<(&'static str, String)> {\n", "fn values(&mut self) -> Vec<(&'static str, String)> {\n        if true { return [(\"says\", self.says.clone()), (\"call\", String::new()), (\"list\", String::new())].into(); }\n"),
                          ("fn set_value(&mut self, name: &str, text: &str) -> bool {\n", "fn set_value(&mut self, name: &str, text: &str) -> bool {\n        self.wants = match name { \"call\" => Some(Wish::Call { host: text.into(), port: 80 }), \"list\" => Some(Wish::List(text.into())), _ => None };\n        if true { return self.wants.is_some(); }\n"),
                          ("    held: bool,\n    says", "    held: bool,\n    wants: Option<Wish>,\n    says"), ("held: false, says", "held: false, wants: None, says"),
-                         ("        if input.keys.has(ESCAPE) {", "        self.wants.take().into_iter().for_each(|w| beam.ask(w));\n        if input.keys.has(ESCAPE) {"),
+                         ("        if input.keys.has(ESCAPE) {", "        self.wants.take().into_iter().for_each(|w| flyback.ask(w));\n        if input.keys.has(ESCAPE) {"),
                          text=(("title: Hello", "title: Caller"), ("version: 0.1.0", f"version: {version}"), ("author: Somebody", "author: Nobody in particular\nuses: internet")))
 
 
@@ -7525,14 +7525,14 @@ def others(server, qmp_path, wait, port):
     press("=51", "@0.3", "=28")
     until_said("passes|", 'Ok("caller internet yes ')
     until_said("read|/caller/says", 'Ok("5 \\"heard')
-    # This Ringlet came with an update, as the card says: it is Beam's own, and nobody is asked who made it.
+    # This Ringlet came with an update, as the card says: it is Flyback's own, and nobody is asked who made it.
     ask("start|/apps/ringlet", 'Ok("done")')
     assert wait("Ringlet comes from a file"), "it doesn't start"
     assert "/apps/ringlet.app: by others" not in wait.log(), "taken for one by others"
-    # One of Beam's that came neither with this kernel nor with an update: it is asked, too, and doesn't get what the real one has noted.
+    # One of Flyback's that came neither with this kernel nor with an update: it is asked, too, and doesn't get what the real one has noted.
     ask("start|/apps/weather", 'Ok("done")')
-    assert wait("/apps/weather.app: by others (\"unknown\")"), "taken for Beam's own"
-    assert wait("weather.app came neither with this Beam nor with an update"), "nobody says so"
+    assert wait("/apps/weather.app: by others (\"unknown\")"), "taken for Flyback's own"
+    assert wait("weather.app came neither with this Flyback nor with an update"), "nobody says so"
     time.sleep(1)
     screenshot(qmp_path, "qemu-others-weather")
     press(*"=05 @0.1 =08 @0.1 =15 @0.1 =0f @0.1 =0c @0.1 =11 @0.1 =28".split())
@@ -7573,7 +7573,7 @@ def others_files(qmp_path, wait, port):
 
     do = doer(ask, until, "keeper")
     until("remarks|/apps", 'Ok("')
-    # A file from the first day of this contract. It is never made anew: what people have made must run in every later Beam.
+    # A file from the first day of this contract. It is never made anew: what people have made must run in every later Flyback.
     ask("start|/apps/first", 'Ok("done")')
     until("read|/first/says", 'Ok("')
     first = doer(ask, until, "first")
@@ -7687,7 +7687,7 @@ def others_anew(server, qmp_path, wait, port):
 
 
 # Those on the card that can't be, by name.
-OTHERS_SAID = ["ghost.app has another app in it", "radio.app is by others and has a name of Beam's: it needs another one"]
+OTHERS_SAID = ["ghost.app has another app in it", "radio.app is by others and has a name of Flyback's: it needs another one"]
 
 
 def test_others():
@@ -7750,7 +7750,7 @@ def reader():
 
 
 def links(qmp_path, wait, port):
-    """An app gets the words behind its name and links, hands files to Beam, and none of that without a person."""
+    """An app gets the words behind its name and links, hands files to Flyback, and none of that without a person."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
     answered, ask = asker(wait, port)
@@ -7857,7 +7857,7 @@ def links(qmp_path, wait, port):
     give("./load/unknown.qqq x")
     asked()
     press("=28")
-    says("Beam doesn't know what to do with unknown.qqq")
+    says("Flyback doesn't know what to do with unknown.qqq")
     time.sleep(10)
     # Yes, and start it: the app hears it when it is back.
     give("./load/Example.d64 example.org")
@@ -8009,7 +8009,7 @@ def test_hostile():
         (path := pathlib.Path(tmp, "large.prb")).write_bytes(bytes(300_000))
         subprocess.run(["mcopy", "-i", f"{HOSTILE_CARD}@@1048576", path, "::"], check=True)
     log = run("hostile", "systems", "ready", hostile, ("-drive", f"if=sd,format=raw,file={HOSTILE_CARD}"))
-    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log, "not only the game"
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1 and "never came back" not in log, "not only the game"
     assert "good is too slow" not in log, "a good game is called slow"
     check_card(HOSTILE_CARD)
 
@@ -8108,7 +8108,7 @@ def test_switching():
         (path := pathlib.Path(tmp, "good.prb")).write_bytes(b"PRB1\x20\x80\xc0\0")
         subprocess.run(["mcopy", "-i", f"{SWITCH_CARD}@@1048576", path, "::"], check=True)
     log = run("switching", "systems", "ready", switching, ("-drive", f"if=sd,format=raw,file={SWITCH_CARD}"))
-    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1
 
 
 SWITCH_CARD = ROOT / "target/test-switch-card.img"
@@ -8205,7 +8205,7 @@ def several(_, wait, port):
     comes(title("G3", "true"), "Super+Escape")
     press(super_tab)
     comes(title("G1"), "after Super+Escape")
-    # Without Super none of them is Beam's: F10, F11, F12, Alt+Tab, Alt+Page Up, Escape; nor is Super alone, or with a key that means nothing.
+    # Without Super none of them is Flyback's: F10, F11, F12, Alt+Tab, Alt+Page Up, Escape; nor is Super alone, or with a key that means nothing.
     def goes_on():
         """Whether G1 is in front, and its pictures go on."""
         frames = []
@@ -8249,7 +8249,7 @@ def test_open():
         same.write_bytes(b"PRB1\x63\x80\xc0\0")
         subprocess.run(["mcopy", "-s", "-i", f"{OPEN_CARD}@@1048576", same.parents[1], "::"], check=True)
     log = run("open", "systems", "ready", several, ("-drive", f"if=sd,format=raw,file={OPEN_CARD}"))
-    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("luneo-beam 0") == 1 and "never came back" not in log and "not written" not in log
+    assert "PANIC" not in log and "EXCEPTION" not in log and log.count("flyback 0") == 1 and "never came back" not in log and "not written" not in log
     assert log.count(" of memory wiped") == 1 and log.count("crashed behind the others") == BEHIND, "not only the two that crashed"
     check_card(OPEN_CARD)
 
@@ -8472,7 +8472,7 @@ def shell(again, qmp_path, wait, port):
     time.sleep(1)
     # As on a PC, from anywhere; the game keeps its state.
     press("=4c+e0+e2")
-    assert wait("restart by Ctrl+Alt+Del") and wait("card: all written") and wait("luneo-beam 0", 2, timeout=20), "no restart"
+    assert wait("restart by Ctrl+Alt+Del") and wait("card: all written") and wait("flyback 0", 2, timeout=20), "no restart"
 
 
 def test_shell():
@@ -8859,7 +8859,7 @@ def app_comes(me, wait):
     assert wait("Ringlet comes from a file, version 1.0"), "not the file"
     me.says("stop ringlet; cp /apps/ringlet.app /apps/strange.app")
     r = me.run("run /apps/strange.app")
-    assert r.returncode != 0 and b"this Beam doesn't know the app strange.app" in r.stdout + r.stderr, r
+    assert r.returncode != 0 and b"this Flyback doesn't know the app strange.app" in r.stdout + r.stderr, r
     me.says("rm /apps/strange.app /apps/ringlet.app; run ringlet; stop ringlet")
     assert wait.log().count("comes from a file") == 1, "the file is gone, and still it starts"
 
@@ -8921,7 +8921,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     me.says("mv /roms/c64/kernal.rom /home")
     assert wait("ROMs read in", 2), "the list isn't read again"
     r = me.run("run probe")
-    assert r.returncode != 0 and b"the KERNAL isn't included with Beam: copy it to /roms/c64/kernal.rom (8192 bytes)" in r.stdout + r.stderr, r
+    assert r.returncode != 0 and b"the KERNAL isn't included with Flyback: copy it to /roms/c64/kernal.rom (8192 bytes)" in r.stdout + r.stderr, r
     me.says("mv /home/kernal.rom /roms/c64; run probe")
     assert wait("game in 384x272", timeout=30), "no game"
     terminal = ssh_test.Terminal(me)
@@ -8940,7 +8940,7 @@ def elsewhere(me, other, guest, qmp_path, wait, port):
     terminal.until(r"^/$")
     # The answer comes first.
     assert me.says("reboot") == "It restarts\n"
-    assert wait("restart by the shell") and wait("usb: everything stored") and wait("luneo-beam 0", 2, timeout=20), "no restart"
+    assert wait("restart by the shell") and wait("usb: everything stored") and wait("flyback 0", 2, timeout=20), "no restart"
     assert wait("address 10.0.2.15/24", 2, timeout=20), "no address after the restart"
     # Its key comes from the card first; until then nobody gets in.
     end = time.monotonic() + 30
@@ -9000,8 +9000,8 @@ def tools(me, wait, port):
     # The shell's own that aren't in the kernel (crates/shell/src/errand): nobody is asked for anything, from here neither, and what is wrong is said.
     said("echo pear > p.txt; for i in 1 2 3 4 5 6 7 8 9 10; do printf 'a\\n'$i'\\n.\\nw\\n' | ed -s p.txt; done; tail -n 1 p.txt; wc -l < p.txt; rm p.txt", "10\n11\n")
     said("seq 9 > o; seq 9 | sed s/5/x/ > n; diff -u o n | patch o; cmp o n && echo same; rm o n", "patching file o\nsame\n")
-    said("mv /apps/commands.app /apps/c; ed -s s.txt < /dev/null; echo $?", "2\n", r"ed: commands\.app is missing: update Beam again, or copy the one of this Beam into /apps\n")
-    said("cp /home/bin/hello /apps/commands.app; ed -s s.txt < /dev/null", "", r"ed: commands\.app can't be used \(.*\): update Beam again, or copy .*\n", 2)
+    said("mv /apps/commands.app /apps/c; ed -s s.txt < /dev/null; echo $?", "2\n", r"ed: commands\.app is missing: update Flyback again, or copy the one of this Flyback into /apps\n")
+    said("cp /home/bin/hello /apps/commands.app; ed -s s.txt < /dev/null", "", r"ed: commands\.app can't be used \(.*\): update Flyback again, or copy .*\n", 2)
     said("rm /apps/commands.app; mv /apps/c /apps/commands.app; echo 1p | ed -s", "?\n", "", 1)
     # In Rust, and with glibc or musl, whichever the compiler has.
     said("ls /home/bin | hello - | head -n 1", "   1  hello\n")
@@ -9056,7 +9056,7 @@ def tools(me, wait, port):
     said("cat weiter.txt; free | grep Tools", "weiter\nTools:       80M        0      80M\n")
     # With the whole screen, in a terminal of ssh.
     t = ssh_test.Terminal(me)
-    t.until("Beam|/")
+    t.until("Flyback|/")
     for name in ("life", "lifegnu")[: 1 + GNU]:
         t.type(f"{name}\r")
         t.until(r"[0-9]+ steps, [0-9]+ cells")
@@ -9716,7 +9716,7 @@ SYSTEM_CARD = ROOT / "target/test-system-card.img"
 
 
 def test_system():
-    """A card of an older kernel: Beam's own files come to /system, and nothing is left for that kernel (since 0.2.0). The power cut at every
+    """A card of an older kernel: Flyback's own files come to /system, and nothing is left for that kernel (since 0.2.0). The power cut at every
     step, and the copies of 0.1.0, are in crates/files/tests."""
     fill_states(SYSTEM_CARD)
     card = f"{SYSTEM_CARD}@@1048576"
@@ -9741,11 +9741,11 @@ def test_system():
         time.sleep(1)
 
     def fresh(wait, ask):
-        assert wait("system: Beam's own files are in /system"), "no move"
+        assert wait("system: Flyback's own files are in /system"), "no move"
         volume(wait, ask, 100, 50, 1)
 
     def moves(wait, ask):
-        assert wait("system: Beam's own files are in /system"), "no move"
+        assert wait("system: Flyback's own files are in /system"), "no move"
         ask("read|/system/permissions|0", 'Ok("12 ')
         # They come to the new place on their own.
         assert wait("settings 2 saved", timeout=20), "the settings stay where they were"
@@ -10051,7 +10051,7 @@ def test_clock():
             assert wait("post: over"), "the start was never told to its end"
             press("m8", "@0.4", "4", "@0.4", *rows, "@0.4", "o", "@0.4")
             press("d", "@0.4", "o")
-            assert wait("luneo-beam 0", 2, timeout=40), "no restart"
+            assert wait("flyback 0", 2, timeout=40), "no restart"
         return after
 
     log = run("other clock", "keys", "ready", choose("d"), (*sd, *usual))
@@ -10143,7 +10143,7 @@ def test_output():
         assert "mode 720p50 after" not in wait.log()
         # HDMI, with a restart.
         press("m", "m8", "@0.4", "4", "@0.4", "3", "@0.4", "d", "@0.4", "o")
-        assert wait("luneo-beam 0", 2, timeout=40), "no restart"
+        assert wait("flyback 0", 2, timeout=40), "no restart"
         assert wait("output HDMI, fixed", timeout=20), "still the other one"
         assert wait("address 10.0.2.15/24", 2), "no address from DHCP"
         ask("output|", 'Ok("HDMI, fixed")')
@@ -10214,8 +10214,8 @@ def test_modes():
 
 def test_crash_restarts():
     """Without a loader on the UART the device restarts after 10 s, and the log tells why."""
-    log = run("restart after a crash", "fault", "far ", lambda _, wait, port: wait("luneo-beam 0.3.0", count=2, timeout=14))
-    assert log.count("luneo-beam 0.3.0") == 2, "no restart after a crash"
+    log = run("restart after a crash", "fault", "far ", lambda _, wait, port: wait("flyback 0.3.0", count=2, timeout=14))
+    assert log.count("flyback 0.3.0") == 2, "no restart after a crash"
 
 
 def test_fault():
@@ -10271,7 +10271,7 @@ NEEDS |= {"card_key": {"card"}}
 NEEDS |= {name: {"sticks"} for name in ("post", "sticks", "stick_disk", "housed", "bootdisk", "one_disk", "two_parts")}
 NEEDS |= {"seat": {"sticks", "sticks-trial"}}
 wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]))
-# The apps first: a kernel knows those as Beam's own that are there when it is built.
+# The apps first: a kernel knows those as Flyback's own that are there when it is built.
 if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh", "others"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)

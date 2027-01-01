@@ -5,7 +5,7 @@
 //! changed, and each needs one answer at most. What needs more goes in steps that are noted somewhere.
 
 use crate::{
-    BEAM, End, Entry, Host, MOST_BEAM, Mode, MOST_SAID, News, Next, Process, Reply, Want, errno,
+    FLYBACK, End, Entry, Host, MOST_BEAM, Mode, MOST_SAID, News, Next, Process, Reply, Want, errno,
     files::{Data, Kind, MOST_KEPT, Open, PIECE},
     space::Rights,
 };
@@ -169,7 +169,7 @@ impl Process {
                 said.resize(len as usize, 0);
                 self.space.read(host, says, &mut said)?;
             }
-            let Reply::Beam(new) = self.asks(|| Want::Beam(said))? else { return Err(errno::INVAL.into()) };
+            let Reply::Flyback(new) = self.asks(|| Want::Flyback(said))? else { return Err(errno::INVAL.into()) };
             heard = new;
         }
         let n = heard.len() as u64;
@@ -303,7 +303,7 @@ impl Process {
             }
             160 => {
                 let mut all = [0; 6 * 65];
-                for (field, text) in all.chunks_mut(65).zip(["Linux", "beam", "5.0.0-beam", "Beam", "aarch64", ""]) {
+                for (field, text) in all.chunks_mut(65).zip(["Linux", "beam", "5.0.0-beam", "Flyback", "aarch64", ""]) {
                     field[..text.len()].copy_from_slice(text.as_bytes());
                 }
                 self.space.write(host, a, &all)?;
@@ -354,7 +354,7 @@ impl Process {
                 self.space.write(host, a, &noise)?;
                 Ok(noise.len() as u64)
             }
-            BEAM => self.beam(host, a, b, c, d),
+            FLYBACK => self.beam(host, a, b, c, d),
             291 => {
                 let facts = if c & 0x1000 != 0 && self.space.text(host, b, MOST_PATH)?.is_empty() {
                     self.facts_of(a)?

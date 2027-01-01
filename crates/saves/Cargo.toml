@@ -1,6 +1,6 @@
 [package]
 name = "flyback-saves"
-description = "Saved states of games on the SD card of the luneo-beam receiver"
+description = "Saved states of games on the SD card of the flyback receiver"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

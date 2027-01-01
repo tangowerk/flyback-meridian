@@ -187,7 +187,7 @@ fn c64() -> Cells {
 }
 
 pub fn bar(program: Option<&str>) -> Bar {
-    let titles = ["Beam", "File", "Edit", "View", "Apps"].into_iter().chain(program).map(String::from).collect();
+    let titles = ["Flyback", "File", "Edit", "View", "Apps"].into_iter().chain(program).map(String::from).collect();
     Bar { titles, program: program.is_some(), clock: "18:52".into(), ..Bar::default() }
 }
 

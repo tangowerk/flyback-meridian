@@ -1,6 +1,6 @@
 # Network
 
-Gigabit ethernet, with DHCP or a fixed address, no Wi-Fi. Beam is called `luneo-beam` there; a line `# name beam-two` in `config.txt` on the card gives it another name, which two of them in one network need. `hostname beam-two` in the shell does the same, without the card in a PC (`hostname -r` takes it back).
+Gigabit ethernet, with DHCP or a fixed address, no Wi-Fi. Flyback is called `flyback` there; a line `# name beam-two` in `config.txt` on the card gives it another name, which two of them in one network need. `hostname beam-two` in the shell does the same, without the card in a PC (`hostname -r` takes it back).
 
 ## The address
 
@@ -29,7 +29,7 @@ The same shell answers over SSH, with the same picture of it on the screen and i
 3. The device shows the fingerprint of the PC's key. Say yes there; nobody can do that from elsewhere.
 
 From then on `ssh ADDRESS` gives the shell, `ssh ADDRESS 'ls /games'` the answer of a single line as text with its exit status, and `scp`, `sftp` and file managers (`sftp://ADDRESS/games`) reach the
-files. What the device starts from and Beam's own (files in `/`, `overlays`, `/system`) can only be read there, and its secret keys not even that. A running game goes on meanwhile; `freeze` stops it, `go` lets it go on. There is one shell, so a second PC takes the place of the first
+files. What the device starts from and Flyback's own (files in `/`, `overlays`, `/system`) can only be read there, and its secret keys not even that. A running game goes on meanwhile; `freeze` stops it, `go` lets it go on. There is one shell, so a second PC takes the place of the first
 one; files can be copied beside it. `ssh` alone tells who may come in, `ssh remove 1` takes that back, `ssh off` closes the door until `ssh on`.
 
 A device without a screen: put the public key of the PC into the file `system/ssh/authorized_keys` on the card.
@@ -69,6 +69,6 @@ A C64, an Amiga or a PC reaches BBSes with its own terminal program and [a modem
 - **Updates** are taken only with the right [signature](updates.md#your-own-kernels).
 - **The log** can be read by anybody in the network, with `flyback update log ADDRESS`.
 - **Apps** never get a connection of their own, see [Apps in the network](programs.md#apps-in-the-network).
-- **Pictures**: as long as Beam receives them, which is off at first, anybody in the network can send one while nobody else does. That needs no pairing and has no encryption.
+- **Pictures**: as long as Flyback receives them, which is off at first, anybody in the network can send one while nobody else does. That needs no pairing and has no encryption.
 
 Use it at home, not in a network with strangers.

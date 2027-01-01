@@ -31,7 +31,7 @@ enum State {
     #[default]
     Away,
     Reads { path: String, len: usize, file: Vec<u8>, sum: Sha256 },
-    /// Is it Beam's own? Whatever people say to others goes through it.
+    /// Is it Flyback's own? Whatever people say to others goes through it.
     Asks(Vec<u8>, [u8; 32]),
     Whole(Vec<u8>),
     Moves,
@@ -113,7 +113,7 @@ impl Https {
                 Poll::Pending => self.state = State::Asks(file, sum),
                 Poll::Ready(true) => self.state = State::Whole(file),
                 Poll::Ready(false) => {
-                    let why = App::read(&file).map_or_else(|why| format!(": {why}"), |_| " came neither with this Beam nor with an update: update Beam again".to_string());
+                    let why = App::read(&file).map_or_else(|why| format!(": {why}"), |_| " came neither with this Flyback nor with an update: update Flyback again".to_string());
                     self.lose(lines, &format!("{FILE}.app{why}"), true);
                 }
             },
@@ -144,7 +144,7 @@ impl Https {
                     self.state = State::Ready;
                     if let Err(why) = lines.answered(answer) {
                         println!("https: the helper answers nonsense: {why:?}");
-                        let why = if why == flyback_secure::Wrong::Version { "the helper for https is of another Beam: update again" } else { "the helper for https is confused" };
+                        let why = if why == flyback_secure::Wrong::Version { "the helper for https is of another Flyback: update again" } else { "the helper for https is confused" };
                         self.lose(lines, why, false);
                     }
                     if !lines.wants_helper() {

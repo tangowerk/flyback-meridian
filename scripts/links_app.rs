@@ -1,11 +1,11 @@
-//! An app that takes words and links and hands files to Beam: qemu-test.py and app_test.py build it over the folder that `flyback-app new` makes, with
+//! An app that takes words and links and hands files to Flyback: qemu-test.py and app_test.py build it over the folder that `flyback-app new` makes, with
 //! `opens: http https` and `uses: give colours` in its app.txt. It shows how that goes together, too.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 extern crate alloc;
 
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
-use flyback_app::{App, Beam, Canvas, Crew, Input, Size, Start, Told, Wish};
+use flyback_app::{App, Flyback, Canvas, Crew, Input, Size, Start, Told, Wish};
 
 const SIZE: Size = Size::PAL;
 const ESCAPE: u8 = 0x29;
@@ -25,7 +25,7 @@ struct Reader {
 }
 
 impl App for Reader {
-    fn start(start: &Start, _: &mut Beam) -> Result<Self, String> {
+    fn start(start: &Start, _: &mut Flyback) -> Result<Self, String> {
         Ok(Self { begins: start.words.into(), heard: Vec::new(), says: String::new(), wants: Vec::new(), colours: (0, 0xFF_FFFF), key: false })
     }
 
@@ -33,7 +33,7 @@ impl App for Reader {
         SIZE
     }
 
-    fn run(&mut self, input: &Input, beam: &mut Beam) {
+    fn run(&mut self, input: &Input, beam: &mut Flyback) {
         if !self.begins.is_empty() {
             self.heard.push(core::mem::take(&mut self.begins));
         }
@@ -57,7 +57,7 @@ impl App for Reader {
         }
     }
 
-    fn told(&mut self, wish: Wish, told: Told, _: &mut Beam) {
+    fn told(&mut self, wish: Wish, told: Told, _: &mut Flyback) {
         self.says = match told {
             Told::Words(words) => return self.heard.push(words),
             Told::Given { path, started } => format!("given {path} {started}"),
@@ -76,7 +76,7 @@ impl App for Reader {
         self.heard.join("\n").into_bytes()
     }
 
-    fn restore(&mut self, kept: &[u8], _: &mut Beam) -> Result<(), ()> {
+    fn restore(&mut self, kept: &[u8], _: &mut Flyback) -> Result<(), ()> {
         self.heard = core::str::from_utf8(kept).map_err(|_| ())?.lines().map(String::from).collect();
         Ok(())
     }

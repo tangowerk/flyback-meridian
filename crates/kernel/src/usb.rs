@@ -353,7 +353,7 @@ struct Host {
 
 /// All that was plugged in at the start was looked at.
 static SETTLED: AtomicBool = AtomicBool::new(false);
-/// The start waits for the disk that Beam was started from.
+/// The start waits for the disk that Flyback was started from.
 static WANTED: AtomicBool = AtomicBool::new(false);
 
 /// From now on the disks come first, or not any more.

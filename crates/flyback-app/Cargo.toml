@@ -1,16 +1,16 @@
 [package]
 name = "flyback-app"
-description = "Apps for Beam, the system of a Raspberry Pi 4 on a TV set: write one, try it on a PC, pack it into a file"
-# Of the contract with Beam: 2.
+description = "Apps for Flyback, the system of a Raspberry Pi 4 on a TV set: write one, try it on a PC, pack it into a file"
+# Of the contract with Flyback: 2.
 version = "3.0.0"
 edition.workspace = true
-# Not Beam's own GPL: whoever makes an app chooses its licence. So nothing may come here that isn't ours or as free as this.
+# Not Flyback's own GPL: whoever makes an app chooses its licence. So nothing may come here that isn't ours or as free as this.
 license = "MIT OR Apache-2.0"
 repository.workspace = true
 
 [features]
 default = ["program", "window"]
-# What a program for the Pi has around its app: the way in, memory, last words. Beam itself takes only the types.
+# What a program for the Pi has around its app: the way in, memory, last words. Flyback itself takes only the types.
 program = ["dep:talc"]
 # On a PC. Without it only pictures as files.
 window = ["dep:minifb"]

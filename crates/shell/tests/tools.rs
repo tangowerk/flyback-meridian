@@ -57,7 +57,7 @@ fn about_the_device() {
     all(&[
         ("free", "           total     used     free\nMem:        112M     4.0M     108M\nGames:      256M      32M     224M"),
         ("free -m | cut -c 1-22", "           total     u\nMem:         112\nGames:       256"),
-        ("uname", "Beam"), ("hostname", "beam"), ("hostname -I", "192.0.2.17"), ("uname -sn", "Beam beam"),
+        ("uname", "Flyback"), ("hostname", "beam"), ("hostname -I", "192.0.2.17"), ("uname -sn", "Flyback beam"),
         ("uptime -s", "2026-12-28 00:00:00"),
         ("cal 2 2027", "    February 2027\nMo Tu We Th Fr Sa Su\n 1  2  3  4  5  6  7\n 8  9 10 11 12 13 14\n15 16 17 18 19 20 21\n22 23 24 25 26 27 28"),
         ("cal -s 2 2027 | head -n 3", "    February 2027\nSu Mo Tu We Th Fr Sa\n    1  2  3  4  5  6"),

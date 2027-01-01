@@ -165,7 +165,7 @@ fn web(columns: usize) -> (Desk, Asked) {
                 let host = text.lines().find_map(|l| l.strip_prefix("host: ")).unwrap_or("").to_string();
                 let path = String::from_utf8_lossy(&data).split(' ').nth(1).unwrap_or("").to_string();
                 // Nothing about who asks.
-                assert!(text.lines().skip(1).all(|l| ["host: ", "user-agent: luneo-beam/", "accept", "connection: ", ""].iter().any(|h| if h.is_empty() { l.is_empty() } else { l.starts_with(h) })), "{text}");
+                assert!(text.lines().skip(1).all(|l| ["host: ", "user-agent: flyback/", "accept", "connection: ", ""].iter().any(|h| if h.is_empty() { l.is_empty() } else { l.starts_with(h) })), "{text}");
                 heard.lock().unwrap().push(format!("{host} {path}"));
                 let (status, more, body) = page(&host, &path);
                 if more.starts_with("Endless") {
@@ -419,7 +419,7 @@ fn hands(d: &mut Desk, name: &str, from: &str) -> Waiting {
     let (gift, waiting) = Gift::new("Flash".into(), path.clone(), from.into());
     d.world.door().gift = Some(gift);
     assert!(d.shell.take_gift(&path), "nobody asks");
-    until(d, "question", |d| d.last().contains("Shall Beam put it where files like it are?"));
+    until(d, "question", |d| d.last().contains("Shall Flyback put it where files like it are?"));
     waiting
 }
 

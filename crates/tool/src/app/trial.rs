@@ -1,6 +1,6 @@
-//! Runs an app's program for the Pi on a PC, with qemu-aarch64. For that it becomes a program for Linux: its parts lie where Beam puts them, with the
+//! Runs an app's program for the Pi on a PC, with qemu-aarch64. For that it becomes a program for Linux: its parts lie where Flyback puts them, with the
 //! same rights, and beside them a few instructions that ask it one question after the other and write down the answers. Where it wants to go back to
-//! Beam (`svc #0`), says its last words (`svc #1`) or wants the graphics chip (`svc #2`) it jumps there instead.
+//! Flyback (`svc #0`), says its last words (`svc #1`) or wants the graphics chip (`svc #2`) it jumps there instead.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -96,7 +96,7 @@ const PLACES: [usize; 3] = [0x44, 0x78, 0xAC];
 const STATE: usize = 6 * 8;
 /// It has 1 MB right before the program, so that a jump reaches it.
 const AT: usize = BASE - (1 << 20);
-/// And before that a stack, as large as Beam's.
+/// And before that a stack, as large as Flyback's.
 const STACK: std::ops::Range<usize> = BASE - (8 << 20)..BASE - (6 << 20);
 
 pub struct Ran {
@@ -112,7 +112,7 @@ pub fn is_there() -> bool {
     Command::new(QEMU).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-/// The program with other ways out. The counter that Beam lets an app read Linux doesn't, but another one with the same number.
+/// The program with other ways out. The counter that Flyback lets an app read Linux doesn't, but another one with the same number.
 fn turned(code: &[u8]) -> Vec<u8> {
     let mut out = code.to_vec();
     for (i, word) in out.as_chunks_mut().0.iter_mut().enumerate() {
@@ -234,14 +234,14 @@ fn hear((said, status): &(Vec<u8>, std::process::ExitStatus), memories: &[usize]
         let Some(len) = rest.split_off(..8).and_then(|n| n.try_into().ok()).map(u64::from_le_bytes) else {
             return Err(match status.code() {
                 Some(4) => "it draws with the graphics chip, which isn't here".into(),
-                _ => format!("Beam would end it {}: a fault, as reading or writing where nothing is ({status})", where_it_was()).into(),
+                _ => format!("Flyback would end it {}: a fault, as reading or writing where nothing is ({status})", where_it_was()).into(),
             });
         };
         if len == u64::MAX {
             return Err(format!("it gave up {}: {}", where_it_was(), String::from_utf8_lossy(rest)).into());
         }
         let (Some(answer), Some(memory)) = (rest.split_off(..len as usize), rest.split_off(..*memory)) else { return Err("its answer isn't whole".into()) };
-        let report: Report = Bytes::new(answer).whole().ok_or("Beam doesn't understand its answer")?;
+        let report: Report = Bytes::new(answer).whole().ok_or("Flyback doesn't understand its answer")?;
         report.done.map_err(|why| format!("it doesn't start: {why:?}"))?;
         let Some(video) = report.video else { return Err("it has no picture".into()) };
         ran.count += report.count;

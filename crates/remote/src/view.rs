@@ -444,15 +444,15 @@ mod tests {
     fn a_menu_is_over_the_first_lines() {
         use flyback_home::bar::{Entry, Hanging};
         let mut t = sample();
-        t.bar.titles = ["Beam", "File"].map(String::from).into();
+        t.bar.titles = ["Flyback", "File"].map(String::from).into();
         let before = text(&t, (40, 12));
-        assert!(!before[0].contains("Beam"));
+        assert!(!before[0].contains("Flyback"));
         let entry = |name: &str, note: &str, kind| Entry { name: name.into(), note: note.into(), kind, is_on: false, ..Entry::default() };
         t.bar.open = Some(Hanging { title: 1, entries: vec![entry("Open", "Enter", Kind::Choice), entry("", "", Kind::Rule), entry("Delete", "", Kind::Choice)], mark: Some(2) });
         let (rows, cursor) = all(&t, 40, 12, 40);
         assert!(cursor.is_none() && rows[3][8].1.1 && !rows[1][8].1.1 && rows[0][7].1.1 && !rows[0][1].1.1);
         let after = text(&t, (40, 12));
-        assert_eq!(after[0], " Beam  File");
+        assert_eq!(after[0], " Flyback  File");
         assert!(after[1][6..].starts_with("| Open  Enter |") && after[2][6..].starts_with("| ----------- |") && after[3][6..].starts_with("| Delete      |"), "{after:?}");
         assert_eq!(after[4..], before[4..]);
         // One marked further down, and hardly any room.

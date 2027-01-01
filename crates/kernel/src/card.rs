@@ -218,7 +218,7 @@ fn needed(kernel: usize) -> Result<Vec<Sum>, Error> {
     })
 }
 
-/// Whether the disk that Beam was started from has these files, and still what the next start needs as well: asked again after a while and not
+/// Whether the disk that Flyback was started from has these files, and still what the next start needs as well: asked again after a while and not
 /// from our memory. With the power some lose a whole piece of what they had in hand, which may be anybody's.
 fn keeps(files: &[(&str, &[u8])], kernel: usize, before: Vec<Sum>) -> Result<(), Error> {
     let begun = time::micros();
@@ -311,7 +311,7 @@ pub fn update_key() -> Result<Option<[u8; 32]>, ()> {
     }
 }
 
-/// The same for Beam's own files, with the writer that everything else on the card has: the other one takes a card's name for a folder with that name.
+/// The same for Flyback's own files, with the writer that everything else on the card has: the other one takes a card's name for a folder with that name.
 fn with_files<T>(f: impl FnOnce(&mut Tree) -> Result<T, flyback_files::Error<Trouble>>) -> Result<T, Error> {
     let mut files = Tree::new(Card::new().map(Medium::Card).map_err(Error::Card)?);
     files.set_time(date::now(), date::zone());
@@ -512,7 +512,7 @@ const STICK_US: u64 = 250;
 const TRIES: u32 = 3;
 /// What somebody has begun with the card's folders is given up when nobody asks for it any more.
 const LEFT_US: u64 = 200_000;
-/// So much stays free on the card for what Beam itself has to write, states above all.
+/// So much stays free on the card for what Flyback itself has to write, states above all.
 const LEFT_FREE: u64 = 16 << 20;
 /// So long after the last change of the folders what follows from it is done.
 const SETTLED_US: u64 = 1_000_000;
@@ -544,7 +544,7 @@ pub enum User {
     Notes,
     /// Those of the system.
     Settings,
-    /// Beam's own files come to their folder.
+    /// Flyback's own files come to their folder.
     System,
     /// The states of the game that starts, or goes back to one of them.
     States,
@@ -552,7 +552,7 @@ pub enum User {
     Radio,
     /// Looks for games on sticks.
     Lists,
-    /// Looks for Beam's home, and writes states there.
+    /// Looks for Flyback's home, and writes states there.
     Home,
     /// Looks at the apps that are files.
     Apps,
@@ -636,7 +636,7 @@ pub struct Shelf {
     moved: Moved,
     /// Mounts whose mark was read, and what is read of the next one.
     looked: Vec<u32>,
-    /// There was no disk at the start that Beam was started from.
+    /// There was no disk at the start that Flyback was started from.
     unseated: bool,
     look: Option<Look>,
     /// Files there that are as long as they are to be, by the mount; and the one that is made so long, with where it ends.
@@ -646,14 +646,14 @@ pub struct Shelf {
     folders: u8,
     /// The apps that are files.
     pub apps: apps::Apps,
-    /// Beam's own files.
+    /// Flyback's own files.
     system: system::System,
     tidy: tidy::Tidy,
 }
 
 /// A stick that may be the home.
 struct Look {
-    /// 0: the one that Beam was started from.
+    /// 0: the one that Flyback was started from.
     mount: u32,
     name: String,
     mark: Option<Mark>,
@@ -1151,7 +1151,7 @@ impl Shelf {
         Poll::Ready(Ok(room))
     }
 
-    /// Whether an app or a program may write so many bytes there. Whoever writes and writes gets no further than this: Beam has something to
+    /// Whether an app or a program may write so many bytes there. Whoever writes and writes gets no further than this: Flyback has something to
     /// write, too. A disk that isn't counted yet takes too long to ask.
     pub fn leaves_room(&mut self, user: User, path: &str, len: usize) -> Answer<()> {
         if self.volume(path) == 0 && ready!(self.free(user))?.free < LEFT_FREE + len as u64 {
@@ -1347,7 +1347,7 @@ impl Shelf {
         }
     }
 
-    /// 0 for the card, else what a stick or share is known by at any time, also the one that Beam was started from.
+    /// 0 for the card, else what a stick or share is known by at any time, also the one that Flyback was started from.
     pub fn identity(&self, path: &str) -> u64 {
         if let Some((name, _)) = nas::split(path) {
             return self.nets.identity(name).unwrap_or(u64::MAX);

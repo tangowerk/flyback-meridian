@@ -34,11 +34,11 @@ const DEEP: usize = 40;
 fn said(at: &Where) -> Vec<String> {
     let lines: &[String] = &match at {
         Where::Card => [String::from("Games and states are on the card."), "home /usb/NAME copies them to a disk and uses that from then on. It asks before.".into()],
-        Where::Looks(name) => [format!("Beam is still looking for its home, the disk {name}."), "Without it this start uses the card.".into()],
-        Where::Missed(name, false) => [format!("Beam's home is the disk {name}, but it wasn't there at the start."), "This time it is the card, and what you save stays there. Plug the disk in and restart.".into()],
-        Where::Missed(name, true) => [format!("Beam's home is /usb/{name}, but it came too late."), "This time it is the card, and what you save stays there. It counts again after a restart.".into()],
-        Where::Disk(name) => [format!("Beam's home is /usb/{name}: its games, roms, saves, music, pictures, home and programs."), "Those of the card are in /card, as they were. home card goes back to them.".into()],
-        Where::Gone(name) => [format!("Beam's home, the disk {name}, was pulled out."), "Nothing can be saved until it is back. The card's own folders are in /card.".into()],
+        Where::Looks(name) => [format!("Flyback is still looking for its home, the disk {name}."), "Without it this start uses the card.".into()],
+        Where::Missed(name, false) => [format!("Flyback's home is the disk {name}, but it wasn't there at the start."), "This time it is the card, and what you save stays there. Plug the disk in and restart.".into()],
+        Where::Missed(name, true) => [format!("Flyback's home is /usb/{name}, but it came too late."), "This time it is the card, and what you save stays there. It counts again after a restart.".into()],
+        Where::Disk(name) => [format!("Flyback's home is /usb/{name}: its games, roms, saves, music, pictures, home and programs."), "Those of the card are in /card, as they were. home card goes back to them.".into()],
+        Where::Gone(name) => [format!("Flyback's home, the disk {name}, was pulled out."), "Nothing can be saved until it is back. The card's own folders are in /card.".into()],
     };
     lines.to_vec()
 }
@@ -49,9 +49,9 @@ pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     let Some(word) = word else {
         let mut lines = said(&at);
         match &at {
-            Where::Card if from_usb => lines[0] = "Beam was started from a USB disk, and games and states are on it, too. A card that is in isn't touched.".into(),
-            Where::Disk(name) if from_usb && beside(ctx, name).await.1 => lines.push("Beam was started from the same disk: \"the card\" means its small part here, which the system is on. A card that is in isn't touched.".into()),
-            _ if from_usb => lines.push("Beam was started from a USB disk: that is what \"the card\" means here. A card that is in isn't touched.".into()),
+            Where::Card if from_usb => lines[0] = "Flyback was started from a USB disk, and games and states are on it, too. A card that is in isn't touched.".into(),
+            Where::Disk(name) if from_usb && beside(ctx, name).await.1 => lines.push("Flyback was started from the same disk: \"the card\" means its small part here, which the system is on. A card that is in isn't touched.".into()),
+            _ if from_usb => lines.push("Flyback was started from a USB disk: that is what \"the card\" means here. A card that is in isn't touched.".into()),
             Where::Disk(name) => lines.extend(system(ctx, name).await?),
             _ => {}
         }
@@ -77,7 +77,7 @@ pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     let root = path::join("/usb", &name);
     let marked = ctx.look(&path::join(&root, MARK)).await?.is_some();
     if marked {
-        let question = format!("/usb/{name} was Beam's home before. It is taken as it is: nothing is copied, and what was saved elsewhere since then stays there. Beam restarts.");
+        let question = format!("/usb/{name} was Flyback's home before. It is taken as it is: nothing is copied, and what was saved elsewhere since then stays there. Flyback restarts.");
         if ctx.ask(question, &["Not now", "Take it"]).await != 1 {
             return Ok(none());
         }
@@ -87,16 +87,16 @@ pub async fn home(ctx: &Ctx, word: Option<String>) -> Res<Input> {
     }
     let n = name.clone();
     ctx.world(move |w| w.set_home(Some(&n))).await.map_err(|f| format!("home: {f}"))?;
-    Ok(say(format!("Beam restarts, and its home is /usb/{name}.")))
+    Ok(say(format!("Flyback restarts, and its home is /usb/{name}.")))
 }
 
-/// What else is on the same disk, and whether Beam was started from that.
+/// What else is on the same disk, and whether Flyback was started from that.
 async fn beside(ctx: &Ctx, name: &str) -> (Vec<String>, bool) {
     let name = String::from(name);
     ctx.now(move |w| w.beside(&name)).await
 }
 
-/// Whether Beam could be started from its home, too, and with what.
+/// Whether Flyback could be started from its home, too, and with what.
 async fn system(ctx: &Ctx, name: &str) -> Res<Option<String>> {
     let mut roots = vec![path::join("/usb", name)];
     roots.extend(beside(ctx, name).await.0.iter().map(|n| path::join("/usb", n)));
@@ -116,7 +116,7 @@ async fn system(ctx: &Ctx, name: &str) -> Res<Option<String>> {
     let (Some(old), Some(new)) = (ctx.look(&a).await?, ctx.look(&b).await?) else { return Ok(None) };
     let same = old.entry.size == new.entry.size && check(ctx, &a, &b, &b).await.is_ok();
     let which = if same { "the same as on the card" } else { "ANOTHER VERSION than on the card" };
-    Ok(Some(format!("The system is on {on}, too, {which}: without the card Beam starts from that. An update only goes to what Beam was started from, now the card.")))
+    Ok(Some(format!("The system is on {on}, too, {which}: without the card Flyback starts from that. An update only goes to what Flyback was started from, now the card.")))
 }
 
 /// Images of hard disks are known by where they lie. Before a PC copies the home: which is which.
@@ -216,12 +216,12 @@ async fn back(ctx: &Ctx, at: Where) -> Res<Input> {
     if !matches!(at, Where::Gone(_) | Where::Looks(_)) {
         hold(ctx).await?;
     }
-    let question = format!("Back to the games and states on the card, as they are there? Those on {name} stay on it and aren't copied; home /usb/{name} takes them again. Beam restarts.");
+    let question = format!("Back to the games and states on the card, as they are there? Those on {name} stay on it and aren't copied; home /usb/{name} takes them again. Flyback restarts.");
     if ctx.ask(question, &["Not now", "Go back"]).await != 1 {
         return Ok(none());
     }
     ctx.world(|w| w.set_home(None)).await.map_err(|f| format!("home: {f}"))?;
-    Ok(say("Beam restarts, and its home is the card."))
+    Ok(say("Flyback restarts, and its home is the card."))
 }
 
 pub struct File {
@@ -304,7 +304,7 @@ async fn copy(ctx: &Ctx, root: &str, of_card: bool) -> Res<bool> {
     let Plan { files, bytes, .. } = &plan;
     let what = format!("{}, {}", text::count(files.len(), "file"), text::size(*bytes));
     let from = if of_card { "the card" } else { "the home that is there now" };
-    let question = format!("{what}: copy them from {from} to {} ({} free) and compare every one? Nothing is deleted. No game can be played meanwhile. Then Beam restarts with its home there.", path::shown(root), text::size(free));
+    let question = format!("{what}: copy them from {from} to {} ({} free) and compare every one? Nothing is deleted. No game can be played meanwhile. Then Flyback restarts with its home there.", path::shown(root), text::size(free));
     if ctx.ask(question, &["Not now", "Copy"]).await != 1 {
         return Ok(false);
     }

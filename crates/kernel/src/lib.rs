@@ -1,4 +1,4 @@
-//! luneo-beam receiver: bare metal on a Raspberry Pi 4.
+//! flyback receiver: bare metal on a Raspberry Pi 4.
 #![no_std]
 
 extern crate alloc;
@@ -98,7 +98,7 @@ extern "C" fn main(tree: usize) -> ! {
     let found = if display::port().is_some() { scart::look() } else { Found::Other };
     uart::init();
     println!();
-    println!("luneo-beam {} (Raspberry Pi 4, EL{})", env!("CARGO_PKG_VERSION"), current_el());
+    println!("flyback {} (Raspberry Pi 4, EL{})", env!("CARGO_PKG_VERSION"), current_el());
     let start = restart::Start::new(tree);
     println!("{} ms after the reset, {} ms by the other clock", begun.0 / 1000, begun.1 / 1000);
     println!("started from {:?}, bootloader {}", start.origin, start.bootloader.unwrap_or(0));

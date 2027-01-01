@@ -1,4 +1,4 @@
-//! The disk that Beam was started from, if that isn't the SD card: `sd::Card` leads there then, and all above it finds its files as on a card.
+//! The disk that Flyback was started from, if that isn't the SD card: `sd::Card` leads there then, and all above it finds its files as on a card.
 //!
 //! Which one it is the bootloader doesn't tell, only that it was one at USB: it is the one with this very kernel. Whatever else is plugged
 //! in stays as it is, and an SD card that comes later is not touched.
@@ -14,7 +14,7 @@ use flyback_update::{MAX_CONFIG, config};
 
 /// Disks with motors take their time, and the bootloader has cut their power.
 const LONGEST_US: u64 = 15_000_000;
-/// If none has this kernel: so long after one that Beam at least could start from.
+/// If none has this kernel: so long after one that Flyback at least could start from.
 const SECOND_US: u64 = 3_000_000;
 /// One that says nothing for so long won't.
 const SILENT_US: u64 = 10_000_000;
@@ -30,8 +30,8 @@ static TOLD: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Match {
     No,
-    /// Beam could start from it.
-    Beam,
+    /// Flyback could start from it.
+    Flyback,
     Same,
 }
 
@@ -153,8 +153,8 @@ fn search(start: &Start) {
             seen.push(mount);
             match look(mount, start.origin) {
                 Match::Same => return sit(mount, begun, ""),
-                Match::Beam if start.origin == Origin::Ram => return sit(mount, begun, ""),
-                Match::Beam => second = second.or(Some((mount, now))),
+                Match::Flyback if start.origin == Origin::Ram => return sit(mount, begun, ""),
+                Match::Flyback => second = second.or(Some((mount, now))),
                 Match::No => {}
             }
         } else if let Some((mount, _)) = second.filter(|(_, at)| now > at + SECOND_US) {
@@ -180,7 +180,7 @@ pub fn poll(origin: Origin) {
     }
     let (_, sticks) = usb::host();
     if !TOLD.swap(true, Relaxed) {
-        sticks.tell(String::from("The disk that Beam was started from isn't there: nothing can be saved until it is back"));
+        sticks.tell(String::from("The disk that Flyback was started from isn't there: nothing can be saved until it is back"));
     }
     let found = match seat() {
         Some(seat) => sticks.mounts.borrow().iter().find(|m| m.identity == seat.identity).map(|m| m.mount),
@@ -191,7 +191,7 @@ pub fn poll(origin: Origin) {
     };
     if let Some(mount) = found {
         sit(mount, time::micros(), "");
-        sticks.tell(String::from("The disk that Beam was started from is there"));
+        sticks.tell(String::from("The disk that Flyback was started from is there"));
     }
 }
 
@@ -230,7 +230,7 @@ fn look(mount: u32, origin: Origin) -> Match {
         }
         image.get(at..at + SAMPLE) == Some(&data[..])
     };
-    if is_same(0) && is_same(constants) { Match::Same } else { Match::Beam }
+    if is_same(0) && is_same(constants) { Match::Same } else { Match::Flyback }
 }
 
 /// The part of this kernel that never changes, and where its constants begin.

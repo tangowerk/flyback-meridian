@@ -2,14 +2,14 @@
 
 **This is a fan work based on Touhou Project. It is not official, and nobody who holds rights to Touhou Project has made, checked or approved it.**
 
-A demo for Beam: a shadow play of three and a half minutes in black and white, drawn and played by the computer while you watch. There is no video and no
+A demo for Flyback: a shadow play of three and a half minutes in black and white, drawn and played by the computer while you watch. There is no video and no
 recording in it. Every picture, 50 or 60 a second, is computed from joints, cloth and curves, and every tone comes from a small synthesiser.
 
 ```
 flyback app build fan/badapple     # makes fan/badapple/badapple.app
 ```
 
-It comes with Beam. Type `badapple` or choose it in the menu Apps; one that you have built yourself goes into `/apps` on the card.
+It comes with Flyback. Type `badapple` or choose it in the menu Apps; one that you have built yourself goes into `/apps` on the card.
 
 | Key | |
 |---|---|
@@ -35,4 +35,4 @@ At its end it begins again. If you look at something else in between it goes on 
   [guidelines for fan works of Touhou Project](https://touhou-project.news/guideline/) apply ([in English](https://touhou-project.news/guidelines_en/)). Whoever passes this on or changes
   it has to keep to them; among other things the note at the top stays, and works may only be handed out where the guidelines allow it.
 
-That is why all of it lives in this folder and in one app file. Nothing else in Beam needs it.
+That is why all of it lives in this folder and in one app file. Nothing else in Flyback needs it.

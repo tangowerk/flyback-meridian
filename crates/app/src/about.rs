@@ -1,4 +1,4 @@
-//! What an app says about itself, as a text: the one that its author writes is the one in the file. Beam's own apps are in a list of Beam's; of all
+//! What an app says about itself, as a text: the one that its author writes is the one in the file. Flyback's own apps are in a list of Flyback's; of all
 //! others nobody knows more than this, and nothing of it is believed. What `About::read` lets through can be shown on the screen, be the name of a
 //! folder and be counted without a further look. What an app `uses` is only what it may ask a person for.
 //!
@@ -43,7 +43,7 @@ pub const MOST_VALUES: usize = 16;
 /// Of an option's name and of each of its values.
 pub const MOST_VALUE: usize = 16;
 
-/// Folders in Beam's root, where a running app is one, too. The names of Beam's own apps and emulators come besides.
+/// Folders in Flyback's root, where a running app is one, too. The names of Flyback's own apps and emulators come besides.
 const FOLDERS: [&str; 18] = ["apps", "beam", "card", "dev", "firmware", "flyback", "games", "home", "music", "net", "open", "pictures", "programs", "roms", "saves", "ssh", "system", "usb"];
 /// No file can be called so on some PCs, whatever its ending.
 const DEVICES: [&str; 4] = ["aux", "con", "nul", "prn"];
@@ -69,7 +69,7 @@ pub struct About<'a> {
     pub uses: Uses,
     /// 32 MB of memory are enough for it, with its program: then it also runs on a Pi with 1 GB. Without a word it has 128.
     pub small: bool,
-    /// The first line that this reader doesn't know: it may be for a later Beam, or a slip of the pen. Whoever makes the file refuses it.
+    /// The first line that this reader doesn't know: it may be for a later Flyback, or a slip of the pen. Whoever makes the file refuses it.
     pub unknown: Option<&'a str>,
 }
 
@@ -104,7 +104,7 @@ pub enum Error<'a> {
     Twice(&'a str),
     /// This line can't be like this.
     Line(&'a str),
-    /// It uses something that this Beam doesn't have.
+    /// It uses something that this Flyback doesn't have.
     Newer(&'a str),
 }
 
@@ -115,7 +115,7 @@ impl fmt::Display for Error<'_> {
             Error::Missing(key) => write!(f, "there is no line \"{key}: ...\""),
             Error::Twice(key) => write!(f, "\"{key}\" is there twice"),
             Error::Line(line) => write!(f, "this line can't be like this: {line}"),
-            Error::Newer(what) => write!(f, "it wants \"{what}\", which this Beam doesn't have"),
+            Error::Newer(what) => write!(f, "it wants \"{what}\", which this Flyback doesn't have"),
         }
     }
 }
@@ -134,13 +134,13 @@ pub fn is_alike(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().map(glance).eq(b.bytes().map(glance))
 }
 
-/// Whether an app of somebody else may be called so. `ours`: the names of Beam's own.
+/// Whether an app of somebody else may be called so. `ours`: the names of Flyback's own.
 pub fn is_free<'a>(name: &str, ours: impl IntoIterator<Item = &'a str>) -> bool {
     let is_port = name.len() == 4 && matches!(&name.as_bytes()[..3], b"com" | b"lpt") && name.as_bytes()[3].is_ascii_digit();
     !is_port && !FOLDERS.into_iter().chain(DEVICES).chain(ours).any(|n| is_alike(n, name))
 }
 
-/// Words for people. They stand in questions that Beam asks, in quotes: so they are on one line, all of it to be seen, in letters that look like
+/// Words for people. They stand in questions that Flyback asks, in quotes: so they are on one line, all of it to be seen, in letters that look like
 /// no others, and nothing in them ends the quotes.
 fn is_seen(text: &str, most: usize) -> bool {
     let is_letter = |c: char| matches!(c, ' '..='~' | '\u{a1}'..='\u{ac}' | '\u{ae}'..='\u{17f}') && c != '"';
@@ -155,7 +155,7 @@ fn is_name(text: &str) -> bool {
     is_small(text, MOST_NAME) && text.as_bytes()[0].is_ascii_lowercase()
 }
 
-/// As those of Beam's own options: small letters, digits and `-`.
+/// As those of Flyback's own options: small letters, digits and `-`.
 fn is_word(text: &str) -> bool {
     (1..=MOST_VALUE).contains(&text.len()) && !text.starts_with('-') && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }

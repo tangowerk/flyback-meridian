@@ -1,6 +1,6 @@
 [package]
 name = "flyback-files"
-description = "Files with long names on the SD card of the luneo-beam receiver, in steps and safe when the power goes"
+description = "Files with long names on the SD card of the flyback receiver, in steps and safe when the power goes"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

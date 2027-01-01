@@ -1,7 +1,7 @@
 //! Tools: programs that people bring, and that the shell runs like one of its own commands, with words, through pipes and in scripts.
 //!
 //! A tool is what a Linux for 64 bit ARM would run, too: an ELF file without shared libraries, that asks with `svc #0` and the numbers and structures of
-//! Linux. So a compiler and a libc for it are there already, and each tool can be tried on a PC (`qemu-aarch64`). Beam only knows the questions that a
+//! Linux. So a compiler and a libc for it are there already, and each tool can be tried on a PC (`qemu-aarch64`). Flyback only knows the questions that a
 //! program about files, texts and a terminal has; everything else is answered with ENOSYS, as an older Linux would do.
 //!
 //! This crate is a tool as the kernel sees it: `space` its memory, `elf` how it gets there, `files` what it has open, `calls` the questions. All of it works
@@ -120,8 +120,8 @@ pub enum Want {
     HangUp(u32),
     /// Only time.
     Wait { us: u64 },
-    /// What one of Beam's own programs says to the shell, see `BEAM`. Nobody else gets an answer.
-    Beam(Vec<u8>),
+    /// What one of Flyback's own programs says to the shell, see `FLYBACK`. Nobody else gets an answer.
+    Flyback(Vec<u8>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,7 +139,7 @@ pub enum Reply {
     Line(u32),
     /// The same as `Input` from a line.
     Came { line: u32, data: Vec<u8>, end: bool },
-    Beam(Vec<u8>),
+    Flyback(Vec<u8>),
 }
 
 /// How its terminal is to work.
@@ -210,9 +210,9 @@ pub enum Next {
 /// Where a program lies that is linked to a fixed address.
 pub const PLACE: u64 = (space::BASE + space::PROGRAM * space::UNIT) as u64;
 
-/// A call that Linux doesn't have, for commands of Beam in a file of their own: x0 and x1 are what it says, x2 and x3 the room for what it hears, and the answer is
+/// A call that Linux doesn't have, for commands of Flyback in a file of their own: x0 and x1 are what it says, x2 and x3 the room for what it hears, and the answer is
 /// how long that is. If the room is too small nothing is there yet, and the same without words gives it.
-pub const BEAM: u64 = 0xBEA0;
+pub const FLYBACK: u64 = 0xBEA0;
 /// Of such a message.
 pub const MOST_BEAM: usize = 1 << 20;
 
@@ -242,7 +242,7 @@ pub struct Process {
     input: VecDeque<u8>,
     input_ends: bool,
     lines: Vec<calls::Line>,
-    /// For `BEAM`: didn't fit.
+    /// For `FLYBACK`: didn't fit.
     heard: Vec<u8>,
     /// The time to wait for it is over.
     late: bool,

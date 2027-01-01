@@ -1,6 +1,6 @@
 [package]
 name = "flyback-remote"
-description = "The shell of luneo-beam's own system over SSH: who may come in, and a terminal's view of the one shell"
+description = "The shell of flyback's own system over SSH: who may come in, and a terminal's view of the one shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

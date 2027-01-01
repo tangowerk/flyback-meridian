@@ -111,7 +111,7 @@ def main():
                 f.truncate(200 << 20)
             subprocess.run(["mkfs.exfat", "-q", "-c", cluster, "-L", "TEST", image], check=True, stdout=subprocess.DEVNULL)
             same(f"clusters of {cluster}, written by Linux", linux(image, "write"), beam(image, "sums"))
-            same(f"clusters of {cluster}, changed by Beam", beam(image, "work"), linux(image))
+            same(f"clusters of {cluster}, changed by Flyback", beam(image, "work"), linux(image))
             fsck = subprocess.run(["fsck.exfat", "-n", image], capture_output=True, text=True)
             if fsck.returncode or "ERROR" in fsck.stdout + fsck.stderr:
                 sys.exit(fsck.stdout + fsck.stderr)

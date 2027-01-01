@@ -70,13 +70,13 @@ impl Osd {
         let now = time::micros();
         if self.reset {
             // Whoever wants it back at once.
-            self.beam.off = Off::Idle;
+            self.flyback.off = Off::Idle;
         }
-        self.beam.off = match core::mem::take(&mut self.beam.off) {
+        self.flyback.off = match core::mem::take(&mut self.flyback.off) {
             Off::Idle => return,
             Off::Refused(_, since) if now > since + REFUSED_US => Off::Idle,
             // The shell has asked about that itself.
-            Off::Wanted { anyway, by_shell } => match self.beam.unsaved.as_ref().filter(|_| !by_shell).map(|file| format!("{file} is still open and isn't saved")).or_else(|| self.would_lose(shelf)) {
+            Off::Wanted { anyway, by_shell } => match self.flyback.unsaved.as_ref().filter(|_| !by_shell).map(|file| format!("{file} is still open and isn't saved")).or_else(|| self.would_lose(shelf)) {
                 Some(why) if !anyway => self.refuse(why, by_shell),
                 _ => {
                     println!("switching off");
@@ -195,7 +195,7 @@ fn show(display: &mut Display, words: Option<&str>) {
     let (w, h) = v.size();
     v.fill(0, 0, w + 1, h + 1, 0xFF00_0000);
     if let Some(words) = words {
-        grow::words(&mut v, "BEAM IS OFF", words);
+        grow::words(&mut v, "FLYBACK IS OFF", words);
     }
     for y in 0..display.fb.height {
         v.draw(y, display.fb.line(page, y));

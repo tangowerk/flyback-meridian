@@ -157,7 +157,7 @@ pub fn pack(folder: &Path, programs: &[PathBuf], out: Option<PathBuf>, data: Opt
         return Err(format!("app.txt: nobody knows this line: {line}").into());
     }
     if !is_free(about.name) {
-        return Err(format!("app.txt: the name \"{}\" belongs to Beam, or looks like one that does", about.name).into());
+        return Err(format!("app.txt: the name \"{}\" belongs to Flyback, or looks like one that does", about.name).into());
     }
     let (elf, licence, picture) = (fs::read(program).map_err(|e| format!("{}: {e}", program.display()))?, all_licences(folder, &about)?, picture(folder)?);
     let mut own = data.as_ref().map(|f| fs::File::open(f).map_err(|e| format!("{}: {e}", f.display()))).transpose()?;

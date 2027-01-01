@@ -17,7 +17,7 @@ fn they_get_a_place() {
     assert_eq!((System::alone("Notes"), System::of_path("/apps/NOTES"), System::of_folder("notes")), (Some(notes), Some(notes), Some(notes)));
     assert_eq!((notes.standard().collect::<Vec<_>>(), notes.options()[0].values, notes.may_call()), (vec![1], &["small", "large"][..], true));
     assert_eq!((notes.other().unwrap().author, System::every().last()), ("Somebody", Some(notes)));
-    // Kinds of files that Beam knows stay with Beam.
+    // Kinds of files that Flyback knows stay with Flyback.
     assert!(!notes.takes_words() && notes.opens().is_empty());
     let web = learn(&said("mine", "opens: http https")).unwrap();
     assert!(web.takes_words() && web.opens() == ["http", "https"]);
@@ -38,7 +38,7 @@ fn they_get_a_place() {
     assert_eq!(learn(&said("notes", "")), Ok(notes));
     assert_eq!((notes.options().len(), before.options.len(), notes.may_call(), System::of_file("a.nts")), (0, 1, false, None));
 
-    // Nobody is taken for one of Beam's.
+    // Nobody is taken for one of Flyback's.
     for name in ["weather", "rad1o", "p1ayer", "saves", "neogeo", "c64"] {
         assert_eq!(learn(&said(name, "")), Err(Why::Taken), "{name}");
     }

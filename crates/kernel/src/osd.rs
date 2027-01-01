@@ -9,7 +9,7 @@ use crate::far::Hand;
 use crate::over::{Over, is_column};
 use crate::pull::Behind;
 use crate::play::{self, Event, FIRE, Finder, Play, by_place};
-use crate::world::{Beam, Turn};
+use crate::world::{Flyback, Turn};
 use crate::{audio::{self, Audio}, card::{self, Shelf}, date, display::Display, picture::Picture, println, restart, time};
 #[cfg(feature = "test-keys")]
 use crate::scart;
@@ -84,7 +84,7 @@ pub struct Keys {
     /// Held to go forward or back in a game: bits as in play/rewind.rs. And those that went down since somebody asked.
     rush: Cell<u8>,
     rushed: Cell<u8>,
-    /// Beam's own, which all begin with the key with the window, and whether what is in front has such a key itself.
+    /// Flyback's own, which all begin with the key with the window, and whether what is in front has such a key itself.
     hotkeys: Cell<Hotkeys>,
     passes: Cell<bool>,
     /// Shift was held or pressed, ever since the start.
@@ -161,12 +161,12 @@ impl Keys {
             Key::Keyboard(usage) => change(&self.hotkeys, |keys| keys.whose(usage, down, self.passes.get() && self.game.get())),
             _ => Whose::Theirs,
         };
-        if let (Whose::Beams, Key::Keyboard(usage)) = (whose, key)
+        if let (Whose::Flybacks, Key::Keyboard(usage)) = (whose, key)
             && let Some(button) = Button::with_super(usage)
         {
             return self.press(button, down);
         }
-        if let Some(bit) = rushes(key, whose == Whose::Beams) {
+        if let Some(bit) = rushes(key, whose == Whose::Flybacks) {
             // Only for what is in front, and until it is let go.
             let held = self.rush.get();
             if if down { self.game.get() } else { held & bit != 0 } {
@@ -479,7 +479,7 @@ pub struct Osd {
     eject: Option<String>,
     /// The pages were given up: a new mode, or the signal began anew.
     replaced: bool,
-    pub beam: Beam,
+    pub flyback: Flyback,
     #[cfg(feature = "test-keys")]
     test: crate::world::Test,
 }
@@ -489,7 +489,7 @@ impl Osd {
         audio.set_volume(settings.volume);
         display.set_places(settings);
         Self {
-            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, chip: None, looked: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, warned: 0, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, lead: None, programs: Vec::new(), type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, beam: Beam::default(),
+            menu: Menu::new(settings), play: Play::new(), gpu: Gpu::new(), drawing: None, shown: None, refresh: 0, signed: None, chip: None, looked: None, private: [const { None }; 2], before: None, output: display.output(), scenes: KeptNames::NONE, locked: false, reset: false, restart_at: None, warned: 0, clock: None, leaving: None, saving: None, unwritten: None, later: None, browse: Browse::default(), wish: None, notches: (0, 0), for_shell: Events::NONE, first: Vec::new(), bar: false, over: Over::new(display.mode()), used: false, pads_seen: false, pull: false, lead: None, programs: Vec::new(), type_in: None, letters: Vec::new(), story: None, eject: None, replaced: false, flyback: Flyback::default(),
             #[cfg(feature = "test-keys")]
             test: Default::default(),
             places: false,
@@ -514,7 +514,7 @@ impl Osd {
 
     /// Files, the game and settings, for the shell: for this turn of the main loop.
     pub fn world<'a>(&'a mut self, user: crate::card::User, shelf: &'a mut Shelf, audio: &'a mut Audio) -> Turn<'a> {
-        Turn { beam: &mut self.beam, shelf, play: &mut self.play, menu: &mut self.menu, output: self.output, audio, user }
+        Turn { flyback: &mut self.flyback, shelf, play: &mut self.play, menu: &mut self.menu, output: self.output, audio, user }
     }
 
     /// Large letters, a US keyboard.
@@ -550,7 +550,7 @@ impl Osd {
     }
 
     pub fn take_intro(&mut self) -> Option<Saver> {
-        self.beam.intro.take()
+        self.flyback.intro.take()
     }
 
     /// What comes without a key, and after how many microseconds.
@@ -641,9 +641,9 @@ impl Osd {
             Where::Disk(name) => name,
             _ => String::new(),
         };
-        let door = &self.beam.door;
+        let door = &self.flyback.door;
         let devices = door.air.paired.iter().map(|p| Device { name: p.name.clone(), here: p.here, battery: p.battery.clone() }).collect();
-        let link = self.beam.lines.link();
+        let link = self.flyback.lines.link();
         let first = |a: Option<&Ipv4Addr>| a.map(|a| format!("{a}")).unwrap_or_default();
         let place = Near {
             has_cable: door.wired.cable.is_some(),
@@ -672,7 +672,7 @@ impl Osd {
 
     /// Or the bar, or it is about to be: a mode chosen there stays as long, whatever the sender asks for, and a game stands still.
     pub fn is_used(&self) -> bool {
-        self.menu.is_open() || self.menu.is_returning() || self.bar || !self.beam.wishes.is_empty()
+        self.menu.is_open() || self.menu.is_returning() || self.bar || !self.flyback.wishes.is_empty()
     }
 
     /// A page is over that was chosen in the bar.
@@ -714,7 +714,7 @@ impl Osd {
         let (who, mut count) = match self.play.counted(self.is_used()) {
             Some((who, count)) => (who, Count { gaps: audio.all_gaps, ..count }),
             None if sender => (flyback_menu::Who::Sender, picture.count),
-            None => (flyback_menu::Who::Beam, Count::default()),
+            None => (flyback_menu::Who::Flyback, Count::default()),
         };
         if self.menu.meter.is_due(who, display.signals(), now) {
             count.vsyncs = Tally { count: display.count(), last: now - display.since_vsync() };
@@ -741,7 +741,7 @@ impl Osd {
 
     /// Whether the radio is to be on.
     pub fn bluetooth(&self) -> bool {
-        self.menu.settings.bluetooth && !self.beam.off.is_leaving()
+        self.menu.settings.bluetooth && !self.flyback.off.is_leaving()
     }
 
     /// Whether the file of the start runs.
@@ -749,7 +749,7 @@ impl Osd {
         self.menu.settings.autoexec
     }
 
-    /// How loud Beam itself is.
+    /// How loud Flyback itself is.
     pub fn system_sound(&self) -> Level {
         self.menu.settings.system_sound
     }
@@ -761,12 +761,12 @@ impl Osd {
 
     /// Letters in a second on the shell's screen, 0: all at once.
     pub fn letters_a_second(&self) -> u32 {
-        letters_a_second(self.beam.baud(&self.menu.settings))
+        letters_a_second(self.flyback.baud(&self.menu.settings))
     }
 
     /// True once: the shell's screen is a slow one, and nobody has been told how to change that.
     pub fn take_slow_news(&mut self, now: u64) -> bool {
-        let is_new = !self.beam.tested && self.menu.settings.baud.is_none();
+        let is_new = !self.flyback.tested && self.menu.settings.baud.is_none();
         if is_new {
             self.menu.change(now, |s| s.baud = Some(BAUD_STANDARD));
         }
@@ -791,13 +791,13 @@ impl Osd {
             }
             None => {}
         }
-        // With an imitated machine in front it is meant for that one. The bar and the pages are Beam's, also over a game: from there a restart is
+        // With an imitated machine in front it is meant for that one. The bar and the pages are Flyback's, also over a game: from there a restart is
         // always possible.
         if keys.reset.take() && !self.reset && !(keys.game.get() && !self.is_used() && self.play.chord()) {
             println!("restart by Ctrl+Alt+Del");
             self.reset = true;
         }
-        if core::mem::take(&mut self.beam.restart) {
+        if core::mem::take(&mut self.flyback.restart) {
             self.restart_at.get_or_insert(now + SAID_US);
         }
         self.reset |= self.restart_at.is_some_and(|at| now >= at);
@@ -833,18 +833,18 @@ impl Osd {
         self.play(keys, sender, display, picture, audio, shelf);
         self.count(sender, display, picture, audio, now);
         self.play.keyboard = if self.typing().1 { flyback_app::Layout::Us } else { flyback_app::Layout::German };
-        self.play.network(&mut self.beam.lines, &mut self.beam.door);
-        if core::mem::replace(&mut self.beam.apps_read, shelf.apps.times) != shelf.apps.times {
-            self.beam.door.passes.apps = wants(shelf);
+        self.play.network(&mut self.flyback.lines, &mut self.flyback.door);
+        if core::mem::replace(&mut self.flyback.apps_read, shelf.apps.times) != shelf.apps.times {
+            self.flyback.door.passes.apps = wants(shelf);
         }
         // Most of the time there is nothing to show.
-        let passes = if self.menu.is_open() || !self.beam.wishes.is_empty() || self.beam.door.passes.asks.is_some() { self.beam.door.passes.clone() } else { Passes::new() };
-        let around = if self.menu.is_open() || !self.beam.wishes.is_empty() { self.around(shelf, audio) } else { Around::default() };
+        let passes = if self.menu.is_open() || !self.flyback.wishes.is_empty() || self.flyback.door.passes.asks.is_some() { self.flyback.door.passes.clone() } else { Passes::new() };
+        let around = if self.menu.is_open() || !self.flyback.wishes.is_empty() { self.around(shelf, audio) } else { Around::default() };
         // A copy, as a key may change them; the pictures in it are shared.
         let (states, disk) = self.play.states();
         let column = self.over.column().filter(|_| !self.menu.is_open()).cloned();
-        let opens = self.menu.is_open() || column.is_some() || !self.beam.wishes.is_empty();
-        (self.beam.mode, self.beam.shows_pc) = (Some(display.mode()), sender && !picture.playing);
+        let opens = self.menu.is_open() || column.is_some() || !self.flyback.wishes.is_empty();
+        (self.flyback.mode, self.flyback.shows_pc) = (Some(display.mode()), sender && !picture.playing);
         let states = if opens { states.clone() } else { Default::default() };
         let options = if opens { self.play.options().collect::<Vec<_>>() } else { Vec::new() };
         let system = self.play.system_shown();
@@ -877,7 +877,7 @@ impl Osd {
             around: &around,
             bar: column.as_ref(),
         };
-        for wish in core::mem::take(&mut self.beam.wishes) {
+        for wish in core::mem::take(&mut self.flyback.wishes) {
             self.refresh = 0;
             let action = match wish {
                 Asked::Show(sheet) => self.menu.open_sheet(sheet, now, &facts),
@@ -936,8 +936,8 @@ impl Osd {
             }
             if button == Button::Receive {
                 if down && !self.menu.is_open() {
-                    self.beam.receive(!self.beam.receiving);
-                    if self.beam.receiving {
+                    self.flyback.receive(!self.flyback.receiving);
+                    if self.flyback.receiving {
                         self.play.freeze();
                     }
                 }
@@ -951,7 +951,7 @@ impl Osd {
             }
             if button == Button::Shell && sender && !picture.playing {
                 if down && !self.menu.is_open() {
-                    self.beam.receive(false);
+                    self.flyback.receive(false);
                 }
                 continue;
             }
@@ -1053,15 +1053,15 @@ impl Osd {
                 audio.desk.try_terminal();
             }
             Action::Saver(_) if picture.playing => self.menu.tell(format_args!("Not over a program: go to the shell first"), time::micros()),
-            Action::Saver(saver) => self.beam.intro = Some(saver),
-            Action::Restart => match &self.beam.unsaved {
+            Action::Saver(saver) => self.flyback.intro = Some(saver),
+            Action::Restart => match &self.flyback.unsaved {
                 Some(file) if self.warned == 0 || time::micros() > self.warned + WARNED_US => {
                     self.menu.tell(format_args!("{file} isn't saved. Restart again: it is lost"), time::micros());
                     self.warned = time::micros();
                 }
                 _ => self.reset = true,
             },
-            Action::PowerOff { anyway } if matches!(self.beam.off, Off::Idle | Off::Refused(..)) => self.beam.off = Off::Wanted { anyway, by_shell: false },
+            Action::PowerOff { anyway } if matches!(self.flyback.off, Off::Idle | Off::Refused(..)) => self.flyback.off = Off::Wanted { anyway, by_shell: false },
             Action::PowerOff { .. } => {}
             Action::ReadGames => shelf.read(),
             Action::Play(game) => {
@@ -1070,9 +1070,9 @@ impl Osd {
                 let text = library.game(game).filter(|g| g.system.is_text()).and_then(|g| Some(Finder::new(g.system, library.disks(g.id).next()?.stored, shelf)));
                 if text.is_some() { self.story = text } else { self.play.start(game) }
             }
-            Action::Answer(may) => self.beam.door.passes.told = Some(may),
+            Action::Answer(may) => self.flyback.door.passes.told = Some(may),
             Action::Pass { row, may } => {
-                let passes = &mut self.beam.door.passes;
+                let passes = &mut self.flyback.door.passes;
                 let said = passes.rows().nth(row).map(|r| (String::from(r.0), r.1));
                 if let Some((app, what)) = said
                     && passes.say(&app, what, may).is_err()
@@ -1090,7 +1090,7 @@ impl Osd {
             Action::Eject(number) => {
                 let name = shelf.sticks.media().into_iter().find(|m| m.number == number).and_then(|m| m.volumes.into_iter().map(|v| v.name).find(|n| !n.is_empty()));
                 if self.play.has_any() && name.as_ref().is_some_and(|n| shelf.home().is_on(n)) {
-                    return self.menu.tell(format_args!("Beam's home: end the open games first"), time::micros());
+                    return self.menu.tell(format_args!("Flyback's home: end the open games first"), time::micros());
                 }
                 if name.is_some() {
                     self.menu.tell(format_args!("Storing everything ..."), time::micros());
@@ -1099,15 +1099,15 @@ impl Osd {
             }
             Action::Format { number, exfat } => {
                 self.play.freeze();
-                self.beam.receive(false);
+                self.flyback.receive(false);
                 self.type_in = Some(format!("format {number} {}", if exfat { "exfat" } else { "fat32" }));
             }
             Action::Line(line) => {
                 self.play.freeze();
-                self.beam.receive(false);
+                self.flyback.receive(false);
                 self.type_in = Some(String::from_utf8_lossy(line.bytes()).into_owned());
             }
-            Action::LetIn(on) => (self.beam.door.off, self.beam.door.changed) = (!on, true),
+            Action::LetIn(on) => (self.flyback.door.off, self.flyback.door.changed) = (!on, true),
             Action::Type(letter) => self.letters.push(letter),
             Action::InsertDisk { drive, disk } => _ = self.play.insert(drive.into(), disk.map(usize::from)),
             Action::Bind { all, button, bind } => self.play.set_button(all, button, bind),
@@ -1154,7 +1154,7 @@ impl Osd {
             Asked::ToShell if picture.playing => self.play.freeze(),
             Asked::ToShell => {
                 if sender {
-                    self.beam.receive(false);
+                    self.flyback.receive(false);
                 }
             }
             Asked::Hurry | Asked::Rewind => {
@@ -1169,7 +1169,7 @@ impl Osd {
     /// A text adventure isn't played here: the shell has it, and what is in front waits.
     fn open_story(&mut self, path: &str) {
         self.play.freeze();
-        self.beam.receive(false);
+        self.flyback.receive(false);
         self.menu.hush();
         self.type_in = Some(flyback_shell::line_to_run(path));
     }

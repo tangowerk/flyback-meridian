@@ -1,4 +1,4 @@
-//! Whether this Beam can load an app: `check FILE`. For packages that are made by hand, see scripts/showcase-check.py.
+//! Whether this Flyback can load an app: `check FILE`. For packages that are made by hand, see scripts/showcase-check.py.
 
 use flyback_package::{App, Head};
 

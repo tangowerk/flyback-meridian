@@ -141,11 +141,11 @@ fn what_people_are_told() {
     let said = |files: &[File], left_out: &[(String, u64)], built_in| Choice { files: files.to_vec(), left_out: left_out.to_vec(), only_small: false }.remark("neogeo", built_in);
     assert_eq!(said(&[made("neogeo.app", Card, 5)], &[], false), None);
     // There is none: only one that isn't built in is missing.
-    assert_eq!(said(&[], &[], false).unwrap(), "neogeo.app is missing: update Beam again, or copy it into /apps");
+    assert_eq!(said(&[], &[], false).unwrap(), "neogeo.app is missing: update Flyback again, or copy it into /apps");
     assert_eq!(said(&[], &[], true), None);
-    assert_eq!(choice::missing(&["pc", "radio"]), "pc.app, radio.app are missing: update Beam again, or copy them into /apps");
-    assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT - 1)], &[], false).unwrap(), "neogeo.app is for an older Beam: copy the one of this Beam into /apps");
-    assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT + 1)], &[], true).unwrap(), "neogeo.app is for a newer Beam: update Beam. The built-in one runs");
+    assert_eq!(choice::missing(&["pc", "radio"]), "pc.app, radio.app are missing: update Flyback again, or copy them into /apps");
+    assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT - 1)], &[], false).unwrap(), "neogeo.app is for an older Flyback: copy the one of this Flyback into /apps");
+    assert_eq!(said(&[of_contract("neogeo.app", Card, CONTRACT + 1)], &[], true).unwrap(), "neogeo.app is for a newer Flyback: update Flyback. The built-in one runs");
     let good = app("NEOGEO", 5);
     assert_eq!(file("neogeo.app", Card, &good[..good.len() - 1]).fits, Err(Error::Damaged));
     assert_eq!(file("neogeo.app", Card, &app("PC", 5)).fits, Err(Error::Other));
@@ -230,5 +230,5 @@ fn those_of_others_are_made_known() {
     assert_eq!((of("quiet"), of("many")), (Some((Card, Err(Error::Silent))), Some((Card, Err(Error::Many)))));
     assert!(all.remark("quiet", false).unwrap().contains("flyback app") && all.remark("notes", false).is_none());
     all.files.retain(|f| f.place == Card);
-    assert!(all.remark("neogeo", false).unwrap().contains("a name of Beam's"));
+    assert!(all.remark("neogeo", false).unwrap().contains("a name of Flyback's"));
 }

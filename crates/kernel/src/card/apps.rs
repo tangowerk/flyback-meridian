@@ -1,4 +1,4 @@
-//! The apps that are files, for the `Shelf`: what there is on the card and in Beam's home, and which file of an app counts (crates/app, choice.rs).
+//! The apps that are files, for the `Shelf`: what there is on the card and in Flyback's home, and which file of an app counts (crates/app, choice.rs).
 
 use super::{SETTLED_US, Shelf, User};
 use crate::{heap, println, sd, sticks, time};
@@ -94,7 +94,7 @@ impl Apps {
     }
 }
 
-/// The name in the head of the file, if it is one of Beam's own.
+/// The name in the head of the file, if it is one of Flyback's own.
 fn name(app: &str) -> Option<String> {
     let helper = || HELPERS.iter().find(|h| h.eq_ignore_ascii_case(app)).map(|h| h.to_uppercase());
     system(app).filter(|s| !s.is_other()).map(|s| s.about().name.to_string()).or_else(helper)
@@ -196,7 +196,7 @@ impl Shelf {
         Poll::Ready(Ok(self.apps.choice.left_out.clone()))
     }
 
-    /// Beam's own apps that have a file on the card.
+    /// Flyback's own apps that have a file on the card.
     pub fn card_apps(&mut self) -> Answer<Vec<String>> {
         ready!(self.app(""))?;
         let on_card = |f: &&File| f.place == Place::Card;
@@ -306,7 +306,7 @@ impl Shelf {
         self.apps.choice.remark(app, system.is_some_and(|s| s.is_built_in()))
     }
 
-    /// Whether this program is Beam's own: one that was built with this kernel, or that a signed update has brought.
+    /// Whether this program is Flyback's own: one that was built with this kernel, or that a signed update has brought.
     pub fn is_ours(&mut self, name: &str, sum: &Sum) -> Poll<bool> {
         Poll::Ready(trust::knows(BUILT, name, sum) || ready!(self.noted()).has(name, sum))
     }

@@ -1,10 +1,10 @@
-//! Commands of Beam that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `get`, `ed`, `patch`, `cpio` and text adventures. All of them are
+//! Commands of Flyback that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `get`, `ed`, `patch`, `cpio` and text adventures. All of them are
 //! in one program, `/apps/commands.app` (crates/commands), that comes with the kernel as the helper for https does.
 //!
 //! Their code is the same as if they were built in: it has a `Ctx`, a `Port` and a `World`. `there` makes these for them inside of the program, and says with one call of
-//! its own (`flyback_process::BEAM`) what is new; `here` is the shell's side of it. What goes to and fro is in `talk`.
+//! its own (`flyback_process::FLYBACK`) what is new; `here` is the shell's side of it. What goes to and fro is in `talk`.
 //!
-//! Such a program does what a command may do, without a question. So it has to be Beam's own: the kernel knows its SHA-256, or a signed update has brought it. All
+//! Such a program does what a command may do, without a question. So it has to be Flyback's own: the kernel knows its SHA-256, or a signed update has brought it. All
 //! others never get to say a word here. And as it still reads what strangers send, nothing that it says is believed: `here` checks sizes and numbers.
 
 pub(crate) mod here;
@@ -31,7 +31,7 @@ pub(crate) const STORY: &str = "story";
 pub enum Favour {
     /// A text to be written, as `edit` does it.
     Edit(String),
-    /// Something that Beam shows, or a game.
+    /// Something that Flyback shows, or a game.
     Launch(String),
     /// After the person has said yes. `name`: as people call it. `login`: what they are to say there, if anything.
     Telnet { address: String, port: u16, name: String, login: String },

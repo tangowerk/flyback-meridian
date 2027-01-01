@@ -1,4 +1,4 @@
-//! The shell's side of a command in Beam's own program: fetches the file, looks whether it is ours, and does what it asks for.
+//! The shell's side of a command in Flyback's own program: fetches the file, looks whether it is ours, and does what it asks for.
 
 use super::{
     FILE, Favour, STORY, VERSION,
@@ -118,12 +118,12 @@ async fn take_gift(ctx: &Ctx, path: &str) -> Option<Gift> {
     ctx.now(move |w| w.door().gift.take_if(|g| crate::path::same(&g.path, &whole))).await
 }
 
-/// Asks whether Beam keeps what an app hands over. `None`: no. `Some(None)`: no app has done that, but somebody has typed it.
+/// Asks whether Flyback keeps what an app hands over. `None`: no. `Some(None)`: no app has done that, but somebody has typed it.
 async fn handed(ctx: &Ctx, path: &str) -> Res<Option<Option<Handed>>> {
     let Some(gift) = take_gift(ctx, path).await else { return Ok(Some(None)) };
     let name: String = flyback_classic::text::clean(crate::path::name(&gift.path)).chars().take(80).collect();
     let from = if gift.from.is_empty() { String::new() } else { format!(", it says from \"{}\"", gift.from) };
-    let words = format!("{} has loaded {name}{from}. Shall Beam put it where files like it are?", gift.title);
+    let words = format!("{} has loaded {name}{from}. Shall Flyback put it where files like it are?", gift.title);
     let at = if ctx.sure { 2 } else { ctx.ask_later(words, &["Yes, and start it", "Yes", "No"], SUDDEN_US).await };
     if at > 1 {
         gift.end(Given::No("the person said no".into()));
@@ -143,9 +143,9 @@ pub(crate) async fn story(ctx: &Ctx, found: &Found) -> Res<()> {
     ended
 }
 
-/// The program, if it is there and Beam's own. What people hear if not says what to do.
+/// The program, if it is there and Flyback's own. What people hear if not says what to do.
 async fn file(ctx: &Ctx, command: &str) -> Res<Arc<Vec<u8>>> {
-    let missing = |why: &str| format!("{command}: {FILE}.app {why}: update Beam again, or copy the one of this Beam into /apps");
+    let missing = |why: &str| format!("{command}: {FILE}.app {why}: update Flyback again, or copy the one of this Flyback into /apps");
     let path = ctx.world(|w| w.helper(FILE)).await.map_err(|why| missing(&why.to_string()))?.ok_or_else(|| missing("is missing"))?;
     let entry = ctx.find(&path).await?.entry;
     if let Some(file) = program::kept(ctx, &path, &entry, true) {
@@ -155,7 +155,7 @@ async fn file(ctx: &Ctx, command: &str) -> Res<Arc<Vec<u8>>> {
     let sum = program::sum(&whole).await;
     let app = App::read(&whole).map_err(|why| missing(&format!("can't be used ({why})")))?;
     if !ctx.world(move |w| w.is_ours(FILE, &sum)).await.unwrap_or(false) {
-        return Err(missing("isn't the one of this Beam"));
+        return Err(missing("isn't the one of this Flyback"));
     }
     // All of the program lies where an app has its constants.
     let file = Arc::new(Vec::from(app.parts.constants));
@@ -251,7 +251,7 @@ impl Errand {
 
     /// Until it has something for whoever is behind it, or has come to its end.
     async fn step(&mut self) -> Res<Step> {
-        let mut tell = if take(&mut self.waits) { Some(process::Reply::Beam(self.hear(None).packed())) } else { None };
+        let mut tell = if take(&mut self.waits) { Some(process::Reply::Flyback(self.hear(None).packed())) } else { None };
         loop {
             let Some(look) = self.exchange(tell.take()).await else { continue };
             for news in look.news {
@@ -265,7 +265,7 @@ impl Errand {
             }
             tell = match look.want {
                 None => continue,
-                Some(Want::Beam(bytes)) => {
+                Some(Want::Flyback(bytes)) => {
                     let Some(Say { tells, state, ask, step }) = Say::whole(&bytes) else { return Err(self.nonsense()) };
                     self.apply(tells, state)?;
                     let Step::Works { us } = step else {
@@ -284,7 +284,7 @@ impl Errand {
                         None => self.works(us).await,
                     };
                     let bytes = hear.packed();
-                    Some(process::Reply::Beam(if bytes.len() <= process::MOST_BEAM { bytes } else { return Err(format!("{}: that is too much at once", self.name)) }))
+                    Some(process::Reply::Flyback(if bytes.len() <= process::MOST_BEAM { bytes } else { return Err(format!("{}: that is too much at once", self.name)) }))
                 }
                 // It has nothing else of the world.
                 Some(_) => Some(process::Reply::No(errno::NOSYS)),
@@ -458,7 +458,7 @@ impl Errand {
             Ask::Job(version) => {
                 let job = self.job.take().ok_or_else(|| self.nonsense())?;
                 if version != VERSION {
-                    return Err(format!("{}: {FILE}.app is of another Beam: update Beam again, or copy the one of this Beam into /apps", self.name));
+                    return Err(format!("{}: {FILE}.app is of another Flyback: update Flyback again, or copy the one of this Flyback into /apps", self.name));
                 }
                 Reply::Job(job)
             }

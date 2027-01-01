@@ -147,7 +147,7 @@ fn of_the_day() {
     for s in &said {
         let names: Vec<&str> = s.lines().skip(1).filter_map(|l| l.split_once(':')).map(|l| l.0).collect();
         assert_eq!(names, ["Host", "User-Agent", "Accept", "Connection"], "{s}");
-        assert!(s.contains("User-Agent: luneo-beam/"));
+        assert!(s.contains("User-Agent: flyback/"));
     }
     // Another one by chance.
     run(&mut d, "art");
@@ -164,13 +164,13 @@ fn a_museum_with_nothing_for_us() {
     for (total, licence) in [(922, "Copyrighted"), (0, "CC0")] {
         let (mut d, asked) = museum(total, licence);
         let said = run(&mut d, "art");
-        assert!(said.contains("Drawn for Beam") && said.contains("as the museum can't be asked: it has nothing for today"), "{said}");
+        assert!(said.contains("Drawn for Flyback") && said.contains("as the museum can't be asked: it has nothing for today"), "{said}");
         assert!(asked.lock().unwrap().iter().all(|a| a.contains("&skip=")) && shown(&d).1.len() > 10);
     }
     // No network at all.
     let mut d = Desk::new(Fake::new(), "/home", 40);
     let said = d.run("art; echo $?");
-    assert!(said.contains("Drawn for Beam") && said.ends_with("\n0"), "{said}");
+    assert!(said.contains("Drawn for Flyback") && said.ends_with("\n0"), "{said}");
     assert!(shown(&d).0.columns == 40);
     assert!(!d.run("art -o").contains("museum"));
 }
@@ -189,7 +189,7 @@ fn in_a_script() {
     assert!(shown(&d).0.colours.len() > 2);
     let is_plain = |d: &Desk| d.shell.transcript().blocks.last().unwrap().parts.iter().all(|p| !matches!(p, Part::Cells(_)));
     d.world.put("/home/more.sh", Kind::File, b"x=$(art -o); echo \"$x\"; art -o | cat\n");
-    assert!(d.run("sh more.sh").contains("Drawn for Beam") && is_plain(&d));
+    assert!(d.run("sh more.sh").contains("Drawn for Flyback") && is_plain(&d));
 }
 
 #[test]

@@ -12,7 +12,7 @@
 //!      zeros up to a multiple of `OWN_BLOCK`, and data of its own to the end of the file, if it has some
 //! ```
 //!
-//! Its own data may be much larger than its room. Beam never reads it by itself: the app asks for pieces of it while it runs (`Wish::Read`). So
+//! Its own data may be much larger than its room. Flyback never reads it by itself: the app asks for pieces of it while it runs (`Wish::Read`). So
 //! an app with large files is still one file, which is copied, replaced and removed as one.
 
 #![no_std]
@@ -35,7 +35,7 @@ use core::ops::Range;
 /// so that apps that don't use it notice nothing, gets a bit in `KNOWN` instead.
 /// 2 is out since 0.1.0, 3 since 0.2.0: once a release has it, a number is never used for anything else.
 pub const CONTRACT: u32 = 3;
-/// What an app may need beyond that and this Beam has, one bit each. With one that isn't here it needs a newer Beam.
+/// What an app may need beyond that and this Flyback has, one bit each. With one that isn't here it needs a newer Flyback.
 pub const KNOWN: u32 = NEEDS_OWN | CHIP | SMALL | ABOUT | HELPER | NOISE | SECURE | DIAL | WORDS | GIVE | COLOURS;
 /// Bit of `Parts::needs`: it reads data of its own from its file.
 pub const NEEDS_OWN: u32 = 1;
@@ -44,7 +44,7 @@ pub const NEEDS_OWN: u32 = 1;
 pub const CHIP: u32 = 1 << 1;
 /// The same: it also runs in a room of `SMALL_ROOM`, the only ones that a Pi with 1 GB has, and heeds how large its room is.
 pub const SMALL: u32 = 1 << 2;
-/// The same: it says about itself what Beam knows of its own apps. So it needs a Beam that reads that.
+/// The same: it says about itself what Flyback knows of its own apps. So it needs a Flyback that reads that.
 pub const ABOUT: u32 = 1 << 3;
 /// The same: it isn't an app, but a helper of the kernel (`HELPERS`), and nobody can start it.
 pub const HELPER: u32 = 1 << 4;
@@ -124,7 +124,7 @@ pub struct Parts<'a> {
     pub picture: &'a [u8],
     pub picture_size: (u16, u16),
     pub licence: &'a str,
-    /// What it says about itself: `about::About` can read it, and its name is `name`. Empty: nothing, as Beam's own ones, which Beam knows.
+    /// What it says about itself: `about::About` can read it, and its name is `name`. Empty: nothing, as Flyback's own ones, which Flyback knows.
     pub about: &'a str,
     pub code: &'a [u8],
     pub constants: &'a [u8],
@@ -161,7 +161,7 @@ pub struct Head<'a> {
     pub own: u64,
     /// See `SMALL`.
     pub small: bool,
-    /// Where it says something about itself, and how many bytes: none if it is one that Beam knows.
+    /// Where it says something about itself, and how many bytes: none if it is one that Flyback knows.
     pub about: (usize, usize),
 }
 
@@ -196,11 +196,11 @@ pub enum Error {
     TooLarge,
     /// It has the name of another one.
     Other,
-    /// It isn't Beam's and doesn't say what it is.
+    /// It isn't Flyback's and doesn't say what it is.
     Silent,
-    /// It isn't Beam's, but called like one that is.
+    /// It isn't Flyback's, but called like one that is.
     Taken,
-    /// Beam knows no more by others.
+    /// Flyback knows no more by others.
     Many,
     /// This Pi has only small rooms, and it isn't `SMALL`.
     Room,
@@ -210,14 +210,14 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Error::NoApp => f.write_str("not an app"),
-            Error::Contract(n) if *n > CONTRACT => f.write_str("the app needs a newer Beam"),
-            Error::Needs(_) => f.write_str("the app needs a newer Beam"),
-            Error::Contract(_) => f.write_str("the app is too old for this Beam"),
+            Error::Contract(n) if *n > CONTRACT => f.write_str("the app needs a newer Flyback"),
+            Error::Needs(_) => f.write_str("the app needs a newer Flyback"),
+            Error::Contract(_) => f.write_str("the app is too old for this Flyback"),
             Error::Damaged => f.write_str("the app's file is damaged"),
             Error::TooLarge => f.write_str("the app is too large"),
             Error::Other => f.write_str("the file has another app"),
             Error::Silent => f.write_str("the app says nothing about itself"),
-            Error::Taken => f.write_str("the name of the app is one of Beam's"),
+            Error::Taken => f.write_str("the name of the app is one of Flyback's"),
             Error::Many => f.write_str("there are too many apps"),
             Error::Room => f.write_str("the app needs a Pi with 2 GB or more"),
         }

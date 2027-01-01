@@ -117,9 +117,9 @@ fn another_contract_is_said_before_anything_else() {
     let mut file = write(&parts()).unwrap()[..12].to_vec();
     file[8] = CONTRACT as u8 + 1;
     assert_eq!((contract(&file), App::read(&file)), (Some(CONTRACT + 1), Err(Error::Contract(CONTRACT + 1))));
-    assert_eq!(App::read(&file).unwrap_err().to_string(), "the app needs a newer Beam");
+    assert_eq!(App::read(&file).unwrap_err().to_string(), "the app needs a newer Flyback");
     file[8] = 0;
-    assert_eq!(App::read(&file).unwrap_err().to_string(), "the app is too old for this Beam");
+    assert_eq!(App::read(&file).unwrap_err().to_string(), "the app is too old for this Flyback");
     assert_eq!(App::read(b"PRG").unwrap_err().to_string(), "not an app");
 }
 
@@ -131,7 +131,7 @@ fn what_this_beam_doesnt_have() {
     let mut file = write(&parts()).unwrap()[..HEAD].to_vec();
     file[44..48].copy_from_slice(&needs.to_le_bytes());
     assert_eq!((App::read(&file), Head::read(&file)), (Err(Error::Needs(1 << 31)), Err(Error::Needs(1 << 31))));
-    assert_eq!(App::read(&file).unwrap_err().to_string(), "the app needs a newer Beam");
+    assert_eq!(App::read(&file).unwrap_err().to_string(), "the app needs a newer Flyback");
     // Another contract comes first: there the same bits may say something else.
     file[8] = CONTRACT as u8 + 1;
     assert_eq!(App::read(&file), Err(Error::Contract(CONTRACT + 1)));
@@ -230,7 +230,7 @@ fn memory_for_code_of_its_own() {
 
 const SAID: &str = "name: ringlet\ntitle: Ringlet\nversion: 0.1.0\nauthor: Somebody\nlicence: MIT\nuses: internet\n";
 
-/// What an app says about itself is in the file once more, and Beam only takes it if both are the same.
+/// What an app says about itself is in the file once more, and Flyback only takes it if both are the same.
 #[test]
 fn an_app_of_somebody_else() {
     let app = Parts { about: SAID, ..parts() };
@@ -243,7 +243,7 @@ fn an_app_of_somebody_else() {
         assert_eq!(write(&Parts { about, ..app }), Err(Error::Damaged), "{about}");
     }
     assert!(write(&Parts { about: &small, needs: SMALL, ..app }).is_ok());
-    // One for a later Beam, and one that lies about whether there is something.
+    // One for a later Flyback, and one that lies about whether there is something.
     assert_eq!(write(&Parts { about: &SAID.replace("internet", "wings"), ..app }), Err(Error::Needs(ABOUT)));
     for file in [file, write(&parts()).unwrap()] {
         let mut file = file;

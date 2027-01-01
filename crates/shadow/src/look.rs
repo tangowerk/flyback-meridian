@@ -83,7 +83,7 @@ impl Look {
 
 /// ASCII by Daniel Hepper (github.com/dhepper/font8x8, public domain), corrections are ours.
 static LETTERS: &[u8; 95 * 8] = include_bytes!("../../intro/src/font8x8.bin");
-/// Blocks and lines as home computers had them, drawn for Beam's shell.
+/// Blocks and lines as home computers had them, drawn for Flyback's shell.
 static BLOCKS: &str = include_str!("../../term/src/petscii.txt");
 /// What a figure is filled with.
 const FILL: &[u8] = b"RUN LIST LOAD GOTO 10 READY POKE 53280,0 ";

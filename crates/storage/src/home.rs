@@ -1,6 +1,6 @@
-//! Beam's home on a USB disk: which paths lead there, and how it is known again. Nothing here reads or writes.
+//! Flyback's home on a USB disk: which paths lead there, and how it is known again. Nothing here reads or writes.
 //!
-//! The rule for people: *with its start Beam looks for the home that was chosen, and what it takes then it keeps until the next start.* If the
+//! The rule for people: *with its start Flyback looks for the home that was chosen, and what it takes then it keeps until the next start.* If the
 //! disk isn't there at the start it is the card, and what is saved then stays on the card. If the disk is pulled out in the middle its
 //! folders are gone until it is back; never does something that belongs there go to the card instead. Nothing is ever merged.
 
@@ -41,7 +41,7 @@ impl Mark {
     }
 
     pub fn text(&self) -> String {
-        format!("Beam's home is on a USB disk. The command home tells more; without this file it is the card.\nid: {:032x}\ndisk: {}\n", self.id.0, self.name)
+        format!("Flyback's home is on a USB disk. The command home tells more; without this file it is the card.\nid: {:032x}\ndisk: {}\n", self.id.0, self.name)
     }
 }
 
@@ -119,7 +119,7 @@ impl Home {
             Home::Card | Home::Missed(..) => Way::There(path.to_string()),
             Home::Unknown | Home::Wanted(_) => Way::Later,
             Home::Here(_, _, name) => Way::There(format!("/usb/{name}/{}", path.trim_start_matches('/'))),
-            Home::Gone(mark) => Way::Nowhere(format!("Beam's home, the disk {}, was pulled out: plug it in again", mark.name)),
+            Home::Gone(mark) => Way::Nowhere(format!("Flyback's home, the disk {}, was pulled out: plug it in again", mark.name)),
         }
     }
 
@@ -149,17 +149,17 @@ impl Home {
         }
         if let Some(why) = why {
             // As if it weren't there: nothing could be saved.
-            return Some(format!("/usb/{name} is Beam's home, but can only be read: {why}"));
+            return Some(format!("/usb/{name} is Flyback's home, but can only be read: {why}"));
         }
         let mark = Mark { id, name: name.to_string() };
         match self {
             Home::Missed(..) => {
                 *self = Home::Missed(mark, true);
-                Some(format!("Beam's home /usb/{name} is there now. It counts from the next start on"))
+                Some(format!("Flyback's home /usb/{name} is there now. It counts from the next start on"))
             }
             _ => {
                 *self = Home::Here(mark, mount, name.to_string());
-                Some(format!("Beam's home is /usb/{name}"))
+                Some(format!("Flyback's home is /usb/{name}"))
             }
         }
     }
@@ -168,12 +168,12 @@ impl Home {
     pub fn poll(&mut self, now: u64, is_there: impl Fn(u32) -> bool) -> Option<String> {
         match self {
             Home::Here(mark, mount, _) if !is_there(*mount) => {
-                let text = format!("Beam's home {} is gone. Nothing can be saved until it is back", mark.name);
+                let text = format!("Flyback's home {} is gone. Nothing can be saved until it is back", mark.name);
                 *self = Home::Gone(mark.clone());
                 Some(text)
             }
             Home::Wanted(mark) if now > WAIT_US => {
-                let text = format!("Beam's home, the disk {}, isn't there. This time it is the card: what you save stays there", mark.name);
+                let text = format!("Flyback's home, the disk {}, isn't there. This time it is the card: what you save stays there", mark.name);
                 *self = Home::Missed(mark.clone(), false);
                 Some(text)
             }

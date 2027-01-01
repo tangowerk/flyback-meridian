@@ -31,7 +31,7 @@ fn many(columns: usize) -> Desk {
 #[test]
 fn a_fresh_shell() {
     let mut d = Desk::new(Fake::new(), "/", 40);
-    assert_eq!(d.last(), "Beam. help tells what it can do.");
+    assert_eq!(d.last(), "Flyback. help tells what it can do.");
     assert_eq!(d.focus(), None);
     d.press(ENTER);
     assert_eq!(d.shell.transcript().blocks.len(), 1);
@@ -40,7 +40,7 @@ fn a_fresh_shell() {
     let mut w = Fake::new();
     w.last = Some(("Giana Sisters".into(), "/games/c64/Giana Sisters.d64".into()));
     let d = Desk::new(w, "/home", 40);
-    assert_eq!(d.last(), "Beam. help tells what it can do.");
+    assert_eq!(d.last(), "Flyback. help tells what it can do.");
     assert_eq!(d.focus(), None);
 }
 

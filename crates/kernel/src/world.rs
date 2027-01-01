@@ -1,6 +1,6 @@
 //! What the shell sees of this device: the card's files, the running game as a folder, settings.
 //!
-//! `Beam` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
+//! `Flyback` stays, `Turn` borrows for one turn of the main loop what the answers need, and is the `World`.
 
 use crate::{audio::{self, Audio}, card::{Shelf, User, apps::{self as files_of_apps, FOLDER as APP_FILES}}, date, display, grow, heap, nas::{self, At, NET}, osd::Off, play::Play, println, rest, seat, spent::{self, Meter, Part}, sticks::{self, USB}, time, tools::{self, Tools}, zipped};
 use alloc::{borrow::Cow, boxed::Box, format, rc::Rc, string::{String, ToString}, sync::Arc, vec, vec::Vec};
@@ -24,7 +24,7 @@ const MOST: usize = 16 << 10;
 const PIECE_US: u64 = 1000;
 
 /// What stays from one turn to the next.
-pub struct Beam {
+pub struct Flyback {
     states: States,
     pub receiving: bool,
     /// A text that is open in the shell and isn't on the card yet.
@@ -63,21 +63,21 @@ pub struct Beam {
     pub tested: bool,
 }
 
-impl Beam {
+impl Flyback {
     /// The speed of the shell's screen that holds now, 0: all at once.
     pub fn baud(&self, settings: &Settings) -> u32 {
         if self.tested { 0 } else { settings.baud.unwrap_or(BAUD_STANDARD) }
     }
 }
 
-impl Default for Beam {
+impl Default for Flyback {
     fn default() -> Self {
         let taken = &[flyback_proto::PORT, flyback_remote::PORT, date::PORT];
         Self { states: States::default(), receiving: false, unsaved: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), make: Make::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
-impl Beam {
+impl Flyback {
     pub fn receive(&mut self, on: bool) {
         if self.receiving != on {
             println!("receive: {}", if on { &self.reception } else { "off" });
@@ -105,7 +105,7 @@ struct State {
 }
 
 pub struct Turn<'a> {
-    pub beam: &'a mut Beam,
+    pub flyback: &'a mut Flyback,
     pub shelf: &'a mut Shelf,
     pub play: &'a mut Play,
     pub menu: &'a mut Menu,
@@ -200,8 +200,8 @@ fn app_of_file(path: &str) -> Result<String, String> {
     match System::of_folder(folder) {
         Some(s) if s.about().alone => Ok(format!("/{APPS}/{folder}")),
         Some(_) => Err("this one starts with a file of its own".to_string()),
-        None if app::HELPERS.iter().any(|h| h.eq_ignore_ascii_case(folder)) => Err(format!("{name} is no app: Beam itself needs it")),
-        None => Err(format!("this Beam doesn't know the app {name}")),
+        None if app::HELPERS.iter().any(|h| h.eq_ignore_ascii_case(folder)) => Err(format!("{name} is no app: Flyback itself needs it")),
+        None => Err(format!("this Flyback doesn't know the app {name}")),
     }
 }
 
@@ -276,8 +276,8 @@ impl Turn<'_> {
         let now = time::micros();
         // Nobody waits for it any more.
         let same = |s: &Starting| s.user == self.user && s.what == what;
-        self.beam.starting.take_if(|s| now > s.asked + if same(s) { LATE_US } else { LEFT_US });
-        let starting = self.beam.starting.as_mut()?;
+        self.flyback.starting.take_if(|s| now > s.asked + if same(s) { LATE_US } else { LEFT_US });
+        let starting = self.flyback.starting.as_mut()?;
         let mine = starting.user == self.user;
         if mine && starting.what != what {
             return None;
@@ -291,7 +291,7 @@ impl Turn<'_> {
         if !mine {
             return None;
         }
-        self.beam.starting = None;
+        self.flyback.starting = None;
         Some(Poll::Ready(result.map_err(Fault::Other)))
     }
 
@@ -300,20 +300,20 @@ impl Turn<'_> {
     fn in_zip(&mut self, file: &str) -> Answer<Vec<flyback_zip::Entry>> {
         let user = self.user;
         // One look for each of them: whoever asks for something else has given up the last one.
-        self.beam.looks.retain(|l| l.is_wanted() && (l.user != user || l.is_at(user, file)));
-        if self.beam.looks.iter().all(|l| l.user != user) {
-            self.beam.looks.push(zipped::Look::new(user, file));
+        self.flyback.looks.retain(|l| l.is_wanted() && (l.user != user || l.is_at(user, file)));
+        if self.flyback.looks.iter().all(|l| l.user != user) {
+            self.flyback.looks.push(zipped::Look::new(user, file));
         }
-        let Some(look) = self.beam.looks.iter_mut().find(|l| l.user == user) else { return Poll::Pending };
+        let Some(look) = self.flyback.looks.iter_mut().find(|l| l.user == user) else { return Poll::Pending };
         let all = ready!(look.poll(self.shelf));
-        self.beam.looks.retain(|l| l.user != user);
+        self.flyback.looks.retain(|l| l.user != user);
         Poll::Ready(all)
     }
 
     /// Whether this user is just looking into the .zip that is meant by this path.
     fn looks_into(&self, path: &str) -> bool {
         let file = flyback_emu::in_zip(path).map_or(path, |(file, _)| file);
-        self.beam.looks.iter().any(|l| l.is_wanted() && l.is_at(self.user, file))
+        self.flyback.looks.iter().any(|l| l.is_wanted() && l.is_at(self.user, file))
     }
 
     fn place<'p>(&mut self, path: &'p str) -> Place<'p> {
@@ -454,7 +454,7 @@ impl Turn<'_> {
     /// Reads the beginning of each state, if that hasn't been done yet.
     fn states(&mut self, Whose { system, game, .. }: Whose) -> Answer<()> {
         let (of, start) = ((game, self.shelf.states_number()), time::micros());
-        let s = &mut self.beam.states;
+        let s = &mut self.flyback.states;
         if s.of != Some(of) {
             *s = States { of: Some(of), data: vec![0; HEAD * BLOCK], ..States::default() };
         }
@@ -491,7 +491,7 @@ impl Turn<'_> {
     }
 
     fn state(&mut self, whose: Whose, name: &str) -> Answer<State> {
-        self.states(whose).map(|done| done.and_then(|()| self.beam.states.find(name).cloned()))
+        self.states(whose).map(|done| done.and_then(|()| self.flyback.states.find(name).cloned()))
     }
 }
 
@@ -508,7 +508,7 @@ fn why_not(e: flyback_grow::Error<crate::sd::Error>) -> Fault {
 impl Turn<'_> {
     /// The mode of this name for a CRT, or the one that is on, and whether it is that one. A system's own is the same with two fields.
     fn mode_of(&self, name: Option<&str>) -> Option<(flyback_proto::Mode, bool)> {
-        let on = self.beam.mode.filter(|m| m.is_scart());
+        let on = self.flyback.mode.filter(|m| m.is_scart());
         if let Some(on) = on.filter(|m| name.is_none() || self.menu.settings.name(*m) == name) {
             return Some((on, true));
         }
@@ -544,7 +544,7 @@ impl World for Turn<'_> {
                     let of = System::of_place(path);
                     let mut list: Vec<Entry> = list.into_iter().map(|f| with_kind(f.entry, of)).collect();
                     if path.split('/').find(|f| !f.is_empty()).is_some_and(|f| f.eq_ignore_ascii_case("saves")) {
-                        // Beam makes them with short names only, which are in capitals on a card.
+                        // Flyback makes them with short names only, which are in capitals on a card.
                         list.iter_mut().filter(|e| !e.name.contains(char::is_lowercase)).for_each(|e| e.name.make_ascii_lowercase());
                     }
                     if at_home && path.trim_matches('/').is_empty() {
@@ -597,7 +597,7 @@ impl World for Turn<'_> {
             }
             Place::Guest(whose, path) => ready!(self.inside(whose, &format!("list {path}"), Look::List(path))),
             Place::States(whose) => ready!(self.states(whose)).map(|()| {
-                let (states, zone) = (&self.beam.states, self.zone());
+                let (states, zone) = (&self.flyback.states, self.zone());
                 states.found.iter().map(|s| states.entry(s, zone)).collect()
             }),
             Place::State(whose, name) => ready!(self.state(whose, name)).and(Err(Fault::NotAFolder)),
@@ -642,7 +642,7 @@ impl World for Turn<'_> {
             }
             Place::Guest(whose, path) => ready!(self.inside(whose, &format!("entry {path}"), Look::Entry(path))),
             Place::States(_) => Ok(folder("states")),
-            Place::State(whose, name) => ready!(self.state(whose, name)).map(|s| self.beam.states.entry(&s, self.zone())),
+            Place::State(whose, name) => ready!(self.state(whose, name)).map(|s| self.flyback.states.entry(&s, self.zone())),
         })
     }
 
@@ -687,9 +687,9 @@ impl World for Turn<'_> {
         match self.place(path) {
             Place::Card => {
                 // Making the folder takes many turns, and the write that didn't find it would throw away in each what is known of the card.
-                if self.beam.makes_apps == Some(self.user) {
+                if self.flyback.makes_apps == Some(self.user) {
                     let made = ready!(self.change(APPS, |t, p| t.make_folder(p)));
-                    self.beam.makes_apps = None;
+                    self.flyback.makes_apps = None;
                     if let Err(why) = made && !matches!(why, Fault::Exists) {
                         return Poll::Ready(Err(why));
                     }
@@ -698,7 +698,7 @@ impl World for Turn<'_> {
                 let done = ready!(self.change(path, |t, p| t.write(p, from, data)));
                 // It is always in the list, so nobody would think of making it.
                 if matches!(done, Err(Fault::NotFound)) && flyback_emu::app_of(path).is_some_and(|name| !name.contains('/')) {
-                    self.beam.makes_apps = Some(self.user);
+                    self.flyback.makes_apps = Some(self.user);
                     return Poll::Pending;
                 }
                 Poll::Ready(done)
@@ -801,14 +801,14 @@ impl World for Turn<'_> {
     }
 
     fn sync(&mut self) -> Answer<()> {
-        if self.shelf.is_writing() || !self.beam.door.is_stored() || !self.shelf.is_tidy() {
+        if self.shelf.is_writing() || !self.flyback.door.is_stored() || !self.shelf.is_tidy() {
             return Poll::Pending;
         }
         self.settle("/")
     }
 
     fn make(&self) -> Make {
-        self.beam.make.clone()
+        self.flyback.make.clone()
     }
 
     fn doubt(&mut self, path: &str) -> Answer<()> {
@@ -828,7 +828,7 @@ impl World for Turn<'_> {
 
     fn eject(&mut self, name: &str) -> Answer<Vec<String>> {
         if self.shelf.home().is_on(name) && self.play.has_any() {
-            return Poll::Ready(Err(Fault::Other("Beam's home is there: end the games and apps that are open first".into())));
+            return Poll::Ready(Err(Fault::Other("Flyback's home is there: end the games and apps that are open first".into())));
         }
         self.shelf.sticks.eject(name, time::micros()).map_err(Fault::Other)
     }
@@ -843,7 +843,7 @@ impl World for Turn<'_> {
             return Err(Fault::Other("it is write protected".into()));
         }
         if media.volumes.iter().any(|v| self.shelf.home().is_on(&v.name)) {
-            return Err(Fault::Other("it is Beam's home. home card goes back to the card first".into()));
+            return Err(Fault::Other("it is Flyback's home. home card goes back to the card first".into()));
         }
         if self.shelf.sticks.mounts_of(number).iter().any(|m| self.play.uses(*m, self.shelf)) {
             return Err(Fault::Other("a game or an app from it is open: stop that first".into()));
@@ -877,12 +877,12 @@ impl World for Turn<'_> {
     }
 
     fn keep_mount(&mut self, name: &str, keep: bool) -> Result<(), Fault> {
-        self.shelf.nets.keep(name, keep, &mut self.beam.door)
+        self.shelf.nets.keep(name, keep, &mut self.flyback.door)
     }
 
     fn unmount(&mut self, name: &str) -> Answer<()> {
         // Once: it stays forgotten, whatever the server says to it.
-        let _ = self.shelf.nets.keep(name, false, &mut self.beam.door);
+        let _ = self.shelf.nets.keep(name, false, &mut self.flyback.door);
         self.shelf.nets.unmount(name)
     }
 
@@ -930,7 +930,7 @@ impl World for Turn<'_> {
     fn set_home(&mut self, disk: Option<&str>) -> Answer<()> {
         const NEW: &str = "/system/home.txt.new";
         ready!(self.shelf.system())?;
-        let (user, was) = (self.user, self.beam.homing.take());
+        let (user, was) = (self.user, self.flyback.homing.take());
         let (mark, mut step) = match was {
             Some((name, mark, step)) if disk == Some(&name) => (mark, step),
             _ => {
@@ -943,7 +943,7 @@ impl World for Turn<'_> {
                         Err(why) => return Poll::Ready(Err(why)),
                     }
                     println!("home: the card, with the next start");
-                    self.beam.restart = true;
+                    self.flyback.restart = true;
                     return Poll::Ready(Ok(()));
                 };
                 if self.shelf.sticks.find(name).is_none_or(|i| self.shelf.sticks.mounts.borrow()[i].locked.is_some()) {
@@ -976,7 +976,7 @@ impl World for Turn<'_> {
             };
             match done {
                 Poll::Pending => {
-                    self.beam.homing = Some((name, mark, step));
+                    self.flyback.homing = Some((name, mark, step));
                     return Poll::Pending;
                 }
                 Poll::Ready(done) => done?,
@@ -985,7 +985,7 @@ impl World for Turn<'_> {
         }
         self.shelf.changed(places::HOME);
         println!("home: /{USB}/{name}, with the next start");
-        self.beam.restart = true;
+        self.flyback.restart = true;
         Poll::Ready(Ok(()))
     }
 
@@ -1030,18 +1030,18 @@ impl World for Turn<'_> {
         }
         grow::ask().map_err(why_not)?;
         println!("grow: asked for, with the next start");
-        self.beam.restart = true;
+        self.flyback.restart = true;
         Poll::Ready(Ok(()))
     }
 
     fn restart(&mut self) -> Answer<()> {
         println!("restart by the shell");
-        self.beam.restart = true;
+        self.flyback.restart = true;
         Poll::Ready(Ok(()))
     }
 
     fn power_off(&mut self, anyway: bool) -> Answer<()> {
-        self.beam.off.ask(anyway).map_err(Fault::Other)
+        self.flyback.off.ask(anyway).map_err(Fault::Other)
     }
 
     fn blank_disk(&self, path: &str, name: Option<&str>) -> Option<Vec<u8>> {
@@ -1058,7 +1058,7 @@ impl World for Turn<'_> {
                 let entry = ready!(self.entry(path))?;
                 if entry.kind == Kind::File && flyback_emu::has_ending(&entry.name, app::ENDING) {
                     self.play.start_file(&app_of_file(path).map_err(Fault::Other)?, None);
-                    self.beam.starting = Some(Starting { user: self.user, what: path.to_string(), asked: time::micros() });
+                    self.flyback.starting = Some(Starting { user: self.user, what: path.to_string(), asked: time::micros() });
                     return Poll::Pending;
                 }
                 match entry.kind {
@@ -1086,7 +1086,7 @@ impl World for Turn<'_> {
             }
             _ => return Poll::Ready(Err(Fault::NoGuest)),
         }
-        self.beam.starting = Some(Starting { user: self.user, what: path.to_string(), asked: time::micros() });
+        self.flyback.starting = Some(Starting { user: self.user, what: path.to_string(), asked: time::micros() });
         Poll::Pending
     }
 
@@ -1099,7 +1099,7 @@ impl World for Turn<'_> {
             Place::App(system) if system.takes_words() && flyback_emu::are_words(words) => self.play.start_words(system, words),
             _ => return Poll::Ready(Err(Fault::NoGuest)),
         }
-        self.beam.starting = Some(Starting { user: self.user, what, asked: time::micros() });
+        self.flyback.starting = Some(Starting { user: self.user, what, asked: time::micros() });
         Poll::Pending
     }
 
@@ -1125,7 +1125,7 @@ impl World for Turn<'_> {
         if !self.play.bring(id, None) {
             return Poll::Ready(Err(Fault::NoGuest));
         }
-        self.beam.starting = Some(Starting { user: self.user, what: key, asked: time::micros() });
+        self.flyback.starting = Some(Starting { user: self.user, what: key, asked: time::micros() });
         Poll::Pending
     }
 
@@ -1138,7 +1138,7 @@ impl World for Turn<'_> {
     }
 
     fn kill(&mut self, id: u32) -> Answer<()> {
-        if self.beam.tools.kill(id) {
+        if self.flyback.tools.kill(id) {
             return Poll::Ready(Ok(()));
         }
         self.play.kill(id).map(|there| there.then_some(()).ok_or(Fault::NoGuest))
@@ -1200,19 +1200,19 @@ impl World for Turn<'_> {
     }
 
     fn door(&mut self) -> &mut Door {
-        &mut self.beam.door
+        &mut self.flyback.door
     }
 
     fn net(&mut self) -> &mut dyn Net {
-        &mut self.beam.lines
+        &mut self.flyback.lines
     }
 
     fn intro(&mut self) {
-        self.beam.intro = Some(Saver::Intro);
+        self.flyback.intro = Some(Saver::Intro);
     }
 
     fn saver(&mut self, name: &'static str) {
-        self.beam.intro = Saver::from_name(name);
+        self.flyback.intro = Saver::from_name(name);
     }
 
     fn menus(&self) -> Menus {
@@ -1237,16 +1237,16 @@ impl World for Turn<'_> {
         match wish {
             // The menu that is still open shows it at once.
             Wish::SwapPorts => self.play.swap_ports(),
-            _ => self.beam.wishes.push(wish),
+            _ => self.flyback.wishes.push(wish),
         }
     }
 
     fn receive(&mut self, on: bool) {
-        self.beam.receive(on);
+        self.flyback.receive(on);
     }
 
     fn receiving(&self) -> Option<String> {
-        self.beam.receiving.then(|| self.beam.reception.clone())
+        self.flyback.receiving.then(|| self.flyback.reception.clone())
     }
 
     fn end(&mut self) -> Result<(), Fault> {
@@ -1264,7 +1264,7 @@ impl World for Turn<'_> {
         let value = match name {
             "volume" if self.menu.muted => 0,
             // Off in a kernel for tests, until somebody sets it.
-            "baud" => self.beam.baud(&self.menu.settings) as i32,
+            "baud" => self.flyback.baud(&self.menu.settings) as i32,
             _ => (knob.get)(&self.menu.settings),
         };
         Some(Setting { value, min: knob.min, max: knob.max, words: knob.words })
@@ -1276,7 +1276,7 @@ impl World for Turn<'_> {
             return Err(Fault::Other(format!("{name} takes a number from {min} to {max}")));
         }
         let knob = Knob::of(name).ok_or(Fault::NotFound)?;
-        self.beam.tested &= name != "baud";
+        self.flyback.tested &= name != "baud";
         self.menu.change(time::micros(), |s| (knob.set)(s, value));
         if name == "volume" {
             self.menu.muted = false;
@@ -1308,7 +1308,7 @@ impl World for Turn<'_> {
 
     fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
         let all = self.menu.list_modes(self.outputs().0);
-        let now = all.iter().position(|(_, m)| Some(*m) == self.beam.mode);
+        let now = all.iter().position(|(_, m)| Some(*m) == self.flyback.mode);
         (all.into_iter().map(|(name, m)| (name, (100_000_000_000 / m.period_ns().max(1)) as u32)).collect(), now)
     }
 
@@ -1329,12 +1329,12 @@ impl World for Turn<'_> {
         }
         let values = values.try_into().map_err(|_| Fault::NotFound)?;
         let is = self.menu.set_place(mode, is_on, values, now).map_err(Fault::Other)?;
-        self.beam.wishes.push(Wish::Place);
+        self.flyback.wishes.push(Wish::Place);
         Ok(is.to_vec())
     }
 
     fn shows_pc(&self) -> bool {
-        self.beam.shows_pc
+        self.flyback.shows_pc
     }
 
     fn outputs(&self) -> (bool, bool) {
@@ -1358,23 +1358,23 @@ impl World for Turn<'_> {
     }
 
     fn start_tool(&mut self, file: &Arc<Vec<u8>>, begin: &Begin) -> Answer<u32> {
-        self.beam.tools.start(file, begin)
+        self.flyback.tools.start(file, begin)
     }
 
     fn look_at_tool(&mut self, id: u32) -> Option<flyback_home::Look> {
-        self.beam.tools.look(id)
+        self.flyback.tools.look(id)
     }
 
     fn tell_tool(&mut self, id: u32, reply: Reply) {
-        self.beam.tools.reply(id, reply);
+        self.flyback.tools.reply(id, reply);
     }
 
     fn resize_tool(&mut self, id: u32, size: (u16, u16)) {
-        self.beam.tools.resize(id, size);
+        self.flyback.tools.resize(id, size);
     }
 
     fn end_tool(&mut self, id: u32) {
-        self.beam.tools.end(id);
+        self.flyback.tools.end(id);
     }
 
     fn tasks(&self) -> Vec<Task> {
@@ -1388,7 +1388,7 @@ impl World for Turn<'_> {
             let memory = (part == Part::Kernel).then(|| heap::kernel_used() as u64);
             Task { id: None, name: name.to_string(), state: if is_on { "on" } else { "off" }, memory, spent: Some(us), share }
         };
-        self.play.opened().map(game).chain(self.beam.tools.tasks()).chain(spent::PARTS.map(part)).collect()
+        self.play.opened().map(game).chain(self.flyback.tools.tasks()).chain(spent::PARTS.map(part)).collect()
     }
 
     fn now(&self) -> u64 {
@@ -1664,7 +1664,7 @@ impl Test {
                 Poll::Ready(Ok((0..l.len()).filter_map(|i| l.get(i)).map(|g| format!("{} in {}", g.title, g.folder)).collect::<Vec<_>>().join(" | ")))
             }
             // What a scan of so many seconds finds, by kinds.
-            "radio" => crate::bluetooth::look(&w.beam.radio, path.parse().unwrap_or(10)).map(Ok),
+            "radio" => crate::bluetooth::look(&w.flyback.radio, path.parse().unwrap_or(10)).map(Ok),
             // Commands and blocks for reading, commands and blocks for writing, since the start.
             "counts" => Poll::Ready(Ok(format!("{:?}", crate::sd::COUNTS.each_ref().map(|n| n.load(core::sync::atomic::Ordering::Relaxed))))),
             // The next so many starts of the card go wrong, and it has to be started now.

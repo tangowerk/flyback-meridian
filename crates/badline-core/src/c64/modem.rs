@@ -1,7 +1,7 @@
 //! Modem (#77): on the user port (RS-232 at TTL levels as behind a VIC-1011A style
 //! interface: TXD = CIA2 PA2, RXD = PB0 + FLAG) or as a SwiftLink cartridge (6551
 //! ACIA at $DE00 or $DF00, IRQ wired to NMI, double-speed crystal). Its commands and
-//! the pace of its line are those of the modem that all machines of luneo-beam share
+//! the pace of its line are those of the modem that all machines of flyback share
 //! (crates/modem); here is how a C64 reaches it. In place of badline's own one, see
 //! scripts/sync-badline.sh. The network is the host's business: the modem only queues
 //! [`ModemEvent`]s (dial, data, hang up) and takes the host's answers through

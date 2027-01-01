@@ -15,7 +15,7 @@ pub enum Use {
     Files,
 }
 
-/// Somebody else than Beam has made it. All of this is what the author says, but for the sum.
+/// Somebody else than Flyback has made it. All of this is what the author says, but for the sum.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Author {
     pub name: String,
@@ -28,7 +28,7 @@ pub struct Caller {
     /// As its folder is called. A game whose machine has a modem: the system's folder, a slash and its name.
     pub app: String,
     pub title: String,
-    /// `None`: it is one of Beam's.
+    /// `None`: it is one of Flyback's.
     pub by: Option<Author>,
 }
 
@@ -37,7 +37,7 @@ pub struct Caller {
 pub struct Pass {
     pub app: String,
     pub what: Use,
-    /// `None`: of the one that Beam has made, whichever version that is.
+    /// `None`: of the one that Flyback has made, whichever version that is.
     pub sum: Option<Sum>,
     pub may: bool,
 }
@@ -276,7 +276,7 @@ impl Passes {
         Ok(())
     }
 
-    /// Lines `weather yes` for Beam's own, which only ever want the internet, and `notes files yes SUM` for others. `open https flash`
+    /// Lines `weather yes` for Flyback's own, which only ever want the internet, and `notes files yes SUM` for others. `open https flash`
     /// is who opens links: there is no app of this name, and what is said about a tool has four words.
     pub fn read(&mut self, text: &str) {
         self.given.clear();
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!((q.opener("http"), q.opener("https"), q.opener("gopher"), q.opener("files")), (Some("other"), Some("flash"), None, None));
         q.forget_openers();
         assert!(q.changed && q.opener("http").is_none());
-        // An older Beam sees nothing in it.
+        // An older Flyback sees nothing in it.
         q.read("open https flash and more\nopen https\nopen");
         assert!(q.openers.is_empty() && q.given.is_empty());
     }
@@ -419,7 +419,7 @@ mod tests {
         weather.app = "weather".into();
         assert_eq!((ask(&mut p, &ours("weather"), Use::Internet), ask(&mut p, &weather, Use::Internet), ask(&mut p, &by(1), Use::Internet)), (May::Yes, May::Waits, May::Waits));
         assert!(!p.asks.as_ref().unwrap().is_new);
-        // Beam's own one keeps what it has.
+        // Flyback's own one keeps what it has.
         p.enter(&weather);
         p.ask(Use::Internet, true, 0, 0);
         p.told = Some(Some(false));

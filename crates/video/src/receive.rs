@@ -1,7 +1,7 @@
 //! From the device into a file, as it is: what comes too slowly here would be missing there.
 
 use crate::{Result, is_stopped, script::{self, Line}, stream::HEAD};
-use flyback_mcp::link::Beam;
+use flyback_mcp::link::Flyback;
 use flyback_record::{Answer, Ask, CHALLENGE, Event, HELLO, NAME, Opener, SECRET, hello, take};
 use std::fs::File;
 use std::io::{BufWriter, ErrorKind, Read, Write};
@@ -50,9 +50,9 @@ fn try_connect(host: &str, port: u16, secret: &[u8; SECRET]) -> std::io::Result<
 }
 
 /// Until the time is over, the script is, or somebody presses Ctrl+C.
-pub fn receive(beam: Beam, path: &Path, ask: Ask, most: Option<Duration>, script: Option<Vec<Line>>, port: u16) -> Result<()> {
-    let host = beam.host()?;
-    let answer = beam.subsystem(NAME, &ask.write(), Duration::from_secs(20))?;
+pub fn receive(flyback: Flyback, path: &Path, ask: Ask, most: Option<Duration>, script: Option<Vec<Line>>, port: u16) -> Result<()> {
+    let host = flyback.host()?;
+    let answer = flyback.subsystem(NAME, &ask.write(), Duration::from_secs(20))?;
     let (at, secret) = match Answer::read(&answer) {
         Some(Answer::Ready(at, secret)) => (at, secret),
         Some(Answer::No(why)) => return Err(why),
@@ -73,7 +73,7 @@ pub fn receive(beam: Beam, path: &Path, ask: Ask, most: Option<Duration>, script
 
     let (tell, told) = channel();
     if let Some(script) = script {
-        std::thread::spawn(move || tell.send(script::play(beam, &script)));
+        std::thread::spawn(move || tell.send(script::play(flyback, &script)));
     } else {
         // Never says anything.
         std::mem::forget(tell);

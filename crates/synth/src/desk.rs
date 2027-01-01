@@ -3,7 +3,7 @@
 use crate::{Event, Manner, RATE, Tick, Voice, event::Playing, tick::Ticking};
 use alloc::boxed::Box;
 
-/// How loud Beam itself is, apart from the volume of everything.
+/// How loud Flyback itself is, apart from the volume of everything.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Level {
     Off,
@@ -29,7 +29,7 @@ const AGAIN: u32 = 2 * RATE;
 const PAUSE: u32 = RATE / 4;
 
 /// What a trial of the terminal says.
-const TRIAL: &[u8] = b"READY. BEAM 0 1 2 3";
+const TRIAL: &[u8] = b"READY. FLYBACK 0 1 2 3";
 
 pub struct Desk {
     pub level: Level,

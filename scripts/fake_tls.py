@@ -18,7 +18,7 @@ def pem(kind, der):
 
 def context(usual="good"):
     """It shows a chain by the name it is asked for: `expired.w.example` gets expired.der, all without a chain of their own get `usual`. good.der is for a.example, *.w.example
-    and 10.0.2.2, which is this computer for a Beam in QEMU."""
+    and 10.0.2.2, which is this computer for a Flyback in QEMU."""
     def one(name):
         chain, data = (CHAINS / f"{name}.der").read_bytes(), pem("PRIVATE KEY", (CHAINS / "leaf.key").read_bytes())
         while chain:

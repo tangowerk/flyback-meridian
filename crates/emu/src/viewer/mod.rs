@@ -1,4 +1,4 @@
-//! Beam's picture viewer: the pictures of a folder, one after the other, each in the mode of the TV set that suits it best.
+//! Flyback's picture viewer: the pictures of a folder, one after the other, each in the mode of the TV set that suits it best.
 //!
 //! | keys | pad, remote | |
 //! |---|---|---|

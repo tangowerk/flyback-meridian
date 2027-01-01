@@ -25,7 +25,7 @@ pub struct Room {
     pub about: bool,
 }
 
-/// What of Beam runs here, and on what.
+/// What of Flyback runs here, and on what.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Make {
     /// Of this release, for people.
@@ -185,13 +185,13 @@ pub struct Media {
     pub volumes: Vec<Volume>,
 }
 
-/// Where Beam's games, states and the like are. The names are those of folders in `/usb`.
+/// Where Flyback's games, states and the like are. The names are those of folders in `/usb`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Where {
     Card,
     /// It was chosen and may still come.
     Looks(String),
-    /// It wasn't there when Beam started: this time it is the card. True: it is there now.
+    /// It wasn't there when Flyback started: this time it is the card. True: it is there now.
     Missed(String, bool),
     Disk(String),
     /// It was pulled out: nothing can be saved.
@@ -209,7 +209,7 @@ pub struct Format {
 pub enum Divide {
     Fat32,
     Exfat,
-    /// A small partition with FAT32 that Beam can start from, and the rest with exFAT, which gets the name.
+    /// A small partition with FAT32 that Flyback can start from, and the rest with exFAT, which gets the name.
     System,
 }
 
@@ -271,7 +271,7 @@ pub trait World {
     fn replace(&mut self, from: &str, to: &str) -> Answer<()>;
     /// Of what `path` lies on. On a large card it takes a while until that is counted; nobody waits for it.
     fn room(&mut self, path: &str) -> Answer<Room>;
-    /// Whether a program may write so many bytes there. `Fault::Full`: the card has only what Beam needs itself.
+    /// Whether a program may write so many bytes there. `Fault::Full`: the card has only what Flyback needs itself.
     fn leaves_room(&mut self, _path: &str, _len: usize) -> Answer<()> {
         Poll::Ready(Ok(()))
     }
@@ -284,7 +284,7 @@ pub trait World {
     fn settle(&mut self, _path: &str) -> Answer<()> {
         Poll::Ready(Ok(()))
     }
-    /// Whether that is so for all of the card, with what Beam itself has still to write there: states, settings and lists.
+    /// Whether that is so for all of the card, with what Flyback itself has still to write there: states, settings and lists.
     fn sync(&mut self) -> Answer<()> {
         self.settle("/")
     }
@@ -371,11 +371,11 @@ pub trait World {
     fn fit(&mut self, _disk: &str, _name: &str) -> Answer<()> {
         Poll::Ready(Err(Fault::NotFound))
     }
-    /// The other volumes on the same disk as this one in `/usb`, and whether Beam was started from that disk; what it was started from isn't among them.
+    /// The other volumes on the same disk as this one in `/usb`, and whether Flyback was started from that disk; what it was started from isn't among them.
     fn beside(&self, _name: &str) -> (Vec<String>, bool) {
         (Vec::new(), false)
     }
-    /// Beam was started from a USB disk, which has the place of the card.
+    /// Flyback was started from a USB disk, which has the place of the card.
     fn is_from_usb(&self) -> bool {
         false
     }
@@ -467,7 +467,7 @@ pub trait World {
     /// Nobody will ask for it any more, whether it is over or not.
     fn end_tool(&mut self, _id: u32) {}
 
-    /// The file of a helper of Beam, and whether it is one that Beam knows (`sum`: SHA-256 of all of it).
+    /// The file of a helper of Flyback, and whether it is one that Flyback knows (`sum`: SHA-256 of all of it).
     fn helper(&mut self, _name: &str) -> Answer<Option<String>> {
         Poll::Ready(Ok(None))
     }

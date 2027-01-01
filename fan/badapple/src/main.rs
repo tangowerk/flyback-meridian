@@ -1,4 +1,4 @@
-//! The play as an app for Beam. Space pauses, left and right go from scene to scene, Escape ends it; at its end it begins again.
+//! The play as an app for Flyback. Space pauses, left and right go from scene to scene, Escape ends it; at its end it begins again.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 extern crate alloc;
@@ -7,7 +7,7 @@ use alloc::{format, string::String, vec::Vec};
 
 use badapple::play::{LENGTH, Play, scenes};
 use badapple::score::Band;
-use flyback_app::{App, Beam, Crew, Input, Job, Pad, Size, Start};
+use flyback_app::{App, Flyback, Crew, Input, Job, Pad, Size, Start};
 use flyback_shadow::Hands;
 
 const SIZES: [Size; 2] = [Size::LARGE, Size { width: 720, height: 480, clock: 60, ticks: 1 }];
@@ -72,10 +72,10 @@ impl Shadows {
 }
 
 impl App for Shadows {
-    fn start(start: &Start, beam: &mut Beam) -> Result<Self, String> {
+    fn start(start: &Start, flyback: &mut Flyback) -> Result<Self, String> {
         let size = SIZES[start.option(0).min(1)];
         // Nobody listens: it still needs a rate to count with.
-        let band = Band::new(if beam.rate() == 0 { 48_000 } else { beam.rate() });
+        let band = Band::new(if flyback.rate() == 0 { 48_000 } else { flyback.rate() });
         Ok(Self {
             size, play: Play::new(size.width, size.height), band, pictures: 0, all: 0, is_paused: false, held: [false; 3], took: scenes().iter().map(|_| Default::default()).collect(),
         })
@@ -89,11 +89,11 @@ impl App for Shadows {
         Some(if self.size.clock == 60 { "480i60" } else { "576i50" })
     }
 
-    fn run(&mut self, input: &Input, beam: &mut Beam) {
+    fn run(&mut self, input: &Input, flyback: &mut Flyback) {
         if input.keys.has(ESCAPE) {
             // A game goes on where it was, the next time. A play begins.
             self.go_to(0.0);
-            return beam.leave();
+            return flyback.leave();
         }
         let pad = |button| input.pads.iter().any(|p| p.has(button));
         let held = [input.keys.has(SPACE) || input.keys.has(ENTER) || pad(Pad::FIRE) || pad(Pad::START), input.keys.has(LEFT) || pad(Pad::LEFT), input.keys.has(RIGHT) || pad(Pad::RIGHT)];
@@ -110,24 +110,24 @@ impl App for Shadows {
         if on {
             self.go_to(all.iter().find(|s| s.0 > now).map_or(0.0, |s| s.0));
         }
-        let samples = beam.samples(self.size, self.all);
+        let samples = flyback.samples(self.size, self.all);
         self.all += 1;
         if self.is_paused && !back && !on {
-            let sound = beam.sound();
+            let sound = flyback.sound();
             sound.resize(sound.len() + samples, [0; 2]);
             return;
         }
         if self.seconds() >= LENGTH {
             self.go_to(0.0);
         }
-        let begun = beam.micros();
+        let begun = flyback.micros();
         self.play.go(self.seconds());
-        let moved = beam.micros();
-        beam.sound().extend((0..samples).map(|_| self.band.sample()));
+        let moved = flyback.micros();
+        flyback.sound().extend((0..samples).map(|_| self.band.sample()));
         self.pictures += 1;
         let took = &mut self.took[self.play.number_of_scene()];
         took[0].add(moved - begun);
-        took[1].add(beam.micros() - moved);
+        took[1].add(flyback.micros() - moved);
     }
 
     fn draw(&mut self, picture: &mut [u32], crew: &dyn Crew) {
@@ -140,10 +140,10 @@ impl App for Shadows {
         [&self.seconds().to_le_bytes()[..], &flyback_app::micros().to_le_bytes(), env!("CARGO_PKG_VERSION").as_bytes()].concat()
     }
 
-    fn restore(&mut self, kept: &[u8], beam: &mut Beam) -> Result<(), ()> {
+    fn restore(&mut self, kept: &[u8], flyback: &mut Flyback) -> Result<(), ()> {
         // It goes on for whoever looked at something else in between. After a restart, or in another version, a play begins.
         if let Some((seconds, rest)) = kept.split_first_chunk() && let Some((when, version)) = rest.split_first_chunk() {
-            let (seconds, away) = (f32::from_le_bytes(*seconds), beam.micros().checked_sub(u64::from_le_bytes(*when)));
+            let (seconds, away) = (f32::from_le_bytes(*seconds), flyback.micros().checked_sub(u64::from_le_bytes(*when)));
             if version == env!("CARGO_PKG_VERSION").as_bytes() && away.is_some_and(|a| a < LATER) && (0.0..LENGTH).contains(&seconds) {
                 self.go_to(seconds);
             }

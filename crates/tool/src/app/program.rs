@@ -1,4 +1,4 @@
-//! Programs for Beam's shell (docs/tools.md), in C or Rust: static programs for 64 bit ARM as Linux has them. A C compiler that is there already does the
+//! Programs for Flyback's shell (docs/tools.md), in C or Rust: static programs for 64 bit ARM as Linux has them. A C compiler that is there already does the
 //! work; here is what it has to be told, and a small curses.
 
 use super::Result;
@@ -40,7 +40,7 @@ pub fn new(folder: &Path, rust: bool) -> Result<()> {
         fs::create_dir_all(file.parent().unwrap_or(folder))?;
         fs::write(file, text)?;
     }
-    println!("{0} is there. Make the program for Beam:  {1} build {0}", folder.display(), me());
+    println!("{0} is there. Make the program for Flyback:  {1} build {0}", folder.display(), me());
     Ok(())
 }
 
@@ -77,26 +77,26 @@ pub fn build(folder: &Path, out: Option<PathBuf>) -> Result<()> {
         cc(args)?;
     }
     check(&out)?;
-    println!("Bring it to Beam:  scp {} beam:/home/bin/", out.display());
+    println!("Bring it to Flyback:  scp {} beam:/home/bin/", out.display());
     Ok(())
 }
 
-/// What Beam would say to this file.
+/// What Flyback would say to this file.
 pub fn check(file: &Path) -> Result<()> {
     let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     flyback_process::check(&bytes).map_err(|why| format!("{}: {why}", file.display()))?;
-    println!("{}: a program for Beam's shell, {} KB", file.display(), bytes.len().div_ceil(1024));
+    println!("{}: a program for Flyback's shell, {} KB", file.display(), bytes.len().div_ceil(1024));
     Ok(())
 }
 
 fn rust(folder: &Path, out: &Path) -> Result<()> {
     let libraries = Command::new("rustc").current_dir(folder).args(["--print", "target-libdir", "--target", RUST]).output().map_err(|_| "Rust isn't installed: https://rustup.rs")?;
     if !Path::new(String::from_utf8_lossy(&libraries.stdout).trim()).is_dir() {
-        return Err(format!("Rust can't build for Beam yet:  rustup target add {RUST}").into());
+        return Err(format!("Rust can't build for Flyback yet:  rustup target add {RUST}").into());
     }
     let meta = super::pack::metadata(folder)?;
     let target = PathBuf::from(meta["target_directory"].as_str().ok_or("cargo doesn't say where it builds")?);
-    // Rust links nothing that can be anywhere for this target, so it goes where Beam has its programs.
+    // Rust links nothing that can be anywhere for this target, so it goes where Flyback has its programs.
     let mut flags = vec!["-Clinker=rust-lld".to_string(), "-Clink-self-contained=yes".into(), "-Ctarget-feature=+crt-static".into(), "-Crelocation-model=static".into()];
     let place = flyback_process::PLACE;
     // The second one nobody reads, but it is looked for within 4 GB of the program.
@@ -160,7 +160,7 @@ fn kit() -> Result<PathBuf> {
     Ok(folder)
 }
 
-/// A C compiler for programs that run on Beam, with the words of every other one: `make CC="flyback app cc"`.
+/// A C compiler for programs that run on Flyback, with the words of every other one: `make CC="flyback app cc"`.
 pub fn cc(args: Vec<OsString>) -> Result<()> {
     let (kind, words) = compiler()?;
     let kit = kit()?;

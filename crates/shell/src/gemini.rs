@@ -113,7 +113,7 @@ pub async fn travel(ctx: &Ctx, mut a: Address, mut from: Option<bool>, mut board
                 a = join(&a, &head.meta).filter(|a| a.gemini).ok_or_else(|| cable.says(&format!("it leads to {}, and that isn't in Gemini", head.meta)))?;
                 from = Some(outside);
             }
-            (6, _) => return Err(cable.says("it wants a certificate of yours, and Beam has none")),
+            (6, _) => return Err(cable.says("it wants a certificate of yours, and Flyback has none")),
             _ => return Err(cable.says(&format!("{} {}", head.code, head.meta))),
         }
     }

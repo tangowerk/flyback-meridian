@@ -1,4 +1,4 @@
-//! What a program on a PC and Beam say to each other to control it: the subsystem `control` of an SSH connection. The PC asks, Beam answers
+//! What a program on a PC and Flyback say to each other to control it: the subsystem `control` of an SSH connection. The PC asks, Flyback answers
 //! in the same order. Everything is a length (u32, without itself), a kind and its fields; numbers have their lowest byte first.
 //!
 //! `crates/remote` answers, `crates/mcp` asks. Plain computation on both sides.

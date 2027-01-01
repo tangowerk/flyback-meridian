@@ -77,7 +77,7 @@ fn a_person_says_once_who_opens_links() {
     d.press(ENTER);
     d.settle();
     assert_eq!(d.world.started, ["/apps/rival https://example.org/a?b=1#c"]);
-    // From now on nobody asks, and Beam still has gopher itself.
+    // From now on nobody asks, and Flyback still has gopher itself.
     assert_eq!(d.world.door.passes.openers, [("https".into(), "rival".into())]);
     assert!(d.world.door.passes.changed);
     assert_eq!(begun(&mut d, "open HTTPS://example.org").0, ["/apps/rival HTTPS://example.org"]);
@@ -111,7 +111,7 @@ fn a_person_says_once_who_opens_links() {
 #[test]
 fn nobody_takes_links_by_itself() {
     let mut d = desk();
-    // Beam's own keeps its links until somebody says otherwise.
+    // Flyback's own keeps its links until somebody says otherwise.
     let (started, said) = begun(&mut d, "open gopher://example.org");
     assert!(started.is_empty() && !said.contains("Shall"), "{said}");
     let mut d = desk();

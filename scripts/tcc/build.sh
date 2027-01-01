@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# A C compiler for Beam's shell: TinyCC, with musl as its library and the small curses. Makes the folder target/tcc/card:
+# A C compiler for Flyback's shell: TinyCC, with musl as its library and the small curses. Makes the folder target/tcc/card:
 #   home/bin/tcc             the compiler
-#   home/tools/tcc           what it reads: its own folder on Beam, so it needs no question for that
+#   home/tools/tcc           what it reads: its own folder on Flyback, so it needs no question for that
 # and target/tcc/tinycc-source.tar.gz, all that it is made of, as its licence wants it: whoever passes the compiler on passes that on, too.
-# The card image has both programs (scripts/programs-c.sh). For another card: scp -r target/tcc/card/home beam:/, then on Beam: tcc hello.c -o hello; ./hello
+# The card image has both programs (scripts/programs-c.sh). For another card: scp -r target/tcc/card/home beam:/, then on Flyback: tcc hello.c -o hello; ./hello
 #
 # TinyCC is under the LGPL-2.1-or-later, musl under the MIT licence; nothing of either is in this repository. Their texts go into the folder.
 # Needs git, curl, a C compiler for this PC and qemu-aarch64; what builds for ARM is fetched (scripts/zig.sh).
@@ -59,8 +59,8 @@ cp "$musl"/lib/{crt1.o,crti.o,crtn.o,libc.a} "$own/lib/"
 cp "$work/src/COPYING" "$own/licences/tcc.txt"
 cp "$musl/COPYRIGHT" "$own/licences/musl.txt"
 cat > "$own/licences/source.txt" <<END
-tcc is TinyCC, commit $commit, with small changes for Beam. It is free software under the GNU Lesser General Public
-License, version 2.1 or later: tcc.txt. Its source with these changes is beside each release of luneo-beam as tinycc-source.tar.gz:
+tcc is TinyCC, commit $commit, with small changes for Flyback. It is free software under the GNU Lesser General Public
+License, version 2.1 or later: tcc.txt. Its source with these changes is beside each release of flyback as tinycc-source.tar.gz:
 https://github.com/tangowerk/luneo-beam/releases
 The C library in lib and most of include is musl $musl_version, unchanged: musl.txt.
 END
@@ -103,7 +103,7 @@ mkdir -p "$work/source/tinycc-for-flyback"
 git -C "$work/src" archive --format=tar --prefix=tinycc-for-flyback/tinycc/ "$commit" | tar -xf - -C "$work/source"
 cp scripts/tcc/flyback.patch scripts/tcc/build.sh scripts/tcc/atomic.c "$work/source/tinycc-for-flyback/"
 cat > "$work/source/tinycc-for-flyback/README.txt" <<END
-The source of the C compiler tcc on the card image of luneo-beam: TinyCC, $from,
+The source of the C compiler tcc on the card image of flyback: TinyCC, $from,
 commit $commit, under the LGPL-2.1-or-later (tinycc/COPYING).
 flyback.patch is what is changed in it, atomic.c is there instead of tinycc/lib/atomic.S, build.sh how it was built: scripts/tcc/build.sh in https://github.com/tangowerk/luneo-beam,
 where it finds what else it needs. The C library beside it on the card is musl $musl_version (MIT), https://musl.libc.org, unchanged.

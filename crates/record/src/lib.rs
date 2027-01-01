@@ -1,4 +1,4 @@
-//! What luneo-beam shows and plays on its way to a PC that records it (docs/record.md). The subsystem `record` of an SSH connection hands
+//! What flyback shows and plays on its way to a PC that records it (docs/record.md). The subsystem `record` of an SSH connection hands
 //! out a key, and a TCP connection of its own carries the stream, sealed with it: SSH as it is here is too slow for so much.
 //!
 //! The stream is a row of events, each a length (u32, without itself), a kind and its fields; numbers have their lowest byte first.

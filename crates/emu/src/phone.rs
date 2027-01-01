@@ -16,7 +16,7 @@ const MOST_OUT: usize = 32 << 10;
 /// The machine's sound.
 const RATE: u32 = 48_000;
 
-/// What Beam says of a number that leads nowhere.
+/// What Flyback says of a number that leads nowhere.
 pub const WRONG_NUMBER: &str = "there is no such number";
 
 #[derive(Clone, Debug, Default, PartialEq)]

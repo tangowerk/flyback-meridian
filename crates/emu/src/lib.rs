@@ -1,4 +1,4 @@
-//! All guests behind one interface, the emulators and Beam's own apps: load a game, run it picture by picture, keep and take back its state. Plain
+//! All guests behind one interface, the emulators and Flyback's own apps: load a game, run it picture by picture, keep and take back its state. Plain
 //! computation: no clock, no files, the same input always gives the same picture and sound, on the PC and on the Pi.
 //!
 //! ```
@@ -30,7 +30,7 @@
 //!
 //! On the Pi a guest sees only its own memory, constants and what it is told: nothing here may have a `static` that changes.
 //!
-//! An app of Beam's own is a system like the others, with `app` in its entry: it is stopped, kept, taken back and ended in the same way. What
+//! An app of Flyback's own is a system like the others, with `app` in its entry: it is stopped, kept, taken back and ended in the same way. What
 //! an emulator doesn't need is at the end of [`Machine`]: files of its folder ([`Machine::wants`]), a mode of its
 //! choice ([`Machine::screen`]) and options that are changed within ([`Machine::option`]). One that wants to call into the network is in
 //! `System::may_call`.
@@ -157,8 +157,8 @@ impl fmt::Display for Error {
             Error::Game(why) => f.write_str(why),
             Error::Changes => f.write_str("the changes on disk don't fit the game"),
             Error::State => f.write_str("the state doesn't fit the game"),
-            Error::OlderState => f.write_str("saved by an older version of Beam"),
-            Error::NewerState => f.write_str("saved by a newer version of Beam"),
+            Error::OlderState => f.write_str("saved by an older version of Flyback"),
+            Error::NewerState => f.write_str("saved by a newer version of Flyback"),
         }
     }
 }

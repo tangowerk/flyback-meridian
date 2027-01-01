@@ -1,6 +1,6 @@
 # Text adventures
 
-Beam plays story files for the Z-machine: the adventures of Infocom, and the many that people have written for it since. Zork I, II and III are on the card image. Their owner has published them under the MIT license; the files are from
+Flyback plays story files for the Z-machine: the adventures of Infocom, and the many that people have written for it since. Zork I, II and III are on the card image. Their owner has published them under the MIT license; the files are from
 [github.com/historicalsource](https://github.com/historicalsource).
 
 ```

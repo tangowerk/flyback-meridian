@@ -88,7 +88,7 @@ impl Button {
         })
     }
 
-    /// A key that goes down with the one with the window: `Hotkeys` says which are Beam's. The others of those go through the time of a game.
+    /// A key that goes down with the one with the window: `Hotkeys` says which are Flyback's. The others of those go through the time of a game.
     pub fn with_super(usage: u8) -> Option<Self> {
         match usage {
             // Tab, Escape, space, F1, F10

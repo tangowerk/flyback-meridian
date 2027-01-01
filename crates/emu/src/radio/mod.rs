@@ -24,7 +24,7 @@ const SETTLED: u16 = 150;
 /// As many as the notes have room for, with long names, and so many stations come from a search.
 const FAVOURITES: usize = 60;
 const FOUND: usize = 80;
-/// Questions in a minute: some of the calls that Beam allows are for the station.
+/// Questions in a minute: some of the calls that Flyback allows are for the station.
 const CALLS: usize = 16;
 /// So often in vain, and it was never heard: then it is given up.
 const TRIES: u8 = 3;

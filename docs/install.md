@@ -21,17 +21,17 @@ This deletes everything on the card. [Formatting a card yourself](storage.md#the
 
 With a SCART adapter on its pins the Pi begins with 576i50 for the TV set, without one with 480p60 on the HDMI port next to USB-C. If the picture stays dark, or for an adapter that isn't found: [One output](screen.md#one-output).
 
-`config.txt` on the card is the Raspberry Pi's own file. These lines in it are comments for the Raspberry Pi and settings for Beam:
+`config.txt` on the card is the Raspberry Pi's own file. These lines in it are comments for the Raspberry Pi and settings for Flyback:
 
 | Line | |
 |---|---|
 | `# output crt`, `# output hdmi` | the output, whatever is on the pins |
 | `# start 480i60` | begins with this mode: for a TV set that only takes 60 Hz |
-| `# name beam-two` | the name in the network. Without it it is `luneo-beam`, so two of them in one network need one. `hostname NAME` in the shell sets one, too, and that one goes first |
+| `# name beam-two` | the name in the network. Without it it is `flyback`, so two of them in one network need one. `hostname NAME` in the shell sets one, too, and that one goes first |
 | `# receive` | nothing but a [screen for a PC](from-a-pc.md): shows pictures from the network without being asked |
 
-How fast the processor runs is in the menu *Beam* under *System...*, *Processor*: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
-Beam writes that line itself and tries it for a minute first; whoever sets the clock or the voltage by hand is left alone.
+How fast the processor runs is in the menu *Flyback* under *System...*, *Processor*: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
+Flyback writes that line itself and tries it for a minute first; whoever sets the clock or the voltage by hand is left alone.
 
 ## The first start
 

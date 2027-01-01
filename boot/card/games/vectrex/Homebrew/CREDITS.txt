@@ -1,5 +1,5 @@
 Free games and demos for the Vectrex. They are the work of the people named
-here, unchanged; luneo-beam only passes them on. The texts of the licences are
+here, unchanged; flyback only passes them on. The texts of the licences are
 in the folder Licences. The console's own ROM, which all of them need, isn't
 here: see /roms/vectrex/README.txt.
 
@@ -7,7 +7,7 @@ E-SRG.bin
   E-SRG 1.1.1, by John Emmer, 2026
   GPL-3.0-or-later (GPL-3.0.txt), without any warranty
   https://github.com/emmulator/vectrex-e-srg
-  Its source: e-srg-source.tar.gz beside each release of luneo-beam,
+  Its source: e-srg-source.tar.gz beside each release of flyback,
   https://github.com/tangowerk/luneo-beam/releases
   Built with Peer Johannsen's PeerC and Malban's VIDE.
 

@@ -1,6 +1,6 @@
 //! Rectangles and letters, for apps that don't need more.
 
-/// The font of Beam's start screen: ASCII by Daniel Hepper (github.com/dhepper/font8x8, public domain), the rest and some corrections are ours.
+/// The font of Flyback's start screen: ASCII by Daniel Hepper (github.com/dhepper/font8x8, public domain), the rest and some corrections are ours.
 /// Eight lines a letter, the left dot in the lowest bit.
 static LETTERS: &[u8; (95 + MORE.len()) * 8] = include_bytes!("letters.bin");
 /// Behind ASCII. The first one stands for all that isn't here.

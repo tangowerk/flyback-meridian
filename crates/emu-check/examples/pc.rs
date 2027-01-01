@@ -1,4 +1,4 @@
-//! A PC as Beam has it, with the image of a hard disk (which stays as it is): what would be on the TV set.
+//! A PC as Flyback has it, with the image of a hard disk (which stays as it is): what would be on the TV set.
 //!
 //! `pc IMAGE [do ...]`; one after the other: `@N` wait N pictures, `=text` type it (`~` is Enter), `+XX` press the key with this USB usage, `mX,Y` move the mouse so far and click,
 //! `!file.ppm` write the picture, `wfile.wav` write the sound since the last one, `s` go on from a state in a new machine, `?` tell signal, times and size of a state.

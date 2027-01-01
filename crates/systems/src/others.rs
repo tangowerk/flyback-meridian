@@ -1,4 +1,4 @@
-//! Apps that aren't Beam's: whoever writes one puts what there is to say about it into its file (`flyback_package::about`), and from then on it is a
+//! Apps that aren't Flyback's: whoever writes one puts what there is to say about it into its file (`flyback_package::about`), and from then on it is a
 //! [`System`] like all others, until the next start. It has one of a few places, by its name.
 //!
 //! What it is allowed to do doesn't hang on this: its author has written all of it. `flyback_package::trust` says whose a program is.
@@ -37,9 +37,9 @@ pub struct Other {
 pub enum Why {
     /// It can't be read, or somebody has damaged it.
     Unclear,
-    /// For a Beam that knows more.
+    /// For a Flyback that knows more.
     Newer,
-    /// The name is one of Beam's, or looks like it.
+    /// The name is one of Flyback's, or looks like it.
     Taken,
     /// There is no place left.
     Full,

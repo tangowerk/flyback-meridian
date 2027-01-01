@@ -1,6 +1,6 @@
 [package]
 name = "flyback-storage"
-description = "USB sticks, disks and card readers for the luneo-beam receiver, without any hardware"
+description = "USB sticks, disks and card readers for the flyback receiver, without any hardware"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

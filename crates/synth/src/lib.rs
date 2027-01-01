@@ -1,4 +1,4 @@
-//! What Beam itself sounds like: short signals for events, the ticks of an old terminal, and whatever longer brings its own `Voice`. All of it is
+//! What Flyback itself sounds like: short signals for events, the ticks of an old terminal, and whatever longer brings its own `Voice`. All of it is
 //! computed, sample by sample, there is no recording. `Desk` is where it comes together, and what goes to the output.
 #![no_std]
 #![forbid(unsafe_code)]

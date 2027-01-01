@@ -1,6 +1,6 @@
-# Videos of what Beam shows and plays: flyback record
+# Videos of what Flyback shows and plays: flyback record
 
-`flyback record` runs on a PC, takes every picture and every sample of a luneo-beam in the network, and makes a video of them: from the first picture after the start over shell, menu and games, through all changes of the mode.
+`flyback record` runs on a PC, takes every picture and every sample of a flyback in the network, and makes a video of them: from the first picture after the start over shell, menu and games, through all changes of the mode.
 Nothing is filmed or guessed: the device sends the pixels it shows, and the samples that go to its jack.
 
 ## Use

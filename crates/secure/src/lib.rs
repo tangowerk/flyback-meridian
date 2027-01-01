@@ -82,9 +82,9 @@ pub enum Why {
     Expired,
     NotYet,
     WrongName,
-    /// Nobody whom Beam knows has signed it.
+    /// Nobody whom Flyback knows has signed it.
     Unknown,
-    /// Signed with something that can be forged today, or that Beam doesn't know.
+    /// Signed with something that can be forged today, or that Flyback doesn't know.
     Weak,
     /// Anything else that is wrong with it.
     Certificate,
@@ -243,7 +243,7 @@ impl<'a> Answer<'a> {
 /// An answer that is none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wrong {
-    /// The helper's file is from another Beam.
+    /// The helper's file is from another Flyback.
     Version,
     Damaged,
 }

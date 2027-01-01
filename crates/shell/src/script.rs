@@ -1429,7 +1429,7 @@ async fn is_true(env: &Env, words: &[&str]) -> Res<bool> {
     }
 }
 
-/// `name = value`: Beam's way to change a setting or a value of a guest.
+/// `name = value`: Flyback's way to change a setting or a value of a guest.
 async fn value(env: &Env, all: &[syntax::Word]) -> Res<Option<Flow>> {
     let (name, start) = match all {
         [name, sign, ..] if bare(sign).is_some_and(|s| s.starts_with('=') && !s.starts_with("==")) => {

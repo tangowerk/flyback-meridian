@@ -1,4 +1,4 @@
-//! Whose a program is. *Beam's is only one that Beam knows by its name and its SHA-256*: a kernel brings the sums of the apps that were built with it,
+//! Whose a program is. *Flyback's is only one that Flyback knows by its name and its SHA-256*: a kernel brings the sums of the apps that were built with it,
 //! and notes those that a signed update has brought. All others are by others, whatever they are called: they see their own folder, and a person says
 //! what else.
 //!

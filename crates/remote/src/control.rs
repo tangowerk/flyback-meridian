@@ -1,4 +1,4 @@
-//! Beam's side of the subsystem `control`: a program on a PC sees the screen, presses keys and moves the mouse, as a person here would. Whoever
+//! Flyback's side of the subsystem `control`: a program on a PC sees the screen, presses keys and moves the mouse, as a person here would. Whoever
 //! is at the TV set goes first. Every turn does a small piece: a picture is packed over many of them.
 
 use alloc::{boxed::Box, string::{String, ToString}, sync::Arc, vec::Vec};

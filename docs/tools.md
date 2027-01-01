@@ -1,12 +1,12 @@
-# Write a program for Beam's shell
+# Write a program for Flyback's shell
 
-Beam's [shell](shell.md) runs programs of your own, in C, Rust or whatever else makes programs for 64 bit ARM. Such a program gets words, reads and writes, and ends with a number, as on
+Flyback's [shell](shell.md) runs programs of your own, in C, Rust or whatever else makes programs for 64 bit ARM. Such a program gets words, reads and writes, and ends with a number, as on
 every Unix, so it works in pipes, redirections and scripts like a command of the shell. For something with pictures and sound that fills the TV set there are [apps](apps.md).
 
 ## Hello in five minutes
 
 You need a PC with Linux, a C compiler for ARM, and `flyback`, the program in `flyback-tools-x86_64-linux.tar.gz` of the
-[release](https://github.com/tangowerk/luneo-beam/releases) (or `cargo run -p flyback-tool --` in Beam's repository). The compiler is one package:
+[release](https://github.com/tangowerk/luneo-beam/releases) (or `cargo run -p flyback-tool --` in Flyback's repository). The compiler is one package:
 [zig](https://ziglang.org/download/), which has a complete C compiler in it, or `gcc-aarch64-linux-gnu` (Debian, Ubuntu), `aarch64-linux-gnu-gcc` (Arch).
 
 ```sh
@@ -15,7 +15,7 @@ flyback app build hello         # hello/hello, the program
 scp hello/hello beam:/home/bin/ # or put the card into the PC
 ```
 
-On Beam:
+On Flyback:
 
 ```sh
 hello Kim
@@ -27,7 +27,7 @@ If `qemu-aarch64` is there (package `qemu-user`), `qemu-aarch64 hello/hello Kim`
 `flyback app new --rust hello` makes the same in Rust, with all of its standard library but threads and the network; once before it: `rustup target add aarch64-unknown-linux-musl`.
 
 `flyback app build FOLDER` compiles all `.c` files of the folder. What else the compiler is to be told stands in `flags.txt`. A larger project with a makefile of its own takes
-`flyback app cc` for its compiler: `make CC="flyback app cc"`. It takes the words of every other one and adds what Beam needs. `FLYBACK_CC` names another compiler (until 0.2.0 that was `BEAM_CC`, which still
+`flyback app cc` for its compiler: `make CC="flyback app cc"`. It takes the words of every other one and adds what Flyback needs. `FLYBACK_CC` names another compiler (until 0.2.0 that was `BEAM_CC`, which still
 counts). Without `flyback` it is
 
 ```sh
@@ -40,8 +40,8 @@ and [Rogue](../vendor/rogue), a game of 1980 with 30 files, which is on the card
 
 ## What it is
 
-A static program for Linux on ARM64: Beam answers the calls that such a program makes to its system, as far as they make sense here. So the C library is a proven one,
-musl with zig, glibc with gcc, and the same file runs on a Raspberry Pi with Linux. Your program is under a licence of your choice: it links nothing of Beam (the small curses is MIT-0).
+A static program for Linux on ARM64: Flyback answers the calls that such a program makes to its system, as far as they make sense here. So the C library is a proven one,
+musl with zig, glibc with gcc, and the same file runs on a Raspberry Pi with Linux. Your program is under a licence of your choice: it links nothing of Flyback (the small curses is MIT-0).
 
 | There is | There isn't |
 |---|---|
@@ -53,12 +53,12 @@ musl with zig, glibc with gcc, and the same file runs on a Raspberry Pi with Lin
 | calls to other computers, by [names of files](#the-network) | `socket`, `getaddrinfo` |
 | `tcsetattr`, `poll` and `select` on the keyboard, the size of the screen | shared libraries |
 
-A call that Beam doesn't know fails with `ENOSYS`.
+A call that Flyback doesn't know fails with `ENOSYS`.
 
 - **Memory.** All programs that run at one time share 80 MB, at most eight of them. On a Pi with 1 GB they and a [recording](record.md) can't be at once.
 - **Files** are kept in memory while they are open, up to 16 MB of them, and come to the card with `fclose` or at the end: either all of the new file or the old one, also if somebody pulls the plug.
   Larger ones are read and written in pieces, in order.
-- The last 16 MB of the card stay free for Beam: before that writing fails with `ENOSPC`, "the card is full".
+- The last 16 MB of the card stay free for Flyback: before that writing fails with `ENOSPC`, "the card is full".
 - **Time.** It runs when nobody else needs the fourth processor, in slices of a few milliseconds. So it may compute as long as it likes, a game beside it still has its sound, and the
   start of a small one takes about a millisecond. While a game has the screen the shell stands still, and its programs with it; those of somebody who came over SSH go on.
 - **The end.** Ctrl+C ends it, `kill` too (`ps` shows it), and whatever is open then isn't stored. Codes as elsewhere: 126 it can't start, 130 Ctrl+C, 132 an instruction that there isn't, 134 `abort`, 137 no memory,
@@ -73,15 +73,15 @@ A program sees and changes without a question
 - its own folder, `/home/tools/NAME`: that is `$HOME` for it, and it is made when something is first written there,
 - files in `/tmp` that it has made itself, and the names (not the contents) in the folder one is in.
 
-For everything else the shell asks once (Enter alone says "Not now"), and Beam keeps the answer for this one program; a new version of the file asks again. `allow` shows what was said, `allow hello yes`, `no` or `ask` changes it. Where
-nobody can be asked, in a line that comes over SSH or at the start, it doesn't get the file and says so. Not even then does it write into Beam's own files (`/system`), `/apps`, `/saves`,
+For everything else the shell asks once (Enter alone says "Not now"), and Flyback keeps the answer for this one program; a new version of the file asks again. `allow` shows what was said, `allow hello yes`, `no` or `ask` changes it. Where
+nobody can be asked, in a line that comes over SSH or at the start, it doesn't get the file and says so. Not even then does it write into Flyback's own files (`/system`), `/apps`, `/saves`,
 `/home/bin`, `/home/autoexec.sh` or what the Pi starts from; keys and passwords it never reads.
 
 So `mytool notes.txt` just works, and a program from somewhere can't look around in secret. What it is told it may do: whoever types `mytool /` has given it everything.
 
 ## The network
 
-A line to another computer is a file with a name like in bash: `/dev/tcp/HOST/PORT`, and `/dev/tls/HOST/PORT` with TLS on it, as for https, where Beam looks up the name and checks the certificate.
+A line to another computer is a file with a name like in bash: `/dev/tcp/HOST/PORT`, and `/dev/tls/HOST/PORT` with TLS on it, as for https, where Flyback looks up the name and checks the certificate.
 
 ```c
 int line = open("/dev/tls/example.org/443", O_RDWR);
@@ -100,7 +100,7 @@ has to stand on the command line besides, and mail (ports 25, 465, 587) is for n
 
 What a program says are lines in the shell, with a question at the end if there is one (`printf("Name? "); fgets(...)`). Colours and other codes are left out there. As soon as it wants
 every key by itself (`tcsetattr` without `ICANON`) or puts letters somewhere (`ESC [ row ; column H`), it gets the whole screen: 80 columns and 25 rows, or what fits into the window over SSH, as an `xterm` with 256
-colours, UTF-8 and a mouse. F9 is for Beam: it ends the program. A TV set shows no more than about 25 rows well, and letters on black are easier to read than dark blue.
+colours, UTF-8 and a mouse. F9 is for Flyback: it ends the program. A TV set shows no more than about 25 rows well, and letters on black are easier to read than dark blue.
 
 The kit has a small curses for this: `#include <curses.h>`, and `-lcurses` for `flyback app cc` (`build` sees it by itself). Windows, colours, keys, `printw`, boxes; no pads, no terminfo. With a controller
 the cross gives arrows and the first button Enter; the second opens the menu that ends the program.
@@ -116,7 +116,7 @@ int main(void) {
 }
 ```
 
-## A compiler on Beam itself
+## A compiler on Flyback itself
 
 [TinyCC](https://repo.or.cz/tinycc.git) is on the card image: `/home/bin/tcc`, with its headers and libraries in `/home/tools/tcc`, 5 MB in 230 files. It is the work of others (LGPL, with musl under the MIT licence;
 its source is beside each release). An update doesn't bring it to a card that is there already: unpack `programs.zip` of the release, then `scp -r home ADDRESS:/`. Without a PC:

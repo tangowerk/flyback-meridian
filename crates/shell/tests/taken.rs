@@ -1,4 +1,4 @@
-//! Beam's own program for commands, after somebody out there has taken it over by what it read: it says whatever it likes. What it gets is no more than its command
+//! Flyback's own program for commands, after somebody out there has taken it over by what it read: it says whatever it likes. What it gets is no more than its command
 //! needs, and it can't hold up the shell.
 
 mod common;
@@ -159,7 +159,7 @@ fn folders_stay() {
     }
 }
 
-/// `ed` writes what a person has named, `patch` and `cpio` what is below their folder as well; all only change what Beam starts if that was named.
+/// `ed` writes what a person has named, `patch` and `cpio` what is below their folder as well; all only change what Flyback starts if that was named.
 #[test]
 fn only_what_was_named() {
     let may = |line: &str, path: &str| {

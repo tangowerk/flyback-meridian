@@ -141,7 +141,7 @@ fn old_servers() {
     assert_eq!(run(&mut d, &format!("curl -s ftp://192.168.7.9:{port}/ | grep read")), "readme.txt");
 }
 
-/// With files that Beam starts, or a game keeps. The server has old ones of the same names.
+/// With files that Flyback starts, or a game keeps. The server has old ones of the same names.
 fn kept(servers: &Servers) -> (Desk, String) {
     let mut d = desk(80);
     for folder in ["/saves", "/saves/C64", "/home/bin", "/tmp"] {
@@ -260,14 +260,14 @@ fn what_cant_be_read_stays_there() {
     assert_eq!(run(&mut d, &format!("curl -s {at}/in/ | grep empty; curl -s {at}/in/a.txt")), "empty\napple");
 }
 
-/// `*` of what a server has isn't a word for what Beam starts here.
+/// `*` of what a server has isn't a word for what Flyback starts here.
 #[test]
 fn what_a_server_has_starts_nothing() {
     let servers = Servers::start();
     let (mut d, at) = kept(&servers);
     d.world.nodes.remove("/home/autoexec.sh");
     let said = run(&mut d, &format!("printf 'cd in\\nprompt\\nmget *.sh' | ftp {at}/"));
-    assert!(said.contains("ftp may not write there, as Beam starts what is there"), "{said}");
+    assert!(said.contains("ftp may not write there, as Flyback starts what is there"), "{said}");
     assert!(!d.world.has("/home/autoexec.sh"));
 }
 

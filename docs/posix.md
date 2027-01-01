@@ -1,4 +1,4 @@
-# POSIX and Beam
+# POSIX and Flyback
 
 The shell is written as POSIX has it, and what people use in short scripts and at the prompt works. It isn't a complete POSIX shell: there are no processes and no users here.
 This page says what is there, what isn't, and why. `crates/shell/tests/posix.rs` runs the same scripts in `dash`, in `bash --posix` and here, and compares what they say.
@@ -32,9 +32,9 @@ commands here. A script needs no `chmod`: its ending `.sh` or its first line is 
 |---|---|
 | there | `awk` `basename` `bc` `cat` `cksum` `cmp` `comm` `cp` `cpio` `cut` `date` `dd` `df` `diff` `dirname` `du` `echo` `ed` `expand` `expr` `find` `fold` `getconf` `grep` `head` `iconv` `join` `less` `ls` `mkdir` `mktemp` `mv` `nl` `od` `paste` `patch` `pathchk` `printf` `pwd` `rm` `rmdir` `sed` `sleep` `sort` `split` `strings` `tail` `tar` `tee` `touch` `tr` `unexpand` `uniq` `uudecode` `uuencode` `vi` `wc` `xargs`; also `tac` `rev` `seq` `realpath` `egrep` `fgrep` `man` `tree` `stat` `file` `watch` `free` `uptime` `uname` `hostname` `cal` `md5sum` `sha256sum` `sum` `base64` `xxd` `ts` `yes` |
 | no users | `chmod` `chown` `chgrp` `umask` `id` `su` `who` `logname`: everything belongs to whoever sits in front of it, and the card (FAT) couldn't remember more. In a script `chmod`, `chown`, `chgrp`, `umask`, `ulimit` and `sync` do nothing and are content; who types them is told why |
-| no processes | `nice` `nohup`; `$$` is always 1. Ctrl+C stops what runs. `ps` and `top` show the games and apps that are open and the parts of Beam (options like `aux` and `-ef` change nothing), `kill` ends a game or an app by its number or name; signals (`-9`) make no difference |
+| no processes | `nice` `nohup`; `$$` is always 1. Ctrl+C stops what runs. `ps` and `top` show the games and apps that are open and the parts of Flyback (options like `aux` and `-ef` change nothing), `kill` ends a game or an app by its number or name; signals (`-9`) make no difference |
 | no links | `ln`: FAT has none, so `readlink -f` only tells the whole name |
-| not built | `make`: programs for Beam are made on a PC, which has one. What a compiler on Beam itself builds is a file or two in a fraction of a second, and a line in a script does the rest: `[ life -nt life.c ] \|\| tcc life.c -o life`. Whoever needs the real one can bring it as a program in C |
+| not built | `make`: programs for Flyback are made on a PC, which has one. What a compiler on Flyback itself builds is a file or two in a fraction of a second, and a line in a script does the rest: `[ life -nt life.c ] \|\| tcc life.c -o life`. Whoever needs the real one can bring it as a program in C |
 | | `at` `cron` `batch`: nothing starts by the clock. A device in front of a TV set is off most of the time; `watch` and a loop with `sleep` wait as long as somebody lets them |
 | | `csplit` (`awk '/^#/ { n++ } { print > ("part" n) }'`), `pr`, `tsort`, `m4`, `lex`, `yacc` |
 

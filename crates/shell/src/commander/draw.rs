@@ -29,7 +29,7 @@ const SHADE: u8 = 10;
 const BOX: u8 = 11;
 const RED: u8 = 12;
 
-/// The blue that such programs always had, and Beam's amber for whatever counts.
+/// The blue that such programs always had, and Flyback's amber for whatever counts.
 const COLOURS: [u32; 13] =
     [0x10_2070, 0xB0_C4F0, 0x68_80C8, 0xFF_FFFF, 0xFF_C040, 0x06_0A20, 0x70_F0A0, 0xF0_A0E8, 0xFF_9850, 0x60_E0F0, 0x20_3898, 0xC8_D0E0, 0xE0_4040];
 

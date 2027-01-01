@@ -1,4 +1,4 @@
-//! Beam over the system's own `ssh` and `sftp`: keys, known hosts and encryption are theirs, and nothing is kept here.
+//! Flyback over the system's own `ssh` and `sftp`: keys, known hosts and encryption are theirs, and nothing is kept here.
 
 use flyback_control::{Answer, Ask, NAME, take};
 use std::io::{Read, Write};
@@ -12,7 +12,7 @@ const LONGEST: usize = 32 << 20;
 /// What a command says beyond this is cut off.
 const MOST_TEXT: usize = 100_000;
 
-pub struct Beam {
+pub struct Flyback {
     address: String,
     /// For `ssh` and `sftp`.
     options: Vec<String>,
@@ -72,7 +72,7 @@ fn collect(mut from: impl Read + Send + 'static) -> (Arc<Mutex<Vec<u8>>>, thread
     (all, reader)
 }
 
-impl Beam {
+impl Flyback {
     pub fn new(address: String, options: Vec<String>) -> Self {
         Self { address, options, control: None }
     }
@@ -117,7 +117,7 @@ impl Beam {
         Ok(Control { child, input, messages, errors, listener })
     }
 
-    /// Asks Beam something; `within`: so long it may take beside the way there.
+    /// Asks Flyback something; `within`: so long it may take beside the way there.
     pub fn ask(&mut self, ask: &Ask, within: Duration) -> Result<Answer, String> {
         let mut control = match self.control.take() {
             Some(control) => control,
@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn says_what_helps() {
-        assert!(explain("beam", "me@beam: Permission denied (publickey).").contains("ssh pair"));
+        assert!(explain("beam", "me@flyback: Permission denied (publickey).").contains("ssh pair"));
         // The last one if it is refused just when `ssh` begins to talk.
         for words in ["Connection refused", "Connection closed by 192.0.2.1 port 22", "banner exchange: Connection to 192.0.2.1 port 22: Broken pipe"] {
             assert!(explain("beam", words).contains("`ssh pair` there"), "{words}");
@@ -253,6 +253,6 @@ mod tests {
     fn a_program_that_takes_too_long_ends() {
         let mut sleep = Command::new("sleep");
         sleep.arg("30");
-        assert_eq!(Beam::finish(sleep, &[], Duration::from_millis(50)).unwrap().code, None);
+        assert_eq!(Flyback::finish(sleep, &[], Duration::from_millis(50)).unwrap().code, None);
     }
 }

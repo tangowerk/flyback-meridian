@@ -39,7 +39,7 @@ fn whatever_is_missing_or_there_twice() {
     for (line, what) in [("name: other", "name"), ("endings: a\nendings: b", "endings"), ("uses: files\nuses: files", "uses"), ("opens: a\nopens: b", "opens"), ("words: no\nwords: yes", "words"), ("option: a = b c\noption: a = d e", "a")] {
         assert_eq!(About::read(&with(line)), Err(Error::Twice(what)), "{line}");
     }
-    // Another Beam may know it, the packer asks.
+    // Another Flyback may know it, the packer asks.
     assert_eq!(About::read(&with("colour: red\nshape: round")).unwrap().unknown, Some("colour: red"));
     assert_eq!(About::read(&with("uses: files camera")), Err(Error::Newer("camera")));
     assert_eq!(About::read(&with(&"#".repeat(about::MOST))), Err(Error::TooLong));
@@ -51,7 +51,7 @@ fn what_no_line_can_be() {
         let text = LEAST.replace("name: notes", &format!("name: {name}"));
         assert!(matches!(About::read(&text), Err(Error::Line(_))), "{name}");
     }
-    // Not to be seen, in another order than it seems, in letters that look like others, or as if it were Beam's own words.
+    // Not to be seen, in another order than it seems, in letters that look like others, or as if it were Flyback's own words.
     for title in ["", "a\tb", "a\u{202e}b", "a\u{200b}", "\u{feff}a", "a\u{0}", "a\u{1b}[31m", "a\u{ad}b", "a\u{a0}b", "Bе\u{430}m", "a      b", "x\" may do all. \"y", &"x".repeat(41), &"ä".repeat(21)] {
         let text = LEAST.replace("title: Notes", &format!("title: {title}"));
         assert!(matches!(About::read(&text), Err(Error::Line(_))), "{title:?}");

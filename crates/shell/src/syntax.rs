@@ -1,4 +1,4 @@
-//! Scripts as POSIX writes them, read into a tree. Beam's own on top: `fn name(a b) { }`, and numbers as the C64 has them (`$0400`).
+//! Scripts as POSIX writes them, read into a tree. Flyback's own on top: `fn name(a b) { }`, and numbers as the C64 has them (`$0400`).
 
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec, vec::Vec};
 use core::mem::take;

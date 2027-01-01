@@ -268,7 +268,7 @@ impl Shell {
         let menu = match () {
             _ if self.is_over() && self.bar.guest.is_some() => Menu::Program,
             _ if has_thing && !self.is_over() => self.menu_of(self.transcript().focus),
-            _ => Menu::Beam,
+            _ => Menu::Flyback,
         };
         self.open_menu(menu, Mark::First);
     }
@@ -307,7 +307,7 @@ impl Shell {
 
     /// Back from a page that was chosen in it.
     pub fn reopen_bar(&mut self) {
-        let (menu, at) = self.bar.last.unwrap_or((Menu::Beam, Mark::First));
+        let (menu, at) = self.bar.last.unwrap_or((Menu::Flyback, Mark::First));
         self.open_menu(menu, at);
     }
 
@@ -333,7 +333,7 @@ impl Shell {
         let n = MENUS.len() + self.bar.guest.is_some() as usize;
         let at = (0..n).find(|i| self.menu_at(*i) == Some(which)).unwrap_or(0);
         self.bar.of = None;
-        self.open_menu(self.menu_at(if back { at + n - 1 } else { at + 1 } % n).unwrap_or(Menu::Beam), Mark::First);
+        self.open_menu(self.menu_at(if back { at + n - 1 } else { at + 1 } % n).unwrap_or(Menu::Flyback), Mark::First);
     }
 
     /// What the right button asks for: the menu for this thing, or for the folder.
@@ -470,7 +470,7 @@ impl Shell {
                 Key::Escape => self.close_bar(),
                 Key::Up { .. } | Key::Char(_) => (),
                 Key::F(_) => self.toggle_bar(false),
-                _ => self.open_menu(if self.bar.guest.is_some() { Menu::Program } else { Menu::Beam }, Mark::First),
+                _ => self.open_menu(if self.bar.guest.is_some() { Menu::Program } else { Menu::Flyback }, Mark::First),
             };
         };
         if self.bar.column {
@@ -639,8 +639,8 @@ impl Shell {
     fn fill(&mut self, which: Menu, world: &mut dyn World) -> List {
         let mut l = List { entries: Vec::new(), does: Vec::new(), busy: self.is_shut(), far: self.bar.far };
         match which {
-            Menu::Beam => {
-                l.line(Sign::About, "About Beam", "about".into());
+            Menu::Flyback => {
+                l.line(Sign::About, "About Flyback", "about".into());
                 l.line(Sign::Help, "Help", "help".into());
                 l.rule();
                 let ends = |s| matches!(s, Sheet::Restart | Sheet::PowerOff);

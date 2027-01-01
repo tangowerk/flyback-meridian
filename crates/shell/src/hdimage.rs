@@ -156,7 +156,7 @@ async fn system(ctx: &Ctx, named: Option<String>) -> Res<Dos> {
             let mut all = all.into_iter().filter(|e| e.kind != Kind::Folder && path::fits("*.img", &e.name));
             match (all.next(), all.next()) {
                 (Some(one), None) => path::join(SYSTEMS, &one.name),
-                (None, _) => return Err(format!("hdimage: a PC needs DOS, which doesn't come with Beam. Put the image of a hard disk with it (FreeDOS is free) into {SYSTEMS}, or name one with -d")),
+                (None, _) => return Err(format!("hdimage: a PC needs DOS, which doesn't come with Flyback. Put the image of a hard disk with it (FreeDOS is free) into {SYSTEMS}, or name one with -d")),
                 _ => return Err(format!("hdimage: there are several disks in {SYSTEMS}: which one has DOS? Name it with -d")),
             }
         }

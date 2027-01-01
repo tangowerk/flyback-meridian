@@ -85,7 +85,7 @@ pub struct Settings {
     pub drive_sound: usize,
     /// With a picture over HDMI.
     pub sound_out: SoundOut,
-    /// How loud Beam's own sounds are.
+    /// How loud Flyback's own sounds are.
     pub system_sound: Level,
     /// Which calls of the shell are heard, in `MODEM_SOUNDS`.
     pub modem_sound: usize,

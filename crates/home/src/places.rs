@@ -1,4 +1,4 @@
-//! Where Beam keeps what it needs itself: one folder of the card. Whoever adds a file adds it here, and what is said here goes for everybody: who may
+//! Where Flyback keeps what it needs itself: one folder of the card. Whoever adds a file adds it here, and what is said here goes for everybody: who may
 //! see and change it, and where an older kernel looks for it.
 //!
 //! What the firmware starts from and what an update needs stays in the root: `config.txt`, `tryboot.txt`, the kernels, `update.pub`, `overlays`. The mark
@@ -46,7 +46,7 @@ pub const NETWORK: &str = "/system/network";
 pub const PERMISSIONS: &str = "/system/permissions";
 /// Whom at home the commands for the old services may call without a question: `news 192.0.2.7:119`.
 pub const VISITS: &str = "/system/visits";
-/// The apps that signed updates have brought: `NEOGEO` and a sum. Whoever could write there would make an app Beam's own.
+/// The apps that signed updates have brought: `NEOGEO` and a sum. Whoever could write there would make an app Flyback's own.
 pub const PROGRAMS: &str = "/system/programs";
 /// There once a kernel has run that found the C64, the Amiga and the NES in `/apps`, as it doesn't have them itself any more.
 pub const APART: &str = "/system/apart.txt";
@@ -96,7 +96,7 @@ const fn shipped(old: &'static str, now: &'static str) -> Before {
     Before { old, now, is_own: false }
 }
 
-/// The note of the home was `/beam-home.txt` on a card. On a disk that Beam is started from that is the disk's own mark, and it was `/beam-start.txt`.
+/// The note of the home was `/beam-home.txt` on a card. On a disk that Flyback is started from that is the disk's own mark, and it was `/beam-start.txt`.
 pub const OLD_HOME: [&str; 2] = ["/beam-home.txt", "/beam-start.txt"];
 /// The folders in which only these were.
 pub const OLD_FOLDERS: [&str; 2] = ["/ssh", "/firmware"];
@@ -105,7 +105,7 @@ pub const OLD_SETTINGS: [&str; 2] = ["/BEAM-A.CFG", "/BEAM-B.CFG"];
 /// No kernel reads these: they move, without a copy.
 pub const TEXTS: [(&str, &str); 3] = [("/gpl-3.0.txt", "/system/licenses/gpl-3.0.txt"), ("/licenses.txt", "/system/licenses/licenses.txt"), ("/LICENCE.broadcom", "/system/licenses/LICENCE.broadcom")];
 
-/// What moved, the smallest first. `usb`: Beam was started from a USB disk.
+/// What moved, the smallest first. `usb`: Flyback was started from a USB disk.
 pub fn before(usb: bool) -> [Before; 10] {
     [
         own("/ssh/host", HOST),
@@ -141,7 +141,7 @@ fn is_in(path: &str, folder: &str) -> bool {
     names(folder).all(|f| path.next().is_some_and(|p| p.eq_ignore_ascii_case(f)))
 }
 
-/// Whether it belongs to Beam itself, here or in the old place: others may look, but let nobody in by writing there.
+/// Whether it belongs to Flyback itself, here or in the old place: others may look, but let nobody in by writing there.
 pub fn is_ours(path: &str) -> bool {
     (is_in(path, SYSTEM) || is_in(path, OLD_FOLDERS[0])) && !(is_in(path, FIRMWARE) && names(path).count() > names(FIRMWARE).count())
 }

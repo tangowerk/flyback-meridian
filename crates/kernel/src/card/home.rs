@@ -1,4 +1,4 @@
-//! Beam's home on a USB disk, for the `Shelf`: looks for it after the start, and writes there what else goes to the card in one stream.
+//! Flyback's home on a USB disk, for the `Shelf`: looks for it after the start, and writes there what else goes to the card in one stream.
 
 use super::{BLOCK, Error, Look, PIECE_US, Save, Shelf, Step, User, room_path, saves_folder};
 use crate::{println, sticks, time};
@@ -27,7 +27,7 @@ impl Shelf {
     /// Reads which one is the home, and looks for it among all that is plugged in.
     pub(super) fn poll_home(&mut self) {
         match &self.home {
-            // The disk that Beam was started from came late: it says where the home is, too.
+            // The disk that Flyback was started from came late: it says where the home is, too.
             Home::Card if self.unseated && matches!(crate::seat::part(), Some(Ok(_))) => (self.home, self.unseated, self.start) = (Home::Unknown, false, time::micros()),
             Home::Card => return,
             #[cfg(feature = "bench")]
@@ -50,7 +50,7 @@ impl Shelf {
                             Home::Wanted(mark)
                         }
                         None => {
-                            self.sticks.tell(format!("The note of where Beam's home is can't be read: it is the card. See {}", places::HOME));
+                            self.sticks.tell(format!("The note of where Flyback's home is can't be read: it is the card. See {}", places::HOME));
                             Home::Card
                         }
                     },
@@ -90,7 +90,7 @@ impl Shelf {
         self.look_at(look);
     }
 
-    /// The disk that Beam was started from has all itself: which hard disks were copied there?
+    /// The disk that Flyback was started from has all itself: which hard disks were copied there?
     fn look_here(&mut self) {
         let Some(mut look) = self.look.take() else { return };
         let mut piece = [0; 4096];
@@ -107,7 +107,7 @@ impl Shelf {
             }
         }
         self.moved = Moved::read(&look.data);
-        println!("home: the disk that Beam was started from, {} hard disks were copied there", self.moved.len());
+        println!("home: the disk that Flyback was started from, {} hard disks were copied there", self.moved.len());
         self.home = Home::Card;
     }
 
@@ -133,7 +133,7 @@ impl Shelf {
                 Poll::Ready(Ok(_) | Err(Fault::NotFound)) => {}
                 // Without it a hard disk would seem to be another one, with old contents.
                 Poll::Ready(Err(why)) => {
-                    self.sticks.tell(format!("{on} is Beam's home, but can't be read: {why}"));
+                    self.sticks.tell(format!("{on} is Flyback's home, but can't be read: {why}"));
                     return self.looked.push(look.mount);
                 }
             }

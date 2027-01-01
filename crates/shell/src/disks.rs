@@ -83,15 +83,15 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
     // The old name if there is one that fits.
     let label = match name {
         Some(name) => label(name).await,
-        None => match label(old.unwrap_or("BEAM")).await {
-            Err(_) if old.is_some() => label("BEAM").await,
+        None => match label(old.unwrap_or("FLYBACK")).await {
+            Err(_) if old.is_some() => label("FLYBACK").await,
             done => done,
         },
     }
     .map_err(|f| format!("format: {}: {f}", device(&media)))?;
     let kind = if divide == Divide::Fat32 { "FAT32" } else { "exFAT" };
     let then = match divide {
-        Divide::System => format!("a small partition with FAT32 for Beam's system, {SYSTEM}, and all the rest with exFAT, named {label}"),
+        Divide::System => format!("a small partition with FAT32 for Flyback's system, {SYSTEM}, and all the rest with exFAT, named {label}"),
         _ => format!("one partition with {kind}, named {label}"),
     };
     let question = format!(

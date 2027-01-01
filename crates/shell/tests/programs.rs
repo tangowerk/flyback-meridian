@@ -167,7 +167,7 @@ fn files_by_name() {
     assert_eq!(run("mkdir d\nmkdir d", "t d"), "mkdir: 17");
 }
 
-/// As for apps: Beam has something to write, too.
+/// As for apps: Flyback has something to write, too.
 #[test]
 fn the_last_of_the_card_is_not_for_programs() {
     let mut d = desk(&[("t", "save $1 12\nmore $2 34\nlast $2 5\nmkdir $3"), ("u", "more $1 1\nmore $1 23456789012345678")]);

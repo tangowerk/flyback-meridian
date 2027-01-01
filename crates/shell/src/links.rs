@@ -1,6 +1,6 @@
 //! Words behind the name of an app, `flash example.org`, and links: `open https://example.org` starts the app that opens such ones.
 //!
-//! Which app that is, is for a person to say, once for each kind of link: what stands in an app's own app.txt is only an offer. Where Beam has a program of its
+//! Which app that is, is for a person to say, once for each kind of link: what stands in an app's own app.txt is only an offer. Where Flyback has a program of its
 //! own nobody else gets the link unless somebody has said so.
 
 use crate::{
@@ -16,7 +16,7 @@ use flyback_app::{MOST_WORDS, are_words};
 use flyback_home::Kind;
 use flyback_systems::System;
 
-/// Beam's own programs: the kind of link, and the command that takes it whole.
+/// Flyback's own programs: the kind of link, and the command that takes it whole.
 const OWN: [&str; 2] = ["gopher", "gemini"];
 /// Of an address without a kind, as people type it.
 const WEB: [&str; 2] = ["https", "http"];
@@ -175,7 +175,7 @@ async fn who(ctx: &Ctx, kind: &str) -> Res<Option<Who>> {
     Ok(Some(Who::App(app)))
 }
 
-/// Whoever opens https here opens http as well, but nothing that somebody has already said something about, or that Beam does itself.
+/// Whoever opens https here opens http as well, but nothing that somebody has already said something about, or that Flyback does itself.
 async fn keep_new(ctx: &Ctx, app: System) {
     keep(ctx, app, app.opens().iter().filter(|o| !OWN.contains(o)).copied().collect(), false).await;
 }
@@ -322,7 +322,7 @@ pub async fn set(ctx: &Ctx, name: &str, address: Option<&str>) -> Res<Input> {
     }
     match address {
         Some(address) => Box::pin(open(ctx, address)).await,
-        None => Ok(say(format!("Beam opens {name} links itself again."))),
+        None => Ok(say(format!("Flyback opens {name} links itself again."))),
     }
 }
 

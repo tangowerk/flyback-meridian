@@ -1,4 +1,4 @@
-//! Beam's side of `control` in a made-up world.
+//! Flyback's side of `control` in a made-up world.
 #[path = "../../shell/tests/common/mod.rs"]
 mod common;
 

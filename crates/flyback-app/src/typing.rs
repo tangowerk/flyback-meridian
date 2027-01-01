@@ -269,7 +269,7 @@ fn letter(layout: Layout, usage: u8, shift: bool, alt_gr: bool) -> Option<char> 
     }
 }
 
-/// What a person types, out of the keys that are held in each picture: `for key in self.typing.follow(&input.keys, beam.micros())`.
+/// What a person types, out of the keys that are held in each picture: `for key in self.typing.follow(&input.keys, flyback.micros())`.
 /// Ask for [`crate::Wish::Layout`] at the start, and set what comes back.
 #[derive(Clone, Debug)]
 pub struct Typing {

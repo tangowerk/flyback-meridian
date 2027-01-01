@@ -249,7 +249,7 @@ pub async fn uptime(ctx: &Ctx, pretty: bool, since: bool) -> Res<Input> {
 pub async fn uname(ctx: &Ctx, flags: &Flags) -> Input {
     let name = ctx.now(|w| w.door().name.clone()).await;
     let has = |c: char| flags.iter().any(|f| f.0 == c || f.0 == 'a');
-    let all = [('s', "Beam"), ('n', &name), ('r', env!("CARGO_PKG_VERSION")), ('m', "aarch64")];
+    let all = [('s', "Flyback"), ('n', &name), ('r', env!("CARGO_PKG_VERSION")), ('m', "aarch64")];
     let words: Vec<&str> = all.iter().filter(|(c, _)| has(*c) || flags.is_empty() && *c == 's').map(|w| w.1).collect();
     say(words.join(" "))
 }
@@ -257,7 +257,7 @@ pub async fn uname(ctx: &Ctx, flags: &Flags) -> Input {
 pub async fn ver(ctx: &Ctx) -> Input {
     let make = ctx.now(|w| w.make()).await;
     let name = if make.codename.is_empty() { String::new() } else { format!(" \"{}\"", make.codename) };
-    let mut lines = vec![format!("Beam {}{name}", env!("CARGO_PKG_VERSION"))];
+    let mut lines = vec![format!("Flyback {}{name}", env!("CARGO_PKG_VERSION"))];
     // As it was where it was built: the clock here has nothing to do with it.
     lines.extend(make.built.map(|at| {
         let at = Zone::default().local(at);

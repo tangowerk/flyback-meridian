@@ -1,4 +1,4 @@
-//! Beam's own files on the card, for the `Shelf`: they move to `/system` with the first start (`flyback_files::Moving`), and until that is done
+//! Flyback's own files on the card, for the `Shelf`: they move to `/system` with the first start (`flyback_files::Moving`), and until that is done
 //! whoever needs them waits.
 
 use super::{Shelf, User};
@@ -66,7 +66,7 @@ impl Shelf {
         self.system.moving = Some(moving);
     }
 
-    /// Whether Beam's own files can be used.
+    /// Whether Flyback's own files can be used.
     pub fn system(&self) -> Answer<()> {
         match &self.system.moving {
             Some(moving) if moving.is_ready() => Poll::Ready(Ok(())),
@@ -113,7 +113,7 @@ impl Shelf {
             *written = Written::All;
         }
         super::settings_are_here();
-        // A disk that Beam was started from has them only in its memory until then.
+        // A disk that Flyback was started from has them only in its memory until then.
         match seat::is_stored() {
             Ok(true) => Poll::Ready(Ok(())),
             Ok(false) => Poll::Pending,

@@ -37,7 +37,7 @@ const LONGEST_ARTICLE: usize = 512 << 10;
 const MOST_FOUND: usize = 1000;
 /// So long one answer may take in all.
 const ANSWER_US: u64 = 120 * SECOND;
-const AGENT: &str = concat!("luneo-beam/", env!("CARGO_PKG_VERSION"));
+const AGENT: &str = concat!("flyback/", env!("CARGO_PKG_VERSION"));
 const MARK: [(u8, &str); 3] = [(BRIGHT, " █▄ █ █▀▀ █ █ █ █▀▀"), (NORMAL, " █ ▀█ █▀▀ █ █ █ ▀▀█"), (DIM, " ▀  ▀ ▀▀▀  ▀ ▀  ▀▀▀")];
 const WANTS_NAME: &str = "it wants to know who comes";
 
@@ -678,7 +678,7 @@ impl App {
             let Some(name) = self.board.ask("You, like Kim <kim@example.org>:", "", false).await else { return Ok(()) };
             self.change("name", &name).await?;
         }
-        if answers && wants_mail(&Message::read(&self.raw)) && self.board.choose("Write", "Who wrote this wants answers by mail, and Beam has none.", &["Not now", "Answer in the group"]).await != Some(1) {
+        if answers && wants_mail(&Message::read(&self.raw)) && self.board.choose("Write", "Who wrote this wants answers by mail, and Flyback has none.", &["Not now", "Answer in the group"]).await != Some(1) {
             return Ok(());
         }
         let old = notes::load(&self.ctx, DRAFT).await?.filter(|t| !t.trim().is_empty());

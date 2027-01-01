@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes the package of the showcase, "Meridian comes home": scripts/showcase.sh DATA NOTICE [OUT.zip]
 # DATA: what tools/scene/film/app.py has made of the film. NOTICE: the licence of the Fluid SoundFont, whose choir is in its music. Neither is in this
-# repository: scripts/film-data.sh fetches both, and scripts/sdcard.sh calls this. The app only runs with a Beam of the same contract (crates/app), so each release has a new one.
+# repository: scripts/film-data.sh fetches both, and scripts/sdcard.sh calls this. The app only runs with a Flyback of the same contract (crates/app), so each release has a new one.
 set -eu
 data=$(realpath "$1") notice=$(realpath "$2") out=$(realpath -m "${3:-target/showcase.zip}")
 cd "$(dirname "$0")/.."
@@ -15,15 +15,15 @@ cp target/apps/meridian.app "$dir/showcase/"
 cp LICENSE "$dir/showcase/LICENSE.txt"
 cat > "$dir/showcase/README.txt" <<'TEXT'
 Meridian comes home
-A film of three minutes, drawn by the graphics chip of a Raspberry Pi 4 while you see it. For Beam, https://github.com/tangowerk/luneo-beam
+A film of three minutes, drawn by the graphics chip of a Raspberry Pi 4 while you see it. For Flyback, https://github.com/tangowerk/luneo-beam
 
 It needs a Pi 4 with 2 GB or more, and 40 MB of room.
 
-1. Copy meridian.app to the folder "apps": on the SD card, or on the USB disk that is Beam's home.
+1. Copy meridian.app to the folder "apps": on the SD card, or on the USB disk that is Flyback's home.
    Over the network: scp meridian.app ADDRESS:/apps/
 2. Start it: Apps in the menu, or "run meridian". Any key ends it.
 
-If Beam says that it is made for another version, take the showcase.zip of the release that you have.
+If Flyback says that it is made for another version, take the showcase.zip of the release that you have.
 
 With thanks to the makers of Frontier: Elite II, 1993. Nothing in here is from that game.
 

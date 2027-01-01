@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the sums of the apps in some folders into a file, for the kernel that is built next: those are Beam's own, and all others are by others
+"""Writes the sums of the apps in some folders into a file, for the kernel that is built next: those are Flyback's own, and all others are by others
 (crates/app, trust.rs): scripts/programs.py OUT FOLDER...
 A folder that isn't there has none."""
 import hashlib

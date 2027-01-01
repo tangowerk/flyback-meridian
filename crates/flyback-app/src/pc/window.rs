@@ -1,4 +1,4 @@
-//! The window, with keys and mouse as Beam gives them to an app.
+//! The window, with keys and mouse as Flyback gives them to an app.
 
 use std::time::{Duration, Instant};
 use std::{format, println, string::{String, ToString}, thread, vec, vec::Vec};
@@ -106,7 +106,7 @@ fn lay(picture: &[u32], width: usize, to: &mut [u32], (w, h): (usize, usize)) {
 }
 
 pub(super) fn show<A: App>(player: &mut Player<A>, about: &About, args: &Args, sound: &mut Sound) -> Result<(), String> {
-    let mut window = Window::new(&format!("{} (as on Beam)", about.title), SIDE.0, SIDE.1, WindowOptions { resize: true, ..WindowOptions::default() }).map_err(|e| e.to_string())?;
+    let mut window = Window::new(&format!("{} (as on Flyback)", about.title), SIDE.0, SIDE.1, WindowOptions { resize: true, ..WindowOptions::default() }).map_err(|e| e.to_string())?;
     let mut buffer = Vec::new();
     let mut kept = None;
     let mut mouse: Option<(f32, f32)> = None;

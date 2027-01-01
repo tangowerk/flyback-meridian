@@ -1,4 +1,4 @@
-//! Which files an app gets to: what the beginning of a name in a [`Wish`] means, and what stays closed however much a person allows. The same in Beam
+//! Which files an app gets to: what the beginning of a name in a [`Wish`] means, and what stays closed however much a person allows. The same in Flyback
 //! and on a PC.
 
 use crate::Wish;
@@ -16,14 +16,14 @@ pub enum Reach<'a> {
     Anywhere(&'a str),
 }
 
-/// The names in the root that nobody gets: Beam's own files, and what other apps and games keep.
+/// The names in the root that nobody gets: Flyback's own files, and what other apps and games keep.
 const CLOSED: [&str; 3] = ["system", "ssh", "saves"];
-/// And those that can only be read: Beam and the device start from them. Scripts out of `programs` move to `/home/bin`.
+/// And those that can only be read: Flyback and the device start from them. Scripts out of `programs` move to `/home/bin`.
 const KEPT: [&str; 3] = ["apps", "overlays", "programs"];
 /// The folder with those of the apps, each for its own app alone.
 const HOME: &str = "home";
 const APPS: &str = "apps";
-/// What Beam's shell runs by itself or by a name alone: whoever could write there could do everything.
+/// What Flyback's shell runs by itself or by a name alone: whoever could write there could do everything.
 const RUNS: [&str; 2] = ["autoexec.sh", "bin"];
 
 impl<'a> Reach<'a> {

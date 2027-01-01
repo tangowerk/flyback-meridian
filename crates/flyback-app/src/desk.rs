@@ -1,11 +1,11 @@
-//! An app at work: understands what Beam asks (`ask.rs`), lets the app do it and says what came of it (`answer.rs`).
+//! An app at work: understands what Flyback asks (`ask.rs`), lets the app do it and says what came of it (`answer.rs`).
 
 use alloc::{boxed::Box, collections::VecDeque, format, string::{String, ToString}, vec::Vec};
 use core::task::Poll;
 
 use crate::answer::{Answer, DRIVES, Facts, LARGEST_PICTURE, OPTIONS, Report, put_slice};
 use crate::ask::{self, Ask, CanGoBack, Look, Ran};
-use crate::{App, Beam, Crew, Entry, Error, Fault, Input, Kind, Sample, Start, Told, Video, Wish, state};
+use crate::{App, Flyback, Crew, Entry, Error, Fault, Input, Kind, Sample, Start, Told, Video, Wish, state};
 
 /// The frame of every app's state; whose it is says the folder that it lies in.
 const STATE: &[u8; 4] = b"APP1";
@@ -33,7 +33,7 @@ pub struct Desk<A> {
     sound: Vec<Sample>,
     /// Pictures computed for the last question.
     count: u32,
-    /// The first one is with Beam if `waits`.
+    /// The first one is with Flyback if `waits`.
     wishes: VecDeque<Wish>,
     waits: bool,
     /// For this answer.
@@ -132,7 +132,7 @@ impl<A: App> Desk<A> {
         *self = Self::new();
         self.whose = state::sum(start.data());
         let with = Start { name: start.name, data: start.data(), options: &start.options, words: start.words };
-        let app = self.with(0, host, |_, beam| A::start(&with, beam)).map_err(Error::Game)?;
+        let app = self.with(0, host, |_, flyback| A::start(&with, flyback)).map_err(Error::Game)?;
         self.app = Some(Box::new(app));
         let Some(state) = start.state else { return Ok(false) };
         // One that it can't read is none: then it begins anew, as after an update that knows nothing of before.
@@ -151,7 +151,7 @@ impl<A: App> Desk<A> {
         // What it had asked for was for itself as it was. It may ask again right now.
         let before = (core::mem::take(&mut self.wishes), self.left, self.failed.take());
         self.left = false;
-        if self.with(0, host, |app, beam| app.is_none_or(|app| app.restore(kept, beam).is_ok())) {
+        if self.with(0, host, |app, flyback| app.is_none_or(|app| app.restore(kept, flyback).is_ok())) {
             self.waits = false;
             return Ok(());
         }
@@ -166,13 +166,13 @@ impl<A: App> Desk<A> {
         Some(state::finish(out))
     }
 
-    fn with<T>(&mut self, rate: u32, host: &dyn Host, work: impl FnOnce(Option<&mut A>, &mut Beam) -> T) -> T {
+    fn with<T>(&mut self, rate: u32, host: &dyn Host, work: impl FnOnce(Option<&mut A>, &mut Flyback) -> T) -> T {
         let Self { app, sound, wishes, left, failed, .. } = self;
-        work(app.as_deref_mut(), &mut Beam { sound, rate, wishes, left, failed, host })
+        work(app.as_deref_mut(), &mut Flyback { sound, rate, wishes, left, failed, host })
     }
 
     fn run(&mut self, input: &Input, rate: u32, host: &dyn Host) {
-        self.with(rate, host, |app, beam| if let Some(app) = app { app.run(input, beam) });
+        self.with(rate, host, |app, flyback| if let Some(app) = app { app.run(input, flyback) });
         assert!(self.wishes.len() <= MOST_WISHES, "it asks for more and more");
         self.count = self.app.is_some() as u32;
     }
@@ -180,18 +180,18 @@ impl<A: App> Desk<A> {
     fn tell(&mut self, told: Option<&Told>, host: &dyn Host) {
         if let Some(told @ Told::Words(_)) = told {
             // Whatever it waits for still comes.
-            return self.with(0, host, |app, beam| if let Some(app) = app { app.told(Wish::Words, told.clone(), beam) });
+            return self.with(0, host, |app, flyback| if let Some(app) = app { app.told(Wish::Words, told.clone(), flyback) });
         }
         if let Some(told @ Told::Given { .. }) = told
             && !(self.waits && matches!(self.wishes.front(), Some(Wish::Give { .. })))
         {
             // It has asked for that before it was written to the card.
             let wish = Wish::Give { file: String::new(), from: String::new() };
-            return self.with(0, host, |app, beam| if let Some(app) = app { app.told(wish, told.clone(), beam) });
+            return self.with(0, host, |app, flyback| if let Some(app) = app { app.told(wish, told.clone(), flyback) });
         }
         let Some(told) = told.filter(|_| core::mem::take(&mut self.waits)) else { return };
         let Some(wish) = self.wishes.pop_front() else { return };
-        self.with(0, host, |app, beam| if let Some(app) = app { app.told(wish, told.clone(), beam) });
+        self.with(0, host, |app, flyback| if let Some(app) = app { app.told(wish, told.clone(), flyback) });
     }
 
     fn draw(&mut self, side: usize, host: &dyn Host) {
@@ -201,7 +201,7 @@ impl<A: App> Desk<A> {
     }
 }
 
-/// Said to the app itself, not only found out by Beam.
+/// Said to the app itself, not only found out by Flyback.
 fn video<A: App>(app: &A) -> Video {
     let v = app.size();
     let good = (1..=LARGEST_PICTURE.0).contains(&v.width) && (1..=LARGEST_PICTURE.1).contains(&v.height) && v.clock > 0 && v.ticks > 0;

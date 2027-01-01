@@ -437,7 +437,7 @@ mod tests {
         assert!(wants_mail(&m));
         assert_eq!(text, "Newsgroups: a.b\nSubject: Re: ä\nFrom: Kim <kim@a.example>\nReferences: <1@a> <2@a>\n\nJo wrote:\n> hello\n>> before\n\n");
         assert_eq!(article(&text, "x"), Err("there is nothing new in it"));
-        let sent = String::from_utf8(article(&(text + ".hidden ü\n"), "Beam").unwrap()).unwrap();
+        let sent = String::from_utf8(article(&(text + ".hidden ü\n"), "Flyback").unwrap()).unwrap();
         assert!(sent.contains("Subject: =?UTF-8?B?") && sent.contains("References: <1@a>\r\n <2@a>\r\n") && sent.ends_with("\r\n..hidden ü\r\n.\r\n") && !sent.contains("\n.\r\nx"), "{sent}");
         for (head, why) in [("Newsgroups: a.b\nSubject: x\nFrom: kim", "From"), ("Subject: x\nFrom: a@b", "Newsgroups"), ("Newsgroups: a.b\nSubject:\nFrom: a@b", "Subject"), ("rubbish", "head")] {
             assert!(article(&format!("{head}\n\ntext"), "x").unwrap_err().contains(why), "{head}");

@@ -1,4 +1,4 @@
-The system ROMs of the Commodore 64 go here. They are not part of luneo-beam:
+The system ROMs of the Commodore 64 go here. They are not part of flyback:
 take them from your own machine.
 
   kernal.rom    8192 bytes

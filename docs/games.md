@@ -1,6 +1,6 @@
 # Games
 
-Beam plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
+Flyback plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
 
 ## Where they go
 
@@ -48,11 +48,11 @@ While a game runs, the arrows with the right control key, the keypad, a remote's
 controller stop it and open its menu at the left edge: save and load a state,
 joystick port, fast forward, ten seconds back, disks, reset, end. For systems with a mouse any USB mouse will do, a remote's pointer, or a controller's right stick with the triggers as buttons (right trigger: left button).
 
-*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [controller.md](controller.md). *Controllers* in the menu *Beam*, or `pads`, shows live what they send, to try one.
+*Controller* in the menu of a game chooses what each button of a controller does, for this game or for all of its system, with autofire: [controller.md](controller.md). *Controllers* in the menu *Flyback*, or `pads`, shows live what they send, to try one.
 
 `run gal` starts the only game whose name begins like that. While a game is frozen it is a folder, for one of the C64 with `/c64/memory`, `/c64/disk`, `/c64/video`, `/c64/states`.
 
-**Beam's own hotkeys** all begin with Super, the key with the window, so every other key is the game's, F1 to F12 as well:
+**Flyback's own hotkeys** all begin with Super, the key with the window, so every other key is the game's, F1 to F12 as well:
 
 | | |
 |---|---|
@@ -70,9 +70,9 @@ and the shell is one of them. `open` shows them all, `go gal` and `stop gal` mea
 then the one that wasn't used for longest makes room, and is loaded from its state by `go`. After switching on nothing is open.
 
 **Ctrl+Alt+Del** is for the machine you sit at. With an imitated one in front it resets only that, as *Reset* in the menu does, and *Undo* in *Load state* takes it back. A PC gets the keys
-itself, and its BIOS starts it again; if it hasn't after a second, because it hangs or its program doesn't care, it is reset like the others. Everywhere else, also in Beam's own apps, the
-keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press Super+space first: with the menu open they are Beam's, and
-*Restart...* is in its menu *Beam*.
+itself, and its BIOS starts it again; if it hasn't after a second, because it hangs or its program doesn't care, it is reset like the others. Everywhere else, also in Flyback's own apps, the
+keys restart the device: a game keeps its state, a text that isn't saved is lost. Over a game, however hung it is, press Super+space first: with the menu open they are Flyback's, and
+*Restart...* is in its menu *Flyback*.
 
 ## Going on, and going back
 
@@ -85,7 +85,7 @@ Super+Page Up held, or select with the left trigger of a controller, goes back i
 where the keys are let go. The C64 remembers minutes, an Amiga and a Neo Geo about a minute, a Vectrex 40 seconds or more; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
 forward faster than time; Super+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
-If an emulator crashes or hangs (it has five seconds to answer), Beam ends it and tells why in the shell; Enter starts the game again from its last state.
+If an emulator crashes or hangs (it has five seconds to answer), Flyback ends it and tells why in the shell; Enter starts the game again from its last state.
 
 ## The picture
 
@@ -133,14 +133,14 @@ It knows the usual Hayes commands: `ATDT bbs.example 6400` dials, `+++` and `ATH
 
 - **an address**: `bbs.example`, `bbs.example:6400`, or `192.0.2.7` for a program that takes nothing else also as twelve digits, `192000002007`;
 - **a name from the list of [`dial`](network.md#bbs-systems)**, or its beginning: `ATDT my bbs`;
-- **a number** where a program takes only digits: three or more digits that stand in the name (`BBS 5551234`), the name typed on the keys of a telephone (`BEAM` is 2326), or its place in the list.
+- **a number** where a program takes only digits: three or more digits that stand in the name (`BBS 5551234`), the name typed on the keys of a telephone (`FLYBACK` is 2326), or its place in the list.
 
 **You are asked once for each game** whether it may call, as with apps; `allow` in the shell shows what you said and changes it. A device at home is only reached if you have put its address into the list of `dial`: a program that dials it by itself gets `NO CARRIER`.
 
 - You hear it dial, ring and greet the other modem, as loud as the program wants it (`ATM0` is silent, `ATL0` to `ATL3`). It takes as long as it did, unless the modem is told `ATM0`.
 - `BUSY` says that the other side has refused the call, `NO ANSWER` that nobody is there, `NO CARRIER` that there is no such name or that the connection is over.
 - It speaks telnet with the other side and keeps that from the program. `ATNET0` lets every byte through as it is, `ATNET1` ends that.
-- Beam can't be called, so `ATA` only says `NO CARRIER`.
+- Flyback can't be called, so `ATA` only says `NO CARRIER`.
 - Whoever loads a state or goes back finds the connection gone. A state can be loaded with another `modem` than it was made with.
 
 ## The C64
@@ -151,7 +151,7 @@ The core is that of [badline](https://github.com/tangowerk/badline), exact to th
 
 An Amiga 500 with Kickstart 1.3, 49.92 pictures a second over SCART. *Settings...* in its menu has the usual one with 1 MB, one with 512 KB for early games and one with 1.5 MB for late ones.
 
-In an Amiga the keys with the window are the Amiga keys, but for Beam's own hotkeys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
+In an Amiga the keys with the window are the Amiga keys, but for Flyback's own hotkeys. Ctrl and both of them restart it as they do there: what survives a reset in its memory survives, and only the Amiga starts anew.
 On a keyboard without a right one the menu key does it, pressed last.
 
 A hard disk for the Amiga is an image of a single partition (HDF). `mkdisk work.hdf 20M` makes an empty one; put it into a folder with the disks (ADF) to start from: the first of them is in the drive as
@@ -181,7 +181,7 @@ folder. To put a system on an empty image (`mkdisk /games/mac/disk.img 500M` mak
 *HD SC Setup* prepares the disk. With the setting `start` at `cd` it does so later, too. The image of a CD can also be started by itself, if it has a system; the CD of a game says which disk to start instead. What the machine writes is written to the image, and states bring back the disk of their time as
 with a PC. With `memory` at `64m` there may be no state once programs have filled more than about 35 MB; `32m`, the usual one, always has one.
 
-The key with the window is Command (but for Beam's own hotkeys), as is the right Ctrl, and Alt is Option. Ctrl+Alt+Del is the switch at the back of the machine: choose *Shut Down* or *Restart* under *Special* instead whenever you can. *Settings*: `memory`, `speed`
+The key with the window is Command (but for Flyback's own hotkeys), as is the right Ctrl, and Alt is Option. Ctrl+Alt+Del is the switch at the back of the machine: choose *Shut Down* or *Restart* under *Special* instead whenever you can. *Settings*: `memory`, `speed`
 (`full` is about that of a Quadra 800, `double` the usual one; `half` and `quarter` for programs that are as fast as the processor), `start`, and `picture` (`soft`: lines that are one point high flicker less on a TV set).
 
 ## The Neo Geo
@@ -192,7 +192,7 @@ controller are A to D, Start is start, Select puts in a coin; on a keyboard Z, X
 
 ## The Vectrex
 
-A Vectrex has no lines and no dots: its beam draws the figures themselves. Beam computes that beam, with the voltages of its two integrators, what they drift and how late the switches open, and lays the light of it over the lines of
+A Vectrex has no lines and no dots: its beam draws the figures themselves. Flyback computes that beam, with the voltages of its two integrators, what they drift and how late the switches open, and lays the light of it over the lines of
 the TV set. Where it was slow or came twice it is brighter; it glows, and fades as phosphor does. It is a file of its own, `apps/vectrex.app` on the card: the image has it, and updates bring it.
 
 The machine's ROM has to be in `roms/vectrex`, 8192 bytes; it isn't included. A game is in it, which runs without a file: *Vectrex* in the menu *Apps*, or `vectrex` in the shell. Cartridges go into `games/vectrex`, also those of
@@ -214,7 +214,7 @@ Over HDMI all 576 lines are shown at once.
 ### Films
 
 A film doesn't fit a cartridge. For the flash cartridges of Sprite_tm and VEXTREME it comes as two files: a small program, and `vec.bin`, of any size. Put both into one folder, `games/vectrex/My film` for example, and start the
-program; `vec.bin` keeps its name. Beam brings no films.
+program; `vec.bin` keeps its name. Flyback brings no films.
 
 For who writes such a program: a 2 written to `$7FFF` puts the next 1536 bytes of `vec.bin` at `$4000`. They are there with the next instruction: if the card is too slow, the whole machine stands still until then. After the last
 whole piece comes the first one again. What is in a piece is the program's business. Cartridges of more than 32 KB can't do this, and nothing else of those flash cartridges is there: no menu, no lights, no writing. The files with the

@@ -1,4 +1,4 @@
-//! Apps for Beam by anybody (docs/apps.md): a folder to begin with, the program for the Pi, the file, and a look at a file.
+//! Apps for Flyback by anybody (docs/apps.md): a folder to begin with, the program for the Pi, the file, and a look at a file.
 //!
 //! `HELP` has the words.
 
@@ -29,12 +29,12 @@ const HELLO: [(&str, &str); 5] = [
 
 pub const HELP: &str = "usage: {me} WORD ...
 
-Apps for Beam, and programs for its shell (docs/apps.md, docs/tools.md):
+Apps for Flyback, and programs for its shell (docs/apps.md, docs/tools.md):
 
   new FOLDER            a small app to begin with, called like the folder
   new --c FOLDER        a program for the shell instead, in C; --rust: in Rust
   build [FOLDER]        makes the file for the Pi: NAME.app, or NAME
-  check FILE            what Beam thinks of a file. With qemu-aarch64 an app is
+  check FILE            what Flyback thinks of a file. With qemu-aarch64 an app is
                         started, too
   pack FOLDER PROGRAM   makes an app of what something else has built: an ELF file,
                         linked with link.ld
@@ -47,7 +47,7 @@ Apps for Beam, and programs for its shell (docs/apps.md, docs/tools.md):
                         the app reads in pieces
   --shots FOLDER N,N    check: writes these of its pictures
   --local KIT           new: takes the crate flyback-app from this folder and not
-                        from the release: crates/flyback-app of Beam's source
+                        from the release: crates/flyback-app of Flyback's source
 
 Apps need Rust, programs in C a compiler for ARM; FLYBACK_CC names another one.";
 
@@ -92,7 +92,7 @@ fn run(args: Vec<OsString>) -> Result<()> {
     }
 }
 
-/// Names of all that Beam brings: nobody else's app can be called so.
+/// Names of all that Flyback brings: nobody else's app can be called so.
 fn ours() -> impl Iterator<Item = &'static str> {
     flyback_systems::System::ALL.iter().flat_map(|s| [s.folder(), s.about().name])
 }
@@ -109,7 +109,7 @@ fn new(folder: &Path, local: Option<PathBuf>) -> Result<()> {
         return Err(format!("\"{name}\" can't be the name of an app: at most {} small letters and digits, a letter first", about::MOST_NAME).into());
     }
     if !is_free(&name) {
-        return Err(format!("the name \"{name}\" belongs to Beam, or looks like one that does").into());
+        return Err(format!("the name \"{name}\" belongs to Flyback, or looks like one that does").into());
     }
     fs::create_dir(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     fs::create_dir(folder.join("src"))?;
@@ -190,7 +190,7 @@ fn check(file: &Path, shots: Option<Vec<String>>) -> Result<()> {
     let end = if parts.needs & SMALL != 0 { plan.small_end() } else { plan.made().start * BLOCK };
     println!("  memory left for it: {} MB{}", (end - plan.heap) >> 20, if parts.needs & SMALL != 0 { ", of 32 on any Pi 4" } else { ", on a Pi with 2 GB or more" });
     if parts.about.is_empty() {
-        println!("  it says nothing about itself: Beam only knows it if it is one of its own");
+        println!("  it says nothing about itself: Flyback only knows it if it is one of its own");
     } else {
         let about = About::read(parts.about).map_err(|e| e.to_string())?;
         println!("  by {}, {}{}{}", about.author, about.licence, if about.source.is_empty() { "" } else { ", " }, about.source);

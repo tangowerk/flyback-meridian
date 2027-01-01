@@ -1,6 +1,6 @@
 //! States of a story, in the format Quetzal 1.4: other interpreters can go on from them, and we from theirs.
 //!
-//! The one that Beam keeps by itself has more in it (`Beam`): what was on the screen. It begins while somebody types, which Quetzal doesn't know, so its
+//! The one that Flyback keeps by itself has more in it (`Flyback`): what was on the screen. It begins while somebody types, which Quetzal doesn't know, so its
 //! first chunk has a name of its own and nobody else takes it for a usual one.
 
 use crate::{machine::{Frame, Then}, memory::Memory};
@@ -23,7 +23,7 @@ pub struct Snapshot {
 /// A file with a state.
 pub struct State {
     pub snapshot: Snapshot,
-    /// What was on the screen: only Beam's own ones have it. Those begin with asking for a line, the others with the answer to `save`.
+    /// What was on the screen: only Flyback's own ones have it. Those begin with asking for a line, the others with the answer to `save`.
     pub screen: Option<Vec<u8>>,
 }
 

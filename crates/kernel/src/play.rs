@@ -552,7 +552,7 @@ enum Program {
 struct Loaded {
     program: Vec<u8>,
     own: OwnData,
-    /// `None`: it is Beam's own.
+    /// `None`: it is Flyback's own.
     by: Option<Author>,
 }
 
@@ -1736,7 +1736,7 @@ impl Play {
         }
     }
 
-    /// Ctrl+Alt+Del with this one in front: an imitated machine starts from the beginning. False: it is an app of Beam's own, which has none.
+    /// Ctrl+Alt+Del with this one in front: an imitated machine starts from the beginning. False: it is an app of Flyback's own, which has none.
     pub fn chord(&mut self) -> bool {
         if self.system.about().app {
             return false;
@@ -2693,7 +2693,7 @@ impl Play {
                         (None, None)
                     };
                     if caller.by.is_some() && !system.is_other() {
-                        let why = format!("{}.app came neither with this Beam nor with an update: it counts as by others", system.folder());
+                        let why = format!("{}.app came neither with this Flyback nor with an update: it counts as by others", system.folder());
                         println!("{why}");
                         self.told = Some(why);
                     }
@@ -2758,7 +2758,7 @@ impl Play {
                 println!("place {} {:+} {:+}", display.mode_name().unwrap_or("game"), at.x, at.y);
                 if self.has_past && !resumed {
                     // It is whole and of this game, or it wouldn't have been given.
-                    self.told = Some("Begins anew: the state was saved by another version of Beam".to_string());
+                    self.told = Some("Begins anew: the state was saved by another version of Flyback".to_string());
                 }
                 Some(Event::Started(resumed))
             }
@@ -3263,7 +3263,7 @@ impl Play {
         }
         if self.held {
             self.wanted = None;
-            return Found::Not("Beam's home is just being copied: the command home in the shell ends that".to_string());
+            return Found::Not("Flyback's home is just being copied: the command home in the shell ends that".to_string());
         }
         let Some(wanted) = &self.wanted.clone() else { return Found::Nothing };
         let found = match wanted {
@@ -3707,7 +3707,7 @@ fn caller_name(system: System, title: &str) -> String {
 
 /// What an app notes for itself: a text that people may look at.
 fn notes_file(system: System, who: &Caller) -> String {
-    // Whoever is only called like one of Beam's gets to see nothing of what that one has noted.
+    // Whoever is only called like one of Flyback's gets to see nothing of what that one has noted.
     let is_strange = who.by.is_some() && !system.is_other();
     format!("/saves/{0}/{1}.TXT", system.name(), if is_strange { "OTHERS" } else { system.name() })
 }

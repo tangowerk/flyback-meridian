@@ -322,7 +322,7 @@ impl App {
         }
     }
 
-    /// Beam's own app shows it, and this here waits behind it.
+    /// Flyback's own app shows it, and this here waits behind it.
     async fn look(&mut self, a: &Address, from: Option<bool>) -> Res<()> {
         let mut pen = Pen::on(&self.ctx, PICTURE, self.ctx.look(PICTURE).await?.is_some(), piece(PICTURE)).await;
         if !self.fill(a, from, &mut pen).await? {

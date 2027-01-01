@@ -1,6 +1,6 @@
 [package]
 name = "flyback-video"
-description = "Records pictures and sound of a luneo-beam in the network as a video"
+description = "Records pictures and sound of a flyback in the network as a video"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -61,7 +61,7 @@ pub enum Action {
     /// Volume or mute changed.
     Volume,
     Sound(Option<Tone>),
-    /// Lets somebody hear one of Beam's own sounds.
+    /// Lets somebody hear one of Flyback's own sounds.
     Event(Event),
     /// And what the terminal sounds like.
     Terminal,
@@ -417,7 +417,7 @@ enum Note {
 
 /// As many rows as fit on the screen; a longer list moves.
 const LONGEST: usize = ROWS;
-const STICK: [&str; 5] = ["Eject", "Erase: new FAT32", "Erase: new exFAT", "Keep games here", "Start Beam from it"];
+const STICK: [&str; 5] = ["Eject", "Erase: new FAT32", "Erase: new exFAT", "Keep games here", "Start Flyback from it"];
 const TO_CARD: &str = "Games to the card";
 const ONE: [&str; 3] = ["Go on", "End, keep its state", "End at once"];
 const SHARE: [&str; 2] = ["Keep it for later", "End it"];
@@ -558,7 +558,7 @@ fn next_zone(now: Zone, more: bool) -> Zone {
 /// In which menu a page is.
 fn section(page: Page) -> Section {
     let sheet = match page {
-        Page::Closed | Page::May | Page::Network | Page::Address | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Lag | Page::Pads | Page::Details | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } | Page::Sound => return Section::Beam,
+        Page::Closed | Page::May | Page::Network | Page::Address | Page::Share { .. } | Page::Bluetooth | Page::Forget { .. } | Page::Lag | Page::Pads | Page::Details | Page::System | Page::Sure { .. } | Page::Clock | Page::Faster { .. } | Page::Output | Page::Other { .. } | Page::Usb | Page::Stick { .. } | Page::Sound => return Section::Flyback,
         Page::Games => Sheet::Games,
         Page::Files(_) => Sheet::Files(""),
         Page::Passes => Sheet::Passes,
@@ -1951,7 +1951,7 @@ impl Menu {
             Page::Share { share } => {
                 let one = facts.around.shares.get(share);
                 let mut p = Panel::new(&mut v, &one.map_or("It is gone".into(), |s| plain(&s.name)), SHARE.len(), "A choose  B back");
-                p.note(if one.is_some_and(|s| s.kept) { "kept" } else { "until Beam restarts" }, format_args!(""));
+                p.note(if one.is_some_and(|s| s.kept) { "kept" } else { "until Flyback restarts" }, format_args!(""));
                 for (i, name) in SHARE.iter().enumerate() {
                     p.row(i, i == self.row, name);
                 }
@@ -2189,7 +2189,7 @@ impl Menu {
             Page::Details => {
                 // Names of 9 letters, and values that are longer than a page is wide.
                 let form = Form::new(&v, Some(34 * LETTER + 24));
-                let rail = Rail { section: Section::Beam, program: facts.game.is_some(), has_keys: false, is_live: false };
+                let rail = Rail { section: Section::Flyback, program: facts.game.is_some(), has_keys: false, is_live: false };
                 form.draw(&mut v, rail, Sheet::Details.title(), DARK);
                 let (most, count) = (form.letters() - 9, facts.details.lines().count() as i32);
                 let step = ((form.hint - form.rows) / count.max(1)).clamp(9, 14);
@@ -2680,7 +2680,7 @@ impl<'a> Panel<'a> {
     /// Wide enough for so many letters in a row, name and value.
     pub fn wide(v: &'a mut View, title: &str, rows: usize, hint: &str, letters: i32) -> Self {
         let form = Form::new(v, Some(letters * LETTER + 24));
-        form.draw(v, v.rail.unwrap_or(Rail { section: Section::Beam, program: false, has_keys: false, is_live: false }), title, DARK);
+        form.draw(v, v.rail.unwrap_or(Rail { section: Section::Flyback, program: false, has_keys: false, is_live: false }), title, DARK);
         // One row more than fits is one that nobody finds: closer together then.
         let row = if rows > LONGEST { LONGEST as i32 * form.row / rows as i32 } else { form.row };
         v.hints(form.text(), form.hint, hint);
@@ -2933,7 +2933,7 @@ mod tests {
         let own = Settings::default().made().flat_map(|(_, m)| [Some(m), laced(m)]).flatten().collect::<Vec<_>>();
         for mode in Mode::PRESETS.iter().map(|p| p.1).chain(own).chain([Mode::from_name("384x256@55").unwrap()]) {
             let size = (mode.width(), mode.height());
-            for who in [Who::Beam, Who::Program { id: 1, wanted: 59_940 }, Who::Still, Who::Sender] {
+            for who in [Who::Flyback, Who::Program { id: 1, wanted: 59_940 }, Who::Still, Who::Sender] {
                 let mut meter = Meter::default();
                 (meter.line_ns, meter.chip) = (63_556, Some(Chip { celsius: 85, mhz: 1500, limit: Some("too little voltage") }));
                 for i in 1..5u32 {
@@ -2957,7 +2957,7 @@ mod tests {
                 for two in words.split('|').collect::<Vec<_>>().chunks(2) {
                     assert!(two.concat().trim_end().len() < 22, "{mode} {who:?}: {two:?}");
                 }
-                assert_eq!((words.contains("Speed"), words.contains("fps")), (!matches!(who, Who::Beam | Who::Sender), matches!(who, Who::Program { .. } | Who::Sender)), "{words}");
+                assert_eq!((words.contains("Speed"), words.contains("fps")), (!matches!(who, Who::Flyback | Who::Sender), matches!(who, Who::Program { .. } | Who::Sender)), "{words}");
                 let mut before = alone;
                 for how in 0..3 {
                     match how {
@@ -2986,7 +2986,7 @@ mod tests {
         press(&mut m, S, &f, &[Overlay]);
         // Not until somebody has counted.
         assert!(!there(&m, &f));
-        m.meter.look(crate::Who::Beam, 1, S, crate::Count::default());
+        m.meter.look(crate::Who::Flyback, 1, S, crate::Count::default());
         for later in [S, 100 * S, 10_000 * S] {
             m.tick(later, &f);
             assert!(there(&m, &f));
@@ -3342,7 +3342,7 @@ mod tests {
         assert_eq!(m.settings.drive_sound, 1);
         press(&mut m, S, &f, &[Right]);
         assert_eq!(m.unsaved(5 * S).map(|s| s.drive_sound), Some(2));
-        // Below it: Beam itself, which says how loud that is.
+        // Below it: Flyback itself, which says how loud that is.
         assert_eq!(press(&mut m, S, &f, &[Down, Right]), None);
         assert_eq!((m.settings.system_sound, press(&mut m, S, &f, &[Right])), (Level::Off, Some(Action::Event(Event::Done))));
         assert_eq!(m.settings.system_sound, Level::Quiet);
@@ -3676,7 +3676,7 @@ mod tests {
                 assert!(v.has_all_in_it() && v.is_within(), "{name} {word}");
             }
             for mark in 0..19 {
-                let bar = Bar { titles: ["Beam", "File", "Edit", "View", "Apps", "Kübel, a game with a long name"].map(String::from).into(), program: true, clock: "Thu 18:52".into(), open: Some(flyback_home::bar::Hanging { mark: Some(mark), ..game.clone() }), called: true, column: true, on_edge: false };
+                let bar = Bar { titles: ["Flyback", "File", "Edit", "View", "Apps", "Kübel, a game with a long name"].map(String::from).into(), program: true, clock: "Thu 18:52".into(), open: Some(flyback_home::bar::Hanging { mark: Some(mark), ..game.clone() }), called: true, column: true, on_edge: false };
                 let f = Facts { bar: Some(&bar), ..facts(name) };
                 let v = menu().view(size, S, 0, &f);
                 assert!(v.has_all_in_it() && v.is_within() && v.words().contains(&format!("Entry {mark} ")), "{name} {mark}");

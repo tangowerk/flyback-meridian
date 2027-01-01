@@ -223,7 +223,7 @@ impl Script {
         }
     }
 
-    /// Parts that take no longer than Beam allows for one question.
+    /// Parts that take no longer than Flyback allows for one question.
     pub fn parts(&self) -> Vec<&[Step]> {
         const MOST_MS: u32 = 20_000;
         const MOST: usize = 2000;

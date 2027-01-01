@@ -855,7 +855,7 @@ fn what_is_at_work() {
     assert_eq!(d.run("ps | grep -c frozen"), "1");
 
     // Nothing is asked, and it is told what became of it.
-    assert_eq!(d.run("kill shell"), "kill: shell is a part of Beam and can't be ended");
+    assert_eq!(d.run("kill shell"), "kill: shell is a part of Flyback and can't be ended");
     assert_eq!(d.run("kill nobody"), "kill: nobody isn't open");
     assert!(d.run("kill").contains("which one? ps shows them. Use: kill"));
     assert!(d.world.killed.is_empty());
@@ -1194,10 +1194,10 @@ fn all_is_stored() {
 fn which_beam() {
     let mut d = desk();
     let version = env!("CARGO_PKG_VERSION");
-    assert_eq!(d.run("ver"), format!("Beam {version}\nstarted from RAM"));
+    assert_eq!(d.run("ver"), format!("Flyback {version}\nstarted from RAM"));
     let make = Make { codename: "ZAPHOD".into(), built: Some(1_798_000_000), kernel: "kernelb.img".into(), board: 0xD0_3114, ..Make::default() };
     d.world.make = make.clone();
-    assert_eq!(d.run("version"), format!("Beam {version} \"ZAPHOD\"\nbuilt 2026-12-23 04:26 UTC\nkernelb.img on the card\nRaspberry Pi 4 Model B 1.4, 8 GB (d03114)"));
+    assert_eq!(d.run("version"), format!("Flyback {version} \"ZAPHOD\"\nbuilt 2026-12-23 04:26 UTC\nkernelb.img on the card\nRaspberry Pi 4 Model B 1.4, 8 GB (d03114)"));
     for (board, said) in [(0xA0_3111, "Raspberry Pi 4 Model B 1.1, 1 GB (a03111)"), (0xC0_3130, "Raspberry Pi 400 1.0, 4 GB (c03130)"), (0xB0_FFF7, "Raspberry Pi 1.7, 2 GB (b0fff7)"), (0x12, "Raspberry Pi (12)")] {
         d.world.make = Make { board, on_trial: true, from_usb: true, ..make.clone() };
         assert_eq!(d.run("ver | tail -n 2"), format!("kernelb.img on the USB disk, on trial\n{said}"));
@@ -1320,7 +1320,7 @@ fn a_disk_to_start_from() {
     d.world.home = Where::Disk("T7".into());
     d.world.put(places::HOME, Kind::File, b"id: 7");
     let said = d.run("bootdisk SYS");
-    assert!(said.contains("Beam's home stays the disk T7"), "{said}");
+    assert!(said.contains("Flyback's home stays the disk T7"), "{said}");
     let said = yes(&mut d);
     assert!(said.contains("The system is on /usb/SYS") && said.contains("take the card out"), "{said}");
     assert_eq!(d.world.fitted.len(), system.len() + 1);
@@ -1336,7 +1336,7 @@ fn a_disk_to_start_from() {
     // The home on the same disk, and the large part of it taken for the small one.
     d.world.one_disk = Some(false);
     assert!(d.run("bootdisk T7").contains("the system goes beside it, bootdisk /usb/SYS"));
-    assert!(d.run("bootdisk SYS").contains("Beam's home is on the same disk, as /usb/T7: nothing else has to be plugged in."));
+    assert!(d.run("bootdisk SYS").contains("Flyback's home is on the same disk, as /usb/T7: nothing else has to be plugged in."));
     d.push(Button::Ok);
     let said = d.run("home");
     assert!(said.contains("The system is on /usb/SYS, too, the same as on the card"), "{said}");
@@ -1494,7 +1494,7 @@ fn moves_home() {
     d.world.put("/usb/T7/home/.history", Kind::File, b"pwd\n");
     d.run("home T7");
     let said = yes(&mut d);
-    assert!(said.contains("and the same.") && said.ends_with("Beam restarts, and its home is /usb/T7."), "{said}");
+    assert!(said.contains("and the same.") && said.ends_with("Flyback restarts, and its home is /usb/T7."), "{said}");
     assert_eq!(d.world.homes, [Some("T7".into())]);
     for path in before.iter().filter(|p| ["/games", "/saves", "/home"].iter().any(|f| p.starts_with(f))) {
         assert_eq!(d.world.data(path), d.world.data(&format!("/usb/t7{path}")), "{path}");
@@ -1505,7 +1505,7 @@ fn moves_home() {
     d.world.put("/usb/T7/beam-home.txt", Kind::File, b"id: 1");
     d.world.put("/games/new.d64", Kind::Game, b"new");
     let said = d.run("home T7");
-    assert!(said.contains("was Beam's home before") && said.contains("nothing is copied"), "{said}");
+    assert!(said.contains("was Flyback's home before") && said.contains("nothing is copied"), "{said}");
     yes(&mut d);
     assert!(d.world.homes.len() == 2 && !d.world.has("/usb/T7/games/new.d64"));
     // A PC has copied it: the hard disks have other places now, and those that aren't there any more are left out.
@@ -1542,7 +1542,7 @@ fn moves_home() {
     d.world.put("/usb/T7/config.txt", Kind::File, b"kernel=kernel8.img\n");
     d.world.put("/usb/T7/kernel8.img", Kind::File, &[1; 300_000]);
     d.world.put("/usb/T7/start4.elf", Kind::File, b"firmware");
-    assert!(d.run("home").contains("The system is on it, too, the same as on the card: without the card Beam starts from that."), "{}", d.last());
+    assert!(d.run("home").contains("The system is on it, too, the same as on the card: without the card Flyback starts from that."), "{}", d.last());
     d.world.put("/usb/T7/kernel8.img", Kind::File, &[2; 300_000]);
     assert!(d.run("home").contains("ANOTHER VERSION than on the card"), "{}", d.last());
     // Already the home, but a PC has copied it here since `home note`: its hard disks are to be known again.
@@ -1592,7 +1592,7 @@ fn formats() {
     d.push(Button::Ok);
     // One for the system and one for all else; next time it is still called after the large one.
     let question = d.run("format other system t7");
-    assert!(question.ends_with("Then it is empty: a small partition with FAT32 for Beam's system, FLYBACK-SYS, and all the rest with exFAT, named T7.\n<Not now> <Go on>"), "{question}");
+    assert!(question.ends_with("Then it is empty: a small partition with FAT32 for Flyback's system, FLYBACK-SYS, and all the rest with exFAT, named T7.\n<Not now> <Go on>"), "{question}");
     d.push(Button::Right);
     d.push(Button::Ok);
     let done = d.run("other");
@@ -1754,7 +1754,7 @@ fn places_for_states() {
     d.world.home = Where::Disk("T7".into());
     assert_eq!(d.run("save 1"), "save: Galaga isn't saved: the disk T7 is full");
     d.world.home = Where::Gone("T7".into());
-    assert_eq!(d.run("save 1"), "save: Galaga isn't saved: Beam's home, the disk T7, was pulled out");
+    assert_eq!(d.run("save 1"), "save: Galaga isn't saved: Flyback's home, the disk T7, was pulled out");
 }
 
 #[test]

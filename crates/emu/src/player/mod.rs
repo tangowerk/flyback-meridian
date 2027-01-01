@@ -1,4 +1,4 @@
-//! The music player: an app of Beam's own. Plays the song it was started with, then the others of its folder, one after the other.
+//! The music player: an app of Flyback's own. Plays the song it was started with, then the others of its folder, one after the other.
 //!
 //! | key | pad | |
 //! |---|---|---|

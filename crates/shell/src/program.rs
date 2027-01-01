@@ -3,7 +3,7 @@
 //!
 //! What it may do without being asked: everything about files and folders that stand as words on its command line, what comes through the pipe, a folder of its
 //! own (`$HOME` for it), files in `/tmp` that it makes itself, and the names in the folder that one is in. Everything else a person has to allow once, as with
-//! apps, for this one program. Beam's own files, other people's data beside it, and what runs by itself it never gets to write.
+//! apps, for this one program. Flyback's own files, other people's data beside it, and what runs by itself it never gets to write.
 //!
 //! As soon as it wants every key, or puts letters at places of its own, it gets the whole screen as a terminal (call.rs).
 
@@ -58,7 +58,7 @@ pub struct Known {
     path: String,
     size: u64,
     time: u64,
-    /// Looked at and found to be Beam's own: only that may be `errand`'s.
+    /// Looked at and found to be Flyback's own: only that may be `errand`'s.
     ours: bool,
     file: Arc<Vec<u8>>,
 }
@@ -447,8 +447,8 @@ impl Tool {
             Want::Input { us, keys, lines } => return self.hear_all(us, keys, &lines).await,
             Want::Call { host, port, secure } => return self.call(host, port, secure).await,
             Want::Send { line, data } => return self.send(line, data).await,
-            // Only for Beam's own (errand/here.rs), whoever knows how to ask.
-            Want::Beam(_) => Reply::No(errno::NOSYS),
+            // Only for Flyback's own (errand/here.rs), whoever knows how to ask.
+            Want::Flyback(_) => Reply::No(errno::NOSYS),
             Want::HangUp(line) => {
                 if let Some(i) = self.lines.iter().position(|l| l.id == line) {
                     self.lines.remove(i).wire.finish().await;
@@ -843,7 +843,7 @@ impl Tool {
         }
     }
 
-    /// The last of the card is Beam's own.
+    /// The last of the card is Flyback's own.
     async fn leaves_room(&self, path: &str, len: usize) -> Result<(), i32> {
         let p = String::from(path);
         match self.ctx.world(move |w| w.leaves_room(&p, len)).await {
@@ -1035,7 +1035,7 @@ pub(crate) fn seen_from(path: &str) -> impl Iterator<Item = String> {
     [Some(path), rest].into_iter().flatten()
 }
 
-/// Where nobody's program writes, whatever a person says: what is Beam's, what runs by itself, and the data of games and apps.
+/// Where nobody's program writes, whatever a person says: what is Flyback's, what runs by itself, and the data of games and apps.
 fn is_shut(path: &str) -> bool {
     seen_from(path).any(|path| {
         let root = path.trim_matches('/');

@@ -12,7 +12,7 @@ Only a mouse pushed on at the upper edge calls the bar over a game: there the pi
 
 | Menu | |
 |---|---|
-| *Beam* | about, help, sound with test tones, what the controllers send, Bluetooth, USB disks, the network with its shares, the system (mode at the start, output, processor, keyboard, time zone, the kernel before), diagnostics, a lag test, whether `autoexec.sh` runs, restart, switch off |
+| *Flyback* | about, help, sound with test tones, what the controllers send, Bluetooth, USB disks, the network with its shares, the system (mode at the start, output, processor, keyboard, time zone, the kernel before), diagnostics, a lag test, whether `autoexec.sh` runs, restart, switch off |
 | *File* | what can be done with the thing that has the focus, and with the folder |
 | *Edit* | the keys of the editor, or of the line, and *Letters* to type with a controller |
 | *View* | 40 or 80 columns, pulling the picture down, mode, [geometry](#place-and-size), with a PC's picture on the screen also *PC picture*, effects, test images, the [overlay](#the-overlay), whether a new mode is told, the [screen saver](#screen-savers) |
@@ -50,7 +50,7 @@ effects and where the sound goes are for HDMI.
 ## Modes
 
 Over SCART there are 240p, 288p, 480i and 576i with 720 pixels a line, 240p and 288p with 256 and 320, and 240p with 384; and each imitated machine has [a signal of its own](games.md#the-picture). Over HDMI there are 480p60, 576p50, 720p50 and 720p60.
-*View*, *Mode* changes it, or `mode 288p50` in the shell (`mode` alone shows all); `# start 480i60` in `config.txt` or *System*, *Start* in the menu says with which one Beam begins.
+*View*, *Mode* changes it, or `mode 288p50` in the shell (`mode` alone shows all); `# start 480i60` in `config.txt` or *System*, *Start* in the menu says with which one Flyback begins.
 
 When the mode has changed, two lines in the upper right corner say for three seconds which one it is now, whoever changed it: a game, an app, the menu, the shell or a PC.
 
@@ -123,12 +123,12 @@ The sound comes out of the Pi's jack. With a picture over HDMI the sound comes o
 `hdmi` the jack is only silent while the sound really goes there: with a display that takes none, it comes out of the jack as before. With a CRT it is always the jack, and there is no such setting. A display that says nothing about itself gets sound only
 with `hdmi`. [hdmi-sound.md](hdmi-sound.md) tells how to try it.
 
-**What Beam itself sounds like.** Something that happens can be heard: a game or an app that crashes explodes, a USB disk and a controller say that they come and go, a command that fails and one that was at work for more
+**What Flyback itself sounds like.** Something that happens can be heard: a game or an app that crashes explodes, a USB disk and a controller say that they come and go, a command that fails and one that was at work for more
 than ten seconds and is done now have a sound, and so have a recording that ends, a lost disk or share, a controller's battery that is nearly empty, the start and switching off. All of it is computed, there are no recordings.
 
-- *Beam itself* on the page *Sound*, or `set system-sound off`, `quiet` or `normal`, says how loud they are. The volume and mute hold for them, too.
+- *Flyback itself* on the page *Sound*, or `set system-sound off`, `quiet` or `normal`, says how loud they are. The volume and mute hold for them, too.
 - `sound` shows them all, and OK plays one; `sound crash` plays that one, `sound all` one after the other.
-- While a game or music plays only what matters is heard: a crash, a lost disk or share, an empty battery, switching off. Several of the same in a row are one, and what is plugged in when Beam starts says nothing.
+- While a game or music plays only what matters is heard: a crash, a lost disk or share, an empty battery, switching off. Several of the same in a row are one, and what is plugged in when Flyback starts says nothing.
 
 **A terminal of the 70s.** Whatever is written on the screen comes in at 300 baud, thirty letters a second, and each letter ticks quietly, as does each key: what the shell answers, and what programs show that fill the screen (a text
 adventure, `less`, `edit`, `vi`, `mc`, `irc`, a call to another computer).
@@ -152,7 +152,7 @@ When nobody has pressed a key for ten minutes, the start screen comes back with 
 | `stars` | a flight between stars |
 | `plasma` | colours that flow into each other |
 | `bars` | bars of copper that swing over the whole picture |
-| `name` | Beam's name, which bounces off the edges |
+| `name` | Flyback's name, which bounces off the edges |
 | `lines` | bodies of glowing lines, as on a vector screen |
 | `clock` | the time, slowly on its way; without a time set it is one with nothing to say |
 | `random` | one of those that move, and another one every five minutes |

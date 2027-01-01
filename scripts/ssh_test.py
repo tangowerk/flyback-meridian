@@ -142,7 +142,7 @@ class Mcp:
         self.process = subprocess.Popen([*program, *pc.options, pc.host], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.count = 0
         hello = self.ask("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "test", "version": "1"})
-        assert hello["serverInfo"]["name"] == "luneo-beam" and "status" in hello["instructions"], hello
+        assert hello["serverInfo"]["name"] == "flyback" and "status" in hello["instructions"], hello
         self.process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         self.tools = [t["name"] for t in self.ask("tools/list")["tools"]]
 

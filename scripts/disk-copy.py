@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Everything that is on a USB disk at Beam, copied to this computer and back, with proof that it is the same: before a disk is formatted.
+"""Everything that is on a USB disk at Flyback, copied to this computer and back, with proof that it is the same: before a disk is formatted.
 
     scripts/disk-copy.py fetch ADDRESS /usb/NAME FOLDER    from the disk into FOLDER, which must not exist yet
     scripts/disk-copy.py check ADDRESS /usb/NAME FOLDER    reads the disk again and compares it with FOLDER; changes nothing
     scripts/disk-copy.py back ADDRESS /usb/NAME FOLDER     from FOLDER to the disk, which must be empty
 
-Options before that: -i KEY, -p PORT, -F CONFIG, -o OPTION as for ssh. This computer has to be paired with Beam already.
+Options before that: -i KEY, -p PORT, -F CONFIG, -o OPTION as for ssh. This computer has to be paired with Flyback already.
 
 FOLDER has `files` (what was on the disk) and `sums.txt` (SHA-256 and size of each). Everything is read from the disk a second time, and the lists must
-be the same in both directions: no file is missing, none is different, none is there that shouldn't be. The mark of Beam's home, beam-home.txt, goes back
+be the same in both directions: no file is missing, none is different, none is there that shouldn't be. The mark of Flyback's home, beam-home.txt, goes back
 last, when all the others have been compared: until then the disk is nobody's home. What the Raspberry Pi starts from isn't written back: `bootdisk` does
 that. End the games that are open first: what is saved meanwhile
 makes a difference. The exit status is 0 only if everything is the same.
@@ -25,7 +25,7 @@ MARK = "beam-home.txt"
 
 
 def is_system(name):
-    """What the Raspberry Pi starts from. Beam lets nobody write such a file from outside; the same rule is in crates/files/src/name.rs."""
+    """What the Raspberry Pi starts from. Flyback lets nobody write such a file from outside; the same rule is in crates/files/src/name.rs."""
     stem, _, ending = name.lower().rpartition(".")
     return name.lower() in ("system/beam-a.cfg", "system/beam-b.cfg") or "/" not in name and (ending in ("elf", "dat", "dtb", "cfg") or ending == "img" and stem.startswith("kernel") or name.lower() in ("config.txt", "tryboot.txt", "cmdline.txt", "bootcode.bin", "update.pub"))
 
@@ -39,7 +39,7 @@ def quoted(path):
     return '"' + "".join("\\" + c if c in '\\"*?[]' else c for c in str(path)) + '"'
 
 
-class Beam:
+class Flyback:
     def __init__(self, options):
         self.address = options.address
         self.words = ["-F", options.F] if options.F else []
@@ -58,7 +58,7 @@ class Beam:
         return done.returncode, done.stdout.decode(errors="replace").strip()
 
     def names(self, folder):
-        """What is in a folder of Beam."""
+        """What is in a folder of Flyback."""
         lines = self.sftp(f"ls -1a {quoted(folder)}").splitlines()
         names = [line.rstrip("/").rsplit("/", 1)[-1] for line in lines if not line.startswith("sftp>")]
         return [n for n in names if n not in (".", "..", "")]
@@ -117,10 +117,10 @@ def noted(folder):
     return files, folders
 
 
-def read(beam, disk, to):
+def read(flyback, disk, to):
     """All of the disk into a new folder, and what that is."""
     begun = time.monotonic()
-    beam.sftp(f"get -R {quoted(disk)} {quoted(to)}")
+    flyback.sftp(f"get -R {quoted(disk)} {quoted(to)}")
     # One without anything on it doesn't make a folder everywhere.
     to.mkdir(exist_ok=True)
     found = contents(to)
@@ -128,64 +128,64 @@ def read(beam, disk, to):
     return found
 
 
-def again(beam, disk, folder, sums, without=()):
+def again(flyback, disk, folder, sums, without=()):
     """Reads the disk once more, and compares. What was read is not kept."""
     to = folder / "again"
     if to.exists():
         shutil.rmtree(to)
     try:
-        found = read(beam, disk, to)
+        found = read(flyback, disk, to)
         compare(({n: s for n, s in sums[0].items() if n not in without}, sums[1]), found, "here", "on the disk")
     finally:
         shutil.rmtree(to, ignore_errors=True)
 
 
-def fetch(beam, disk, folder):
+def fetch(flyback, disk, folder):
     folder.mkdir(parents=True)
-    # Images of hard disks are known by their place, which a copy doesn't have: Beam writes down which is which.
-    code, said = beam.says("home note")
+    # Images of hard disks are known by their place, which a copy doesn't have: Flyback writes down which is which.
+    code, said = flyback.says("home note")
     print(said)
     if code:
-        raise Failed("Beam couldn't write down its hard disks")
-    sums = read(beam, disk, folder / "files")
+        raise Failed("Flyback couldn't write down its hard disks")
+    sums = read(flyback, disk, folder / "files")
     if not sums[0]:
         raise Failed(f"there is nothing on {disk}")
-    again(beam, disk, folder, sums)
+    again(flyback, disk, folder, sums)
     (folder / "sums.txt").write_text(written(sums))
     noted(folder)
     print(f"{folder} has everything that is on {disk}, compared in both directions")
 
 
-def check(beam, disk, folder):
-    again(beam, disk, folder, noted(folder))
+def check(flyback, disk, folder):
+    again(flyback, disk, folder, noted(folder))
     print(f"{disk} and {folder} are the same, in both directions")
 
 
-def back(beam, disk, folder):
+def back(flyback, disk, folder):
     sums = noted(folder)
-    if there := beam.names(disk):
+    if there := flyback.names(disk):
         raise Failed(f"{disk} isn't empty: {', '.join(there[:5])}")
     begun, system = time.monotonic(), [n for n in sums[0] if is_system(n)]
     left = {MARK, *system}
     for path in sorted((folder / "files").iterdir()):
         if path.name not in left:
-            beam.sftp(f"put {'-R ' if path.is_dir() else ''}{quoted(path)} {quoted(disk + '/' + path.name if path.is_file() else disk + '/')}")
-    # Beam's settings, which it brings itself.
+            flyback.sftp(f"put {'-R ' if path.is_dir() else ''}{quoted(path)} {quoted(disk + '/' + path.name if path.is_file() else disk + '/')}")
+    # Flyback's settings, which it brings itself.
     for name in system:
         if "/" in name:
-            beam.sftp(f"rm {quoted(f'{disk}/{name}')}")
+            flyback.sftp(f"rm {quoted(f'{disk}/{name}')}")
     told("written", {n: s for n, s in sums[0].items() if n not in left}, begun)
-    again(beam, disk, folder, sums, without=left)
+    again(flyback, disk, folder, sums, without=left)
     if MARK in sums[0]:
-        beam.sftp(f"put {quoted(folder / 'files' / MARK)} {quoted(f'{disk}/{MARK}')}")
+        flyback.sftp(f"put {quoted(folder / 'files' / MARK)} {quoted(f'{disk}/{MARK}')}")
         one = folder / "again.txt"
         try:
-            beam.sftp(f"get {quoted(f'{disk}/{MARK}')} {quoted(one)}")
+            flyback.sftp(f"get {quoted(f'{disk}/{MARK}')} {quoted(one)}")
             if one.read_bytes() != (folder / "files" / MARK).read_bytes():
                 raise Failed(f"{MARK} is different on the disk")
         finally:
             one.unlink(missing_ok=True)
-        print(f"{disk} is marked as a home of Beam again: home {disk} takes it")
+        print(f"{disk} is marked as a home of Flyback again: home {disk} takes it")
     but = f", but the system ({len(system)} files): bootdisk writes that, to {disk} or the small partition beside it" if system else ""
     print(f"{disk} has everything that is in {folder}, compared in both directions{but}")
 
@@ -207,7 +207,7 @@ def main():
     if options.command == "fetch" and options.folder.exists():
         parser.error(f"{options.folder} is there already: nothing is overwritten")
     try:
-        {"fetch": fetch, "check": check, "back": back}[options.command](Beam(options), disk, options.folder.absolute())
+        {"fetch": fetch, "check": check, "back": back}[options.command](Flyback(options), disk, options.folder.absolute())
     except Failed as why:
         sys.exit(f"disk-copy: {why}")
 

@@ -37,7 +37,7 @@ fn voices() -> Vec<Voice> {
     vec![
         Voice { envelope: vec![(0, 64), (6, 44), (40, 30), (80, 0)], sustain: Some(2), fade: 1500, vibrato: [0, 30, 5, 20], volume: 40, pan: 110, ..Voice::new("a song of our own,", pulse(20), Loop::Forward) },
         Voice { volume: 56, ..Voice::new("made up for the tests", bass, Loop::Forward) },
-        Voice { volume: 22, pan: 190, ..Voice::new("of luneo-beam.", pulse(32), Loop::Forward) },
+        Voice { volume: 22, pan: 190, ..Voice::new("of flyback.", pulse(32), Loop::Forward) },
         Voice { wide: true, ..Voice::new("", kick, Loop::None) },
         Voice { volume: 44, pan: 140, ..Voice::new("Every line here is", noise(5000, 900), Loop::None) },
         Voice { volume: 20, pan: 70, relative: 12, ..Voice::new("the name of a sound.", noise(1200, 150), Loop::None) },
@@ -128,7 +128,7 @@ pub fn sid(head: Head) -> Vec<u8> {
     for word in [head.chips as u16 + 1, 0x7C, 0, head.init, head.play, 3, 1, 0, if head.rsid { 0 } else { 0b100 }] {
         file.extend(u16::to_be_bytes(word));
     }
-    for text in [head.title, "luneo-beam", "2026 for its tests"] {
+    for text in [head.title, "flyback", "2026 for its tests"] {
         file.extend(text.bytes().chain(core::iter::repeat(0)).take(32));
     }
     file.extend(head.flags.to_be_bytes());
@@ -141,5 +141,5 @@ pub fn sid(head: Head) -> Vec<u8> {
 
 /// One of each kind; the last one has every channel there can be.
 pub fn all() -> Vec<(&'static str, Vec<u8>)> {
-    vec![("probe.xm", sheet("Evening Beam", 8).xm()), ("probe.mod", sheet("Four Lamps", 4).module()), ("eight.mod", sheet("Eight Lamps", 8).module()), ("early.mod", early()), ("probe.sid", sid(PSID)), ("itself.sid", sid(RSID)), ("samples.sid", sid(SAMPLES)), ("two.sid", sid(TWO)), ("three.sid", sid(THREE)), ("heavy.xm", sheet("Thirty-two", 32).xm())]
+    vec![("probe.xm", sheet("Evening Flyback", 8).xm()), ("probe.mod", sheet("Four Lamps", 4).module()), ("eight.mod", sheet("Eight Lamps", 8).module()), ("early.mod", early()), ("probe.sid", sid(PSID)), ("itself.sid", sid(RSID)), ("samples.sid", sid(SAMPLES)), ("two.sid", sid(TWO)), ("three.sid", sid(THREE)), ("heavy.xm", sheet("Thirty-two", 32).xm())]
 }

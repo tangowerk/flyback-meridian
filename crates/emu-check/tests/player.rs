@@ -296,7 +296,7 @@ fn the_tunes_of_a_sid_file() {
     let mut t = Table::new(files, 0);
     t.pictures(100);
     let at = |t: &mut Table| (t.name(), t.number("song/tune"));
-    assert_eq!((at(&mut t), t.text("song/title"), t.text("song/author")), (("a.sid".into(), 1), "Three Voices".into(), "luneo-beam".into()));
+    assert_eq!((at(&mut t), t.text("song/title"), t.text("song/author")), (("a.sid".into(), 1), "Three Voices".into(), "flyback".into()));
     assert!(sounds(&t));
     // Its time is up: softer first, then the next tune, which ends by itself some seconds later, and the third one.
     t.write("song/length", "6");

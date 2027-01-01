@@ -102,10 +102,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         // They come to the new place as if somebody had changed them.
         osd.change_nothing();
     }
-    osd.beam.receive(cfg!(feature = "receive") || card::receive(boot.origin == restart::Origin::Trial));
-    osd.beam.make = card::make(boot.origin);
-    let mut addresses = Addresses::new(mac, name, card::network(), &mut osd.beam.door);
-    println!("called {}", osd.beam.door.name);
+    osd.flyback.receive(cfg!(feature = "receive") || card::receive(boot.origin == restart::Origin::Trial));
+    osd.flyback.make = card::make(boot.origin);
+    let mut addresses = Addresses::new(mac, name, card::network(), &mut osd.flyback.door);
+    println!("called {}", osd.flyback.door.name);
     let mut front = Front::new(&display, &osd, boot.origin);
     let mut next_words = 0;
     // SAFETY: the caller calls once.
@@ -114,7 +114,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
     let (mut report, mut next_report, mut last) = (Report::default(), 0, Second::default());
     let mut told = 0;
     let mut usb_longest = 0;
-    let mut bluetooth = crate::bluetooth::Bluetooth::new(osd.beam.radio.clone());
+    let mut bluetooth = crate::bluetooth::Bluetooth::new(osd.flyback.radio.clone());
     let mut heat = heat::Watch::default();
     let mut last_turn = time::micros();
     let mut asleep = (0, time::micros());
@@ -145,10 +145,10 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                         let only = sender.map(|(_, session, _)| session);
                         picture.count(data.len());
                         #[cfg(feature = "test-keys")]
-                        if osd::test_key(keys, data) || bluetooth.pretend(data, keys, &mut osd.beam.door.air) {
+                        if osd::test_key(keys, data) || bluetooth.pretend(data, keys, &mut osd.flyback.door.air) {
                             continue;
                         }
-                        if !osd.beam.receiving {
+                        if !osd.flyback.receiving {
                             continue;
                         }
                         let packet = Packet::parse(data);
@@ -208,9 +208,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             }
         }
         parts.done(Part::Network, "the network");
-        let beam = &mut osd.beam;
-        beam.lines.login = front.remote.login();
-        beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
+        let flyback = &mut osd.flyback;
+        flyback.lines.login = front.remote.login();
+        flyback.lines.poll(&mut interface, &mut sockets, &mut flyback.door);
         parts.done(Part::Network, "lines");
         audio.poll();
         parts.done(Part::Sound, "sound");
@@ -232,7 +232,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             let page = picture.page(vsync.page);
             let ready = core::mem::replace(&mut shown_ready, page.ready_us) != page.ready_us && page.ready_us > 0;
             let ready_us = if ready { vsync.time_us.saturating_sub(page.ready_us) as u32 } else { 0 };
-            sender = sender.filter(|(_, _, heard)| osd.beam.receiving && time::micros() - heard < SENDER_TIMEOUT_US);
+            sender = sender.filter(|(_, _, heard)| osd.flyback.receiving && time::micros() - heard < SENDER_TIMEOUT_US);
             if let Some((endpoint, session, _)) = sender {
                 if ready {
                     least_ready = least_ready.min(ready_us);
@@ -281,11 +281,11 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         if turn >= next_words {
             next_words = turn + REPORT_US;
             let words = status.reception(eth.link().map(|l| l.mbit), interface.ipv4_addr());
-            if words != osd.beam.reception {
-                if osd.beam.receiving {
+            if words != osd.flyback.reception {
+                if osd.flyback.receiving {
                     println!("receive: {words}");
                 }
-                osd.beam.reception = words;
+                osd.flyback.reception = words;
             }
         }
         crate::date::set_zone(osd.zone());
@@ -300,7 +300,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         part(2, before);
         parts.done(Part::Drawing, "game and menu");
         let before = time::micros();
-        let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), is_fixed: osd.beam.door.wired.fixed.is_some(), zone: osd.zone(), is_new: osd.is_new() };
+        let facts = Facts { mbit: eth.link().map(|l| l.mbit), address: interface.ipv4_addr(), is_fixed: osd.flyback.door.wired.fixed.is_some(), zone: osd.zone(), is_new: osd.is_new() };
         front.poll(facts, keys, sender.is_some(), &mut osd, &mut status, &mut display, &mut picture, &mut audio, &mut shelf);
         picture.menu_open = osd.is_used();
         part(3, before);
@@ -314,9 +314,9 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             done
         });
         parts.done(Part::Kernel, "updates");
-        ssh.poll(&mut sockets, &mut front.remote, &osd.beam.door);
+        ssh.poll(&mut sockets, &mut front.remote, &osd.flyback.door);
         parts.done(Part::Ssh, "SSH");
-        tape.poll(&mut sockets, &mut front.remote, &mut osd.beam.door, &mut audio);
+        tape.poll(&mut sockets, &mut front.remote, &mut osd.flyback.door, &mut audio);
         if tape.take_restart() {
             ota.restart();
         }
@@ -324,8 +324,8 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
             osd.tell(format_args!("The processor's clock stays"));
         }
         osd.clock = ota.clock();
-        osd.beam.make.on_trial = ota.on_trial();
-        if osd.beam.off.is_leaving() {
+        osd.flyback.make.on_trial = ota.on_trial();
+        if osd.flyback.off.is_leaving() {
             // Whoever is still connected hears that it is over.
             for (_, socket) in sockets.iter_mut() {
                 if let smoltcp::socket::Socket::Tcp(socket) = socket {
@@ -335,11 +335,11 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         }
         parts.done(Part::Kernel, "recording and clock");
         asking.poll(sockets.get_mut::<udp::Socket>(date_socket));
-        https.turn(&mut osd.beam.lines, &mut shelf);
-        osd.beam.tools.turn();
-        let beam = &mut osd.beam;
-        beam.lines.poll(&mut interface, &mut sockets, &mut beam.door);
-        shelf.nets.poll(&mut interface, &mut sockets, &names, &mut beam.door, shelf.careful, date::now());
+        https.turn(&mut osd.flyback.lines, &mut shelf);
+        osd.flyback.tools.turn();
+        let flyback = &mut osd.flyback;
+        flyback.lines.poll(&mut interface, &mut sockets, &mut flyback.door);
+        shelf.nets.poll(&mut interface, &mut sockets, &names, &mut flyback.door, shelf.careful, date::now());
         interface.poll_maintenance(now());
         for _ in 0..tape.packets().max(ssh.packets(&sockets)).max(shelf.nets.packets(&sockets)) {
             if interface.poll_egress(now(), &mut eth, &mut sockets) == PollResult::None {
@@ -348,7 +348,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         }
 
         parts.done(Part::Network, "what is sent");
-        match addresses.poll(time::micros(), &mut interface, &mut sockets, &mut osd.beam.door) {
+        match addresses.poll(time::micros(), &mut interface, &mut sockets, &mut osd.flyback.door) {
             None => {}
             Some(Moved::To(link)) => {
                 if let Some(l) = &link {
@@ -356,7 +356,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                 }
                 names = link.as_ref().map(|l| l.names.clone()).unwrap_or_default();
                 asking.router(link.as_ref().and_then(|l| l.router));
-                osd.beam.lines.set_link(link);
+                osd.flyback.lines.set_link(link);
             }
             Some(Moved::Said(said)) => osd.tell(format_args!("{said}")),
         }
@@ -374,7 +374,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
                     None => println!("link down"),
                 }
                 // Maybe another network: ask again.
-                addresses.plugged(eth.link().map(|l| (l.mbit, l.full_duplex)), &mut sockets, &mut osd.beam.door);
+                addresses.plugged(eth.link().map(|l| (l.mbit, l.full_duplex)), &mut sockets, &mut osd.flyback.door);
             }
         }
         parts.done(Part::Network, "the link");
@@ -445,7 +445,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         crate::world::PARTS[4].fetch_max(took, core::sync::atomic::Ordering::Relaxed);
         parts.done(Part::Usb, "sticks");
         let before = time::micros();
-        bluetooth.poll(osd.bluetooth(), mac, keys, &mut shelf, &mut osd.beam.door.air);
+        bluetooth.poll(osd.bluetooth(), mac, keys, &mut shelf, &mut osd.flyback.door.air);
         part(5, before);
         parts.done(Part::Bluetooth, "the radio");
         uart::poll();

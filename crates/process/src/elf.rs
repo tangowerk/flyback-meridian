@@ -1,5 +1,5 @@
 //! A program in a file: an ELF file for 64 bit ARM without shared libraries, at whatever address (`-static-pie`, as most compilers make it), or linked to
-//! the place where Beam has it.
+//! the place where Flyback has it.
 
 use crate::{
     Host, Registers,

@@ -2,7 +2,7 @@
 //! adventure: letters in cells, so it looks the same at the device and in a terminal elsewhere.
 //!
 //! What it does with files are the ways of `cp`, `mv` and `rm`: whenever the power goes or a disk is pulled out, the old file or the new one is
-//! there, and what is Beam's own is guarded by the `World`. All of that goes on beside the panes, see `jobs`.
+//! there, and what is Flyback's own is guarded by the `World`. All of that goes on beside the panes, see `jobs`.
 
 mod dialog;
 mod draw;

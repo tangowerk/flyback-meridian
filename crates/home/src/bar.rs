@@ -51,7 +51,7 @@ pub enum Sheet {
 /// The menu that a page belongs to, in the order of the bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
-    Beam,
+    Flyback,
     File,
     Edit,
     View,
@@ -62,23 +62,23 @@ pub enum Section {
 
 impl Section {
     /// Those that are always there, and what they are called.
-    pub const ALL: [(Self, &'static str); 5] = [(Self::Beam, "Beam"), (Self::File, "File"), (Self::Edit, "Edit"), (Self::View, "View"), (Self::Apps, "Apps")];
+    pub const ALL: [(Self, &'static str); 5] = [(Self::Flyback, "Flyback"), (Self::File, "File"), (Self::Edit, "Edit"), (Self::View, "View"), (Self::Apps, "Apps")];
 }
 
 impl Sheet {
     /// All but `Files`, which every app has for itself: the word for it behind `menu`, what it is called in a menu and above the page, and where it is.
     /// Nothing else says what a page is called.
     pub const ALL: [(Self, &'static str, &'static str, Section); 27] = [
-        (Self::Sound, "sound", "Sound", Section::Beam),
-        (Self::Pads, "pads", "Controllers", Section::Beam),
-        (Self::Bluetooth, "bluetooth", "Bluetooth", Section::Beam),
-        (Self::Usb, "usb", "USB disks", Section::Beam),
-        (Self::Network, "network", "Network", Section::Beam),
-        (Self::System, "system", "System", Section::Beam),
-        (Self::Details, "diagnostics", "Diagnostics", Section::Beam),
-        (Self::Lag, "lag", "Lag test", Section::Beam),
-        (Self::Restart, "restart", "Restart", Section::Beam),
-        (Self::PowerOff, "off", "Switch off", Section::Beam),
+        (Self::Sound, "sound", "Sound", Section::Flyback),
+        (Self::Pads, "pads", "Controllers", Section::Flyback),
+        (Self::Bluetooth, "bluetooth", "Bluetooth", Section::Flyback),
+        (Self::Usb, "usb", "USB disks", Section::Flyback),
+        (Self::Network, "network", "Network", Section::Flyback),
+        (Self::System, "system", "System", Section::Flyback),
+        (Self::Details, "diagnostics", "Diagnostics", Section::Flyback),
+        (Self::Lag, "lag", "Lag test", Section::Flyback),
+        (Self::Restart, "restart", "Restart", Section::Flyback),
+        (Self::PowerOff, "off", "Switch off", Section::Flyback),
         (Self::Letters, "letters", "Letters", Section::Edit),
         (Self::Mode, "mode", "Mode", Section::View),
         (Self::Position, "geometry", "Geometry", Section::View),

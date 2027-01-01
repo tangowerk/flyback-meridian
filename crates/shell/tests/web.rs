@@ -108,7 +108,7 @@ fn into_the_pipe() {
     let at = format!("http://192.168.7.9:{port}");
     assert_eq!(run(&mut d, &format!("curl {at}/hello.txt")), "hello");
     let said = asked.lock().unwrap().pop().unwrap();
-    assert!(said.starts_with(&format!("GET /hello.txt HTTP/1.1\r\nHost: 192.168.7.9:{port}\r\nUser-Agent: luneo-beam/")) && said.ends_with("Connection: close\r\n\r\n"), "{said}");
+    assert!(said.starts_with(&format!("GET /hello.txt HTTP/1.1\r\nHost: 192.168.7.9:{port}\r\nUser-Agent: flyback/")) && said.ends_with("Connection: close\r\n\r\n"), "{said}");
     assert_eq!(run(&mut d, &format!("curl -s 192.168.7.9:{port}/chunked | tail 1")), "two");
     assert_eq!(run(&mut d, &format!("curl -s {at}/open {at}/hello.txt")), "until the end\nhello");
     assert_eq!(run(&mut d, &format!("curl -s {at}/large.bin | wc -c")), "3000000");
@@ -230,7 +230,7 @@ fn with_tls() {
 }
 
 fn last_head(len: usize, port: u16) -> usize {
-    format!("POST /x HTTP/1.1\r\nHost: 192.168.7.9:{port}\r\nUser-Agent: luneo-beam/{}\r\nAccept: */*\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n", env!("CARGO_PKG_VERSION")).len()
+    format!("POST /x HTTP/1.1\r\nHost: 192.168.7.9:{port}\r\nUser-Agent: flyback/{}\r\nAccept: */*\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n", env!("CARGO_PKG_VERSION")).len()
 }
 
 /// Whoever types an address at home gets it. A server out there can't lead there, and secrets stay with the one they were for.

@@ -20,7 +20,7 @@ export CARGO_TARGET_AARCH64_UNKNOWN_NONE_RUSTFLAGS="-C target-cpu=cortex-a72 -C 
 # FLYBACK_SONG=FILE: another XM module for the start screen, FLYBACK_SONG_CREDIT= the line that says what it is. Never in the repository.
 song_size=0
 [ -z "${FLYBACK_SONG-}" ] || song_size=$(stat -c %s "$FLYBACK_SONG")
-# Whatever scripts/apps.sh has built until now is Beam's own: apps first, then the kernel. One that is built later is by others for this kernel, unless
+# Whatever scripts/apps.sh has built until now is Flyback's own: apps first, then the kernel. One that is built later is by others for this kernel, unless
 # a signed update brings it.
 mkdir -p target
 also=

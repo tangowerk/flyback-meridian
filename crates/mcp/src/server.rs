@@ -1,7 +1,7 @@
-//! An MCP server for one luneo-beam: an AI on this PC sees its screen, presses keys and works with its files and its shell. JSON-RPC over
+//! An MCP server for one flyback: an AI on this PC sees its screen, presses keys and works with its files and its shell. JSON-RPC over
 //! stdio, one message a line; to the device it goes over the system's `ssh`, so only a PC that is paired gets in.
 
-use crate::{link::Beam, tools};
+use crate::{link::Flyback, tools};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 pub const USAGE: &str = "usage: {me} [-F FILE] [-i KEY] [-o OPTION]... ADDRESS
 
-An MCP server for the luneo-beam at ADDRESS, over stdin and stdout. The PC has to be paired:
+An MCP server for the flyback at ADDRESS, over stdin and stdout. The PC has to be paired:
 `ssh pair` at the device, then `ssh ADDRESS` here. The options are those of ssh.";
 /// So long without a call, and the screen is given back: the TV set stops saying that somebody controls it.
 const IDLE: Duration = Duration::from_secs(60);
@@ -32,7 +32,7 @@ pub fn main(me: &str, args: Vec<String>) -> i32 {
         }
     }
     let Some(address) = address else { return stop() };
-    let mut beam = Beam::new(address, options);
+    let mut flyback = Flyback::new(address, options);
     let (tell, lines) = channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -45,21 +45,21 @@ pub fn main(me: &str, args: Vec<String>) -> i32 {
         match lines.recv_timeout(IDLE) {
             Ok(line) if line.trim().is_empty() => {}
             Ok(line) => {
-                if let Some(answer) = answer(&mut beam, &line) {
+                if let Some(answer) = answer(&mut flyback, &line) {
                     let mut out = std::io::stdout().lock();
                     if writeln!(out, "{answer}").and_then(|()| out.flush()).is_err() {
                         return 0;
                     }
                 }
             }
-            Err(RecvTimeoutError::Timeout) => beam.hang_up(),
+            Err(RecvTimeoutError::Timeout) => flyback.hang_up(),
             Err(RecvTimeoutError::Disconnected) => return 0,
         }
     }
 }
 
 /// Notifications get none.
-fn answer(beam: &mut Beam, line: &str) -> Option<Value> {
+fn answer(flyback: &mut Flyback, line: &str) -> Option<Value> {
     let error = |id: Value, code: i32, message: &str| Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }));
     let Ok(message) = serde_json::from_str::<Value>(line) else { return error(Value::Null, -32700, "not JSON") };
     let id = message.get("id").filter(|id| !id.is_null())?.clone();
@@ -69,14 +69,14 @@ fn answer(beam: &mut Beam, line: &str) -> Option<Value> {
         Some("initialize") => json!({
             "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL),
             "capabilities": { "tools": {} },
-            "serverInfo": { "name": "luneo-beam", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "flyback", "version": env!("CARGO_PKG_VERSION") },
             "instructions": tools::INSTRUCTIONS,
         }),
         Some("ping") => json!({}),
         Some("tools/list") => json!({ "tools": tools::list() }),
         Some("tools/call") => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            match tools::call(beam, name, params.get("arguments").unwrap_or(&nothing)) {
+            match tools::call(flyback, name, params.get("arguments").unwrap_or(&nothing)) {
                 Ok(content) => json!({ "content": content }),
                 Err(why) => json!({ "content": [{ "type": "text", "text": why }], "isError": true }),
             }
@@ -93,7 +93,7 @@ mod tests {
     use super::*;
 
     fn ask(line: &str) -> Option<Value> {
-        answer(&mut Beam::new("nobody.invalid".into(), vec![]), line)
+        answer(&mut Flyback::new("nobody.invalid".into(), vec![]), line)
     }
 
     #[test]

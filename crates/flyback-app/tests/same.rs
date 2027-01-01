@@ -1,10 +1,10 @@
-//! What an app says and understands is, byte by byte, what Beam understands and says. Most types are the same ones; a question has systems and ROMs on
-//! Beam's side, and names and numbers here.
+//! What an app says and understands is, byte by byte, what Flyback understands and says. Most types are the same ones; a question has systems and ROMs on
+//! Flyback's side, and names and numbers here.
 
 use core::task::Poll;
 
 use flyback_app::answer::{self as ours, Answer, Bytes};
-use flyback_app::{self as app, App, Beam, Crew, Desk, Host, Size, Start};
+use flyback_app::{self as app, App, Flyback, Crew, Desk, Host, Size, Start};
 use flyback_emu::{self as emu, System, ask};
 use flyback_systems::Rom;
 
@@ -124,12 +124,12 @@ struct Counter {
 }
 
 impl App for Counter {
-    fn start(start: &Start, beam: &mut Beam) -> Result<Self, String> {
+    fn start(start: &Start, flyback: &mut Flyback) -> Result<Self, String> {
         if start.name == "bad" {
             return Err("I don't like it".into());
         }
-        beam.ask(app::Wish::Time);
-        beam.ask(app::Wish::Notes);
+        flyback.ask(app::Wish::Time);
+        flyback.ask(app::Wish::Notes);
         Ok(Self { n: start.option(0) as u32 + start.data.len() as u32, heard: Vec::from_iter((!start.words.is_empty()).then(|| start.words.into())) })
     }
 
@@ -137,15 +137,15 @@ impl App for Counter {
         Size { width: 4, height: 2, clock: 50, ticks: 1 }
     }
 
-    fn run(&mut self, input: &app::Input, beam: &mut Beam) {
+    fn run(&mut self, input: &app::Input, flyback: &mut Flyback) {
         self.n += 1;
-        let n = beam.samples(self.size(), 0);
-        beam.sound().resize(n, [1, -1]);
+        let n = flyback.samples(self.size(), 0);
+        flyback.sound().resize(n, [1, -1]);
         if input.keys.has(0x29) {
-            beam.leave();
+            flyback.leave();
         }
         if self.n == 100 {
-            beam.fail("a hundred");
+            flyback.fail("a hundred");
         }
     }
 
@@ -153,7 +153,7 @@ impl App for Counter {
         picture.fill(self.n);
     }
 
-    fn told(&mut self, wish: app::Wish, told: app::Told, _: &mut Beam) {
+    fn told(&mut self, wish: app::Wish, told: app::Told, _: &mut Flyback) {
         self.heard.push(format!("{wish:?}: {told:?}"));
     }
 
@@ -161,7 +161,7 @@ impl App for Counter {
         self.n.to_le_bytes().to_vec()
     }
 
-    fn restore(&mut self, kept: &[u8], _: &mut Beam) -> Result<(), ()> {
+    fn restore(&mut self, kept: &[u8], _: &mut Flyback) -> Result<(), ()> {
         self.n = u32::from_le_bytes(kept.try_into().map_err(|_| ())?);
         Ok(())
     }
@@ -214,9 +214,9 @@ impl Host for Pc {
     }
 }
 
-struct Beams(Desk<Counter>);
+struct Flybacks(Desk<Counter>);
 
-impl Beams {
+impl Flybacks {
     fn ask(&mut self, ask: ask::Ask) -> Vec<u8> {
         let (mut said, mut out) = (Vec::new(), Vec::new());
         ask.put(&mut said);
@@ -247,51 +247,51 @@ fn start<'a>(name: &'a str, data: &'a [u8], state: Option<&'a [u8]>) -> ask::Ask
 
 #[test]
 fn an_app_at_work() {
-    let mut beam = Beams(Desk::new());
-    assert!(matches!(beam.report(start("bad", b"", None)).done, Err(app::Error::Game(why)) if why == "I don't like it"));
-    assert_eq!(beam.ask(ask::Ask::State), [0]);
-    let report = beam.report(start("", b"", None));
+    let mut flyback = Flybacks(Desk::new());
+    assert!(matches!(flyback.report(start("bad", b"", None)).done, Err(app::Error::Game(why)) if why == "I don't like it"));
+    assert_eq!(flyback.ask(ask::Ask::State), [0]);
+    let report = flyback.report(start("", b"", None));
     assert_eq!((report.done, report.wish, report.used), (Ok(false), None, 1234));
     // One wish after the other, and each answer once.
-    let report = beam.picture(Default::default(), None);
+    let report = flyback.picture(Default::default(), None);
     assert_eq!((report.count, report.sound.len(), report.wish, report.content), (1, 960, Some(emu::Wish::Time), false));
     assert_eq!(report.video, Some(emu::Video { width: 4, height: 2, clock: 50, ticks: 1 }));
     assert_eq!((report.facts.screen, report.facts.options[0], report.facts.over), (Some("576i50".into()), Some(6), false));
     assert_eq!(SEEN.get(), (1, &[6u32; 8][..]));
-    assert_eq!(beam.picture(Default::default(), None).wish, None);
-    let report = beam.report(ask::Ask::Serve(Some(emu::Told::Time { now: 1, zone: 0 })));
+    assert_eq!(flyback.picture(Default::default(), None).wish, None);
+    let report = flyback.report(ask::Ask::Serve(Some(emu::Told::Time { now: 1, zone: 0 })));
     assert_eq!((report.wish, report.count), (Some(emu::Wish::Notes), 0));
-    assert!(beam.report(ask::Ask::Serve(Some(emu::Told::Notes("x".into())))).content);
-    let heard: Vec<u8> = beam.look(ask::Look::Read { path: "heard", from: 0, len: 1000 }).unwrap();
+    assert!(flyback.report(ask::Ask::Serve(Some(emu::Told::Notes("x".into())))).content);
+    let heard: Vec<u8> = flyback.look(ask::Look::Read { path: "heard", from: 0, len: 1000 }).unwrap();
     assert_eq!(heard, b"Time: Time { now: 1, zone: 0 }\nNotes: Notes(\"x\")");
     // Its folder.
-    let list: Vec<flyback_home::Entry> = beam.look(ask::Look::List("")).unwrap();
+    let list: Vec<flyback_home::Entry> = flyback.look(ask::Look::List("")).unwrap();
     assert_eq!(list.iter().map(|e| (&*e.name, e.size)).collect::<Vec<_>>(), [("heard", 48), ("n", 1)]);
-    assert_eq!(beam.look::<()>(ask::Look::Write { path: "n", from: 0, data: b"41\n" }), Ok(()));
-    assert!(beam.look::<()>(ask::Look::Write { path: "n", from: 0, data: b"x" }).is_err());
-    assert_eq!(beam.look::<Vec<u8>>(ask::Look::Read { path: "/N", from: 1, len: 9 }), Ok(b"1".to_vec()));
-    assert_eq!(beam.look::<Vec<u8>>(ask::Look::Read { path: "n", from: 9, len: 9 }), Ok(vec![]));
+    assert_eq!(flyback.look::<()>(ask::Look::Write { path: "n", from: 0, data: b"41\n" }), Ok(()));
+    assert!(flyback.look::<()>(ask::Look::Write { path: "n", from: 0, data: b"x" }).is_err());
+    assert_eq!(flyback.look::<Vec<u8>>(ask::Look::Read { path: "/N", from: 1, len: 9 }), Ok(b"1".to_vec()));
+    assert_eq!(flyback.look::<Vec<u8>>(ask::Look::Read { path: "n", from: 9, len: 9 }), Ok(vec![]));
     // Its state, with a picture and without.
-    let kept = beam.ask(ask::Ask::Keep(0, true));
+    let kept = flyback.ask(ask::Ask::Keep(0, true));
     assert_eq!(SEEN.get(), (0, &[41u32; 8][..]));
-    let state: Option<Vec<u8>> = Bytes::new(&beam.ask(ask::Ask::State)).whole().unwrap();
+    let state: Option<Vec<u8>> = Bytes::new(&flyback.ask(ask::Ask::State)).whole().unwrap();
     let state = state.unwrap();
     assert!(kept.ends_with(&state));
-    assert_eq!(beam.picture(Default::default(), None).facts.options[0], Some(42));
-    assert_eq!(beam.report(ask::Ask::Restore(&state)).facts.options[0], Some(41));
-    assert!(beam.report(ask::Ask::Restore(b"no state at all, but long enough")).done.is_err());
+    assert_eq!(flyback.picture(Default::default(), None).facts.options[0], Some(42));
+    assert_eq!(flyback.report(ask::Ask::Restore(&state)).facts.options[0], Some(41));
+    assert!(flyback.report(ask::Ask::Restore(b"no state at all, but long enough")).done.is_err());
     // It has left, and whoever goes on from there hasn't.
     let mut escape = emu::Input::default();
     escape.keys.set(0x29, true);
-    assert!(beam.picture(escape, None).facts.over);
-    let state: Option<Vec<u8>> = Bytes::new(&beam.ask(ask::Ask::State)).whole().unwrap();
-    let mut beam = Beams(Desk::new());
-    let report = beam.report(start("", b"", state.as_deref()));
+    assert!(flyback.picture(escape, None).facts.over);
+    let state: Option<Vec<u8>> = Bytes::new(&flyback.ask(ask::Ask::State)).whole().unwrap();
+    let mut flyback = Flybacks(Desk::new());
+    let report = flyback.report(start("", b"", state.as_deref()));
     assert_eq!((report.done, report.facts.over, report.facts.options[0]), (Ok(true), false, Some(42)));
     // Of another file: anew.
-    assert_eq!(beam.report(start("a", b"other", state.as_deref())).done, Ok(false));
+    assert_eq!(flyback.report(start("a", b"other", state.as_deref())).done, Ok(false));
     let run = ask::Run { rate: 48_000, marks: true, ahead: 2, ..Default::default() };
-    let out = beam.ask(ask::Ask::Run(run));
+    let out = flyback.ask(ask::Ask::Run(run));
     let ran: ask::Ran = Bytes::new(&out[out.len() - 52..]).whole().unwrap();
     assert_eq!(ran.can, ask::CanGoBack::Never);
 }
@@ -299,29 +299,29 @@ fn an_app_at_work() {
 /// Words come with the start, also when it goes on from a state, and later between a wish and its answer.
 #[test]
 fn an_app_hears_words() {
-    let mut beam = Beams(Desk::new());
+    let mut flyback = Flybacks(Desk::new());
     let with = |state| {
         let ask::Ask::Load(start) = start("", b"", state) else { panic!() };
         ask::Ask::Load(ask::Start { words: "hello you", ..start })
     };
-    let heard = |beam: &mut Beams| String::from_utf8(beam.look::<Vec<u8>>(ask::Look::Read { path: "heard", from: 0, len: 1000 }).unwrap()).unwrap();
-    assert_eq!(beam.report(with(None)).done, Ok(false));
-    assert_eq!(heard(&mut beam), "hello you");
-    let state: Option<Vec<u8>> = Bytes::new(&beam.ask(ask::Ask::State)).whole().unwrap();
-    assert_eq!(beam.picture(Default::default(), None).wish, Some(emu::Wish::Time));
+    let heard = |flyback: &mut Flybacks| String::from_utf8(flyback.look::<Vec<u8>>(ask::Look::Read { path: "heard", from: 0, len: 1000 }).unwrap()).unwrap();
+    assert_eq!(flyback.report(with(None)).done, Ok(false));
+    assert_eq!(heard(&mut flyback), "hello you");
+    let state: Option<Vec<u8>> = Bytes::new(&flyback.ask(ask::Ask::State)).whole().unwrap();
+    assert_eq!(flyback.picture(Default::default(), None).wish, Some(emu::Wish::Time));
     // It still waits for the time, and asks for nothing twice.
-    let report = beam.picture(Default::default(), Some(emu::Told::Words("more".into())));
+    let report = flyback.picture(Default::default(), Some(emu::Told::Words("more".into())));
     assert_eq!((report.wish, report.content), (None, false));
-    assert_eq!(heard(&mut beam), "hello you\nWords: Words(\"more\")");
-    assert_eq!(beam.report(ask::Ask::Serve(Some(emu::Told::Time { now: 1, zone: 0 }))).wish, Some(emu::Wish::Notes));
-    assert!(beam.report(ask::Ask::Serve(Some(emu::Told::Notes(String::new())))).content);
+    assert_eq!(heard(&mut flyback), "hello you\nWords: Words(\"more\")");
+    assert_eq!(flyback.report(ask::Ask::Serve(Some(emu::Told::Time { now: 1, zone: 0 }))).wish, Some(emu::Wish::Notes));
+    assert!(flyback.report(ask::Ask::Serve(Some(emu::Told::Notes(String::new())))).content);
     // And one that waits for nothing.
-    assert!(beam.report(ask::Ask::Serve(Some(emu::Told::Words("again".into())))).content);
-    assert!(heard(&mut beam).ends_with("Words: Words(\"again\")"));
-    let mut beam = Beams(Desk::new());
-    assert_eq!(beam.report(with(state.as_deref())).done, Ok(true));
-    assert_eq!(heard(&mut beam), "hello you");
+    assert!(flyback.report(ask::Ask::Serve(Some(emu::Told::Words("again".into())))).content);
+    assert!(heard(&mut flyback).ends_with("Words: Words(\"again\")"));
+    let mut flyback = Flybacks(Desk::new());
+    assert_eq!(flyback.report(with(state.as_deref())).done, Ok(true));
+    assert_eq!(heard(&mut flyback), "hello you");
     // It was written to the card while somebody was asked about a file: what became of that comes without a question.
-    beam.report(ask::Ask::Serve(Some(emu::Told::Given { path: "/games/a".into(), started: true })));
-    assert!(heard(&mut beam).ends_with("Give { file: \"\", from: \"\" }: Given { path: \"/games/a\", started: true }"), "{}", heard(&mut beam));
+    flyback.report(ask::Ask::Serve(Some(emu::Told::Given { path: "/games/a".into(), started: true })));
+    assert!(heard(&mut flyback).ends_with("Give { file: \"\", from: \"\" }: Given { path: \"/games/a\", started: true }"), "{}", heard(&mut flyback));
 }

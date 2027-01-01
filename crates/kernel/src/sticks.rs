@@ -1,6 +1,6 @@
 //! USB storage as folders in /usb. What is on a stick is in crates/storage; here it gets the same `Tree` that the card has.
 //!
-//! States and journals are only on the one that is Beam's home, if there is one (card/home.rs). Settings of the device and keys never are.
+//! States and journals are only on the one that is Flyback's home, if there is one (card/home.rs). Settings of the device and keys never are.
 
 use crate::sd::{self, Card};
 use alloc::rc::Rc;

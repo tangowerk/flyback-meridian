@@ -1,6 +1,6 @@
-//! Which file of an app counts, if there are some: on the card, in Beam's home, and those of an update beside them.
+//! Which file of an app counts, if there are some: on the card, in Flyback's home, and those of an update beside them.
 //!
-//! *Of the files that fit this Beam the newest build counts; of two that are the same the home's.* Only if none fits the app that is built in runs.
+//! *Of the files that fit this Flyback the newest build counts; of two that are the same the home's.* Only if none fits the app that is built in runs.
 
 use super::{Error, HEAD, Head, MOST};
 use alloc::{format, string::{String, ToString}, vec::Vec};
@@ -64,7 +64,7 @@ pub struct Parts {
     pub program: usize,
     /// Its own data: where, and how much.
     pub own: (u64, u64),
-    /// The same of what it says about itself. Nothing: Beam knows it, or nobody does.
+    /// The same of what it says about itself. Nothing: Flyback knows it, or nobody does.
     pub about: (usize, usize),
 }
 
@@ -129,7 +129,7 @@ impl Choice {
     pub fn introduce(&mut self, ours: impl Fn(&str) -> bool, mut learn: impl FnMut(&str) -> Result<(), Error>) {
         for app in self.apps() {
             if ours(&app) {
-                // Beam's own ones say nothing.
+                // Flyback's own ones say nothing.
                 self.files.iter_mut().filter(|f| f.is_of(&app) && f.parts.about.1 > 0).for_each(|f| f.fits = Err(Error::Taken));
                 continue;
             }
@@ -154,16 +154,16 @@ impl Choice {
             return (!built_in).then(|| missing(&[app]));
         };
         let why = match self.fits(file).err()? {
-            Error::Contract(n) if n > super::CONTRACT => "is for a newer Beam: update Beam",
-            Error::Needs(_) => "is for a newer Beam: update Beam",
-            Error::Contract(_) => "is for an older Beam: copy the one of this Beam into /apps",
+            Error::Contract(n) if n > super::CONTRACT => "is for a newer Flyback: update Flyback",
+            Error::Needs(_) => "is for a newer Flyback: update Flyback",
+            Error::Contract(_) => "is for an older Flyback: copy the one of this Flyback into /apps",
             Error::NoApp => "is no app",
             Error::Damaged => "is damaged: copy it again",
             Error::TooLarge => "is too large",
             Error::Other => "has another app in it",
             Error::Silent => "doesn't say what it is: make it with flyback app",
-            Error::Taken => "is by others and has a name of Beam's: it needs another one",
-            Error::Many => "is one too many, or was changed too often: start Beam again",
+            Error::Taken => "is by others and has a name of Flyback's: it needs another one",
+            Error::Many => "is one too many, or was changed too often: start Flyback again",
             Error::Room => "needs a Pi with 2 GB or more",
         };
         Some(format!("{app}.{} {why}{}", super::ENDING, if built_in { ". The built-in one runs" } else { "" }))
@@ -200,7 +200,7 @@ impl Choice {
 pub fn missing(apps: &[&str]) -> String {
     let names: Vec<String> = apps.iter().map(|a| format!("{a}.{}", super::ENDING)).collect();
     let (is, it) = if apps.len() == 1 { ("is", "it") } else { ("are", "them") };
-    format!("{} {is} missing: update Beam again, or copy {it} into /apps", names.join(", "))
+    format!("{} {is} missing: update Flyback again, or copy {it} into /apps", names.join(", "))
 }
 
 /// The file with what was left out: a line for each app, with its build. Nobody's words are believed: what is no line of ours is no line.

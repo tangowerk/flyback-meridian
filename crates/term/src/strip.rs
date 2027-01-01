@@ -307,7 +307,7 @@ mod tests {
     use alloc::string::String;
 
     fn bar(program: Option<&str>, clock: &str) -> Bar {
-        let titles = ["Beam", "File", "Edit", "View", "Apps"].into_iter().chain(program).map(String::from).collect();
+        let titles = ["Flyback", "File", "Edit", "View", "Apps"].into_iter().chain(program).map(String::from).collect();
         Bar { titles, program: program.is_some(), clock: clock.into(), ..Bar::default() }
     }
 

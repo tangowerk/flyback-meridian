@@ -105,7 +105,7 @@ pub struct Start<'a> {
     pub disks: Vec<&'a [u8]>,
     pub first: usize,
     pub options: Vec<usize>,
-    /// ROMs by their place in Beam's own list: for its emulators.
+    /// ROMs by their place in Flyback's own list: for its emulators.
     pub roms: Vec<(usize, &'a [u8])>,
     /// A state to go on from.
     pub state: Option<&'a [u8]>,

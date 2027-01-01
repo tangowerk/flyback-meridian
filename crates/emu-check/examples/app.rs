@@ -1,4 +1,4 @@
-//! Makes the file of one of Beam's own apps: `app FOLDER VERSION BUILD PROGRAM FILE [DATA] [chip|small]`, see scripts/apps.sh. Or that of a helper. DATA: a file that it reads while it runs. Name and title are those of the system, and
+//! Makes the file of one of Flyback's own apps: `app FOLDER VERSION BUILD PROGRAM FILE [DATA] [chip|small]`, see scripts/apps.sh. Or that of a helper. DATA: a file that it reads while it runs. Name and title are those of the system, and
 //! its picture is what it shows by itself. One that draws with the graphics chip shows nothing here: its picture is `crates/apps/FOLDER.ppm`. chip: says that it draws, although
 //! its system doesn't. small: it also runs on a Pi with 1 GB, where none can draw with the chip.
 

@@ -9,7 +9,7 @@ fn micros(samples: u64) -> u64 {
     samples * 125 / 6
 }
 
-/// Of the caller, who is near, and of all that comes through the line. An event of Beam has 0.2.
+/// Of the caller, who is near, and of all that comes through the line. An event of Flyback has 0.2.
 const NEAR: f32 = 0.13;
 const FAR: f32 = 0.085;
 /// Samples until a signal is there: a jump would be louder than itself.

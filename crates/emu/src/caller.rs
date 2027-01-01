@@ -14,7 +14,7 @@ const SILENT_MS: u32 = 20_000;
 /// So often an answer may lead to another address.
 const FOLLOWS: u8 = 5;
 /// Who asks: some of the servers want to know.
-const NAME: &str = concat!("luneo-beam/", env!("CARGO_PKG_VERSION"), " (github.com/tangowerk/luneo-beam)");
+const NAME: &str = concat!("flyback/", env!("CARGO_PKG_VERSION"), " (github.com/tangowerk/luneo-beam)");
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -46,7 +46,7 @@ pub struct Get {
     limit: usize,
     /// The body is taken away while it comes, and more than the limit only waits.
     stream: bool,
-    /// Without https if Beam can't do that now: for what is no secret.
+    /// Without https if Flyback can't do that now: for what is no secret.
     or_plain: bool,
     step: Step,
     reader: Reader,
@@ -216,7 +216,7 @@ impl<const N: usize> Default for Caller<N> {
 }
 
 impl<const N: usize> Caller<N> {
-    /// In place of what was there. At most `limit` bytes; `more`: whole lines for the head. `or_plain`: without https if Beam can't do that, for
+    /// In place of what was there. At most `limit` bytes; `more`: whole lines for the head. `or_plain`: without https if Flyback can't do that, for
     /// example as nobody has told it the time. Only for what is no secret, and where a wrong answer does no harm.
     pub fn get(&mut self, place: usize, url: Url, more: &'static str, limit: usize, or_plain: bool) {
         self.put(place, Get { or_plain, ..Get::new(url, more, limit, false) });
@@ -375,8 +375,8 @@ mod tests {
             c.told(&Told::Taken(vec![], Calling::Failed(why.into())));
             c.wants()
         };
-        let beam = format!("{NO_HTTPS}nobody has told Beam the time yet");
-        // Only for whoever wants that, only if it is Beam that can't, and only at the usual port.
+        let beam = format!("{NO_HTTPS}nobody has told Flyback the time yet");
+        // Only for whoever wants that, only if it is Flyback that can't, and only at the usual port.
         for (anyway, url, why, on) in [(true, "https://a.example/x", &beam[..], true), (false, "https://a.example/x", &beam, false), (true, "https://a.example/x", "the certificate has expired", false), (true, "https://a.example:4443/x", &beam, false)] {
             let mut c = ask(anyway, url);
             // The line that failed is given back first.

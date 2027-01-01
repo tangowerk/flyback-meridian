@@ -19,7 +19,7 @@ run gal             # start the only game whose name begins like that
 - **Long output** runs through without a question. Page up or the mouse's wheel goes back in it: the last 2000 lines of a command are kept, and 6000 of all together. `| head`, `| tail` and `| grep` pick from more.
 - Large and small letters are the same to it in names of files and commands. A name with spaces needs quotes: `run "Giana Sisters"`. Tab puts them there.
 - `columns 40` makes the letters large enough for the sofa, `columns 80` small again, `columns` says how many there are (the same as the setting `letters`, large and small). Pictures that are only 256 or 320 wide always have 40.
-- `keyboard US` is for a US keyboard, `keyboard German` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set system-sound off`, `quiet` or `normal`: how loud Beam itself is when [something happens](screen.md#sound), `sound` lets you hear it. `set modem-sound off`, `on` or `all`: whether `telnet` and `dial`, or `ssh` as well, sound like a modem. `baud off`, `300`, `1200`, `2400` or `9600`: how fast text [comes in](screen.md#sound) on the screen. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect tube`: how games look, `off` is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
+- `keyboard US` is for a US keyboard, `keyboard German` for a German one; `keyboard ask` asks as it did at the first start. `volume` alone shows a slider. `set` lists all settings. `set drive-sound off`, `soft`, `normal` or `loud`: how loud disk drives are in all games. `set system-sound off`, `quiet` or `normal`: how loud Flyback itself is when [something happens](screen.md#sound), `sound` lets you hear it. `set modem-sound off`, `on` or `all`: whether `telnet` and `dial`, or `ssh` as well, sound like a modem. `baud off`, `300`, `1200`, `2400` or `9600`: how fast text [comes in](screen.md#sound) on the screen. `set sound-out both`, `jack` or `hdmi`: where the sound goes, and `set effect tube`: how games look, `off` is without any effect; both only on a device whose picture goes over HDMI. `set show-mode off`: a new mode of the picture isn't told.
 - `bluetooth pair` pairs a controller, a keyboard or a mouse without a cable, see [controller.md](controller.md#without-a-cable). `pads` shows live what the controllers send.
 - `menu` names all pages of the menu, `menu sound` opens one. `mode` shows the modes of the picture, `mode 288p50` puts one on trial for 15 seconds, as the page does. `geometry` shows [place and size](screen.md#place-and-size) of the picture in this mode, `geometry x 2 y -1` moves it, `geometry width -1.2` makes it narrower, on trial as well; `shape` has the black sides and bends of a PC's picture. `overlay` shows all about the picture and how well a game keeps pace, in [a box over it](screen.md#the-overlay), and takes it away again, as Super+F1 does; `overlay on` and `overlay off` say which.
 - `zone cet` or `zone uk` sets the clock to where you live, summer time included, `zone +5:30` to any other zone. Until then all times are UTC. The files on the card get this local time, too, as PCs expect it.
@@ -51,7 +51,7 @@ goes round all that is open: the games, these programs, the prompt. Whatever one
 - Four of them may stand still. For the fifth one of them has to end first.
 - They really stand still, as a game does: a `top` counts nothing, and what `mc` copies goes on when one is back. Only `irc` stays in the network, and a story still keeps where it is. A call with `ssh` or `telnet`
   stands still, too, and the other computer may end it after some time.
-- A program from a file stands still as soon as it wants something of Beam. One that only calculates goes on until then.
+- A program from a file stands still as soon as it wants something of Flyback. One that only calculates goes on until then.
 - `poweroff`, `reboot` and the menu say so if a text isn't saved. Ctrl+Alt+Del doesn't ask.
 - A line that has ended up in such a program goes on with its own values: what is set at the prompt meanwhile isn't seen there, and the other way round.
 - If a game was started out of `mc`, Super+Escape leads from the game to `mc`, and pressed again back to the game.
@@ -68,7 +68,7 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 
 ## Files
 
-`/games`, `/music`, `/pictures`, `/roms` and `/saves` are folders on the SD card, or on the USB disk that is Beam's home; `/home` is yours.
+`/games`, `/music`, `/pictures`, `/roms` and `/saves` are folders on the SD card, or on the USB disk that is Flyback's home; `/home` is yours.
 
 | | |
 |---|---|
@@ -95,11 +95,11 @@ row, the wheel or a click on `<` and `>` changes its value, and the right button
 | `df`, `du /saves` | how much room is left, and what takes it |
 | `usb`, `eject HOLIDAY` | what is plugged in; store everything on a stick, so that it can be pulled out |
 | `sync` | waits until all that was written is stored for good: on the card, on sticks and in the network |
-| `ver` | which Beam this is, when it was built, the file it was started from, and what Raspberry Pi |
+| `ver` | which Flyback this is, when it was built, the file it was started from, and what Raspberry Pi |
 | `format 1 fat32 HOLIDAY` | erases a whole USB disk and makes it new; `format` alone shows which ones there are. It asks twice |
-| `format 1 system T7` | the same with two partitions: a small one that Beam can start from, `/usb/FLYBACK-SYS`, and the rest as `/usb/T7` |
+| `format 1 system T7` | the same with two partitions: a small one that Flyback can start from, `/usb/FLYBACK-SYS`, and the rest as `/usb/T7` |
 | `home /usb/T7` | copies games, states and the like to a USB disk and uses that from then on; `home card` goes back, `home` tells how it is |
-| `bootdisk /usb/STICK` | copies the system to a stick or disk with FAT32, so that Beam starts from it without the card; it can be the home, too |
+| `bootdisk /usb/STICK` | copies the system to a stick or disk with FAT32, so that Flyback starts from it without the card; it can be the home, too |
 | `mount -u kim //nas/music` | a share of a NAS or PC as the folder `/net/music`; `mount -k music` or "Keep it" keeps it for the next start, `umount music` ends it |
 | `grow` | gives the files the whole card; it says what it does and asks first |
 
@@ -155,7 +155,7 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 | | |
 |---|---|
 | `run name` | a game, a song, a picture or an app (`ls /apps`). A [text adventure](stories.md) has the shell's own screen. `run A.zip/B` takes one of several games in a .zip, `ls A.zip/` lists them |
-| `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back. `ls /apps` says if a file doesn't fit this Beam |
+| `cp /usb/T7/ringlet.app /apps` | a newer version of an app, instead of the one that is built in; `rm /apps/ringlet.app` goes back. `ls /apps` says if a file doesn't fit this Flyback |
 | Super+Escape, or Back on a remote over a game | from a game or a program to the prompt and back. It stands still meanwhile |
 | Super+Tab, or select and right shoulder | the next of all that is open: games and apps, [programs of the shell](#several-programs), the prompt |
 | Super+Page Up, or select and left trigger, held | back in the game, and on from where they are let go. Not on a PC, nor on an Amiga with a hard disk |
@@ -169,7 +169,7 @@ What each machine takes and can do is in [games.md](games.md), the apps are in [
 | `fast`, `rewind` | faster than time until `fast` once more, back by 10 seconds |
 | `port 1` | the first player's joystick into port 1, or 2 |
 
-`save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Beam keeps by itself. `save 1 gal` means
+`save 1` keeps the game that was used last in place 1 of the menu, `load 1` goes back to it; `load last` and `load before` are the two states that Flyback keeps by itself. `save 1 gal` means
 another open one, and `save` or `load` alone shows what there is. *Undo* in the menu under *Load state* takes back a `load`, too.
 
 A game that was started has a line in the shell that says what became of it: it is in front, still open, or it ended; Enter goes on with it, or starts it once more.
@@ -181,8 +181,8 @@ anything. The file comes with the image and with updates, and belongs to its ker
 They run as [programs](tools.md) do, so they need what those need. On a Pi with 1 GB there is no memory for them while a [recording](record.md) runs: `ed: a recording has the memory for programs`. Beside eight
 other programs there is no room for one more: `ed: too many programs run already`. Stop the recording, or one of the others, and type it again.
 
-What comes from a server can't do more than these commands need. `ed` only writes files that you name, `patch` only those that you name or that are in its folder, `cpio` only what is below the folder it works in. What Beam starts by itself (`autoexec.sh`, `bin`) and
-what games and apps keep (`/saves`, for example) is only open to `patch`, `cpio`, `gopher`, `gemini`, `news` and `ftp` if you name it or are in that folder. And if a server out there leads to a device in your own network, Beam asks before it goes there.
+What comes from a server can't do more than these commands need. `ed` only writes files that you name, `patch` only those that you name or that are in its folder, `cpio` only what is below the folder it works in. What Flyback starts by itself (`autoexec.sh`, `bin`) and
+what games and apps keep (`/saves`, for example) is only open to `patch`, `cpio`, `gopher`, `gemini`, `news` and `ftp` if you name it or are in that folder. And if a server out there leads to a device in your own network, Flyback asks before it goes there.
 
 ## Network
 
@@ -201,7 +201,7 @@ More about pairing, BBS systems and safety: [network.md](network.md).
 - **A picture each time**: `art` shows a painting made of letters, with who has painted it: see [classics.md](classics.md#art).
 - **The own address**: `ip` shows it, `ip set` gives a fixed one, on trial at first: see [network.md](network.md#the-address).
 - **Is it there?** `ping name`, `nslookup name`, `traceroute name`.
-- **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Beam keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`
+- **Apps in the internet, and your files**: an app that wants to go there, or one by others that wants more of your files than its own and the one you gave it, asks once, at the TV set, and Flyback keeps the answer. `allow` shows what each may, `allow weather yes`, `no` or `ask`
   changes it. Apps never reach the devices at home, only the world outside. An app by others asks again when there is a new version of it.
 - `receive` shows the [picture of a PC](from-a-pc.md) that sends one.
 
@@ -229,7 +229,7 @@ All commands follow the same rules:
 
 - The command, then options, then what it works on, then where to: `cp -r texts /usb/STICK`.
 - An option is a `-` with one letter. Several may stand together (`ls -lt`), `--` ends them. The same letter means the same everywhere: `-f` doesn't ask, `-r` is with all folders, `-n` a number of lines.
-- Beam's own commands have words instead: `add`, `remove`, `on`, `off`. Without a word they say how it is: `bluetooth`, `dial`, `ssh`.
+- Flyback's own commands have words instead: `add`, `remove`, `on`, `off`. Without a word they say how it is: `bluetooth`, `dial`, `ssh`.
 - `$?` is 0 if it went well, 1 if not or if nothing was found, 2 if it was typed wrongly, 127 if there is no such command, 130 if it was stopped.
 
 What is there and what isn't, compared with other systems: [posix.md](posix.md).
@@ -286,7 +286,7 @@ run ringlet
 Four things leave it out:
 
 - Shift, held from the start or pressed until the lines about the device are through. Ctrl+C stops it later.
-- *Run autoexec.sh* in the menu *Beam*, or `set autoexec off`, until you switch it on again.
+- *Run autoexec.sh* in the menu *Flyback*, or `set autoexec off`, until you switch it on again.
 - A start that ended while it ran, or in the first half minute of a game that it started: the next start leaves it out, once, and says so. So a file that stops the device never locks you out. Pulling the plug that early looks the same.
 - A new kernel that an update tries for the first time.
 
@@ -296,10 +296,10 @@ Four things leave it out:
 - Every command says what is wrong in the same way: its name, what it is about, and how it is used. `ls -Q` is answered with `ls: there is no -Q. Use: ls ...`; nothing that was typed is left out silently.
 - A game crashed: the shell says why, everything else goes on, and Enter starts it again from its last state.
 - "too much": there is no disk that memory could go to, so everything has a limit. One value, or the words of one command: 256 KB. All values, functions and running scripts together: 4 MB. A script: 64 KB. `sort` and `tail`: 10000 lines, about 3 MB. Files behind a pattern: 10000, with `rm -r`, `cp -r` and `find` 70000 at once.
-- `ps` lists the games and apps that are open, with their numbers, and below them the parts of Beam. STATE is `running`, `frozen`, `stored` (its machine had to make room, its state is on the card) or `hangs`.
+- `ps` lists the games and apps that are open, with their numbers, and below them the parts of Flyback. STATE is `running`, `frozen`, `stored` (its machine had to make room, its state is on the card) or `hangs`.
   CPU% is the share of one of the four processors in the last second, TIME all of it since the start; of a game that is the processor that computes it, not those that help. `top` shows it again
   and again, what is busy first, until a key is pressed. `kill 3` or `kill gal` ends a game or an app at once, also one that hangs: what it did since its last state is lost, the state stays. `stop` is
-  the gentle way. [Programs of the shell](#several-programs) that stand still are in the list, too. Parts of Beam can't be ended.
+  the gentle way. [Programs of the shell](#several-programs) that stand still are in the list, too. Parts of Flyback can't be ended.
 - `poweroff` (also `shutdown -h now`, `halt`), or *Switch off* in the first menu: games keep their states as with a restart, card, disks and shares are stored, connections and Bluetooth end. Then the screen
   says that the plug can be pulled, for six seconds, and goes dark: the Pi halts. If something can't be stored, because a disk was pulled out, it says so and asks before anything ends. Not in a script. A Pi has no
   switch: to have it back, pull the plug and put it in again. Its red light stays on as long as it has power.

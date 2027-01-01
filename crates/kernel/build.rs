@@ -14,7 +14,7 @@ fn main() {
     let out = std::env::var("OUT_DIR").unwrap();
     std::fs::write(format!("{out}/update.key"), bytes).unwrap();
 
-    // Which apps are Beam's own (crates/app, trust.rs): scripts/build.sh makes this file of those that are in target/apps. Without it none is.
+    // Which apps are Flyback's own (crates/app, trust.rs): scripts/build.sh makes this file of those that are in target/apps. Without it none is.
     println!("cargo:rerun-if-env-changed=FLYBACK_PROGRAMS");
     let programs = std::env::var("FLYBACK_PROGRAMS").map_or(Vec::new(), |path| {
         println!("cargo:rerun-if-changed={path}");

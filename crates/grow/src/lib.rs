@@ -84,7 +84,7 @@ impl fmt::Display for Reason {
             Self::NoStart => "the Raspberry Pi didn't start from the new partition",
             Self::OwnRules => "autoboot.txt on the card says where to start from",
             Self::OldLoader => "the bootloader in the EEPROM of the Raspberry Pi is too old: it doesn't say from which partition it starts",
-            Self::NoCard => "Beam was started from a USB disk, and only a card can grow",
+            Self::NoCard => "Flyback was started from a USB disk, and only a card can grow",
             Self::TooFull => "there is too much on it",
         })
     }

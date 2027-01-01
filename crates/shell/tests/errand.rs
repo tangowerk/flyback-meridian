@@ -1,4 +1,4 @@
-//! Commands that aren't in the kernel but in Beam's own program, `/apps/commands.app`: what people hear if it is missing or somebody else's, and that nothing is
+//! Commands that aren't in the kernel but in Flyback's own program, `/apps/commands.app`: what people hear if it is missing or somebody else's, and that nothing is
 //! left of a command that was stopped or has crashed. That they do what they should is tested with all others.
 
 mod common;
@@ -20,10 +20,10 @@ fn desk() -> Desk {
 fn only_beams_own() {
     let mut d = desk();
     d.world.commands = None;
-    assert_eq!(d.run("ed a.txt"), "ed: commands.app is missing: update Beam again, or copy the one of this Beam into /apps");
+    assert_eq!(d.run("ed a.txt"), "ed: commands.app is missing: update Flyback again, or copy the one of this Flyback into /apps");
     d.world.commands = Some(commands_app());
     d.world.ours = false;
-    assert_eq!(d.run("ed a.txt"), "ed: commands.app isn't the one of this Beam: update Beam again, or copy the one of this Beam into /apps");
+    assert_eq!(d.run("ed a.txt"), "ed: commands.app isn't the one of this Flyback: update Flyback again, or copy the one of this Flyback into /apps");
     d.world.commands = Some(b"BEAMAPP but damaged".into());
     assert!(d.run("ed a.txt").starts_with("ed: commands.app can't be used ("), "{}", d.last());
     assert_eq!(d.world.begun.len(), 0);
@@ -43,10 +43,10 @@ fn a_stranger_stays_one() {
     let mut d = desk();
     d.world.ours = false;
     d.run("/apps/commands.app");
-    assert!(d.run("printf '1p\\n' | ed -s a.txt").contains("isn't the one of this Beam"), "{}", d.last());
+    assert!(d.run("printf '1p\\n' | ed -s a.txt").contains("isn't the one of this Flyback"), "{}", d.last());
 }
 
-/// One of a Beam that spoke with it in another way.
+/// One of a Flyback that spoke with it in another way.
 #[test]
 fn an_old_one_says_so() {
     let mut d = desk();
@@ -57,7 +57,7 @@ fn an_old_one_says_so() {
             *bytes = say.packed();
         }
     }));
-    assert_eq!(d.run("printf '1p\\n' | ed -s a.txt"), "ed: commands.app is of another Beam: update Beam again, or copy the one of this Beam into /apps");
+    assert_eq!(d.run("printf '1p\\n' | ed -s a.txt"), "ed: commands.app is of another Flyback: update Flyback again, or copy the one of this Flyback into /apps");
     d.world.meddles = None;
     assert!(d.world.tools.is_empty());
 }

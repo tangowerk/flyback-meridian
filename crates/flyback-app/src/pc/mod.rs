@@ -23,9 +23,9 @@ cargo run -- [FILE] [...]     opens a window. F5 keeps the app as it is, F9 goes
 cargo run -- [WORDS] [...]    the same with words behind its name, if app.txt says that it takes them: whatever is no file that it opens
   --tell N=WORDS              the app gets these at picture N, as if somebody had typed them or opened a link while it runs
   --set OPTION=VALUE          one of the options in app.txt
-  --card FOLDER               plays Beam's card: /music/a.xm is FOLDER/music/a.xm, the app's own files are in FOLDER/home/apps/NAME. Else target/card
+  --card FOLDER               plays Flyback's card: /music/a.xm is FOLDER/music/a.xm, the app's own files are in FOLDER/home/apps/NAME. Else target/card
   --yes                       says yes to everything the app asks for
-  --near                      lets it call devices at home, too, which Beam never does
+  --near                      lets it call devices at home, too, which Flyback never does
   --pad                       arrows, Y or Z, X, C, V, Enter and Tab are a gamepad, not keys
   --mute                      without sound. That needs pw-cat, pacat or aplay
   --wav FILE                  writes the sound to a file
@@ -146,7 +146,7 @@ impl Args {
         Ok(out)
     }
 
-    /// The file it is started with, or the words, by the rules of Beam's shell.
+    /// The file it is started with, or the words, by the rules of Flyback's shell.
     fn given(&self, about: &About) -> Result<(Option<PathBuf>, String), String> {
         let all = self.rest.join(" ");
         let file = PathBuf::from(&all);
@@ -251,7 +251,7 @@ impl<A: App> Player<A> {
     }
 
     fn report(&mut self, ask: &Ask) -> Result<Report, String> {
-        let report: Report = Bytes::new(&self.ask(ask)).whole().ok_or("Beam wouldn't understand this app's answer")?;
+        let report: Report = Bytes::new(&self.ask(ask)).whole().ok_or("Flyback wouldn't understand this app's answer")?;
         if let Err(why) = &report.done {
             return Err(match why {
                 crate::Error::Game(why) => why.clone(),

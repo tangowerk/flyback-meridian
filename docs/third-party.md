@@ -1,6 +1,6 @@
-# Work of others in luneo-beam
+# Work of others in flyback
 
-luneo-beam itself is GPL-3.0-only, see `LICENSE`. Only `crates/flyback-app`, which apps of others link, is MIT OR Apache-2.0, and what is there for copying is MIT-0: the folders in `examples` and the small curses in `crates/tool/kit`. In it, and in what is built from it, are:
+flyback itself is GPL-3.0-only, see `LICENSE`. Only `crates/flyback-app`, which apps of others link, is MIT OR Apache-2.0, and what is there for copying is MIT-0: the folders in `examples` and the small curses in `crates/tool/kit`. In it, and in what is built from it, are:
 
 | What | Where | Author | License |
 |---|---|---|---|

@@ -126,7 +126,7 @@ fn files() {
 #[test]
 fn games() {
     let mut d = Desk::new(Fake::new(), "/games/c64", 80);
-    assert_eq!(d.shell.transcript().bar.titles, ["Beam", "File", "Edit", "View", "Apps"]);
+    assert_eq!(d.shell.transcript().bar.titles, ["Flyback", "File", "Edit", "View", "Apps"]);
     d.run("run galaga");
     d.world.freeze();
     d.settle();
@@ -246,11 +246,11 @@ fn without_a_mouse() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     // Nothing has the focus.
     d.press(F2);
-    assert_eq!((d.focus(), d.marked()), (None, ("Beam", "About Beam")));
+    assert_eq!((d.focus(), d.marked()), (None, ("Flyback", "About Flyback")));
     d.press(F2);
     assert!(d.menu().is_empty());
     d.press(F2);
-    for (key, marked) in [(DOWN, ("Beam", "Help")), (UP, ("Beam", "About Beam")), (UP, ("Beam", "Switch off...")), (DOWN, ("Beam", "About Beam")), (LEFT, ("Apps", "Games...")), (RIGHT, ("Beam", "About Beam")), (RIGHT, ("File", "List folder")), (END, ("File", "Home folder"))] {
+    for (key, marked) in [(DOWN, ("Flyback", "Help")), (UP, ("Flyback", "About Flyback")), (UP, ("Flyback", "Switch off...")), (DOWN, ("Flyback", "About Flyback")), (LEFT, ("Apps", "Games...")), (RIGHT, ("Flyback", "About Flyback")), (RIGHT, ("File", "List folder")), (END, ("File", "Home folder"))] {
         d.press(key);
         assert_eq!(d.marked(), marked);
     }
@@ -298,23 +298,23 @@ fn the_mouse_in_the_bar() {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     assert!(!d.shell.bar_move(Some(BarSpot::Title(0))) && !d.shell.bar_up(None));
     // Held down: along the titles, and let go on something.
-    d.shell.bar_down(Some(title(&d, "Beam")));
+    d.shell.bar_down(Some(title(&d, "Flyback")));
     d.settle();
     d.shell.bar_move(Some(title(&d, "Edit")));
     d.settle();
     assert_eq!(d.menu(), ["Clear line", "Clear screen", "Letters..."]);
-    d.shell.bar_move(Some(title(&d, "Beam")));
+    d.shell.bar_move(Some(title(&d, "Flyback")));
     d.settle();
     let help = Some(entry(&d, "Help"));
     d.shell.bar_move(help);
-    assert_eq!(d.marked(), ("Beam", "Help"));
+    assert_eq!(d.marked(), ("Flyback", "Help"));
     d.shell.bar_move(Some(BarSpot::Ground));
-    assert_eq!(d.marked(), ("Beam", ""));
+    assert_eq!(d.marked(), ("Flyback", ""));
     d.shell.bar_up(help);
     d.settle();
     assert_eq!(typed(&d), "help");
     // Let go beside it: nothing. The same title twice: it closes.
-    d.shell.bar_down(Some(title(&d, "Beam")));
+    d.shell.bar_down(Some(title(&d, "Flyback")));
     d.settle();
     d.shell.bar_up(None);
     assert!(!d.shell.is_bar_open());
@@ -357,7 +357,7 @@ fn while_a_text_is_open() {
     let twice = d.world.data("/home/notes.txt");
     assert_eq!(twice[..twice.len() / 2], twice[twice.len() / 2..]);
     // No line can be run now: it is dim.
-    let spot = Some(title(&d, "Beam"));
+    let spot = Some(title(&d, "Flyback"));
     d.shell.bar_down(spot);
     d.settle();
     assert!(!d.menu().contains(&"Help") && d.menu().contains(&"System..."));
@@ -447,7 +447,7 @@ fn from_afar() {
     d.shell.press_key(Key::F(2), false, false, false);
     d.settle();
     assert!(d.shell.is_bar_open() && !d.shell.is_bar_here());
-    assert_eq!(d.marked().0, "Beam");
+    assert_eq!(d.marked().0, "Flyback");
     assert!(!d.menu().contains(&"System..."), "pages are for whoever sees the picture");
     d.shell.press_key(Key::Down { shift: false }, false, false, false);
     assert_eq!(d.marked().1, "Help");
@@ -460,11 +460,11 @@ fn while_the_start_is_told() {
     d.shell.wait();
     d.shell.menu_key(false);
     d.settle();
-    assert_eq!(d.marked(), ("Beam", "Sound..."));
+    assert_eq!(d.marked(), ("Flyback", "Sound..."));
     assert!(!d.menu().contains(&"Help"));
     d.shell.begin();
     d.settle();
-    assert_eq!(d.marked(), ("Beam", "Sound..."));
+    assert_eq!(d.marked(), ("Flyback", "Sound..."));
     assert!(d.menu().contains(&"Help"));
 }
 
@@ -552,10 +552,10 @@ fn as_a_column() {
     d.settle();
     d.shell.menu_key(true);
     d.settle();
-    assert_eq!((is_column(&d), d.marked()), ((true, false), ("Beam", "About Beam")));
+    assert_eq!((is_column(&d), d.marked()), ((true, false), ("Flyback", "About Flyback")));
     for (button, on_edge, marked) in [
-        (Button::Right, false, ("Beam", "About Beam")), (Button::Down, false, ("Beam", "Help")), (Button::Left, true, ("Beam", "")), (Button::Left, true, ("Beam", "")), (Button::Down, true, ("File", "")),
-        (Button::Up, true, ("Beam", "")), (Button::Up, true, ("Apps", "")), (Button::Right, false, ("Apps", "Games...")), (Button::PageDown, false, ("Beam", "About Beam")), (Button::PageUp, false, ("Apps", "Games...")),
+        (Button::Right, false, ("Flyback", "About Flyback")), (Button::Down, false, ("Flyback", "Help")), (Button::Left, true, ("Flyback", "")), (Button::Left, true, ("Flyback", "")), (Button::Down, true, ("File", "")),
+        (Button::Up, true, ("Flyback", "")), (Button::Up, true, ("Apps", "")), (Button::Right, false, ("Apps", "Games...")), (Button::PageDown, false, ("Flyback", "About Flyback")), (Button::PageUp, false, ("Apps", "Games...")),
         (Button::Left, true, ("Apps", "")), (Button::PageUp, true, ("View", "")), (Button::Ok, false, ("View", "40 columns")),
     ] {
         d.push(button);
@@ -584,7 +584,7 @@ fn as_a_column() {
     assert_eq!((is_column(&d), d.shell.is_bar_open()), ((false, false), false));
     // The next one who wants it has a keyboard.
     d.press(F2);
-    assert_eq!((is_column(&d), d.marked()), ((false, false), ("Beam", "About Beam")));
+    assert_eq!((is_column(&d), d.marked()), ((false, false), ("Flyback", "About Flyback")));
     d.press(ESCAPE);
 
     d.run("run /games/c64/Galaga.d64");

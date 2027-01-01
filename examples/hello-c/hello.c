@@ -1,4 +1,4 @@
-/* A program for Beam's shell, and for every other computer with a C compiler. Change whatever you like: it belongs to you (MIT-0).
+/* A program for Flyback's shell, and for every other computer with a C compiler. Change whatever you like: it belongs to you (MIT-0).
 
      hello            says hello
      hello Kim Jo     to everybody by name

@@ -1,6 +1,6 @@
 //! Two fonts of 8 lines. The wide one is the font of the start screen and the menu (public domain, github.com/dhepper/font8x8)
 //! with letters of our own, `wide.txt`: those it lacks, and some that ran together. The narrow one, 5 dots and a gap, is drawn
-//! for luneo-beam: `narrow.txt`.
+//! for flyback: `narrow.txt`.
 //!
 //! On a page every dot is a rectangle. With a TV set's interlaced picture it is at least two lines high, or it would flicker.
 

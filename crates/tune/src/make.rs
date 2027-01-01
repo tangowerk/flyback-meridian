@@ -57,7 +57,7 @@ impl Sheet {
         let mut f = b"Extended Module: ".to_vec();
         put(&mut f, self.title, 20);
         f.push(0x1a);
-        put(&mut f, "luneo-beam", 20);
+        put(&mut f, "flyback", 20);
         f.extend([4, 1]);
         f.extend(276u32.to_le_bytes());
         for word in [self.orders.len(), 0, self.channels, self.patterns.len(), self.voices.len(), self.linear as usize, self.speed as usize, self.tempo as usize] {

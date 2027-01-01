@@ -32,7 +32,7 @@ use flyback_zip::Entry;
 
 /// Sources of one's own. That it is there also says that somebody has read [`FIRST`].
 const FILE: &str = places::SOURCES;
-const FIRST: &str = "What is there is the work of others. Whether you may load and use it is up to you to know: Beam only fetches it.";
+const FIRST: &str = "What is there is the work of others. Whether you may load and use it is up to you to know: Flyback only fetches it.";
 /// Where a .zip is until its files are where they belong.
 pub(crate) const SCRATCH: &str = "/tmp/get.zip";
 /// Folders for what it loads, beside those that somebody names.
@@ -421,7 +421,7 @@ impl Loader<'_, '_> {
     /// Nobody here knows what it is.
     async fn elsewhere(&mut self, name: &str) -> Res<Option<(String, bool)>> {
         if self.is_here() {
-            return Err(format!("Beam doesn't know what to do with {name}"));
+            return Err(format!("Flyback doesn't know what to do with {name}"));
         }
         if let Front::Page(board) = &mut self.front {
             return board.place(name, "program").await;

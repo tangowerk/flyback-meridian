@@ -154,7 +154,7 @@ impl Lines {
         let micros = (self.clock)();
         let Some(now) = now.filter(|now| *now > 0) else {
             let late = self.cables.iter_mut().filter(|c| c.has_work() && micros >= c.began + CLOCK_US);
-            late.for_each(|c| fail(c, Fault::Secure(format!("{NO_HTTPS}nobody has told Beam the time yet"))));
+            late.for_each(|c| fail(c, Fault::Secure(format!("{NO_HTTPS}nobody has told Flyback the time yet"))));
             return false;
         };
         let Some(fresh) = fresh() else {

@@ -77,9 +77,9 @@ pub struct Count {
 /// Who draws the picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Who {
-    /// Beam itself, which only draws when something changes.
+    /// Flyback itself, which only draws when something changes.
     #[default]
-    Beam,
+    Flyback,
     /// This program, which has to make so many pictures in 1000 seconds.
     Program { id: u32, wanted: u32 },
     /// It stands still.
@@ -246,7 +246,7 @@ pub(crate) fn view(v: &mut View, mode: Mode, settings: &Settings, meter: &Meter)
     let (late, gaps) = meter.trouble();
     let ((late, late_colour), (gaps, gaps_colour)) = (number(late), number(gaps));
     match meter.who {
-        Who::Beam => (),
+        Who::Flyback => (),
         Who::Still => say("Speed", "stands still".into(), WHITE),
         Who::Program { wanted, .. } => {
             say("Speed", format!("{} of {}", tenths(meter.made()), tenths(Some(wanted))), WHITE);

@@ -1,6 +1,6 @@
 [package]
 name = "flyback-record"
-description = "Pictures and sound of luneo-beam on their way to a PC that records them: what is said, packing, sealing, and the device's side"
+description = "Pictures and sound of flyback on their way to a PC that records them: what is said, packing, sealing, and the device's side"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

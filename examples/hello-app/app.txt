@@ -1,4 +1,4 @@
-# What Beam knows of this app. docs/apps.md in Beam's repository has all of the lines there can be.
+# What Flyback knows of this app. docs/apps.md in Flyback's repository has all of the lines there can be.
 name: hello
 title: Hello
 version: 0.1.0

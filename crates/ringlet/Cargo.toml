@@ -1,6 +1,6 @@
 [package]
 name = "flyback-ringlet"
-description = "Ringlet, a game of luneo-beam's own: rings of light around whatever glows"
+description = "Ringlet, a game of flyback's own: rings of light around whatever glows"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

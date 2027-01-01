@@ -1,6 +1,6 @@
 //! How long the parts of a picture take, for kernels with the feature `bench` (scripts/bench.py). In all others `timed` only does its work.
 //!
-//! Such a kernel has games of our own in it, on a stick in RAM that is Beam's home: nothing is written to the card. Questions, sent as those of
+//! Such a kernel has games of our own in it, on a stick in RAM that is Flyback's home: nothing is written to the card. Questions, sent as those of
 //! `world::Test`: `bench|mode|288p50`, `bench|effect|tube`, `bench|clear`, `bench|parts`, `bench|alone`, `bench|heat`, `bench|clock|1800`, `bench|look|on`.
 
 #[derive(Clone, Copy)]

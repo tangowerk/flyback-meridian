@@ -1,6 +1,6 @@
 # The protocol, version 1
 
-What a program has to do to send a picture to luneo-beam. `crates/proto` is the reference: a Rust library without `std` and
+What a program has to do to send a picture to flyback. `crates/proto` is the reference: a Rust library without `std` and
 without allocation, used by the receiver. Its first sender was a part of [luneo](https://github.com/tangowerk/luneo) until the end of 2026.
 `crates/proto/examples/send.rs` is a small sender to start from.
 

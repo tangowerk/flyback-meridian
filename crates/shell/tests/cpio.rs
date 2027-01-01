@@ -87,7 +87,7 @@ fn one(out: &mut Vec<u8>, cpio: &mut Cpio, name: &str, data: &[u8]) {
     out.extend(cpio.end(data.len() as u64));
 }
 
-/// Nothing gets out of the folder, nor to what Beam starts or keeps for itself.
+/// Nothing gets out of the folder, nor to what Flyback starts or keeps for itself.
 #[test]
 fn an_archive_that_wants_harm() {
     let mut d = desk();
@@ -101,7 +101,7 @@ fn an_archive_that_wants_harm() {
     assert!(said.ends_with("2 files, 8\n1") && said.matches("leads out of its folder").count() == 2, "{said}");
     assert!(!d.world.has("/home/out") && !d.world.has("/home/abs") && !d.world.has("/out"));
     assert_eq!((d.world.data("/home/w/home/abs"), d.world.data("/home/w/good"), d.world.data("/home/w/one/a.txt")), ("evil".into(), "evil".into(), "hello\n".into()));
-    // Where Beam's own files are.
+    // Where Flyback's own files are.
     d.world.put("/home/autoexec.sh", Kind::File, b"good");
     let (mut cpio, mut all) = (Cpio::new(Format::Odc), Vec::new());
     for name in ["system/ssh/authorized_keys", "home/autoexec.sh", "kernel8.img", "home/fine"] {

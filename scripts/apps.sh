@@ -17,7 +17,7 @@ names="--cfg=names_$(cksum < scripts/rustc-names.sh | cut -d' ' -f1)"
 mkdir -p target/apps
 begun=target/said-begun.txt
 : > "$begun"
-# Of two files of an app Beam takes the one with the higher number: the time, as `flyback update` has it for a kernel.
+# Of two files of an app Flyback takes the one with the higher number: the time, as `flyback update` has it for a kernel.
 build=$(date +%s)
 # Folder of the system, version: raise it with every change that people get to see. "small": a Pi with 1 GB has enough memory for it, too.
 list='ringlet 1.0 small

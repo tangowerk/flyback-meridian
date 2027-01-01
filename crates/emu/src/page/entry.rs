@@ -31,7 +31,7 @@ pub enum Typed {
     Close,
 }
 
-/// As it is printed on a German keyboard, which is what Beam starts with.
+/// As it is printed on a German keyboard, which is what Flyback starts with.
 fn letter(keys: &Keys, usage: u8) -> Option<char> {
     let shift = keys.has(0xE1) || keys.has(0xE5);
     let pick = |first: u8, plain: &str, shifted: &str| if shift { shifted } else { plain }.chars().nth((usage - first) as usize);

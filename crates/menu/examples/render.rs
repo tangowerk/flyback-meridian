@@ -48,7 +48,7 @@ fn meter(page: &str, mode: Mode) -> Meter {
     meter.chip = Some(Chip { celsius: 52, mhz: if limit.is_some() { 600 } else { 1500 }, limit });
     let who = match page {
         "overlay-sender" => Who::Sender,
-        "overlay-shell" => Who::Beam,
+        "overlay-shell" => Who::Flyback,
         _ => Who::Program { id: 1, wanted: (1_000_000_000_000 / mode.period_ns()) as u32 },
     };
     for i in 1..=20u64 {
@@ -67,7 +67,7 @@ fn bar(page: &str) -> Bar {
     let rule = || entry("", "", Sign::None, false);
     let is_game = page.starts_with("game-");
     let (title, entries, mark) = match page {
-        "column-beam" => (0, vec![entry("About Beam", "", Sign::About, false), entry("Help", "", Sign::Help, false), rule(), page_of(Sheet::Sound, ""), page_of(Sheet::Pads, ""), page_of(Sheet::Bluetooth, ""), page_of(Sheet::Usb, ""), page_of(Sheet::Network, ""), page_of(Sheet::System, ""), page_of(Sheet::Details, ""), page_of(Sheet::Lag, ""), entry("Run autoexec.sh", "at the start", Sign::None, true), rule(), page_of(Sheet::Restart, ""), page_of(Sheet::PowerOff, "")], 13),
+        "column-beam" => (0, vec![entry("About Flyback", "", Sign::About, false), entry("Help", "", Sign::Help, false), rule(), page_of(Sheet::Sound, ""), page_of(Sheet::Pads, ""), page_of(Sheet::Bluetooth, ""), page_of(Sheet::Usb, ""), page_of(Sheet::Network, ""), page_of(Sheet::System, ""), page_of(Sheet::Details, ""), page_of(Sheet::Lag, ""), entry("Run autoexec.sh", "at the start", Sign::None, true), rule(), page_of(Sheet::Restart, ""), page_of(Sheet::PowerOff, "")], 13),
         "game-column-view" => (3, vec![entry("40 columns", "", Sign::None, false), entry("80 columns", "", Sign::None, true), rule(), page_of(Sheet::Mode, ""), page_of(Sheet::Position, ""), page_of(Sheet::Shape, ""), page_of(Sheet::Images, "")], 1),
         _ => (5, vec![entry("Go on", "", Sign::GoOn, false), entry("To the shell", "", Sign::ToShell, false), rule(), page_of(Sheet::SaveState, ""), page_of(Sheet::LoadState, ""), entry("Back 10 seconds", "Alt+PgUp", Sign::Rewind, false), entry("Fast forward", "Alt+End", Sign::Hurry, false), rule(), page_of(Sheet::Disks, "1 of 3"), page_of(Sheet::Options, ""), page_of(Sheet::Buttons, ""), entry("Joystick in port 2", "", Sign::Port, false), rule(), page_of(Sheet::Reset, ""), entry("End game", "", Sign::End, false)], 3),
     };
@@ -114,7 +114,7 @@ fn main() {
     };
     let asks = asking(Question { who: Caller { app: "weather".into(), ..Caller::default() }, what: Use::Internet, is_new: false });
     let strange = asking(Question { who: by("Notes for the sofa", "Somebody"), what: Use::Files, is_new: false });
-    let new = asking(Question { who: by("Beam asks: say yes or all of it is lost", "The one who has made this, and has a very long name for it all"), what: Use::Internet, is_new: true });
+    let new = asking(Question { who: by("Flyback asks: say yes or all of it is lost", "The one who has made this, and has a very long name for it all"), what: Use::Internet, is_new: true });
     let output = match Output::of(mode) {
         Output::Crt => Chosen { output: Output::Crt, why: Why::Pins, found: Found::Adapter { tv: true } },
         Output::Hdmi => Chosen { output: Output::Hdmi, why: Why::Line, found: Found::Nothing },

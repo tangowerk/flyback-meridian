@@ -255,7 +255,7 @@ impl Leave {
         !self.folder.is_empty() && path::inside(path, &self.folder).is_some_and(|rest| !rest.is_empty()) && !is_beams(path) && !reach::is_short(path)
     }
 
-    /// What Beam starts, or a game or an app keeps, is only for a person who names it, or is there.
+    /// What Flyback starts, or a game or an app keeps, is only for a person who names it, or is there.
     fn may_touch(&self, path: &str) -> bool {
         !is_kept(path) || self.is_named(|n| is_kept(n) && path::inside(path, n).is_some())
     }
@@ -267,12 +267,12 @@ impl Leave {
 
     fn no(&self, path: &str, deed: Deed) -> Fault {
         if self.kind == Kind::Carries && deed == Deed::Read && is_kept(path) {
-            let who = if starts(path) { "Beam starts what is there" } else { "a game or an app keeps it" };
+            let who = if starts(path) { "Flyback starts what is there" } else { "a game or an app keeps it" };
             return Fault::Other(format!("{} may not read that, as {who}, unless you name it", self.command));
         }
         let more = match self.kind {
             _ if matches!(deed, Deed::Look | Deed::Read) => return Fault::Other(format!("{} has no business there", self.command)),
-            Kind::Edits | Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries if starts(path) => "may not write there, as Beam starts what is there",
+            Kind::Edits | Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries if starts(path) => "may not write there, as Flyback starts what is there",
             Kind::Patches | Kind::Packs | Kind::Saves | Kind::Carries if is_kept(path) => "may not write there, as a game or an app keeps it",
             _ => return Fault::Other(format!("{} has no business there", self.command)),
         };
@@ -471,7 +471,7 @@ fn is_beams(path: &str) -> bool {
     seen_from(path).any(|p| places::is_ours(&p))
 }
 
-/// Whether Beam or the Pi starts or loads by itself what is there.
+/// Whether Flyback or the Pi starts or loads by itself what is there.
 fn starts(path: &str) -> bool {
     seen_from(path).any(|path| {
         let root = path.trim_matches('/');

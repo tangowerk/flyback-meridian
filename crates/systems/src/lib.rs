@@ -1,4 +1,4 @@
-//! The one list of guests: the systems whose machines are imitated, and Beam's own apps. Whoever deals with games asks it, and nobody
+//! The one list of guests: the systems whose machines are imitated, and Flyback's own apps. Whoever deals with games asks it, and nobody
 //! else knows one by its name: the list of games (`crates/games`), the menu, the kernel. The machines themselves are in `crates/emu`.
 //!
 //! On the card a system has `games/FOLDER`, `roms/FOLDER` and `saves/NAME`, and while its game runs it is the folder `/FOLDER`.
@@ -20,7 +20,7 @@ pub struct About {
     pub title: &'static str,
     /// Of its games, ROMs and of the running machine: the same, small.
     pub folder: &'static str,
-    /// An app of Beam's own and no imitated machine: not in the list of games.
+    /// An app of Flyback's own and no imitated machine: not in the list of games.
     pub app: bool,
     /// It also starts without a file, by its name: `/apps/FOLDER`. Also a machine with something in its ROM.
     pub alone: bool,
@@ -213,7 +213,7 @@ macro_rules! systems {
         }
 
         impl System {
-            /// All that Beam itself knows.
+            /// All that Flyback itself knows.
             pub const ALL: &[System] = &[$($(#[$when])* System::$system,)*];
 
             /// The same as `about` for those of `ALL`, also before there is a program.
@@ -703,14 +703,14 @@ impl System {
     };
 
     pub fn about(self) -> &'static About {
-        // A guest that is one of Beam's own never looks at the places, which are the kernel's.
+        // A guest that is one of Flyback's own never looks at the places, which are the kernel's.
         match self.is_other() {
             true => self.other().map_or(&others::NOBODY, |o| &o.about),
             false => self.known(),
         }
     }
 
-    /// Whether it isn't one of `ALL`: nothing that is said about it is Beam's word.
+    /// Whether it isn't one of `ALL`: nothing that is said about it is Flyback's word.
     pub const fn is_other(self) -> bool {
         self as u8 >= System::Other0 as u8
     }
@@ -719,7 +719,7 @@ impl System {
         others::at((self as usize).checked_sub(System::Other0 as usize)?)
     }
 
-    /// All of Beam's, then those of others that have been seen since the start, whether they still have a file or not.
+    /// All of Flyback's, then those of others that have been seen since the start, whether they still have a file or not.
     pub fn every() -> impl Iterator<Item = System> {
         System::ALL.iter().copied().chain(System::OTHERS.into_iter().filter(|s| s.other().is_some()))
     }
@@ -783,7 +783,7 @@ impl System {
         self.about().app && !self.about().alone
     }
 
-    /// It had the key with the window itself, as the Amiga key or Command, and gets it but for Beam's own hotkeys.
+    /// It had the key with the window itself, as the Amiga key or Command, and gets it but for Flyback's own hotkeys.
     pub fn has_super(self) -> bool {
         matches!(self, Self::Amiga | Self::Mac)
     }
@@ -808,7 +808,7 @@ impl System {
         self.other().map_or(&[], |o| o.opens)
     }
 
-    /// The endings of files whose place is known without a question, whatever is in them, with small letters: only one of Beam's own can load them.
+    /// The endings of files whose place is known without a question, whatever is in them, with small letters: only one of Flyback's own can load them.
     pub fn sure_endings() -> alloc::vec::Vec<alloc::string::String> {
         let all = || System::ALL.iter().flat_map(|s| s.endings()).map(|e| e.name);
         let is_sure = |ending: &&str| all().filter(|e| e == ending).count() == 1 && !OF_ANYTHING.iter().any(|a| a.eq_ignore_ascii_case(ending));

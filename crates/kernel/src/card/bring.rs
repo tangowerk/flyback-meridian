@@ -23,7 +23,7 @@ enum Step {
     Settle,
     /// Is it what was written?
     Check,
-    /// It is Beam's own from now on.
+    /// It is Flyback's own from now on.
     Trust(u8),
     Replace,
     /// The card has no room for it: that is noted for `ls /apps`, and then this is the answer.
@@ -38,13 +38,13 @@ pub struct Bring {
     keep: Kept,
     step: Step,
     at: usize,
-    /// Of its program, as far as it was checked: by its sum an app is known as Beam's own.
+    /// Of its program, as far as it was checked: by its sum an app is known as Flyback's own.
     sum: Sha256,
     program: (String, usize),
 }
 
 impl Bring {
-    /// `file`: all of it. One for another Beam waits for the kernel that comes after it.
+    /// `file`: all of it. One for another Flyback waits for the kernel that comes after it.
     pub fn new(app: &str, build: u64, file: &[u8]) -> Result<Self, String> {
         let keep = match App::read(file) {
             Ok(a) if a.parts.name.eq_ignore_ascii_case(app) || super::apps::system(app).is_some_and(|s| s.about().name.eq_ignore_ascii_case(a.parts.name)) => Kept::Now,

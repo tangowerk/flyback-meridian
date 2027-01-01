@@ -1,4 +1,4 @@
-//! A bow to a film of 1983 and its computer, which takes whoever calls for its maker. Four short lines are the film's, all else is Beam's own, and neither
+//! A bow to a film of 1983 and its computer, which takes whoever calls for its maker. Four short lines are the film's, all else is Flyback's own, and neither
 //! has to do with the other. It isn't in the help: whoever finds it, finds it.
 //!
 //! Like the text of `less` it has the whole screen and the keys as long as it is there.

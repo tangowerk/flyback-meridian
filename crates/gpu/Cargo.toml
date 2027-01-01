@@ -1,6 +1,6 @@
 [package]
 name = "flyback-gpu"
-description = "Effects of the luneo-beam receiver for its graphics chip"
+description = "Effects of the flyback receiver for its graphics chip"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

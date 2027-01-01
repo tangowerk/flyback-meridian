@@ -122,7 +122,7 @@ fn eight_volumes_on_four_devices() {
     assert_eq!(fsck("eight-look", &disks[1].0.borrow()[half..]), "");
 }
 
-/// What Beam was started from: nobody else can use it, eject it or make it new.
+/// What Flyback was started from: nobody else can use it, eject it or make it new.
 #[test]
 fn a_volume_that_is_taken() {
     let (a, b) = (image("taken-a", "SYSTEM", "00000001"), image("taken-b", "OTHER", "00000002"));
@@ -332,7 +332,7 @@ fn one_for_the_system_and_one_for_all_else() {
         assert_eq!((fsck(&format!("{name}-a"), parts[0].2), fsck(&format!("{name}-b"), parts[1].2)), (String::new(), String::new()));
     };
     looked(&a, "two");
-    // Beam starts from the small one, which has the place of the card then: the other is where it was.
+    // Flyback starts from the small one, which has the place of the card then: the other is where it was.
     let mut table = Table::new(&[&a]);
     let mount = table.stock.mounts.borrow().iter().find(|m| m.name == "FLYBACK-SYS").unwrap().mount;
     let taken = table.stock.take(mount).unwrap();

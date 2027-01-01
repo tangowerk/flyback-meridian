@@ -6,14 +6,14 @@ One user, one app, every cycle.
 ![The start screen: a picture tube with its three rays and the name FLYBACK MERIDIAN before a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
 
 **Flyback Meridian**, short Flyback, is an operating system of its own for a Raspberry Pi 4 and a tube. Its name is the moment in which the tube's ray runs back to begin the next picture. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files and the shell. The emulators are files beside it, each shut in its own memory.
-Up to version 0.2.0 it was called Beam, or luneo-beam.
+Up to version 0.2.0 it was called Flyback, or flyback.
 It plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex, a Macintosh and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
 
 It is for people who still have a CRT TV set, or like a small computer that does one thing at a time: only what is in front runs, and it gets the whole machine. A display with HDMI works as well.
 
 ![A ship with its legs out comes down over a field at the sea, in front of a low sun](docs/pictures/film.png)
 
-*Meridian comes home*, the film that comes with Beam. The graphics chip draws every picture of it while you see it.
+*Meridian comes home*, the film that comes with Flyback. The graphics chip draws every picture of it while you see it.
 
 | The shell, with its menu bar | Ringlet, a game made for the tube |
 |---|---|
@@ -42,7 +42,7 @@ It is for people who still have a CRT TV set, or like a small computer that does
 
 ## The first ten minutes
 
-After the start screen Beam tells what it found in the device, and then there is a line to type into. F2 opens the menu bar, Guide on a controller the same menu at the left edge, and nobody has to type: arrows and OK get everywhere.
+After the start screen Flyback tells what it found in the device, and then there is a line to type into. F2 opens the menu bar, Guide on a controller the same menu at the left edge, and nobody has to type: arrows and OK get everywhere.
 
 ```sh
 help                # all commands on one page; help cp tells how one is used
@@ -59,7 +59,7 @@ From then on the PC brings games:
 scp game.nes ADDRESS:/games/nes/
 ```
 
-`run game` starts it, and so does *Games* in the menu *Apps*. If something is missing, a ROM for example, Beam says which file has to be where.
+`run game` starts it, and so does *Games* in the menu *Apps*. If something is missing, a ROM for example, Flyback says which file has to be where.
 [The shell](docs/shell.md) is a page for the first evening, with scripts to copy.
 
 ## What it can do

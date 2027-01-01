@@ -1,4 +1,4 @@
-flyback, a program for a PC with Linux, beside a Raspberry Pi with Beam. It
+flyback, a program for a PC with Linux, beside a Raspberry Pi with Flyback. It
 needs nothing installed to start; copy it to a folder of your PATH,
 ~/.local/bin for example.
 

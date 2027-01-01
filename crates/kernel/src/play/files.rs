@@ -13,7 +13,7 @@ use flyback_storage::home;
 /// Whether it may have files that nobody gave it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pass {
-    /// It is Beam's own, or doesn't want anything like that.
+    /// It is Flyback's own, or doesn't want anything like that.
     Needless,
     /// A person is to be asked; since when.
     Asks(u64),
@@ -56,7 +56,7 @@ impl Pass {
 
 /// Where an app keeps its own files, in the home.
 pub(super) fn folder(system: System, who: &Caller) -> String {
-    // Whoever is only called like one of Beam's doesn't get that one's.
+    // Whoever is only called like one of Flyback's doesn't get that one's.
     let is_strange = who.by.is_some() && !system.is_other();
     format!("/home/apps/{}{}", system.folder(), if is_strange { " by others" } else { "" })
 }

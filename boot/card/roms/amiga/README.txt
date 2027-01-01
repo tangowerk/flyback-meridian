@@ -1,4 +1,4 @@
-The Kickstart ROM of the Amiga 500 goes here. It is not part of luneo-beam:
+The Kickstart ROM of the Amiga 500 goes here. It is not part of flyback:
 take it from your own machine.
 
   kick13.rom  262144 bytes, Kickstart 1.3 (34.5)

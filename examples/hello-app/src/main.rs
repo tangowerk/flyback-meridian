@@ -1,10 +1,10 @@
-//! A word that jumps from side to side, and what an app for Beam is made of. Copy this folder and begin.
+//! A word that jumps from side to side, and what an app for Flyback is made of. Copy this folder and begin.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 extern crate alloc;
 
 use alloc::{format, string::String, vec::Vec};
-use flyback_app::{App, Beam, Canvas, Crew, Input, Pad, Size, Start, Told, Wish};
+use flyback_app::{App, Flyback, Canvas, Crew, Input, Pad, Size, Start, Told, Wish};
 
 const SIZE: Size = Size::PAL;
 const WORD: &str = "Hello";
@@ -22,7 +22,7 @@ struct Hello {
     /// Pixels to go in the next picture.
     way: (i32, i32),
     bounces: u32,
-    /// The most there ever were: Beam keeps that in the notes of this app.
+    /// The most there ever were: Flyback keeps that in the notes of this app.
     most: u32,
     pictures: u64,
     /// Samples left of the sound of a bounce.
@@ -32,9 +32,9 @@ struct Hello {
 }
 
 impl App for Hello {
-    fn start(start: &Start, beam: &mut Beam) -> Result<Self, String> {
-        // Beam answers later, see `told`.
-        beam.ask(Wish::Notes);
+    fn start(start: &Start, flyback: &mut Flyback) -> Result<Self, String> {
+        // Flyback answers later, see `told`.
+        flyback.ask(Wish::Notes);
         // The first option in app.txt: slow, normal, fast.
         let speed = [1, 2, 4][start.option(0).min(2)];
         Ok(Self { x: 20, y: 60, way: (speed, speed), bounces: 0, most: 0, pictures: 0, beep: 0, held: false })
@@ -44,9 +44,9 @@ impl App for Hello {
         SIZE
     }
 
-    fn run(&mut self, input: &Input, beam: &mut Beam) {
+    fn run(&mut self, input: &Input, flyback: &mut Flyback) {
         if input.keys.has(ESCAPE) {
-            beam.leave();
+            flyback.leave();
         }
         // A button of any controller, or a key: the word turns round.
         let held = input.pads.iter().any(|p| p.has(Pad::FIRE)) || input.keys.has(SPACE) || input.keys.has(ENTER);
@@ -66,18 +66,18 @@ impl App for Hello {
         }
         if bounce {
             self.bounces += 1;
-            self.beep = beam.rate() / 20;
+            self.beep = flyback.rate() / 20;
             if self.bounces > self.most {
                 self.most = self.bounces;
-                beam.ask(Wish::Note(format!("{}", self.most)));
+                flyback.ask(Wish::Note(format!("{}", self.most)));
             }
         }
 
         // As much sound as this picture lasts, also when there is nothing to be heard.
-        for _ in 0..beam.samples(SIZE, self.pictures) {
+        for _ in 0..flyback.samples(SIZE, self.pictures) {
             let up = self.beep / 55 % 2 == 0;
             let loud = if self.beep > 0 && up { 3000 } else { 0 };
-            beam.sound().push([loud, loud]);
+            flyback.sound().push([loud, loud]);
             self.beep = self.beep.saturating_sub(1);
         }
         self.pictures += 1;
@@ -91,18 +91,18 @@ impl App for Hello {
         canvas.text(24, SIZE.height as i32 - 32, 1, 0x80_90B0, &format!("{} bounces, at most {}", self.bounces, self.most));
     }
 
-    fn told(&mut self, wish: Wish, told: Told, _: &mut Beam) {
+    fn told(&mut self, wish: Wish, told: Told, _: &mut Flyback) {
         if let (Wish::Notes, Told::Notes(text)) = (wish, told) {
             self.most = self.most.max(text.trim().parse().unwrap_or(0));
         }
     }
 
-    /// Beam keeps an app that isn't in front, and it goes on from there, even after the power was off.
+    /// Flyback keeps an app that isn't in front, and it goes on from there, even after the power was off.
     fn keep(&mut self) -> Vec<u8> {
         [self.x, self.y, self.way.0, self.way.1, self.bounces as i32, self.most as i32].iter().flat_map(|n| n.to_le_bytes()).collect()
     }
 
-    fn restore(&mut self, kept: &[u8], _: &mut Beam) -> Result<(), ()> {
+    fn restore(&mut self, kept: &[u8], _: &mut Flyback) -> Result<(), ()> {
         let all: Vec<i32> = kept.as_chunks().0.iter().map(|n| i32::from_le_bytes(*n)).collect();
         let [x, y, right, down, bounces, most] = all[..] else { return Err(()) };
         (self.x, self.y, self.way, self.bounces, self.most) = (x, y, (right, down), bounces as u32, most as u32);

@@ -1,6 +1,6 @@
 [package]
 name = "flyback-control"
-description = "Screen, keys and open games of luneo-beam's own system for a program on a PC: the protocol, and who goes first"
+description = "Screen, keys and open games of flyback's own system for a program on a PC: the protocol, and who goes first"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -114,12 +114,12 @@ impl Search {
             };
             return Err(format!("wrong ROM: roms/{folder}/{} {is}. Needed: {}, {} bytes, for example as {}", other.name, rom.name, rom.size, rom.file()));
         }
-        // Most people see this first when they try a game that came with Beam.
+        // Most people see this first when they try a game that came with Flyback.
         let all: Vec<&Rom> = self.missing().collect();
         match all[..] {
             [] => Ok(self.roms),
-            [r] => Err(format!("the {} isn't included with Beam: copy it to /roms/{folder}/{} ({} bytes)", r.name, r.file(), r.size)),
-            _ => Err(format!("not included with Beam: copy to /roms/{folder} {}", all.iter().map(|r| format!("{} ({}, {} bytes)", r.file(), r.name, r.size)).collect::<Vec<_>>().join(", "))),
+            [r] => Err(format!("the {} isn't included with Flyback: copy it to /roms/{folder}/{} ({} bytes)", r.name, r.file(), r.size)),
+            _ => Err(format!("not included with Flyback: copy to /roms/{folder} {}", all.iter().map(|r| format!("{} ({}, {} bytes)", r.file(), r.name, r.size)).collect::<Vec<_>>().join(", "))),
         }
     }
 }
@@ -196,15 +196,15 @@ mod tests {
         // A changed one by its name goes before the original, and what is known isn't taken for what its name says.
         let (found, _) = search(System::C64, "a.prg", &[("original", real[1].clone()), ("KERNAL.ROM", vec![7; 0x2000]), ("basic.rom", vec![8; 0x2000]), ("chargen", vec![9; 0x1000])]);
         assert_eq!(found.unwrap().get(c64(1)).unwrap()[0], 7);
-        assert_eq!(search(System::C64, "a.prg", &[("kernal.rom", real[0].clone()), ("chargen", vec![9; 0x1000])]).0.err().unwrap(), "the KERNAL isn't included with Beam: copy it to /roms/c64/kernal.rom (8192 bytes)");
+        assert_eq!(search(System::C64, "a.prg", &[("kernal.rom", real[0].clone()), ("chargen", vec![9; 0x1000])]).0.err().unwrap(), "the KERNAL isn't included with Flyback: copy it to /roms/c64/kernal.rom (8192 bytes)");
     }
 
     #[test]
     fn a_person_hears_what_to_do() {
         let says = |system, game, files: &[(&str, Vec<u8>)]| search(system, game, files).0.err().unwrap();
-        assert_eq!(says(System::Amiga, "a.adf", &[("readme.txt", vec![1; 9]), ("._kick13.rom", vec![1; 4096])]), "the Kickstart 1.3 isn't included with Beam: copy it to /roms/amiga/kick13.rom (262144 bytes)");
+        assert_eq!(says(System::Amiga, "a.adf", &[("readme.txt", vec![1; 9]), ("._kick13.rom", vec![1; 4096])]), "the Kickstart 1.3 isn't included with Flyback: copy it to /roms/amiga/kick13.rom (262144 bytes)");
         assert_eq!(says(System::C64, "a.d64", &[("chargen", vec![1; 0x1000]), ("x", vec![1; 0x2000])]),
-            "not included with Beam: copy to /roms/c64 basic.rom (BASIC, 8192 bytes), kernal.rom (KERNAL, 8192 bytes), dos1541.rom (1541 DOS, 16384 bytes)");
+            "not included with Flyback: copy to /roms/c64 basic.rom (BASIC, 8192 bytes), kernal.rom (KERNAL, 8192 bytes), dos1541.rom (1541 DOS, 16384 bytes)");
         let needed = ". Needed: Kickstart 1.3, 262144 bytes, for example as kick13.rom";
         for (name, data, is) in [
             ("kick31.rom", vec![1; 0x8_0000], "has 524288 bytes"), ("kick12.rom", like(33, 180), "is Kickstart 1.2, 33.180"), ("kick13.rom", like(34, 5), "is damaged or changed"),

@@ -38,7 +38,7 @@ pub fn are_words(text: &str) -> bool {
 ///
 /// - `a.txt` lies beside the file that the app was started with. An app without a file has none of these.
 /// - `./a.txt` or `./letters/a.txt` lies in the app's own folder, `/home/apps/NAME`, which it may use as it likes.
-/// - `/music/a.xm` is anywhere. The app says `uses: files`, and Beam asks a person the first time. What Beam itself needs, and the folders of other apps,
+/// - `/music/a.xm` is anywhere. The app says `uses: files`, and Flyback asks a person the first time. What Flyback itself needs, and the folders of other apps,
 ///   nobody gets.
 /// - [`DATA`] is what the app has brought in its own file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub enum Wish {
     Notes,
     /// All of its notes from now on.
     Note(String),
-    /// Calls a computer somewhere in the network, by TCP. Beam asks a person the first time: apps never see an address, and never reach a
+    /// Calls a computer somewhere in the network, by TCP. Flyback asks a person the first time: apps never see an address, and never reach a
     /// device at home. The answer is a number at once, and `Take` says how it stands. All calls are over when the app isn't in front any more.
     Call { host: String, port: u16 },
     /// [`PIECE`] bytes at most. Only some of them may be taken.
@@ -85,7 +85,7 @@ pub enum Wish {
     /// What is printed on the keys, for [`crate::Typing`].
     Layout,
     /// A file in its own folder (`./load/Elite.d64`) that belongs elsewhere: a person hears that it is there and what is said of where it is from (`from`, at
-    /// most [`MOST_FROM`] letters), and says whether Beam keeps it, puts it where files like it are, and starts it. Until then it can't be changed. Told::Given,
+    /// most [`MOST_FROM`] letters), and says whether Flyback keeps it, puts it where files like it are, and starts it. Until then it can't be changed. Told::Given,
     /// also after the app was away, or Told::Failed: then the file is where it was. One at a time, and after a no not for the next ten seconds.
     Give { file: String, from: String },
     /// The endings of files that `Give` has a place for, without a question: Told::Knows.
@@ -149,7 +149,7 @@ pub enum Told {
     Layout(crate::Layout),
     /// As `Start::words`, for an app that is open already: it comes without a question, also between a wish and its answer.
     Words(String),
-    /// Where it is now, and whether it was started. If Beam has written the app to the card meanwhile it doesn't wait for this any more: then the wish that comes
+    /// Where it is now, and whether it was started. If Flyback has written the app to the card meanwhile it doesn't wait for this any more: then the wish that comes
     /// with it names no file.
     Given { path: String, started: bool },
     /// Each 0x00RRGGBB. `text` on `back`; `dim` for what matters less, `link` for what can be followed, `accent` behind what is chosen, with letters in `back`.

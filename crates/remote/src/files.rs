@@ -14,7 +14,7 @@ const MOST_HANDLES: usize = 16;
 const MOST_NAMES: usize = 70_000;
 /// Names in one answer.
 const NAMES: usize = 50;
-/// The folder in `/` that nobody may change beside Beam's own: the firmware's.
+/// The folder in `/` that nobody may change beside Flyback's own: the firmware's.
 const CLOSED: &str = "overlays";
 
 const OK: u32 = 0;

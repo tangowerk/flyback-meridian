@@ -1,6 +1,6 @@
 [package]
 name = "flyback-scene"
-description = "Three dimensions for luneo-beam: meshes, a camera, and what the graphics chip needs to draw them"
+description = "Three dimensions for flyback: meshes, a camera, and what the graphics chip needs to draw them"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

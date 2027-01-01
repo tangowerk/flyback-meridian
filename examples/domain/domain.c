@@ -1,6 +1,6 @@
 /* Whom a name in the internet belongs to: domain example.org, or domain -h whois.nic.ch example.ch to ask this server.
 
-   An example of a program that calls other computers. The file /dev/tcp/HOST/PORT is one of Beam (and of bash), other systems want a socket.
+   An example of a program that calls other computers. The file /dev/tcp/HOST/PORT is one of Flyback (and of bash), other systems want a socket.
 
    SPDX-License-Identifier: MIT-0
    Copyright 2026 tangowerk */

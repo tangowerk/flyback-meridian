@@ -116,7 +116,7 @@ pub struct Media {
     pub number: u32,
     /// `Plugged::slot`; a card reader may have several media.
     pub slot: u8,
-    /// Beam was started from it: nobody formats or ejects it, and `volumes` lacks the one that it uses.
+    /// Flyback was started from it: nobody formats or ejects it, and `volumes` lacks the one that it uses.
     pub kept: bool,
     /// What the device calls itself.
     pub name: String,
@@ -163,7 +163,7 @@ pub struct Taken {
     pub part: Part,
 }
 
-const KEPT: &str = "Beam was started from this disk";
+const KEPT: &str = "Flyback was started from this disk";
 
 /// What happened to a volume.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -477,7 +477,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.mounts.borrow().iter().map(info).chain(self.others.borrow().iter().map(|o| o.1.clone())).collect()
     }
 
-    /// All media with what is on them, but for the one that Beam was started from.
+    /// All media with what is on them, but for the one that Flyback was started from.
     pub fn media(&self) -> Vec<Media> {
         self.all_media().into_iter().filter(|m| !m.kept).collect()
     }
@@ -491,7 +491,7 @@ impl<D: Device<Error: From<Error>> + From<Part> + 'static> Stock<D> {
         self.media.borrow().iter().map(|(number, disk, slot)| Media { number: *number, slot: *slot, kept: self.is_kept(disk), name: disk.about.name.clone(), bytes: disk.about.blocks * 512, protected: disk.about.protected, volumes: volumes(disk) }).collect()
     }
 
-    /// The names of the other volumes on the same medium, and whether Beam was started from it.
+    /// The names of the other volumes on the same medium, and whether Flyback was started from it.
     pub fn beside(&self, name: &str) -> (Vec<String>, bool) {
         let mounts = self.mounts.borrow();
         let Some(one) = mounts.iter().find(|m| m.name.eq_ignore_ascii_case(name)) else { return (Vec::new(), false) };

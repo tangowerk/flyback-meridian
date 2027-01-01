@@ -88,7 +88,7 @@ pub fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
 
-/// The same with what the Pi and Beam keep in the root for themselves.
+/// The same with what the Pi and Flyback keep in the root for themselves.
 pub fn is_aside(folder: &str, name: &str) -> bool {
     is_hidden(name) || folder.trim_matches('/').is_empty() && flyback_home::places::is_inner(name)
 }

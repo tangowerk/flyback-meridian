@@ -23,7 +23,7 @@ use flyback_files::is_name;
 use flyback_home::{Fault, News, SocketAddrV4, Stage, Way, is_outside};
 use flyback_web::{Head, Reader, Url};
 
-const NAME: &str = concat!("luneo-beam/", env!("CARGO_PKG_VERSION"));
+const NAME: &str = concat!("flyback/", env!("CARGO_PKG_VERSION"));
 /// So long until somebody is there, and without a word from there.
 const OPEN_US: u64 = 30 * SECOND;
 const SILENT_US: u64 = 60 * SECOND;

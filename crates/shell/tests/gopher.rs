@@ -222,7 +222,7 @@ fn a_capsule() {
     shows(&mut d, "You said sesame");
     d.press(LEFT);
     for (row, says) in [
-        ("Leads in circles", "it leads in circles"), ("The web", "https://www.example.org/"), ("Leads into the web", "it leads to "), ("Nothing", "51 Not here"), ("Wants to know who you are", "Beam has none"),
+        ("Leads in circles", "it leads in circles"), ("The web", "https://www.example.org/"), ("Leads into the web", "it leads to "), ("Nothing", "51 Not here"), ("Wants to know who you are", "Flyback has none"),
     ] {
         click(&mut d, row);
         shows(&mut d, says);

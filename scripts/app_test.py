@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The way of somebody who writes an app for Beam (docs/apps.md), from `flyback app new` to a file, and of somebody who writes a program for the shell (docs/tools.md):
+"""The way of somebody who writes an app for Flyback (docs/apps.md), from `flyback app new` to a file, and of somebody who writes a program for the shell (docs/tools.md):
 scripts/app_test.py [--keep] [--offline] [--programs]: only those
 
 The app is built for the PC and for the Pi, and what both show has to be the same, dot by dot. Then some that do what an app shouldn't, and what is said to
@@ -21,7 +21,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TOOL = (ROOT / "target/release/flyback", "app")
-# Made on the first day of contract 3, and never again as long as that is the number: whatever people have made must run in every later Beam.
+# Made on the first day of contract 3, and never again as long as that is the number: whatever people have made must run in every later Flyback.
 FIRST = ROOT / "crates/flyback-app/tests/files/first.app"
 WORK = ROOT / "target/app-test"
 HOME = str(pathlib.Path.home())
@@ -105,9 +105,9 @@ def main():
     begin = "        if input.keys.has(ESCAPE) {"
     for name, changes, words in (
         ("panics", [(main_rs, begin, "        if self.pictures == 7 { panic!(\"oh no\"); }\n" + begin)], "it gave up in picture 8: oh no (main.rs:"),
-        ("reads", [(main_rs, begin, "        if self.pictures == 3 { unsafe { core::ptr::read_volatile(0x1000 as *const u8) }; }\n" + begin)], "Beam would end it in picture 4: a fault"),
+        ("reads", [(main_rs, begin, "        if self.pictures == 3 { unsafe { core::ptr::read_volatile(0x1000 as *const u8) }; }\n" + begin)], "Flyback would end it in picture 4: a fault"),
         ("eats", [(main_rs, begin, "        if self.pictures == 1 { core::mem::forget(alloc::vec![1u8; 200 << 20]); }\n" + begin)], "it gave up in picture 2: memory allocation of 209715200 bytes failed"),
-        ("leaves", [(main_rs, begin, "        if self.pictures == 20 { beam.leave(); }\n" + begin)], "made 21 pictures, with nobody to answer what it asks for, then it ended itself"),
+        ("leaves", [(main_rs, begin, "        if self.pictures == 20 { flyback.leave(); }\n" + begin)], "made 21 pictures, with nobody to answer what it asks for, then it ended itself"),
         ("toolarge", [(main_rs, "const SIZE: Size = Size::PAL;", "const SIZE: Size = Size { width: 800, height: 600, clock: 50, ticks: 1 };")], "a picture of 800x600"),
         ("digs", [(main_rs, "flyback_app::app!(Hello);", DIG), (main_rs, begin, "        dig(self.pictures as u32 * 60);\n" + begin)], "its stack was too small"),
         ("words", [("app.txt", "title: Hello", "tittle: Hello")], 'there is no line "title: ..."'),
@@ -121,7 +121,7 @@ def main():
         text = subprocess.run([*TOOL, "build", name], cwd=WORK, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
         said(words, text)
 
-    # Words, links and a file for Beam, in the window's way. G makes the file and gives it away.
+    # Words, links and a file for Flyback, in the window's way. G makes the file and gives it away.
     reader = new("reader", (main_rs, (WORK / "ball" / main_rs).read_text(), (ROOT / "scripts/links_app.rs").read_text()), ("app.txt", "memory: 32", "uses: give colours\nopens: http https"))
     shots = {}
     for folder, args in (("none", []), ("one", ["https://a.example/"]), ("two", ["https://a.example/", "--tell", "5=https://b.example/"])):
@@ -151,7 +151,7 @@ def programs():
     for kind in ("--c", "--rust"):
         name = "greet" + kind[2:]
         run(*TOOL, "new", kind, name)
-        said("a program for Beam's shell", run(*TOOL, "build", name))
+        said("a program for Flyback's shell", run(*TOOL, "build", name))
         for words, data, answer in ((["Kim", "Jo"], "", "Hello, Kim!\nHello, Jo!\n"), (["-"], "a\nb\n", "   1  a\n   2  b\n")):
             r = subprocess.run([qemu, WORK / name / name, *words], input=data, capture_output=True, text=True)
             assert (r.stdout, r.returncode) == (answer, 0), r

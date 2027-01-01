@@ -45,7 +45,7 @@ fn main() {
         all.extend([0; RATE as usize / 2]);
     }
     write(dir, "all", &all);
-    let text = "luneo-beam. 8 files, 3 folders\nGALAGA.D64    174848\nNOTES.TXT        812\nGOOD EVENING.\n";
+    let text = "flyback. 8 files, 3 folders\nGALAGA.D64    174848\nNOTES.TXT        812\nGOOD EVENING.\n";
     for baud in [300, 1200, 2400] {
         let mut desk = Desk::new();
         let mut samples = Vec::new();

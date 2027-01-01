@@ -25,16 +25,16 @@ and *Gopher* in the menu *Apps* does the same.
 A controller needs only the stick, OK and Back: Back shows a list with all of these. Texts that were written for 80 columns flow anew if there are only 40; pictures made of letters are cut there, so press L for them.
 The signs in front of a line: `►` a menu, `≡` a text, `?` a search, `☼` a picture, `♫` a sound, `▼` a file, `@` a page of the web, `♦` another computer to log in.
 
-Pictures open in Beam's own viewer, and when that ends gopher is where it was. Places are lines in the text `/home/gopher.txt`: `Name: gopher://host/1/path`.
+Pictures open in Flyback's own viewer, and when that ends gopher is where it was. Places are lines in the text `/home/gopher.txt`: `Name: gopher://host/1/path`.
 
-Links to the web need an app that opens them. Beam shows the address and asks before it goes there, and the first time also which app it shall be ([more](apps.md#words-and-links)). In `news` O opens a link
+Links to the web need an app that opens them. Flyback shows the address and asks before it goes there, and the first time also which app it shall be ([more](apps.md#words-and-links)). In `news` O opens a link
 of an article, in `irc` it is Ctrl+O or `/open`, for the last nine of a window.
 
 For scripts: `gopher -p ADDRESS` only says the words (a menu line by line, with the address behind each), `gopher -o file ADDRESS` saves what is there.
 
 A menu may name any computer, so one out there can't lead to a device in your own network: that has to be typed.
 
-The same goes for what `gopher`, `gemini`, `news`, `irc` and `get` keep in their texts. If an address there leads to a device in your own network and you have never typed it, Beam asks once and then remembers it in `/system/visits`.
+The same goes for what `gopher`, `gemini`, `news`, `irc` and `get` keep in their texts. If an address there leads to a device in your own network and you have never typed it, Flyback asks once and then remembers it in `/system/visits`.
 
 ## Gemini
 
@@ -42,9 +42,9 @@ Gopher's younger brother, from 2019: pages of plain text with links, and always 
 `gemini` alone shows the same places as `gopher`. The keys are the same, and so are `-p` (what the server sends, as it is) and `-o file`.
 
 - A page may ask for a word, or for a secret one, which isn't shown while you type it.
-- Its servers make their certificates themselves, so nobody vouches for them. Beam keeps the fingerprint of the one that a server shows the first time, in `/home/.gemini`, a line for each. If a server shows another one later, Beam says so and sends nothing there until you
+- Its servers make their certificates themselves, so nobody vouches for them. Flyback keeps the fingerprint of the one that a server shows the first time, in `/home/.gemini`, a line for each. If a server shows another one later, Flyback says so and sends nothing there until you
   choose *Take the new one*. In a script that is an error. The first time nobody can tell whether it is the right server.
-- Some places want a certificate of yours to know you again. Beam has none, and says so.
+- Some places want a certificate of yours to know you again. Flyback has none, and says so.
 - It needs `https.app` of this version, like everything with encryption, and that code [hasn't been audited](https.md).
 
 ## News
@@ -64,7 +64,7 @@ Free servers for reading and writing want you to register on their web page; som
 | L, O | look for new ones; another server (both in the list of groups) |
 | F1, or Back on a controller | all of these |
 
-A text is written in Beam's editor, Esc ends it, and then Beam asks before it goes out: what is sent can't be taken back. Until then it is kept as `/home/article.txt`. The name and address that you give stand in every article, for everybody.
+A text is written in Flyback's editor, Esc ends it, and then Flyback asks before it goes out: what is sent can't be taken back. Until then it is kept as `/home/article.txt`. The name and address that you give stand in every article, for everybody.
 
 Server, name and user are lines in `/home/news.txt`:
 
@@ -87,7 +87,7 @@ Page Up shows what was before. A window with `•` has news, one with `!` has yo
 
 The line stays while a game is in front: go back to the shell, start `irc`, and go on with the game. If the line is gone, Enter calls again. Channels to go to each time: `join: #one #two` in `/home/irc.txt`.
 
-Beam tells the server your nick and nothing else, and answers no questions about which program this is.
+Flyback tells the server your nick and nothing else, and answers no questions about which program this is.
 
 ## TLS for news and IRC
 
@@ -114,7 +114,7 @@ ftp -u ftp://kim@nas/in/ *.txt               # files from here to there
 ftp ftp://ftp.example.org/pub/               # look around in there
 ```
 
-A file that breaks off stays as `name.part`, and `reget name` or `ftp -C` goes on with it. Before something is replaced, here or there, Beam asks. In a script the commands come through the pipe, and the first
+A file that breaks off stays as `name.part`, and `reget name` or `ftp -C` goes on with it. Before something is replaced, here or there, Flyback asks. In a script the commands come through the pipe, and the first
 that fails ends it:
 
 ```sh
@@ -132,7 +132,7 @@ nobody has rights to any more (Creative Commons Zero) and lets programs ask for 
 |---|---|
 | `art` | any one of about 900. As a line in `/home/autoexec.sh` it greets you with another one at each start |
 | `art -d` | the one of the day |
-| `art -o` | one that was drawn for Beam, without the network. It is there, too, if the museum can't be reached, and says why |
+| `art -o` | one that was drawn for Flyback, without the network. It is there, too, if the museum can't be reached, and says why |
 | `art FILE` | makes letters of a picture (JPEG, PNG, GIF, BMP, IFF), or shows a drawing for terminals (`.ans`, `.asc`) in its colours, with title and artist if the file has them (SAUCE) |
 | `art https://example.org/cat.jpg` | the same with one from the web |
 | `art -p` | the letters without colours, as in a pipe: `art \| cat` |

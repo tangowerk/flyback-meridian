@@ -28,7 +28,7 @@ case ${START:=} in
     *) echo "no mode $START" >&2; exit 1 ;;
 esac
 scripts/stories.sh
-# The apps first: the kernel knows those as Beam's own that are there when it is built.
+# The apps first: the kernel knows those as Flyback's own that are there when it is built.
 apps=$(scripts/apps.sh shipped)
 if (cd target/film 2>/dev/null && sha256sum --quiet --status -c ../../tools/scene/film/data.sha256 2>/dev/null); then
     notice=target/film/LICENSE-FluidR3.txt

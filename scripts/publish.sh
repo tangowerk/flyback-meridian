@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 tag=${1:?tag like v0.1.0}
 key=$(scripts/update-key.sh)
-repo=tangowerk/luneo-beam
+repo=tangowerk/flyback
 dir=target/release-$tag
 rm -rf "$dir"
 mkdir -p "$dir"

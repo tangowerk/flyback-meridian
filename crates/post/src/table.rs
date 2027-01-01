@@ -50,7 +50,7 @@ impl Link {
     }
 }
 
-/// What Beam uses a device for.
+/// What Flyback uses a device for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Marks {
     pub boot: bool,

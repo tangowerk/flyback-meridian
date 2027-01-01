@@ -1,6 +1,6 @@
 //! What is around an app on the Pi: the way in and out, memory, last words.
 //!
-//! Beam jumps to `_start` for each question, on one processor, with the question's address and length in x0 and x1 (`ask`). The answer
+//! Flyback jumps to `_start` for each question, on one processor, with the question's address and length in x0 and x1 (`ask`). The answer
 //! (`answer`) goes back with `svc #0` in the same way, and `svc #1` with a text says why it gives up. Everything else is a fault that ends it.
 //! Memory stays as it is between two questions.
 //!
@@ -19,7 +19,7 @@ use core::panic::PanicInfo;
 use crate::heap::Heap;
 use crate::{App, Calls, Chip, Crew, Desk, Draw, Host, Job};
 
-/// Where a program finds itself, what it has there, and its two pictures at the end of that. As Beam's `crates/app` has it.
+/// Where a program finds itself, what it has there, and its two pictures at the end of that. As Flyback's `crates/app` has it.
 pub const BASE: usize = 0x2_0000_0000;
 pub const ROOM: usize = 128 << 20;
 pub const PICTURE: usize = 2 << 20;
@@ -96,7 +96,7 @@ pub unsafe fn answer<A: App>([told, len, hands, end]: [usize; 4], mine: &Mine<A>
         let start = if stack > 0 { mark as usize + stack } else { &raw const __heap as usize };
         let end = if end != 0 { end } else { BASE + PICTURES };
         assert!(start < end, "its stack is larger than its memory");
-        // SAFETY: from `__heap` to the pictures nothing else is in the room (link.ld), and Beam's word for the end of a small one.
+        // SAFETY: from `__heap` to the pictures nothing else is in the room (link.ld), and Flyback's word for the end of a small one.
         unsafe {
             if stack > 0 {
                 mark.write(MARK);
@@ -110,7 +110,7 @@ pub unsafe fn answer<A: App>([told, len, hands, end]: [usize; 4], mine: &Mine<A>
         *out = Vec::new();
     }
     out.clear();
-    // SAFETY: Beam's word.
+    // SAFETY: Flyback's word.
     let told = unsafe { core::slice::from_raw_parts(told as *const u8, len) };
     let mut work = || desk.answer(told, &Here, out);
     if stack > 0 {
@@ -126,7 +126,7 @@ pub unsafe fn answer<A: App>([told, len, hands, end]: [usize; 4], mine: &Mine<A>
     } else {
         work();
     }
-    // Beam waits until they have gone.
+    // Flyback waits until they have gone.
     CALLS.end();
     Answer { at: out.as_ptr(), len: out.len() }
 }
@@ -151,14 +151,14 @@ impl Crew for Here {
     }
 }
 
-/// Beam lets the chip see the room from its first address on, as the lowest 32 bits of `BASE` are 0. For an app that didn't say that it draws, the
+/// Flyback lets the chip see the room from its first address on, as the lowest 32 bits of `BASE` are 0. For an app that didn't say that it draws, the
 /// first call is the end.
 struct Graphics;
 const _: () = assert!(BASE as u32 == 0);
 
 impl Chip for Graphics {
     fn draw(&self, jobs: &[Draw]) {
-        // SAFETY: Beam only reads them, and comes back when the chip has done all; if it can't this is the end.
+        // SAFETY: Flyback only reads them, and comes back when the chip has done all; if it can't this is the end.
         unsafe { asm!("svc #2", in("x0") jobs.as_ptr(), in("x1") jobs.len(), clobber_abi("C")) };
     }
 
@@ -192,7 +192,7 @@ pub(crate) fn micros() -> u64 {
 impl Host for Here {
     fn canvas(&self, side: usize, pixels: usize) -> &'static mut [u32] {
         assert!(pixels <= PICTURE / 4);
-        // SAFETY: RAM for this at the end of the room; Beam shows the other one.
+        // SAFETY: RAM for this at the end of the room; Flyback shows the other one.
         unsafe { core::slice::from_raw_parts_mut((BASE + PICTURES + (side & 1) * PICTURE) as *mut u32, pixels) }
     }
 
@@ -213,7 +213,7 @@ impl Host for Here {
     }
 }
 
-/// As much as Beam takes.
+/// As much as Flyback takes.
 struct Words {
     text: [u8; 256],
     len: usize,

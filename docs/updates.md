@@ -1,6 +1,6 @@
 # Updates
 
-A new version of Beam comes over the network, from a PC with Linux. It is signed, and starts on trial.
+A new version of Flyback comes over the network, from a PC with Linux. It is signed, and starts on trial.
 
 ## Send one
 
@@ -12,17 +12,17 @@ flyback update log ADDRESS                                   # what the receiver
 PC and device have to be in the same network, and nothing has to be paired. The new version starts on trial: once it has an address from the network it stays, else the old one is back after about a minute.
 `flyback update status ADDRESS` says `card` or `confirmed` when all is well, and `trial` meanwhile. Games, states and settings stay as they are.
 
-If Beam runs from a USB disk, it has the disk stop and start after writing, about 3 seconds, and reads the new version and what else the next start needs again. If anything differs, `flyback update` says that this disk
+If Flyback runs from a USB disk, it has the disk stop and start after writing, about 3 seconds, and reads the new version and what else the next start needs again. If anything differs, `flyback update` says that this disk
 doesn't keep what is written to it, nothing is restarted, and the old version goes on. This can't find everything: a cheap stick may still lose its last blocks when its power goes. A good stick or an SSD is the better place for a system.
 The new version is also started with the firmware's watchdog (`kernel_watchdog_timeout`), which restarts the Pi if it hangs before it looks after itself.
 
-The apps that aren't in the kernel have files of their own, and belong to it: one that was made for another version of Beam doesn't run. They are written beside the old ones, which make way when
+The apps that aren't in the kernel have files of their own, and belong to it: one that was made for another version of Flyback doesn't run. They are written beside the old ones, which make way when
 the new kernel has proved itself; if that goes back, so do they. If the card has no room for one that it doesn't have yet, or the file isn't there to be sent,
 the kernel isn't sent either, so nothing is lost; with `--no-apps` it goes alone. `ls /apps` says whatever is missing or doesn't fit. A receiver from before this gets them after the kernel; by hand, `scp pc.app ADDRESS:/apps/` does the same.
 
 Up to version 0.2.0 the C64, the Amiga and the NES were in the kernel. A newer one that comes to such a receiver looks for `c64.app`, `amiga.app` and `nes.app` before it stays: if one of them is missing or damaged it waits 20 seconds for
 `flyback update` to bring it, and then the old kernel is back; `flyback update log ADDRESS` says why. Whoever removes one of them later has decided that, and later updates don't mind.
-Who copies `kernel8.img` onto the card by hand has to copy these files, too: `apps.zip` beside the release has them, they go into the folder `apps`. Without them Beam says so after the start.
+Who copies `kernel8.img` onto the card by hand has to copy these files, too: `apps.zip` beside the release has them, they go into the folder `apps`. Without them Flyback says so after the start.
 
 ## flyback, the program for the PC
 
@@ -38,11 +38,11 @@ Until version 0.2.0 these were four programs: `beam-update`, `beam-app`, `beam-m
 and settings go on. That stays until version 1.0. Whoever copies only `flyback` makes the links anew where they are needed: `ln -s flyback beam-update`.
 
 Whoever has [Rust](https://rustup.rs) builds it from this repository: `cargo build --release -p flyback-tool`, then it is `target/release/flyback`. For Windows and
-macOS there is none yet. There `scp` still brings games and apps; a new version of Beam goes onto the card in a PC, as `kernel8.img` and with what is in `apps.zip` in the folder `apps`. The release has both.
+macOS there is none yet. There `scp` still brings games and apps; a new version of Flyback goes onto the card in a PC, as `kernel8.img` and with what is in `apps.zip` in the folder `apps`. The release has both.
 
 ## Back to an older kernel
 
-*System*, *Previous kernel* in the menu *Beam* starts the one before. Kernels from before 2026-12-31 keep the settings in the root of the card and the keys in `/ssh`; newer ones have both in `/system`. The first start of a newer one that stays copies them there,
+*System*, *Previous kernel* in the menu *Flyback* starts the one before. Kernels from before 2026-12-31 keep the settings in the root of the card and the keys in `/ssh`; newer ones have both in `/system`. The first start of a newer one that stays copies them there,
 and until version 0.2.0 it keeps the old places up to date, too. So an older one, started on trial or put back by hand, still knows its settings, who may come in and what is paired, and whoever was thrown out stays out.
 The other way round only the settings come along: keys, pairings and permissions that the older kernel was given are gone when the newer one is back. Scripts have moved from `/programs` to `/home/bin`, where an older one
 doesn't look by itself: there they start with their path.

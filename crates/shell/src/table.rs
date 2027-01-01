@@ -283,7 +283,7 @@ pub static TABLE: &[(&str, &[Command])] = &[
 
 const FILES: &[Command] = &[
     row("ls", "ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]", "what is in a folder").how(FINDS | ANSWERS)
-        .options("-l  with size and time\n-a -A  hidden ones, too: their names begin with a ., and in / they are the Pi's and Beam's own\n-t  the newest first\n-S  the largest first\n-r  the other way round\n-R  all folders below, too\n-d  the folder itself, not what is in it\n-1 -h -F  taken, it is always so")
+        .options("-l  with size and time\n-a -A  hidden ones, too: their names begin with a ., and in / they are the Pi's and Flyback's own\n-t  the newest first\n-S  the largest first\n-r  the other way round\n-R  all folders below, too\n-d  the folder itself, not what is in it\n-1 -h -F  taken, it is always so")
         .examples("ls -lt /home\nls *.txt"),
     row("cd", "cd [folder]", "go to a folder").examples("cd /games/c64\ncd -  # back to the last one"),
     row("pwd", "pwd", "where you are").options("-L -P  taken: there are no links").how(NO_FILES),
@@ -324,7 +324,7 @@ const FILES: &[Command] = &[
     row("hdimage", "hdimage [-f] [-s size] [-d dos.img] [-r program] folder|file.zip [file.img]", "a hard disk for the PC, from the folder of a DOS game")
         .options("-f  replaces without asking\n-s size  how large, as 100M; else as needed\n-d dos.img  where DOS comes from\n-r program  what starts the game")
         .examples("hdimage cave.zip\nhdimage -r play -s 100M cave my.img")
-        .more(&["hdimage cave.zip makes /games/pc/cave.img, with DOS and the game, which starts by itself.", "DOS doesn't come with Beam: put the image of a hard disk with it into /roms/pc once, or name one with -d. All on that comes along, so take one without games. Its partition has to have FAT16.", "Long names are shortened, and it tells which."]),
+        .more(&["hdimage cave.zip makes /games/pc/cave.img, with DOS and the game, which starts by itself.", "DOS doesn't come with Flyback: put the image of a hard disk with it into /roms/pc once, or name one with -d. All on that comes along, so take one without games. Its partition has to have FAT16.", "Long names are shortened, and it tells which."]),
     row("unzip", "unzip [-l] [-f] file.zip [name ...] [-d folder]", "take files out of a .zip").how(FINDS)
         .options("-l  only lists them\n-f -o  replaces without asking\n-d folder  to there, not to where you are")
         .examples("unzip a.zip -d games/pc\nunzip a.zip disk.img \"*.txt\""),
@@ -363,14 +363,14 @@ const FILES: &[Command] = &[
         .examples("sync\nsync /usb/STICK && echo done")
         .more(&["Alone it is for the card, all sticks and all storage in the network. A stick may still be pulled out only after eject."]),
     row("format", "format [disk [fat32|exfat|system] [name]]", "erase a USB disk and make it new")
-        .examples("format  # shows them, with numbers\nformat 1 system T7  # for Beam without a card")
-        .more(&["It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB, and Beam can start from it. exfat: larger files, PCs and newer TV sets. The table is MBR.", "system: two partitions. A small one with FAT32, FLYBACK-SYS, that Beam can start from, and all the rest with exFAT, which gets the name, for games and states. Another computer then has nothing to write where the system is.", "What has a game open can't be formatted, nor the card that Beam starts from."]),
+        .examples("format  # shows them, with numbers\nformat 1 system T7  # for Flyback without a card")
+        .more(&["It shows what is on it and asks twice; the second time its name has to be typed. Then ALL of it is gone.", "fat32: read by everything, files up to 4 GB, and Flyback can start from it. exfat: larger files, PCs and newer TV sets. The table is MBR.", "system: two partitions. A small one with FAT32, FLYBACK-SYS, that Flyback can start from, and all the rest with exFAT, which gets the name, for games and states. Another computer then has nothing to write where the system is.", "What has a game open can't be formatted, nor the card that Flyback starts from."]),
     row("home", "home [/usb/NAME|card|note]", "keep games and states on a USB disk")
         .examples("home /usb/T7\nhome card  # back to the card")
-        .more(&["home /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Beam. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Beam starts from.", "With its start Beam looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home alone tells how it is, also whether Beam could start from that disk.", "home note, before a PC copies everything of the home to another disk: which hard disk is which. home /usb/NAME reads that there, and they find their states."]),
-    row("bootdisk", "bootdisk [/usb/NAME]", "make a USB disk that Beam starts from without a card")
+        .more(&["home /usb/NAME copies games, roms, saves, music, pictures, home and programs from the card to that disk, compares every file, and restarts Flyback. From then on these folders are those of the disk; what was on the card stays there, as /card.", "Kernel, settings and keys stay on the card, which Flyback starts from.", "With its start Flyback looks for that disk for 8 seconds, and what it takes then it keeps until the next start. Without the disk it is the card, and what you save then stays on the card: nothing is ever mixed.", "A disk that was the home before is taken as it is. home alone tells how it is, also whether Flyback could start from that disk.", "home note, before a PC copies everything of the home to another disk: which hard disk is which. home /usb/NAME reads that there, and they find their states."]),
+    row("bootdisk", "bootdisk [/usb/NAME]", "make a USB disk that Flyback starts from without a card")
         .examples("bootdisk\nbootdisk /usb/STICK")
-        .more(&["It copies the system (firmware, kernel, settings, apps) from what Beam was started from to that disk or stick, and compares it. Nothing is erased or formatted.", "It has to be FAT32: from exFAT a Raspberry Pi can't start. A disk with FAT32 can be both, the home and what Beam starts from. One with exFAT stays the home, and a small stick beside it has the system, or a small partition on it: format with the word system makes both.", "To start from it switch off, take the card out and switch on. Most Raspberry Pis look at the card first, some at USB: bootdisk says which one this is, and how to get back to the card.", "Both systems have their own settings and updates, so they may have different versions. While Beam runs from the disk it doesn't touch the card."]),
+        .more(&["It copies the system (firmware, kernel, settings, apps) from what Flyback was started from to that disk or stick, and compares it. Nothing is erased or formatted.", "It has to be FAT32: from exFAT a Raspberry Pi can't start. A disk with FAT32 can be both, the home and what Flyback starts from. One with exFAT stays the home, and a small stick beside it has the system, or a small partition on it: format with the word system makes both.", "To start from it switch off, take the card out and switch on. Most Raspberry Pis look at the card first, some at USB: bootdisk says which one this is, and how to get back to the card.", "Both systems have their own settings and updates, so they may have different versions. While Flyback runs from the disk it doesn't touch the card."]),
     row("mount", "mount [-u user] [-k] [//server/share] [name]", "storage in the network as /net/name")
         .options("-u user  with this name there; it asks for the password\n-k  keeps it for the next start")
         .examples("mount -u kim //nas/music\nmount -k music")
@@ -389,7 +389,7 @@ const FILES: &[Command] = &[
         .examples("file *\nfile -b a.bin"),
 ];
 
-const STATES: &[&str] = &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Beam keeps by itself. save or load alone shows all."];
+const STATES: &[&str] = &["save 2 keeps the game that was used last in place 2, whatever was there; save 2 gal means another open one.", "load 2 goes on from there. Undo in the menu under Load state takes it back.", "load last, load before: the states that Flyback keeps by itself. save or load alone shows all."];
 
 const GAMES: &[Command] = &[
     row("run", "run name", "start a game, an app, a song, a picture or a state").examples("run gal  # the only one that begins so\nrun /music/theme.xm").more(&["Text adventures, as Zork: see help story."]),
@@ -399,13 +399,13 @@ const GAMES: &[Command] = &[
     row("kill", "kill [-9] name|number ...", "end a game, an app or a program at once, without a state").how(NO_FILES)
         .options("!-9")
         .examples("kill 3\nkill gal")
-        .more(&["Also one that hangs. A state that it had before stays. stop is the gentle way: it keeps what was reached.", "If a text isn't saved it asks first, but not with -9.", "Parts of Beam itself can't be ended."]),
+        .more(&["Also one that hangs. A state that it had before stays. stop is the gentle way: it keeps what was reached.", "If a text isn't saved it asks first, but not with -9.", "Parts of Flyback itself can't be ended."]),
     row("save", "save [1-8] [name]", "keep a state of the game in a place, or show them").words("1 2 3 4 5 6 7 8").examples("save 2\nsave 2 gal").more(STATES),
     row("load", "load [1-8|last|before] [name]", "go back to a state of the game").words("1 2 3 4 5 6 7 8 last before").examples("load 2\nload last gal").more(STATES),
     row("open", "open [-a name] [address]", "all that is open, or the app for a link").how(NO_FILES)
         .options("-a name  this app opens such links from now on, ask: nobody does")
         .examples("open https://example.org  # asks which app, once\nopen -a flash")
-        .more(&["Which app opens a link is asked once for each kind, and kept: allow shows it. Beam opens gopher and gemini itself.", "An app that takes words gets those behind its name: run name words."]),
+        .more(&["Which app opens a link is asked once for each kind, and kept: allow shows it. Flyback opens gopher and gemini itself.", "An app that takes words gets those behind its name: run name words."]),
     row("reset", "reset [new]", "the running game or app from the beginning").words("new").how(NO_FILES).examples("reset\nreset new")
         .more(&["Its disks stay as the game left them. reset new takes them as they are in their files: what the game wrote on them is gone."]),
     row("fast", "fast [on|off]", "forward faster than time, or as usual again").words("on off").how(NO_FILES).examples("fast\nfast off"),
@@ -478,9 +478,9 @@ const NETWORK: &[Command] = &[
         .examples("tftp nas get boot.img\ntftp nas put notes.txt")
         .more(&["No names, no lists, no encryption: network devices are fed like this. Only put needs a file that is there, get asks before it replaces one here.", "Packets that got lost are sent again, for about 20 seconds."]),
     row("art", "art [-d] [-o] [-p] [file | address]", "a picture made of letters, another one each time")
-        .options("-d  the one of the day\n-o  one of Beam's own, without the network\n-p  letters without colours, as in a pipe")
+        .options("-d  the one of the day\n-o  one of Flyback's own, without the network\n-p  letters without colours, as in a pipe")
         .examples("art\nart -d")
-        .more(&["It is a painting of the Cleveland Museum of Art, which gives away the pictures of its old works (CC0). It says who has painted it, and where there is more about it. The museum hears which painting is wanted, and nothing about you. Without the network one of Beam's own is there.", "art FILE makes letters of a picture (JPEG, PNG, GIF, BMP, IFF), or shows a drawing for terminals in its colours (.ans, .asc). An address takes one from the web: art https://example.org/cat.jpg"]),
+        .more(&["It is a painting of the Cleveland Museum of Art, which gives away the pictures of its old works (CC0). It says who has painted it, and where there is more about it. The museum hears which painting is wanted, and nothing about you. Without the network one of Flyback's own is there.", "art FILE makes letters of a picture (JPEG, PNG, GIF, BMP, IFF), or shows a drawing for terminals in its colours (.ans, .asc). An address takes one from the web: art https://example.org/cat.jpg"]),
     row("get", "get [-l] [-n number] [-s source] [-c] [-f] [-t system] [-o file] [words | address]", "find programs in the network and load them").how(NO_FILES)
         .options("-l  only the list, as text\n-p page  the next ones of a long list\n-n number  loads this one of the list\n-s source  archive, csdb, or one of your own\n-c  only what names a licence\n-f  replaces and loads large files without asking\n-t system  puts it into the folder of c64, amiga, pc and so on\n-o file  puts it there, as it is\n!-g file")
         .examples("get tetris\nget -l -c draughts")
@@ -511,7 +511,7 @@ const DEVICE: &[Command] = &[
         .more(&["set alone shows all settings, declare the values of the shell. +e is the opposite of -e.", "In a script set $x is the same as set -- $x, unless it begins with the name of a setting."]),
     row("bluetooth", "bluetooth [on|off|pair|remove n]", "controllers and keyboards without a cable").words("on off pair remove")
         .examples("bluetooth pair\nbluetooth remove 1")
-        .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Beam shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on. bluetooth shows what is paired, and how full its battery is if it says so.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
+        .more(&["pair looks for controllers, keyboards and mice: hold the pairing button until its light blinks, then say which one is yours. pads shows what a controller sends.", "For a keyboard Flyback shows six digits: type them there, then Enter. Without them it can't be paired, or nobody would know whose keys these are.", "From then on it comes back by itself when it is switched on or a key is pressed, as long as bluetooth is on. bluetooth shows what is paired, and how full its battery is if it says so.", "The radio's chip wants its maker's file /system/firmware/BCM4345C0.hcd. The image for a card has it, updates don't bring it.", "While it is on, the log on the pins 8 and 10 goes on as before."]),
     row("pads", "pads", "what the controllers send, live: to try one").how(NO_FILES),
     row("menu", "menu [page]", "a page of the menu, or which there are").how(NO_FILES)
         .words("sound pads bluetooth usb network system diagnostics lag restart off letters mode geometry shape effects images terminal saver games open apps save load disks settings controller reset")
@@ -526,7 +526,7 @@ const DEVICE: &[Command] = &[
         .more(&["The PC makes the picture so, and no other picture changes: not the shell, games or apps. For them geometry has the place and the size.", "left, right, top, bottom: so many pixels stay black at this side. pincushion, trapezoid, slant and bow make straight what the tube bends, in half pixels at the corners; 0 is none. While such a picture is there, menu shape shows the page."]),
     row("overlay", "overlay [on|off]", "a box over the picture: its mode, its place, and how well a game keeps pace").words("on off").how(NO_FILES).examples("overlay\noverlay off")
         .more(&["It stays over games, too, until it is taken away: with Super+F1, or overlay once more. After a restart it is off.", "Speed: pictures that the machine makes in a second, and how many it should. fps: how many of them were different. Load: how much of the time it needs."]),
-    row("sound", "sound [name | all]", "what Beam sounds like when something happens").how(NO_FILES).words(SOUNDS)
+    row("sound", "sound [name | all]", "what Flyback sounds like when something happens").how(NO_FILES).words(SOUNDS)
         .examples("sound crash\nsound all")
         .more(&["sound alone shows the names, OK plays one. set system-sound says how loud they are: off, quiet or normal.", "While a game or music plays only a crash, a lost disk or share, an empty battery and switching off are heard."]),
     row("columns", "columns [40|80]", "large letters or small ones: so many in a line").words("40 80").examples("columns\ncolumns 40")
@@ -534,7 +534,7 @@ const DEVICE: &[Command] = &[
     row("free", "free [-b|-k|-m]", "how much memory there is").how(NO_FILES)
         .options("-b  in bytes\n-k  in kilobytes\n-m  in megabytes\n!-h")
         .examples("free\nfree -m"),
-    row("ps", "ps", "what is at work: games, apps, programs that stand still, and the parts of Beam").how(NO_FILES)
+    row("ps", "ps", "what is at work: games, apps, programs that stand still, and the parts of Flyback").how(NO_FILES)
         .options("!-a -A -e -f -l -u -w -x")
         .examples("ps\nps | grep frozen")
         .more(&["Games and apps have a number, for kill, go and stop. CPU% is the share of one of the four processors in the last second, TIME all of it since the start."]),
@@ -548,7 +548,7 @@ const DEVICE: &[Command] = &[
     row("uname", "uname [-a] [-s] [-n] [-r] [-m]", "what system this is").how(NO_FILES)
         .options("-a  all of it\n-s  the system\n-n  the name in the network\n-r  the version\n-m  the processor")
         .examples("uname -a\nuname -n"),
-    row("ver", "ver", "which Beam this is, since when, and on what Pi").how(NO_FILES)
+    row("ver", "ver", "which Flyback this is, since when, and on what Pi").how(NO_FILES)
         .more(&["The name of the version, when it was built, the file it was started from (kernel8.img and kernelb.img take turns with each update), and the Raspberry Pi. uname -r has the bare version, for scripts."]),
     row("hostname", "hostname [-I] [-r] [name]", "what it is called in the network, or a new name").how(NO_FILES)
         .options("-I  its address\n-r  the name in config.txt again")
@@ -783,8 +783,8 @@ const SCRIPTS: &[Command] = &[
 /// What isn't a command: names, and what `help` says about them.
 pub const PAGES: &[(&str, &[&str])] = &[
     ("script", &["A script is a text whose name ends in .sh, with commands as they are typed here.", "Its name starts it: here, and from /home/bin or another folder in $PATH anywhere. $1 $2 are the words behind it.", "A text without that ending is one if it begins with #!/bin/sh. ./name means the one here.", "help if, for, while, case, fn, values; also: test read sleep set local export"]),
-    ("programs", &["A program of your own, in C or Rust, is a command as soon as it lies in /home/bin.", "It sees the files that you name behind it, and its own folder in /home/tools. For others it asks once: allow shows the answers.", "Ctrl+C ends it, and F9 one with the whole screen. How to make one: docs/tools.md in Beam's repository."]),
-    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "Some take words behind their name, and some open links: open https://example.org. The first time Beam asks which app that is; open -a name changes it.", "c64.app, amiga.app, nes.app and the others there are the machines: without its file none of them runs. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
+    ("programs", &["A program of your own, in C or Rust, is a command as soon as it lies in /home/bin.", "It sees the files that you name behind it, and its own folder in /home/tools. For others it asks once: allow shows the answers.", "Ctrl+C ends it, and F9 one with the whole screen. How to make one: docs/tools.md in Flyback's repository."]),
+    ("apps", &["run song.xm: the music player, with all songs of the folder. XM, MOD and SID, best in /music", "run photo.jpg: the same with pictures, best in /pictures", "ls /apps: those that need no file. Their names start them, as ringlet does", "Some take words behind their name, and some open links: open https://example.org. The first time Flyback asks which app that is; open -a name changes it.", "c64.app, amiga.app, nes.app and the others there are the machines: without its file none of them runs. ringlet.app would be a newer Ringlet than the built-in one, until rm takes it away.", "Without typing: F2, Apps"]),
     ("story adventure zork", &["run zork: a text adventure from /games/story. Files that end in .z1 to .z8, or .dat of the old disks; .z6 has pictures and can't be played.", "Say in English what you do: open mailbox, go north, take all, inventory (i), look (l).", "Escape leaves, and next time it goes on there. restart begins anew, undo takes a move back.", "save and restore ask for a name. The states are in /saves/STORY, and other interpreters read them.", "PgUp looks back, the arrows bring back what was typed, F9 has the colours of old screens: amber, green, blue."]),
     ("if then elif else fi", &["if [ -e notes.txt ]; then cat notes.txt; else echo none; fi", "a && b: b only if a went well; a || b: only if not"]),
     ("for do done in", &["for f in *.d64; do echo \"$f\"; done", "for n in $(seq 10); do echo $n; done"]),

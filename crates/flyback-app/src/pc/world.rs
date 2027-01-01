@@ -1,4 +1,4 @@
-//! What an app asks Beam for, done by a PC: files in a folder that plays Beam's card, calls through Linux. The rules are Beam's.
+//! What an app asks Flyback for, done by a PC: files in a folder that plays Flyback's card, calls through Linux. The rules are Flyback's.
 
 use std::io::{BufRead, ErrorKind, IsTerminal, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, TcpStream, ToSocketAddrs};
@@ -13,7 +13,7 @@ use super::About;
 use crate::reach::{self, Reach};
 use crate::{Calling, DATA, Layout, MOST, MOST_FROM, PIECE, NOISE, Told, Wish};
 
-/// Where Beam puts a file with one of these endings, more or less: the PC has no list of all systems. `Beam::Knows` says the same in both.
+/// Where Flyback puts a file with one of these endings, more or less: the PC has no list of all systems. `Flyback::Knows` says the same in both.
 const PLACES: [(&str, &str); 16] = [
     ("games/c64", "d64 t64 prg crt"), ("games/amiga", "adf hdf"), ("games/nes", "nes"), ("games/snes", "sfc smc"), ("games/gb", "gb gbc"), ("games/gba", "gba"), ("games/vectrex", "vec"), ("games/neogeo", "neo"), ("games/md", "md gen"), ("games/sms", "sms"),
     ("games/a2600", "a26"), ("games/a7800", "a78"), ("games/story", "z3 z4 z5 z8"), ("music", "mp3 ogg flac wav xm mod s3m it sid"), ("pictures", "png jpg jpeg gif bmp"), ("games", "zip"),
@@ -21,7 +21,7 @@ const PLACES: [(&str, &str); 16] = [
 /// After a no.
 const CALM: Duration = Duration::from_secs(10);
 
-/// At a time, as in Beam.
+/// At a time, as in Flyback.
 const MOST_CALLS: usize = 6;
 
 enum Line {
@@ -126,7 +126,7 @@ impl World {
         }
     }
 
-    /// Beam asks more: for which system it is, whether another one makes way, and whether to start it.
+    /// Flyback asks more: for which system it is, whether another one makes way, and whether to start it.
     fn give(&mut self, file: &str, from: &str) -> Result<Told, String> {
         if !self.gives {
             return no("app.txt doesn't say \"uses: give\"");
@@ -146,7 +146,7 @@ impl World {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let from: String = from.chars().filter(|c| !c.is_control() && *c != '"').take(MOST_FROM).collect();
         let from = if from.is_empty() { from } else { format!(", it says from \"{from}\"") };
-        let question = format!("{} has loaded {name}{from}. Shall Beam put it where files like it are?", self.title);
+        let question = format!("{} has loaded {name}{from}. Shall Flyback put it where files like it are?", self.title);
         if !(self.yes || ask(&question)) {
             self.calm = Some(Instant::now() + CALM);
             return no("the person said no");
@@ -154,12 +154,12 @@ impl World {
         let ending = name.rsplit_once('.').map(|n| n.1.to_lowercase()).unwrap_or_default();
         let Some((folder, _)) = PLACES.iter().find(|p| p.1.split(' ').any(|e| e == ending)) else {
             self.calm = Some(Instant::now() + CALM);
-            return no(format!("Beam doesn't know what to do with {name}"));
+            return no(format!("Flyback doesn't know what to do with {name}"));
         };
         let to = self.card.join(folder).join(&name);
         make_folder(&to)?;
         fs::rename(path, &to).map_err(why)?;
-        println!("{name} is in {} now. Beam would ask whether to start it", to.display());
+        println!("{name} is in {} now. Flyback would ask whether to start it", to.display());
         Ok(Told::Given { path: format!("/{folder}/{name}"), started: false })
     }
 
@@ -270,7 +270,7 @@ impl World {
             Wish::Words => return no("words come by themselves"),
             Wish::Give { file, from } => self.give(&file, &from)?,
             Wish::Colours if !self.colours => return no("app.txt doesn't say \"uses: colours\""),
-            // As a Beam that is just installed has them.
+            // As a Flyback that is just installed has them.
             Wish::Colours => Told::Colours { back: 0x0A_0602, text: 0xFF_A820, dim: 0xA8_6410, link: 0xFF_E0A0, accent: 0xFF_A820 },
             Wish::Knows if !self.gives => return no("app.txt doesn't say \"uses: give\""),
             Wish::Knows => Told::Knows(PLACES.iter().flat_map(|p| p.1.split(' ')).map(String::from).collect()),
@@ -404,7 +404,7 @@ fn open(host: &str, port: u16, near: bool) -> Result<TcpStream, String> {
     Err(last)
 }
 
-/// Beam does this itself; here it is the program `openssl`, with a socket for its input and output.
+/// Flyback does this itself; here it is the program `openssl`, with a socket for its input and output.
 fn encrypt(line: TcpStream, host: &str) -> Result<Open, String> {
     let to = line.peer_addr().map_err(why)?.to_string();
     // It makes a line of its own.

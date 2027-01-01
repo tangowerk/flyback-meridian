@@ -16,7 +16,7 @@ index 08f6c6b0..ace39262 100644
          case R_AARCH64_ADR_PREL_PG_HI21: {
              uint64_t off = (val >> 12) - (addr >> 12);
 -#ifdef TCC_TARGET_PE
-+#if 1 /* Beam */
++#if 1 /* Flyback */
              /* Weak undefined symbols resolve to address 0 on PE. ADRP cannot
                 encode that from the default 64-bit image base, so materialize
                 zero directly and let the paired ADD handle any low addend. */
@@ -25,7 +25,7 @@ index 08f6c6b0..ace39262 100644
  #endif
              if (((val - addr) + ((uint64_t)1 << 27)) & ~(uint64_t)0xffffffc) {
 -#ifdef TCC_TARGET_PE
-+#if 1 /* Beam */
++#if 1 /* Flyback */
                  ElfW(Sym) *sym = &((ElfW(Sym) *)symtab_section->data)[sym_index];
                  if (sym->st_shndx == SHN_UNDEF
                      && ELFW(ST_BIND)(sym->st_info) == STB_WEAK) {
@@ -37,7 +37,7 @@ index 9fd92e2d..567fc669 100644
  #undef gnu_ext
      s->gnu_ext = 1;
      s->tcc_ext = 1;
-+    s->static_link = 1; /* Beam: there are no shared libraries */
++    s->static_link = 1; /* Flyback: there are no shared libraries */
      s->nocommon = 1;
      s->dollars_in_identifiers = 1; /*on by default like in gcc/clang*/
      s->cversion = 199901; /* default unless -std=c11 is supplied */

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How long the parts of a picture take on a Pi: scripts/bench.py ADDRESS [--kernel FILE] [--build] [--hdmi] [PART...]
 
-Starts target/bench.img from RAM (feature `bench`, crates/kernel/src/bench.rs): games of our own on a stick in RAM that is Beam's home, so nothing is
+Starts target/bench.img from RAM (feature `bench`, crates/kernel/src/bench.rs): games of our own on a stick in RAM that is Flyback's home, so nothing is
 written to the card or a disk. PARTS: `alone` (each step with made-up pictures), or GAME:MODE[:EFFECT], for example c64:576i50 or amiga:720p60:tube.
 Without any: `alone` and all games over SCART in 288p50 and 576i50 and in the mode of their own (`own`), with --hdmi also in 720p60. Each takes about
 8 s. All times are microseconds per picture of the game. With --places also the functions in which core 1 spends its time. With --lag how long a button
@@ -115,7 +115,7 @@ class Pi:
         key = subprocess.run([ROOT / "scripts/update-key.sh"], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
         subprocess.run([TOOL, "update", "run", "--key", key, "--kernel", kernel, self.address], check=True, stdout=subprocess.DEVNULL)
         self.until(r"^BENCH stick true")
-        self.until(r"Beam's home is /usb/BENCH")
+        self.until(r"Flyback's home is /usb/BENCH")
         # The self test ends with a key, and so does the start screen.
         time.sleep(2)
         self.send("LB-KEYo")

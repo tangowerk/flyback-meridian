@@ -1,6 +1,6 @@
 # Pictures from a PC
 
-Beam can also be a screen in the network: pictures arrive over gigabit ethernet and leave as 15 kHz RGB over SCART, with exactly the pixels and the refresh rate of the machine they come from, or over HDMI.
+Flyback can also be a screen in the network: pictures arrive over gigabit ethernet and leave as 15 kHz RGB over SCART, with exactly the pixels and the refresh rate of the machine they come from, or over HDMI.
 
 **There is no ready program for a PC that sends them at the moment.** Until the end of 2026 that was a part of [luneo](https://github.com/tangowerk/luneo), a desktop for Arch Linux. It has been taken out, because a sender shouldn't need a whole desktop: small ones of their own are planned, for Linux first. What the device does is all still here, and whoever wants to write one finds what it takes in [the protocol](protocol.md); `crates/proto/examples/send.rs` is a simple one that sends test images.
 
@@ -20,5 +20,5 @@ Escape. Super+Escape or Back goes from such a picture to the shell. A picture ha
 
 Over such a picture, with no menu open, the digits 1 to 9 call scenes: what they do is up to the sender.
 
-If `receive` says that the PC or this device needs an update, the sender and luneo-beam speak different versions of the
+If `receive` says that the PC or this device needs an update, the sender and flyback speak different versions of the
 [protocol](protocol.md): bring the one it names up to date.

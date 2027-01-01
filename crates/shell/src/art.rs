@@ -90,7 +90,7 @@ pub async fn art(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Input>
             Ok(drawn) => drawn,
             Err(why) => {
                 let mut drawn = own(pick);
-                drawn.about.push(format!("One of Beam's own, as the museum can't be asked: {why}"));
+                drawn.about.push(format!("One of Flyback's own, as the museum can't be asked: {why}"));
                 drawn
             }
         },
@@ -380,7 +380,7 @@ async fn of_text(ctx: &Ctx, data: &[u8]) -> Res<Drawn> {
     Ok(Drawn { columns: shown, cells, colours: terminal.colours(), about })
 }
 
-/// The ones that are always there. All of them are drawn for Beam.
+/// The ones that are always there. All of them are drawn for Flyback.
 fn own(pick: u64) -> Drawn {
     const NAMES: [(&str, u32); 9] = [("white", 0xE8E8E8), ("dim", 0x808080), ("red", 0xE04030), ("orange", 0xE09030), ("yellow", 0xF8E060), ("green", 0x50C050), ("cyan", 0x60D0E0), ("blue", 0x5080F0), ("pink", 0xF080B0)];
     let all: Vec<&str> = OWN.trim_start_matches("= ").split("\n= ").collect();
@@ -396,7 +396,7 @@ fn own(pick: u64) -> Drawn {
     let cells = rows.iter().flat_map(|r| r.chars().chain(core::iter::repeat(' ')).take(columns)).map(|letter| {
         Cell { letter, ink: some.iter().find(|s| s.0 == letter).map_or(usual, |s| s.1), paper: 0, underline: false, blink: false }
     });
-    Drawn { columns, cells: cells.collect(), colours: core::iter::once(0).chain(NAMES.map(|n| n.1)).collect(), about: vec![title.into(), "Drawn for Beam (GPL-3.0)".into()] }
+    Drawn { columns, cells: cells.collect(), colours: core::iter::once(0).chain(NAMES.map(|n| n.1)).collect(), about: vec![title.into(), "Drawn for Flyback (GPL-3.0)".into()] }
 }
 
 #[cfg(test)]

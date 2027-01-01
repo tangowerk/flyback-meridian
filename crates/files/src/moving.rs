@@ -1,4 +1,4 @@
-//! Beam's own files move from the root and `/ssh` to `/system` (`flyback_home::places`), and older kernels still find theirs.
+//! Flyback's own files move from the root and `/ssh` to `/system` (`flyback_home::places`), and older kernels still find theirs.
 //!
 //! Until a kernel that knows `/system` counts, the old places do: each start copies them anew, and what is set meanwhile goes to both. So a trial
 //! that fails, and a kernel that is only tried from RAM, change nothing. When it counts (`counts`) that is noted, and from then on `/system` always
@@ -78,7 +78,7 @@ impl State {
 
     fn text(self) -> String {
         let word = STATES.iter().find(|s| s.0 == self).map_or("", |s| s.1);
-        format!("Beam keeps here what it needs itself. Until 2026 that was in the root and in /ssh. This says how far the move is: leave it as it is.\nstate: {word}\n")
+        format!("Flyback keeps here what it needs itself. Until 2026 that was in the root and in /ssh. This says how far the move is: leave it as it is.\nstate: {word}\n")
     }
 }
 
@@ -262,7 +262,7 @@ impl Desk {
                 }
                 self.write(MOVED, State::Moved.text().as_bytes()).await?;
                 state = State::Moved;
-                self.say(format!("Beam's own files are in {}", places::SYSTEM));
+                self.say(format!("Flyback's own files are in {}", places::SYSTEM));
             } else if state == State::Moved && self.drops.get() {
                 self.drop_old(all).await?;
                 self.write(MOVED, State::Alone.text().as_bytes()).await?;
@@ -285,7 +285,7 @@ pub struct Moving {
 }
 
 impl Moving {
-    /// `usb`: Beam was started from a USB disk.
+    /// `usb`: Flyback was started from a USB disk.
     pub fn new(usb: bool) -> Self {
         Self { desk: Rc::default(), flow: None, usb }
     }

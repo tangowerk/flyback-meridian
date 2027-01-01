@@ -1,4 +1,4 @@
-//! Records what a luneo-beam in the network shows and plays as a video (docs/record.md).
+//! Records what a flyback in the network shows and plays as a video (docs/record.md).
 
 mod plan;
 mod receive;
@@ -8,7 +8,7 @@ mod script;
 mod stream;
 mod weave;
 
-use flyback_mcp::link::Beam;
+use flyback_mcp::link::Flyback;
 use flyback_record::{Ask, PORT};
 use std::path::PathBuf;
 use std::process::exit;
@@ -20,7 +20,7 @@ type Result<T> = std::result::Result<T, String>;
 pub const USAGE: &str = "usage: {me} [-F FILE] [-i KEY] [-o OPTION]... ADDRESS VIDEO [options]
        {me} --from RECORDING VIDEO [options]
 
-Records pictures and sound of the luneo-beam at ADDRESS until Ctrl+C, and makes VIDEO of it (.mkv or .mp4). The PC has to be
+Records pictures and sound of the flyback at ADDRESS until Ctrl+C, and makes VIDEO of it (.mkv or .mp4). The PC has to be
 paired: `ssh pair` at the device, then `ssh ADDRESS` here. -F, -i and -o are those of ssh. Needs ffmpeg.
 
   --seconds N       ends after N seconds
@@ -31,7 +31,7 @@ paired: `ssh pair` at the device, then `ssh ADDRESS` here. -F, -i and -o are tho
   --fps N           pictures a second; 50 or 60 if left out, whichever is shown longer
   --lossless        no loss: H.264 without one and FLAC, for .mkv
   --raw             each mode as it was sent: VIDEO-1.mkv, VIDEO-2.mkv ... (FFV1), and VIDEO.wav
-  --keep            keeps the recording itself, VIDEO.beam, for --from
+  --keep            keeps the recording itself, VIDEO.flyback, for --from
   --port N          where the stream comes from, if not at 24199";
 
 pub struct Look {
@@ -109,7 +109,7 @@ pub fn main(me: &str, args: Vec<String>) -> i32 {
         _ => usage(me, "an address and a file for the video, please"),
     };
     let result = render::check(&look).and_then(|()| match (address, from) {
-        (Some(address), _) => record(Beam::new(address, options), &look, ask, seconds, script, port, keep),
+        (Some(address), _) => record(Flyback::new(address, options), &look, ask, seconds, script, port, keep),
         (None, Some(from)) => render::render(&from, &look),
         (None, None) => unreachable!("one of both"),
     });
@@ -127,12 +127,12 @@ fn usage(me: &str, why: &str) -> ! {
     exit(2);
 }
 
-fn record(beam: Beam, look: &Look, ask: Ask, seconds: Option<u32>, script: Option<String>, port: u16, keep: bool) -> Result<()> {
+fn record(flyback: Flyback, look: &Look, ask: Ask, seconds: Option<u32>, script: Option<String>, port: u16, keep: bool) -> Result<()> {
     // Before anything happens at the device.
     let script = script.map(|path| std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}")).and_then(|text| script::read(&text).map_err(|e| format!("{path}: {e}")))).transpose()?;
     let recording = look.video.with_extension("beam");
     listen_for_ctrl_c();
-    receive::receive(beam, &recording, ask, seconds.map(|s| Duration::from_secs(s.into())), script, port)?;
+    receive::receive(flyback, &recording, ask, seconds.map(|s| Duration::from_secs(s.into())), script, port)?;
     let result = render::render(&recording, look);
     if keep || result.is_err() {
         println!("The recording itself: {}", recording.display());

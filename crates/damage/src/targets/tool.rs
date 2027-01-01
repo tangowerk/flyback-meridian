@@ -1,4 +1,4 @@
-//! Programs that people bring: their file, and what they ask Beam for. The kernel's part of the memory is made up here, and looks whether all is in order.
+//! Programs that people bring: their file, and what they ask Flyback for. The kernel's part of the memory is made up here, and looks whether all is in order.
 
 use super::{Input, KB, MB};
 use crate::Target;

@@ -228,7 +228,7 @@ impl Disk {
         };
         text(10, 10, b"0001");
         text(23, 4, b"1.0");
-        text(27, 20, b"LUNEO BEAM DISK");
+        text(27, 20, b"FLYBACK DISK");
         let now = cylinders as u32 * 16 * 63;
         (words[47], words[49], words[51], words[53]) = (0x8010, 0x0200, 0x0200, 1);
         (words[54], words[55], words[56], words[57], words[58]) = (cylinders, 16, 63, now as u16, (now >> 16) as u16);

@@ -99,7 +99,7 @@ pub struct Fake {
     pub order: Option<u32>,
     /// Of the sticks.
     pub exfat: Vec<String>,
-    /// All sticks are one disk, and whether Beam was started from it.
+    /// All sticks are one disk, and whether Flyback was started from it.
     pub one_disk: Option<bool>,
     pub from_usb: bool,
     /// No game may start.
@@ -123,7 +123,7 @@ pub struct Fake {
     pub tools: Vec<Tool>,
     /// How they were begun, all of them.
     pub begun: Vec<process::Begin>,
-    /// The file of the shell's own commands, and whether it is Beam's. No list of a folder has it.
+    /// The file of the shell's own commands, and whether it is Flyback's. No list of a folder has it.
     pub commands: Option<Vec<u8>>,
     pub ours: bool,
     /// Sees each thing that it says before the shell does, and may change it. Then it may also crash.
@@ -134,8 +134,8 @@ pub struct Fake {
     pub heard: Vec<(Vec<u8>, std::time::Duration)>,
 }
 
-/// What is in Beam's own program for the shell's commands. It isn't built for the tests: what it does runs in a thread.
-const OWN: &[u8] = b"Beam's own";
+/// What is in Flyback's own program for the shell's commands. It isn't built for the tests: what it does runs in a thread.
+const OWN: &[u8] = b"Flyback's own";
 pub const COMMANDS: &str = "/apps/commands.app";
 
 pub type Meddler = Box<dyn FnMut(&mut Vec<u8>)>;
@@ -184,7 +184,7 @@ impl Own {
 
     fn turn(&mut self, reply: Option<process::Reply>, asked: &mut bool, may_crash: bool) -> Option<Look> {
         if let Some(reply) = reply {
-            let process::Reply::Beam(bytes) = reply else { panic!("{reply:?}") };
+            let process::Reply::Flyback(bytes) = reply else { panic!("{reply:?}") };
             let _ = self.hears.as_ref().unwrap().send(bytes);
             *asked = false;
         }
@@ -194,7 +194,7 @@ impl Own {
         Some(match self.says.recv() {
             Ok(bytes) => {
                 *asked = true;
-                Look { want: Some(process::Want::Beam(bytes)), ..Look::default() }
+                Look { want: Some(process::Want::Flyback(bytes)), ..Look::default() }
             }
             Err(_) => {
                 let why = match self.thread.take().map(|t| t.join()) {
@@ -228,7 +228,7 @@ pub fn commands_app() -> Vec<u8> {
 pub struct Tool {
     pub id: u32,
     begin: process::Begin,
-    /// Beam's own, which is no list.
+    /// Flyback's own, which is no list.
     own: Option<Own>,
     taken: Option<Taken>,
     todo: std::collections::VecDeque<String>,
@@ -246,7 +246,7 @@ impl Tool {
 
     fn turn(&mut self, may_crash: bool, heard: &mut Vec<(Vec<u8>, std::time::Duration)>) -> Option<Look> {
         if let Some(taken) = &mut self.taken {
-            if let Some(process::Reply::Beam(bytes)) = self.reply.take() {
+            if let Some(process::Reply::Flyback(bytes)) = self.reply.take() {
                 heard.push((bytes, spent().saturating_sub(taken.since.take().unwrap())));
                 self.asked = false;
             }
@@ -255,7 +255,7 @@ impl Tool {
             }
             let Some(bytes) = taken.says.next() else { return Some(Look { end: Some(process::End { code: 1, why: Some("crashed".into()) }), ..Look::default() }) };
             (self.asked, taken.since) = (true, Some(spent()));
-            return Some(Look { want: Some(process::Want::Beam(bytes)), ..Look::default() });
+            return Some(Look { want: Some(process::Want::Flyback(bytes)), ..Look::default() });
         }
         if let Some(own) = &mut self.own {
             return own.turn(self.reply.take(), &mut self.asked, may_crash);
@@ -348,7 +348,7 @@ impl Tool {
                     Some(Reply::Came { line, data, end }) => look.news.push(out(format!("({line} {}{})\n", String::from_utf8_lossy(&data).trim_end(), if end { "end" } else { "" }))),
                     Some(Reply::Input { data, end }) => look.news.push(out(format!("<{}{}>\n", String::from_utf8_lossy(&data).trim_end(), if end { " end" } else { "" }))),
                     Some(Reply::Entry(e)) => look.news.push(out(format!("{} {:?} {}\n", e.name, e.kind, e.size))),
-                    Some(Reply::Beam(_)) => unreachable!(),
+                    Some(Reply::Flyback(_)) => unreachable!(),
                     Some(Reply::Entries(all)) => look.news.push(out(all.iter().map(|e| format!("{}\n", e.name)).collect())),
                 }
             }
@@ -616,7 +616,7 @@ impl World for Fake {
 
     fn look_at_tool(&mut self, id: u32) -> Option<Look> {
         let mut look = self.tools.iter_mut().find(|t| t.id == id)?.turn(self.meddles.is_some(), &mut self.heard)?;
-        if let (Some(meddle), Some(process::Want::Beam(bytes))) = (&mut self.meddles, &mut look.want) {
+        if let (Some(meddle), Some(process::Want::Flyback(bytes))) = (&mut self.meddles, &mut look.want) {
             meddle(bytes);
         }
         Some(look)

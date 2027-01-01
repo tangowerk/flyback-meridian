@@ -1,6 +1,6 @@
 [package]
 name = "flyback-web"
-description = "What the apps of luneo-beam need to understand the web: addresses, HTTP, JSON, lists and titles of radio stations"
+description = "What the apps of flyback need to understand the web: addresses, HTTP, JSON, lists and titles of radio stations"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

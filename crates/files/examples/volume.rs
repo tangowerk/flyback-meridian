@@ -85,13 +85,13 @@ fn main() {
     if args[2] == "work" {
         // What Linux has written, changed in every way.
         let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 + i / 251) as u8).collect();
-        wait(|| f.make_folder("/Beam"));
+        wait(|| f.make_folder("/Flyback"));
         for i in 0..200 {
-            let path = format!("/Beam/Größe {i} with a long name that needs some entries.d64");
+            let path = format!("/Flyback/Größe {i} with a long name that needs some entries.d64");
             wait(|| f.write(&path, 0, &data[..i * 97]));
         }
         for i in 0..40 {
-            wait(|| f.write("/Beam/long.bin", i * 300_000, &data));
+            wait(|| f.write("/Flyback/long.bin", i * 300_000, &data));
         }
         let size = wait(|| f.find("/linux/grows")).entry.size;
         wait(|| f.write("/linux/grows", size, &data));
@@ -101,7 +101,7 @@ fn main() {
             wait(|| f.rename(&format!("/linux/many/file {i}"), &format!("/linux/many/another name for number {i}")));
             wait(|| f.remove(&format!("/linux/many/file {}", i + 1)));
         }
-        wait(|| f.rename("/linux/deep", "/Beam/deep"));
+        wait(|| f.rename("/linux/deep", "/Flyback/deep"));
         wait(|| f.replace("/linux/many/file 2", "/linux/many/file 5"));
         wait(|| f.settle());
         wait(|| f.tidy());

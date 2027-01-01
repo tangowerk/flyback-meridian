@@ -664,7 +664,7 @@ impl Modem {
             }
             b'I' => {
                 let text = match words.number().unwrap_or(0) {
-                    0 => "BEAM MODEM".into(),
+                    0 => "FLYBACK MODEM".into(),
                     3 => format!("{} BIT/S AT THE PORT, TELNET {}", self.port, if self.telnet { "ON" } else { "OFF" }),
                     _ => return true,
                 };

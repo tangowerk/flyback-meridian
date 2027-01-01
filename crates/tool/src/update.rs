@@ -1,4 +1,4 @@
-//! Updates for luneo-beam receivers.
+//! Updates for flyback receivers.
 //!
 //! `HELP` has the words.
 //!
@@ -250,7 +250,7 @@ fn pack(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-/// The file of an app, `neogeo.app` for example. One for another Beam than this tool's isn't what anybody wants to send.
+/// The file of an app, `neogeo.app` for example. One for another Flyback than this tool's isn't what anybody wants to send.
 fn pack_app(key: &SigningKey, path: &Path) -> Result<Packed> {
     let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
     let wrong = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
@@ -333,7 +333,7 @@ fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
             // Such an app has much data of its own.
             let len = std::fs::metadata(&path)?.len();
             if len > MAX_KERNEL as u64 {
-                eprintln!("{} is left out, {} MB are too much for an update: copy it into /apps on the card, or on the disk with Beam's files", path.display(), len >> 20);
+                eprintln!("{} is left out, {} MB are too much for an update: copy it into /apps on the card, or on the disk with Flyback's files", path.display(), len >> 20);
                 continue;
             }
             apps.push(pack_app(&key, &path).map_err(|e| format!("{e}. scripts/apps.sh makes them anew, --no-apps leaves them out"))?);

@@ -102,7 +102,7 @@ def main():
     parts = {} if pc else {MIT.format("The Rust Project Contributors"): [rust]}
     for package in packages_pc() if pc else packages():
         parts.setdefault(texts(package), []).append(package)
-    out = ["luneo-beam is free software under the GNU General Public License, version 3: gpl-3.0.txt.", "It comes without any warranty.",
+    out = ["flyback is free software under the GNU General Public License, version 3: gpl-3.0.txt.", "It comes without any warranty.",
            "Its source, for every release: https://github.com/tangowerk/luneo-beam", ""]
     out += ["This is about flyback, the program for a PC. For Rust's own library see licenses-rust-library.html."] if pc else [(ROOT / "docs/third-party.md").read_text().strip()]
     for text, those in parts.items():

@@ -1,4 +1,4 @@
-//! The shell of luneo-beam's own system: a line to type on, commands, and answers that stay alive. It knows files, guests and settings
+//! The shell of flyback's own system: a line to type on, commands, and answers that stay alive. It knows files, guests and settings
 //! only as a `World`, and leaves the drawing to whoever takes its `Transcript`. Nothing here waits: `turn` does a small piece.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -900,7 +900,7 @@ impl Shell {
         if !core::mem::replace(&mut self.greeted, true) {
             self.settings = world.settings();
             self.state.borrow_mut().settings = self.settings;
-            let words = vec![text::span(Ink::Bright, "Beam. "), text::span(Ink::Dim, "help tells what it can do.")];
+            let words = vec![text::span(Ink::Bright, "Flyback. "), text::span(Ink::Dim, "help tells what it can do.")];
             self.answers.say(words);
         }
         // The card may take a moment to be read.

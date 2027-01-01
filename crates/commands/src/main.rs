@@ -1,4 +1,4 @@
-//! `/apps/commands.app`: `flyback_shell::errand` as a program for crates/process. All that it needs of the system are four calls, one of which only Beam's own get
+//! `/apps/commands.app`: `flyback_shell::errand` as a program for crates/process. All that it needs of the system are four calls, one of which only Flyback's own get
 //! an answer to.
 #![no_std]
 #![no_main]
@@ -11,7 +11,7 @@ use core::{
     ptr::null_mut,
 };
 use flyback_heap::Heap;
-use flyback_process::{BEAM, MOST_BEAM, PLACE};
+use flyback_process::{FLYBACK, MOST_BEAM, PLACE};
 use flyback_shell::errand::there::{self, Wire};
 extern crate alloc;
 use alloc::{vec, vec::Vec};
@@ -71,7 +71,7 @@ impl Wire for Shell {
     fn exchange(&mut self, say: &[u8]) -> Option<Vec<u8>> {
         let mut says = [say.as_ptr() as u64, say.len() as u64];
         loop {
-            let n = usize::try_from(call(BEAM, [says[0], says[1], self.hears.as_mut_ptr() as u64, self.hears.len() as u64])).ok()?;
+            let n = usize::try_from(call(FLYBACK, [says[0], says[1], self.hears.as_mut_ptr() as u64, self.hears.len() as u64])).ok()?;
             if let Some(heard) = self.hears.get(..n) {
                 return Some(heard.into());
             }

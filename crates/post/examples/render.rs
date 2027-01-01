@@ -46,7 +46,7 @@ fn main() {
             let width = columns - Shell::REPORTED;
             let mut shell = Shell::new(Layout::German, "/");
             shell.wait();
-            shell.report("Beam", &fit("0.1.0 \"Mostly Harmless\", 2026-12-30 14:05", width), true);
+            shell.report("Flyback", &fit("0.1.0 \"Mostly Harmless\", 2026-12-30 14:05", width), true);
             shell.report("CPU", &fit(&processor(1500, 47, ""), width), true);
             shell.report("GPU", &fit(&graphics(Some(([4, 2], 500))), width), true);
             let memory = Memory { size: 4096, free: 3456, tested: 3456, errors: 0 };

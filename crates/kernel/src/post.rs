@@ -144,7 +144,7 @@ type Line = (&'static str, String, bool);
 
 /// A device under its number, which it keeps as long as it is there.
 type Device = (u32, Row);
-/// The device that Beam was started from, storage without a medium by its slot, players, and other devices for hands.
+/// The device that Flyback was started from, storage without a medium by its slot, players, and other devices for hands.
 const START: u32 = 0;
 type Room = Result<u64, String>;
 const EMPTY: u32 = 1 << 31;
@@ -236,7 +236,7 @@ impl Post {
         let width = about.columns.saturating_sub(Shell::REPORTED);
         if !core::mem::replace(&mut self.begun, true) {
             let build = status.build().map_or(String::new(), |b| format!(", {b}"));
-            self.show(shell, "Beam", &fit(&format!("{} \"{}\"{build}", env!("CARGO_PKG_VERSION"), flyback_intro::release()), width), true);
+            self.show(shell, "Flyback", &fit(&format!("{} \"{}\"{build}", env!("CARGO_PKG_VERSION"), flyback_intro::release()), width), true);
             self.since = now;
         }
         loop {

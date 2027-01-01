@@ -1294,7 +1294,7 @@ fn settings_are_the_old_or_the_new_ones() {
     }
 }
 
-/// Beam's own files where an older kernel looks for them, as it sees them.
+/// Flyback's own files where an older kernel looks for them, as it sees them.
 fn old_view(tree: &Tree) -> Vec<Option<Vec<u8>>> {
     places::before(false).iter().map(|b| tree.get(b.old).cloned().flatten()).collect()
 }
@@ -1374,7 +1374,7 @@ fn cut(image: &Image, act: impl FnOnce(), mut check: impl FnMut(&Image, &str)) {
     }
 }
 
-/// Wherever the power goes while Beam's own files move, an older kernel finds its own as they were, and the next start brings all of them.
+/// Wherever the power goes while Flyback's own files move, an older kernel finds its own as they were, and the next start brings all of them.
 #[test]
 fn own_files_move() {
     for kinds in [KINDS[0], KINDS[2], KINDS[4]] {

@@ -639,23 +639,23 @@ fn it_calls_others() {
     assert_eq!((b.ask(57, &[n]), b.with(57, &[m], [Reply::Done]), b.ask(57, &[m])), (0, (0, vec![Want::HangUp(7)]), -errno::BADF as i64));
 }
 
-/// The call for Beam's own programs: words there, an answer back, in a second step if there was no room for it.
+/// The call for Flyback's own programs: words there, an answer back, in a second step if there was no room for it.
 #[test]
 fn what_beams_own_say() {
     let mut b = Bench::new();
     let (said, room) = (b.put(SPARE, b"hello"), SPARE + 0x1000);
     b.put(room, b"........");
-    let answer = |text: &[u8]| [Reply::Beam(text.into())];
-    assert_eq!(b.with(BEAM, &[said, 5, room, 8], answer(b"yes")), (3, vec![Want::Beam(b"hello".into())]));
+    let answer = |text: &[u8]| [Reply::Flyback(text.into())];
+    assert_eq!(b.with(FLYBACK, &[said, 5, room, 8], answer(b"yes")), (3, vec![Want::Flyback(b"hello".into())]));
     assert_eq!(b.m.see(room, 5), b"yes..");
-    assert_eq!(b.with(BEAM, &[said, 5, room, 2], answer(b"longer")).0, 6);
+    assert_eq!(b.with(FLYBACK, &[said, 5, room, 2], answer(b"longer")).0, 6);
     assert_eq!(b.m.see(room, 5), b"yes..");
-    assert_eq!((b.ask(BEAM, &[0, 0, room, 8]), b.m.see(room, 7)), (6, b"longer.".into()));
+    assert_eq!((b.ask(FLYBACK, &[0, 0, room, 8]), b.m.see(room, 7)), (6, b"longer.".into()));
     // Once.
-    assert_eq!(b.ask(BEAM, &[0, 0, room, 8]), 0);
-    assert_eq!(b.with(BEAM, &[said, 5, room, 8], [Reply::No(errno::NOSYS)]).0, -(errno::NOSYS as i64));
+    assert_eq!(b.ask(FLYBACK, &[0, 0, room, 8]), 0);
+    assert_eq!(b.with(FLYBACK, &[said, 5, room, 8], [Reply::No(errno::NOSYS)]).0, -(errno::NOSYS as i64));
     for (at, len, no) in [(said, MOST_BEAM as u64 + 1, errno::NOMEM), (said, u64::MAX, errno::NOMEM), (0, 5, errno::FAULT)] {
-        assert_eq!(b.ask(BEAM, &[at, len, room, 8]), -(no as i64), "{at:#x} {len}");
+        assert_eq!(b.ask(FLYBACK, &[at, len, room, 8]), -(no as i64), "{at:#x} {len}");
     }
-    assert_eq!(b.with(BEAM, &[said, 5, 16, 8], answer(b"yes")).0, -(errno::FAULT as i64));
+    assert_eq!(b.with(FLYBACK, &[said, 5, 16, 8], answer(b"yes")).0, -(errno::FAULT as i64));
 }

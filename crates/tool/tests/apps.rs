@@ -237,7 +237,7 @@ fn apps_that_no_kernel_would_take() {
     let good = std::fs::read(file).unwrap();
     let mut other = good.clone();
     other[8] = 0;
-    for (bad, why) in [(&other[..], "too old for this Beam"), (&good[..good.len() - 1], "damaged"), (b"", "not an app")] {
+    for (bad, why) in [(&other[..], "too old for this Flyback"), (&good[..good.len() - 1], "damaged"), (b"", "not an app")] {
         std::fs::write(file, bad).unwrap();
         let (good, said) = desk.run(&format!("install --key key --kernel kernel --apps apps {address}"));
         assert!(!good && said.contains(why) && said.contains("--no-apps") && sent(&told).is_empty(), "{said}");

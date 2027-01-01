@@ -306,7 +306,7 @@ impl Ota {
                 card::install(&update).map_err(|e| {
                     println!("card: {e:?}");
                     match e {
-                        card::Error::Loses => "this disk doesn't keep what is written to it. Nothing has changed, but use another disk for Beam",
+                        card::Error::Loses => "this disk doesn't keep what is written to it. Nothing has changed, but use another disk for Flyback",
                         _ => "could not write to the card",
                     }
                 })?;

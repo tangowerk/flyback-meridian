@@ -1,6 +1,6 @@
 [package]
 name = "flyback-net"
-description = "Lines into the network for the shell of the luneo-beam receiver: TCP, UDP and ICMP echo over smoltcp"
+description = "Lines into the network for the shell of the flyback receiver: TCP, UDP and ICMP echo over smoltcp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

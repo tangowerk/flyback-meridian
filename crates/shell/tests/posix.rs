@@ -35,7 +35,7 @@ fn there(shell: &str, options: &[&str], script: &str) -> (String, i32) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), out.status.code().unwrap_or(-1))
 }
 
-/// The same in Beam: a script with these three words behind it.
+/// The same in Flyback: a script with these three words behind it.
 fn here(script: &str) -> (String, i32, String) {
     let mut d = Desk::new(Fake::new(), "/home", 80);
     d.world.put("/home/w", Kind::Folder, b"");
@@ -72,7 +72,7 @@ fn compare(scripts: &[&str]) {
             let theirs = there(shell, options, script);
             if (&out, code) != (&theirs.0, theirs.1) {
                 wrong += 1;
-                eprintln!("--- {script}\n{shell} ({}): {:?}\nBeam ({code}): {out:?}\nand: {errors:?}", theirs.1, theirs.0);
+                eprintln!("--- {script}\n{shell} ({}): {:?}\nFlyback ({code}): {out:?}\nand: {errors:?}", theirs.1, theirs.0);
             }
         }
     }
@@ -267,7 +267,7 @@ fn some_of_bash() {
         let (out, code, errors) = std::thread::Builder::new().stack_size(128 << 20).spawn(move || here(script)).unwrap().join().unwrap();
         if (&out, code) != (&theirs.0, theirs.1) {
             wrong += 1;
-            eprintln!("--- {script}\nbash ({}): {:?}\nBeam ({code}): {out:?}\nand: {errors:?}", theirs.1, theirs.0);
+            eprintln!("--- {script}\nbash ({}): {:?}\nFlyback ({code}): {out:?}\nand: {errors:?}", theirs.1, theirs.0);
         }
     }
     assert!(wrong == 0, "{wrong} differ");
