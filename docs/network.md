@@ -57,6 +57,10 @@ From then on `ssh ADDRESS` gives the shell, `ssh ADDRESS 'ls /games'` the answer
 files. What the device starts from and Flyback's own (files in `/`, `overlays`, `/system`) can only be read there, and its secret keys not even that. A running game goes on meanwhile; `freeze` stops it, `go` lets it go on. There is one shell, so a second PC takes the place of the first
 one; files can be copied beside it. `ssh` alone tells who may come in, `ssh remove 1` takes that back, `ssh off` closes the door until `ssh on`.
 
+In a terminal with 256 colours or more the shell looks as it does on the tube: amber on nearly black, the menu bar on top (F2 opens it, the arrows go through it) and the [status line](shell.md#the-status-line) below, if it is on and there are at least 40 columns
+and 12 lines. `art` shows real pictures in kitty and Ghostty, and two colours in each letter elsewhere. When you come in Flyback asks the terminal what it can do; one that doesn't answer, or calls itself `dumb`, `linux` or `vt100`, gets plain letters in its own colours,
+so `TERM=vt100 ssh ADDRESS` is the way to have that anywhere. The mouse stays the terminal's, to mark and copy.
+
 A device without a screen: put the public key of the PC into the file `system/ssh/authorized_keys` on the card.
 
 On a paired PC [`flyback mcp`](mcp.md) lets an AI see and control the device, [`flyback record`](record.md) makes videos.

@@ -126,7 +126,7 @@ The line for a file always goes from here to there (passive), and always to the 
 ## Art
 
 `art` shows a picture made of letters, in colour and as wide as the screen has room, another one each time. It is an oil painting of the [Cleveland Museum of Art](https://www.clevelandart.org/open-access), which gives away the pictures of its works that
-nobody has rights to any more (Creative Commons Zero) and lets programs ask for them. Below it stand its title, who has painted it, and where the museum tells more. Only what the museum calls CC0 is shown.
+nobody has rights to any more (Creative Commons Zero) and lets programs ask for them. Below it stand its title, who has painted it, and where the museum tells more. [Over SSH](network.md) it is the picture itself, if the terminal can show one. Only what the museum calls CC0 is shown.
 
 | | |
 |---|---|

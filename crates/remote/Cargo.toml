@@ -11,6 +11,7 @@ flyback-control = { path = "../control" }
 flyback-home = { path = "../home" }
 flyback-record = { path = "../record" }
 flyback-shell = { path = "../shell" }
+flyback-term = { path = "../term" }
 sha2 = { version = "0.11", default-features = false }
 # 0.6.0 can neither close a channel nor say how a command went.
 sunset = { path = "../../vendor/sunset", features = ["alloc"] }

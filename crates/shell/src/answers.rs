@@ -71,7 +71,7 @@ fn weight(part: &Part) -> usize {
         Part::Buttons(names) => names.iter().map(|n| n.len() + size_of::<String>() + size_of::<Target>()).sum(),
         Part::Guest { title, lines, .. } => title.len() + lines.iter().map(text::bytes).sum::<usize>(),
         Part::Slider { name, .. } => name.len(),
-        Part::Cells(cells) => cells.cells.len() * size_of::<Cell>() + cells.status.iter().map(text::bytes).sum::<usize>(),
+        Part::Cells(cells) => cells.cells.len() * size_of::<Cell>() + cells.photo.as_ref().map_or(0, |p| p.dots.len()) + cells.status.iter().map(text::bytes).sum::<usize>(),
         // One at a time, and as much of it as a screen shows.
         Part::Page(_) => 0,
     }

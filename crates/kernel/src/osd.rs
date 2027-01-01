@@ -964,6 +964,12 @@ impl Osd {
                 }
                 continue;
             }
+            if button == Button::Play {
+                if down {
+                    self.play.pause_song();
+                }
+                continue;
+            }
             if button == Button::Next {
                 if down && !self.menu.is_open() && (!sender || picture.playing) {
                     self.lead = Some(button);
@@ -1168,7 +1174,7 @@ impl Osd {
     /// What no page of the menu does.
     fn asked(&mut self, wish: Asked, sender: bool, picture: &Picture) {
         match wish {
-            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::Place | Asked::SwapPorts | Asked::Output(_) | Asked::Clock(_) | Asked::Previous => {}
+            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::Place | Asked::SwapPorts | Asked::Output(_) | Asked::Clock(_) | Asked::Previous | Asked::Pause => {}
             Asked::Pull => self.pull = true,
             Asked::Overlay => self.menu.overlay ^= true,
             Asked::GoOn => _ = self.play.go_on(),
@@ -1351,6 +1357,10 @@ impl Osd {
 
     fn play(&mut self, keys: &Keys, sender: bool, display: &mut Display, picture: &mut Picture, audio: &mut Audio, shelf: &mut Shelf) {
         let (paused, look) = (self.is_used(), self.menu.settings.look());
+        if sender && !picture.playing {
+            // The sound of a PC goes the same way.
+            self.play.hush();
+        }
         // What has become of a change that was begun some turns ago.
         if display.take_failed() {
             self.before = None;

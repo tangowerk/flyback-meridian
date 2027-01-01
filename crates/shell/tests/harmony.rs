@@ -123,6 +123,8 @@ fn of_wish(wish: &Wish) -> &'static str {
         Wish::Hurry => "fast",
         Wish::Rewind => "rewind",
         Wish::End => "stop",
+        // A click on the sign before the song; its value in the folder of the player does the same.
+        Wish::Pause => "echo",
         Wish::Start(_) => "run",
         Wish::Try(_) => "mode",
         Wish::Place => "geometry",

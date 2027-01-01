@@ -581,7 +581,7 @@ impl Desk<'_> {
             self.world.reply = hear.reply;
         }
         let port = &mut *self.ctx.port.borrow_mut();
-        (port.now, port.asleep, port.screen, port.terminal) = (self.world.shell_us, hear.asleep, hear.screen, hear.terminal);
+        (port.now, port.asleep, port.screen, port.terminal, port.dressed) = (self.world.shell_us, hear.asleep, hear.screen, hear.terminal, hear.dressed);
         if hear.line.is_some() {
             // What was typed ended the line.
             port.open = false;

@@ -291,7 +291,7 @@ pub async fn find(env: &Env, name: &str) -> Option<String> {
         if let Some(v) = s.vars.get(name) {
             return Some(v.it.clone());
         }
-        (s.folder.clone(), s.settings.iter().copied().find(|x| *x == name))
+        (s.folder.clone(), crate::settings::as_variable(s.settings, name))
     };
     match name {
         "PWD" => Some(folder),
@@ -526,7 +526,7 @@ pub async fn assign(env: &Env, name: &str, value: String) -> Res<()> {
         env.state.borrow_mut().begun = env.now().saturating_sub(n.saturating_mul(1_000_000));
         return Ok(());
     }
-    let setting = env.state.borrow().settings.iter().copied().find(|s| *s == name);
+    let setting = crate::settings::as_variable(env.state.borrow().settings, name);
     match setting {
         Some(name) => crate::settings::change(&env.ctx(), name, &value).await,
         None => {

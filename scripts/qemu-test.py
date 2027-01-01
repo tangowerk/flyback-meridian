@@ -323,7 +323,7 @@ def dithered(pixels, width, interlaced):
 
 
 def shows_shell(qmp_path, name):
-    """Waits for a dark screen with a few amber letters: more red than green, and hardly any blue."""
+    """Waits for a dark screen with a few amber letters: more red than green, and hardly any blue. The bar and the status line have a ground that is less dark."""
     end = time.monotonic() + 15
     while time.monotonic() < end:
         time.sleep(0.2)
@@ -331,7 +331,7 @@ def shows_shell(qmp_path, name):
         data = (ROOT / f"target/{name}.ppm").read_bytes().split(b"\n", 3)[3]
         pixels = [data[i:i + 3] for i in range(0, len(data), 3)]
         amber = sum(p[0] > 90 and p[0] > p[1] > p[2] + 20 for p in pixels)
-        if 50 < amber < len(pixels) // 10 and sum(max(p) < 24 for p in pixels) > len(pixels) * 0.8:
+        if 50 < amber < len(pixels) // 10 and sum(max(p) < 24 for p in pixels) > len(pixels) * 0.7:
             return
     raise AssertionError("no shell")
 
@@ -5689,6 +5689,9 @@ def pull(qmp_path, wait, port):
     def grip():
         press("~0,6", "@0.1", "~0,0,1", "@0.1")
 
+    # The status line has such a line above it, too: one near the bottom, and it goes with the setting.
+    seen(lambda at, height: len(at) == 2 and at[1] > height * 0.85, "no bar and status line in the shell")
+    press(*typed("status off"), ENTER)
     # Behind the shell is nothing.
     seen(lambda at, _: len(at) == 1, "no bar in the shell")
     corner()
@@ -5968,6 +5971,23 @@ def radio(server, qmp_path, wait, port):
     ask("read|/radio/radio/gaps", 'Ok("1 \\"0')
     ask("read|/radio/radio/station", 'Ok("9 \\"Test good')
     assert web.lines == 1, web.lines
+    # Behind the shell it goes on without a gap. Paused there, it ends the line.
+    press(TO_SHELL)
+    # By the name of what it plays just now.
+    until_said("playing|", 'Ok("Some(Playing { title: \\"Tester - Tone')
+    time.sleep(6)
+    ask("read|/radio/radio/gaps", 'Ok("1 \\"0')
+    assert web.lines == 1, web.lines
+    screenshot(qmp_path, "qemu-radio-shell")
+    ask("pause|", 'Ok("done")')
+    end = time.monotonic() + 20
+    while web.lines:
+        assert time.monotonic() < end, "paused behind the shell it still listens"
+        time.sleep(0.2)
+    ask("pause|", 'Ok("done")')
+    until_said("read|/radio/radio/says", 'Ok("18 \\"Playing, 64 kbit/s')
+    press(TO_SHELL)
+    until_said("playing|", 'Ok("None')
     # Off, and the line is gone.
     ask("write|/radio/radio/on|0|0", 'Ok("done")')
     end = time.monotonic() + 20
@@ -6056,6 +6076,30 @@ def player(again, qmp_path, wait, port):
     until_said("read|/player/video/view", 'Ok("1 \\"1')
     time.sleep(1)
     screenshot(qmp_path, "qemu-player")
+    # Behind the shell it goes on, until somebody wants it quiet.
+    def now(paused):
+        """Where it is, in seconds."""
+        want = f'Ok("Some(Playing {{ title: \\"Three Voices\\", paused: {str(paused).lower()}, at: '
+        until_said("playing|", want)
+        return int(wait.log().rsplit(want, 1)[1].split(",")[0])
+
+    press("=29+e3")
+    before = now(False)
+    time.sleep(4)
+    assert now(False) > before, "it stands still behind the shell"
+    screenshot(qmp_path, "qemu-player-shell")
+    ask("pause|", 'Ok("done")')
+    before = now(True)
+    time.sleep(3)
+    assert now(True) == before, "it isn't paused"
+    ask("pause|", 'Ok("done")')
+    now(False)
+    # Typed, that is another way, and the app doesn't know of it.
+    press(*typed("freeze"), ENTER)
+    now(True)
+    until_said("read|/player/song/paused", 'Ok("1 \\"0')
+    press(*typed("go"), ENTER)
+    until_said("playing|", 'Ok("None')
     press("=29")
     until_said("guest|", 'Ok("None')
     # Its state is still on its way to the card.

@@ -7,7 +7,7 @@ use alloc::{sync::Arc, vec::Vec};
 use crate::{card::{Shelf, User}, println, roms::Finder};
 use core::task::Poll;
 use flyback_games::System;
-use flyback_home::{Bar, BarSpot, Coming, Letters, Limit, Part, Place, Touch, Transcript};
+use flyback_home::{Bar, BarSpot, Coming, Letters, Limit, Part, Place, StatusSpot, Touch, Transcript};
 use flyback_proto::{Mode, dither};
 use flyback_term::{Faces, Hit, Screen, depth, menu_place};
 
@@ -73,10 +73,15 @@ impl Home {
         self.screen.bare().columns
     }
 
-    /// Lines of text below the bar, and on the whole screen.
-    pub fn rows(&self) -> (usize, usize) {
-        let g = self.screen.bare();
-        (g.below_bar().rows, g.rows)
+    /// Lines of text below the bar, above the status line if that is there (`status`), and on the whole screen.
+    pub fn rows(&self, status: bool) -> (usize, usize) {
+        let (g, below) = (self.screen.bare(), self.screen.bare().below_bar());
+        (if status { below.above_status().rows } else { below.rows }, g.rows)
+    }
+
+    /// What of the status line is there.
+    pub fn status(&self, x: i32, y: i32) -> Option<StatusSpot> {
+        self.screen.status(x, y)
     }
 
     /// Lines that the bar needs with the menu that hangs from it.

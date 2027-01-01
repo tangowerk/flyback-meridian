@@ -391,6 +391,7 @@ pub unsafe fn run(mut eth: Ethernet, mac: [u8; 6], mut display: Display, boot: S
         led::set(up / 500_000 % 2 == 1);
         heat.poll();
         osd.chip = heat.last.map(|h| h.chip());
+        osd.flyback.strain = osd.chip.as_ref().and_then(|c| c.limit);
         if up / 1_000_000 > seconds {
             seconds = up / 1_000_000;
             let frames = status.take_frames();

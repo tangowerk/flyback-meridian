@@ -783,6 +783,7 @@ dependencies = [
  "flyback-proto",
  "flyback-record",
  "flyback-shell",
+ "flyback-term",
  "sha2",
  "sunset",
 ]

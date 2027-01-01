@@ -585,6 +585,10 @@ impl Shell {
         }
     }
 
+    pub(crate) fn bar_wish(&mut self, wish: Wish) {
+        self.bar.wishes.push(wish);
+    }
+
     /// Once a turn, also while the start is told: the titles, the clock, and the menu that was opened.
     pub(crate) fn tend_bar(&mut self, world: &mut dyn World) {
         core::mem::take(&mut self.bar.wishes).into_iter().for_each(|w| world.wish(w));
@@ -598,10 +602,13 @@ impl Shell {
                 self.close_bar();
             }
         }
-        let (now, zone) = (world.now(), world.zone());
-        if self.bar.clock != Some((now / 60, zone)) {
-            self.bar.clock = Some((now / 60, zone));
-            self.answers.change().bar.clock = if now == 0 { String::new() } else { text::clock(zone.local(now)) };
+        // The status line has it, wherever that is there.
+        let has_clock = self.transcript().status.folder.is_empty() || self.transcript().is_whole() || self.bar.over;
+        let now = if has_clock { world.now() } else { 0 };
+        let shown = Some((now / 60, world.zone()));
+        if self.bar.clock != shown {
+            self.bar.clock = shown;
+            self.answers.change().bar.clock = if now == 0 { String::new() } else { text::clock(world.zone().local(now)) };
         }
         if self.is_bar_open() && self.port.borrow().now > self.bar.used + IDLE {
             self.close_bar();
@@ -676,6 +683,9 @@ impl Shell {
                 if let Some(s) = world.setting("show-mode") {
                     let entry = l.line(Sign::Line, "Tell a new mode", format!("set show-mode {}", if s.value == 0 { "on" } else { "off" }));
                     (entry.note, entry.is_on) = ("3 s".into(), s.value != 0);
+                }
+                if let Some(s) = world.setting("status") {
+                    l.line(Sign::Line, "Status line", format!("set status {}", if s.value == 0 { "on" } else { "off" })).is_on = s.value != 0;
                 }
             }
             Menu::Apps => {

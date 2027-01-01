@@ -1,7 +1,7 @@
 //! A screen of letters with colours of their own: another computer's, over ssh, telnet or a BBS.
 
 use crate::Line;
-use alloc::{string::String, vec::Vec};
+use alloc::{string::String, sync::Arc, vec::Vec};
 
 /// Which computer the letters are of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,6 +70,35 @@ pub struct Cells {
     pub status: Vec<Line>,
     /// The keys go there. With the focus it has the whole screen then.
     pub open: bool,
+    /// The same in dots, if the letters stand for a picture.
+    pub photo: Option<Arc<Photo>>,
+}
+
+/// A picture for a terminal elsewhere that can show more of it than letters. It is as high as the cells it belongs to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Photo {
+    /// Where it begins in a row of the cells, and how many letters wide it is.
+    pub left: usize,
+    pub columns: usize,
+    /// In dots: red, green and blue of each, row by row.
+    pub width: usize,
+    pub height: usize,
+    pub dots: Vec<u8>,
+    /// The colours of the upper and the lower half of each letter's place, row by row.
+    pub halves: Vec<[u32; 2]>,
+}
+
+impl Photo {
+    /// More dots than that are none: it goes over the network to whoever looks.
+    pub const MOST: usize = 110_000;
+
+    /// Whether everything is there that a picture on so many cells has.
+    pub fn fits(&self, columns: usize, rows: usize) -> bool {
+        let sides = [self.left, self.columns, self.width, self.height, rows];
+        sides.iter().all(|s| *s <= Self::MOST)
+            && self.columns > 0 && self.left + self.columns <= columns && self.halves.len() == self.columns * rows
+            && (1..=Self::MOST).contains(&(self.width * self.height)) && self.dots.len() == self.width * self.height * 3
+    }
 }
 
 impl Cells {

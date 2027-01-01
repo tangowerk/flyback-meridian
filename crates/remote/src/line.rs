@@ -45,6 +45,8 @@ pub struct Line {
     pub wants: Wants,
     /// Columns and rows of the terminal.
     pub size: (usize, usize),
+    /// What kind it is, `$TERM` there. Anything may stand in it.
+    pub term: String,
     /// What came for whoever answers.
     pub input: Vec<u8>,
     /// No more will come.
@@ -64,7 +66,7 @@ impl Line {
         let mut runner = Runner::new_server_owned();
         runner.set_channel_limits(WINDOW, PACKET);
         Self {
-            runner, from, who: None, inside: false, opened: None, chan: None, wants: Wants::Nothing, size: (80, 24), input: Vec::new(), heard_all: false, out: Vec::new(), errors: Vec::new(), done: None,
+            runner, from, who: None, inside: false, opened: None, chan: None, wants: Wants::Nothing, size: (80, 24), term: String::new(), input: Vec::new(), heard_all: false, out: Vec::new(), errors: Vec::new(), done: None,
             said: false, settled: true, began: now,
         }
     }
@@ -180,6 +182,7 @@ impl Line {
                 ServEvent::SessionPty(p) => {
                     let size = p.size()?;
                     self.size = sane(size.cols, size.rows);
+                    self.term = p.term().unwrap_or("").chars().take(40).collect();
                     p.succeed()?;
                 }
                 ServEvent::SessionWinChange(w) => {

@@ -14,7 +14,7 @@ pub const SPACE: u8 = 0;
 /// For letters nobody drew.
 const UNKNOWN: char = '\u{FFFD}';
 /// What comes behind the 95 letters of ASCII.
-const MORE: [char; 23] = [UNKNOWN, 'Ä', 'Ö', 'Ü', 'ä', 'ö', 'ü', 'ß', '€', '°', '§', '·', '…', '–', '→', '←', '↑', '↓', '✓', '├', '└', '│', '─'];
+const MORE: [char; 25] = [UNKNOWN, 'Ä', 'Ö', 'Ü', 'ä', 'ö', 'ü', 'ß', '€', '°', '§', '·', '…', '–', '→', '←', '↑', '↓', '✓', '├', '└', '│', '─', '▶', '‖'];
 pub const COUNT: usize = 95 + MORE.len();
 pub const DOTS: usize = 8;
 

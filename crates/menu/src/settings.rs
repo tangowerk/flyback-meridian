@@ -101,6 +101,8 @@ pub struct Settings {
     pub autoexec: bool,
     /// A new mode of the picture is told over it.
     pub show_mode: bool,
+    /// The line below the shell's text, with the clock in it.
+    pub status: bool,
     /// What comes when nobody has pressed a key for so many minutes.
     pub saver: Saver,
     pub saver_after: u16,
@@ -144,7 +146,7 @@ impl Default for Settings {
             // Some are a preset, which is there already.
             *mode = made_for(p.width.into(), p.height.into(), p.ticks as u64 * 1_000_000_000 / p.clock as u64).filter(|m| m.name().is_none());
         }
-        Self { number: 0, volume: 100, start: None, large: false, keyboard: Layout::German, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, manner: Manner::STANDARD, bluetooth: false, wifi: false, autoexec: true, show_mode: true, saver: Saver::Intro, saver_after: MINUTES.1, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
+        Self { number: 0, volume: 100, start: None, large: false, keyboard: Layout::German, is_new: false, zone: Zone::Utc, drive_sound: DRIVE_SOUND_STANDARD, sound_out: SoundOut::Both, system_sound: Level::Normal, modem_sound: 1, baud: None, manner: Manner::STANDARD, bluetooth: false, wifi: false, autoexec: true, show_mode: true, status: true, saver: Saver::Intro, saver_after: MINUTES.1, effect: Effect::Off, looks, places: [None; PRESETS], shapes: [None; PRESETS], made, made_places: [None; MADE] }
     }
 }
 
@@ -311,6 +313,9 @@ impl Settings {
         if !self.show_mode {
             let _ = writeln!(t, "show-mode off");
         }
+        if !self.status {
+            let _ = writeln!(t, "status off");
+        }
         if (self.saver, self.saver_after) != (Saver::Intro, MINUTES.1) {
             let _ = writeln!(t, "saver {} {}", self.saver.name(), self.saver_after);
         }
@@ -374,6 +379,7 @@ impl Settings {
                 Some(("wifi", word)) => s.wifi = word == "on",
                 Some(("autoexec", word)) => s.autoexec = word != "off",
                 Some(("show-mode", word)) => s.show_mode = word != "off",
+                Some(("status", word)) => s.status = word != "off",
                 Some(("saver", words)) => {
                     // A saver of a later version is the usual one here.
                     let (name, after) = words.split_once(' ').unwrap_or((words, ""));
@@ -512,7 +518,7 @@ mod tests {
 
     #[test]
     fn come_back_as_written() {
-        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, keyboard: Layout::Spanish, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, baud: Some(115_200), manner: Manner { kind: Kind::Click, volume: 100, pitch: 6000 }, bluetooth: true, wifi: true, autoexec: false, show_mode: false, saver: Saver::Plasma, saver_after: 600, is_new: true, ..Default::default() };
+        let mut s = Settings { number: 4_000_000_000, volume: 35, start: Some("240p60-384"), large: true, keyboard: Layout::Spanish, zone: Zone::Fixed(-570), drive_sound: 1, sound_out: SoundOut::Hdmi, system_sound: Level::Quiet, modem_sound: 0, baud: Some(115_200), manner: Manner { kind: Kind::Click, volume: 100, pitch: 6000 }, bluetooth: true, wifi: true, autoexec: false, show_mode: false, status: false, saver: Saver::Plasma, saver_after: 600, is_new: true, ..Default::default() };
         for effect in Effect::ALL.into_iter().skip(1) {
             s.set_look(Look { effect, controls: [100; 6] });
         }
