@@ -74,7 +74,7 @@ impl Ota {
         }
     }
 
-    fn on_trial(&self) -> bool {
+    pub fn on_trial(&self) -> bool {
         self.boot.origin == Origin::Trial && !self.confirmed
     }
 

@@ -1,7 +1,7 @@
 //! Who may come in from the network, and what this device needs to go to others. The shell shows and changes it, the server (`crates/remote`) opens and closes by it and keeps it on
 //! the card.
 
-use crate::{Air, Passes, Wired};
+use crate::{Air, Gift, Passes, Visits, Wired};
 use alloc::{string::String, vec::Vec};
 
 /// A computer that is let in.
@@ -43,7 +43,7 @@ impl core::fmt::Debug for Share {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Door {
     /// The card was read: before that nobody knows anything.
     pub ready: bool,
@@ -85,6 +85,10 @@ pub struct Door {
     pub wants_login: bool,
     /// What apps may do.
     pub passes: Passes,
+    /// Whom at home the commands for the old services may call.
+    pub visits: Visits,
+    /// What an app hands over, until the command has it that asks about it.
+    pub gift: Option<Gift>,
     /// Its address in the network, and what is to become of it.
     pub wired: Wired,
     /// Controllers without a cable.
@@ -99,7 +103,7 @@ impl Door {
 
     /// Whether the card has all that was changed here.
     pub fn is_stored(&self) -> bool {
-        !self.ready || !(self.storing || self.changed || self.hosts_changed || self.shares_changed || self.passes.changed || self.air.changed || self.wired.changed)
+        !self.ready || !(self.storing || self.changed || self.hosts_changed || self.shares_changed || self.passes.changed || self.visits.changed || self.air.changed || self.wired.changed)
     }
 
     pub fn finds(&self, key: &[u8; 32]) -> Option<&Known> {

@@ -47,6 +47,7 @@ mod irc;
 /// Apps have the same.
 use beam_app::typing as keys;
 mod less;
+mod links;
 mod joshua;
 mod marks;
 mod menus;
@@ -563,6 +564,16 @@ impl Shell {
         self.editor.show(&typed);
         self.sync();
         true
+    }
+
+    /// An app hands this file over (`Door::gift`): somebody is asked, and `get` puts it where it belongs. False: whoever works here has to be done first.
+    pub fn take_gift(&mut self, path: &str) -> bool {
+        (self.job.is_none() && self.waiting.is_empty() || self.can_stand()) && self.run(&format!("command get -g {}", parse::quote(path, false)))
+    }
+
+    /// Whether a line is at work here, or waits for its turn.
+    pub fn is_at_work(&self) -> bool {
+        self.job.is_some() || !self.waiting.is_empty()
     }
 
     /// Chooses the thing and does what it is there for.

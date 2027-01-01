@@ -17,11 +17,11 @@ musl_sum=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
 work=$PWD/target/tcc
 card=$work/card
 own=$card/home/tools/tcc
-app=${BEAM_APP:-target/release/beam-app}
-export BEAM_CC=${BEAM_CC:-$(scripts/zig.sh)}
+flyback=${FLYBACK:-target/release/flyback}
+export FLYBACK_CC=${FLYBACK_CC:-${BEAM_CC:-$(scripts/zig.sh)}}
 
-[ -x "$app" ] || cargo build --release --locked -p luneo-beam-tool --bin beam-app
-app=$(realpath "$app")
+[ -x "$flyback" ] || cargo build --release --locked -p luneo-beam-tool
+flyback=$(realpath "$flyback")
 
 mkdir -p "$work"
 musl=$work/musl-$musl_version-made
@@ -35,7 +35,7 @@ if [ ! -f "$musl/lib/libc.a" ]; then
         cd "$work/musl"
         # Zig brings a library of its own, which this is instead of.
         ./configure --target=aarch64-linux-musl --prefix="$musl" --syslibdir="$musl/lib" --disable-shared --disable-wrapper \
-            CC="$BEAM_CC cc -target aarch64-linux-musl -fno-sanitize=undefined -g0 -s" AR="$BEAM_CC ar" RANLIB="$BEAM_CC ranlib" LIBCC=" " > configure.log
+            CC="$FLYBACK_CC cc -target aarch64-linux-musl -fno-sanitize=undefined -g0 -s" AR="$FLYBACK_CC ar" RANLIB="$FLYBACK_CC ranlib" LIBCC=" " > configure.log
         make -s -j"$(nproc)" install > make.log 2>&1 || { tail -n 30 make.log >&2; exit 1; }
         cp COPYRIGHT "$musl/"
     )
@@ -69,7 +69,7 @@ made=$work/made
 cc -DC2STR "$work/src/conftest.c" -o "$made/c2str"
 "$made/c2str" "$work/src/include/tccdefs.h" "$made/tccdefs_.h"
 echo '#define TCC_VERSION "0.9.28rc"' > "$made/config.h"
-"$app" cc -w -DONE_SOURCE=1 -DTCC_TARGET_ARM64 -DCONFIG_TCC_STATIC=1 -DCONFIG_TCC_SEMLOCK=0 -DCONFIG_TCC_BACKTRACE=0 -DCONFIG_TCC_BCHECK=0 -DCONFIG_TCC_PREDEFS=1 \
+"$flyback" app cc -w -DONE_SOURCE=1 -DTCC_TARGET_ARM64 -DCONFIG_TCC_STATIC=1 -DCONFIG_TCC_SEMLOCK=0 -DCONFIG_TCC_BACKTRACE=0 -DCONFIG_TCC_BCHECK=0 -DCONFIG_TCC_PREDEFS=1 \
     '-DCONFIG_TCCDIR="/home/tools/tcc"' '-DCONFIG_TCC_CRTPREFIX="{B}/lib"' '-DCONFIG_TCC_LIBPATHS="{B}/lib"' '-DCONFIG_TCC_SYSINCLUDEPATHS="{B}/include"' \
     -I"$made" -I"$work/src" "$work/src/tcc.c" -o "$card/home/bin/tcc"
 
@@ -83,7 +83,7 @@ for file in "$work"/src/lib/{lib-arm64.c,stdatomic.c,builtin.c,alloca.S,dsohandl
     objects+=("$object")
 done
 # Instead of the one from GCC.
-"$app" cc -c -O2 -g0 -ffreestanding -fno-stack-protector -mno-outline-atomics -Wno-unused-parameter scripts/tcc/atomic.c -o "$made/atomic.o"
+"$flyback" app cc -c -O2 -g0 -ffreestanding -fno-stack-protector -mno-outline-atomics -Wno-unused-parameter scripts/tcc/atomic.c -o "$made/atomic.o"
 "${tcc[@]}" -ar rcs "$own/lib/libtcc1.a" "${objects[@]}" "$made/atomic.o"
 "${tcc[@]}" -c crates/tool/kit/curses.c -Icrates/tool/kit -o "$made/curses.o"
 "${tcc[@]}" -ar rcs "$own/lib/libcurses.a" "$made/curses.o"
@@ -95,7 +95,7 @@ for name in m pthread rt; do printf '!<arch>\n' > "$own/lib/lib$name.a"; done
 "${tcc[@]}" scripts/tcc/atomic-test.c -lpthread -o "$made/atomic"
 [ "$(qemu-aarch64 "$made/hello" Kim)" = "Hello, Kim!" ]
 [ "$(qemu-aarch64 "$made/atomic")" = "1 0 7 -240000 128 43392 80000 7" ]
-"$app" check "$made/life"
+"$flyback" app check "$made/life"
 
 # The source: TinyCC as it was, what is changed in it, and what builds it. The same each time.
 rm -rf "$work/source"

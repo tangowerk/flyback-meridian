@@ -14,7 +14,9 @@ use luneo_beam_home::{Format, Divide, Ink, Media};
 
 const ERASE: &[&str] = &["Not now", "Go on"];
 /// What the small partition is called that `format N system` makes, see crates/storage.
-const SYSTEM: &str = "BEAM-SYSTEM";
+const SYSTEM: &str = "FLYBACK-SYS";
+/// Its name up to 0.2.0.
+const OLD_SYSTEM: &str = "BEAM-SYSTEM";
 /// How often a person hears how far it is, in percent.
 const STEP: u64 = 5;
 
@@ -73,7 +75,7 @@ pub async fn format(ctx: &Ctx, words: Vec<String>) -> Res<Input> {
     let name = words.get(2);
     // What people call it is the large one of two.
     let names = || media.volumes.iter().map(|v| v.name.as_str()).filter(|n| !n.is_empty());
-    let old = names().find(|n| !n.starts_with(SYSTEM)).or(names().next());
+    let old = names().find(|n| !n.starts_with(SYSTEM) && !n.starts_with(OLD_SYSTEM)).or(names().next());
     let label = |name: &str| {
         let (how, name) = (Format { divide, label: name.into() }, media.number);
         ctx.now(move |w| w.may_format(name, &how))

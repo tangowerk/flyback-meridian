@@ -120,7 +120,7 @@ impl Guest {
     fn new() -> Self {
         let (disk, roms) = (amiga::laced(), roms());
         let options = System::Amiga.standard().collect();
-        let start = Start { system: System::Amiga, name: "laced.adf", disks: vec![&disk], first: 0, options, roms: roms.iter().collect(), state: None, changes: None };
+        let start = Start { system: System::Amiga, name: "laced.adf", disks: vec![&disk], first: 0, options, roms: roms.iter().collect(), state: None, changes: None, words: "" };
         let room = Room { sides: [0; 2].map(|_| RefCell::new(vec![0; 2 << 18])), clock: Cell::new(0) };
         let mut guest = Self { desk: Desk::new(all), room, side: 0, size: (0, 0) };
         guest.say(&Ask::Load(start));

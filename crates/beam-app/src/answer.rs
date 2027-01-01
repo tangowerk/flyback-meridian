@@ -4,7 +4,7 @@
 use alloc::{string::String, vec::Vec};
 use core::task::Poll;
 
-use crate::{Entry, Error, Fault, Kind, MOST, PIECE, Sample, Video, Wish};
+use crate::{Entry, Error, Fault, Kind, MOST, MOST_FROM, PIECE, Sample, Video, Wish};
 
 /// Drives of a machine, and options of an app, at most.
 pub const DRIVES: usize = 4;
@@ -387,6 +387,14 @@ impl Answer for Wish {
                 put_slice(&number.as_bytes()[..number.floor_char_boundary(MOST_NAME)], out);
             }
             Wish::Layout => out.push(20),
+            Wish::Words => out.push(21),
+            Wish::Give { file, from } => {
+                out.push(22);
+                file.put(out);
+                from.chars().take(MOST_FROM).collect::<String>().put(out);
+            }
+            Wish::Knows => out.push(23),
+            Wish::Colours => out.push(24),
         }
     }
 
@@ -412,6 +420,10 @@ impl Answer for Wish {
             12 => Wish::Noise,
             13 => Wish::Dial(String::from_utf8_lossy(from.slice(MOST_NAME)?).into_owned()),
             20 => Wish::Layout,
+            21 => Wish::Words,
+            22 => Wish::Give { file: String::get(from)?, from: String::from_utf8_lossy(from.slice(4 * MOST_FROM)?).into_owned() },
+            23 => Wish::Knows,
+            24 => Wish::Colours,
             _ => return None,
         })
     }

@@ -217,6 +217,12 @@ impl Keys {
         self.rush.get() | self.rushed.take()
     }
 
+    /// Whatever of them is held goes on for nobody.
+    pub fn forget_rush(&self) {
+        self.rush.set(0);
+        self.rushed.set(0);
+    }
+
     pub fn press(&self, button: Button, down: bool) {
         self.events.borrow_mut().push(Did::Button(button, down), !down);
     }
@@ -568,6 +574,15 @@ impl Osd {
     /// The one that stands still right behind the shell.
     pub fn frozen(&self) -> Option<u32> {
         self.play.opened().next().map(|o| o.id).filter(|_| self.play.guest().is_some_and(|(_, frozen, _)| frozen))
+    }
+
+    /// What an app hands over.
+    pub fn take_gift(&mut self) -> Option<luneo_beam_home::Gift> {
+        self.play.take_gift()
+    }
+
+    pub fn take_giver(&mut self) -> Option<u32> {
+        self.play.take_giver()
     }
 
     /// To one of the games, or to the shell.

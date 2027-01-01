@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the licenses of all that is in the kernel to a file: licenses.py FILE [NOTICE], or of what is in the programs for a PC: licenses.py --pc FILE. Fails if a crate has none that fits the GPL, or brings no text."""
+"""Writes the licenses of all that is in the kernel to a file: licenses.py FILE [NOTICE], or of what is in the program for a PC: licenses.py --pc FILE. Fails if a crate has none that fits the GPL, or brings no text."""
 import hashlib
 import json
 import pathlib
@@ -41,13 +41,13 @@ def packages():
 
 
 def packages_pc():
-    """All crates in the programs for a PC (scripts/pc-tools.sh) that aren't ours: without what only tests and builds need."""
+    """All crates in the program for a PC (scripts/pc-tools.sh) that aren't ours: without what only tests and builds need."""
     run = subprocess.run(["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", "x86_64-unknown-linux-musl",
                           "--manifest-path", ROOT / "Cargo.toml"], check=True, stdout=subprocess.PIPE)
     data = json.loads(run.stdout)
     by_id = {p["id"]: p for p in data["packages"]}
     nodes = {n["id"]: n["deps"] for n in data["resolve"]["nodes"]}
-    left = [i for i, p in by_id.items() if p["name"] in ("luneo-beam-tool", "luneo-beam-mcp", "luneo-beam-video")]
+    left = [i for i, p in by_id.items() if p["name"] == "luneo-beam-tool"]
     used = set()
     while left:
         if (one := left.pop()) not in used:
@@ -104,7 +104,7 @@ def main():
         parts.setdefault(texts(package), []).append(package)
     out = ["luneo-beam is free software under the GNU General Public License, version 3: gpl-3.0.txt.", "It comes without any warranty.",
            "Its source, for every release: https://github.com/tangowerk/luneo-beam", ""]
-    out += ["This is about beam-update, beam-mcp and beam-record. For Rust's own library see licenses-rust-library.html."] if pc else [(ROOT / "docs/third-party.md").read_text().strip()]
+    out += ["This is about flyback, the program for a PC. For Rust's own library see licenses-rust-library.html."] if pc else [(ROOT / "docs/third-party.md").read_text().strip()]
     for text, those in parts.items():
         out += ["", RULE, *(f"{p['name']} {p['version']} ({p['license']}){' ' + p['repository'] if p['repository'] else ''}" for p in those), RULE, "", text]
     # Not crates, but parts of the kernel (docs/third-party.md), and of a static program for Linux.

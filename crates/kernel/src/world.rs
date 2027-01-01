@@ -1091,6 +1091,19 @@ impl World for Turn<'_> {
         Poll::Pending
     }
 
+    fn start_with(&mut self, app: &str, words: &str) -> Answer<()> {
+        let what = format!("{app} {words}");
+        if let Some(answer) = self.started(&what) {
+            return answer;
+        }
+        match self.place(app) {
+            Place::App(system) if system.takes_words() && luneo_beam_emu::are_words(words) => self.play.start_words(system, words),
+            _ => return Poll::Ready(Err(Fault::NoGuest)),
+        }
+        self.beam.starting = Some(Starting { user: self.user, what, asked: time::micros() });
+        Poll::Pending
+    }
+
     fn guest(&self) -> Option<Guest> {
         let (title, frozen, frame) = self.play.guest()?;
         Some(Guest { id: self.play.opened().next()?.id, title: title.to_string(), folder: format!("/{}", self.play.system()?.folder()), frozen, frame })

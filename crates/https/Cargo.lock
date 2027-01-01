@@ -61,11 +61,11 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-app"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-https"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom",
  "linked_list_allocator",
@@ -77,11 +77,11 @@ dependencies = [
 
 [[package]]
 name = "luneo-beam-secure"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "luneo-beam-tls"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "luneo-beam-secure",
  "ring",

@@ -17,14 +17,14 @@ fn put(ask: &Ask) -> Vec<u8> {
 }
 
 fn start<'a>(system: System, state: Option<&'a [u8]>) -> Start<'a> {
-    Start { system, name: "", disks: vec![], first: 0, options: vec![], roms: vec![], state, changes: None }
+    Start { system, name: "", disks: vec![], first: 0, options: vec![], roms: vec![], state, changes: None, words: "" }
 }
 
 fn tolds() -> Vec<Option<Told>> {
     let mut all: Vec<_> = [
         Told::Names(vec![("Größe.adf".into(), 7), ("b".into(), u64::MAX)]), Told::Names(vec![]), Told::Read(vec![1; 70_000]), Told::Written,
         Told::Journal { size: 512, whose: u64::MAX, seed: 3, note: "Grüße".into() }, Told::Time { now: 1 << 40, zone: -3600 }, Told::Notes("x".repeat(16 << 10)), Told::Call(9), Told::Noise([7; luneo_beam_emu::NOISE]),
-        Told::Said(100), Told::HungUp, Told::Failed("why".into()),
+        Told::Said(100), Told::HungUp, Told::Failed("why".into()), Told::Words("ä".repeat(1000)), Told::Given { path: "/games/c64/ä.d64".into(), started: true }, Told::Colours { back: 1, text: 2, dim: 3, link: 4, accent: 0xFF_FFFF }, Told::Knows(vec!["d64".into(), "zip".into()]), Told::Knows(vec!["ninechars".into(); 100]),
     ].map(Some).into();
     all.extend([Calling::Asks, Calling::Opening, Calling::Open, Calling::Ended, Calling::Failed("no".into())].map(|how| Some(Told::Taken(vec![2; 30], how))));
     all.push(None);
@@ -37,7 +37,7 @@ fn asks() -> Vec<Ask<'static>> {
     let input = Input { pads: [Pad::UP | Pad::FIRE, Pad::SELECT], keys, mouse: Mouse { x: -7, y: i16::MIN, wheel: -2, left: true, right: false, middle: true }, sticks: [[-128, 127], [3, 0]] };
     let rom = &System::C64.roms()[1];
     let full = Start {
-        system: System::C64, name: "Größe.d64", disks: vec![&[1; 500], &[], &[2; 3]], first: 2, options: vec![1, 0], roms: vec![(rom, &[5; 0x2000])], state: Some(&[6; 9]), changes: Some(&[]),
+        system: System::C64, name: "Größe.d64", disks: vec![&[1; 500], &[], &[2; 3]], first: 2, options: vec![1, 0], roms: vec![(rom, &[5; 0x2000])], state: Some(&[6; 9]), changes: Some(&[]), words: "ä you",
     };
     let mut all = vec![
         Ask::Load(full), Ask::Load(start(System::Ringlet, None)), Ask::Keep(1, false), Ask::Keep(0, true), Ask::Restore(&[3; 5]), Ask::State, Ask::Insert { drive: 1, disk: Some(4) }, Ask::Insert { drive: 0, disk: None },

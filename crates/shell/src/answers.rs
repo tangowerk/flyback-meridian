@@ -776,14 +776,65 @@ impl Answers {
         }
     }
 
+    /// The line of a guest that is open, if nobody has written anything below it since: what the shell says by itself doesn't count, nor do its own
+    /// programs, which come down to the end whenever they are in front.
+    fn unwritten(&self, guest: u32) -> Option<Place> {
+        let is_it = |m: &Means| matches!(m, Means::Guest(Card { id: Some(id), live, open, .. }) if *id == guest && (*live || open.is_some()));
+        for (block, live) in self.live.iter().enumerate().rev() {
+            let said = &self.transcript.blocks[block];
+            if let Some(part) = live.means.iter().rposition(is_it).filter(|_| !said.busy) {
+                return Some(Place { block, part, choice: 0 });
+            }
+            let is_front = |p: &Part| matches!(p, Part::Page(_)) || matches!(p, Part::Cells(c) if c.open);
+            let is_program = said.busy || said.parts.iter().any(is_front) || live.means.iter().any(|m| matches!(m, Means::Program(_)));
+            if said.typed.is_some() && !is_program {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// This block comes down to the end. `other`: a line that this one takes the place of.
+    fn lower(&mut self, block: usize, other: Option<usize>) {
+        if block + 1 == self.live.len() {
+            return;
+        }
+        let focus = self.transcript.focus.and_then(|f| Some((self.id(f.block)?, f)));
+        let t = self.change();
+        t.marked = None;
+        let lowered = t.blocks.remove(block);
+        t.blocks.push(lowered);
+        let live = self.live.remove(block);
+        self.live.push(live);
+        if let Some(other) = other {
+            // It was behind that one.
+            self.live.remove(other - 1);
+            self.change().blocks.remove(other - 1);
+        }
+        self.set_focus(focus.and_then(|(id, f)| Some(Place { block: self.index(id)?, ..f })));
+        self.shifted = true;
+    }
+
     /// The guest that is there now, in the last block: one that was frozen is where the shell goes on.
     pub fn guest(&mut self, guest: &Guest) -> Option<Place> {
         let last = self.transcript.blocks.len().wrapping_sub(1);
         let mut place = self.live_guest();
         let is_same = |p: &Place| matches!(self.means(*p), Some(Means::Guest(card)) if card.id == Some(guest.id));
         let same = place.as_ref().is_some_and(is_same);
-        let own = place.filter(|p| p.block == last && self.transcript.blocks[last].typed.is_none());
-        if let Some(p) = own.filter(|_| !same) {
+        let own = place.filter(|p| !same && p.block == last && self.transcript.blocks[last].typed.is_none());
+        let comes = !same || guest.frozen && place.is_some_and(|p| p.block != last);
+        if let Some(old) = self.unwritten(guest.id).filter(|_| comes) {
+            // Its line comes along: going round and round would else leave one each time.
+            self.behind(true);
+            let alone = own.filter(|p| self.transcript.blocks[p.block].parts.len() == 1);
+            self.lower(old.block, alone.map(|p| p.block));
+            let block = self.live.len() - 1;
+            if let Means::Guest(card) = &mut self.live[block].means[old.part] {
+                (card.live, card.open) = (true, None);
+            }
+            self.stands(block, old.part);
+            place = Some(Place { block, ..old });
+        } else if let Some(p) = own {
             // From one to the next with a key: that isn't worth a block for each.
             let known = self.path_of(&guest.title);
             if let Means::Guest(card) = &mut self.live[p.block].means[p.part] {
@@ -792,7 +843,7 @@ impl Answers {
             if let Part::Guest { title, .. } = &mut self.change().blocks[p.block].parts[p.part] {
                 *title = guest.title.clone();
             }
-        } else if !same || guest.frozen && place.is_some_and(|p| p.block != last) {
+        } else if comes {
             let path = self.behind(true).filter(|_| same).or_else(|| self.path_of(&guest.title));
             let id = self.push(Block::default(), None);
             self.add(id, Part::Guest { title: guest.title.clone(), stands: Stands::Here, lines: vec![] }, Means::Guest(Card { id: Some(guest.id), path, live: true, open: None }));

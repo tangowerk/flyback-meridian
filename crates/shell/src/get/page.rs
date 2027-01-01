@@ -322,7 +322,7 @@ impl Page {
             return Ok(());
         }
         let ctx = self.ctx.clone();
-        let stored = Loader { ctx: &ctx, front: &mut Front::Page(&mut self.board), told: &self.told, hint }.load(&file).await?;
+        let stored = Loader { ctx: &ctx, front: &mut Front::Page(&mut self.board), told: &self.told, hint, from: super::SCRATCH }.load(&file).await?;
         if is_csdb {
             self.asked = Some(self.board.now());
         }

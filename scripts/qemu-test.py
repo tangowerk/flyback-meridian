@@ -294,9 +294,9 @@ def test_card_key():
             if allowed:
                 # Packed and sent apart from each other, as a release is.
                 file = ROOT / "target/test-key.update"
-                tool = ROOT / "target/release/beam-update"
-                subprocess.run([tool, "pack", "--key", ROOT / f"target/{allowed}.key", file, "--kernel", ROOT / "target/test-card.img"], check=True)
-                out = subprocess.run([tool, "send", file, f"127.0.0.1:{port}", "--no-wait", "--no-apps"], check=True, stdout=subprocess.PIPE, text=True).stdout
+                tool = (ROOT / "target/release/flyback", "update")
+                subprocess.run([*tool, "pack", "--key", ROOT / f"target/{allowed}.key", file, "--kernel", ROOT / "target/test-card.img"], check=True)
+                out = subprocess.run([*tool, "send", file, f"127.0.0.1:{port}", "--no-wait", "--no-apps"], check=True, stdout=subprocess.PIPE, text=True).stdout
                 assert "OK installed" in out, out
         return go
 
@@ -394,7 +394,7 @@ def reload_after_fault():
 
 
 def update(port, action, key, kernel, *args):
-    r = subprocess.run([ROOT / "target/release/beam-update", action, "--key", key, "--kernel", ROOT / f"target/test-{kernel}.img",
+    r = subprocess.run([ROOT / "target/release/flyback", "update", action, "--key", key, "--kernel", ROOT / f"target/test-{kernel}.img",
                         "--no-wait", *([] if "--apps" in args else ["--no-apps"]), *args, f"127.0.0.1:{port}"],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=180)
     print("update:", r.stdout.strip())
@@ -427,7 +427,7 @@ def updates(_, wait, port):
     end = time.monotonic() + 30
     while True:
         time.sleep(1.5)
-        r = subprocess.run([ROOT / "target/release/beam-update", "log", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, text=True, timeout=10)
+        r = subprocess.run([ROOT / "target/release/flyback", "update", "log", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, text=True, timeout=10)
         if r.returncode == 0:
             break
         assert time.monotonic() < end, "the new kernel never answers"
@@ -440,7 +440,7 @@ def updates(_, wait, port):
 def for_qemu(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     assert "built for QEMU" in update(port, "run", ROOT / "target/test.key", "card"), "taken on what looks like a Pi"
-    r = subprocess.run([ROOT / "target/release/beam-update", "run", "--key", ROOT / "target/test.key", "--kernel", ROOT / "target/test-card.img", "192.0.2.1"],
+    r = subprocess.run([ROOT / "target/release/flyback", "update", "run", "--key", ROOT / "target/test.key", "--kernel", ROOT / "target/test-card.img", "192.0.2.1"],
                        capture_output=True, text=True, timeout=10)
     assert "built for QEMU" in r.stderr, "sent to a Pi"
 
@@ -652,7 +652,7 @@ def test_bring():
         def for_another(_, wait, port):
             assert wait("address 10.0.2.15/24"), "no address from DHCP"
             _, ask = asker(wait, port)
-            said = subprocess.run([ROOT / "target/release/beam-update", "send", tmp / "other.update", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
+            said = subprocess.run([ROOT / "target/release/flyback", "update", "send", tmp / "other.update", f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
             assert "neogeo.app is on the card, for the kernel that comes next" in said, said
             ask("remarks|/apps", 'Ok("")')
             ask("list|/apps", 'Ok("')
@@ -767,11 +767,11 @@ def test_left():
         image("mcopy", "-D", "o", new, "::")
         packed = [pathlib.Path(tmp, f"{name}.update") for name in LEFT]
         for name, to in zip(LEFT, packed):
-            subprocess.run([ROOT / "target/release/beam-update", "pack", "--key", ROOT / "target/test.key", to, "--app", ROOT / f"target/apps/{name}.app"], check=True)
+            subprocess.run([ROOT / "target/release/flyback", "update", "pack", "--key", ROOT / "target/test.key", to, "--app", ROOT / f"target/apps/{name}.app"], check=True)
 
         def late(_, wait, port):
             assert wait(f"trial: {are}"), "it doesn't wait for them"
-            said = subprocess.run([ROOT / "target/release/beam-update", "send", *packed, f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
+            said = subprocess.run([ROOT / "target/release/flyback", "update", "send", *packed, f"127.0.0.1:{port}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
             assert said.count("is on the card") == len(LEFT), said
             stays(_, wait, port)
 
@@ -1742,7 +1742,7 @@ FRESH = b"luneo-beam: fresh card, may grow"
 def grow_card(card, fresh):
     """A card of 4 GB with what is in the image, and some files more."""
     make_card(card)
-    subprocess.run(["mlabel", "-i", f"{card}@@1M", "::LUNEO-BEAM"], check=True)
+    subprocess.run(["mlabel", "-i", f"{card}@@1M", "::FLYBACK" if fresh else "::LUNEO-BEAM"], check=True)
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(40):
             path = pathlib.Path(tmp, "games", "c64" if i % 2 else "A long name of a folder", f"Game number {i}.prg")
@@ -2843,7 +2843,7 @@ def one_disk(two):
         new = (lambda: all.make_empty(0)) if two else lambda: all.make_large(0, "T7", 64)
         look = all.check_two if two else all.check_large
         # What Beam is started from, all the volumes, and files of the home.
-        system, volumes = ("BEAM-SYSTEM", "BEAM-SYSTEM:Folder:0 | T7:Folder:0") if two else ("T7", "T7:Folder:0")
+        system, volumes = ("FLYBACK-SYS", "FLYBACK-SYS:Folder:0 | T7:Folder:0") if two else ("T7", "T7:Folder:0")
         mine = lambda name: all.get_large(0, name) if two else all.get(0, name)
         new()
         # Copies and what is told of them take a while on a computer with much to do.
@@ -3366,6 +3366,13 @@ def classics(qmp_path, wait, port):
     # Programs from a list of one's own: as text, into their folder, and with the whole screen.
     web = fake_web.start()
     says(f"echo 'club http://10.0.2.2:{web.server_port}/programs.txt' >sources.txt; echo")
+    # The list may have been written by somebody else: that it leads into the network at home a person has to agree to, once.
+    says("get -l -s club small")
+    assert wait("The notes of get lead into the network at home"), "it goes there without a question"
+    press(*typed("get -s club small"), ENTER, "@2", "=51", ENTER, "@3")
+    screenshot(qmp_path, "qemu-at-home")
+    press(*typed("q"), "@0.5")
+    assert f"get 10.0.2.2:{web.server_port}\n" in (said := says("cat /system/visits")), said
     said = says("get -l -s club small")
     assert said.startswith("  1  http://10.0.2.2") and "Small, Pat, 1991, 4, CC BY 4.0" in said, said
     said = says("get -n 1 -s club two", 90)
@@ -5181,15 +5188,19 @@ def joysticks(qmp_path, wait, port):
     sees("C64 let go", "peek|/c64/memory|1536", port_2(0))
     # Two controllers: the first one in port 2, where most games want it, until the ports are swapped.
     both = lambda one, two: lambda text: (int(text[2:4], 16) & 31, int(text[:2], 16) & 31) == (31 ^ one, 31 ^ two)
-    press("^up", "^2:left+a")
+    # What is held over the menu or a reset counts once it was let go.
+    hold = lambda: press("^", "^2:", "@0.3", "^up", "^2:left+a")
+    hold()
     sees("two controllers", "peek|/c64/memory|1536", both(4 | 16, 1))
     swap = lambda: press("m", "@0.4", "J", "@0.2", "o", "@0.3", "m", "@0.5")
     swap()
+    hold()
     sees("the ports swapped", "peek|/c64/memory|1536", both(1, 4 | 16))
     # It stays so in this game, whatever happens to it.
     begun = wait.log().count("it has begun ")
     press("m5", "@0.3", "2")
     assert wait("it has begun ", begun + 1, timeout=30), "no reset"
+    hold()
     sees("swapped after a reset", "peek|/c64/memory|1536", both(1, 4 | 16))
     # By Ctrl+Alt+Del, too: once, however long it is held and Del is pressed, and only this machine. It can be undone.
     ask("write|/c64/memory|49152|here", 'Ok("done")')
@@ -5204,16 +5215,22 @@ def joysticks(qmp_path, wait, port):
     press("m2", "@0.3", "o")
     assert wait("S1: ") and wait("KB written"), "not saved"
     press("m3", "@0.3", "o", "@1")
+    hold()
     sees("swapped after a state", "peek|/c64/memory|1536", both(1, 4 | 16))
     swap()
+    hold()
     sees("and back", "peek|/c64/memory|1536", both(4 | 16, 1))
     swap()
+    hold()
     sees("swapped again", "peek|/c64/memory|1536", both(1, 4 | 16))
     # The same one started anew is a new game, and so is any other.
     ask("end|", 'Ok("done")')
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
+    sees("begun", "peek|/c64/memory|1536", both(0, 0), 60)
+    hold()
     sees("as usual", "peek|/c64/memory|1536", both(4 | 16, 1), 60)
     swap()
+    hold()
     sees("swapped before the next one", "peek|/c64/memory|1536", both(1, 4 | 16))
     press("^", "^2:", "@0.3")
     sees("both let go", "peek|/c64/memory|1536", both(0, 0))
@@ -5505,6 +5522,123 @@ def test_buttons():
         text = lambda name: subprocess.run(["mtype", "-i", card, f"::saves/PROBE/{name}"], check=True, stdout=subprocess.PIPE, text=True).stdout
         assert text(names["One"]) == "tone high\ndrive-sound as set\nrun-ahead as set\nbutton-a fire auto-3\nbutton-x space\nbutton-y key-0a\nfuture-thing 7\nbutton-b dance\n", text(names["One"])
         assert text("PROBE.CFG") == "button-rb mouse-left\n", text("PROBE.CFG")
+
+
+HELD_CARD = ROOT / "target/test-held-card.img"
+
+
+def held(qmp_path, wait, port):
+    """What is held already when a game starts, is reset or has the screen again isn't meant for it: a key, a button of a controller or of the mouse counts once it was let
+    go. What is pressed afresh does at once, and what is held in a game stays."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+
+    def answer(line):
+        before = wait.log().count(f"WORLD {line} = ")
+        ask(line, "Ok(")
+        return re.findall(re.escape(f"WORLD {line} = ") + r'Ok\((?:"\d+ )?\\?"(.*?)\\?"', wait.log())[before]
+
+    def sees(what, **wanted):
+        """What the game sees, and still does a little later."""
+        now = lambda: {name: int(answer(f"read|/probe/video/{name}")) for name in ("key", "pad", "mouse")}
+        wanted = {"key": 0, "pad": 0, "mouse": 0} | wanted
+        end = time.monotonic() + 20
+        while (seen := now()) != wanted:
+            assert time.monotonic() < end, f"{what}: {seen}, not {wanted}"
+        time.sleep(0.3)
+        assert (seen := now()) == wanted, f"{what}, later: {seen}, not {wanted}"
+
+    def begins(what, how):
+        """Nothing gets to the game from its first picture on: it writes down key and pad of each of them."""
+        begun = wait.log().count("it has begun ")
+        how()
+        assert wait("it has begun ", begun + 1, timeout=60), f"{what}: it doesn't begin"
+        time.sleep(2)
+        first = "".join(answer(f"peek|/probe/memory|{at}") for at in (0, 32))
+        assert len(first) == 128 and not int(first, 16), f"{what}: {first}"
+        sees(what)
+
+    # The middle button of the mouse: the left one is the joystick's, too, and the right one has a meaning in the shell.
+    ENTER_, A, LEFT_, BUTTON = 0x28, 1 << 4, 1 << 2, 4
+    let_go = ("_-28", "^", "^2:", "~0,0", "@0.3")
+    hold = ("_28", "^a", "~0,0,4", "@0.3")
+    all_ = {"key": ENTER_, "pad": A, "mouse": BUTTON}
+
+    # Enter comes last, or a game that is quick to start would get it afresh. A is Enter, too, where a line is typed; the trigger is nothing there.
+    begins("from the shell", lambda: press("^", "~0,0", "^lt", "~0,0,4", *typed("/games/probe/One.prb"), "_28"))
+    press(*let_go)
+    sees("let go")
+    press(*hold)
+    sees("pressed afresh", **all_)
+    shell = wait.log().count("mode 480p60")
+    press(*let_go, "m6")
+    assert wait("mode 480p60", shell + 1), "the shell isn't back"
+    time.sleep(1)
+    begins("from the shell with A", lambda: press(*typed("/games/probe/Two.prb"), "^a"))
+    press("_28", "@0.3")
+    sees("Enter while A is held", key=ENTER_)
+    press(*let_go, *hold)
+    sees("all afresh", **all_)
+    # One goes, another one comes, and the box about the picture: the others are still held.
+    press("^a+left", "@0.3", "^left", "@0.2", "=3a+e3", "@0.5")
+    sees("still held", **all_ | {"pad": LEFT_})
+    press(*let_go)
+    # The page asks for more than Enter: one down is Reset.
+    begins("reset with Enter", lambda: press("m5", "@0.5", "=51", "@0.2", "_28"))
+    press("^a", "@0.3")
+    sees("a button while Enter is held", pad=A)
+    press(*let_go)
+    begins("reset with A", lambda: press("m5", "@0.5", "=51", "@0.2", "^a"))
+    press(*let_go)
+    begins("reset from the bar", lambda: press("[e3", "=2c", "]e3", "@0.5", "=15", "@0.2", "=28", "@0.5", "=51", "@0.2", "_28"))
+    press(*let_go)
+    # Held in the game, over a page, and when it is gone again. The second one lets go meanwhile and presses again.
+    press(*hold, "^2:left", "m5", "@0.5", "bb", "@0.3")
+    sees("back from a page")
+    press("^2:", "^2:b", "^a+left", "@0.3")
+    sees("pressed beside it", pad=LEFT_)
+    press("^", "^a", "_-28", "_28", "~0,0", "~0,0,4", "@0.3")
+    sees("let go once", **all_)
+    # Behind the shell, and in front of it again.
+    press("[e3", "=29", "]e3", "@0.7", "[e3", "=29", "]e3", "@0.7")
+    sees("back from the shell")
+    press(*let_go, *hold)
+    sees("pressed after the shell", **all_)
+    press(*let_go)
+    # A state, chosen with the key that is held.
+    press("m2", "@0.3", "o")
+    assert wait("S1: ") and wait("KB written"), "not saved"
+    press("m3", "@0.3", "^lt", "_28", "@1.5")
+    sees("a state")
+    press(*let_go, *hold)
+    sees("pressed after the state", **all_)
+    # A stick at its end is a direction, and forward faster than time stops with a page.
+    press(*let_go, "^,-32000,0,0,0,0,0", "@0.3")
+    sees("a stick", pad=LEFT_)
+    press("m5", "@0.5", "bb", "@0.3")
+    sees("a stick from before")
+    press("^", "@0.2", "^,-32000,0,0,0,0,0", "@0.3")
+    sees("the stick again", pad=LEFT_)
+    press("^", "[e3+4e", "@1", "m5", "@0.5", "bb", "@0.5")
+    forward = wait.log().count("forward: ")
+    time.sleep(1)
+    assert forward and wait.log().count("forward: ") == forward, "it is still fast"
+    press("]4e+e3")
+    sees("the end")
+
+
+def test_held():
+    make_card(HELD_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (games := pathlib.Path(tmp, "games/probe")).mkdir(parents=True)
+        (games / "One.prb").write_bytes(b"PRB1" + bytes([0x40, 0x80, 0xc0, 0]))
+        (games / "Two.prb").write_bytes(b"PRB1" + bytes([0xc0, 0x80, 0x40, 0]))
+        subprocess.run(["mcopy", "-s", "-i", f"{HELD_CARD}@@1048576", games.parent, "::"], check=True)
+    log = run("held", "systems", "ready", held, ("-drive", f"if=sd,format=raw,file={HELD_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "crashed" not in log
 
 
 PULL_CARD = ROOT / "target/test-pull-card.img"
@@ -6060,7 +6194,7 @@ def mcp(me, other, qmp_path, wait, port):
     """An AI on a PC sees the screen and has the keys, as soon as that PC may come in, and a person at the TV set goes first."""
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     press = functools.partial(keys.press, "127.0.0.1", port=port)
-    program = ROOT / "target/release/beam-mcp"
+    program = (ROOT / "target/release/flyback", "mcp")
     for pc in (me, other):
         pc.call(ssh_ports[port])
     press("=2c")
@@ -6275,7 +6409,7 @@ def record(folder, me, qmp_path, wait, port):
     assert wait("record: over: that PC isn't let in any more"), "it goes on for a PC that may not come in"
     press(*typed("ssh on"), ENTER)
     time.sleep(6)
-    program = [ROOT / "target/release/beam-record", *me.options, "--port", str(record_ports[port]), me.host]
+    program = [ROOT / "target/release/flyback", "record", *me.options, "--port", str(record_ports[port]), me.host]
     script = pathlib.Path(folder, "script")
     script.write_text(RECORD_SCRIPT)
     recorder = subprocess.Popen([*program, f"{folder}/rec.mkv", "--restart", "--raw", "--keep", "--script", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -6319,7 +6453,7 @@ def record(folder, me, qmp_path, wait, port):
     print("record:", {size: len(all) for size, all in seen.items()}, "pictures,", [f"{size}{'' if good else ' MISSING'}" for size, good in results])
     assert "720x480 interlaced" in said and "mode 480i60 after" in wait.log(), "no interlaced mode"
     # The same as a video: as long as the sound, and all modes in one.
-    subprocess.run([ROOT / "target/release/beam-record", "--from", f"{folder}/rec.beam", f"{folder}/all.mp4"], check=True, stdin=subprocess.DEVNULL, timeout=600)
+    subprocess.run([ROOT / "target/release/flyback", "record", "--from", f"{folder}/rec.beam", f"{folder}/all.mp4"], check=True, stdin=subprocess.DEVNULL, timeout=600)
     probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,pix_fmt,width,height,r_frame_rate,duration", "-of", "json", f"{folder}/all.mp4"], check=True, stdout=subprocess.PIPE).stdout
     video, sound = json.loads(probe)["streams"]
     assert (video["codec_name"], video["pix_fmt"], video["width"], video["height"], video["r_frame_rate"], sound["codec_name"]) == ("h264", "yuv420p", 1440, 1080, "60/1", "aac"), probe
@@ -7282,12 +7416,12 @@ CALLER = """
 
 
 def app_of_others(name, *changes, text=()):
-    """`beam-app new`, some changes, `beam-app build`: the file."""
+    """`flyback app new`, some changes, `flyback app build`: the file."""
     folder = OTHERS / name
     shutil.rmtree(folder, ignore_errors=True)
-    tool = ROOT / "target/release/beam-app"
+    tool = (ROOT / "target/release/flyback", "app")
     env = os.environ | {"CARGO_TARGET_DIR": str(OTHERS / "target"), "CARGO_NET_OFFLINE": "true"}
-    subprocess.run([tool, "new", name, "--local", ROOT / "crates/beam-app"], cwd=OTHERS, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([*tool, "new", name, "--local", ROOT / "crates/beam-app"], cwd=OTHERS, check=True, stdout=subprocess.DEVNULL)
     for file, all_changes in (("src/main.rs", changes), ("app.txt", text)):
         words = (folder / file).read_text()
         for old, new in all_changes:
@@ -7297,7 +7431,7 @@ def app_of_others(name, *changes, text=()):
     shutil.copy(ROOT / "scripts/app_test.png", folder / "picture.png")
     # The versions that are here: one that was published since can't be fetched, and shall not decide about our tests.
     shutil.copy(ROOT / "Cargo.lock", folder)
-    subprocess.run([tool, "build", name], cwd=OTHERS, env=env, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([*tool, "build", name], cwd=OTHERS, env=env, check=True, stdout=subprocess.DEVNULL)
     return folder / f"{name}.app"
 
 
@@ -7603,6 +7737,171 @@ def test_others():
     assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
     check_card(OTHERS_CARD)
     server.shutdown()
+
+
+LINKS_CARD = ROOT / "target/test-links-card.img"
+
+
+def reader():
+    """scripts/links_app.rs as an app of others."""
+    (OTHERS).mkdir(exist_ok=True)
+    before = (ROOT / "examples/hello-app/src/main.rs").read_text()
+    return app_of_others("reader", (before, (ROOT / "scripts/links_app.rs").read_text()), text=(("title: Hello", "title: Reader"), ("author: Somebody", "author: Somebody else\nuses: give colours\nopens: http https")))
+
+
+def links(qmp_path, wait, port):
+    """An app gets the words behind its name and links, hands files to Beam, and none of that without a person."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    answered, ask = asker(wait, port)
+    until = until_of(answered)
+    do = doer(ask, until, "reader")
+    heard = lambda words: until("read|/reader/heard", f'Ok("{len(words)} \\"{words}\\"')
+    front = lambda: until("opened|", 'Ok("1 /open/Reader front')
+
+    def shell(line):
+        press(*typed(line), ENTER)
+        time.sleep(1)
+
+    until("remarks|/apps", 'Ok("')
+    # The first key only ends the start screen.
+    press("=2c")
+    time.sleep(2)
+    shell("reader hello you")
+    heard("hello you")
+    # It is open already: there is no second one, and it is in front again.
+    press("=2b+e3")
+    time.sleep(1)
+    shell("reader again")
+    heard("hello you|again")
+    front()
+    # And one that goes on from its state.
+    press("=2b+e3")
+    time.sleep(1)
+    shell("stop reader")
+    time.sleep(3)
+    ask("opened|", 'Ok("")')
+    shell("run reader third")
+    heard("hello you|again|third")
+    # A link: somebody says once who opens it.
+    press("=2b+e3")
+    time.sleep(1)
+    shell("open https://example.org/a")
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-links-who")
+    ask("read|/reader/heard", 'Ok("21 ')
+    press("=28")
+    heard("hello you|again|third|https://example.org/a")
+    press("=2b+e3")
+    time.sleep(1)
+    shell("open http://example.org/b")
+    heard("hello you|again|third|https://example.org/a|http://example.org/b")
+
+    # What it hands over goes nowhere without a yes.
+    until("opened|", 'Ok("')
+    do("save ./load/Example.d64 174848", "Save")
+    give = lambda what: ask(f"write|/reader/do|0|give {what}", 'Ok("done")')
+
+    def says(what):
+        until("read|/reader/says", f'Ok("{len(what)} \\"{what}\\"')
+        # And the app is in front again.
+        assert re.search(r"/open/Reader front", opened()), opened()
+
+    def opened():
+        ask("opened|", 'Ok("')
+        return wait.log().rpartition("WORLD opened| = ")[2].splitlines()[0]
+
+    def asked():
+        """The shell is in front and asks."""
+        end = time.monotonic() + 20
+        while True:
+            ask("guest|", 'Ok("')
+            if "frozen: true" in wait.log().rpartition("WORLD guest| = ")[2].splitlines()[0]:
+                break
+            assert time.monotonic() < end, "the shell doesn't come to the front"
+            time.sleep(0.2)
+        time.sleep(1.5)
+
+    give("./load/Example.d64 example.org")
+    asked()
+    screenshot(qmp_path, "qemu-links-give")
+    ask("entry|/games/c64/Example.d64", "Err(NotFound")
+    press("=4f", "@0.2", "=28")
+    says("given /games/c64/Example.d64 false")
+    ask("entry|/games/c64/Example.d64", "Ok(")
+    do("list ./load", "Tune.xm=" + str((ROOT / "crates/intro/src/digital-rendezvous.xm").stat().st_size) + " unknown.qqq=3")
+    # The same once more, and the other one stays.
+    do("save ./load/Example.d64 1000", "Save")
+    give('./load/Example.d64 a_"b')
+    asked()
+    press("=4f", "@0.2", "=28", "@1.5")
+    screenshot(qmp_path, "qemu-links-there")
+    press("=4f", "@0.2", "=28")
+    says("the person said no")
+    # Whoever asks at once again isn't heard, also not after a new start.
+    give("./load/Example.d64 x")
+    until("read|/reader/says", 'Ok("')
+    until("read|/reader/says", 'Ok("36 \\"the last one wasn\'t wanted: wait')
+    time.sleep(10)
+    # No is no.
+    give("./load/Example.d64 x")
+    asked()
+    press("=4f", "@0.2", "=4f", "@0.2", "=28")
+    says("the person said no")
+    time.sleep(10)
+    # Files that nobody can hand over.
+    for what in ("../caller/x", "./../caller/x", "/config.txt", "Tune.xm", ".", "./load/TUNE~1.XM"):
+        do(f"give {what} x", "only files of its own folder can be handed over" if not what.startswith("./load") else "no such file")
+    do("give ./load x", "no such file")
+    do("give ./none x", "not found")
+    give("./load/unknown.qqq x")
+    asked()
+    press("=28")
+    says("Beam doesn't know what to do with unknown.qqq")
+    time.sleep(10)
+    # Yes, and start it: the app hears it when it is back.
+    give("./load/Example.d64 example.org")
+    asked()
+    press("=28", "@1.5", "=28")
+    end = time.monotonic() + 40
+    while "/open/Example front" not in opened():
+        assert time.monotonic() < end, opened()
+        time.sleep(0.5)
+    ask("entry|/games/c64/Example.d64", "Ok(")
+    shut = re.search(r"(\d+) /open/Reader", opened())
+    ask(f"bring|{shut[1]}", 'Ok("done")')
+    says("given /games/c64/Example.d64 true")
+    do("list ./load", "Tune.xm=" + str((ROOT / "crates/intro/src/digital-rendezvous.xm").stat().st_size) + " unknown.qqq=3")
+    ask("write|/reader/do|0|knows", 'Ok("done")')
+    until("read|/reader/says", 'Ok("')
+    time.sleep(0.5)
+    ask("read|/reader/says", 'Ok("')
+    knows = wait.log().rpartition("WORLD read|/reader/says = ")[2].splitlines()[0]
+    assert "knows " in knows, knows
+    ask("write|/reader/do|0|colours", 'Ok("done")')
+    until("read|/reader/says", 'Ok("')
+    time.sleep(1)
+    screenshot(qmp_path, "qemu-links-colours")
+    time.sleep(3)
+    quiet(answered)
+
+
+def test_links():
+    fill_states(LINKS_CARD)
+    add_commands(LINKS_CARD)
+    card = f"{LINKS_CARD}@@1048576"
+    with tempfile.TemporaryDirectory() as tmp:
+        (apps := pathlib.Path(tmp, "apps")).mkdir()
+        shutil.copy(reader(), apps)
+        (load := pathlib.Path(tmp, "home/apps/reader/load")).mkdir(parents=True)
+        shutil.copy(ROOT / "crates/intro/src/digital-rendezvous.xm", load / "Tune.xm")
+        (load / "unknown.qqq").write_text("abc")
+        subprocess.run(["mcopy", "-s", "-D", "s", "-i", card, apps, pathlib.Path(tmp, "home"), "::"], check=True)
+    log = run("links", "systems", "ready", links, ("-drive", f"if=sd,format=raw,file={LINKS_CARD}"))
+    assert "PANIC" not in log and "EXCEPTION" not in log and "not written" not in log
+    check_card(LINKS_CARD)
+    kept = subprocess.run(["mtype", "-i", card, "::system/permissions"], stdout=subprocess.PIPE, check=True).stdout
+    assert b"open https reader" in kept and b"open http reader" in kept, kept
 
 
 HOSTILE_CARD = ROOT / "target/test-hostile-card.img"
@@ -8794,13 +9093,13 @@ def test_tools():
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     subprocess.run(["cargo", "build", "--quiet", "--release", "--locked", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
-    tool = ROOT / "target/release/beam-app"
-    subprocess.run([tool, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", folder / "trial"], check=True)
+    tool = (ROOT / "target/release/flyback", "app")
+    subprocess.run([*tool, "cc", ROOT / "crates/tool/tests/trial.c", "-lm", "-o", folder / "trial"], check=True)
     for name, source in (("life", "life"), ("hello", "hello-rust")):
-        subprocess.run([tool, "build", ROOT / "examples" / source, "--out", folder / name], env={**os.environ, "CARGO_TARGET_DIR": str(folder / "rust")}, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([*tool, "build", ROOT / "examples" / source, "--out", folder / name], env={**os.environ, "CARGO_TARGET_DIR": str(folder / "rust")}, check=True, stdout=subprocess.DEVNULL)
     if GNU:
         # Another C library asks for other things.
-        subprocess.run([tool, "cc", ROOT / "examples/life/life.c", "-lcurses", "-o", folder / "lifegnu"], env={**os.environ, "BEAM_CC": "aarch64-linux-gnu-gcc"}, check=True)
+        subprocess.run([*tool, "cc", ROOT / "examples/life/life.c", "-lcurses", "-o", folder / "lifegnu"], env={**os.environ, "FLYBACK_CC": "aarch64-linux-gnu-gcc"}, check=True)
     (folder / "short").write_bytes((folder / "trial").read_bytes()[:5000])
     make_card(TOOLS_CARD)
     add_commands(TOOLS_CARD)
@@ -9888,7 +10187,7 @@ def test_output():
 def make_key(name):
     for file in (f"{name}.key", f"{name}.pub"):
         (ROOT / "target" / file).unlink(missing_ok=True)
-    subprocess.run([ROOT / "target/release/beam-update", "keygen", ROOT / f"target/{name}.key", ROOT / f"target/{name}.pub"],
+    subprocess.run([ROOT / "target/release/flyback", "update", "keygen", ROOT / f"target/{name}.key", ROOT / f"target/{name}.pub"],
                    check=True)
 
 
@@ -9920,8 +10219,8 @@ def test_modes():
 
 def test_crash_restarts():
     """Without a loader on the UART the device restarts after 10 s, and the log tells why."""
-    log = run("restart after a crash", "fault", "far ", lambda _, wait, port: wait("luneo-beam 0.2.0", count=2, timeout=14))
-    assert log.count("luneo-beam 0.2.0") == 2, "no restart after a crash"
+    log = run("restart after a crash", "fault", "far ", lambda _, wait, port: wait("luneo-beam 0.3.0", count=2, timeout=14))
+    assert log.count("luneo-beam 0.3.0") == 2, "no restart after a crash"
 
 
 def test_fault():
@@ -9951,7 +10250,7 @@ def test_home():
     assert "PANIC" not in log and "EXCEPTION" not in log
 
 
-TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_joysticks, test_pads, test_app_files, test_others, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
+TESTS = (test_updates, installs, test_bring, test_left, test_pictures, test_modes, test_crash_restarts, test_fault, test_menu, test_slow_settings, test_kept, test_newest, test_system, test_autoexec, test_tidy, test_clock, test_output, test_games, test_play, test_off, test_states, test_rewind, test_forward, test_ahead, test_saved_cut, test_world, test_faults, test_post, test_sticks, test_seat, test_bootdisk, test_one_disk, test_two_parts, test_net, test_address, test_classics, test_nas, test_call, test_modems, test_systems, test_told, test_overlay, test_harddisk, test_grow, test_stick_disk, test_housed, test_viewer, test_nes, test_neogeo, test_vectrex, test_zips, test_ringlet, test_pull, test_buttons, test_held, test_joysticks, test_pads, test_app_files, test_others, test_links, test_https, test_weather, test_radio, test_player, test_apps, test_game_modes, test_interlace, test_crashes, test_hostile, test_whole, test_switching, test_open, test_shell, test_story, test_files, test_aside, test_ssh, test_tools, test_mcp, test_record, test_broken_card, test_late_card, test_slow_text, test_saver, test_keyboard, test_remote, test_versions, test_card_key, test_home)
 NAMES = [test.__name__.removeprefix("test_") for test in TESTS]
 if unknown := [name for name in sys.argv[1:] if name not in NAMES]:
     sys.exit(f"no test {', '.join(unknown)}; there are {', '.join(NAMES)}")
@@ -9959,7 +10258,7 @@ if forgotten := [name for name, value in list(globals().items()) if name.startsw
     sys.exit(f"not in TESTS: {', '.join(forgotten)}")
 
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-emu-check", "--example", "image", "--example", "player", "--example", "neogeo"], cwd=ROOT, check=True)
-subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-mcp", "--package", "luneo-beam-video", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
+subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-tool", "--package", "luneo-beam-proto", "--package", "luneo-beam-update",
                 "--bins", "--example", "send", "--example", "sign_app", "--target-dir", "target"], cwd=ROOT, check=True)
 subprocess.run(["cargo", "build", "--quiet", "--release", "--package", "luneo-beam-term", "--example", "render", "--target-dir", "target"], cwd=ROOT, check=True)
 make_key("other")
@@ -9969,7 +10268,7 @@ KERNELS = {"normal": "receive", "card": "qemu-card", "short-trial": "qemu-card,s
 # What single tests need, if it isn't all: building takes longer than most of them.
 NEEDS = {name: {"keys"} for name in ("autoexec", "tidy", "ssh", "tools", "shell", "story", "files", "aside", "world", "faults", "play", "off", "states", "rewind", "forward", "ahead", "saved_cut", "menu", "slow_settings", "broken_card", "late_card", "slow_text", "saver", "keyboard", "modes", "nas", "net", "address", "classics", "newest", "kept", "system")}
 NEEDS |= {name: {"keys"} for name in ("games", "remote", "bring", "left")}
-NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record")}
+NEEDS |= {name: {"systems"} for name in ("nes", "neogeo", "vectrex", "harddisk", "open", "crashes", "hostile", "whole", "switching", "systems", "told", "game_modes", "interlace", "pull", "buttons", "held", "joysticks", "pads", "modems", "app_files", "others", "viewer", "ringlet", "player", "weather", "radio", "apps", "https", "mcp", "record", "links")}
 NEEDS |= {name: {"normal", "card"} for name in ("updates",)}
 NEEDS |= {"installs": {"card", "short-trial"}, "clock": {"keys", "short-trial"}}
 NEEDS |= {"output": {"keys"}}
@@ -9981,7 +10280,7 @@ wanted = set().union(*(NEEDS.get(name, KERNELS) for name in sys.argv[1:] or [""]
 if not sys.argv[1:] or {"viewer", "player", "neogeo", "app_files", "housed", "bring", "joysticks", "modems", "pull", "weather", "radio", "https", "ssh", "others"} & set(sys.argv[1:]):
     for which in ([], ["probe"]):
         subprocess.run([ROOT / "scripts/apps.sh", *which], check=True, stdout=subprocess.DEVNULL)
-elif {"autoexec", "classics", "story", "aside", "tools"} & set(sys.argv[1:]):
+elif {"autoexec", "classics", "story", "aside", "tools", "links"} & set(sys.argv[1:]):
     subprocess.run([ROOT / "scripts/apps.sh", "commands"], check=True, stdout=subprocess.DEVNULL)
 if sys.argv[1:]:
     subprocess.run([ROOT / "scripts/apps.sh", *LEFT], check=True, stdout=subprocess.DEVNULL)

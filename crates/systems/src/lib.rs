@@ -798,6 +798,23 @@ impl System {
         }
     }
 
+    /// An app that gets the words that somebody types behind its name.
+    pub fn takes_words(self) -> bool {
+        self.other().is_some_and(|o| o.words)
+    }
+
+    /// Schemes of links that it says it can open.
+    pub fn opens(self) -> &'static [&'static str] {
+        self.other().map_or(&[], |o| o.opens)
+    }
+
+    /// The endings of files whose place is known without a question, whatever is in them, with small letters: only one of Beam's own can load them.
+    pub fn sure_endings() -> alloc::vec::Vec<alloc::string::String> {
+        let all = || System::ALL.iter().flat_map(|s| s.endings()).map(|e| e.name);
+        let is_sure = |ending: &&str| all().filter(|e| e == ending).count() == 1 && !OF_ANYTHING.iter().any(|a| a.eq_ignore_ascii_case(ending));
+        all().filter(is_sure).filter(|e| *e != "ZIP").map(str::to_lowercase).chain(["zip".into()]).collect()
+    }
+
     /// Whether there may be a modem at its serial port, which dials for the game.
     pub fn has_modem(self) -> bool {
         self.options().iter().any(|o| o.name == MODEM)

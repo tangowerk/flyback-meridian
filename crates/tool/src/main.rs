@@ -1,411 +1,115 @@
-//! Updates for luneo-beam receivers.
+//! `flyback`, the program for a PC beside Beam: the first word says what it does, and what follows belongs to that word.
 //!
-//! beam-update keygen KEYFILE [PUBFILE]              new key pair; without PUBFILE the public key is printed
-//! beam-update run|install --key KEYFILE ADDRESS[:PORT] [--kernel target/kernel8.img] [--config FILE]
-//!             [--start MODE] [--no-wait] [--apps DIR | --no-apps]
-//! beam-update pack --key KEYFILE FILE [--kernel ...] [--config FILE] [--start MODE] | --app NAME.app
-//!                                                   signs an update, or an app, for `send` and writes it to FILE
-//! beam-update send FILE ... ADDRESS[:PORT] [--no-wait] [--no-apps]
-//!                                                   installs updates and apps that somebody else has signed
-//! beam-update apps                                  names of the apps that aren't in the kernel
-//! beam-update status ADDRESS[:PORT]                 how the receiver was started, and the build on its card
-//! beam-update log ADDRESS[:PORT]                    the receiver's log, also of the start before (after a crash)
-//!
-//! `run` starts the kernel until the next boot. `install` writes it to the card, restarts the receiver and waits until
-//! the new kernel has made itself permanent; if that one doesn't work, the old one comes back.
-//! The apps that aren't in the kernel go with it, and those that the receiver has as files already: from target/apps if there is one (scripts/apps.sh),
-//! or from DIR. They come before the kernel. A receiver that is too old for that gets them after it. If an app that isn't in the kernel neither goes
-//! along nor is on the card, the kernel stays here, too: the one before may have had it. With `--no-apps` it goes nevertheless.
-//! With `--start` the receiver shows this mode after power on from then on, e.g. 576i50 for SCART or 480p60 for HDMI.
+//! Until 0.2.0 each of these words was a program of its own, called `beam-` and the word. Scripts and settings of people name those: through a link, or
+//! as a copy that is called so, this one is still what they were, to the letter.
 
-use luneo_beam_app::{App, ENDING, Head};
-use luneo_beam_proto::{Mode, PORT};
-use luneo_beam_systems::System;
-use luneo_beam_update::{APPS_REQUEST, Action, LOG_REQUEST, MAX_KERNEL, SigningKey, Update};
-use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
-use std::os::unix::fs::OpenOptionsExt;
+mod app;
+mod update;
+
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::process::exit;
+use std::sync::OnceLock;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const HELP: &str = "usage: {me} WORD ...
+
+The program for a PC beside Beam. The word says what it does:
+
+  update   brings new versions and apps, and tells what the device has to say
+  app      makes apps, and programs for the shell: from an empty folder to the
+           file
+  mcp      lets an AI see and control the device
+  record   makes videos of what the device shows and plays
+
+`{me} help WORD` tells more, `{me} --version` which release it is of.";
+
+struct Word {
+    name: &'static str,
+    help: &'static str,
+    /// Returns what the program ends with.
+    run: fn(Vec<OsString>) -> i32,
+}
+
+const WORDS: [Word; 4] = [
+    Word { name: "update", help: update::HELP, run: update::main },
+    Word { name: "app", help: app::HELP, run: app::main },
+    Word { name: "mcp", help: luneo_beam_mcp::server::USAGE, run: |args| luneo_beam_mcp::server::main(me(), texts(args)) },
+    Word { name: "record", help: luneo_beam_video::USAGE, run: |args| luneo_beam_video::main(me(), texts(args)) },
+];
+
+static ME: OnceLock<String> = OnceLock::new();
+
+/// How it was called: `flyback update`, or the name of a link. Whoever reads that can type it again.
+fn me() -> &'static str {
+    ME.get().map_or("flyback", String::as_str)
+}
+
+fn word(name: &OsStr) -> Option<&'static Word> {
+    WORDS.iter().find(|w| name == w.name)
+}
+
+fn tell(help: &str, me: &str) -> ! {
+    println!("{}", help.replace("{me}", me));
+    exit(0)
+}
 
 fn main() {
-    if let Err(e) = run() {
-        eprintln!("beam-update: {e}");
-        std::process::exit(1);
+    let mut args = std::env::args_os();
+    let program = args.next().unwrap_or_default();
+    let program = Path::new(&program).file_name().map_or("flyback".into(), OsStr::to_string_lossy).into_owned();
+    let mut args: Vec<OsString> = args.collect();
+    let is_help = |a: &OsString| ["help", "-h", "--help"].iter().any(|h| a == h);
+
+    let old = program.strip_prefix("beam-").and_then(|w| word(w.as_ref()));
+    if let Some(word) = old {
+        let _ = ME.set(program);
+        exit((word.run)(args));
     }
-}
-
-fn run() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["keygen", key] => keygen(key, None),
-        ["keygen", key, public] => keygen(key, Some(public)),
-        ["run", ..] => send(Action::Run, &args[1..]),
-        ["install", ..] => send(Action::Install, &args[1..]),
-        ["pack", ..] => pack(&args[1..]),
-        ["send", ref words @ ..] if words.iter().filter(|w| !w.starts_with("--")).count() > 1 => send_files(words),
-        ["apps"] => {
-            shipped().for_each(|a| println!("{a}"));
-            Ok(())
-        }
-        ["status", address] => {
-            println!("{}", exchange(&with_port(address), &[])?);
-            Ok(())
-        }
-        ["log", address] => {
-            print!("{}", log(&with_port(address))?);
-            Ok(())
-        }
-        _ => Err("usage: beam-update keygen KEYFILE [PUBFILE] | status ADDRESS | log ADDRESS | run|install --key KEYFILE ADDRESS [--kernel FILE] \
-                  [--config FILE] [--start MODE] [--no-wait] [--apps DIR | --no-apps] | pack --key KEYFILE FILE [...] | send FILE ... ADDRESS [--no-wait] [--no-apps] | apps"
-            .into()),
+    if let Some(word) = program.strip_prefix("flyback-").and_then(|w| word(w.as_ref())) {
+        let _ = ME.set(program);
+        go(word, args);
     }
-}
-
-fn keygen(path: &str, public: Option<&str>) -> Result<()> {
-    let mut seed = [0; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut seed)?;
-    // Never replaces a key: receivers that know the old one could not be updated any more.
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
-    writeln!(file, "{}", hex(&seed))?;
-    let text = hex(SigningKey::from_bytes(&seed).verifying_key().as_bytes());
-    match public {
-        Some(public) => std::fs::write(public, text + "\n")?,
-        None => println!("{text}"),
+    if args.first().is_none_or(is_help) {
+        match args.get(1).and_then(|w| word(w)) {
+            Some(word) => tell(word.help, &format!("{program} {}", word.name)),
+            None if args.len() < 2 => tell(HELP, &program),
+            None => args.remove(0),
+        };
     }
-    Ok(())
-}
-
-/// A signed package, its build, and what else was said.
-struct Made {
-    package: Vec<u8>,
-    build: u64,
-    /// The argument without a name: an address or a file.
-    target: String,
-    wait: bool,
-    for_qemu: bool,
-    apps: Vec<Packed>,
-    /// Whoever says `--no-apps` knows it.
-    without: bool,
-}
-
-/// An app in a package of its own.
-struct Packed {
-    name: String,
-    package: Vec<u8>,
-}
-
-/// Demos in folders of their own, built with beam-app as those of anybody else.
-const DEMOS: [&str; 1] = ["badapple"];
-
-/// The apps that aren't in the kernel, but that it can't do without, and its helpers.
-fn needed() -> impl Iterator<Item = &'static str> {
-    System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(luneo_beam_app::HELPERS)
-}
-
-/// What comes with a kernel: these and the demos.
-fn shipped() -> impl Iterator<Item = &'static str> {
-    needed().chain(DEMOS)
-}
-
-fn send(action: Action, args: &[String]) -> Result<()> {
-    let made = make(action, args, action == Action::Install)?;
-    let address = with_port(&made.target);
-    // Kernels from before 2026-12-30 don't refuse it themselves.
-    if made.for_qemu && !["127.", "localhost", "[::1]"].iter().any(|here| address.starts_with(here)) {
-        return Err("this kernel is built for QEMU: on a Pi it finds no card. scripts/build.sh makes one for the Pi".into());
+    if ["--version", "-V"].iter().any(|v| args[0] == *v) {
+        println!("flyback {}", env!("CARGO_PKG_VERSION"));
+        return;
     }
-    if action == Action::Run {
-        println!("{}", exchange(&address, &made.package)?);
-        return Ok(());
-    }
-    // What the kernel has itself only goes to a receiver that has it as a file.
-    deliver(&address, made.apps, Some((&made.package, made.build)), made.wait, made.without, |name, there| shipped().any(|s| s == name) || there.iter().any(|t| t == name))
-}
-
-/// The apps that are `wanted`, by their names and those that are there, and the kernel with its build. `without`: also if apps are missing then.
-fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, wait: bool, without: bool, wanted: impl Fn(&str, &[String]) -> bool) -> Result<()> {
-    let there = there(address)?;
-    if let Some(there) = there.as_deref().filter(|_| kernel.is_some()) {
-        no_trap(there.iter().chain(apps.iter().map(|a| &a.name)), without)?;
-    }
-    // Those that are on the card then.
-    let mut bring = |there: &[String]| {
-        let mut all = there.to_vec();
-        apps.retain(|a| wanted(&a.name, there));
-        for a in apps.drain(..) {
-            // One that is there already will do, and the receiver says what is missing.
-            match exchange(address, &a.package) {
-                Ok(answer) => {
-                    println!("{answer}");
-                    all.push(a.name);
-                }
-                Err(e) => eprintln!("{} is left out: {e}", a.name),
-            }
-        }
-        all
+    let first = args.remove(0);
+    let Some(word) = word(&first) else {
+        eprintln!("{program}: there is no word {first:?}: it is one of {}. {program} help tells more", WORDS.map(|w| w.name).join(", "));
+        exit(2);
     };
-    if let Some(there) = &there {
-        let all = bring(there);
-        if kernel.is_some() {
-            no_trap(all.iter(), without)?;
-        }
+    let _ = ME.set(format!("{program} {}", word.name));
+    go(word, args)
+}
+
+/// What the old names don't have: help for whoever asks for it. The compiler gets all of its words, as a `configure` asks it for `--help`, too.
+fn go(word: &Word, args: Vec<OsString>) -> ! {
+    let is_compiler = word.name == "app" && args.first().is_some_and(|a| a == "cc");
+    if !is_compiler && (args.first().is_some_and(|a| a == "-h") || args == ["help"] || args.iter().any(|a| a == "--help")) {
+        tell(word.help, me());
     }
-    let Some((package, build)) = kernel else {
-        return if there.is_some() { Ok(()) } else { Err("the receiver is too old to take apps: copy them into /apps on its card".into()) };
+    exit((word.run)(args))
+}
+
+/// For all but the compiler, whose files may be called as they like.
+fn texts(args: Vec<OsString>) -> Vec<String> {
+    let text = |a: OsString| {
+        a.into_string().unwrap_or_else(|a| {
+            eprintln!("{}: {a:?} isn't UTF-8", me());
+            exit(2)
+        })
     };
-    println!("{}", exchange(address, package)?);
-    // The new kernel may take them, and on trial already: one that misses what the old one had in itself doesn't stay.
-    let mut brought = there.is_some();
-    if wait {
-        wait_for(address, build, || {
-            if !brought && let Ok(Some(there)) = self::there(address) {
-                bring(&there);
-                brought = true;
-            }
-        })?;
-    }
-    if !brought {
-        match if wait { self::there(address)? } else { None } {
-            Some(there) => {
-                bring(&there);
-            }
-            None => println!("no apps were sent, the receiver was too old for that: send them again once the new kernel runs, or copy them into /apps on its card"),
-        }
-    }
-    Ok(())
+    args.into_iter().map(text).collect()
 }
 
-/// The new kernel has no such app itself, the one that runs now may have it: whoever updates must not lose it without a word. A demo that has no room
-/// keeps nobody from an update.
-fn no_trap<'a>(there: impl Iterator<Item = &'a String> + Clone, without: bool) -> Result<()> {
-    let mut missing: Vec<&str> = needed().filter(|s| !there.clone().any(|t| t == s)).collect();
-    missing.sort();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    let missing = missing.join(", ");
-    if without {
-        eprintln!("not in the new kernel and not on the card: {missing}. They won't run until somebody copies their files into /apps");
-        return Ok(());
-    }
-    Err(format!("the kernel wasn't sent, these apps aren't in it and would be missing: {missing}. scripts/apps.sh makes them, a release has them as NAME.app.update. --no-apps does without").into())
-}
-
-/// The apps that are on the receiver's card. `None`: it is too old to say so.
-fn there(address: &str) -> Result<Option<Vec<String>>> {
-    match request(address, APPS_REQUEST, &[], 20) {
-        Ok(answer) => {
-            let (free, apps) = luneo_beam_update::apps(&answer).ok_or_else(|| format!("the receiver says: {answer}"))?;
-            let apps: Vec<String> = apps.map(String::from).collect();
-            println!("{} KB free on the card{}{}", free >> 10, if apps.is_empty() { "" } else { ", with the apps " }, apps.join(", "));
-            Ok(Some(apps))
-        }
-        Err(e) if e.to_string() == "receiver: ERROR too large" => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
-fn pack(args: &[String]) -> Result<()> {
-    let words: Vec<&str> = args.iter().map(String::as_str).collect();
-    if let ["--key", key, file, "--app", app] | ["--key", key, "--app", app, file] | ["--app", app, "--key", key, file] = words[..] {
-        let packed = pack_app(&read_key(key)?, Path::new(app))?;
-        std::fs::write(file, &packed.package).map_err(|e| format!("{file}: {e}"))?;
-        println!("{file}: {}, {} bytes", packed.name, packed.package.len());
-        return Ok(());
-    }
-    let made = make(Action::Install, args, false)?;
-    std::fs::write(&made.target, &made.package).map_err(|e| format!("{}: {e}", made.target))?;
-    println!("{}: build {}, {} bytes", made.target, made.build, made.package.len());
-    Ok(())
-}
-
-/// The file of an app, `neogeo.app` for example. One for another Beam than this tool's isn't what anybody wants to send.
-fn pack_app(key: &SigningKey, path: &Path) -> Result<Packed> {
-    let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_ascii_lowercase();
-    let wrong = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
-    if !luneo_beam_update::is_app(name.as_bytes()) {
-        return Err(wrong(&"no name for an app").into());
-    }
-    let file = std::fs::read(path).map_err(|e| wrong(&e))?;
-    App::read(&file).map_err(|e| wrong(&e))?;
-    let build = Head::read(&file).map_err(|e| wrong(&e))?.build;
-    let package = sign(key, &Update { action: Action::App, build, start: None, kernel: &file, config: name.as_bytes() })?;
-    Ok(Packed { name, package })
-}
-
-fn sign(key: &SigningKey, update: &Update) -> Result<Vec<u8>> {
-    let mut package = vec![0; update.package_len()];
-    update.write(key, &mut package);
-    Update::open(&package, &key.verifying_key()).map_err(|e| format!("the receiver would refuse this: {e:?}"))?;
-    Ok(package)
-}
-
-fn send_files(words: &[&str]) -> Result<()> {
-    let (flags, names): (Vec<&str>, Vec<&str>) = words.iter().partition(|w| w.starts_with("--"));
-    if let Some(flag) = flags.iter().find(|f| !["--no-wait", "--no-apps"].contains(f)) {
-        return Err(format!("unknown argument {flag}").into());
-    }
-    let (wait, without) = (!flags.contains(&"--no-wait"), flags.contains(&"--no-apps"));
-    let (address, files) = names.split_last().ok_or("needs an address")?;
-    let (mut apps, mut kernel) = (Vec::new(), None);
-    for file in files {
-        let package = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-        let build = luneo_beam_update::build(&package).ok_or_else(|| format!("{file} is no update"))?;
-        if let Some(name) = luneo_beam_update::app(&package).map(String::from) {
-            apps.push(Packed { name, package });
-        } else if kernel.replace((package, build)).is_some() {
-            return Err("only one kernel at a time".into());
-        }
-    }
-    let kernel = kernel.as_ref().map(|(package, build)| (&package[..], *build));
-    let address = with_port(address);
-    deliver(&address, apps, kernel, wait, without, |_, _| true)
-}
-
-/// `apps`: they go with it, if nobody says anything else.
-fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
-    let (mut address, mut key, mut config) = (None, None, None);
-    let (mut wait, mut start, mut without) = (true, None, false);
-    // Without a word about them: those of scripts/apps.sh, if it was run.
-    let mut folder = Some("target/apps".to_string()).filter(|d| apps && Path::new(d).is_dir());
-    let mut kernel = "target/kernel8.img".to_string();
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        let mut value = || args.next().cloned().ok_or(format!("{arg} needs a value"));
-        match arg.as_str() {
-            "--key" => key = Some(value()?),
-            "--kernel" => kernel = value()?,
-            "--config" => config = Some(value()?),
-            "--start" if action == Action::Install => {
-                let name = value()?;
-                let number = Mode::PRESETS.iter().position(|(n, _)| *n == name);
-                let names = || Mode::PRESETS.map(|(n, _)| n).join(", ");
-                start = Some(number.ok_or_else(|| format!("no mode {name}, there are {}", names()))? as u8);
-            }
-            "--no-wait" => wait = false,
-            "--apps" if apps => folder = Some(value()?),
-            "--no-apps" => (folder, without) = (None, true),
-            _ if address.is_none() && !arg.starts_with('-') => address = Some(arg.clone()),
-            _ => return Err(format!("unknown argument {arg}").into()),
-        }
-    }
-    let target = address.ok_or("needs an address, or a file for pack")?;
-    let key = read_key(&key.ok_or("needs --key")?)?;
-    let kernel = std::fs::read(&kernel).map_err(|e| format!("{kernel}: {e}"))?;
-    let config = config.map(std::fs::read).transpose()?.unwrap_or_default();
-    let build = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let package = sign(&key, &Update { action, build, start, kernel: &kernel, config: &config })?;
-    let mut apps = Vec::new();
-    for file in folder.map(std::fs::read_dir).transpose()?.into_iter().flatten() {
-        let path = file?.path();
-        if path.extension().is_some_and(|e| e == ENDING) {
-            // Such an app has much data of its own.
-            let len = std::fs::metadata(&path)?.len();
-            if len > MAX_KERNEL as u64 {
-                eprintln!("{} is left out, {} MB are too much for an update: copy it into /apps on the card, or on the disk with Beam's files", path.display(), len >> 20);
-                continue;
-            }
-            apps.push(pack_app(&key, &path).map_err(|e| format!("{e}. scripts/apps.sh makes them anew, --no-apps leaves them out"))?);
-        }
-    }
-    apps.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(Made { package, build, target, wait, for_qemu: luneo_beam_update::is_for_qemu(&kernel), apps, without })
-}
-
-/// Until the receiver runs this build for good, or an old one again.
-fn wait_for(address: &str, build: u64, mut on_trial: impl FnMut()) -> Result<()> {
-    let mut end = Instant::now() + Duration::from_secs(120);
-    let mut last = String::new();
-    while Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(500));
-        // No answer while it restarts.
-        let Ok(state) = exchange(address, &[]) else { continue };
-        if state == format!("OK confirmed build {build}") {
-            println!("build {build} works and is permanent now");
-            return Ok(());
-        }
-        // Before the restart the answer is the same as when the old kernel is back, so only `card` counts.
-        if state.starts_with("OK card ") && !last.is_empty() {
-            return Err(format!("the new kernel did not stay, the old one is back ({state}). beam-update log {address} says why").into());
-        }
-        if state.starts_with("OK trial ") {
-            let begun = Instant::now();
-            on_trial();
-            end += begun.elapsed();
-        }
-        last = state;
-    }
-    Err(format!("no kernel became permanent, last answer: {last:?}").into())
-}
-
-fn with_port(address: &str) -> String {
-    if address.contains(':') { address.into() } else { format!("{address}:{PORT}") }
-}
-
-/// Sends a package, or nothing to ask for the state, and returns the answer.
-fn exchange(address: &str, package: &[u8]) -> Result<String> {
-    request(address, package.len() as u32, package, if package.is_empty() { 3 } else { 120 })
-}
-
-/// `seconds`: how long it may take to answer. A receiver has one connection at a time: right after the last one it refuses the next.
-fn request(address: &str, length: u32, package: &[u8], seconds: u64) -> Result<String> {
-    use std::io::ErrorKind::{BrokenPipe, ConnectionRefused, ConnectionReset};
-    let mut tries = 10;
-    loop {
-        let answer = ask(address, length, package, seconds);
-        tries -= 1;
-        // Nothing was answered, so nothing was done.
-        match answer {
-            Err(e) if tries > 0 && e.downcast_ref::<std::io::Error>().is_some_and(|e| [BrokenPipe, ConnectionRefused, ConnectionReset].contains(&e.kind())) => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            answer => return answer,
-        }
-    }
-}
-
-fn ask(address: &str, length: u32, package: &[u8], seconds: u64) -> Result<String> {
-    let to = address.to_socket_addrs()?.next().ok_or("unknown address")?;
-    let mut stream = TcpStream::connect_timeout(&to, Duration::from_secs(3))?;
-    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_read_timeout(Some(Duration::from_secs(seconds)))?;
-    stream.write_all(&length.to_le_bytes())?;
-    stream.write_all(package)?;
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer)?;
-    if !answer.starts_with("OK") {
-        let why = if answer.trim() == "ERROR wrong signature" { ": this update isn't signed with the key in update.pub on its card" } else { "" };
-        return Err(format!("receiver: {}{why}", answer.trim()).into());
-    }
-    Ok(answer.trim().into())
-}
-
-fn log(address: &str) -> Result<String> {
-    let to = address.to_socket_addrs()?.next().ok_or("unknown address")?;
-    let mut stream = TcpStream::connect_timeout(&to, Duration::from_secs(3))?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    stream.write_all(&LOG_REQUEST.to_le_bytes())?;
-    let mut text = Vec::new();
-    stream.read_to_end(&mut text)?;
-    Ok(String::from_utf8_lossy(&text).into())
-}
-
-fn read_key(path: &str) -> Result<SigningKey> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let text = text.trim().as_bytes();
-    let mut seed = [0; 32];
-    if text.len() != 64 {
-        return Err("not a key file".into());
-    }
-    for (to, pair) in seed.iter_mut().zip(text.chunks(2)) {
-        *to = u8::from_str_radix(std::str::from_utf8(pair)?, 16)?;
-    }
-    Ok(SigningKey::from_bytes(&seed))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+/// A variable of the environment and its name: `FLYBACK_` and this, or `BEAM_` and this as before 0.3.0.
+fn variable(name: &str) -> Option<(String, String)> {
+    ["FLYBACK_", "BEAM_"].iter().map(|of| format!("{of}{name}")).find_map(|n| std::env::var(&n).ok().map(|value| (n, value)))
 }

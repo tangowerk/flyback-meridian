@@ -1,11 +1,12 @@
-# luneo-beam
+# Flyback Meridian
 
-**A high-performance, CRT-native, AI-enabled bare-metal OS with a progressive UX.**\
+**An operating system for the tube.**\
 One user, one app, every cycle.
 
-![The start screen: LUNEO BEAM over a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
+![The start screen: a picture tube with its three rays and the name FLYBACK MERIDIAN before a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
 
-**Beam** is an operating system of its own for a Raspberry Pi 4 and a tube. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files and the shell. The emulators are files beside it, each shut in its own memory.
+**Flyback Meridian**, short Flyback, is an operating system of its own for a Raspberry Pi 4 and a tube. Its name is the moment in which the tube's ray runs back to begin the next picture. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files and the shell. The emulators are files beside it, each shut in its own memory.
+Up to version 0.2.0 it was called Beam, or luneo-beam.
 It plays the games of a C64, an Amiga 500, a NES, a Neo Geo, a Vectrex, a Macintosh and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
 
 It is for people who still have a CRT TV set, or like a small computer that does one thing at a time: only what is in front runs, and it gets the whole machine. A display with HDMI works as well.
@@ -73,8 +74,8 @@ scp game.nes ADDRESS:/games/nes/
 | [Storage](docs/storage.md) | USB disks and sticks with FAT and exFAT, shares of a NAS or PC as folders, a start without an SD card |
 | [Network](docs/network.md) | SSH and SFTP from a PC and to others, BBS systems with the letters of a C64, an Amiga or a PC, [programs](docs/get.md) from the Internet Archive and other places |
 | [Controllers](docs/controller.md) | two players, each button as you like it, autofire; some without a cable |
-| [An AI at the keys](docs/mcp.md) | `beam-mcp`, an MCP server for your PC: Claude Code or another client sees the picture, presses keys and uses the shell. Any key at the TV set goes first |
-| [Videos](docs/record.md) | `beam-record` records on a PC what is on the screen, pixel by pixel and without a camera |
+| [An AI at the keys](docs/mcp.md) | `flyback mcp`, an MCP server for your PC: Claude Code or another client sees the picture, presses keys and uses the shell. Any key at the TV set goes first |
+| [Videos](docs/record.md) | `flyback record` records on a PC what is on the screen, pixel by pixel and without a camera |
 | [Pictures from a PC](docs/from-a-pc.md) | the TV set shows what a PC sends over the network. The device can do it, a sender for the PC is still to come |
 | [Updates](docs/updates.md) | over the network, signed. A new kernel starts on trial; if it doesn't work, the old one comes back |
 
@@ -82,7 +83,7 @@ Every game and app runs in a room of its own, guarded by the processor. One that
 
 ## How far it is
 
-**Early: version 0.1.** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. What to know before you begin:
+**Early: version 0.3.** It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. What to know before you begin:
 
 - No Wi-Fi.
 - https works, for `curl`, `wget`, the weather, the radio and other apps, with rustls and ring. [What it doesn't promise](docs/https.md#what-it-doesnt-promise).
@@ -91,7 +92,7 @@ Every game and app runs in a room of its own, guarded by the processor. One that
 - By Bluetooth an Xbox controller and Apple's keyboard, which is paired with a code, were tried. Others should work, too, also those with Low Energy, and mice; no real one was tried yet.
 - Of the controllers by cable or with a receiver few were tried with a real one: [the list](docs/controller.md#which-ones-work).
 - Neo Geo cartridges with encrypted chips don't run. The Vectrex has no 3D glasses. The PC has no joystick: a controller presses keys there.
-- The programs for the PC (`beam-update`, `beam-mcp`, `beam-record`) are for Linux only.
+- The program for the PC, `flyback`, is for Linux only.
 - Anybody in your network can read the device's log, and send a picture while it receives. [Use it at home](docs/network.md#safety).
 
 ## Build

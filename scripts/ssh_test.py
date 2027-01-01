@@ -22,6 +22,7 @@ import time
 import zlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+MCP = (ROOT / "target/debug/flyback", "mcp")
 VERBOSE = "-v" in sys.argv
 
 
@@ -135,10 +136,10 @@ class Terminal:
 
 
 class Mcp:
-    """An AI's client of beam-mcp, which goes to the device as this PC."""
+    """An AI's client of `flyback mcp`, which goes to the device as this PC."""
 
     def __init__(self, pc, program):
-        self.process = subprocess.Popen([program, *pc.options, pc.host], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.process = subprocess.Popen([*program, *pc.options, pc.host], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.count = 0
         hello = self.ask("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "test", "version": "1"})
         assert hello["serverInfo"]["name"] == "luneo-beam" and "status" in hello["instructions"], hello
@@ -172,7 +173,7 @@ class Mcp:
 
 
 def png(data):
-    """Of one without filters, as beam-mcp makes them."""
+    """Of one without filters, as `flyback mcp` makes them."""
     assert data.startswith(b"\x89PNG\r\n\x1a\n"), data[:8]
     at, packed = 8, b""
     while at < len(data):
@@ -209,7 +210,7 @@ def free_port():
 
 def main():
     subprocess.run(["cargo", "build", "--quiet", "-p", "luneo-beam-remote", "--example", "serve"], cwd=ROOT, check=True)
-    subprocess.run(["cargo", "build", "--quiet", "-p", "luneo-beam-mcp"], cwd=ROOT, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
     port = free_port()
     with tempfile.TemporaryDirectory() as folder:
         me, other = Pc(folder, "me", port), Pc(folder, "other", port)
@@ -346,7 +347,7 @@ def questions(me):
         assert me.says("echo free") == "free\n"
     a = Terminal(me)
     a.until(r"^/$")
-    mcp = Mcp(me, ROOT / "target/debug/beam-mcp")
+    mcp = Mcp(me, MCP)
     # Asked right away, or while the line waits behind the one that asks.
     for line, wait in (("rm -i /home/notes.txt", True), ("sleep 1; read -p 'Name: ' x", False)):
         a.type(f"clear; {line}\r")
@@ -370,8 +371,7 @@ def questions(me):
 
 def control(me, other):
     """The made-up screen of `serve` shows the line that is typed: 8 lines as bright as each letter."""
-    program = ROOT / "target/debug/beam-mcp"
-    mcp = Mcp(me, program)
+    mcp = Mcp(me, MCP)
     line = lambda: bytes(mcp.picture[2][y * 720 * 3] for y in range(0, 576, 16)).rstrip(b"\0").decode()
     assert "the shell" in mcp.call("status")
     text = "echo 'a|b' > ~/x{1}; öÄß @\\"
@@ -383,7 +383,7 @@ def control(me, other):
     mcp.call("press", keys=["ctrl+u"], look=True)
     assert line() == ""
     # Two at once: the second one hears why not.
-    second = Mcp(me, program)
+    second = Mcp(me, MCP)
     assert "Another program controls" in second.call("status", fails=True)
     # Its shell and files are free all the same.
     assert second.call("run", command="echo beside; exit 3") == "beside\n\n[exit status 3]"
@@ -411,7 +411,7 @@ def control(me, other):
     # No option for `ssh`: a word for the shell, which doesn't know it.
     assert "exit status" in mcp.call("run", command="-oProxyCommand=false")
     mcp.close()
-    stranger = Mcp(other, program)
+    stranger = Mcp(other, MCP)
     for tool, args in (("status", {}), ("run", {"command": "ls"}), ("screenshot", {})):
         words = stranger.call(tool, fails=True, **args)
         assert "isn't paired" in words, (tool, words)

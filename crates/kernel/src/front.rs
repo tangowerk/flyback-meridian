@@ -140,6 +140,7 @@ impl Front {
                 osd.tell(format_args!("Close what is open in the shell first"));
             }
         }
+        self.gifts(osd, now);
         for letter in osd.take_letters() {
             (self.started, self.used, self.intro) = (true, now, false);
             let usage = match letter {
@@ -296,6 +297,31 @@ impl Front {
         if now > self.logged + 60_000_000 {
             println!("shell: longest turn {} us, {} lines drawn; pull: {} us", core::mem::take(&mut self.longest), self.home.take_lines(), self.pull.take_longest());
             self.logged = now;
+        }
+    }
+
+    /// An app hands a file over: the shell comes to the front and asks. Afterwards the app is there again, unless the file was started or somebody went elsewhere.
+    fn gifts(&mut self, osd: &mut Osd, now: u64) {
+        if let Some(gift) = osd.take_gift() {
+            self.post.skip(&mut self.shell);
+            let path = gift.path.clone();
+            osd.beam.door.gift = Some(gift);
+            if self.shell.take_gift(&path) {
+                (self.started, self.used, self.intro) = (true, now, false);
+                osd.jump(None);
+            } else {
+                osd.beam.door.gift = None;
+                osd.tell(format_args!("Close what is open in the shell first"));
+            }
+        } else if osd.beam.door.gift.is_some() && !self.shell.is_at_work() {
+            // The line that was to ask is gone.
+            osd.beam.door.gift = None;
+        }
+        // Not before the last words of the command.
+        if !self.shell.is_at_work()
+            && let Some(id) = osd.take_giver()
+        {
+            osd.jump(Some(id));
         }
     }
 

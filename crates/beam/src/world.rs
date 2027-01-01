@@ -434,6 +434,10 @@ pub trait World {
     /// Starts a game or a state, or brings that game if it is open. The guest that is there stays open behind it. It fills the screen; the shell
     /// comes back when it is frozen or ends.
     fn start(&mut self, path: &str) -> Answer<()>;
+    /// The same for an app that takes words, by its path: one that is open already comes to the front and hears them there.
+    fn start_with(&mut self, _app: &str, _words: &str) -> Answer<()> {
+        Poll::Ready(Err(Fault::NoGuest))
+    }
     fn guest(&self) -> Option<Guest>;
     /// Only its folder.
     fn guest_at(&mut self) -> Option<String> {

@@ -12,13 +12,14 @@ mod sockets;
 
 use classics::{picture, screen, shows, until};
 use common::{Desk, Fake};
-use luneo_beam_home::{Fault, Ipv4Addr, Kind, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Way};
+use luneo_beam_home::{Fault, Gift, Given, Ipv4Addr, Kind, LineId, Link, Net, News, Reply, SocketAddrV4, Stage, Waiting, Way, World};
 use std::{collections::VecDeque, io::{Read, Write}, net::TcpListener, sync::{Arc, Mutex}, thread, time::Duration};
 
 const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 7, 1);
 const ENTER: u8 = 0x28;
 const ESCAPE: u8 = 0x29;
 const DOWN: u8 = 0x51;
+const RIGHT: u8 = 0x4F;
 /// As the archive has it for what is made up below.
 const TINY: &str = "TINY MADE UP PROGRAM";
 const TINY_MD5: &str = "1607f59765190b9ed9162a13a2668d58";
@@ -408,4 +409,122 @@ fn a_key_stops_it() {
     letters(&mut d, "q");
     until(&mut d, "over", |d| !d.shell.is_busy());
     assert!(!d.world.has("/games/mac/disk.img") && !d.world.has("/games/pc/disk.img"));
+}
+
+const MINE: &str = "/home/apps/flash/load";
+
+/// An app hands this file over, as the kernel has it.
+fn hands(d: &mut Desk, name: &str, from: &str) -> Waiting {
+    let path = format!("{MINE}/{name}");
+    let (gift, waiting) = Gift::new("Flash".into(), path.clone(), from.into());
+    d.world.door().gift = Some(gift);
+    assert!(d.shell.take_gift(&path), "nobody asks");
+    until(d, "question", |d| d.last().contains("Shall Beam put it where files like it are?"));
+    waiting
+}
+
+/// So long nothing counts that is pressed.
+fn wait(d: &mut Desk) {
+    (0..800).for_each(|_| d.turn());
+}
+
+fn over(d: &mut Desk) {
+    until(d, "over", |d| !d.shell.is_busy());
+}
+
+#[test]
+fn an_app_hands_files_over() {
+    let (mut d, asked) = web(80);
+    let kept = |path: &str, started| Some(Given::Kept { path: path.into(), started });
+    d.world.put(&format!("{MINE}/Elite.d64"), Kind::Game, b"DISK");
+    let waiting = hands(&mut d, "Elite.d64", "example.org");
+    assert!(d.last().contains("Flash has loaded Elite.d64, it says from \"example.org\"."), "{}", d.last());
+    // Somebody was still typing for the app.
+    d.press(ENTER);
+    assert!(waiting.poll().is_none() && d.shell.is_busy());
+    assert!(d.world.has(&format!("{MINE}/Elite.d64")) && !d.world.has("/games/c64/Elite.d64"), "nothing without a yes");
+    wait(&mut d);
+    d.press(ENTER);
+    until(&mut d, "a start", |d| !d.world.started.is_empty());
+    assert_eq!((d.world.started.clone(), waiting.poll()), (vec!["/games/c64/Elite.d64".to_string()], kept("/games/c64/Elite.d64", true)));
+    assert_eq!((d.world.data("/games/c64/Elite.d64"), d.world.has(&format!("{MINE}/Elite.d64"))), ("DISK".into(), false));
+    d.world.freeze();
+    over(&mut d);
+
+    // The same name again: the one that is there stays, and so does this one.
+    d.world.put(&format!("{MINE}/Elite.d64"), Kind::File, b"OTHER");
+    let waiting = hands(&mut d, "Elite.d64", "");
+    assert!(d.last().contains("has loaded Elite.d64. Shall"), "{}", d.last());
+    wait(&mut d);
+    letters(&mut d, "y");
+    until(&mut d, "question", |d| d.last().contains("Replace it?"));
+    d.shell.text("k");
+    over(&mut d);
+    assert!(matches!(waiting.poll(), Some(Given::No(_))));
+    assert_eq!((d.world.data("/games/c64/Elite.d64"), d.world.data(&format!("{MINE}/Elite.d64"))), ("DISK".into(), "OTHER".into()));
+    // Yes, but not now; it takes the place of the other one.
+    let waiting = hands(&mut d, "Elite.d64", "");
+    wait(&mut d);
+    d.press(RIGHT);
+    d.press(ENTER);
+    until(&mut d, "question", |d| d.last().contains("Replace it?"));
+    d.shell.text("r");
+    over(&mut d);
+    assert_eq!((waiting.poll(), d.world.started.len()), (kept("/games/c64/Elite.d64", false), 1));
+    assert_eq!((d.world.data("/games/c64/Elite.d64"), d.world.has(&format!("{MINE}/Elite.d64"))), ("OTHER".into(), false));
+    assert!(asked.lock().unwrap().is_empty(), "it went into the network");
+}
+
+#[test]
+fn what_an_app_hands_over_may_be_anything() {
+    let (mut d, _) = web(80);
+    let yes = |d: &mut Desk| {
+        wait(d);
+        d.press(RIGHT);
+        d.press(ENTER);
+    };
+    // One that nobody knows, and one that ends in the middle.
+    d.world.put(&format!("{MINE}/a.qqq"), Kind::File, b"?");
+    let waiting = hands(&mut d, "a.qqq", "");
+    yes(&mut d);
+    over(&mut d);
+    assert!(matches!(waiting.poll(), Some(Given::No(why)) if why.contains("doesn't know what to do with a.qqq")));
+    d.world.put(&format!("{MINE}/a.zip"), Kind::File, &disks()[..100]);
+    let waiting = hands(&mut d, "a.zip", "");
+    yes(&mut d);
+    over(&mut d);
+    assert!(matches!(waiting.poll(), Some(Given::No(_))) && d.world.has(&format!("{MINE}/a.zip")));
+    // A whole one is unpacked as always, and gone afterwards.
+    d.world.put(&format!("{MINE}/two.zip"), Kind::File, &disks());
+    let waiting = hands(&mut d, "two.zip", "");
+    yes(&mut d);
+    over(&mut d);
+    assert_eq!(waiting.poll(), Some(Given::Kept { path: "/games/c64/two".into(), started: false }));
+    assert!(d.world.has("/games/c64/two/A side.d64") && !d.world.has(&format!("{MINE}/two.zip")));
+    // Two systems have such files: it is asked for.
+    d.world.put(&format!("{MINE}/disk.img"), Kind::File, b"disk");
+    let waiting = hands(&mut d, "disk.img", "");
+    yes(&mut d);
+    until(&mut d, "question", |d| d.last().contains("For which system is disk.img?"));
+    wait(&mut d);
+    d.press(ENTER);
+    over(&mut d);
+    assert!(matches!(waiting.poll(), Some(Given::Kept { started: false, .. })), "{}", d.last());
+    // What is stopped is a no, and a long name is shortened.
+    let long = format!("{}.d64", "x".repeat(200));
+    d.world.put(&format!("{MINE}/{long}"), Kind::File, b"DISK");
+    let waiting = hands(&mut d, &long, "");
+    assert!(!d.last().contains(&"x".repeat(81)), "{}", d.last());
+    for (key, down) in [(0xE0, true), (6, true), (6, false), (0xE0, false)] {
+        d.shell.key(key, down);
+    }
+    over(&mut d);
+    assert!(matches!(waiting.poll(), Some(Given::No(_))));
+    // Somebody may type it, too, and gets nowhere where nobody has business.
+    d.world.put("/home/b.d64", Kind::File, b"DISK");
+    run(&mut d, "get -g b.d64 | cat");
+    assert!(d.world.has("/games/c64/b.d64") && !d.world.has("/home/b.d64"), "{}", d.last());
+    d.world.put("/system/ssh/key.d64", Kind::File, b"KEY");
+    assert!(run(&mut d, "get -g /system/ssh/key.d64").contains("no business there"), "{}", d.last());
+    assert!(d.world.has("/system/ssh/key.d64"));
 }

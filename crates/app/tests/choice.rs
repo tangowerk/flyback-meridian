@@ -228,7 +228,7 @@ fn those_of_others_are_made_known() {
     let of = |app: &str| all.of(app).map(|f| (f.place, f.fits));
     assert_eq!((of("notes"), of("ball"), of("neogeo")), (Some((Home, Ok(7))), Some((Home, Ok(4))), Some((Home, Ok(5)))));
     assert_eq!((of("quiet"), of("many")), (Some((Card, Err(Error::Silent))), Some((Card, Err(Error::Many)))));
-    assert!(all.remark("quiet", false).unwrap().contains("beam-app") && all.remark("notes", false).is_none());
+    assert!(all.remark("quiet", false).unwrap().contains("flyback app") && all.remark("notes", false).is_none());
     all.files.retain(|f| f.place == Card);
     assert!(all.remark("neogeo", false).unwrap().contains("a name of Beam's"));
 }

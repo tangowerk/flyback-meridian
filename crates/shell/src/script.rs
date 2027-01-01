@@ -1807,6 +1807,12 @@ async fn known_command(env: &Env, function: Option<Rc<Kept<Rc<Function>>>>, mut 
                 return through(env.with_input(input), out, going).await;
             }
             Some(Place::Tool(file)) => return tool(env, file, words, input, out).await,
+            Some(Place::App(file)) if words.len() > 1 && Box::pin(crate::links::takes_words(&env.ctx(), &file)).await => {
+                let line = [("command", false), ("run", false), (&file, true)].map(|(text, quoted)| parse::Word { text: text.into(), quoted });
+                // What begins with a stroke is no option of `run`.
+                let rest = words.split_off(1).into_iter().map(|w| parse::Word { quoted: true, ..w });
+                return boxed(env, "command", line.into_iter().chain(rest).collect(), input, out).await;
+            }
             Some(Place::App(_)) if words.len() > 1 => {
                 env.port.borrow_mut().failure = Some(2);
                 return Err(format!("{first}: is an app and takes no words. Use: {first}"));
@@ -2006,6 +2012,9 @@ async fn place(env: &Env, typed: &str, takes: bool) -> Res<Option<Place>> {
     let ctx = env.ctx();
     if typed.contains('/') {
         // With words behind it it can't be meant to be shown.
+        if takes && Box::pin(crate::links::takes_words(&ctx, typed)).await {
+            return Ok(Some(Place::App(typed.into())));
+        }
         if takes
             && let Some(found) = ctx.look(&ctx.whole(typed)).await.ok().flatten()
             && found.entry.kind == Kind::File

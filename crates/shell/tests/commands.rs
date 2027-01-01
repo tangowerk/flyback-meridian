@@ -6,7 +6,7 @@ mod pack;
 use common::{Desk, Fake, flat};
 use pack::zip;
 use luneo_beam_home::{Format, Choice, Disks, Growth, Kind, Make, Divide, Part, Paired, Setting, Stands, Where, World, places};
-use luneo_beam_shell::Button;
+use luneo_beam_shell::{Button, Seat};
 
 fn desk() -> Desk {
     Desk::new(Fake::new(), "/", 80)
@@ -416,6 +416,49 @@ fn cards_of_games_that_somebody_else_starts() {
     assert_eq!(cards(&d)[0], card("Galaga", true, ""));
     d.run("stop");
     assert!(cards(&d).iter().all(|c| c.1), "{:?}", cards(&d));
+}
+
+/// Super+Tab goes round all that is open, and one line for each program is enough.
+#[test]
+fn going_round_leaves_one_line_each() {
+    let mut d = Desk::new(Fake::new(), "/games/c64", 80);
+    let names = |d: &Desk| cards(d).into_iter().map(|c| c.0).collect::<Vec<_>>();
+    d.world.put("/home/notes.txt", Kind::File, b"one\n");
+    d.run("run galaga");
+    d.world.freeze();
+    d.settle();
+    d.run("run krakout");
+    d.world.freeze();
+    d.settle();
+    // As the first command left it, and below what was typed after it.
+    assert_eq!(names(&d), ["Galaga", "Krakout"]);
+    d.shell.text("less ~/notes.txt\n");
+    d.settle();
+    let program = d.shell.programs()[0];
+    for round in 0..5 {
+        for game in ["Galaga", "Krakout"] {
+            if d.world.guest().is_some_and(|g| g.title == game) { d.world.guest.as_mut().unwrap().frozen = false } else { d.world.bring_now(game) }
+            d.settle();
+            assert_eq!(cards(&d).iter().filter(|c| !c.1).map(|c| &c.0[..]).collect::<Vec<_>>(), [game], "{round}");
+        }
+        d.world.freeze();
+        d.settle();
+        for to in [Seat::Program(program), Seat::Prompt] {
+            d.shell.go_to(to);
+            d.settle();
+        }
+        let all = names(&d);
+        assert!(all.iter().filter(|n| *n == "Galaga").count() <= 2 && all.iter().filter(|n| *n == "Krakout").count() == 1, "{round}: {all:?}");
+    }
+    // Enter still leads to the one in the line, and what is written between stays where it is.
+    let before = names(&d);
+    d.run("echo between");
+    d.world.bring_now("Galaga");
+    d.settle();
+    assert_eq!(names(&d), [&before[..], &["Galaga".to_string()]].concat());
+    d.world.freeze();
+    d.settle();
+    assert_eq!(d.focus().as_deref(), Some("Galaga"));
 }
 
 #[test]
@@ -1370,7 +1413,7 @@ fn a_disk_to_start_from_cut_short() {
     loop {
         let mut d = desk();
         d.world.plug("T7");
-        d.world.plug("BEAM-SYSTEM");
+        d.world.plug("FLYBACK-SYS");
         (d.world.one_disk, d.world.home) = (Some(false), Where::Disk("T7".into()));
         for folder in ["/apps", "/apps/radio", "/system"] {
             d.world.put(folder, Kind::Folder, b"");
@@ -1380,23 +1423,23 @@ fn a_disk_to_start_from_cut_short() {
         }
         d.world.put("/config.txt", Kind::File, b"kernel=kernelb.img\n");
         d.world.put(places::MOVED, Kind::File, b"state: moved\n");
-        d.run("bootdisk BEAM-SYSTEM");
+        d.run("bootdisk FLYBACK-SYS");
         d.push(Button::Right);
         d.shell.button(Button::Ok, true);
         d.shell.button(Button::Ok, false);
         (0..turns).for_each(|_| d.turn());
-        let there = |w: &Fake, name: &str| w.has(&format!("/usb/BEAM-SYSTEM/{name}"));
-        let is_whole = |w: &Fake| files.iter().all(|f| there(w, f) && w.data(&format!("/usb/BEAM-SYSTEM/{f}")) == w.data(&format!("/{f}")));
+        let there = |w: &Fake, name: &str| w.has(&format!("/usb/FLYBACK-SYS/{name}"));
+        let is_whole = |w: &Fake| files.iter().all(|f| there(w, f) && w.data(&format!("/usb/FLYBACK-SYS/{f}")) == w.data(&format!("/{f}")));
         let can_start = there(&d.world, "start4.elf");
         assert!(!can_start || is_whole(&d.world), "after {turns} turns");
-        let is_over = d.last().contains("The system is on /usb/BEAM-SYSTEM.");
+        let is_over = d.last().contains("The system is on /usb/FLYBACK-SYS.");
         seen[if can_start { 2 } else { there(&d.world, "kernelb.img") as usize }] += 1;
         // The next start.
         let mut d = Desk::new(d.world, "/", 80);
-        d.run("bootdisk BEAM-SYSTEM");
+        d.run("bootdisk FLYBACK-SYS");
         d.push(Button::Right);
         d.push(Button::Ok);
-        assert!(is_whole(&d.world) && d.last().contains("The system is on /usb/BEAM-SYSTEM."), "after {turns} turns: {}", d.last());
+        assert!(is_whole(&d.world) && d.last().contains("The system is on /usb/FLYBACK-SYS."), "after {turns} turns: {}", d.last());
         assert!(d.world.nodes.keys().all(|k| !k.contains(".new")), "after {turns} turns");
         if is_over {
             break;
@@ -1549,11 +1592,11 @@ fn formats() {
     d.push(Button::Ok);
     // One for the system and one for all else; next time it is still called after the large one.
     let question = d.run("format other system t7");
-    assert!(question.ends_with("Then it is empty: a small partition with FAT32 for Beam's system, BEAM-SYSTEM, and all the rest with exFAT, named T7.\n<Not now> <Go on>"), "{question}");
+    assert!(question.ends_with("Then it is empty: a small partition with FAT32 for Beam's system, FLYBACK-SYS, and all the rest with exFAT, named T7.\n<Not now> <Go on>"), "{question}");
     d.push(Button::Right);
     d.push(Button::Ok);
     let done = d.run("other");
-    assert!(done.ends_with("/usb/T7 is empty and ready, exFAT\n/usb/BEAM-SYSTEM is the small one for the system, FAT32\nNext: home /usb/T7 for games and states. After the restart: bootdisk /usb/BEAM-SYSTEM"), "{done}");
+    assert!(done.ends_with("/usb/T7 is empty and ready, exFAT\n/usb/FLYBACK-SYS is the small one for the system, FAT32\nNext: home /usb/T7 for games and states. After the restart: bootdisk /usb/FLYBACK-SYS"), "{done}");
     assert_eq!(d.world.erased.pop(), Some((5, Format { divide: Divide::System, label: "T7".into() })));
     // Nothing without a person.
     d.world.put("/home/bad.sh", Kind::File, b"format 5\nyes | format 5");
