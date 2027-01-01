@@ -1,0 +1,14 @@
+[package]
+name = "flyback-platter"
+description = "What is on a disk down to its blocks: partitions, file systems, images of old computers, and how they are changed without losing anything"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+flyback-storage = { path = "../storage" }
+
+[dev-dependencies]
+embedded-sdmmc = { version = "0.10", default-features = false }
+flyback-files = { path = "../files" }

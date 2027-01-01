@@ -765,6 +765,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-platter"
+version = "0.3.0"
+dependencies = [
+ "embedded-sdmmc",
+ "flyback-files",
+ "flyback-storage",
+]
+
+[[package]]
 name = "flyback-post"
 version = "0.3.0"
 dependencies = [
