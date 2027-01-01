@@ -113,14 +113,17 @@ pub struct Board {
     dma_soon: u8,
     hdma: u8,
     in_dma: bool,
+    /// A processor in the cartridge wants something.
+    pub called: bool,
 }
 kept!(Board {
     now last event work open chips ppu apu ports line line_start stage stage_at second_field ends nmi_at irq_at irq_next in_vblank nmi_flag enable out times fast work_at
-    factor dividend sum quotient shift steps divides since joypads joypads_until channels dma dma_soon hdma; cart pages region in_dma
+    factor dividend sum quotient shift steps divides since joypads joypads_until channels dma dma_soon hdma called; cart pages region in_dma
 });
 
 impl Board {
     pub fn new(cart: Cart, region: Region) -> Board {
+        let chips = Chips::new(&cart, region.lines());
         let mut board = Board {
             now: 0,
             last: 0,
@@ -130,7 +133,7 @@ impl Board {
             work: alloc::vec![0x55; 0x2_0000].into_boxed_slice().try_into().unwrap_or_else(|_| Box::new([0x55; 0x2_0000])),
             open: 0,
             cart,
-            chips: Chips::default(),
+            chips,
             ppu: Ppu::new(region == Region::Pal),
             apu: Apu::new(region.sound_speed()),
             ports: Ports::default(),
@@ -167,6 +170,7 @@ impl Board {
             dma_soon: 0,
             hdma: 0,
             in_dma: false,
+            called: false,
         };
         board.map();
         board
@@ -174,8 +178,14 @@ impl Board {
 
     /// The memory map, also after a state was loaded.
     pub fn map(&mut self) {
+        if let Some(sa1) = &mut self.chips.sa1 {
+            sa1.settle(&self.cart);
+        }
         for number in 0..2048 {
-            let mut page = self.cart.page(number);
+            let mut page = match &self.chips.sa1 {
+                Some(sa1) => sa1.page(&self.cart, number),
+                None => self.cart.page(number),
+            };
             // Only what is in the cartridge can be fast, and only in the upper half.
             let in_cart = number & 0x204 != 0;
             if self.fast && number >= 0x400 && in_cart {
@@ -192,7 +202,8 @@ impl Board {
         (self.enable, self.out, self.fast, self.dma, self.dma_soon, self.hdma) = (0, 0xFF, false, 0, 0, 0);
         (self.nmi_at, self.irq_at, self.irq_next, self.nmi_flag) = (NEVER, NEVER, NEVER, false);
         self.event = self.now;
-        self.chips.reset();
+        self.chips.reset(&self.cart);
+        self.called = false;
         self.map();
     }
 
@@ -247,6 +258,7 @@ impl Board {
     #[inline(never)]
     fn happen(&mut self) {
         self.meanwhile();
+        self.chip_up();
         if self.dma_soon > 0 {
             self.dma_soon -= 1;
             if self.dma_soon == 0 {
@@ -254,6 +266,34 @@ impl Board {
             }
         }
         self.plan();
+    }
+
+    /// The processor in the cartridge, up to now.
+    fn chip_up(&mut self) {
+        if let Some(sa1) = &mut self.chips.sa1 {
+            sa1.run(self.now, &mut self.cart);
+            self.called = sa1.calls();
+            if sa1.wants_map() {
+                self.map();
+            }
+        }
+    }
+
+    /// Its registers and its memory.
+    fn read_chip(&mut self, at: u16) -> u8 {
+        self.chip_up();
+        self.chips.sa1.as_mut().and_then(|s| s.read(at)).unwrap_or(self.open)
+    }
+
+    fn write_chip(&mut self, at: u16, value: u8) {
+        self.chip_up();
+        if let Some(sa1) = &mut self.chips.sa1 {
+            sa1.write(at, value, &mut self.cart);
+            self.called = sa1.calls();
+            if sa1.wants_map() {
+                self.map();
+            }
+        }
     }
 
     fn plan(&mut self) {
@@ -402,6 +442,7 @@ impl Board {
                 self.work_at = self.work_at.wrapping_add(1) & 0x1_FFFF;
                 value
             }
+            0x2200..=0x23FF | 0x3000..=0x37FF if self.chips.sa1.is_some() => self.read_chip(at),
             0x4016 => open & 0xFC | self.ports.0[0].read(),
             // Three lines of the second one are connected to ground.
             0x4017 => open & 0xE0 | 0x1C | self.ports.0[1].read(),
@@ -462,6 +503,7 @@ impl Board {
             0x2181 => self.work_at = self.work_at & 0x1_FF00 | value as u32,
             0x2182 => self.work_at = self.work_at & 0x1_00FF | (value as u32) << 8,
             0x2183 => self.work_at = self.work_at & 0xFFFF | (value as u32 & 1) << 16,
+            0x2200..=0x23FF | 0x3000..=0x37FF => self.write_chip(at, value),
             0x4016 => self.ports.0.iter_mut().for_each(|p| p.strobe(value & 1 != 0)),
             0x4200 => {
                 let was = core::mem::replace(&mut self.enable, value);
@@ -539,7 +581,7 @@ impl Board {
     fn read_a(&mut self, at: u32) -> u8 {
         let page = self.pages[(at >> 13) as usize & 2047];
         let port = at as u16;
-        if page.kind != Kind::Ports || matches!(port, 0x4210..=0x421F) {
+        if page.kind != Kind::Ports || matches!(port, 0x4210..=0x421F | 0x3000..=0x37FF) {
             self.open = self.look(page, at);
         }
         self.open
@@ -547,7 +589,7 @@ impl Board {
 
     fn write_a(&mut self, at: u32, value: u8) {
         let page = self.pages[(at >> 13) as usize & 2047];
-        if page.kind != Kind::Ports {
+        if page.kind != Kind::Ports || matches!(at as u16, 0x3000..=0x37FF) {
             self.put(page, at, value);
         }
     }
@@ -702,6 +744,11 @@ impl Board {
         match page.kind {
             Kind::Save => self.cart.ram.get((page.at as usize + part) & self.cart.ram.len().wrapping_sub(1)).copied().unwrap_or(self.open),
             Kind::Chip => self.chips.read(page.at | part as u32, self.now),
+            Kind::Shared => {
+                self.chip_up();
+                self.chips.sa1.as_ref().map_or(0, |s| s.look(page.at | part as u32, self.in_dma, &self.cart))
+            }
+            Kind::Vectors => self.chips.sa1.as_ref().and_then(|s| s.vector(at)).unwrap_or_else(|| self.cart.rom.get(page.at as usize + part).copied().unwrap_or(0)),
             _ => self.read_port(at as u16),
         }
     }
@@ -719,6 +766,12 @@ impl Board {
                 }
             }
             Kind::Chip => self.chips.write(page.at | part as u32, value, self.now),
+            Kind::Shared => {
+                self.chip_up();
+                if let Some(sa1) = &mut self.chips.sa1 {
+                    sa1.put(page.at | part as u32, value, &mut self.cart);
+                }
+            }
             Kind::Ports => self.write_port(at as u16, value),
             _ => {}
         }
@@ -758,16 +811,21 @@ impl Board {
         let page = self.pages[(at >> 13) as usize & 2047];
         let at = page.at as usize + (at & 0x1FFF) as usize;
         match page.kind {
-            Kind::Rom => self.cart.rom.get(at).copied().unwrap_or(0),
+            Kind::Rom | Kind::Vectors => self.cart.rom.get(at).copied().unwrap_or(0),
             Kind::Work => self.work[at & 0x1_FFFF],
-            Kind::Save => self.cart.ram.get(at & self.cart.ram.len().wrapping_sub(1)).copied().unwrap_or(0),
+            Kind::Save | Kind::Shared => self.cart.ram.get(at & self.cart.ram.len().wrapping_sub(1)).copied().unwrap_or(0),
             _ => 0,
         }
     }
 
     pub fn poke(&mut self, at: u32, value: u8) {
         let page = self.pages[(at >> 13) as usize & 2047];
-        if matches!(page.kind, Kind::Work | Kind::Save) {
+        if page.kind == Kind::Shared {
+            let at = (page.at as usize + (at & 0x1FFF) as usize) & self.cart.ram.len().wrapping_sub(1);
+            if let Some(byte) = self.cart.ram.get_mut(at) {
+                *byte = value;
+            }
+        } else if matches!(page.kind, Kind::Work | Kind::Save) {
             self.put(page, at, value);
         }
     }

@@ -14,6 +14,8 @@ const OBJECTS: usize = COLOURS + 0x200;
 const SOUND: usize = COLOURS + 0x800;
 /// Tables for the lines, in the first bank so that no bank has to be said twice.
 const TABLES: usize = 0x4000;
+/// What a second processor does.
+const SECOND: usize = 0x3F00;
 
 /// In the console's memory: pictures, and what both controllers say. The battery keeps how often it was started and how many pictures there were.
 pub const PICTURES: usize = 0x7E_0010;
@@ -36,6 +38,8 @@ struct Scene {
     busy: bool,
     /// One with a chip that multiplies.
     chip: bool,
+    /// One with a second processor.
+    second: bool,
 }
 
 struct Code(Vec<u8>);
@@ -200,6 +204,12 @@ fn cartridge(scene: Scene) -> Vec<u8> {
             c.put(&[0xAF, 0, 0x80, 0x30, 0x85, CHIP_SAID as u8 + at]); // lda 308000 / sta 30
         }
     }
+    if scene.second {
+        let begin = (SECOND + BANK) as u16;
+        c.set(0x2203, begin as u8);
+        c.set(0x2204, (begin >> 8) as u8);
+        c.set(0x2200, 0);
+    }
     c.set(0x2100, 0x0F);
     c.put(&[0xAD, 0x11, 0x42]); // lda 4211
     c.set(0x4200, if scene.busy { 0x91 } else { 0x81 });
@@ -230,18 +240,35 @@ fn cartridge(scene: Scene) -> Vec<u8> {
     c.put(&[0xA5, 0x12, 0x4D, 0x15, 0, 0x8D, 0x22, 0x21, 0xA5, 0x13, 0x29, 0x7F, 0x8D, 0x22, 0x21]); // lda 12 / eor 15 / sta 2122 / lda 13 / and #7F / sta 2122
     c.put(&[0xA5, 0x13, 0x45, 0x14, 0x4A, 0x18, 0x65, 0x10, 0x8D, 0x0D, 0x21, 0x9C, 0x0D, 0x21]); // lda 13 / eor 14 / lsr / clc / adc 10 / sta 210D / stz 210D
     c.put(&[0xA5, 0x13, 0x8D, 0x40, 0x21]); // lda 13 / sta 2140
+    if scene.second {
+        c.put(&[0xC2, 0x20, 0xAD, 0, 0x30, 0x85, CHIP_SAID as u8, 0xAD, 2, 0x30, 0x85, CHIP_SAID as u8 + 2, 0xE2, 0x20]); // rep #20 / lda 3000 / sta 30 / lda 3002 / sta 32 / sep #20
+    }
     c.put(&[0xC2, 0x30, 0xFA, 0x68, 0x40]); // rep #30 / plx / pla / rti
     // In the middle of each line: a bit more or less of a colour that is added.
     let irq = c.here() + BANK;
     c.put(&[0xC2, 0x20, 0x48, 0xE2, 0x20, 0xAD, 0x11, 0x42, 0xE6, 0x18, 0xA5, 0x18, 0x29, 0x1F, 0x09, 0x20, 0x8D, 0x32, 0x21, 0xC2, 0x20, 0x68, 0x40]);
     // rep #20 / pha / sep #20 / lda 4211 / inc 18 / lda 18 / and #1F / ora #20 / sta 2132 / rep #20 / pla / rti
-    assert!(c.here() < TABLES && at < 0x7FB0);
+    assert!(c.here() < SECOND && at < 0x7FB0);
     rom[..c.here()].copy_from_slice(&c.0);
+    if scene.second {
+        // Multiplies 1234 by FF00, which is negative, puts the two bytes in the middle where both see them, and counts behind them for ever.
+        let mut c = Code(Vec::new());
+        for (port, value) in [(0x222A, 0xFF), (0x2250, 0), (0x2251, 0x34), (0x2252, 0x12), (0x2253, 0x00), (0x2254, 0xFF)] {
+            c.set(port, value);
+        }
+        c.put(&[0xAD, 0x07, 0x23, 0x8D, 0, 0x30, 0xAD, 0x08, 0x23, 0x8D, 1, 0x30]); // lda 2307 / sta 3000 / lda 2308 / sta 3001
+        let top = c.here();
+        c.put(&[0xEE, 2, 0x30]); // inc 3002
+        c.back(0xD0, top); // bne
+        c.put(&[0xEE, 3, 0x30]); // inc 3003
+        c.back(0x80, top); // bra
+        rom[SECOND..][..c.here()].copy_from_slice(&c.0);
+    }
 
     let header = &mut rom[0x7FC0..0x8000];
     header[..21].copy_from_slice(b"LUNEO-BEAM TEST      ");
     // 32 KB banks; ROM, RAM and battery; 128 KB and 8 KB; the country.
-    header[21..27].copy_from_slice(&[0x20, if scene.chip { 5 } else { 2 }, 7, 3, if scene.pal { 2 } else { 1 }, 0]);
+    header[21..27].copy_from_slice(&[if scene.second { 0x23 } else { 0x20 }, if scene.second { 0x35 } else if scene.chip { 5 } else { 2 }, 7, 3, if scene.pal { 2 } else { 1 }, 0]);
     header[27..32].copy_from_slice(&[0, 0xFF, 0xFF, 0, 0]);
     header[0x2A..0x2C].copy_from_slice(&(nmi as u16).to_le_bytes());
     header[0x2E..0x30].copy_from_slice(&(irq as u16).to_le_bytes());
@@ -313,6 +340,14 @@ pub fn chip() -> Vec<u8> {
     let mut vram = Vec::new();
     place(&mut vram, 0x1000, &tiles(4));
     cartridge(Scene { registers: vec![(0x05, 1), (0x0B, 0x11), (0x2C, 0x01)], vram, colours: colours(), objects: sprites(0), chip: true, ..Scene::default() })
+}
+
+/// A cartridge with a second processor.
+pub fn second() -> Vec<u8> {
+    let mut vram = Vec::new();
+    place(&mut vram, 0x0000, &map(|x, y| (x + y * 32) % 256));
+    place(&mut vram, 0x1000, &tiles(4));
+    cartridge(Scene { registers: vec![(0x05, 1), (0x07, 0), (0x0B, 0x11), (0x2C, 0x01)], vram, colours: colours(), objects: sprites(0), voices: 1, second: true, ..Scene::default() })
 }
 
 /// A program of our own for the chip: again and again it takes two words and answers with the upper half of their product, doubled.

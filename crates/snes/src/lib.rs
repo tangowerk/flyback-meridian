@@ -142,7 +142,7 @@ impl Snes {
         let (cpu, board) = (&mut self.cpu, &mut self.board);
         if cpu.waits | cpu.stopped {
             // Interrupts end it, also one that isn't allowed.
-            if !cpu.stopped && (board.nmi_at != NEVER || board.irq_at != NEVER) {
+            if !cpu.stopped && (board.nmi_at != NEVER || board.irq_at != NEVER || board.called) {
                 cpu.waits = false;
                 cpu.i_then = cpu.i;
                 // What woke it up comes before its next instruction.
@@ -155,7 +155,7 @@ impl Snes {
         if board.nmi_at <= board.last {
             board.nmi_at = NEVER;
             cpu.interrupt(board, Cause::Nmi);
-        } else if board.irq_at <= board.last && !cpu.i_then {
+        } else if (board.irq_at <= board.last || board.called) && !cpu.i_then {
             cpu.interrupt(board, Cause::Irq);
         } else {
             cpu.step(board);

@@ -1,11 +1,13 @@
 //! Processors in cartridges.
 
+pub mod sa1;
 pub mod upd;
 
-use alloc::sync::Arc;
+use alloc::{boxed::Box, sync::Arc};
 
-use crate::cart::Chip;
+use crate::cart::{Cart, Chip};
 use crate::state::{Keep, Keeper};
+use sa1::Sa1;
 use upd::{Program, Upd};
 
 /// What is added to an address that leads to a chip, as each board has its registers elsewhere: the upper one is at 0x4000, at 0x1000, or at every other byte; and the memory of the large ones.
@@ -18,6 +20,7 @@ pub const MEMORY: u32 = 3 << 16;
 #[derive(Clone, Default)]
 pub struct Chips {
     upd: Option<Upd>,
+    pub sa1: Option<Box<Sa1>>,
 }
 
 impl Keep for Chips {
@@ -29,10 +32,19 @@ impl Keep for Chips {
             upd.keep(k);
             k.refuse_if(!upd.is_sound());
         }
+        if let Some(sa1) = &mut self.sa1 {
+            sa1.keep(k);
+            k.refuse_if(!sa1.is_sound());
+        }
     }
 }
 
 impl Chips {
+    /// `lines`: of a picture of this console.
+    pub fn new(cart: &Cart, lines: u16) -> Chips {
+        Chips { upd: None, sa1: (cart.header.chip == Chip::Sa1).then(|| Box::new(Sa1::new(cart, lines))) }
+    }
+
     /// The chip with a program of its own; `false`: this isn't one for it.
     pub fn set_program(&mut self, chip: Chip, program: &[u8]) -> bool {
         let Some(program) = Program::read(program).filter(|p| p.is_large() == matches!(chip, Chip::St(_)) && chip.file().is_some()) else { return false };
@@ -41,7 +53,10 @@ impl Chips {
     }
 
     /// The button was pressed.
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, cart: &Cart) {
+        if let Some(sa1) = &mut self.sa1 {
+            sa1.reset(cart);
+        }
         if let Some(upd) = &mut self.upd {
             upd.reset();
         }

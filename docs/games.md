@@ -177,7 +177,7 @@ Pictures always have 512 dots in a line, as some games use them, and games that 
 What a cartridge keeps with a battery is kept with the game's states.
 
 Some cartridges have a chip of their own that computes with them. DSP-1 to DSP-4, ST010 and ST011 are here, but not the programs inside them, which belong to their makers: they go into `roms/snes` on the card as `dsp1b.rom` (or `dsp1.rom`), `dsp2.rom`, `dsp3.rom` and `dsp4.rom`
-(8192 bytes each), `st010.rom` and `st011.rom` (53248 bytes each), and a game that misses one says which. The other chips, such as Super FX and SA-1, aren't here yet: games that need them say so.
+(8192 bytes each), `st010.rom` and `st011.rom` (53248 bytes each), and a game that misses one says which. SA-1 needs no file. The other chips, such as Super FX, aren't here yet: games that need them say so.
 Games for the light guns, the adapter for five controllers and the one for cartridges of the Game Boy don't find these.
 
 ## The PC

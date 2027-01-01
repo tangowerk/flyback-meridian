@@ -6,6 +6,7 @@ written to the card or a disk. PARTS: `alone` (each step with made-up pictures),
 Without any: `alone` and all games over SCART in 288p50 and 576i50 and in the mode of their own (`own`), with --hdmi also in 720p60. Each takes about
 8 s. All times are microseconds per picture of the game. With --places also the functions in which core 1 spends its time. With --lag how long a button
 takes to be seen: PARTS are GAME:MODE[:PICTURES AHEAD] then, a minute each (docs/lag.md). In the end the kernel of the card is started again.
+The parts of `snes`, `snes-ground` and `snes-plain` have to be named, with --build as well: not everything fits into one kernel.
 """
 import argparse
 import bisect
@@ -30,7 +31,8 @@ IMAGE, STICK = ROOT / "target/bench.img", ROOT / "target/bench-stick.bin"
 TOOL = ROOT / "target/release/beam-update"
 # Those of them that are apps, see `System::has_left`.
 LEFT = ("amiga", "c64", "nes")
-APPS = (*LEFT, "snes")
+# What only fits with fewer of the others: it has to be asked for, when the kernel is built, too.
+MORE = ("snes",)
 GAMES = {"c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img", "pc32": "/games/pc/heavy32.img", "nes": "/games/nes/heavy.nes",
          "snes": "/games/snes/heavy.sfc", "snes-plain": "/games/snes/plain.sfc", "snes-ground": "/games/snes/ground.sfc"}
 # Red as long as the fire button of the first controller is down, two pictures later for the C64 and the Amiga, one for the NES.
@@ -38,7 +40,7 @@ LAGS = {"c64": "/games/c64/lag.prg", "amiga": "/games/amiga/lag.adf", "nes": "/g
 SECONDS = 5
 
 
-def make_stick():
+def make_stick(apps):
     """A FAT32 stick as its blocks that aren't zero, each behind its number."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp, image = pathlib.Path(tmp), pathlib.Path(tmp) / "stick.img"
@@ -46,10 +48,12 @@ def make_stick():
         files.mkdir()
         subprocess.run(["cargo", "run", "--quiet", "--release", "-p", "luneo-beam-emu-check", "--example", "bench", files], cwd=ROOT, check=True)
         (files / "saves").mkdir()
-        subprocess.run([ROOT / "scripts/apps.sh", *APPS], check=True, stdout=subprocess.DEVNULL)
+        for name in {*LEFT, *MORE} - {*apps}:
+            shutil.rmtree(files / "games" / name)
+        subprocess.run([ROOT / "scripts/apps.sh", *apps], check=True, stdout=subprocess.DEVNULL)
         # The helper that believes scripts/fake_tls.py, and the PC, if somebody has built them (scripts/apps.sh).
         (files / "apps").mkdir()
-        for app in (*(ROOT / f"target/apps/{name}.app" for name in APPS), ROOT / "target/apps-test/https.app", ROOT / "target/apps/pc.app"):
+        for app in (*(ROOT / f"target/apps/{name}.app" for name in apps), ROOT / "target/apps-test/https.app", ROOT / "target/apps/pc.app"):
             if app.exists():
                 shutil.copy(app, files / "apps")
         (files / "beam-home.txt").write_text(f"id: {1:032x}\ndisk: BENCH\n")
@@ -63,8 +67,9 @@ def make_stick():
         STICK.write_bytes(b"".join(n.to_bytes(4, "little") + b for n, b in enumerate(blocks) if any(b)))
 
 
-def build(*features):
-    make_stick()
+def build(*features, parts=()):
+    """With only the apps that the parts need, if there are any."""
+    make_stick([name for name in (*LEFT, *MORE) if any(re.match(name, part) for part in parts)] or LEFT)
     subprocess.run([ROOT / "scripts/build.sh", "--features", ",".join(["bench", *features])], check=True,
                    env=os.environ | {"LUNEO_BEAM_BENCH": str(STICK)})
     (ROOT / "target/kernel8.img").replace(IMAGE)
@@ -260,11 +265,11 @@ def main():
     parser.add_argument("parts", nargs="*")
     args = parser.parse_args()
     if args.build:
-        build(*args.features)
+        build(*args.features, parts=args.parts)
     if not TOOL.exists():
         subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "luneo-beam-tool"], cwd=ROOT, check=True)
     modes = ["own", "288p50", "576i50"]
-    parts = args.parts or [f"{game}:own" for game in LAGS] if args.lag else args.parts or ["alone", *(f"{game}:{mode}" for game in GAMES for mode in modes), *(f"{game}:720p60:tube" for game in GAMES if args.hdmi)]
+    parts = args.parts or [f"{game}:own" for game in LAGS] if args.lag else args.parts or ["alone", *(f"{game}:{mode}" for game in GAMES if not game.startswith(MORE) for mode in modes), *(f"{game}:720p60:tube" for game in GAMES if args.hdmi)]
     pi = Pi(args.address)
     # Also when somebody ends this, the Pi goes back to its own kernel.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("ended from outside"))

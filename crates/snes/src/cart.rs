@@ -26,6 +26,8 @@ pub enum Chip {
     Dsp(u8),
     /// The larger ones: ST010 and ST011.
     St(u8),
+    /// A second processor.
+    Sa1,
     /// Something that isn't here, with its name.
     Missing(&'static str),
 }
@@ -164,7 +166,7 @@ impl Header {
             }),
             (_, 1) => Chip::Missing("Super FX"),
             (_, 2) => Chip::Missing("OBC1"),
-            (_, 3) => Chip::Missing("SA-1"),
+            (_, 3) => Chip::Sa1,
             (_, 4) => Chip::Missing("S-DD1"),
             (_, 5) => Chip::Missing("S-RTC"),
             (_, 15) => match sub {
@@ -198,6 +200,9 @@ pub enum Kind {
     /// Registers of the console.
     Ports,
     Chip,
+    /// Memory that the console has in common with a processor in the cartridge, and the vectors that this one may put in the place of the ROM's.
+    Shared,
+    Vectors,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -239,7 +244,7 @@ impl Cart {
     }
 
     /// Where a byte of the cartridge is if it has less than there is room for: a smaller second half is there several times.
-    fn mirrored(&self, mut at: usize) -> usize {
+    pub fn mirrored(&self, mut at: usize) -> usize {
         let mut size = self.rom.len();
         let mut base = 0;
         while at >= size {
@@ -335,7 +340,7 @@ mod tests {
         }
         assert!(Header::read(&[0; 0x8000]).is_err());
         assert!(Header::read(&[]).is_err());
-        assert!(Cart::new(&with_header(0x8_0000, 0x7FC0, 0x23, 0x34, 3)).err().unwrap().contains("SA-1"));
+        assert!(Cart::new(&with_header(0x8_0000, 0x7FC0, 0x20, 0x15, 3)).err().unwrap().contains("Super FX"));
     }
 
     #[test]
