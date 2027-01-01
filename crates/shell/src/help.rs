@@ -1,15 +1,15 @@
 //! `help`: all commands on one page, a group with a line for each, or how one is used. Everything it knows is in `table`.
 
 use crate::{
-    commands::{say_all, setting_name, unknown},
-    path,
+    commands::{say_all, unknown},
+    path, settings,
     streams::{Fixed, Input},
     table::{self, Command, PAGES, TABLE},
     text,
     work::{Ctx, Res, Thing},
 };
 use alloc::{format, string::String, vec, vec::Vec};
-use flyback_home::{Ink, Line, Setting};
+use flyback_home::{Ink, Line};
 
 /// Letters of a name with some space behind it. What is longer has a line of its own.
 const WIDEST: usize = 14;
@@ -114,15 +114,10 @@ pub async fn help(ctx: &Ctx, name: Option<&str>) -> Res<Input> {
         return rows(all);
     }
     let typed = String::from(name);
-    let setting = ctx.now(move |w| setting_name(w.settings(), &typed).and_then(|n| Some((n, w.setting(n)?)))).await;
-    let Some((name, now @ Setting { min, max, words, .. })) = setting else { return Err(unknown(name)) };
-    if let ([first, ..], true) = (words, now.has_numbers()) {
-        return Ok(say_all([format!("{name} [{first}, or up to {max}]"), format!("a setting. {name} alone says what it is; {name} {first} and {name} {max} set it")]));
+    match ctx.now(move |w| settings::how(w, &typed)).await {
+        Some(lines) => Ok(say_all(lines)),
+        None => Err(unknown(name)),
     }
-    if let [first, ..] = words {
-        return Ok(say_all([format!("{name} [{}]", words.join(", ")), format!("a setting. {name} alone says what it is; {name} {first} and {name} = {first} are the same")]));
-    }
-    Ok(say_all([format!("{name} [{min} to {max}]"), format!("a setting. {name} alone shows a slider; {name} {max} and {name} = {max} are the same")]))
 }
 
 /// All names on one page, and what else is good to know.

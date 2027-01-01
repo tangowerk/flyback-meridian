@@ -8,9 +8,9 @@ use core::{cell::RefCell, task::{Poll, ready}};
 use flyback_package::{self as app, choice::Step};
 use flyback_bluetooth::Desk;
 use flyback_emu::{System, answer::Answer as Answered, ask::Look};
-use flyback_games::{member, members};
-use flyback_home::{process::{Begin, Reply}, Answer, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Make, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
-use flyback_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings, numbers, shape_numbers};
+use flyback_games::{buttons::Layer, member, members};
+use flyback_home::{CLOCKS, OUTPUTS, process::{Begin, Reply}, Answer, Board, Choice, Device, Disks, Door, Entry, Fault, Format, Geometry, Growth, Guest, Kind, Make, Divide, Event, Media, Menus, Mount, Mounted, Net, Open, Pad, places, Picture, Room, Setting, Task, Voice, Volume, Where, Wish, World, Zone, bar::App};
+use flyback_menu::{Age, BAUD_STANDARD, KNOB_NAMES, Knob, Menu, Settings, Tone};
 use flyback_saver::Saver;
 use flyback_net::Lines;
 use flyback_proto::Mode;
@@ -110,6 +110,7 @@ pub struct Turn<'a> {
     pub play: &'a mut Play,
     pub menu: &'a mut Menu,
     pub output: Option<Chosen>,
+    pub clock: Option<flyback_menu::Clock>,
     pub audio: &'a mut Audio,
     /// Who asks.
     pub user: User,
@@ -1193,6 +1194,49 @@ impl World for Turn<'_> {
         i.is_some_and(|i| self.play.set_option(i, value)).then_some(()).ok_or(Fault::NotFound)
     }
 
+    fn for_all(&self) -> Vec<Choice> {
+        let all = flyback_emu::FOR_ALL.iter().zip(self.play.for_all());
+        // Without the word for "as in all games": that is what is set here.
+        all.filter_map(|(c, now)| Some(Choice { name: c.name, values: &c.values[1..], now: now?, at_once: true, means: None })).collect()
+    }
+
+    fn set_for_all(&mut self, name: &str, value: usize) -> Result<(), Fault> {
+        let which = flyback_emu::FOR_ALL.iter().position(|c| c.name == name).filter(|i| self.play.for_all()[*i].is_some()).ok_or(Fault::NotFound)?;
+        self.play.set_for_all(which, value);
+        Ok(())
+    }
+
+    fn machines(&self) -> (Vec<&'static str>, Option<usize>) {
+        let Some(system) = self.play.system() else { return (Vec::new(), None) };
+        let now: Vec<usize> = self.play.options().map(|(_, now)| now).collect();
+        let all = system.machines();
+        (all.iter().map(|m| m.name).collect(), all.iter().position(|m| m.places(system.options().iter()).all(|(i, value)| now.get(i) == Some(&value))))
+    }
+
+    fn set_machine(&mut self, machine: usize) {
+        self.play.set_machine(machine);
+    }
+
+    fn pad(&self, all: bool) -> Option<Pad> {
+        let (system, layout) = (self.play.system()?, self.play.layout()?);
+        let mut lines = String::new();
+        let now = Layer(core::array::from_fn(|button| Some(layout.get(system, all, button))));
+        now.write(system, &mut lines).ok()?;
+        Some(Pad { lines, does: system.about().functions.iter().map(|f| f.name).collect() })
+    }
+
+    fn set_pad(&mut self, all: bool, line: &str) -> Result<(), Fault> {
+        let system = self.play.system().ok_or(Fault::NoGuest)?;
+        if line.is_empty() {
+            self.play.reset_buttons(all);
+            return Ok(());
+        }
+        let mut one = Layer::default();
+        let button = one.read(system, line).then(|| one.0.iter().position(Option::is_some)).flatten().ok_or(Fault::NotFound)?;
+        self.play.set_button(all, button, one.0[button].unwrap_or_default());
+        Ok(())
+    }
+
     fn reset(&mut self, new_disk: bool) -> Result<(), Fault> {
         self.play.guest().ok_or(Fault::NoGuest)?;
         self.play.reset(new_disk);
@@ -1260,14 +1304,14 @@ impl World for Turn<'_> {
     }
 
     fn setting(&self, name: &str) -> Option<Setting> {
-        let knob = Knob::of(name).filter(|k| !k.hdmi || self.outputs().1)?;
+        let setting = self.menu.settings.setting(name, self.outputs().1)?;
         let value = match name {
             "volume" if self.menu.muted => 0,
             // Off in a kernel for tests, until somebody sets it.
             "baud" => self.flyback.baud(&self.menu.settings) as i32,
-            _ => (knob.get)(&self.menu.settings),
+            _ => setting.value,
         };
-        Some(Setting { value, min: knob.min, max: knob.max, words: knob.words })
+        Some(Setting { value, ..setting })
     }
 
     fn set(&mut self, name: &str, value: i32) -> Result<(), Fault> {
@@ -1306,6 +1350,29 @@ impl World for Turn<'_> {
         &KNOB_NAMES
     }
 
+    fn changed(&self) -> Vec<String> {
+        self.menu.settings.lines(self.outputs().1)
+    }
+
+    fn start_mode(&self) -> Option<&'static str> {
+        self.menu.settings.start
+    }
+
+    fn set_start_mode(&mut self, name: Option<&str>) -> Result<(), Fault> {
+        self.menu.start_with(name, time::micros()).then_some(()).ok_or(Fault::NotFound)
+    }
+
+    fn board(&self) -> Board {
+        let output = self.output.map(|o| o.fixed().map_or(OUTPUTS[0], Output::name));
+        Board { output, clock: self.clock.map(|c| CLOCKS[c.fast as usize]) }
+    }
+
+    fn tone(&mut self, name: &'static str) {
+        if let Some(tone) = Tone::from_name(name) {
+            self.audio.try_tone(tone);
+        }
+    }
+
     fn modes(&self) -> (Vec<(&'static str, u32)>, Option<usize>) {
         let all = self.menu.list_modes(self.outputs().0);
         let now = all.iter().position(|(_, m)| Some(*m) == self.flyback.mode);
@@ -1314,11 +1381,7 @@ impl World for Turn<'_> {
 
     fn geometry(&self, mode: Option<&str>, pc: bool) -> Option<Geometry> {
         let (mode, is_on) = self.mode_of(mode)?;
-        let settings = &self.menu.settings;
-        // One that a program made for itself has no name, and the place of the general one of its kind.
-        let name = settings.name(mode).unwrap_or("game");
-        let shape = || settings.clone().set_shape(mode, Default::default()).then(|| shape_numbers(settings.shape(mode).unwrap_or_default()).to_vec());
-        Some(Geometry { mode: name, is_on, values: if pc { shape().unwrap_or_default() } else { numbers(settings.place(mode)).to_vec() } })
+        Some(self.menu.settings.geometry(mode, is_on, pc))
     }
 
     fn set_geometry(&mut self, mode: Option<&str>, pc: bool, values: &[i16]) -> Result<Vec<i16>, Fault> {

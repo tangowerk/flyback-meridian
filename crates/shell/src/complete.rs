@@ -20,8 +20,9 @@ pub struct Spot {
     text: String,
     /// Of its command; empty: it is the command itself.
     command: String,
-    /// The first word after the command, if this isn't it.
+    /// The first word after the command, if this isn't it, and the second one.
     about: String,
+    next: String,
     /// Words between them.
     before: usize,
 }
@@ -30,8 +31,8 @@ pub struct Spot {
 pub enum Names {
     Options,
     Values(String),
-    /// Of a setting that has some.
-    Words(String),
+    /// Of a setting: behind so many others, of which this is the first.
+    Words { of: String, first: String, before: usize },
     Dial,
     /// Of the picture.
     Modes,
@@ -57,8 +58,9 @@ pub fn spot(before: &str) -> Option<Spot> {
         None if stage == 0 || earlier[stage - 1].mark == Mark::Pipe => String::new(),
         None => ">".into(),
     };
-    let about = earlier.get(stage + 1).map_or(String::new(), |t| t.text.to_lowercase());
-    Some(Spot { start, text, command, about, before: earlier.len().saturating_sub(stage + 1) })
+    let word = |i: usize| earlier.get(stage + i).map_or(String::new(), |t| t.text.to_lowercase());
+    let (about, next) = (word(1), word(2));
+    Some(Spot { start, text, command, about, next, before: earlier.len().saturating_sub(stage + 1) })
 }
 
 impl Spot {
@@ -93,14 +95,15 @@ impl Spot {
     }
 
     /// Names that are in no folder: settings of the guest and their values, and who is in the list of `dial`.
-    pub fn names(&self) -> Option<Names> {
+    pub fn names(&self, settings: &[&str]) -> Option<Names> {
         match (self.command.as_str(), self.before) {
             ("option", 0) => Some(Names::Options),
             ("option", 1) => Some(Names::Values(self.about.clone())),
-            ("set", 1) => Some(Names::Words(self.about.clone())),
+            ("set", 1..) => Some(Names::Words { of: self.about.clone(), first: self.next.clone(), before: self.before - 1 }),
             ("dial", 0) => Some(Names::Dial),
             ("mode" | "geometry" | "shape", 0) => Some(Names::Modes),
             ("dial", 1) if self.about == "remove" => Some(Names::Dial),
+            (name, before) if table::find(name).is_none() && settings.iter().any(|s| path::same(s, name)) => Some(Names::Words { of: name.into(), first: self.about.clone(), before }),
             _ => None,
         }
     }
@@ -123,6 +126,7 @@ impl Spot {
 
     fn candidates(&self, settings: &[&str], entries: &[Entry], root: bool, most: usize) -> Vec<Candidate> {
         let mut all: Vec<Candidate> = Vec::new();
+        let fits = |entries: &[Entry]| entries.iter().filter(|e| path::behind(&e.name, &self.text).is_some()).map(|e| Candidate { text: e.name.clone(), open: false }).collect::<Vec<_>>();
         let known = table::find(&self.command);
         if let Some(known) = known.filter(|_| self.text.starts_with('-')) {
             let names = known.shown().flat_map(|o| o.0.split(' ')).filter(|n| path::behind(n, &self.text).is_some());
@@ -134,14 +138,13 @@ impl Spot {
             let is_name = || matches!(known.name, "geometry" | "shape") && self.before % 2 == !known.words.split(' ').any(|w| path::same(w, &self.about)) as usize;
             let fitting = known.words.split(' ').filter(|w| !w.is_empty() && (self.before == 0 || is_name()) && path::behind(w, &self.text).is_some());
             all.extend(fitting.map(|w| Candidate { text: w.into(), open: false }));
-            if self.names().is_some() {
-                let names = entries.iter().filter(|e| path::behind(&e.name, &self.text).is_some());
-                all.extend(names.map(|e| Candidate { text: e.name.clone(), open: false }));
+            if self.names(settings).is_some() {
+                all.extend(fits(entries));
             }
             return all;
         }
-        // They take a number.
-        if settings.iter().any(|s| path::same(s, &self.command)) {
+        if let Some(Names::Words { .. }) = self.names(settings) {
+            all.extend(fits(entries));
             return all;
         }
         if self.wants_words() {
@@ -255,8 +258,12 @@ mod tests {
             assert_eq!(all(line), [whole], "{line}");
         }
         // No files where none are meant.
-        for line in ["ping m", "geometry x ", "geometry 576i50 x ", "geometry x 2 y ", "ssh me@there m", "volume ", "set volume ", "date ", "zone cet "] {
+        for line in ["ping m", "geometry x ", "geometry 576i50 x ", "geometry x 2 y ", "ssh me@there m", "date ", "zone cet "] {
             assert_eq!(all(line), [""; 0], "{line}");
+        }
+        // Behind a setting are its words, and whoever asks brings these instead of files.
+        for (line, before) in [("volume ", 0), ("set volume ", 0), ("volume pitch 3 ", 2)] {
+            assert!(matches!(spot(line).unwrap().names(&["volume"]), Some(Names::Words { of, before: n, .. }) if of == "volume" && n == before), "{line}");
         }
         assert_eq!(spot("stop my").unwrap().folder("/a"), "/open");
         assert_eq!(all("for f in *; do pw"), ["for f in *; do pwd "]);

@@ -1,14 +1,16 @@
 //! Commands for what the menu can do, for whoever types: its pages by name, the mode of the picture, and the program in front.
 
 use crate::{
-    commands::{Args, none, say, say_all},
+    commands::{Args, may_lose, none, say, say_all},
     path,
     streams::Input,
+    table,
     work::{Ctx, Res},
 };
 use alloc::{format, string::String, vec::Vec};
 use flyback_home::bar::{Menus, Section, Sheet, Wish};
-use flyback_home::{FOR_PC, Geometry, PLACE, SHAPE};
+use flyback_home::{CLOCKS, Choice, FOR_PC, Geometry, OUTPUTS, PLACE, Pad, SHAPE};
+use flyback_systems::buttons::BUTTONS;
 
 /// The menus, only if a program is in front of the shell or has the screen.
 async fn of_program(ctx: &Ctx, command: &str) -> Res<Menus> {
@@ -19,15 +21,24 @@ async fn of_program(ctx: &Ctx, command: &str) -> Res<Menus> {
 pub async fn run(ctx: &Ctx, command: &str, args: Args) -> Res<Input> {
     args.at_most(match command {
         "rewind" | "pads" => 0,
+        // A value may have several words, and a button has one each.
+        "option" | "button" => usize::MAX,
+        "mode" => 2,
         // A mode, and each value with its name.
         "geometry" | "shape" => 1 + 2 * SHAPE.len(),
         _ => 1,
     })?;
+    match command {
+        "option" => return option(ctx, args.has('a'), &args.texts()).await,
+        "button" => return button(ctx, args.has('a'), &args.texts()).await,
+        "mode" => return mode(ctx, &args.texts()).await,
+        _ => (),
+    }
     let word = args.name();
     match command {
         "geometry" | "shape" => geometry(ctx, command == "shape", args.texts()).await,
         "menu" => menu(ctx, word).await,
-        "mode" => mode(ctx, word).await,
+        "output" | "cpu" => board(ctx, command == "cpu", word).await,
         "overlay" => {
             let is_on = ctx.now(|w| w.overlay()).await;
             if switch(command, word, is_on)? == is_on { Ok(none()) } else { wish(ctx, Wish::Overlay).await }
@@ -47,11 +58,11 @@ fn switch(command: &str, word: Option<String>, is_on: bool) -> Res<bool> {
         None => Ok(!is_on),
         Some("on") => Ok(true),
         Some("off") => Ok(false),
-        Some(_) => Err(format!("{command}: on or off")),
+        Some(_) => Err(format!("{command}: on or off. {}", table::how_to(command))),
     }
 }
 
-async fn wish(ctx: &Ctx, wish: Wish) -> Res<Input> {
+pub async fn wish(ctx: &Ctx, wish: Wish) -> Res<Input> {
     ctx.now(move |w| w.wish(wish.clone())).await;
     Ok(none())
 }
@@ -69,7 +80,7 @@ async fn menu(ctx: &Ctx, page: Option<String>) -> Res<Input> {
     let Some(page) = page else {
         return Ok(say_all(Sheet::ALL.iter().map(|(_, word, title, _)| format!("{word:<12}{title}"))));
     };
-    let sheet = Sheet::of_word(&page).ok_or_else(|| format!("menu: there is no page {page}. menu shows them all"))?;
+    let sheet = Sheet::of_word(&page).map_or_else(|| ctx.misused(format!("menu: there is no page {page}. menu shows them all")), Ok)?;
     has_screen(ctx, "menu").await?;
     if sheet.section() == Section::Program {
         let m = of_program(ctx, "menu").await?;
@@ -92,16 +103,28 @@ async fn menu(ctx: &Ctx, page: Option<String>) -> Res<Input> {
     }
 }
 
-/// `mode`: those that there are, or one on trial, as from the page.
-async fn mode(ctx: &Ctx, name: Option<String>) -> Res<Input> {
-    let (all, now) = ctx.now(|w| w.modes()).await;
+/// `mode`: those that there are, or one on trial, as from the page; `mode start`: the one that comes with the power.
+async fn mode(ctx: &Ctx, words: &[&str]) -> Res<Input> {
+    const NONE: &str = "none";
+    let ((all, now), start) = ctx.now(|w| (w.modes(), w.start_mode())).await;
+    let name = match words {
+        [] => None,
+        ["start"] => return Ok(say(start.unwrap_or(NONE))),
+        ["start", name] => {
+            let name = Some(name.to_lowercase()).filter(|n| n != NONE);
+            let is = ctx.now(move |w| w.set_start_mode(name.as_deref())).await;
+            return is.map_or_else(|_| ctx.misused(format!("mode: start: there is no {} to start with", words[1])), |()| Ok(none()));
+        }
+        [name] => Some(name),
+        _ => return Err(format!("mode: too many words. {}", table::how_to("mode"))),
+    };
     let Some(name) = name else {
         if all.is_empty() {
             return Err("mode: can't be set now".into());
         }
-        return Ok(say_all(all.iter().enumerate().map(|(i, (name, rate))| format!("{name:<14}{}.{:02} Hz{}", rate / 100, rate % 100, if now == Some(i) { "  now" } else { "" })).collect::<Vec<_>>()));
+        return Ok(say_all(all.iter().enumerate().map(|(i, (name, rate))| format!("{name:<14}{}.{:02} Hz{}{}", rate / 100, rate % 100, if now == Some(i) { "  now" } else { "" }, if start == Some(*name) { "  start" } else { "" })).collect::<Vec<_>>()));
     };
-    let at = all.iter().position(|m| path::same(m.0, &name)).ok_or_else(|| format!("mode: there is no {name} here. mode shows them all"))?;
+    let at = all.iter().position(|m| path::same(m.0, name)).map_or_else(|| ctx.misused(format!("mode: there is no {name} here. mode shows them all")), Ok)?;
     if now == Some(at) {
         return Ok(say(format!("{} is on already", all[at].0)));
     }
@@ -118,7 +141,7 @@ async fn geometry(ctx: &Ctx, is_shape: bool, mut words: Vec<&str>) -> Res<Input>
         let typed = words.remove(0);
         let all = ctx.now(|w| w.modes()).await.0;
         let known = all.iter().find(|m| path::same(m.0, typed)).map(|m| m.0);
-        Some(known.ok_or_else(|| format!("{command}: {typed} is no mode here, and none of {}. mode shows the modes", names.join(" ")))?)
+        Some(known.map_or_else(|| ctx.misused(format!("{command}: {typed} is no mode here, and none of {}. mode shows the modes", names.join(" "))), Ok)?)
     } else {
         None
     };
@@ -150,9 +173,9 @@ async fn geometry(ctx: &Ctx, is_shape: bool, mut words: Vec<&str>) -> Res<Input>
     }
     let mut new = old.clone();
     for pair in words.chunks(2) {
-        let i = place(pair[0]).ok_or_else(|| format!("{command}: {}: there are {}", pair[0], names.join(" ")))?;
-        let value = pair.get(1).ok_or_else(|| format!("{command}: {} what?", names[i]))?;
-        new[i] = number(value, is_size(i)).ok_or_else(|| format!("{command}: {} {value}: takes a number like {}", names[i], if is_size(i) { "-1.2" } else { "4" }))?;
+        let i = place(pair[0]).map_or_else(|| ctx.misused(format!("{command}: {}: there are {}", pair[0], names.join(" "))), Ok)?;
+        let value = pair.get(1).map_or_else(|| ctx.misused(format!("{command}: {} what?", names[i])), Ok)?;
+        new[i] = number(value, is_size(i)).map_or_else(|| ctx.misused(format!("{command}: {} {value}: takes a number like {}", names[i], if is_size(i) { "-1.2" } else { "4" })), Ok)?;
     }
     let stretches = |new: &[i16]| !is_shape && is_on && new[2..] != old[2..];
     let wants = stretches(&new);
@@ -198,15 +221,14 @@ async fn port(ctx: &Ctx, wanted: Option<String>) -> Res<Input> {
     let menus = of_program(ctx, "port").await?;
     let now = menus.port.ok_or("port: what is running has none to choose")?;
     match wanted.as_deref() {
-        None if menus.players => Ok(say(format!("The first controller is player {now}"))),
-        None => Ok(say(format!("The first joystick is in port {now}"))),
+        None => Ok(say(format!("port {now}  # {}", if menus.players { "which player the first controller is" } else { "where the first joystick is" }))),
         Some("1" | "2") => {
             if wanted != Some(format!("{now}")) {
                 wish(ctx, Wish::SwapPorts).await?;
             }
             Ok(none())
         }
-        Some(_) => Err("port: 1 or 2".into()),
+        Some(_) => ctx.misused("port: 1 or 2".into()),
     }
 }
 
@@ -217,4 +239,112 @@ async fn through_time(ctx: &Ctx, command: &str, wanted: Option<String>) -> Res<I
         return wish(ctx, Wish::Rewind).await;
     }
     if switch(command, wanted, is_fast)? == is_fast { Ok(none()) } else { wish(ctx, Wish::Hurry).await }
+}
+
+/// `option`: what can be set for the program in front, or (`all`) for all games of its system.
+async fn option(ctx: &Ctx, all: bool, words: &[&str]) -> Res<Input> {
+    const MACHINE: &str = "machine";
+    let guest = ctx.now(|w| w.guest()).await.ok_or("option: nothing is running")?;
+    let options = ctx.now(move |w| if all { w.for_all() } else { w.options() }).await;
+    let (machines, machine) = if all { (Vec::new(), None) } else { ctx.now(|w| w.machines()).await };
+    if options.is_empty() {
+        return Ok(say(format!("{} has nothing to set{}", guest.title, if all { " for all games" } else { "" })));
+    }
+    let set = if all { "option -a" } else { "option" };
+    let line = |o: &Choice| {
+        let others: Vec<_> = o.values.iter().enumerate().filter(|(i, _)| *i != o.now).map(|(_, v)| *v).collect();
+        format!("{set} {} {}  # or {}{}", o.name, o.values[o.now], others.join(", "), o.means.filter(|_| o.now == 0).map_or(String::new(), |m| format!("; that is {m} now")))
+    };
+    let whole = |i: usize| format!("{set} {MACHINE} {}  # {}{}", i + 1, machines[i], if machine == Some(i) { ", now" } else { "" });
+    let Some((name, value)) = words.split_first() else {
+        return Ok(say_all(options.iter().map(line).chain((0..machines.len()).map(whole))));
+    };
+    // Some have two words.
+    let value = value.join(" ");
+    if !machines.is_empty() && name.eq_ignore_ascii_case(MACHINE) {
+        if value.is_empty() {
+            return Ok(say_all((0..machines.len()).map(whole)));
+        }
+        let at = value.parse::<usize>().ok().filter(|n| (1..=machines.len()).contains(n)).map_or_else(|| ctx.misused(format!("option: {MACHINE} is a number from 1 to {}", machines.len())), Ok)?;
+        ctx.now(move |w| w.set_machine(at - 1)).await;
+        return Ok(say(format!("{} from the next reset on", machines[at - 1])));
+    }
+    let option = options.iter().find(|o| o.name.eq_ignore_ascii_case(name)).map_or_else(|| ctx.misused(format!("option: there is no {name}. {set} shows them all")), Ok)?;
+    if value.is_empty() {
+        return Ok(say(line(option)));
+    }
+    let at = option.values.iter().position(|v| v.eq_ignore_ascii_case(&value)).map_or_else(|| ctx.misused(format!("option: {} is {}", option.name, option.values.join(" or "))), Ok)?;
+    let name = option.name;
+    let when = if option.at_once { "from now on" } else { "from the next reset on" };
+    ctx.now(move |w| if all { w.set_for_all(name, at) } else { w.set_option(name, at) }).await.map_err(|f| format!("option: {f}"))?;
+    Ok(say(format!("{name} {} {when}{}", option.said(at), if all { " in all games of this system" } else { "" })))
+}
+
+/// `button`: what those of the controllers do in the program in front, or (`all`) in all games of its system: `button a fire auto 3 b key-2c`.
+async fn button(ctx: &Ctx, all: bool, words: &[&str]) -> Res<Input> {
+    const AUTO: &str = "auto";
+    ctx.now(|w| w.guest()).await.ok_or("button: nothing is running")?;
+    let Pad { lines, does } = ctx.now(move |w| w.pad(all)).await.ok_or("button: what is running has none to change")?;
+    let now = |name: &str| lines.lines().filter_map(|l| l.strip_prefix("button-")?.split_once(' ')).find(|l| l.0 == name).map_or(String::new(), |l| l.1.replace("auto-", "auto "));
+    let set = if all { "button -a" } else { "button" };
+    let there = || format!("{} nothing, or a key like key-2c", does.join(" "));
+    match *words {
+        [] => {
+            let rows = BUTTONS.iter().map(|b| format!("{set} {} {}", b.0, now(b.0)));
+            return Ok(say_all(rows.chain([format!("# {}", there())])));
+        }
+        ["reset"] => {
+            ctx.now(move |w| w.set_pad(all, "")).await.map_err(|f| format!("button: {f}"))?;
+            return Ok(none());
+        }
+        _ => (),
+    }
+    let mut new: Vec<String> = Vec::new();
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        // How often in a second it is pressed by itself: a part of the one before.
+        if let Some(line) = new.last_mut().filter(|l| *word == AUTO && !l.contains(AUTO)) {
+            let Some(n) = words.next().filter(|n| n.parse::<u8>().is_ok()) else { return ctx.misused(format!("button: {AUTO} how many pictures from one press to the next? 2 to 60, or 0")) };
+            if *n != "0" {
+                *line += &format!(" {AUTO}-{n}");
+            }
+            continue;
+        }
+        let Some(name) = BUTTONS.iter().map(|b| b.0).find(|n| n.eq_ignore_ascii_case(word)) else {
+            return ctx.misused(format!("button: {word}: there are {}", BUTTONS.map(|b| b.0).join(" ")));
+        };
+        match words.next() {
+            Some(what) => new.push(format!("button-{name} {}", what.to_lowercase())),
+            None if new.is_empty() => return Ok(say(now(name))),
+            None => return ctx.misused(format!("button: {name} what? There are {}", there())),
+        }
+    }
+    for line in new {
+        let what = line.clone();
+        if ctx.now(move |w| w.set_pad(all, &line)).await.is_err() {
+            return ctx.misused(format!("button: {}: there are {}", what.split_once(' ').map_or("", |w| w.1), there()));
+        }
+    }
+    Ok(none())
+}
+
+/// `output` and `cpu`: what the device starts with. It does so at once.
+async fn board(ctx: &Ctx, is_clock: bool, word: Option<String>) -> Res<Input> {
+    let (command, all): (_, &'static [&'static str]) = if is_clock { ("cpu", &CLOCKS) } else { ("output", &OUTPUTS) };
+    let now = ctx.now(move |w| if is_clock { w.board().clock } else { w.board().output }).await.ok_or_else(|| format!("{command}: there is nothing to choose here"))?;
+    let Some(word) = word else {
+        let others: Vec<_> = all.iter().filter(|w| **w != now).copied().collect();
+        return Ok(say(format!("{command} {now}  # or {}{}", others.join(", "), if is_clock { "; in MHz" } else { "" })));
+    };
+    let Some(new) = all.iter().copied().find(|w| w.eq_ignore_ascii_case(&word)) else { return ctx.misused(format!("{command} is {}", all.join(" or "))) };
+    if new == now {
+        return Ok(none());
+    }
+    if ctx.sure && !ctx.elsewhere {
+        return Err(format!("{command}: not in a script: the device restarts for it, and it might never end"));
+    }
+    if !may_lose(ctx, command, &["Not now", "Restart anyway"]).await? || !ctx.sure && ctx.ask("The device restarts for it.".into(), &["Not now", "Restart"]).await != 1 {
+        return Ok(none());
+    }
+    wish(ctx, if is_clock { Wish::Clock(new) } else { Wish::Output(new) }).await
 }

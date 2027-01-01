@@ -124,7 +124,7 @@ fn values() {
         ("echo $(ls /games/c64 | wc -l)", "5"),
         ("volume=40; echo $volume", "40"),
         ("volume=$((volume + 5)); echo $volume", "70"),
-        ("volume=400; echo $?", "volume: goes from 0 to 100\n1"),
+        ("volume=400; echo $?", "volume: goes from 0 to 100\n2"),
         ("x=1 echo $x; echo \"[$x]\"", "\n[]"),
         ("hex notes.txt | from $0002 | head 1; echo $0400 $d020", "0000  6f 6e 65 0a 74 77 6f 20  77 6f 72 64 73 0a 74 68  one.two words.th\n$0400 $d020"),
         ("echo ${x?missing}; echo no", "x: missing"),

@@ -514,7 +514,7 @@ impl Osd {
 
     /// Files, the game and settings, for the shell: for this turn of the main loop.
     pub fn world<'a>(&'a mut self, user: crate::card::User, shelf: &'a mut Shelf, audio: &'a mut Audio) -> Turn<'a> {
-        Turn { flyback: &mut self.flyback, shelf, play: &mut self.play, menu: &mut self.menu, output: self.output, audio, user }
+        Turn { flyback: &mut self.flyback, shelf, play: &mut self.play, menu: &mut self.menu, output: self.output, clock: self.clock, audio, user }
     }
 
     /// Large letters, a US keyboard.
@@ -884,6 +884,9 @@ impl Osd {
                 Asked::Page(sheet) => self.menu.show_page(sheet, now, &facts),
                 Asked::Try(mode) => self.menu.try_mode(mode, now, &facts),
                 Asked::Place => Some(Action::Place),
+                Asked::Output(name) => Some(Action::Output(Output::from_name(name))),
+                Asked::Clock(mhz) => Some(Action::Clock { fast: mhz == flyback_home::CLOCKS[1] }),
+                Asked::Previous => Some(Action::PreviousKernel),
                 other => {
                     self.asked(other, sender, picture);
                     None
@@ -1147,7 +1150,7 @@ impl Osd {
     /// What no page of the menu does.
     fn asked(&mut self, wish: Asked, sender: bool, picture: &Picture) {
         match wish {
-            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::Place | Asked::SwapPorts => {}
+            Asked::Show(_) | Asked::Page(_) | Asked::Try(_) | Asked::Place | Asked::SwapPorts | Asked::Output(_) | Asked::Clock(_) | Asked::Previous => {}
             Asked::Pull => self.pull = true,
             Asked::Overlay => self.menu.overlay ^= true,
             Asked::GoOn => _ = self.play.go_on(),

@@ -68,6 +68,7 @@ mod query;
 mod rare;
 mod regex;
 mod sed;
+mod settings;
 mod texts;
 mod safe;
 mod scp;
@@ -1571,7 +1572,7 @@ impl Shell {
 
     fn entries(&self, spot: &Spot) -> Option<&[Entry]> {
         let folder = spot.folder(&self.folder);
-        self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps() && l.names == spot.names() && (l.programs.is_some() || !spot.is_command())).map(|l| &l.entries[..])
+        self.listing.as_ref().filter(|l| l.folder == folder && l.apps == spot.wants_apps() && l.names == spot.names(self.settings) && (l.programs.is_some() || !spot.is_command())).map(|l| &l.entries[..])
     }
 
     fn lists_root(&self) -> bool {
@@ -1612,7 +1613,8 @@ impl Shell {
     /// Names of settings, and of what a line may begin with, if this is its first word.
     fn words(&self, spot: &complete::Spot) -> Vec<&str> {
         let programs = self.listing.as_ref().filter(|_| spot.is_command()).and_then(|l| l.programs.as_deref()).unwrap_or_default();
-        self.settings.iter().copied().chain(programs.iter().map(String::as_str)).collect()
+        let settings = self.settings;
+        settings.iter().copied().filter(|s| !settings::is_part(settings, s)).map(|s| -> &str { s }).chain(programs.iter().map(String::as_str)).collect()
     }
 
     /// Fetches the names that Tab and the hint need.
@@ -1637,7 +1639,7 @@ impl Shell {
         if self.entries(&spot).is_none() {
             let folder = spot.folder(&self.folder);
             let ctx = Ctx { port: self.port.clone(), ..Ctx::default() };
-            let (apps, names) = (spot.wants_apps(), spot.names());
+            let (apps, names) = (spot.wants_apps(), spot.names(self.settings));
             let places = spot.is_command().then(|| self.state.borrow().places());
             self.looking = Some(Box::pin(async move {
                 if let Some(names) = names {

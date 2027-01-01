@@ -1621,6 +1621,15 @@ impl Menu {
         Some(Action::Try(mode))
     }
 
+    /// The mode of this name comes with the power from now on, or (`None`) the one that did before anybody chose. False: there is none.
+    pub fn start_with(&mut self, name: Option<&str>, now: u64) -> bool {
+        let start = name.map(|name| Mode::PRESETS.iter().find(|p| p.0 == name).map(|p| p.0));
+        if start != Some(None) {
+            self.change(now, |s| s.start = start.flatten());
+        }
+        start != Some(None)
+    }
+
     /// Place and size that somebody typed for this mode, and what comes of them. If it `is_on`, another size is on trial, and the page asks. The kernel
     /// has to do `Action::Place` then.
     pub fn set_place(&mut self, mode: Mode, is_on: bool, to: [i16; 4], now: u64) -> Result<[i16; 4], String> {
@@ -3635,6 +3644,7 @@ mod tests {
             let KnobPlace::Page(sheet) = knob.place else { continue };
             let f = facts(if knob.hdmi { "720p50" } else { "576i50" });
             let mut m = menu();
+            m.settings.effect = if knob.control.is_some() { Effect::Tube } else { Effect::Off };
             open(&mut m, S, &f, sheet, &[]);
             assert!(m.view((f.mode.width(), f.mode.height()), S, 0, &f).words().contains(knob.title), "{}", knob.name);
             let before = (knob.get)(&m.settings);
