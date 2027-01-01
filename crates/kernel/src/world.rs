@@ -77,7 +77,7 @@ impl Flyback {
 impl Default for Flyback {
     fn default() -> Self {
         let taken = &[flyback_proto::PORT, flyback_remote::PORT, date::PORT];
-        Self { states: States::default(), receiving: false, strain: None, unsaved: None, question: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), make: Make::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
+        Self { states: States::default(), receiving: false, strain: None, unsaved: None, question: None, intro: None, reception: String::new(), starting: None, makes_apps: None, looks: Vec::new(), wishes: Vec::new(), restart: false, off: Off::Idle, homing: None, door: Door::default(), make: Make::default(), apps_read: u32::MAX, mode: None, shows_pc: false, lines: Lines::new(time::micros, taken).with(crate::usb::serial()), tools: Tools::default(), radio: Rc::default(), tested: cfg!(feature = "test-keys") || display::port().is_none() }
     }
 }
 
@@ -1842,6 +1842,11 @@ impl Test {
             "detour" => {
                 w.play.calls.detour = path.parse().ok().map(|to| (to, Some(a.to_string()).filter(|a| !a.is_empty())));
                 Poll::Ready(Ok(format!("{:?}", w.play.calls.detour)))
+            }
+            // A program at this address plays the device with floppy drives: `greaseweazle|10.0.2.2:80`.
+            "greaseweazle" => {
+                w.flyback.lines.made_up = path.parse().ok();
+                Poll::Ready(Ok(format!("{:?}", w.flyback.lines.made_up)))
             }
             "now" => {
                 crate::date::set(path.parse().unwrap_or(0));

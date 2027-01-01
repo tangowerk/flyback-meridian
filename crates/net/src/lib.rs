@@ -20,6 +20,7 @@ use alloc::{boxed::Box, collections::VecDeque, format, string::{String, ToString
 use core::mem;
 use flyback_home::{Ask, Door, Fault, Host, Ipv4Addr, LineId, Link, MOST_LINES, NO_ANSWER, Net, News, PACKET, REFUSED, Reply, SocketAddrV4, Stage, Way, Why};
 use flyback_remote::{Caller, State};
+use flyback_usb::{Serial, Stands};
 use smoltcp::iface::{Interface, SocketHandle, SocketSet};
 use smoltcp::phy::ChecksumCapabilities;
 use smoltcp::socket::{raw, tcp, udp};
@@ -258,12 +259,22 @@ pub struct Lines {
     /// Somebody goes to another computer: they may want a key for it.
     wants_login: bool,
     desk: secure::Desk,
+    /// The device with floppy drives, and who has the line to it.
+    serial: Option<&'static Serial>,
+    floppy: Option<LineId>,
+    /// For tests: a program that plays that device.
+    pub made_up: Option<SocketAddrV4>,
 }
 
 impl Lines {
     /// `clock`: microseconds. `taken`: ports nobody gets.
     pub fn new(clock: fn() -> u64, taken: &'static [u16]) -> Self {
-        Self { clock, taken, used: VecDeque::new(), link: None, cables: Vec::new(), leaving: Vec::new(), ears: None, last: 0, login: None, wants_login: false, desk: secure::Desk::default() }
+        Self { clock, taken, used: VecDeque::new(), link: None, cables: Vec::new(), leaving: Vec::new(), ears: None, last: 0, login: None, wants_login: false, desk: secure::Desk::default(), serial: None, floppy: None, made_up: None }
+    }
+
+    /// And this line to a device with floppy drives.
+    pub fn with(self, serial: &'static Serial) -> Self {
+        Self { serial: Some(serial), ..self }
     }
 
     /// Another address, or none: what is open can't go on.
@@ -357,6 +368,11 @@ impl Lines {
                 }
             }
         }
+    }
+
+    /// If it is that line.
+    fn serial(&self, line: LineId) -> Option<&'static Serial> {
+        self.serial.filter(|_| self.floppy == Some(line))
     }
 
     fn cable(&mut self, line: LineId) -> Option<&mut Cable> {
@@ -523,6 +539,16 @@ impl Net for Lines {
     }
 
     fn open(&mut self, way: Way) -> Result<LineId, Fault> {
+        let way = match (way, self.made_up) {
+            (Way::Floppy, Some(to)) => Way::Tcp(to),
+            (Way::Floppy, None) => {
+                self.serial.ok_or("no Greaseweazle is plugged in").and_then(|s| s.open((self.clock)())).map_err(fault)?;
+                self.last += 1;
+                self.floppy = Some(LineId(self.last));
+                return Ok(LineId(self.last));
+            }
+            (way, _) => way,
+        };
         if self.link.is_none() {
             return Err(fault("no network"));
         }
@@ -542,6 +568,7 @@ impl Net for Lines {
             Way::Listen(_) | Way::Udp(Some(_)) => return Err(fault("the port is taken")),
             Way::Udp(None) => (Kind::Udp, self.own_port(false), Stage::Open(None)),
             Way::Echo => (Kind::Echo { ident: self.random() }, 0, Stage::Open(None)),
+            Way::Floppy => return Err(Fault::NotFound),
             Way::Ssh { to, .. } | Way::Files { to, .. } | Way::Tls { to, .. } | Way::Private { to, .. } | Way::Trust { to, .. } => {
                 self.check(*to.ip())?;
                 if to.port() == 0 || to.ip().is_broadcast() {
@@ -581,6 +608,13 @@ impl Net for Lines {
     }
 
     fn stage(&mut self, line: LineId) -> Stage {
+        if let Some(serial) = self.serial(line) {
+            return match serial.stands() {
+                Stands::Opening => Stage::Opening,
+                Stands::Open => Stage::Open(None),
+                Stands::Failed => Stage::Failed(fault("the Greaseweazle is gone")),
+            };
+        }
         let Some(c) = self.cable(line) else { return Stage::Failed(Fault::NotFound) };
         if let Some(secure) = &c.secure {
             return secure.stage.clone();
@@ -596,6 +630,9 @@ impl Net for Lines {
     }
 
     fn send(&mut self, line: LineId, data: &[u8]) -> usize {
+        if let Some(serial) = self.serial(line) {
+            return serial.send(data);
+        }
         let Some(c) = self.cable(line) else { return 0 };
         if let Some(ssh) = &mut c.ssh {
             return ssh.caller.send(data);
@@ -660,6 +697,9 @@ impl Net for Lines {
     }
 
     fn news(&mut self, line: LineId) -> Option<News> {
+        if let Some(serial) = self.serial(line) {
+            return serial.news().map(|bytes| News::Bytes(bytes, false));
+        }
         let c = self.cable(line)?;
         if let Some(ssh) = &mut c.ssh {
             return ssh.caller.news();
@@ -703,6 +743,10 @@ impl Net for Lines {
     }
 
     fn close(&mut self, line: LineId) {
+        if let Some(serial) = self.serial(line) {
+            self.floppy = None;
+            return serial.close((self.clock)());
+        }
         let Some(i) = self.cables.iter().position(|c| c.line == line) else { return };
         let mut c = self.cables.remove(i);
         if let Some(secure) = &c.secure {

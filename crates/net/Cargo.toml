@@ -11,6 +11,7 @@ getrandom = "0.4"
 flyback-home = { path = "../home" }
 flyback-remote = { path = "../remote" }
 flyback-secure = { path = "../secure" }
+flyback-usb = { path = "../usb" }
 smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-dhcpv4", "socket-raw", "socket-tcp", "socket-udp"] }
 
 [dev-dependencies]

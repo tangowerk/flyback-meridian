@@ -330,6 +330,8 @@ pub trait Listener {
     fn moved(&mut self, slot: u8, index: usize, data: Buffer, len: usize, end: End);
     /// Whether something waits for whoever called `pause`.
     fn is_waiting(&self) -> bool;
+    /// Whether what this device moves is waited for. Others may have something under way for ever.
+    fn hurries(&self, slot: u8) -> bool;
 }
 
 /// Nothing of interest comes later in a report.
@@ -520,7 +522,7 @@ impl<L: Listener> Xhci<L> {
             }
             self.start_moving(slot, index, data, len);
         }
-        if self.bulks.iter().any(|b| !b.moving.is_empty()) {
+        if self.bulks.iter().any(|b| !b.moving.is_empty() && self.listener.hurries(b.slot)) {
             rest::not_for(rest::STEP_US);
         }
     }
@@ -864,7 +866,8 @@ impl<L: Listener> Xhci<L> {
         Ok(())
     }
 
-    /// A request on the control endpoint. The answer goes to `answer`; what the device leaves out stays zero.
+    /// A request on the control endpoint. The answer goes to `answer`; what the device leaves out stays zero. If the request says that data goes to the device,
+    /// that is what is in there.
     pub async fn control(&mut self, device: &mut Slot, setup: [u8; 8], answer: &mut [u8]) -> Result<(), Error> {
         self.request(device, setup, answer, CONTROL_US).await
     }
@@ -899,21 +902,28 @@ impl<L: Listener> Xhci<L> {
         assert!(len <= BUFFER && len == u16::from_le_bytes([setup[6], setup[7]]) as usize);
         // SAFETY: this device's buffer; no transfer is under way.
         unsafe { write_bytes(device.buffer as *mut u8, 0, len) };
-        let kind = if len > 0 { 3 << 16 } else { 0 };
+        let goes = len > 0 && setup[0] & 0x80 == 0;
+        for (at, b) in answer.iter().enumerate().filter(|_| goes) {
+            // SAFETY: as above.
+            unsafe { write_volatile((device.buffer + at) as *mut u8, *b) };
+        }
+        let kind = if goes { 2 << 16 } else if len > 0 { 3 << 16 } else { 0 };
         let id = device.id as usize;
         self.done[id] = None;
         device.control.push(u64::from_le_bytes(setup), 8, SETUP | IMMEDIATE | kind);
         if len > 0 {
-            device.control.push(device.buffer as u64, len as u32, DATA | IN);
+            device.control.push(device.buffer as u64, len as u32, DATA | if goes { 0 } else { IN });
         }
-        device.control.push(0, 0, STATUS | REPORT | if len > 0 { 0 } else { IN });
+        device.control.push(0, 0, STATUS | REPORT | if len > 0 && !goes { 0 } else { IN });
         self.ring_doorbell(device.id, 1);
         let done = time::until(us, || {
             self.poll();
             self.done[id].take()
         });
         done.await.ok_or(Error::Timeout("device"))?.len(0)?;
-        copy(device.buffer, answer);
+        if !goes {
+            copy(device.buffer, answer);
+        }
         Ok(())
     }
 }

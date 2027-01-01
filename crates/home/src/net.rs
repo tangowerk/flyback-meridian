@@ -51,6 +51,8 @@ pub enum Way {
     Ssh { to: SocketAddrV4, host: String, user: String, command: Option<String>, term: String, size: (u16, u16) },
     /// The files there, by SFTP, over SSH.
     Files { to: SocketAddrV4, host: String, user: String },
+    /// No network at all: to the device at USB that has floppy drives. Whenever it is opened or closed the device forgets what it was at.
+    Floppy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

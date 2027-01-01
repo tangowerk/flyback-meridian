@@ -12,8 +12,8 @@ use crate::{osd::Keys, pcie, println, sticks::Sticks, time};
 use crate::global::Global;
 use alloc::{boxed::Box, string::String};
 use core::{fmt, future::Future, pin::Pin, sync::atomic::{AtomicBool, Ordering::Relaxed}, task::{Context, Waker}};
-use flyback_storage::{Buffer, End, Hands, Line, MOST_FAST, Passport, Plugged, Service, Way, share};
-use flyback_usb::{BOOT_MOUSE, Buttons, Decoder, Interface, Kind, Message, Moved, Path, Protocol, Reader, STORAGE, Swap, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes};
+use flyback_storage::{Buffer, End, Hands, Line, MOST_FAST, PAGE, Passport, Plugged, Service, Way, pages, share};
+use flyback_usb::{BOOT_MOUSE, Buttons, CLEAR, Decoder, GREASEWEAZLE, Interface, Kind, Message, Moved, Path, Protocol, Reader, SERIAL, STORAGE, Serial, Swap, Who, bulk, has_interface, interfaces, is_boot_keyboard, is_mouse, link, milliamperes};
 
 const DEVICE: u8 = 1;
 const CONFIGURATION: u8 = 2;
@@ -40,6 +40,8 @@ const CLEAR_ENDPOINT: [u8; 2] = [2, 1];
 /// Of the storage class: everything anew, and the number of the last unit.
 const STORAGE_RESET: [u8; 2] = [0x21, 0xFF];
 const STORAGE_UNITS: [u8; 2] = [0xA1, 0xFE];
+/// The speed of a serial line, and the rest of what belongs to it: 8 bits, one to stop.
+const SET_LINE: [u8; 2] = [0x21, 0x20];
 const HUB_GET_DESCRIPTOR: [u8; 2] = [0xA0, 6];
 const PORT_GET_STATUS: [u8; 2] = [0xA3, 0];
 const PORT_SET: [u8; 2] = [0x23, 3];
@@ -106,6 +108,20 @@ impl Stick {
     }
 }
 
+/// Bytes of one transfer on a serial line, and how many of them wait for what the device says: together an eighth of a second of a disk.
+const PIECE: usize = 4 * PAGE;
+const PIECES: usize = 4;
+
+/// A device that only carries bytes (`Serial`).
+struct Wire {
+    slot: Slot,
+    interface: u8,
+    input: usize,
+    output: usize,
+    /// Transfers that wait for it. They stay when the line is closed: taking them back would need a request that this device doesn't know.
+    asked: usize,
+}
+
 struct Device {
     slot: u8,
     /// Vendor and product
@@ -120,6 +136,7 @@ struct Device {
     keys: [Option<(usize, Decoder)>; INTERFACES],
     controllers: [Option<Controller>; 2],
     stick: Option<Stick>,
+    wire: Option<Wire>,
     /// Reports without a key: mostly the mouse moving.
     others: u32,
     /// Reports that weren't understood.
@@ -132,6 +149,7 @@ struct Device {
 struct Devices<'k> {
     keys: &'k Keys,
     sticks: &'k Sticks,
+    serial: &'k Serial,
     list: [Option<Device>; SLOTS],
 }
 
@@ -161,6 +179,9 @@ impl Devices<'_> {
         let Some(mut device) = self.list.iter_mut().find_map(|d| d.take_if(|d| d.slot == slot)) else { return };
         if let Some(stick) = &mut device.stick {
             self.sticks.part_with(&mut stick.line.drive, slot, stick.passport.clone(), device.stopped, time::micros());
+        }
+        if device.wire.is_some() {
+            self.serial.unplug();
         }
         for (_, mut decoder) in device.keys.into_iter().flatten() {
             decoder.release(|key, down| self.keys.push_of(device.swap, key, down));
@@ -258,6 +279,18 @@ impl Listener for Devices<'_> {
     }
 
     fn transfer(&mut self) -> Option<Transfer> {
+        for d in self.list.iter_mut().flatten().filter(|d| !d.stopped) {
+            let Some(wire) = &mut d.wire else { continue };
+            if wire.asked < PIECES && self.serial.has_room(PIECE * (wire.asked + 1)) {
+                wire.asked += 1;
+                return Some(Transfer { slot: d.slot, index: wire.input, data: pages(PIECE), len: PIECE });
+            }
+            if let Some(bytes) = self.serial.next(PIECE) {
+                let mut data = pages(bytes.len());
+                data.iter_mut().zip(bytes.chunks(PAGE)).for_each(|(page, some)| page.0[..some.len()].copy_from_slice(some));
+                return Some(Transfer { slot: d.slot, index: wire.output, data, len: bytes.len() });
+            }
+        }
         share(self.list.iter_mut().flatten().filter(|d| !d.stopped).filter_map(|d| d.stick.as_mut()).map(|s| &mut s.line), time::micros());
         self.list.iter_mut().flatten().filter(|d| !d.stopped).find_map(|d| {
             let stick = d.stick.as_mut()?;
@@ -268,13 +301,30 @@ impl Listener for Devices<'_> {
     }
 
     fn moved(&mut self, slot: u8, index: usize, data: Buffer, len: usize, end: End) {
+        let serial = self.serial;
+        if let Some(d) = self.get(slot).filter(|d| d.wire.is_some()) {
+            d.stopped |= !matches!(end, End::Moved(_));
+            let Some(wire) = &mut d.wire else { return };
+            if index == wire.output {
+                return serial.sent();
+            }
+            wire.asked = wire.asked.saturating_sub(1);
+            if let End::Moved(n) = end {
+                data.iter().zip((0..n).step_by(PAGE)).for_each(|(page, from)| serial.came(&page.0[..(n - from).min(PAGE)]));
+            }
+            return;
+        }
         if let Some(stick) = self.get(slot).and_then(|d| d.stick.as_mut()) {
             stick.line.moved(if index == stick.input { Way::In } else { Way::Out }, data, len, end);
         }
     }
 
     fn is_waiting(&self) -> bool {
-        self.list.iter().flatten().any(|d| d.stick.as_ref().is_some_and(|s| s.line.is_waiting()))
+        self.list.iter().flatten().any(|d| d.stick.as_ref().is_some_and(|s| s.line.is_waiting()) || d.wire.is_some() && self.serial.is_clearing())
+    }
+
+    fn hurries(&self, slot: u8) -> bool {
+        self.serial.is_busy() || self.list.iter().flatten().any(|d| d.slot == slot && d.wire.is_none())
     }
 }
 
@@ -347,6 +397,7 @@ struct Root {
 struct Host {
     keys: &'static Keys,
     sticks: &'static Sticks,
+    serial: &'static Serial,
     /// `None`: it is being polled.
     run: Option<Pin<Box<dyn Future<Output = ()>>>>,
 }
@@ -372,9 +423,10 @@ fn the_host() -> &'static mut Host {
     // SAFETY: only core 0 comes here, and nobody keeps the reference.
     unsafe { HOST.get() }.get_or_insert_with(|| {
         let (keys, sticks): (&'static Keys, &'static Sticks) = (Box::leak(Box::new(Keys::new())), Box::leak(Box::default()));
+        let serial: &'static Serial = Box::leak(Box::default());
         #[cfg(feature = "usb-sim")]
         crate::usb_sim::begin(sticks);
-        Host { keys, sticks, run: Some(Box::pin(run(keys, sticks))) }
+        Host { keys, sticks, serial, run: Some(Box::pin(run(keys, sticks, serial))) }
     })
 }
 
@@ -382,6 +434,11 @@ fn the_host() -> &'static mut Host {
 pub fn host() -> (&'static Keys, &'static Sticks) {
     let host = the_host();
     (host.keys, host.sticks)
+}
+
+/// The line to the device with floppy drives.
+pub fn serial() -> &'static Serial {
+    the_host().serial
 }
 
 /// In every turn of the main loop, and by whoever waits for a disk.
@@ -394,12 +451,12 @@ pub fn turn() {
 }
 
 /// Never ends.
-async fn run(keys: &Keys, sticks: &Sticks) {
+async fn run(keys: &Keys, sticks: &Sticks, serial: &Serial) {
     let mut attempt = 0u32;
     loop {
         attempt += 1;
         let since = time::micros();
-        let Err(e) = serve(keys, sticks, attempt < TRIES as u32).await;
+        let Err(e) = serve(keys, sticks, serial, attempt < TRIES as u32).await;
         println!("usb: attempt {attempt}: {e:?}");
         SETTLED.store(true, Relaxed);
         pcie::stop();
@@ -412,9 +469,9 @@ async fn run(keys: &Keys, sticks: &Sticks) {
 }
 
 /// `anew`: whether silence of all devices is a reason to end, for another start of the controller.
-async fn serve(keys: &Keys, sticks: &Sticks, anew: bool) -> Result<core::convert::Infallible, Error> {
+async fn serve(keys: &Keys, sticks: &Sticks, serial: &Serial, anew: bool) -> Result<core::convert::Infallible, Error> {
     let base = pcie::start().await.map_err(Error::Bridge)?;
-    let mut usb = Xhci::start(base, Devices { keys, sticks, list: [const { None }; SLOTS] }).await?;
+    let mut usb = Xhci::start(base, Devices { keys, sticks, serial, list: [const { None }; SLOTS] }).await?;
     if pcie::HAS_HUB {
         time::until(2_000_000, || usb.connected()).await.ok_or(Error::Timeout("hub"))?;
     }
@@ -449,6 +506,7 @@ impl Tree<'_> {
                 self.usb.rest(LOOK_US).await;
             }
             self.serve_sticks().await?;
+            self.serve_wire().await?;
             if time::micros() < next_look {
                 continue;
             }
@@ -524,6 +582,32 @@ impl Tree<'_> {
             stick.line.served(ok, last);
             // Begins again from the reset of its port.
             device.stopped |= service == Service::Restart;
+        }
+        Ok(())
+    }
+
+    /// Tells the device at the serial line to forget what it was at.
+    async fn serve_wire(&mut self) -> Result<(), Error> {
+        let serial = self.usb.listener.serial;
+        for i in 0..SLOTS {
+            let Some(device) = self.usb.listener.list[i].as_mut().filter(|d| !d.stopped) else { continue };
+            let Some(wire) = &device.wire else { continue };
+            let (mut slot, interface) = (wire.slot, wire.interface);
+            let Some(mut ok) = serial.clears(time::micros()) else { continue };
+            for speed in CLEAR {
+                let mut line = [0, 0, 0, 0, 0, 0, 8];
+                line[..4].copy_from_slice(&speed.to_le_bytes());
+                ok = ok && self.usb.try_control(&mut slot, setup(SET_LINE, 0, interface.into(), 7), &mut line).await?;
+            }
+            serial.cleared(ok);
+            if !ok {
+                println!("usb: slot {}: the serial line doesn't answer any more", slot.id);
+            }
+            let Some(device) = &mut self.usb.listener.list[i] else { continue };
+            device.stopped |= !ok;
+            if let Some(wire) = &mut device.wire {
+                wire.slot = slot;
+            }
         }
         Ok(())
     }
@@ -884,8 +968,9 @@ impl Tree<'_> {
             *out = Some(this);
         }
         let storage = bulk(all, |kind| kind == STORAGE);
+        let serial = if id == GREASEWEAZLE { bulk(all, |kind| kind[0] == SERIAL) } else { None };
         let power = if self.supplied { 0 } else { milliamperes(all, slot.speed >= SUPER) };
-        if let Some(storage) = storage {
+        if let Some(storage) = storage.or(serial) {
             // Behind a hub the VL805 may damage what it sends in bursts to a device with USB 3 (Linux knows it as XHCI_VLI_SS_BULK_OUT_BUG).
             let out = if path.route == 0 { storage.output.burst } else { 0 };
             for (index, line, burst) in [(storage.output.number as usize * 2, storage.output, out), (storage.input.number as usize * 2 + 1, storage.input, storage.input.burst)] {
@@ -904,7 +989,7 @@ impl Tree<'_> {
         usb.open(slot, place, &endpoints[..count]).await?;
         usb.control(slot, setup(SET_CONFIGURATION, start[5] as u16, 0, 0), &mut []).await?;
 
-        let mut device = Device { slot: slot.id, id, name: called, types: false, swap: Swap::No, keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, others: 0, unknown: 0, stopped: false };
+        let mut device = Device { slot: slot.id, id, name: called, types: false, swap: Swap::No, keys: [const { None }; INTERFACES], controllers: [const { None }; 2], stick: None, wire: None, others: 0, unknown: 0, stopped: false };
         let mut asked = [(0, 0); INTERFACES];
         // Interfaces and endpoints of keyboards with simple reports.
         let mut keyboards = [None; INTERFACES];
@@ -971,6 +1056,10 @@ impl Tree<'_> {
                 line.drive.set_most(MOST_FAST);
             }
             device.stick = Some(Stick { slot: *slot, interface: storage.number, input, output, passport, line });
+        }
+        if let Some(line) = serial.filter(|_| self.usb.listener.serial.plug()) {
+            println!("usb: slot {}: a Greaseweazle at {speed}, up to {power} mA", slot.id);
+            device.wire = Some(Wire { slot: *slot, interface: line.number, input: line.input.number as usize * 2 + 1, output: line.output.number as usize * 2, asked: 0 });
         }
         let hands = Hands {
             keyboard: keyboards.iter().any(Option::is_some),
