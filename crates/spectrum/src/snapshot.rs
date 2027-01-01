@@ -154,7 +154,7 @@ fn unpack(data: &[u8], size: usize) -> Option<Vec<u8>> {
 }
 
 fn put48(ram: &mut [u8], all: &[u8]) {
-    for (bank, from) in [5, 2, 0].into_iter().zip(all.chunks_exact(PAGE)) {
+    for (bank, from) in [5, 2, 0].into_iter().zip(all.as_chunks::<PAGE>().0) {
         ram[bank * PAGE..][..PAGE].copy_from_slice(from);
     }
 }
@@ -184,10 +184,10 @@ fn sna(data: &[u8]) -> Option<Result<Snapshot, String>> {
     let more = data.get(SMALL..SMALL + 4)?;
     (new.model, new.cpu.pc, new.paging) = (Model::K128, word(more, 0), more[2]);
     let paged = new.paging as usize & 7;
-    for (bank, from) in [5, 2, paged].into_iter().zip(all.chunks_exact(PAGE)) {
+    for (bank, from) in [5, 2, paged].into_iter().zip(all.as_chunks::<PAGE>().0) {
         new.ram[bank * PAGE..][..PAGE].copy_from_slice(from);
     }
-    let mut rest = data[SMALL + 4..].chunks_exact(PAGE);
+    let mut rest = data[SMALL + 4..].as_chunks::<PAGE>().0.iter();
     for bank in (0..8).filter(|b| ![5, 2, paged].contains(b)) {
         new.ram[bank * PAGE..][..PAGE].copy_from_slice(rest.next()?);
     }

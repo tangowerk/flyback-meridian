@@ -1,5 +1,8 @@
 //! The whole machine with small programs, made here as bytes or those of programs/: time, waiting, the bus, the border, tapes, snapshots, states. The real ROM isn't needed.
 
+// A sum has the clocks waited in front and those of the access behind: a 0 says that nobody waited.
+#![allow(clippy::identity_op)]
+
 use flyback_spectrum::keys::{ENTER, Matrix};
 use flyback_spectrum::tape::{self, Tape};
 use flyback_spectrum::{HEIGHT, Hold, Model, Spectrum, WIDTH, made, snapshot, stick};

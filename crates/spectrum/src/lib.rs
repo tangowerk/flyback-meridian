@@ -200,7 +200,7 @@ impl Board {
     pub fn poke(&mut self, at: u16, value: u8) {
         let (place, at) = (at as usize >> 14, at as usize & (PAGE - 1));
         if place > 0 {
-            self.ram[(self.banks[place] as usize * PAGE | at) & (RAM - 1)] = value;
+            self.ram[((self.banks[place] as usize * PAGE) | at) & (RAM - 1)] = value;
         }
     }
 
@@ -413,7 +413,7 @@ impl Bus for Board {
                 // It is there before the next byte is fetched, and after the last one.
                 self.draw_to(self.now + 2);
             }
-            self.ram[(bank * PAGE | within) & (RAM - 1)] = value;
+            self.ram[((bank * PAGE) | within) & (RAM - 1)] = value;
         }
         self.now += 3;
     }
@@ -572,7 +572,7 @@ impl Spectrum {
         let cpu = &mut self.cpu;
         let (flag, loads, mut left, mut sum) = (cpu.a, cpu.f & flyback_z80::C != 0, cpu.pair(2), 0);
         // What the ROM leaves in A and the flags: of an XOR that isn't 0, of the time that is up, or of the sum compared with 1, which only 0 is below.
-        let differs = |by: u8| (by, by & 0xA8 | if by.count_ones() % 2 == 0 { flyback_z80::P } else { 0 });
+        let differs = |by: u8| (by, by & 0xA8 | if by.count_ones().is_multiple_of(2) { flyback_z80::P } else { 0 });
         const LATE: (u8, u8) = (0, 0x50);
         let mut is_first = true;
         let mut bytes = block.iter().copied();
@@ -581,7 +581,8 @@ impl Spectrum {
             sum ^= b;
             if left == 0 {
                 let less = sum.wrapping_sub(1);
-                break (sum, less & 0x80 | (less == 0) as u8 * 0x40 | (sum & 15 == 0) as u8 * 0x10 | (sum == 0x80) as u8 * flyback_z80::P | 2 | (sum == 0) as u8 * flyback_z80::C);
+                let flag = |is: bool, bit: u8| if is { bit } else { 0 };
+                break (sum, less & 0x80 | flag(less == 0, 0x40) | flag(sum & 15 == 0, 0x10) | flag(sum == 0x80, flyback_z80::P) | 2 | flag(sum == 0, flyback_z80::C));
             }
             if is_first {
                 is_first = false;
@@ -658,8 +659,13 @@ impl Keep for Spectrum {
             None => k.refuse_if(true),
         }
         sound.keep(k);
-        (paging.keep(k), now.keep(k), port.keep(k), steps_at.keep(k), edge_at.keep(k), heard_at.keep(k), stick_asked.keep(k), keys_asked.keep(k));
-        (screen.border.keep(k), screen.pictures.keep(k));
+        paging.keep(k);
+        now.keep(k);
+        port.keep(k);
+        [steps_at, edge_at, heard_at].into_iter().for_each(|at| at.keep(k));
+        [stick_asked, keys_asked].into_iter().for_each(|n| n.keep(k));
+        screen.border.keep(k);
+        screen.pictures.keep(k);
         recorder.keep(k);
         tape.iter_mut().for_each(|t| t.keep(k));
         for bank in if *model == Model::K48 { &[5, 2, 0][..] } else { &[0, 1, 2, 3, 4, 5, 6, 7] } {

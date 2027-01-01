@@ -179,7 +179,7 @@ impl Screen {
 pub fn colours() -> [u32; 16] {
     core::array::from_fn(|i| {
         let level = if i < 8 { 0xD7 } else { 0xFF };
-        (i as u32 >> 1 & 1) * level << 16 | (i as u32 >> 2 & 1) * level << 8 | (i as u32 & 1) * level
+        ((i as u32 >> 1 & 1) * level) << 16 | ((i as u32 >> 2 & 1) * level) << 8 | ((i as u32 & 1) * level)
     })
 }
 
