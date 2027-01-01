@@ -1,3 +1,2 @@
 rustc 1.100.1 (20ddd0171 2026-11-25)
-195 of its 267 functions are in what is built with it by name
-266 of them fit
+0
