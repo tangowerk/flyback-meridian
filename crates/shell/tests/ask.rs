@@ -76,6 +76,28 @@ fn a_question_and_its_commands() {
     }
 }
 
+/// `PICTURES=folder` has them.
+#[test]
+fn what_it_looks_like() {
+    let servers = Servers::of("fake_model.py");
+    for columns in [40, 80] {
+        let mut d = classics::desk(columns);
+        lead(&mut d, &servers, "/locked");
+        d.shell.text("ask setup key\n");
+        until(&mut d, "a key", |d| d.shell.is_reading());
+        d.shell.paste_text("not-the-right-one\n");
+        until(&mut d, "the end", |d| !d.shell.is_busy());
+        assert!(run(&mut d, "ask how full is my card?").contains("ask setup key"));
+        lead(&mut d, &servers, "");
+        run(&mut d, "cat nothing");
+        run(&mut d, "ask how full is my card?");
+        classics::picture(&d, "stan");
+        run(&mut d, "ask setup hello");
+        run(&mut d, "help ask");
+        classics::picture(&d, "stan-help");
+    }
+}
+
 #[test]
 fn it_remembers_until_it_is_told_not_to() {
     let (servers, mut d) = start();
