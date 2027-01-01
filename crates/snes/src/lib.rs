@@ -94,6 +94,12 @@ impl Snes {
         Ok(snes)
     }
 
+    /// What is in the ROM of the cartridge's chip (see `cart::Chip::file`), before the first picture. `false`: that isn't for it.
+    pub fn set_program(&mut self, program: &[u8]) -> bool {
+        let chip = self.board.cart.header.chip;
+        self.board.chips.set_program(chip, program)
+    }
+
     pub fn reset(&mut self) {
         self.board.reset();
         self.cpu.reset(&mut self.board);
@@ -192,7 +198,19 @@ impl Snes {
 
     /// Of the memory with a battery; empty: there is none.
     pub fn battery(&self) -> &[u8] {
-        self.board.cart.battery()
+        self.board.chips.battery().unwrap_or(self.board.cart.battery())
+    }
+
+    pub fn set_battery(&mut self, kept: &[u8]) -> bool {
+        if self.board.chips.battery().is_some() { self.board.chips.set_battery(kept) } else { self.board.cart.set_battery(kept) }
+    }
+
+    /// Whether something was written to it since this was `false`.
+    pub fn written(&mut self) -> &mut bool {
+        match self.board.chips.written() {
+            Some(written) => written,
+            None => &mut self.board.cart.written,
+        }
     }
 
     /// How bright the picture is, 0 to 15, and its mode.

@@ -574,6 +574,7 @@ dependencies = [
  "luneo-beam-quadra",
  "luneo-beam-ringlet",
  "luneo-beam-scene",
+ "luneo-beam-snes",
  "luneo-beam-systems",
  "luneo-beam-term",
  "luneo-beam-tty",
@@ -892,6 +893,10 @@ dependencies = [
  "luneo-beam-home",
  "sha2",
 ]
+
+[[package]]
+name = "luneo-beam-snes"
+version = "0.2.0"
 
 [[package]]
 name = "luneo-beam-storage"

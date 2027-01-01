@@ -624,7 +624,7 @@ def test_bring():
             subprocess.run(["mcopy", "-D", "o", "-i", card, tmp / "file", f"::{name}"], check=True)
 
         # Those that no kernel has, and the one that is there.
-        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "vectrex", "weather", "ringlet", "badapple", *LEFT)}
+        all_of_it = {f"{name}.app" for name in ("commands", "https", "mac", "neogeo", "pc", "radio", "snes", "vectrex", "weather", "ringlet", "badapple", *LEFT)}
         subprocess.run(["mmd", "-i", card, "::apps"], check=True)
         put("apps/ringlet.app", changed_app("ringlet", build=100))
         shutil.copytree(ROOT / "target/apps", tmp / "apps")
@@ -6876,7 +6876,7 @@ def app_files(_, wait, port):
     for _, path, why in bad_apps((ROOT / "target/apps/ringlet.app").read_bytes()).values():
         ask(f"start|{path}", f'Err(Other("{why}' if why else 'Ok("done")')
         ask("list|/", 'Ok("')
-    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | commands.app, https.app, mac.app, vectrex.app are missing: ')
+    ask("remarks|/apps", 'Ok("radio.app is damaged: copy it again | weather.app has another app in it | commands.app, https.app, mac.app, snes.app, vectrex.app are missing: ')
     ask("remarks|/", 'Ok("")')
     # Four rooms for files in 2 GB: the fifth one takes that of the one that was used longest ago.
     for n in range(1, 5):
@@ -7025,7 +7025,7 @@ def other_beams(_, wait, port):
     answered, ask = asker(wait, port)
     assert wait("ringlet.app is for a newer Beam: update Beam. The built-in one runs"), "nobody says so after the start"
     ask("remarks|/apps", 'Ok("radio.app is no app | ringlet.app is for a newer Beam: update Beam. The built-in one runs | strange.app has another app in it | viewer.app is no app. The built-in one runs'
-        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, vectrex.app are missing: update Beam again, or copy them into /apps")')
+        ' | weather.app is for an older Beam: copy the one of this Beam into /apps | amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, snes.app, vectrex.app are missing: update Beam again, or copy them into /apps")')
     for path in ("/apps/ringlet", "/apps/ringlet.app"):
         ask(f"start|{path}", 'Ok("done")')
     # Those that aren't built in say why they don't run.
@@ -7052,8 +7052,8 @@ def without_files(_, wait, port):
     assert wait("address 10.0.2.15/24"), "no address from DHCP"
     answered, ask = asker(wait, port)
     # Others need one, and say so.
-    assert wait("apps: amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, vectrex.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
-    ask("remarks|/apps", 'Ok("amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, vectrex.app, weather.app are missing: ')
+    assert wait("apps: amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, snes.app, vectrex.app, weather.app are missing: update Beam again, or copy them into /apps"), "nobody says so after the start"
+    ask("remarks|/apps", 'Ok("amiga.app, c64.app, commands.app, https.app, mac.app, neogeo.app, nes.app, pc.app, radio.app, snes.app, vectrex.app, weather.app are missing: ')
     for path, name in (("/games/c64/Probe.prg", "c64"), ("/games/pc/Heavy.img", "pc"), ("/apps/radio", "radio"), ("/apps/weather", "weather"), ("/games/neogeo/none.zip", "neogeo"), ("/games/mac/none.iso", "mac")):
         ask(f"start|{path}", f'Err(Other("{name}.app is missing: update Beam again, or copy it into /apps')
     ask("start|/apps/ringlet", 'Ok("done")')

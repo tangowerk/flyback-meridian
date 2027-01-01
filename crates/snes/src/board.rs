@@ -121,7 +121,6 @@ kept!(Board {
 
 impl Board {
     pub fn new(cart: Cart, region: Region) -> Board {
-        let chips = Chips::new(cart.header.chip);
         let mut board = Board {
             now: 0,
             last: 0,
@@ -131,7 +130,7 @@ impl Board {
             work: alloc::vec![0x55; 0x2_0000].into_boxed_slice().try_into().unwrap_or_else(|_| Box::new([0x55; 0x2_0000])),
             open: 0,
             cart,
-            chips,
+            chips: Chips::default(),
             ppu: Ppu::new(region == Region::Pal),
             apu: Apu::new(region.sound_speed()),
             ports: Ports::default(),
@@ -193,7 +192,7 @@ impl Board {
         (self.enable, self.out, self.fast, self.dma, self.dma_soon, self.hdma) = (0, 0xFF, false, 0, 0, 0);
         (self.nmi_at, self.irq_at, self.irq_next, self.nmi_flag) = (NEVER, NEVER, NEVER, false);
         self.event = self.now;
-        self.chips = Chips::new(self.cart.header.chip);
+        self.chips.reset();
         self.map();
     }
 

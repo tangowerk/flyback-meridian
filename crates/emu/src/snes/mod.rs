@@ -4,14 +4,16 @@ mod values;
 
 use core::mem::take;
 
-use alloc::{boxed::Box, sync::Arc, vec::Vec};
+use alloc::{boxed::Box, format, sync::Arc, vec::Vec};
 
+use luneo_beam_snes::cart::Chip;
 use luneo_beam_snes::pad::{Device, buttons};
 use luneo_beam_snes::{HEIGHT, Region, SOUND, Snes as Core, WIDTH};
 
 use crate::neogeo::sound::{Rate, TAPS};
 use crate::state::{self, Reader};
-use crate::{Error, Field, Game, Input, Inside, Machine, Pad, Progress, System, Video, sum};
+use crate::{Error, Field, Game, Input, Inside, Machine, Pad, Progress, System, Told, Video, Wish, sum};
+use crate::wish::MOST;
 
 const STATE: &[u8; 4] = b"LBS1";
 /// Of what the battery keeps.
@@ -21,9 +23,28 @@ const BATTERY: &[u8; 4] = b"LBSB";
 const REGION: usize = 0;
 const MOUSE: usize = 1;
 
+/// Where people put the programs of chips.
+const FOLDER: &str = "/roms/snes";
+
+/// A chip's program is read before the game starts.
+#[derive(Clone)]
+struct Asks {
+    chip: Chip,
+    /// The other names that it may have.
+    others: &'static [&'static str],
+    file: &'static str,
+    data: Vec<u8>,
+    /// A state that came meanwhile.
+    state: Option<Vec<u8>>,
+}
+
 #[derive(Clone)]
 pub struct Snes {
     core: Core,
+    progress: Progress,
+    asks: Option<Asks>,
+    /// The program of its chip, for a state of the other console.
+    program: Option<Arc<[u8]>>,
     id: u64,
     /// The cartridge's file, if nobody has said which console it is: a state may be of another one.
     free: Option<Arc<[u8]>>,
@@ -73,12 +94,47 @@ impl Snes {
         let id = sum(data);
         if let Some(changes) = changes {
             let kept = state::open(changes, BATTERY, id).map_err(|_| Error::Changes)?;
-            if !core.cart().set_battery(kept) {
+            if !core.set_battery(kept) {
                 return Err(Error::Changes);
             }
         }
         let free = region.is_none().then(|| data.into());
-        Ok(Self { core, id, free, mouse: option(MOUSE).checked_sub(1).map(|n| n & 1), loaded: false, fetched: 0, rate: 0, waits: Vec::new(), resampler: Rate::new((SOUND, 1)) })
+        let chip = core.cart().header.chip;
+        let asks = chip.file().map(|(file, size)| Asks { chip, others: if file == "dsp1b.rom" { &["dsp1.rom", "dsp1a.rom"] } else { &[] }, file, data: Vec::with_capacity(size), state: None });
+        let progress = if asks.is_some() { Progress::Starting } else { Progress::Running };
+        Ok(Self { core, progress, asks, program: None, id, free, mouse: option(MOUSE).checked_sub(1).map(|n| n & 1), loaded: false, fetched: 0, rate: 0, waits: Vec::new(), resampler: Rate::new((SOUND, 1)) })
+    }
+
+    /// One file is read, or isn't there.
+    fn asked(&mut self, answer: &Told) {
+        let Some(asks) = &mut self.asks else { return };
+        let size = asks.chip.file().map_or(0, |(_, size)| size);
+        match answer {
+            Told::Read(data) if data.len() == MOST.min(size - asks.data.len().min(size)) && !data.is_empty() => {
+                asks.data.extend_from_slice(data);
+                if asks.data.len() < size {
+                    return;
+                }
+                if self.core.set_program(&asks.data) {
+                    self.program = Some(asks.data[..].into());
+                    self.progress = Progress::Running;
+                    // One that doesn't fit is the same as none: there was nothing else that it could have been told.
+                    if let Some(state) = self.asks.take().and_then(|a| a.state) {
+                        _ = self.load_state(&state);
+                    }
+                    return;
+                }
+            }
+            Told::Read(_) | Told::Failed(_) => {}
+            _ => return,
+        }
+        // Not this one.
+        if let Some((next, others)) = asks.others.split_first() {
+            (asks.file, asks.others, asks.data) = (next, others, Vec::new());
+        } else {
+            self.progress = Progress::Failed(asks.chip.why(""));
+            self.asks = None;
+        }
     }
 
     fn changes(&self) -> Vec<u8> {
@@ -106,6 +162,9 @@ impl Machine for Snes {
     }
 
     fn run_frame(&mut self, input: &Input, sound: &mut Vec<[i16; 2]>) {
+        if self.progress != Progress::Running {
+            return;
+        }
         let keys = KEYS.iter().filter(|(key, _)| input.keys.has(*key)).fold(0, |all, (_, button)| all | button);
         let [first, second] = input.pads.map(held);
         let mut devices = [Device::Pad(possible(first | keys)), Device::Pad(possible(second))];
@@ -135,10 +194,14 @@ impl Machine for Snes {
     }
 
     fn progress(&self) -> &Progress {
-        &Progress::Running
+        &self.progress
     }
 
     fn save_state(&mut self) -> Vec<u8> {
+        // As long as the game hasn't begun, nothing of before is lost.
+        if let Some(state) = self.asks.as_ref().and_then(|a| a.state.as_ref()) {
+            return state.clone();
+        }
         let mut out = state::begin(STATE, self.id);
         let changes = if self.has_disk() { self.changes() } else { Vec::new() };
         out.extend((changes.len() as u32).to_le_bytes());
@@ -150,6 +213,11 @@ impl Machine for Snes {
     }
 
     fn load_state(&mut self, state: &[u8]) -> Result<(), Error> {
+        if let Some(asks) = &mut self.asks {
+            state::open(state, STATE, self.id)?;
+            asks.state = Some(state.to_vec());
+            return Ok(());
+        }
         let mut r = Reader(state::open(state, STATE, self.id)?);
         // Also in the machine: there only for those who can't load it.
         let size = r.number()? as usize;
@@ -161,7 +229,11 @@ impl Machine for Snes {
             self.core.restored(r.0)
         } else {
             let file = self.free.as_ref().ok_or(Error::State)?;
-            Core::new(file, Some(region)).map_err(|_| Error::State)?.restored(r.0)
+            let mut other = Core::new(file, Some(region)).map_err(|_| Error::State)?;
+            if let Some(program) = &self.program {
+                other.set_program(program);
+            }
+            other.restored(r.0)
         };
         self.core = new.ok_or(Error::State)?;
         (self.resampler, self.waits, self.loaded) = (resampler, waits, true);
@@ -169,7 +241,10 @@ impl Machine for Snes {
     }
 
     fn mark(&mut self, out: &mut Vec<u8>) -> bool {
-        out.extend([self.core.cart().written as u8, self.loaded as u8]);
+        if self.progress != Progress::Running {
+            return false;
+        }
+        out.extend([*self.core.written() as u8, self.loaded as u8]);
         out.extend(self.fetched.to_le_bytes());
         self.resampler.mark(&self.waits, out);
         out.extend(self.core.save());
@@ -184,7 +259,7 @@ impl Machine for Snes {
         let (mut resampler, mut waits) = (self.resampler.clone(), Vec::new());
         resampler.back_to(&mut r, &mut waits)?;
         self.core = self.core.restored(r.0).ok_or(Error::State)?;
-        self.core.cart().written = written;
+        *self.core.written() = written;
         (self.resampler, self.waits, self.loaded) = (resampler, waits, loaded | later);
         Ok(())
     }
@@ -194,13 +269,23 @@ impl Machine for Snes {
     }
 
     fn save_changes(&mut self) -> Option<Vec<u8>> {
-        let written = take(&mut self.core.cart().written) | take(&mut self.loaded);
+        let written = take(self.core.written()) | take(&mut self.loaded);
         self.fetched = self.fetched.wrapping_add(written as u32);
         (written && self.has_disk()).then(|| self.changes())
     }
 
     fn inside(&mut self) -> &mut dyn Inside {
         self
+    }
+
+    fn wants(&mut self) -> Option<Wish> {
+        let asks = self.asks.as_ref()?;
+        let size = asks.chip.file()?.1;
+        Some(Wish::Read { file: format!("{FOLDER}/{}", asks.file), from: asks.data.len() as u64, len: MOST.min(size - asks.data.len().min(size)) })
+    }
+
+    fn told(&mut self, answer: &Told) {
+        self.asked(answer);
     }
 
     fn copy(&self) -> Box<dyn Machine> {

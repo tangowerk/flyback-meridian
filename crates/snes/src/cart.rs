@@ -4,6 +4,8 @@
 use alloc::{format, string::String, sync::Arc, vec, vec::Vec};
 
 use crate::Region;
+use crate::chips::upd::{LARGE, SMALL};
+use crate::chips::{FAR, MEMORY, NEAR, NEXT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Map {
@@ -20,10 +22,36 @@ pub enum Map {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chip {
     None,
-    /// Computes for turned and distant ground: DSP-1, and its later kinds.
+    /// Computes for turned and distant ground: DSP-1. Its later kinds, to DSP-4, do something else for one game each.
     Dsp(u8),
+    /// The larger ones: ST010 and ST011.
+    St(u8),
     /// Something that isn't here, with its name.
     Missing(&'static str),
+}
+
+impl Chip {
+    /// The file with its program, as collections name it, and its size. Without one it isn't there.
+    pub fn file(self) -> Option<(&'static str, usize)> {
+        Some(match self {
+            Chip::Dsp(2) => ("dsp2.rom", SMALL),
+            Chip::Dsp(3) => ("dsp3.rom", SMALL),
+            Chip::Dsp(4) => ("dsp4.rom", SMALL),
+            Chip::Dsp(_) => ("dsp1b.rom", SMALL),
+            Chip::St(11) => ("st011.rom", LARGE),
+            Chip::St(_) => ("st010.rom", LARGE),
+            _ => return None,
+        })
+    }
+
+    /// Why a cartridge doesn't run.
+    pub fn why(self, name: &str) -> String {
+        match self.file() {
+            Some((file, size)) => format!("This cartridge has a chip with a program of its own, which isn't included with Beam: copy it to /roms/snes/{file} ({size} bytes)."),
+            None if name == "special" => "This cartridge has a special chip, which isn't here yet.".into(),
+            None => format!("This cartridge has the chip {name}, which isn't here yet."),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -120,10 +148,20 @@ impl Header {
         let (kind, sub) = (header[0x16], if at > 0x10 { rom[at - 1] } else { 0 });
         // A header that is nonsense in other places isn't believed here.
         let believed = points >= 6;
+        let ram = match header[0x18] {
+            n @ 1..=8 if believed && kind & 15 != 0 => 1024usize << n,
+            _ => 0,
+        };
         let chip = match (kind & 15, kind >> 4) {
             _ if !believed => Chip::None,
             (0..=2, _) => Chip::None,
-            (_, 0) => Chip::Dsp(1),
+            // Which of them it is no header says, only the board: how much memory is beside it, and how fast it is.
+            (_, 0) => Chip::Dsp(match (map, ram) {
+                (Map::Lo, 0x8000) => 2,
+                (Map::Lo, 0x2000) if rom.len() <= 1 << 20 => 3,
+                (Map::Lo, 0) if header[0x15] & 0x10 != 0 => 4,
+                _ => 1,
+            }),
             (_, 1) => Chip::Missing("Super FX"),
             (_, 2) => Chip::Missing("OBC1"),
             (_, 3) => Chip::Missing("SA-1"),
@@ -131,17 +169,13 @@ impl Header {
             (_, 5) => Chip::Missing("S-RTC"),
             (_, 15) => match sub {
                 0x00 => Chip::Missing("SPC7110"),
-                0x01 => Chip::Missing("ST010"),
+                0x01 => Chip::St(if rom.len() > 0x8_0000 { 10 } else { 11 }),
                 0x02 => Chip::Missing("ST018"),
                 0x10 => Chip::Missing("CX4"),
                 _ => Chip::Missing("special"),
             },
             (_, 14) => Chip::Missing("special"),
             _ => Chip::None,
-        };
-        let ram = match header[0x18] {
-            n @ 1..=8 if believed && kind & 15 != 0 => 1024usize << n,
-            _ => 0,
         };
         let region = match header[0x19] {
             0x02..=0x0C | 0x11 => Region::Pal,
@@ -186,7 +220,7 @@ impl Cart {
     pub fn new(file: &[u8]) -> Result<Cart, String> {
         let (rom, header) = Header::read(file)?;
         if let Chip::Missing(name) = header.chip {
-            return Err(if name == "special" { "This cartridge has a special chip, which isn't here yet.".into() } else { format!("This cartridge has the chip {name}, which isn't here yet.") });
+            return Err(header.chip.why(name));
         }
         Ok(Cart { rom: rom.into(), ram: vec![0; header.ram], header, written: false })
     }
@@ -237,11 +271,12 @@ impl Cart {
             return match part {
                 0 => Page { at: 0, kind: Kind::Work, clocks: 8 },
                 1 | 2 => Page { at: 0, kind: Kind::Ports, clocks: 6 },
-                _ if self.has_dsp_at_6000() && low < 0x20 => Page { at: 0, kind: Kind::Chip, clocks: 8 },
+                _ if self.has_dsp_at_6000() && low < 0x20 => Page { at: NEAR, kind: Kind::Chip, clocks: 8 },
                 _ if matches!(self.header.map, Map::Hi | Map::ExHi) && low >= 0x20 => save((low - 0x20) << 13),
                 _ => Page { clocks: 8, ..Page::default() },
             };
         }
+        let chip = |at| Page { at, kind: Kind::Chip, clocks: 8 };
         let linear = (bank & 0x3F) << 16 | part << 13;
         match self.header.map {
             Map::Hi => rom(linear),
@@ -256,8 +291,10 @@ impl Cart {
                 let at = low << 15 | (part & 3) << 13;
                 let small = self.rom.len() <= 0x10_0000;
                 match (self.header.chip, low, upper) {
-                    (Chip::Dsp(_), 0x30..=0x3F, true) if small => Page { at: ((part & 2) << 13) as u32, kind: Kind::Chip, clocks: 8 },
-                    (Chip::Dsp(_), 0x60..=0x6F, false) if !small => Page { at: ((part & 2) << 13) as u32, kind: Kind::Chip, clocks: 8 },
+                    (Chip::Dsp(_), 0x30..=0x3F, true) | (Chip::Dsp(2 | 3), 0x20..=0x2F, true) if small => chip(FAR | (part as u32 & 2) << 13),
+                    (Chip::Dsp(_), 0x60..=0x6F, false) if !small => chip(FAR | (part as u32 & 2) << 13),
+                    (Chip::St(_), 0x60..=0x67, false) => chip(NEXT),
+                    (Chip::St(_), 0x68..=0x6F, false) => chip(MEMORY),
                     (_, 0x70..=0x7F, false) => save((low & 0xF) << 15 | part << 13),
                     _ if self.header.map == Map::ExLo && !fast => rom(at | 0x40_0000),
                     _ => rom(at),

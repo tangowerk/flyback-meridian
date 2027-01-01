@@ -25,6 +25,7 @@ player 1.0
 viewer 1.0
 neogeo 1.0
 vectrex 1.0 small
+snes 1.0 small
 c64 1.0 small
 amiga 1.0 small
 nes 1.0 small

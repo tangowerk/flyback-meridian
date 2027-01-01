@@ -10,7 +10,7 @@ The short way is in the [README](../README.md#install).
 - **Network**: gigabit ethernet with DHCP. There is no Wi-Fi. Without any network games can be put on the card in a PC.
 - **A USB keyboard**, at least to let a PC in and for DOS games, German or US. For all else a wireless remote with a USB receiver will do, too (one was tested, 1915:1025), or a controller: which ones is in
   [controller.md](controller.md). Guide, or Start and Back together, is the menu key. Two controllers are two players, whichever kinds they are.
-- **System ROMs** for the C64, the Amiga, the Neo Geo and the Vectrex, and a DOS for the PC, are not included: [Games](games.md#where-they-go). A NES needs nothing.
+- **System ROMs** for the C64, the Amiga, the Neo Geo and the Vectrex, and a DOS for the PC, are not included: [Games](games.md#where-they-go). A NES and a Super Nintendo need nothing.
 
 ## The card
 

@@ -25,6 +25,10 @@ fn main() {
             Ok(snes) => snes,
             Err(e) => { println!("{name}: {e}"); continue }
         };
+        // The programs of chips are in the folder CHIPS.
+        if let (Some((file, _)), Ok(folder)) = (snes.cart().header.chip.file(), std::env::var("CHIPS")) {
+            println!("{name}: {file} {}", std::fs::read(format!("{folder}/{file}")).is_ok_and(|p| snes.set_program(&p)));
+        }
         let header = &snes.cart().header;
         println!("{name}: {:?} {:?} {:?} {} KB", header.map, header.region, header.chip, header.ram >> 10);
         let (start, mut loudest, mut samples) = (Instant::now(), 0, 0);

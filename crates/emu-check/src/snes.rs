@@ -34,6 +34,8 @@ struct Scene {
     voices: u8,
     /// An interrupt in every line, in its middle, and something to compute all the time.
     busy: bool,
+    /// One with a chip that multiplies.
+    chip: bool,
 }
 
 struct Code(Vec<u8>);
@@ -184,6 +186,20 @@ fn cartridge(scene: Scene) -> Vec<u8> {
         c.set(0x4207, 150);
         c.set(0x4208, 0);
     }
+    if scene.chip {
+        for byte in CHIP_TOLD {
+            let top = c.here();
+            c.put(&[0xAF, 0, 0xC0, 0x30]); // lda 30C000
+            c.back(0x10, top); // bpl
+            c.put(&[0xA9, byte, 0x8F, 0, 0x80, 0x30]); // lda #byte / sta 308000
+        }
+        for at in 0..2 {
+            let top = c.here();
+            c.put(&[0xAF, 0, 0xC0, 0x30]);
+            c.back(0x10, top);
+            c.put(&[0xAF, 0, 0x80, 0x30, 0x85, CHIP_SAID as u8 + at]); // lda 308000 / sta 30
+        }
+    }
     c.set(0x2100, 0x0F);
     c.put(&[0xAD, 0x11, 0x42]); // lda 4211
     c.set(0x4200, if scene.busy { 0x91 } else { 0x81 });
@@ -225,7 +241,7 @@ fn cartridge(scene: Scene) -> Vec<u8> {
     let header = &mut rom[0x7FC0..0x8000];
     header[..21].copy_from_slice(b"LUNEO-BEAM TEST      ");
     // 32 KB banks; ROM, RAM and battery; 128 KB and 8 KB; the country.
-    header[21..27].copy_from_slice(&[0x20, 0x02, 7, 3, if scene.pal { 2 } else { 1 }, 0]);
+    header[21..27].copy_from_slice(&[0x20, if scene.chip { 5 } else { 2 }, 7, 3, if scene.pal { 2 } else { 1 }, 0]);
     header[27..32].copy_from_slice(&[0, 0xFF, 0xFF, 0, 0]);
     header[0x2A..0x2C].copy_from_slice(&(nmi as u16).to_le_bytes());
     header[0x2E..0x30].copy_from_slice(&(irq as u16).to_le_bytes());
@@ -286,6 +302,38 @@ pub fn probe(pal: bool) -> Vec<u8> {
     place(&mut vram, 0x1000, &tiles(4));
     place(&mut vram, 0x4000, &tiles(4));
     cartridge(Scene { pal, registers: vec![(0x05, 1), (0x07, 0), (0x08, 4), (0x0B, 0x11), (0x01, 0x02), (0x2C, 0x13)], vram, colours: colours(), objects: sprites(12), voices: 1, ..Scene::default() })
+}
+
+/// What the cartridge with a chip tells it, two words, and where it keeps the answer.
+const CHIP_TOLD: [u8; 4] = [0x00, 0x40, 0x34, 0x12];
+pub const CHIP_SAID: usize = 0x7E_0030;
+
+/// A cartridge with a chip whose program has to come from somewhere else.
+pub fn chip() -> Vec<u8> {
+    let mut vram = Vec::new();
+    place(&mut vram, 0x1000, &tiles(4));
+    cartridge(Scene { registers: vec![(0x05, 1), (0x0B, 0x11), (0x2C, 0x01)], vram, colours: colours(), objects: sprites(0), chip: true, ..Scene::default() })
+}
+
+/// A program of our own for the chip: again and again it takes two words and answers with the upper half of their product, doubled.
+pub fn chip_program() -> Vec<u8> {
+    let wait = |at: u32| 2 << 22 | 0x0BE << 13 | at << 2;
+    let code = [
+        8 << 4,                             // asks
+        wait(1),
+        9 << 4 | 10,                        // K = DR
+        8 << 4,                             // asks
+        wait(4),
+        9 << 4 | 13,                        // L = DR
+        1 << 20 | 3 << 16 | 1 << 4,         // A = 0
+        2 << 20 | 1 << 16,                  // A = M
+        1 << 4 | 6,                         // DR = A
+        wait(9),
+        2 << 22 | 0x100 << 13,              // from the top
+    ];
+    let mut file = vec![0; 2048 * 3 + 1024 * 2];
+    code.iter().enumerate().for_each(|(i, op)| file[i * 3..][..3].copy_from_slice(&op.to_le_bytes()[..3]));
+    file
 }
 
 /// Everything at once: four backgrounds, 128 sprites, windows, colours that are added, seven channels that change registers in every line, an interrupt in every line, eight voices with an echo.

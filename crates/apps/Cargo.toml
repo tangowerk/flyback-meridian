@@ -64,6 +64,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "snes"
+test = false
+bench = false
+
+[[bin]]
 name = "viewer"
 test = false
 bench = false
@@ -104,6 +109,9 @@ panic = "abort"
 
 # The chips of the Neo Geo, on a Pi: 2.8 ms a picture instead of 3.1, for 24 KB.
 [profile.release.package.luneo-beam-neogeo]
+opt-level = 3
+
+[profile.release.package.luneo-beam-snes]
 opt-level = 3
 
 # Every cycle of a beam.

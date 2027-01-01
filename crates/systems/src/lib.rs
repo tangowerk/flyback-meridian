@@ -698,7 +698,8 @@ systems! {
         makes_code: false,
         draws: false,
         home: "",
-        shared: &[],
+        // The programs of chips in cartridges.
+        shared: &["/roms/snes/dsp1b.rom", "/roms/snes/dsp1.rom", "/roms/snes/dsp1a.rom", "/roms/snes/dsp2.rom", "/roms/snes/dsp3.rom", "/roms/snes/dsp4.rom", "/roms/snes/st010.rom", "/roms/snes/st011.rom"],
         options: &[
             // As the cartridge says.
             Choice { name: "region", values: &["auto", "ntsc", "pal"], standard: 0 },
