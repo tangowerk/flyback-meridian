@@ -3582,7 +3582,8 @@ def systems(again, qmp_path, wait, port):
     c64 = lambda what: until(what, lambda width, height, _: (width, height) == (384, 272) and sprite(qmp_path, "qemu-systems") == (168, 145))
     if again:
         ask("last|", 'Ok("(\\"One\\", \\"/games/probe/One.prb\\")")')
-        ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | probe:Folder:0 | ')
+        # The home came with the first setting.
+        ask("list|/", 'Ok("apps:Folder:0 | games:Folder:0 | home:Folder:0 | probe:Folder:0 | ')
         ask("list|/c64", "Err(NotFound)")
         ask("start|/probe/states/last", 'Ok("done")')
         assert wait("goes on"), "didn't go on"
@@ -9835,7 +9836,8 @@ def test_kept():
         ask("set|volume|50", 'Ok("done")')
         assert wait("settings 2 saved", timeout=20), "not saved while a game runs"
         # The shell always wants the card for something else.
-        ask("folder|/home", 'Ok("done")')
+        # It came with the first setting, which was in there before the other kernel began.
+        ask("entry|/home/autoexec.sh", 'Ok("Entry')
         ask("pour|/home/long.bin|64|8", 'Ok("')
         ask("freeze|", 'Ok("done")')
         press = functools.partial(keys.press, "127.0.0.1", port=port)
