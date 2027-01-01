@@ -38,7 +38,7 @@ fn talk(data: &[u8]) -> bool {
     let chip = Chip::new();
     for (_, _, with) in changes.iter().filter(|c| c.1 >= 0x8000) {
         if let [kind, body @ ..] = &with[..] {
-            chip.borrow_mut().more.push(Vec::from([&[*kind & 3][..], &body[..body.len().min(2030)]].concat()));
+            chip.borrow_mut().more.push([&[*kind & 3][..], &body[..body.len().min(2030)]].concat());
         }
     }
     let mut count = 0;

@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use core::{cell::RefCell, future::Future, pin::Pin, task::{Context, Poll, Waker}};
 use flyback_home::{Fault as Gone, Tune, Wave, places::WIFI_FILES};
 use smoltcp::{phy::{self, Device, DeviceCapabilities}, time::Instant};
-use flyback_wifi::{Answer, Data, Desk, Fault, Files, Known, Lock, News, Order, Slot, Wish};
+use flyback_wifi::{Answer, Data, Desk, Error, Fault, Files, Known, Lock, News, Order, Slot, Wish};
 
 /// On the firmware's GPIO expander.
 const POWER: u32 = 128 + 1;
@@ -39,7 +39,7 @@ enum State {
     Off,
     /// Its files, as far as they are here.
     Reads(Vec<Vec<u8>>),
-    /// Another try when it is switched on again.
+    /// Something without which it can't work. Another try when it is switched on again.
     Lacks,
     On(Pin<Box<dyn Future<Output = ()>>>),
     /// It doesn't work, and is tried again then.
@@ -53,6 +53,8 @@ const AGAIN_US: u64 = 30_000_000;
 pub struct Wifi {
     state: State,
     pub desk: Rc<RefCell<Desk>>,
+    /// What went wrong will go wrong again.
+    is_hopeless: bool,
     /// Each time it may be another network.
     joins: u32,
     way: Way,
@@ -79,7 +81,6 @@ impl Wifi {
     pub fn poll(&mut self, wanted: bool, shelf: &mut Shelf, wifi: &mut flyback_home::Wifi) {
         match &mut self.state {
             State::Off if !wanted => return,
-            // The networks that we know are read from the card first.
             State::Off if !cfg!(feature = "qemu-card") => {
                 self.state = State::Reads(Vec::from([Vec::new()]));
                 wifi.state = "starts".into();
@@ -144,7 +145,7 @@ impl Wifi {
                 self.try_out();
                 if is_over {
                     self.end();
-                    self.state = State::Failed(time::micros() + AGAIN_US);
+                    self.state = if self.is_hopeless { State::Lacks } else { State::Failed(time::micros() + AGAIN_US) };
                 }
             }
         }
@@ -252,6 +253,7 @@ impl Wifi {
             }
             News::Failed(why) => {
                 println!("wifi: {why}");
+                self.is_hopeless = matches!(why, Error::Chip(..) | Error::File(_));
                 (wifi.state, wifi.works, wifi.inside) = (format!("doesn't work: {why}"), false, None);
             }
             News::Scanned => {
