@@ -5083,7 +5083,7 @@ def spectrum(turn, qmp_path, wait, port):
         ask(f"start|{tape}", 'Err(Other("the 48K ROM isn\'t included with Flyback: copy it to /roms/spectrum/48.rom (16384 bytes)"))')
         return
     if turn == 2:
-        ask("start|/games/spectrum/Nothing.tap", 'Err(Other("')
+        ask("start|/games/spectrum/Nothing.tap", 'Err(Other("this is no tape of a ZX Spectrum"))')
         ask(f"start|{fast}", 'Err(Other("this needs a 128K, and the 128K ROM isn\'t included with Flyback: copy it to /roms/spectrum/128.rom (32768 bytes)"))')
         ask(f"start|{snapshot}", 'Ok("done")')
         sees("a snapshot", shown, has())

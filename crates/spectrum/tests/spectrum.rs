@@ -328,6 +328,7 @@ fn any_file_is_a_tape_or_none() {
         }
     }
     assert!(tape::is_one(&made::tap(made::PROBE)) && tape::is_one(&all[0]) && !tape::is_one(&made::z80(Model::K48, &[0])) && !tape::is_one(&made::sna(&[0])));
+    assert!(Tape::new(b"nothing").is_err() && Tape::new(&made::tap(made::PROBE)[..60]).is_ok());
     assert!(Tape::new(&[]).is_err() && Tape::new(b"ZXTape!\x1a\x01\x14").is_err());
 }
 

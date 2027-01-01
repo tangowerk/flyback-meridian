@@ -170,6 +170,9 @@ impl Tape {
         while r.at < file.len() && blocks.len() < BLOCKS {
             // The last one may be cut off: what there is of it is played, and the ROM says what is wrong.
             let Some(size) = r.word() else { break };
+            if blocks.is_empty() && size as usize > file.len() - r.at {
+                return Err("this is no tape of a ZX Spectrum".to_string());
+            }
             let data = r.take((size as usize).min(file.len() - r.at)).unwrap_or_default();
             if let Some(flag) = file[data.clone()].first() {
                 blocks.push(standard(data, *flag, 1000));
