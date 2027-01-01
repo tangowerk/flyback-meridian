@@ -142,8 +142,17 @@ impl Ppu {
         let y = self.line as i32 - 1;
         let mut found = [(0u8, 0i16, 0u8, 0u8); 32];
         let mut count = 0;
+        // All at once, as most aren't in it: which of the 128 could be, by the larger of both sizes.
+        let most = (sizes[0].1.max(sizes[1].1) / if halved { 2 } else { 1 }) as u8;
+        let mut near = [0u8; 128];
+        for (near, object) in near.iter_mut().zip(self.oam.as_chunks::<4>().0) {
+            *near = ((y as u8).wrapping_sub(object[1]) < most) as u8;
+        }
         for i in 0..128 {
             let n = (self.first_object as usize + i) & 127;
+            if near[n] == 0 {
+                continue;
+            }
             let [x, top, tile, attributes] = [0, 1, 2, 3].map(|b| self.oam[4 * n + b]);
             let more = self.oam[512 + n / 4] >> (2 * (n % 4));
             let (width, height) = sizes[more as usize >> 1 & 1];
@@ -558,21 +567,28 @@ impl Math {
             return None;
         }
         let outside = windows.outside(regs, 5).unwrap_or([0xFF; 256]);
-        let region = |code: u8, x: usize| match code {
-            0 => false,
-            1 => outside[x] != 0,
-            2 => outside[x] == 0,
-            _ => true,
+        // For each code: whether it is everywhere, and whether it is turned.
+        let region = |code: u8| -> (u8, u8) {
+            match code {
+                0 => (0, 0),
+                1 => (0xFF, 0),
+                2 => (0xFF, 0xFF),
+                _ => (0, 0xFF),
+            }
         };
-        let full = |is: bool| if is { 0xFFFF } else { 0 };
+        let full = |is: bool| if is { 0xFFu8 } else { 0 };
+        let wide = |mask: u8| mask as i8 as i16 as u16;
+        let ((black, black_turned), (never, never_turned)) = (region(black), region(never));
+        let (main, sub) = (&screens[0], &screens[1]);
+        let (halves, always) = (full(which & 0x40 != 0), full(how & 2 == 0));
         let mut math = Math { black: [0; 256], there: [0; 256], halved: [0; 256], minus: which & 0x80 != 0 };
         for x in 0..256 {
-            let (main, sub) = (&screens[0], &screens[1]);
-            math.black[x] = full(region(black, x));
+            let is_black = outside[x] & black ^ black_turned;
             // Of the objects only those with the last four palettes.
-            let who = main.who[x] & if main.who[x] == 0x10 && main.pix[x] < 0xC0 { 0 } else { 0xFF };
-            math.there[x] = full(!region(never, x) && who & which != 0);
-            math.halved[x] = full(which & 0x40 != 0 && math.black[x] == 0 && (how & 2 == 0 || sub.z[x] != 0));
+            let plain = full(main.who[x] == 0x10) & full(main.pix[x] < 0xC0);
+            let there = !(outside[x] & never ^ never_turned) & !plain & full(main.who[x] & which != 0);
+            let halved = halves & !is_black & (always | full(sub.z[x] != 0));
+            (math.black[x], math.there[x], math.halved[x]) = (wide(is_black), wide(there), wide(halved));
         }
         Some(math)
     }
