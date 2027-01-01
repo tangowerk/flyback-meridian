@@ -187,7 +187,8 @@ image of a hard disk with DOS has to be in `roms/pc`, 32 to 500 MB with FAT16: D
 that are as fast as the processor, and `refresh`. It has no joystick: a controller presses the keys that most games use.
 
 The graphics card also has pictures of up to 640 by 480 with 256 colours by VESA's BIOS (VBE 2.0, 1 MB), no larger ones and none with more colours. Many games want a mouse driver, which DOS has to load at its start (`AUTOEXEC.BAT` of the
-image in `roms/pc`): one that seems to stay in its title picture may just wait for a click. Those that want EMS need a memory manager such as EMM386 or JEMM386 in its `CONFIG.SYS`.
+image in `roms/pc`): one that seems to stay in its title picture may just wait for a click. Those that want EMS need a memory manager such as EMM386 or JEMM386 in its `CONFIG.SYS`. A few are too much for the
+Pi at full speed, and the sound has gaps: some with pictures of 640 by 480, and some that call the memory manager or the mouse driver all the time. Set `speed` to `486` for those (from the next reset on).
 
 ## The Macintosh
 
