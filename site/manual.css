@@ -16,13 +16,14 @@
 .manual main { padding-bottom: 2rem; max-width: 46rem }
 .manual h1 { margin-top: 1.75rem }
 .manual h3 { font-size: 1.25rem; line-height: 1.3; margin: 2.25rem 0 .5rem }
-.manual h3 a { color: inherit; text-decoration: none } .manual h3 a:hover::after { content: " #"; color: var(--soft) }
+.manual h4 { font-size: 1.0625rem; line-height: 1.3; margin: 1.75rem 0 .25rem }
+.manual :is(h3, h4) a { color: inherit; text-decoration: none } .manual :is(h3, h4) a:hover::after { content: " #"; color: var(--soft) }
 .manual main p, .manual main li { line-height: 1.6 }
 .manual main ol, .manual main ul { padding-left: 1.4rem; max-width: 46rem }
 .manual main li { margin: .35rem 0 }
 .manual main img { max-width: 100%; height: auto; border-radius: 4px; margin: .5rem 0 }
 code { font: .9em/1.4 ui-monospace, "SF Mono", "Cascadia Mono", Menlo, "DejaVu Sans Mono", monospace; background: var(--row); padding: .12em .35em; border-radius: 3px }
-pre { background: var(--row); border: 1px solid var(--line); padding: .8rem 1rem; overflow-x: auto; border-radius: 4px } pre code { background: none; padding: 0 }
+pre { background: var(--row); border: 1px solid var(--line); padding: .8rem 1rem; overflow-x: auto; border-radius: 4px } pre code { background: none; padding: 0; font-size: .8125rem }
 kbd { font: .875em/1.4 system-ui, sans-serif; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: .1em .45em; background: var(--row); white-space: nowrap }
 .admonition { border-left: 3px solid #c77700; padding: .1rem 1rem; margin: 1rem 0; background: var(--row) } .admonition-title { font-weight: 600; margin-bottom: 0 } .admonition-title + p { margin-top: .1rem }
 .manual main table { margin: 1rem 0 } .manual main td:first-child { padding-left: 0 } .manual main tbody th, .manual main td { min-width: 0 }
@@ -48,3 +49,12 @@ kbd { font: .875em/1.4 system-ui, sans-serif; border: 1px solid var(--line); bor
 }
 .manual h2, .manual h3, .manual h4, .manual p, .manual li, .manual td { overflow-wrap: anywhere }
 @media (max-width: 40rem) { .manual h1 { font-size: min(2rem, 5.8vw); overflow-wrap: anywhere } .drawing { overflow-x: auto } .drawing svg { min-width: 30rem } .manual table { display: block; overflow-x: auto } }
+/* What a row is about keeps its words whole. */
+.manual main td:first-child { overflow-wrap: normal } .manual main td:first-child code { white-space: nowrap }
+.manual table.wide { table-layout: fixed }
+@media (max-width: 52rem) {
+  .manual table.wide, .manual table.wide :is(tbody, tr) { display: block } .manual table.wide thead { display: none }
+  .manual table.wide tr { padding: .75rem 0; border-bottom: 1px solid var(--line) }
+  .manual table.wide td { display: flow-root; padding: .15rem 0 .15rem 5.75rem; border: 0 }
+  .manual table.wide td::before { content: attr(data-title); float: left; width: 5rem; margin-left: -5.75rem; color: var(--soft) }
+}

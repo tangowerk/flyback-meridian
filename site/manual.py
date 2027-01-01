@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The manual: site/manual.py DIR writes DIR/manual/ from site/manual/*.md. Wants markdown and Pillow. make.py makes the rest of the site."""
+"""The manual: site/manual.py DIR writes DIR/manual/ from site/manual/*.md, and from the pages of docs/ that contents.toml names. Wants markdown and Pillow.
+make.py makes the rest of the site."""
 import html
 import json
 import pathlib
@@ -50,6 +51,65 @@ def image(found, name):
     return f'<figure{small}><img src="{file}" alt="{alt}" width="{wide}" height="{high}" loading="lazy">{caption}</figure>'
 
 
+def heading(found):
+    at = slug(re.sub("<.*?>", "", found[2]))
+    return f'<h{found[1]} id="{at}"><a href="#{at}">{found[2]}</a></h{found[1]}>'
+
+
+def part_of(text, at):
+    """A page of docs/ without its title, or what stands below one of its headings."""
+    parts = re.split(r"^(#+ .+)$", text, flags=re.M)
+    if not at:
+        return "".join(parts[2:])
+    for n in range(1, len(parts), 2):
+        if slug(re.sub(r"[`'’]", "", parts[n])) == at:
+            deep = len(parts[n].split()[0])
+            end = next((m for m in range(n + 2, len(parts), 2) if len(parts[m].split()[0]) <= deep), len(parts))
+            return "".join(parts[n + 1:end])
+    raise AssertionError(f"no heading {at}")
+
+
+def from_docs(place, docs, instead):
+    """A chapter out of docs/: its headings one step smaller, its links where the manual has the same, else to GitHub."""
+    file, _, at = place.partition("#")
+    text = part_of((HERE.parent / "docs" / file).read_text(), at)
+    # Code is no place for links and headings.
+    pieces = re.split(r"(^```.*?^```$|`[^`\n]+`)", text, flags=re.M | re.S)
+
+    def one(found):
+        to = found[1]
+        if re.match(r"https?:", to):
+            return found[0]
+        if to.startswith("#"):
+            to = file + to
+        if to in instead:
+            return f"]({instead[to]})"
+        for chapter, source in docs.items():
+            if to == source or ("#" not in source and to.partition("#")[0] == source):
+                return f"]({slug(chapter)}{'#' + to.partition('#')[2] if to != source and '#' in to else ''})"
+        if to.startswith("../"):
+            assert (HERE.parent / to[3:].partition("#")[0]).exists(), f"{place}: no {to}"
+            return f"]({REPO}/blob/main/{to[3:]})"
+        return f"](docs:{to})"
+    for n in range(0, len(pieces), 2):
+        pieces[n] = re.sub(r"\]\(([^)\s]+)\)", one, re.sub(r"^#(#+ )", r"##\1", pieces[n], flags=re.M))
+    return "".join(pieces)
+
+
+def titled(found):
+    """A table of more than three columns: on a narrow screen each row is a block, and its cells say what they are."""
+    titles = [html.escape(html.unescape(re.sub("<.*?>", "", t))) for t in re.findall(r"<th.*?>(.*?)</th>", found[0])]
+    if len(titles) < 4:
+        return found[0]
+    cells = iter(range(10 ** 6))
+    return re.sub(r"<td", lambda _: f'<td data-title="{titles[next(cells) % len(titles)]}"', found[0]).replace("<table>", '<table class="wide">')
+
+
+def sample(found):
+    """`{code docs:FILE.md#part}`: the first block of code there."""
+    return re.search(r"^```.*?^```$", part_of((HERE.parent / "docs" / found[1]).read_text(), found[2]), re.M | re.S)[0]
+
+
 def links(text, name, there):
     """A chapter by its name, a page of docs/ by docs:NAME."""
     def one(found):
@@ -72,34 +132,43 @@ WANTED = []
 def main():
     out = pathlib.Path(sys.argv[1]) / "manual"
     out.mkdir(parents=True, exist_ok=True)
-    parts = tomllib.loads((HERE / "manual/contents.toml").read_text())["part"]
-    there = {slug(c): c for p in parts for c in p["chapters"] if (HERE / f"manual/{slug(c)}.md").exists()}
-    strays = {f.stem for f in (HERE / "manual").glob("*.md")} - set(there)
+    contents = tomllib.loads((HERE / "manual/contents.toml").read_text())
+    parts, docs = contents["part"], contents["docs"]
+    sources = {slug(c): place for c, place in docs.items()}
+    there = {slug(c): c for p in parts for c in p["chapters"] if c in docs or (HERE / f"manual/{slug(c)}.md").exists()}
+    strays = {f.stem for f in (HERE / "manual").glob("*.md")} - set(there) | set(sources) - set(there)
     assert not strays, f"not in contents.toml: {strays}"
     index, order, used = [], list(there), set()
     for n, name in enumerate(order):
-        text = markdown.markdown((HERE / f"manual/{name}.md").read_text(), extensions=["tables", "fenced_code", "admonition"])
-        text = re.sub(r"<h3>(.*?)</h3>", lambda m: f'<h3 id="{slug(re.sub("<.*?>", "", m[1]))}"><a href="#{slug(re.sub("<.*?>", "", m[1]))}">{m[1]}</a></h3>', text)
+        if name in sources:
+            text = from_docs(sources[name], docs, contents["instead"])
+        else:
+            text = re.sub(r"^\{code docs:([a-z.-]+)#([a-z-]+)\}$", sample, (HERE / f"manual/{name}.md").read_text(), flags=re.M)
+        text = markdown.markdown(text, extensions=["tables", "fenced_code", "admonition"])
+        text = re.sub(r"<h([34])>(.*?)</h\1>", heading, text)
+        # GitHub wants a stroke in the code of a table behind a backslash, and doesn't show that.
+        text = re.sub(r"<td.*?</td>", lambda m: re.sub(r"<code>.*?</code>", lambda c: c[0].replace("\\|", "|"), m[0]), text, flags=re.S)
+        text = re.sub(r"<table>.*?</table>", titled, text, flags=re.S)
         text = links(text, name, there)
         text = re.sub(r'<p>\s*<img alt="([^"]*)" src="([^"]+)"(?: title="([^"]*)")? />\s*</p>', lambda m: image(m, name), text)
         assert "<img alt" not in text, f"{name}: a picture wants a paragraph of its own"
         text = text.replace("{next}", '<span class="next">next release</span>')
         used |= set(re.findall(r'src="\.\./pictures/([^"]+)"', text))
         text = keys(text).replace("<thead>\n<tr>\n<th></th>\n<th></th>\n</tr>\n</thead>", "")
-        for piece in re.split(r'(?=<h3 id=)', text):
-            head = re.match(r'<h3 id="([^"]+)">(.*?)</h3>', piece)
+        for piece in re.split(r'(?=<h[34] id=)', text):
+            head = re.match(r'<h[34] id="([^"]+)">(.*?)</h[34]>', piece)
             plain = html.unescape(re.sub(r"\s+", " ", re.sub("<.*?>", " ", piece))).strip()
             index.append({"url": f"{name}.html" + (f"#{head[1]}" if head else ""), "chapter": there[name], "head": re.sub("<.*?>", "", head[2]) if head else "", "text": plain})
-        contents = ""
+        side = ""
         for p in parts:
-            contents += f'<h2>{html.escape(p["name"])}</h2><ol>'
+            side += f'<h2>{html.escape(p["name"])}</h2><ol>'
             for c in p["chapters"]:
                 here = ' aria-current="page"' if slug(c) == name else ""
-                contents += f'<li><a href="{slug(c)}.html"{here}>{html.escape(c)}</a></li>' if slug(c) in there else f'<li><span class="later">{html.escape(c)}</span></li>'
-            contents += "</ol>"
+                side += f'<li><a href="{slug(c)}.html"{here}>{html.escape(c)}</a></li>' if slug(c) in there else f'<li><span class="later">{html.escape(c)}</span></li>'
+            side += "</ol>"
         turn = (f'<a href="{order[n - 1]}.html"><span>Previous</span>{there[order[n - 1]]}</a>' if n else "<span></span>") + (f'<a href="{order[n + 1]}.html"><span>Next</span>{there[order[n + 1]]}</a>' if n + 1 < len(order) else "")
         page = (HERE / "manual.html").read_text()
-        for k, v in {"TITLE": html.escape(there[name]), "REPO": REPO, "CONTENTS": contents, "TURN": turn, "TEXT": text}.items():
+        for k, v in {"TITLE": html.escape(there[name]), "REPO": REPO, "CONTENTS": side, "TURN": turn, "TEXT": text}.items():
             page = page.replace("{{" + k + "}}", v)
         (out / f"{name}.html").write_text(page)
     (out / "index.html").write_text('<!DOCTYPE html><meta charset="utf-8"><title>Flyback Manual</title><meta http-equiv="refresh" content="0; url=welcome.html"><a href="welcome.html">Flyback Manual</a>')

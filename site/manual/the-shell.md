@@ -38,7 +38,7 @@ find / -name "*.d64" | wc -l       # how many disks there are
 date >> diary.txt
 ```
 
-Most commands that you know from Unix are there: `grep`, `sed`, `awk`, `sort`, `diff`, `find`, `tar` and many more. [What is there and what isn't](docs:posix.md)
+Most commands that you know from Unix are there: `grep`, `sed`, `awk`, `sort`, `diff`, `find`, `tar` and many more. [What is there and what isn't](posix)
 
 ### Get help
 
