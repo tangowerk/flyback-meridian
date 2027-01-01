@@ -12,7 +12,7 @@
 use flyback_package::{App, ENDING, Head};
 use flyback_proto::{Mode, PORT};
 use flyback_systems::System;
-use flyback_update::{APPS_REQUEST, Action, LOG_REQUEST, MAX_KERNEL, SigningKey, Update};
+use flyback_update::{APPS_REQUEST, Action, LOG_REQUEST, MAX_APP, SigningKey, Update};
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -125,17 +125,17 @@ struct Packed {
     package: Vec<u8>,
 }
 
-/// Demos in folders of their own, built with `flyback app` as those of anybody else.
-const DEMOS: [&str; 1] = ["badapple"];
+/// Built with `flyback app` as those of anybody else: a demo in a folder of its own, and the browser, which has a repository of its own (scripts/flash.sh).
+const OTHERS: [&str; 2] = ["badapple", "flash"];
 
 /// The apps that a kernel can't do without, and its helpers.
 fn needed() -> impl Iterator<Item = &'static str> {
     System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(flyback_package::HELPERS)
 }
 
-/// What comes with a kernel: these and the demos.
+/// What comes with a kernel: these, and what it can do without.
 fn shipped() -> impl Iterator<Item = &'static str> {
-    needed().chain(DEMOS)
+    needed().chain(OTHERS)
 }
 
 fn send(action: Action, args: &[String]) -> Result<()> {
@@ -156,14 +156,14 @@ fn send(action: Action, args: &[String]) -> Result<()> {
 /// The apps that are `wanted`, by their names and those that are there, and the kernel with its build. `without`: also if apps are missing then.
 fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, wait: bool, without: bool, wanted: impl Fn(&str, &[String]) -> bool) -> Result<()> {
     let there = there(address)?;
-    if let Some(there) = there.as_deref().filter(|_| kernel.is_some()) {
-        no_trap(there.iter().chain(apps.iter().map(|a| &a.name)), without)?;
+    if let Some(there) = there.as_ref().filter(|_| kernel.is_some()) {
+        no_trap(there.apps.iter().chain(apps.iter().map(|a| &a.name)), without)?;
     }
-    // Those that are on the card then.
-    let mut bring = |there: &[String]| {
-        let mut all = there.to_vec();
-        apps.retain(|a| wanted(&a.name, there));
-        for a in apps.drain(..) {
+    // Those that are on the card then. What is too large for this receiver stays here: the kernel that goes to it may take it.
+    let bring = |apps: &mut Vec<Packed>, there: &There| {
+        let mut all = there.apps.clone();
+        apps.retain(|a| wanted(&a.name, &there.apps));
+        for a in apps.extract_if(.., |a| a.package.len() <= there.most) {
             // One that is there already will do, and the receiver says what is missing.
             match exchange(address, &a.package) {
                 Ok(answer) => {
@@ -176,29 +176,46 @@ fn deliver(address: &str, mut apps: Vec<Packed>, kernel: Option<(&[u8], u64)>, w
         all
     };
     if let Some(there) = &there {
-        let all = bring(there);
+        let all = bring(&mut apps, there);
         if kernel.is_some() {
             no_trap(all.iter(), without)?;
         }
     }
     let Some((package, build)) = kernel else {
-        return if there.is_some() { Ok(()) } else { Err("the receiver is too old to take apps: copy them into /apps on its card".into()) };
+        return match apps.first() {
+            _ if there.is_none() => Err("the receiver is too old to take apps: copy them into /apps on its card".into()),
+            Some(a) => Err(format!("{} is too large for the Flyback that runs there: send a newer one first", a.name).into()),
+            None => Ok(()),
+        };
     };
+    let late = |apps: &[Packed]| apps.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
+    if there.is_some() && !apps.is_empty() {
+        println!("too large for the Flyback that runs there: {}. The new one takes it", late(&apps));
+    }
     println!("{}", exchange(address, package)?);
     // The new kernel may take them, and on trial already: one that misses what the old one had in itself doesn't stay.
     let mut brought = there.is_some();
     if wait {
         wait_for(address, build, || {
             if !brought && let Ok(Some(there)) = self::there(address) {
-                bring(&there);
+                bring(&mut apps, &there);
                 brought = true;
             }
         })?;
     }
+    // It has become permanent, and the one before never has to run with these.
+    if brought && !apps.is_empty() {
+        if wait && let Some(there) = self::there(address)? {
+            bring(&mut apps, &there);
+        }
+        if !apps.is_empty() {
+            println!("not sent: {}. Send it again once the new kernel runs, or copy it into /apps on the card", late(&apps));
+        }
+    }
     if !brought {
         match if wait { self::there(address)? } else { None } {
             Some(there) => {
-                bring(&there);
+                bring(&mut apps, &there);
             }
             None => println!("no apps were sent, the receiver was too old for that: send them again once the new kernel runs, or copy them into /apps on its card"),
         }
@@ -222,14 +239,20 @@ fn no_trap<'a>(there: impl Iterator<Item = &'a String> + Clone, without: bool) -
     Err(format!("the kernel wasn't sent, these apps aren't in it and would be missing: {missing}. scripts/apps.sh makes them, a release has them as NAME.app.update. --no-apps does without").into())
 }
 
-/// The apps that are on the receiver's card. `None`: it is too old to say so.
-fn there(address: &str) -> Result<Option<Vec<String>>> {
+/// The apps that are on the receiver's card, and the longest package that it takes.
+struct There {
+    apps: Vec<String>,
+    most: usize,
+}
+
+/// `None`: it is too old to say so.
+fn there(address: &str) -> Result<Option<There>> {
     match request(address, APPS_REQUEST, &[], 20) {
         Ok(answer) => {
             let (free, apps) = flyback_update::apps(&answer).ok_or_else(|| format!("the receiver says: {answer}"))?;
             let apps: Vec<String> = apps.map(String::from).collect();
             println!("{} KB free on the card{}{}", free >> 10, if apps.is_empty() { "" } else { ", with the apps " }, apps.join(", "));
-            Ok(Some(apps))
+            Ok(Some(There { apps, most: flyback_update::most(&answer) }))
         }
         Err(e) if e.to_string() == "receiver: ERROR too large" => Ok(None),
         Err(e) => Err(e),
@@ -332,7 +355,7 @@ fn make(action: Action, args: &[String], apps: bool) -> Result<Made> {
         if path.extension().is_some_and(|e| e == ENDING) {
             // Such an app has much data of its own.
             let len = std::fs::metadata(&path)?.len();
-            if len > MAX_KERNEL as u64 {
+            if len > MAX_APP as u64 {
                 eprintln!("{} is left out, {} MB are too much for an update: copy it into /apps on the card, or on the disk with Flyback's files", path.display(), len >> 20);
                 continue;
             }

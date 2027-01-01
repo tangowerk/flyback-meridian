@@ -1,6 +1,6 @@
 ### A Raspberry Pi 4
 
-A **Raspberry Pi 4 Model B** with 2 GB or more. Other models don't work. With 1 GB, which was never tried, there is no Neo Geo and no Macintosh.
+A **Raspberry Pi 4 Model B** with 2 GB or more. Other models don't work. With 1 GB, which was never tried, there is no Neo Geo, no Macintosh and no browser.
 
 Add a power supply for the Pi 4 and an SD card. Up to 2 TB of a card are used.
 

@@ -11,7 +11,8 @@ use std::process::Command;
 type Block = [u8; BLOCK];
 const GB: u64 = 1 << 21;
 const START: u32 = 2048;
-const OLD_END: u32 = 131_072;
+/// Of the image since 0.4.0 (scripts/sdcard.sh). It was 64 MB before, which scripts/qemu-test.py still tries.
+const OLD_END: u32 = 196_608;
 /// Where the note of the old partition is.
 const NOTE: u32 = START + 20;
 
@@ -284,7 +285,8 @@ fn image(name: &str, blocks: u64, bytes: usize) -> Card {
     }
     let mut first = [0; 512];
     first[256..288].copy_from_slice(FRESH);
-    first[446..462].copy_from_slice(&[0x80, 32, 33, 0, 12, 0x28, 0x20, 8, 0, 8, 0, 0, 0, 0xF8, 1, 0]);
+    first[446..458].copy_from_slice(&[0x80, 32, 33, 0, 12, 0x28, 0x20, 8, 0, 8, 0, 0]);
+    first[458..462].copy_from_slice(&(OLD_END - START).to_le_bytes());
     first[510..].copy_from_slice(&[0x55, 0xAA]);
     card.put(0, first);
     card
@@ -377,7 +379,8 @@ fn is_as_it_was(card: &Card, before: &Card) {
 fn the_image_has_the_mark() {
     let mark = str::from_utf8(FRESH).unwrap();
     let line = format!("printf '{mark}' | dd of=\"$image\" bs=1 seek=256 conv=notrunc");
-    assert!(include_str!("../../../scripts/sdcard.sh").contains(&line));
+    let image = include_str!("../../../scripts/sdcard.sh");
+    assert!(image.contains(&line) && image.contains(&format!("\nsectors={OLD_END} ")));
     assert!(include_str!("../../../scripts/qemu-test.py").contains(mark));
 }
 
@@ -666,7 +669,6 @@ fn only_if_it_is_certain() {
     never("the end of a GPT", &set(blocks as u32 - 1, 0, b"EFI PART"), Some(Reason::SomethingBehind), None);
     never("no table", &set(0, 510, &[0, 0]), None, Some(Reason::OtherTable));
     never("ext4", &set(532_480 + 2, 56, &[0x53, 0xEF]), Some(Reason::SomethingBehind), None);
-    never("ext4 where older systems have it", &set(137_216 + 2, 56, &[0x53, 0xEF]), Some(Reason::SomethingBehind), None);
     never("LUKS", &set(1_056_768, 0, b"LUKS"), Some(Reason::SomethingBehind), None);
     never("exFAT", &|card| { set(OLD_END, 3, b"EXFAT   ")(card); set(OLD_END, 510, &[0x55, 0xAA])(card) }, Some(Reason::SomethingBehind), None);
     never("small", &|card| card.blocks = OLD_END as u64, None, Some(Reason::NothingToGain));

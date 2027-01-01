@@ -253,7 +253,7 @@ impl Ota {
             },
             State::Apps(Some(free)) => match shelf.card_apps() {
                 Poll::Pending => return true,
-                Poll::Ready(Ok(apps)) => Ok(apps.into_iter().filter(|a| flyback_update::is_app(a.as_bytes())).fold(format!("OK apps free {free}"), |all, a| all + " " + &a)),
+                Poll::Ready(Ok(apps)) => Ok(apps.into_iter().filter(|a| flyback_update::is_app(a.as_bytes())).fold(format!("OK apps free {free} most={MAX_PACKAGE}"), |all, a| all + " " + &a)),
                 Poll::Ready(Err(why)) => Err(format!("{why}")),
             },
             State::Bringing { app, len } => match app.poll(shelf, &load::staging(HEADER + *len)[HEADER..]) {

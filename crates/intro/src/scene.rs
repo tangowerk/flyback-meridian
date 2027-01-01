@@ -9,6 +9,35 @@ use crate::{BARS, Bar, VOICES, sine};
 /// github.com/dhepper/font8x8.
 static FONT: &[u8; 95 * 8] = include_bytes!("font8x8.bin");
 
+/// Five dots and a gap, the letters that the shell has on most screens (crates/term).
+const SMALL: usize = 6;
+static SMALL_FONT: [[u8; 8]; 95] = small_font(include_bytes!("../../term/src/narrow.txt"));
+
+/// Groups of a line with sixteen letters and eight with their dots side by side.
+const fn small_font(text: &[u8]) -> [[u8; 8]; 95] {
+    let (mut letters, mut at, mut first) = ([[0; 8]; 95], 0, 0);
+    while first < 95 {
+        // The last of these groups ends with a sign that isn't ASCII.
+        while text[at] != b'\n' {
+            at += 1;
+        }
+        at += 1;
+        let mut row = 0;
+        while row < 8 {
+            let mut x = 0;
+            while text[at] != b'\n' {
+                if text[at] == b'#' && first + x / SMALL < 95 {
+                    letters[first + x / SMALL][row] |= 1 << (x % SMALL);
+                }
+                (at, x) = (at + 1, x + 1);
+            }
+            (at, row) = (at + 1, row + 1);
+        }
+        first += 16;
+    }
+    letters
+}
+
 /// The tube from the side, and its three rays, the left dot in the highest bit.
 #[rustfmt::skip]
 static TUBE: [[u32; 22]; 2] = [[
@@ -116,12 +145,47 @@ const SCROLLER: &[u8] = concat!(
 )
 .as_bytes();
 
-/// What is new: `=` begins a heading, `*` a point, a space goes on with it.
+/// What is new: `=` begins a heading, `*` a point. A point longer than `COLUMNS` less the two for its arrow gets a second row; on narrow screens more do.
 static CHANGES: &str = include_str!("changes.txt");
-const COLUMNS: usize = 28;
+const COLUMNS: usize = 48;
 /// Lines from row to row, and the part of the picture where they scroll.
 const PITCH: i32 = 10;
 const BOX: core::ops::Range<i32> = 82..154;
+/// So many rows can be seen at once, the first and the last in part.
+const ROWS: usize = (BOX.end - BOX.start) as usize / PITCH as usize + 2;
+
+/// A heading, a point, or how one goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Row {
+    Heading(&'static str),
+    Point(&'static str),
+    More(&'static str),
+}
+
+/// What is new in rows of so many letters.
+fn rows(columns: usize) -> impl Iterator<Item = Row> {
+    CHANGES.lines().flat_map(move |line| {
+        let (kind, words) = line.split_at(1);
+        let (mut left, mut is_first) = (Some(words), true);
+        core::iter::from_fn(move || {
+            let all = left?;
+            if kind == "=" {
+                left = None;
+                return Some(Row::Heading(all));
+            }
+            // At the last space that still fits, or in the middle of a word that is longer than a row.
+            let (row, rest) = match all.len() {
+                n if n <= columns => (all, None),
+                _ => match all.as_bytes()[..=columns].iter().rposition(|b| *b == b' ') {
+                    Some(at) => (&all[..at], Some(&all[at + 1..])),
+                    None => (&all[..columns], Some(&all[columns..])),
+                },
+            };
+            left = rest;
+            Some(if core::mem::take(&mut is_first) { Row::Point(row) } else { Row::More(row) })
+        })
+    })
+}
 
 const POINT: u32 = 0x50_C8FF;
 const TEXT: u32 = 0xE8_E8FF;
@@ -167,6 +231,10 @@ pub struct Scene {
     top: i32,
     stars: [Star; STARS],
     columns: [Column; MAX_WIDTH],
+    /// What is new: letters in a row with the arrow, the rows that can be seen now, and how far the first one is above the box.
+    letters: usize,
+    rows: [Option<Row>; ROWS],
+    above: i32,
     /// The line of large pixels that was drawn last.
     drawn: Option<usize>,
     large: [u32; MAX_WIDTH],
@@ -202,13 +270,14 @@ impl Scene {
         // Room for multiples; the jump every 51 days at 60 Hz doesn't matter.
         let frame = frame % (1 << 28);
         let age = since.min(1 << 16) as i32;
-        let mut scene = Self { frame, age, since, levels, bars, scale, width, top: (height - 240) / 2, stars: [Star::default(); STARS], columns: [Column::default(); MAX_WIDTH], drawn: None, large: [0; MAX_WIDTH] };
+        let mut scene = Self { frame, age, since, levels, bars, scale, width, top: (height - 240) / 2, stars: [Star::default(); STARS], columns: [Column::default(); MAX_WIDTH], letters: letters(width), rows: [None; ROWS], above: 0, drawn: None, large: [0; MAX_WIDTH] };
         for i in 0..STARS {
             scene.stars[i] = scene.star(i as u32);
         }
         for x in 0..scene.width as u32 {
             scene.columns[x as usize] = scene.column(x);
         }
+        scene.find_rows();
         scene
     }
 
@@ -485,7 +554,7 @@ impl Scene {
     fn changes(&self, y: i32, line: &mut [u32]) {
         let open = (self.age - 50).clamp(0, 30);
         let y = y - sine(self.frame / 23, 2);
-        let half = COLUMNS as i32 * 4 + 4;
+        let half = self.half();
         let middle = self.width / 2 + self.drift();
         // Two lines whose colours run, as on a C64: they open from the middle.
         if y == BOX.start - 3 || y == BOX.end + 2 {
@@ -503,31 +572,44 @@ impl Scene {
                 *p = mix(*p, 0x04_0010, open * 4, 150);
             }
         }
-        // It comes in from below, all goes out above, and then again.
-        let height = BOX.end - BOX.start;
-        let all = CHANGES.lines().count() as i32 * PITCH + height;
-        let way = (self.since.saturating_sub(50) / 2 % all as u32) as i32;
-        let at = y - BOX.end + way;
-        let Some(row) = usize::try_from(at.div_euclid(PITCH)).ok().and_then(|n| CHANGES.lines().nth(n)) else { return };
+        let at = y - BOX.start + self.above;
+        let Some(row) = usize::try_from(at.div_euclid(PITCH)).ok().and_then(|n| *self.rows.get(n)?) else { return };
         // Out of the dark and back into it.
         let light = (y - BOX.start + 1).min(BOX.end - y).min(12) * open / 30;
-        let (kind, words) = row.split_at(1);
         let ink = |color| mix(0x04_0010, color, light, 12);
-        if kind == "=" {
-            let x = middle - words.len() as i32 * 4;
-            text(line, x, at % PITCH, words.as_bytes(), |_| ink(HEADING));
-        } else {
-            let x = middle - COLUMNS as i32 * 4;
-            if kind == "*" {
-                text(line, x, at % PITCH, b">", |_| ink(POINT));
+        let (x, at) = (middle - half + 4, at.rem_euclid(PITCH));
+        match row {
+            Row::Heading(words) => text(line, middle - words.len() as i32 * 4, at, words.as_bytes(), |_| ink(HEADING)),
+            Row::Point(words) | Row::More(words) => {
+                if matches!(row, Row::Point(_)) {
+                    small_text(line, x, at, b">", ink(POINT));
+                }
+                small_text(line, x + 2 * SMALL as i32, at, words.as_bytes(), ink(TEXT));
             }
-            text(line, x + 16, at % PITCH, words.as_bytes(), |_| ink(TEXT));
         }
     }
 
-    /// Slowly to and fro.
+    /// It comes in from below, all goes out above, and then again. Once for a frame, as this reads all of the text.
+    fn find_rows(&mut self) {
+        let height = BOX.end - BOX.start;
+        let columns = self.letters - 2;
+        let all = rows(columns).count() as i32 * PITCH + height;
+        let way = (self.since.saturating_sub(50) / 2 % all as u32) as i32 - height;
+        // Above the first row there is nothing.
+        let first = way.div_euclid(PITCH).max(0);
+        self.above = way - first * PITCH;
+        self.rows = [None; ROWS];
+        self.rows.iter_mut().zip(rows(columns).skip(first as usize)).for_each(|(to, row)| *to = Some(row));
+    }
+
+    /// Half of the dark glass.
+    fn half(&self) -> i32 {
+        (self.letters * SMALL / 2) as i32 + 4
+    }
+
+    /// Slowly to and fro, as far as a TV set shows it: it hides a twentieth at each side.
     fn drift(&self) -> i32 {
-        sine(self.frame / 31, (self.width / 2 - COLUMNS as i32 * 4 - self.width / 16).clamp(0, 16))
+        sine(self.frame / 31, (self.width / 2 - self.half() - self.width / 20).clamp(0, 16))
     }
 
     /// A polished floor with a grid that comes closer; it lights up with the bass.
@@ -608,6 +690,22 @@ fn glyph(c: u8, row: i32) -> u8 {
     c.checked_sub(b' ').and_then(|c| FONT.get(c as usize * 8 + row as usize)).copied().unwrap_or(0)
 }
 
+/// How many small letters fit side by side, with room to move.
+fn letters(width: i32) -> usize {
+    ((width * 9 / 10 - 16) / SMALL as i32).clamp(12, COLUMNS as i32) as usize
+}
+
+/// As `text`, in small letters.
+fn small_text(line: &mut [u32], x: i32, row: i32, text: &[u8], color: u32) {
+    let Some(row) = usize::try_from(row).ok().filter(|r| *r < 8) else { return };
+    for (column, c) in text.iter().enumerate() {
+        let bits = c.checked_sub(b' ').and_then(|c| SMALL_FONT.get(c as usize)).map_or(0, |g| g[row]);
+        for i in (0..SMALL).filter(|i| bits >> i & 1 == 1) {
+            put(line, x + (column * SMALL + i) as i32, color);
+        }
+    }
+}
+
 /// The line `row` of a text, which begins at `x`.
 fn text(line: &mut [u32], x: i32, row: i32, text: &[u8], color: impl Fn(usize) -> u32) {
     if !(0..8).contains(&row) {
@@ -664,13 +762,44 @@ mod tests {
         }
     }
 
-    /// The text for the newest version was written, and fits.
+    /// The text for the newest version was written, and hardly a point needs two rows on a TV set.
     #[test]
     fn changes_fit() {
         assert_eq!(CHANGES.lines().next(), Some(concat!("=VERSION ", env!("CARGO_PKG_VERSION"))));
         assert_eq!(CHANGES.lines().nth(1), Some(format!("=\"{}\"", crate::release().to_uppercase()).as_str()));
         for line in CHANGES.lines() {
-            assert!(line.is_ascii() && line.starts_with(['=', '*', ' ']) && line.len() < COLUMNS, "{line}");
+            assert!(line.is_ascii() && line.starts_with(['=', '*']) && line.len() > 1 && !line.ends_with(' '), "{line}");
+        }
+        let long: Vec<&str> = CHANGES.lines().filter(|l| l.starts_with('*') && l.len() - 1 > letters(360) - 2).collect();
+        assert!(long.len() * 10 < CHANGES.lines().count(), "{long:#?}");
+    }
+
+    /// On every screen each word is there, no row is too long, and the rows that are drawn are those that come.
+    #[test]
+    fn rows_are_whole() {
+        for width in [256, 320, 360, 384, 639] {
+            let columns = letters(width) - 2;
+            let all: Vec<Row> = rows(columns).collect();
+            let mut words = String::new();
+            for row in &all {
+                let (Row::Heading(text) | Row::Point(text) | Row::More(text)) = row;
+                assert!(text.len() <= columns, "{text}");
+                words += text;
+                words.push(' ');
+            }
+            assert!(words.split_whitespace().eq(CHANGES.lines().flat_map(|l| l[1..].split_whitespace())), "{width}");
+            let height = BOX.end - BOX.start;
+            let round = (all.len() as i32 * PITCH + height) as u32;
+            for way in 0..round + 9 {
+                let scene = Scene::new((width as usize, 240), 0, 50 + way * 2, Sound::default());
+                for y in 0..height {
+                    let at = y - height + (way % round) as i32;
+                    let want = usize::try_from(at.div_euclid(PITCH)).ok().and_then(|n| all.get(n));
+                    let (row, line) = ((y + scene.above).div_euclid(PITCH), (y + scene.above).rem_euclid(PITCH));
+                    assert_eq!(usize::try_from(row).ok().and_then(|n| scene.rows[n]).as_ref(), want, "{width} {way} {y}");
+                    assert_eq!(line, at.rem_euclid(PITCH));
+                }
+            }
         }
     }
 

@@ -25,7 +25,7 @@ There are three ways:
 
 - **From a PC**, over the network: `scp game.nes ADDRESS:/games/nes/`. The PC has to be paired once, see [Copying files from a PC](copying-files-from-a-pc).
 - **On a USB stick** with the same folders on it. Its games are in the list at once, without copying. See [USB disks](usb-disks).
-- **With the card in a PC.** Do this after the first start: before it there is only room for about 16 MB.
+- **With the card in a PC.** Do this after the first start: before it there is only room for about 20 MB.
 
 ![Three ways for a game: over the network, on a USB stick, or with the card in a PC](draw:ways)
 

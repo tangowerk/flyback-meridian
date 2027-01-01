@@ -13,7 +13,7 @@ name = "Machines"
 chapters = ["Commodore 64", "Amiga 500", "NES", "Super Nintendo", "Mega Drive", "Atari 2600", "ZX Spectrum", "Neo Geo", "Vectrex", "Macintosh", "DOS PC"]
 [[part]]
 name = "Apps"
-chapters = ["Music and radio", "Pictures and art", "Clock and weather", "Finding programs", "Scripts and autoexec.sh"]
+chapters = ["Music and radio", "Pictures and art", "Clock and weather", "Web pages", "Finding programs", "Scripts and autoexec.sh"]
 [[part]]
 name = "Picture and sound"
 chapters = ["CRT or HDMI", "Modes and geometry", "Effects and screen savers", "Sound"]

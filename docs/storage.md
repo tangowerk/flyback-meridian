@@ -13,7 +13,7 @@
 
 ## The SD card
 
-The image is only 64 MB, but a fresh card takes all the room it has by itself: with its first start a page tells how far it is, after some seconds the device restarts once, and then
+The image is only 96 MB, but a fresh card takes all the room it has by itself: with its first start a page tells how far it is, after some seconds the device restarts once, and then
 the games have the whole card. It does so only if nothing else is on the card. A card in use stays as it is until you type `grow` in the shell: it says how much room there is to gain and how long
 it takes, and asks before it begins. That is also the way for a card that was written with the image again, on which the device finds something from before. All files are copied behind the old
 partition and compared, and only then the new one counts, so nothing is lost if the power goes; a copy of what matters to you is wise all the same. If the card turns out to be smaller than it says,

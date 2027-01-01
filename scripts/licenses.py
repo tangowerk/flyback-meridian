@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Writes the licenses of all that is in the kernel to a file: licenses.py FILE [NOTICE], or of what is in the program for a PC: licenses.py --pc FILE. Fails if a crate has none that fits the GPL, or brings no text."""
+"""Writes the licenses of all that is in the kernel to a file: licenses.py FILE [NOTICE], or of what is in the program for a PC: licenses.py --pc FILE. Fails if a crate has none that fits the GPL, or brings no text.
+For scripts/flash.sh: licenses.py --flash SOURCE LIBERATION DEJAVU OUT writes what goes into flash.app, where the texts of crates are added later. From then on FILE has it, too."""
 import hashlib
 import json
 import pathlib
@@ -95,7 +96,46 @@ def vectrex():
     return credits.strip()
 
 
+def flash(source, liberation, dejavu):
+    """What is in the browser flash and isn't its own, as its THIRD-PARTY.md names it: name, and text."""
+    table = (source / "THIRD-PARTY.md").read_text().partition("## Part of the program")[2].partition("\n## ")[0]
+    rows = re.findall(r"^\| (`.*?) \| (.*?) \| (.*?) \|$", table, re.M)
+    # A new part of somebody else there stops this here, until somebody has looked at it.
+    known = {"Brotli", "libwebp", "FFmpeg", "libopus", "Public Suffix List", "Unicode Character Database, CLDR"}
+    if (named := {r[1] for r in rows} - {r[1] for r in rows if r[1].startswith("IANA Time Zone Database")}) != known:
+        sys.exit(f"THIRD-PARTY.md of flash names other parts than scripts/licenses.py knows: {sorted(named ^ known)}")
+    read = lambda name: (source / name).read_text().strip()
+    header = read("crates/js/src/fdlibm.rs").partition("//! Copyright (C) 1993 by Sun")
+    sun = "\n".join(line.removeprefix("//!").strip() for line in (header[1] + header[2]).partition("\n\n")[0].splitlines())
+    if "this notice is preserved" not in sun:
+        sys.exit("the notice of fdlibm isn't where it was in flash")
+    return [
+        ("The fonts Liberation 2.1.5 (OFL-1.1) https://github.com/liberationfonts/liberation-fonts, without instructions and names of glyphs,\ntherefore renamed: Flash Sans, Flash Serif, Flash Mono", pathlib.Path(liberation).read_text().strip()),
+        ("The font DejaVu Sans 2.37 (the licence of Bitstream Vera) https://dejavu-fonts.github.io, changed in the same way: Flash Signs", pathlib.Path(dejavu).read_text().strip()),
+        ("Dictionary and tables of Brotli (MIT) https://github.com/google/brotli", read("crates/codec/src/BROTLI-LICENSE")),
+        ("Tables of libwebp (BSD-3-Clause) https://chromium.googlesource.com/webm/libwebp", read("crates/image/WEBP-LICENSE")),
+        ("Opus, after libopus (BSD-3-Clause) https://opus-codec.org", read("crates/media/OPUS-LICENSE")),
+        ("Tables of FFmpeg's AAC decoder (LGPL-2.1-or-later), here under the GNU General Public License, version 3", read("crates/media/AAC-LICENSE")),
+        ("Parts of fdlibm", sun),
+        ("The Public Suffix List (MPL-2.0) https://publicsuffix.org/list/", "It is under the Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/. Its source is there, and as it is in flash in crates/net/src/psl of flash's source."),
+        ("Unicode Character Database and CLDR (Unicode-3.0) https://www.unicode.org", (ROOT / "tools/flash/unicode-license.txt").read_text().strip()),
+    ]
+
+
+def write_flash(source, liberation, dejavu, out):
+    commit = subprocess.run(["git", "-C", source, "rev-parse", "HEAD"], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+    parts = flash(pathlib.Path(source), liberation, dejavu)
+    others = "\n".join(line for name, text in parts for line in ("", RULE, name, RULE, "", text))
+    begin = ["flash is under the GNU General Public License, version 3, and comes without any warranty. Its source:", f"https://github.com/tangowerk/luneo-flash, commit {commit}"]
+    # For licenses.txt, where the GPL isn't needed a second time.
+    (ROOT / "target/flash/notices.txt").write_text("\n".join([*begin, others]) + "\n")
+    pathlib.Path(out).write_text("\n".join([*begin, "Parts of it are by others. That licence and theirs follow.", "", (ROOT / "LICENSE").read_text().strip(), others]) + "\n")
+
+
 def main():
+    if sys.argv[1] == "--flash":
+        write_flash(*sys.argv[2:])
+        return
     pc = sys.argv[1] == "--pc"
     rust = {"name": "core, alloc, compiler_builtins", "version": "of the Rust compiler", "license": "MIT OR Apache-2.0", "repository": "https://github.com/rust-lang/rust"}
     # The one for a PC has its own library and all that is in it: that text comes with Rust, and pc-tools.sh puts it beside.
@@ -119,6 +159,9 @@ def main():
     # The film's data has a part by somebody else, and that one's text comes with it (scripts/film-data.sh).
     if not pc and len(sys.argv) > 2:
         out += ["", RULE, "In the music of apps/meridian.app", RULE, "", pathlib.Path(sys.argv[2]).read_text().strip()]
+    # Not there where only this is tested: scripts/flash.sh.
+    if not pc and (notices := ROOT / "target/flash/notices.txt").exists():
+        out += ["", RULE, "flash (GPL-3.0-only), /apps/flash.app; the file itself has all of this, too, and the texts of its crates", RULE, "", notices.read_text().strip()]
     pathlib.Path(sys.argv[2 if pc else 1]).write_text("\n".join(out) + "\n")
     print(f"{sum(map(len, parts.values()))} crates, {len(parts)} texts")
 
