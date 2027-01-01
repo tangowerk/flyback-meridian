@@ -261,9 +261,12 @@ fn guests() -> Vec<Vec<u8>> {
     use flyback_control::Ask;
     let steps = vec![Step::Key(4, true), Step::Rest(20), Step::Key(4, false), Step::Mouse(3, -3, 1), Step::Button(0, true), Step::Pad(0, 5)];
     let asks = [Ask::State, Ask::Picture, Ask::Act(steps), Ask::Wait { still: Some(100), most: 1000, spare: 2 }, Ask::Bring(0), Ask::Insert { drive: 0, disk: Some(1) }];
+    let typed = |keys: &[u8]| (AS_IT_IS, [&[94, 0, 0, 0, 0][..], &string(keys)].concat());
     let end = || vec![(0, vec![96, 0, 0, 0, 0]), (0, vec![97, 0, 0, 0, 0])];
     vec![
         more(vec![(0, session(0)), request("pty-req", &pty), request("env", &[string(b"LANG"), string(b"C")].concat()), request("shell", b"")], [vec![(AS_IT_IS, [&[94, 0, 0, 0, 0][..], &string(b"ls\r\x1b[A\x1b[200~x\x1b[201~\r")].concat()), request("window-change", &[0, 0, 0, 90, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 0]), (0, vec![93, 0, 0, 0, 0, 0, 0, 1, 0]), (NEW_KEYS, vec![])], end()].concat()),
+        // A terminal that says what it can do, and what is pasted into a line and into a command that reads.
+        more(vec![(0, session(0)), request("pty-req", &pty), request("shell", b"")], [vec![typed(b"\x1bP>|kitty(0.40.1)\x1b\\\x1bP1$r48:2:1:2:3m\x1b\\\x1b[?2026;2$y\x1b[?62;4c"), typed(b"\x1b[200~echo a\recho b\r\x1b[201~\r"), request("window-change", &[0, 0, 0, 200, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0]), typed(b"read a; read b\r"), typed(b"\x1b[200~one\ttwo\r\nthree\rfour\x1b[201~"), typed(b"\x1b[20;2~\x1b[<0;3;1M\x1b[<0;3;1m\x1b[21~ls /\r"), request("window-change", &[0, 0, 0, 5, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]), typed(b"\x1b]0;x\x07\x1b_Gi=1;OK\x1b\\\x03")], end()].concat()),
         more(vec![(0, session(0)), request("exec", &string(b"ls /games"))], end()),
         more(start(b"sftp"), [vec![words(&[0, 0, 0, 0, 1, 0, 0, 0, 3]), sftp(16, &[&path(".")]), sftp(17, &[&path("/games")]), sftp(11, &[&path("/games")]), sftp(12, &[&handle]), sftp(12, &[&handle]), sftp(4, &[&handle])], end()].concat()),
         more(start(b"sftp"), vec![words(&[0, 0, 0, 0, 1, 0, 0, 0, 3]), open(1), sftp(8, &[&handle]), sftp(5, &[&handle, &[0; 8], &[0, 0, 40, 0]]), sftp(4, &[&handle]), open(0x1A), sftp(6, &[&handle, &[0; 8], &string(b"some data")]), sftp(4, &[&handle])]),
