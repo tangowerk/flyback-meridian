@@ -15,6 +15,11 @@ pub trait Bus {
     fn level(&mut self) -> u8;
     /// The number of the exception for an interrupt of this level. Asking takes the bus four clocks or more.
     fn acknowledge(&mut self, level: u8) -> u8;
+    /// The second half of TAS, for which the bus wasn't free since the first: a machine whose bus knows nothing of that may lose it.
+    #[inline(always)]
+    fn write_locked(&mut self, at: u32, value: u16, lanes: u16) {
+        self.write(at, value, lanes);
+    }
     /// The RESET instruction.
     fn reset(&mut self) {}
 }
@@ -1196,7 +1201,7 @@ impl Cpu {
                 if let Place::M(at, _) = place {
                     // In one go, nobody else gets the bus.
                     bus.idle(2);
-                    self.write(bus, at, value | 0x80, B)?;
+                    bus.write_locked(at & 0xFF_FFFE, (value | 0x80) as u8 as u16 * 0x101, if at & 1 == 0 { 0xFF00 } else { 0x00FF });
                     return self.next(bus);
                 }
                 self.finish(bus, place, value | 0x80, B)

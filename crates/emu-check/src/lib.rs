@@ -10,6 +10,7 @@ extern crate alloc;
 pub mod amiga;
 pub mod ipf;
 pub mod mac;
+pub mod megadrive;
 pub mod neogeo;
 pub mod snes;
 pub mod songs;

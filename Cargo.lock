@@ -657,6 +657,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-megadrive"
+version = "0.3.0"
+dependencies = [
+ "flyback-a500",
+ "flyback-sn76489",
+ "flyback-vdp",
+ "flyback-ym2610",
+ "flyback-ym2612",
+ "flyback-z80",
+]
+
+[[package]]
 name = "flyback-memory"
 version = "0.3.0"
 
@@ -897,6 +909,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-sn76489"
+version = "0.3.0"
+dependencies = [
+ "flyback-ym2610",
+]
+
+[[package]]
 name = "flyback-snes"
 version = "0.3.0"
 
@@ -993,6 +1012,13 @@ name = "flyback-usb"
 version = "0.3.0"
 
 [[package]]
+name = "flyback-vdp"
+version = "0.3.0"
+dependencies = [
+ "flyback-ym2610",
+]
+
+[[package]]
 name = "flyback-vectrex"
 version = "0.3.0"
 dependencies = [
@@ -1023,6 +1049,13 @@ version = "0.3.0"
 [[package]]
 name = "flyback-ym2610"
 version = "0.3.0"
+
+[[package]]
+name = "flyback-ym2612"
+version = "0.3.0"
+dependencies = [
+ "flyback-ym2610",
+]
 
 [[package]]
 name = "flyback-z80"

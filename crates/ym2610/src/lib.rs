@@ -8,11 +8,11 @@
 
 extern crate alloc;
 
-mod fm;
+pub mod fm;
 mod samples;
 mod square;
 pub mod state;
-mod tables;
+pub mod tables;
 
 use fm::Fm;
 use samples::{Long, Short};
@@ -23,14 +23,14 @@ pub const CLOCKS: u32 = 144;
 
 /// The timers' flags and what they are for.
 #[derive(Clone, Default)]
-struct Timers {
+pub struct Timers {
     /// Registers 24h to 27h.
-    a: u16,
-    b: u8,
+    pub a: u16,
+    pub b: u8,
     control: u8,
     /// Samples until they are over.
     left: [u32; 2],
-    flags: u8,
+    pub flags: u8,
 }
 
 kept!(Timers { a b control left flags });
@@ -40,7 +40,7 @@ impl Timers {
         if i == 0 { 1024 - self.a as u32 } else { (256 - self.b as u32) * 16 }
     }
 
-    fn set_control(&mut self, v: u8) {
+    pub fn set_control(&mut self, v: u8) {
         for i in 0..2 {
             if v & !self.control & 1 << i != 0 {
                 self.left[i] = self.length(i);
@@ -51,7 +51,7 @@ impl Timers {
     }
 
     /// Whether the first one is over now.
-    fn step(&mut self) -> bool {
+    pub fn step(&mut self) -> bool {
         let mut first = false;
         for i in 0..2 {
             if self.control & 1 << i == 0 {
