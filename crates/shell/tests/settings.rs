@@ -4,7 +4,7 @@ mod common;
 use common::{Desk, Fake};
 use flyback_games::{Library, buttons::Bind};
 use flyback_home::{Board, Choice, Disks, Event, Pad, Passes, SHAPE, Sheet, TONES};
-use flyback_menu::{Action, Around, Button, Facts, Folder, KNOBS, Menu, Running, Settings, States, Tone};
+use flyback_menu::{part, Action, Around, Button, Facts, Folder, KNOBS, Menu, Running, Settings, States, Tone};
 use flyback_proto::{Mode, SceneNames};
 use flyback_saver::Saver;
 use flyback_systems::{System, buttons::Layout};
@@ -223,6 +223,8 @@ fn whatever_the_menu_sets_comes_back_with_its_lines() {
     let mut dice = Dice(1);
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     for round in 0..80 {
+        // As it gets into autoexec.sh, page by page.
+        let mut file: Option<Vec<u8>> = None;
         let mode = Mode::from_name(["288p50", "720p50", "576i50", "240p60"][round % 4]).unwrap();
         let (mut menu, facts, mut now) = (Menu::new(Settings::default()), Facts { sender: round % 3 == 0, ..facts(mode) }, S);
         for _ in 0..=dice.next(12) {
@@ -238,6 +240,8 @@ fn whatever_the_menu_sets_comes_back_with_its_lines() {
                 menu.key(Button::Back, true, now, &facts);
                 menu.key(Button::Back, false, now, &facts);
             }
+            let keys = menu.take_changed();
+            file = part::update(file.as_deref(), &menu.settings, &keys).unwrap().text.or(file);
         }
         // Those without a page, as lines set them.
         for (i, knob) in KNOBS.iter().enumerate().filter(|(_, k)| k.name != "effect") {
@@ -246,6 +250,10 @@ fn whatever_the_menu_sets_comes_back_with_its_lines() {
             }
         }
         let wanted = menu.settings;
+        let keys = menu.take_changed();
+        file = part::update(file.as_deref(), &wanted, &keys).unwrap().text.or(file);
+        let in_it = file.as_deref().map_or(Vec::new(), |f| std::str::from_utf8(f).unwrap().lines().filter(|l| !l.starts_with('#')).map(String::from).collect());
+        assert_eq!(in_it, wanted.lines(true).into_iter().filter(|l| !l.starts_with('#')).collect::<Vec<_>>());
         let name = mode.name().unwrap();
         let lines = text(&mut real(wanted, name), "set -p");
         let mut d = real(Settings::default(), name);
@@ -288,6 +296,25 @@ fn whatever_the_menu_sets_comes_back_with_its_lines() {
         d.run("set -p > again.sh");
         assert_eq!((d.run("sh again.sh").as_str(), d.world.real.as_ref().unwrap().0.is_open()), ("", false), "{lines}");
         assert_eq!(settings(&mut d).lines(true), wanted.lines(true));
+        // And as it does run, whatever the display is.
+        let Some(file) = file else { continue };
+        assert!(part::is_alone(&file));
+        for is_crt in [false, true] {
+            let mut d = real(wanted, name);
+            d.world.is_crt = is_crt;
+            d.world.put("/home/autoexec.sh", flyback_home::Kind::File, &file);
+            d.shell.startup("/home/autoexec.sh");
+            while d.shell.is_in_startup() {
+                d.world.real.as_mut().unwrap().0.by_file(true);
+                d.turn();
+                d.world.real.as_mut().unwrap().0.by_file(false);
+            }
+            d.settle();
+            let menu = &mut d.world.real.as_mut().unwrap().0;
+            assert_eq!((menu.is_open(), menu.take_changed(), menu.unsaved(u64::MAX)), (false, vec![], None), "{}", String::from_utf8_lossy(&file));
+            assert_eq!(menu.settings, wanted);
+            assert_eq!(d.last(), "");
+        }
     }
     for name in ["volume", "tick", "saver", "zone", "mode", "geometry", "shape", "effect", "keyboard", "baud", "drive-sound", "bluetooth"] {
         assert!(seen.contains_key(name), "{name} never came: {seen:?}");
