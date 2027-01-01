@@ -69,6 +69,11 @@ test = false
 bench = false
 
 [[bin]]
+name = "megadrive"
+test = false
+bench = false
+
+[[bin]]
 name = "a2600"
 test = false
 bench = false
@@ -128,6 +133,15 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.flyback-snes]
+opt-level = 3
+
+[profile.release.package.flyback-megadrive]
+opt-level = 3
+
+[profile.release.package.flyback-vdp]
+opt-level = 3
+
+[profile.release.package.flyback-ym2612]
 opt-level = 3
 
 # Every cycle of a beam.

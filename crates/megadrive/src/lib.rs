@@ -147,6 +147,68 @@ impl MegaDrive {
         self.board.peek(at)
     }
 
+    /// Only into memory.
+    pub fn poke(&mut self, at: u32, value: u8) {
+        self.board.poke(at, value);
+    }
+
+    /// Clocks of two pictures, which aren't equally long when they belong together.
+    pub fn clocks_of_two(&self) -> u32 {
+        self.board.vdp.clocks_of_two()
+    }
+
+    /// How the lines are counted, and whether the last picture was the second of two.
+    pub fn lace(&self) -> (Lace, bool) {
+        (self.board.vdp.lace(), self.board.vdp.is_second())
+    }
+
+    /// Lines above what the program fills, and how many it fills.
+    pub fn picture(&self) -> (usize, usize) {
+        let lines = self.board.vdp.height() as usize;
+        ((self.region.height() - lines) / 2, lines)
+    }
+
+    pub fn battery(&self) -> &[u8] {
+        self.board.cart.battery()
+    }
+
+    pub fn video(&self) -> &Vdp {
+        &self.board.vdp
+    }
+
+    pub fn sound(&self) -> &Ym2612 {
+        &self.board.sound.ym
+    }
+
+    pub fn tones(&self) -> &Sn76489 {
+        &self.board.sound.psg
+    }
+
+    pub fn sound_pc(&self) -> u16 {
+        self.board.sound.z80.pc
+    }
+
+    /// The colour behind everything.
+    pub fn background(&self) -> u16 {
+        let vdp = &self.board.vdp;
+        vdp.cram()[vdp.register(7) as usize & 63]
+    }
+
+    pub fn set_background(&mut self, colour: u16) {
+        let at = self.board.vdp.register(7) as usize;
+        self.board.vdp.set_cram(at, colour);
+    }
+
+    /// The same cartridge in a console of another region, just switched on; or as it is, if it is of this one.
+    pub fn of(&self, region: Region) -> Self {
+        if region == self.region {
+            return self.clone();
+        }
+        let mut new = Self { cpu: Cpu::new(), board: Board::new(self.board.cart.clone(), region), region, given: 0 };
+        (new.board.sound.mix.dull, new.board.sound.ym.rough) = (self.board.sound.mix.dull, self.board.sound.ym.rough);
+        new
+    }
+
     /// Clocks since it was switched on.
     pub fn now(&self) -> u64 {
         self.board.now
@@ -172,11 +234,17 @@ impl MegaDrive {
 
     /// Everything but the ROM. No sum and no version: whoever keeps it adds these.
     pub fn save(&mut self) -> Vec<u8> {
-        let mut k = Keeper::Out(Vec::with_capacity(160 << 10));
+        let mut out = Vec::with_capacity(160 << 10);
+        self.save_into(&mut out);
+        out
+    }
+
+    /// The same behind what is there.
+    pub fn save_into(&mut self, out: &mut Vec<u8>) {
+        let mut k = Keeper::Out(core::mem::take(out));
         self.keep(&mut k);
-        match k {
-            Keeper::Out(out) => out,
-            Keeper::In { .. } => Vec::new(),
+        if let Keeper::Out(all) = k {
+            *out = all;
         }
     }
 
@@ -185,8 +253,6 @@ impl MegaDrive {
         let mut new = self.clone();
         let mut k = Keeper::In { rest: state, bad: false };
         new.keep(&mut k);
-        let Keeper::In { rest: [], bad: false } = k else { return None };
-        new.board.vdp.renew();
-        Some(new)
+        matches!(k, Keeper::In { rest: [], bad: false }).then_some(new)
     }
 }

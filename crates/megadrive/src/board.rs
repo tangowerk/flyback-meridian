@@ -81,6 +81,9 @@ impl Keep for Board {
         let mut bytes = z80.to_bytes();
         k.bytes(&mut bytes);
         *z80 = Z80::from_bytes(&bytes);
+        if matches!(k, Keeper::In { .. }) {
+            vdp.renew();
+        }
         // Nobody is far ahead or behind, or it would take long to catch up. What is added to times never goes over.
         let near = |t: u64| t <= *now + 4 * LINE && t + 400 * LINE >= *now;
         k.refuse_if(*now > 1 << 60 || !near(*small_now) || !near(*heard) || *refresh > *now + REFRESH || !(vdp.wakes() + 400 * LINE >= *now && vdp.wakes() <= *now + 4 * LINE));
@@ -160,6 +163,18 @@ impl Board {
             14.. => self.ram[at as usize >> 1 & 0x7FFF],
             10 if at & 0xFF_C000 == 0xA0_0000 => u16::from_be_bytes([self.sound.ram[at as usize & 0x1FFE], self.sound.ram[at as usize & 0x1FFE | 1]]),
             _ => 0xFFFF,
+        }
+    }
+
+    /// Only into memory.
+    pub fn poke(&mut self, at: u32, v: u8) {
+        match at >> 20 & 15 {
+            14.. => {
+                let word = &mut self.ram[at as usize >> 1 & 0x7FFF];
+                *word = if at & 1 == 0 { *word & 0xFF | (v as u16) << 8 } else { *word & 0xFF00 | v as u16 };
+            }
+            10 if at & 0xFF_C000 == 0xA0_0000 => self.sound.ram[at as usize & 0x1FFF] = v,
+            _ => {}
         }
     }
 

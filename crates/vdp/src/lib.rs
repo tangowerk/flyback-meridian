@@ -166,9 +166,10 @@ impl Keep for Vdp {
 
 impl Vdp {
     pub fn new(pal: bool) -> Self {
+        // Behind the first line without a picture, so that the first picture is a whole one.
         let mut new = Self {
             vram: memory::empty(), cram: [0; 64], vsram: [0; 40], regs: [0; 32], code: 0, at: 0, half: false, queue: [Word::default(); 4], first: 0, waits: 0, begun: false, ahead: 0, is_ahead: false, wants: false, moves: Moves::Nothing, copied: 0, pal,
-            called: false, line_called: false, too_many: false, hit: false, second: false, lines_left: 0, line: 0, began: 0, slot: 0, event: 0, wide: false, scroll: [0; 2], fetched: 0, shown: -(LEFT as i16), sprites: sprites::Sprites::default(),
+            called: false, line_called: false, too_many: false, hit: false, second: false, lines_left: 0, line: 225, began: 0, slot: 0, event: 0, wide: false, scroll: [0; 2], fetched: 0, shown: -(LEFT as i16), sprites: sprites::Sprites::default(),
             called_at: 0, pictures: 0, over_at: 0, planes: [[0; 384]; 2], colours: [0; 192], frame: vec![0; WIDTH * HEIGHT], wides: [false; HEIGHT], next: 0,
         };
         new.renew();

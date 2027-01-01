@@ -1,5 +1,5 @@
 //! ROMs, games and songs of our own that need the most time, as files for scripts/bench.py: bench FOLDER
-use flyback_emu_check::{Model, A2600_HEAVY, A2600_PROBE, DOS, KERNAL, LAG, NES_LAG, amiga, snes, songs, spectrum};
+use flyback_emu_check::{Model, A2600_HEAVY, A2600_PROBE, DOS, KERNAL, LAG, NES_LAG, amiga, megadrive, snes, songs, spectrum};
 
 fn main() {
     let folder = std::path::PathBuf::from(std::env::args().nth(1).expect("a folder"));
@@ -22,6 +22,8 @@ fn main() {
     write("roms/spectrum/128.rom", &spectrum::rom(Model::K128));
     write("games/spectrum/heavy.z80", &spectrum::z80(Model::K128, spectrum::HEAVY));
     write("games/spectrum/probe.z80", &spectrum::z80(Model::K128, spectrum::PROBE));
+    write("games/megadrive/heavy.md", &megadrive::heavy(b"U  "));
+    write("games/megadrive/heavy50.md", &megadrive::heavy(b"E  "));
     write("games/snes/heavy.sfc", &snes::heavy());
     write("games/snes/plain.sfc", &snes::probe(false));
     write("games/snes/ground.sfc", &snes::ground());

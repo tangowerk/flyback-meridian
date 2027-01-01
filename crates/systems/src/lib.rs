@@ -18,7 +18,7 @@ pub struct About {
     pub name: &'static str,
     /// For people, where there is room.
     pub title: &'static str,
-    /// Of its games, ROMs and of the running machine: the same, small.
+    /// Of its games, ROMs and of the running machine: the same, small. Another one only where the whole name is longer than 8 letters.
     pub folder: &'static str,
     /// An app of Flyback's own and no imitated machine: not in the list of games.
     pub app: bool,
@@ -814,6 +814,44 @@ systems! {
         // Most menus are left by a digit, and most of the rest by Space or Enter.
         layout: &[("up", "up"), ("down", "down"), ("left", "left"), ("right", "right"), ("a", "fire"), ("b", "space"), ("x", "1"), ("y", "2"), ("lb", "3"), ("rb", "4"), ("select", "0"), ("start", "enter")],
     };
+    // Also called Genesis, crates/megadrive.
+    MegaDrive: About {
+        name: "MD",
+        title: "Mega Drive",
+        folder: "megadrive",
+        app: false,
+        alone: false,
+        makes_code: false,
+        draws: false,
+        home: "",
+        shared: &[],
+        options: &[
+            // As the cartridge says; of several the one with 60 Hz.
+            Choice { name: "region", values: &["auto", "japan", "america", "europe"], standard: 0 },
+            // A few early games don't know the later one.
+            Choice { name: "controller", values: &["6 buttons", "3 buttons"], standard: 0 },
+            // Real: in the colour that the program sets for it.
+            Choice { name: "border", values: &["real", "black"], standard: 0 },
+            // As of the first consoles, with their filter and the gap in their converter, or without both.
+            Choice { name: "sound", values: &["first", "clean"], standard: 0 },
+            RUN_AHEAD,
+            INTERLACE,
+        ],
+        endings: &[Ending { name: "MD", disk: false, whole: true }, Ending { name: "GEN", disk: false, whole: true }, Ending { name: "SMD", disk: false, whole: true }, Ending { name: "BIN", disk: false, whole: true }],
+        roms: &[],
+        state_kb: 256,
+        zip_kb: 8192,
+        // Wide enough for both of its widths, with a bit of what is beside them.
+        pictures: &[
+            Picture { name: "MEGADRIVE", width: 692, height: 240, clock: 53_693_175, ticks: 3420 * 262 },
+            Picture { name: "MD-PAL", width: 692, height: 288, clock: 53_203_424, ticks: 3420 * 313 },
+        ],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("a", "A", 6), pad("b", "B", 4), pad("c", "C", 5), pad("x", "X", 8), pad("y", "Y", 7), pad("z", "Z", 9),
+            pad("mode", "Mode", 11), pad("start", "Start", 10),
+        ],
+        layout: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, draws: false, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
@@ -1116,7 +1154,7 @@ mod tests {
         for (i, s) in System::ALL.iter().enumerate() {
             assert_eq!(*s as usize, i);
             assert!((1..=8).contains(&s.name().len()) && s.name().bytes().all(|b| b.is_ascii_alphanumeric()));
-            assert!(s.folder().bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && s.folder().eq_ignore_ascii_case(s.name()));
+            assert!(s.folder().bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && (s.folder().eq_ignore_ascii_case(s.name()) || (9..=12).contains(&s.folder().len())));
             // What the shell has in its root.
             assert!(!["apps", "games", "music", "open", "pictures", "roms", "saves", "programs", "home"].contains(&s.folder()));
             assert!(System::ALL[..i].iter().all(|o| o.folder() != s.folder()));
@@ -1138,7 +1176,7 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
-            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "a2600" | "spectrum" | "probe"), "{}", s.name());
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "a2600" | "spectrum" | "megadrive" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
             assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));

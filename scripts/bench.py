@@ -6,7 +6,7 @@ written to the card or a disk. PARTS: `alone` (each step with made-up pictures),
 Without any: `alone` and all games over SCART in 288p50 and 576i50 and in the mode of their own (`own`), with --hdmi also in 720p60. Each takes about
 8 s. All times are microseconds per picture of the game. With --places also the functions in which core 1 spends its time. With --lag how long a button
 takes to be seen: PARTS are GAME:MODE[:PICTURES AHEAD] then, a minute each (docs/lag.md). In the end the kernel of the card is started again.
-The parts of `a2600`, `a2600-plain`, `snes`, `snes-ground`, `snes-plain`, `snes-second`, `snes-drawn`, `spectrum` and `spectrum-plain` have to be named, with --build as well: not everything fits into one kernel.
+The parts of `a2600`, `a2600-plain`, `snes`, `snes-ground`, `snes-plain`, `snes-second`, `snes-drawn`, `spectrum`, `spectrum-plain`, `megadrive` and `megadrive-pal` have to be named, with --build as well: not everything fits into one kernel.
 """
 import argparse
 import bisect
@@ -32,8 +32,8 @@ TOOL = ROOT / "target/release/flyback"
 # The apps of all but the PC.
 LEFT = ("amiga", "c64", "nes", "player", "ringlet")
 # What only fits with fewer of the others: it has to be asked for, when the kernel is built, too.
-MORE = ("snes", "a2600", "spectrum")
-GAMES = {"spectrum": "/games/spectrum/heavy.z80", "spectrum-plain": "/games/spectrum/probe.z80", "a2600": "/games/a2600/heavy.a26", "a2600-plain": "/games/a2600/probe.a26", "c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img", "pc32": "/games/pc/heavy32.img", "nes": "/games/nes/heavy.nes",
+MORE = ("snes", "a2600", "spectrum", "megadrive")
+GAMES = {"megadrive": "/games/megadrive/heavy.md", "megadrive-pal": "/games/megadrive/heavy50.md", "spectrum": "/games/spectrum/heavy.z80", "spectrum-plain": "/games/spectrum/probe.z80", "a2600": "/games/a2600/heavy.a26", "a2600-plain": "/games/a2600/probe.a26", "c64": "/games/c64/heavy.prg", "amiga": "/games/amiga/heavy.adf", "ringlet": "/apps/ringlet", "player": "/music/heavy.xm", "pc": "/games/pc/heavy.img", "pc32": "/games/pc/heavy32.img", "nes": "/games/nes/heavy.nes",
          "snes": "/games/snes/heavy.sfc", "snes-plain": "/games/snes/plain.sfc", "snes-ground": "/games/snes/ground.sfc", "snes-second": "/games/snes/second.sfc",
          "snes-drawn": "/games/snes/drawn.sfc"}
 # Red as long as the fire button of the first controller is down, two pictures later for the C64 and the Amiga, one for the NES.

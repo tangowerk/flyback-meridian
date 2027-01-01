@@ -531,6 +531,7 @@ dependencies = [
  "flyback-a500",
  "flyback-app",
  "flyback-home",
+ "flyback-megadrive",
  "flyback-modem",
  "flyback-neogeo",
  "flyback-nes",

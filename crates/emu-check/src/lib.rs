@@ -160,6 +160,7 @@ let mut all: Vec<_> = [("probe.adf", Plain), ("heavy.adf", Heavy), ("writes.adf"
         System::A2600 => vec![("probe.a26", A2600_PROBE.to_vec()), ("paddles.bin", include_bytes!("../../a2600/programs/paddles.bin").to_vec()), ("heavy.a26", A2600_HEAVY.to_vec())],
         // Without a file, too. The tapes are loaded first, the second one by a loader of its own.
         System::Spectrum => vec![("", Vec::new()), ("probe.tap", spectrum::tap(spectrum::PROBE)), ("fast (128K).tzx", spectrum::fast_tape(spectrum::PROBE)), ("probe.sna", spectrum::sna(spectrum::PROBE)), ("heavy.z80", spectrum::z80(Model::K128, spectrum::HEAVY))],
+        System::MegaDrive => vec![("probe.md", megadrive::heavy(b"E  ")), ("heavy.md", megadrive::heavy(b"U  "))],
         System::Story => Vec::new(),
         System::Probe => vec![("one.prb", b"PRB1\x40\x80\xc0\0".to_vec()), ("other.prb", b"PRB1\x20\x10\x80\0".to_vec())],
         _ => Vec::new(),
