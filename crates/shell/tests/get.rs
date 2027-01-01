@@ -530,3 +530,65 @@ fn what_an_app_hands_over_may_be_anything() {
     assert!(run(&mut d, "get -g /system/ssh/key.d64").contains("no business there"), "{}", d.last());
     assert!(d.world.has("/system/ssh/key.d64"));
 }
+
+fn is_said(d: &Desk, words: &str) -> bool {
+    d.shell.transcript().blocks.iter().rev().take(3).any(|b| common::parts(&b.parts, 200).contains(words))
+}
+
+/// Back in the app before the question was there, or without an answer: it waits in the shell, and for the app it is over at some time.
+#[test]
+fn a_question_that_nobody_answers() {
+    let (mut d, _) = web(80);
+    // It stands for the app here.
+    d.world.put("/games/c64/Other.d64", Kind::Game, b"");
+    d.world.put(&format!("{MINE}/Elite.d64"), Kind::Game, b"DISK");
+    let give = |d: &mut Desk| {
+        let path = format!("{MINE}/Elite.d64");
+        let (gift, waiting) = Gift::new("Flash".into(), path.clone(), "example.org".into());
+        d.world.door().gift = Some(gift);
+        assert!(d.shell.take_gift(&path));
+        waiting
+    };
+    let asks = |d: &Desk| d.shell.question().is_some_and(|q| q.contains("Flash has loaded Elite.d64") && q.ends_with("<Yes, and start it> <Yes> <No>"));
+    d.run("run /games/c64/Other.d64");
+    let ms = |d: &mut Desk, n: usize| (0..n).for_each(|_| d.turn());
+    d.world.freeze();
+    ms(&mut d, 50);
+    let starts = d.world.started.len();
+    // What is pressed before the question comes was meant for the app, and doesn't lead back to it.
+    let waiting = give(&mut d);
+    assert!(!asks(&d));
+    d.shell.key(ENTER, true);
+    d.shell.key(ENTER, false);
+    d.shell.button(flyback_shell::Button::Ok, true);
+    d.shell.button(flyback_shell::Button::Ok, false);
+    until(&mut d, "question", asks);
+    assert!(d.world.started.len() == starts && d.shell.transcript().typing.is_empty());
+    // In front again: nothing goes on here, and the question is there afterwards.
+    d.world.guest.as_mut().unwrap().frozen = false;
+    ms(&mut d, 3000);
+    d.world.freeze();
+    ms(&mut d, 1000);
+    assert!(asks(&d) && waiting.poll().is_none());
+    // The app has heard that nobody answers.
+    d.world.guest.as_mut().unwrap().frozen = false;
+    ms(&mut d, 100);
+    drop(waiting);
+    d.world.freeze();
+    over(&mut d);
+    assert!(d.shell.question().is_none() && is_said(&d, "Flash doesn't wait for an answer any more: Elite.d64 stays there"), "{}", d.last());
+    assert!(d.world.has(&format!("{MINE}/Elite.d64")) && !d.world.has("/games/c64/Elite.d64"));
+
+    // The same in the middle of it, where a file with this name is there already.
+    d.world.put("/games/c64/Elite.d64", Kind::Game, b"OLD");
+    let waiting = give(&mut d);
+    until(&mut d, "question", asks);
+    wait(&mut d);
+    letters(&mut d, "y");
+    until(&mut d, "question", |d| d.last().contains("Replace it?"));
+    drop(waiting);
+    d.shell.text("r");
+    over(&mut d);
+    assert!(is_said(&d, "Flash doesn't wait for an answer any more"), "{}", d.last());
+    assert_eq!((d.world.data("/games/c64/Elite.d64"), d.world.data(&format!("{MINE}/Elite.d64"))), ("OLD".into(), "DISK".into()));
+}

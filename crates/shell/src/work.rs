@@ -544,13 +544,22 @@ impl Ctx {
 
     /// The same, but deaf for the first `us`: somebody else has chosen the moment, and the person may be typing.
     pub async fn ask_later(&self, text: String, buttons: &[&str], us: u64) -> usize {
+        self.ask_while(text, buttons, us, || true).await.unwrap_or(0)
+    }
+
+    /// The same, as long as somebody wants to know. `None`: not any more.
+    pub async fn ask_while(&self, text: String, buttons: &[&str], us: u64, is_wanted: impl Fn() -> bool) -> Option<usize> {
         {
             let mut port = self.port.borrow_mut();
             port.answer = None;
             port.deaf = port.now.saturating_add(us);
         }
         self.out(Out::Question { text, buttons: buttons.iter().map(|b| String::from(*b)).collect() });
-        poll_fn(|_| self.port.borrow_mut().answer.take().map_or(Pending, Ready)).await
+        poll_fn(|_| match self.port.borrow_mut().answer.take() {
+            _ if !is_wanted() => Ready(None),
+            None => Pending,
+            answer => Ready(answer),
+        }).await
     }
 }
 

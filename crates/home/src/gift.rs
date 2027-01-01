@@ -35,6 +35,11 @@ impl Gift {
     pub fn end(&self, given: Given) {
         self.end.borrow_mut().get_or_insert(given);
     }
+
+    /// Whether the app still waits. Nobody is asked any more once it has heard that nobody answers.
+    pub fn is_awaited(&self) -> bool {
+        Rc::strong_count(&self.end) > 1
+    }
 }
 
 impl Waiting {
@@ -61,5 +66,9 @@ mod tests {
         let (gift, waiting) = new();
         drop(gift);
         assert!(matches!(waiting.poll(), Some(Given::No(_))));
+        let (gift, waiting) = new();
+        assert!(gift.is_awaited());
+        drop(waiting);
+        assert!(!gift.is_awaited());
     }
 }

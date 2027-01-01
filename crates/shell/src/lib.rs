@@ -273,6 +273,8 @@ pub struct Shell {
     /// And so it was pressed.
     how: How,
     perhaps: Perhaps<Key>,
+    /// An app was in front a moment ago, and the question about its file isn't there yet: letters and Enter are still meant for the app.
+    hushed: bool,
     /// The question that was there when the last key came.
     asked: Option<Place>,
     bar: bar::State,
@@ -322,6 +324,7 @@ impl Shell {
             meant: Meant::default(),
             how: How::Anew,
             perhaps: Perhaps::default(),
+            hushed: false,
             asked: None,
             bar: bar::State::default(),
             asides: aside::Asides::default(),
@@ -406,6 +409,9 @@ impl Shell {
                 self.push(button);
             }
             return self.keyboard.let_go(Held::Button(button));
+        }
+        if self.hushed && button == Button::Ok {
+            return;
         }
         // Whatever else is pressed meanwhile, it was no long press.
         self.held = None;
@@ -595,7 +601,19 @@ impl Shell {
 
     /// An app hands this file over (`Door::gift`): somebody is asked, and `get` puts it where it belongs. False: whoever works here has to be done first.
     pub fn take_gift(&mut self, path: &str) -> bool {
-        (self.job.is_none() && self.waiting.is_empty() || self.can_stand()) && self.run(&format!("command get -g {}", parse::quote(path, false)))
+        self.hushed = (self.job.is_none() && self.waiting.is_empty() || self.can_stand()) && self.run(&format!("command get -g {}", parse::quote(path, false)));
+        self.hushed
+    }
+
+    /// Words and buttons of the question that waits for an answer, for tests.
+    pub fn question(&self) -> Option<String> {
+        let at = self.answers.question()?;
+        let words = self.transcript().blocks[at.block].parts.iter().filter_map(|p| match p {
+            Part::Text(lines) => Some(lines.iter().map(text::flat).collect::<Vec<_>>().join(" ")),
+            Part::Buttons(names) => Some(names.iter().map(|n| format!("<{n}>")).collect::<Vec<_>>().join(" ")),
+            _ => None,
+        });
+        Some(words.collect::<Vec<_>>().join(" "))
     }
 
     /// Whether a line is at work here, or waits for its turn.
@@ -1278,6 +1296,7 @@ impl Shell {
     /// What was pressed before a question came isn't meant for it.
     fn look_at_question(&mut self) {
         let asked = self.answers.question();
+        self.hushed &= asked.is_none() && self.is_at_work();
         if core::mem::replace(&mut self.asked, asked) != asked {
             self.perhaps.forget();
             if asked.is_some() {
@@ -1318,6 +1337,9 @@ impl Shell {
             self.answer_from_afar(key);
         }
         let how = self.meant.press(key, self.again, self.far, now);
+        if self.hushed && !self.far && matches!(key, Key::Enter | Key::Char(_)) {
+            return;
+        }
         let is_deaf = now < self.port.borrow().deaf;
         if self.answers_with(key) && (!self.perhaps.counts(key, how, now) || is_deaf) {
             if is_deaf {

@@ -1854,7 +1854,7 @@ def test_grow():
             assert wait("post: over", timeout=30), "the start was never told to its end"
             time.sleep(0.5)
             press(*typed("grow"), ENTER)
-            time.sleep(3)
+            question(asker(wait, port)[1], wait)
             screenshot(qmp_path, "qemu-grow-question")
             press("=4f", "@0.3", ENTER)
             assert wait("grow: asked for", timeout=20), "not asked for"
@@ -1888,6 +1888,17 @@ def test_grow():
 
 WORLD_CARD = ROOT / "target/test-world-card.img"
 FAULTS_CARD = ROOT / "target/test-faults-card.img"
+
+
+def question(ask, wait, words="<", timeout=60):
+    """Until the shell is in front and shows a question with these words, or any with buttons. Whoever answers earlier says something else."""
+    end = time.monotonic() + timeout
+    while True:
+        ask("question|", 'Ok("')
+        if words in (shown := wait.log().rpartition("WORLD question| = ")[2].splitlines()[0]):
+            return
+        assert time.monotonic() < end, f"{words}: never asked, but {shown}"
+        time.sleep(0.2)
 
 
 def asker(wait, port):
@@ -2339,7 +2350,7 @@ def sticks(all, big, qmp_path, wait, port):
     # The third one is made new: the shell asks twice. It leaves by the menu.
     line("format 3 exfat Fresh")
     # Each question comes when the stick was looked at, and a turn may take a second where many tests run.
-    time.sleep(4)
+    question(ask, wait, "ALL OF IT WILL BE ERASED")
     keys.press("127.0.0.1", "=4f", "=28", port=port)
     time.sleep(4)
     line("made up stick of nothing")
@@ -2860,7 +2871,7 @@ def one_disk(two):
             keys.press("127.0.0.1", *typed(text), "=28", port=port)
             if yes:
                 # Until it has looked at all files and asks.
-                time.sleep(8)
+                question(asker(wait, port)[1], wait)
                 keys.press("127.0.0.1", "=4f", "@0.2", "=28", port=port)
 
         def up(wait, port):
@@ -4360,7 +4371,7 @@ def housed(folder, all, step, qmp_path, wait, port):
         keys.press("127.0.0.1", *typed(text), "=28", port=port)
 
     def yes():
-        time.sleep(3)
+        question(ask, wait)
         keys.press("127.0.0.1", "=4f", "@0.2", "=28", port=port)
 
     def leave():
@@ -7802,7 +7813,7 @@ def links(qmp_path, wait, port):
     press("=2b+e3")
     time.sleep(1)
     shell("open https://example.org/a")
-    time.sleep(1)
+    question(ask, wait, "open https links from now on?")
     screenshot(qmp_path, "qemu-links-who")
     ask("read|/reader/heard", 'Ok("21 ')
     press("=28")
@@ -7826,16 +7837,10 @@ def links(qmp_path, wait, port):
         ask("opened|", 'Ok("')
         return wait.log().rpartition("WORLD opened| = ")[2].splitlines()[0]
 
-    def asked():
-        """The shell is in front and asks."""
-        end = time.monotonic() + 20
-        while True:
-            ask("guest|", 'Ok("')
-            if "frozen: true" in wait.log().rpartition("WORLD guest| = ")[2].splitlines()[0]:
-                break
-            assert time.monotonic() < end, "the shell doesn't come to the front"
-            time.sleep(0.2)
-        time.sleep(1.5)
+    def asked(words="Shall Flyback put it where files like it are?"):
+        """The shell is in front and asks this. What is pressed in the first moment is still meant for the app."""
+        question(ask, wait, words)
+        time.sleep(1)
 
     give("./load/Example.d64 example.org")
     asked()
@@ -7849,7 +7854,8 @@ def links(qmp_path, wait, port):
     do("save ./load/Example.d64 1000", "Save")
     give('./load/Example.d64 a_"b')
     asked()
-    press("=4f", "@0.2", "=28", "@1.5")
+    press("=4f", "@0.2", "=28")
+    asked("Example.d64 is there already. Replace it?")
     screenshot(qmp_path, "qemu-links-there")
     press("=4f", "@0.2", "=28")
     says("the person said no")
@@ -7866,6 +7872,26 @@ def links(qmp_path, wait, port):
     press("=4f", "@0.2", "=4f", "@0.2", "=28")
     says("the person said no")
     time.sleep(10)
+    # Somebody presses on, as if the app were still there, and then goes back to it. The question is there when they come again.
+    give("./load/Example.d64 x")
+    until("guest|", 'Ok("Some(Guest { title: \\"Reader\\", folder: \\"/reader\\", frozen: true')
+    press("=28", "=28", "[e3", "=29", "]e3")
+    until("guest|", 'Ok("Some(Guest { title: \\"Reader\\", folder: \\"/reader\\", frozen: false')
+    ask("question|", 'Ok("none")')
+    time.sleep(3)
+    press("[e3", "=29", "]e3")
+    asked()
+    # Back once more, and nobody answers: the app hears that after a while (a few minutes, in kernels for tests 15 s), and nobody is asked any more.
+    press("[e3", "=29", "]e3")
+    says("nobody has answered")
+    press("[e3", "=29", "]e3")
+    time.sleep(3)
+    # And nobody is thrown back into the app.
+    ask("guest|", 'Ok("Some(Guest { title: \\"Reader\\", folder: \\"/reader\\", frozen: true')
+    ask("question|", 'Ok("none")')
+    ask("entry|/home/apps/reader/load/Example.d64", "Ok(")
+    press("[e3", "=29", "]e3")
+    time.sleep(8)
     # Files that nobody can hand over.
     for what in ("../caller/x", "./../caller/x", "/config.txt", "Tune.xm", ".", "./load/TUNE~1.XM"):
         do(f"give {what} x", "only files of its own folder can be handed over" if not what.startswith("./load") else "no such file")
@@ -7880,7 +7906,9 @@ def links(qmp_path, wait, port):
     do("save ./load/Example.d64 174848", "Save")
     give("./load/Example.d64 example.org")
     asked()
-    press("=28", "@1.5", "=28")
+    press("=28")
+    asked("Example.d64 is there already. Replace it?")
+    press("=28")
     end = time.monotonic() + 40
     while "/open/Example front" not in opened():
         assert time.monotonic() < end, opened()
@@ -8630,7 +8658,7 @@ def call(folder, server, guest, qmp_path, wait, port):
     me = f"{getpass.getuser()}@10.0.2.2"
     press(*typed(f"ssh -p {server} {me}"), ENTER)
     # Yes, it is that one.
-    time.sleep(4)
+    question(asker(wait, port)[1], wait)
     screenshot(qmp_path, "qemu-call-host")
     press(ENTER)
     assert log_of(folder, "Accepted publickey"), "not let in"
