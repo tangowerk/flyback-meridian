@@ -18,6 +18,7 @@ pressed on the third.
 | Amiga | port 2 | port 1, which is the mouse's, too: whoever was used last has it |
 | NES | the first socket | the second one, where a game for the light gun has the gun |
 | Super Nintendo | the first socket | the second one. Where the mouse is, the controller of player 1 has the other one |
+| Mega Drive | the first socket | the second one |
 | Vectrex | the first socket | the second one |
 | Atari 2600 | the left socket; with paddles the first one of a pair | the right socket; the second paddle |
 | ZX Spectrum | Kempston for a game that asks for it, or else Sinclair's first one, the keys 6 to 0 | Sinclair's second one, the keys 1 to 5; beside a Kempston the first one |

@@ -5,31 +5,31 @@ use crate::kept;
 use crate::tables::{DETUNE, EXP, SINE};
 
 /// An envelope that isn't heard: 96 dB in 1024 steps.
-const SILENT: u16 = 0x3FF;
+pub const SILENT: u16 = 0x3FF;
 const ATTACK: u8 = 0;
 const DECAY: u8 = 1;
 const SUSTAIN: u8 = 2;
 const RELEASE: u8 = 3;
 
 #[derive(Clone, Copy)]
-struct Operator {
+pub struct Operator {
     /// Registers 30h, 40h, ... 90h.
-    regs: [u8; 7],
+    pub regs: [u8; 7],
     /// 20 bits, the upper 10 are looked up.
-    phase: u32,
-    level: u16,
+    pub phase: u32,
+    pub level: u16,
     stage: u8,
-    key: bool,
+    pub key: bool,
     /// Its envelope is upside down now: only with register 90h.
     turned: bool,
     /// Follow from the registers and the note: steps of the phase, and how much faster the envelope is.
-    step: u32,
+    pub step: u32,
     faster: u8,
 }
 
 kept!(Operator { regs phase level stage key turned step faster });
 
-const OPERATOR: Operator = Operator { regs: [0; 7], phase: 0, level: SILENT, stage: RELEASE, key: false, turned: false, step: 0, faster: 0 };
+pub const OPERATOR: Operator = Operator { regs: [0; 7], phase: 0, level: SILENT, stage: RELEASE, key: false, turned: false, step: 0, faster: 0 };
 
 /// How high a note is, of 32 steps: its octave and two bits of its number.
 fn height(note: u16) -> u8 {
@@ -41,7 +41,11 @@ fn height(note: u16) -> u8 {
 impl Operator {
     /// The step for a note (3 bits octave, 11 bits number), which vibrato may have changed.
     fn step(&self, note: u16, number: u32) -> u32 {
-        let base = (number << (note >> 11 & 7)) >> 1;
+        self.step_of(note, (number << (note >> 11 & 7)) >> 1)
+    }
+
+    /// The same for a speed that somebody else has made of the note.
+    pub fn step_of(&self, note: u16, base: u32) -> u32 {
         let detune = DETUNE[self.regs[0] as usize >> 4 & 3][height(note) as usize] as u32;
         let base = (if self.regs[0] & 0x40 != 0 { base.wrapping_sub(detune) } else { base + detune }) & 0x1_FFFF;
         match self.regs[0] as u32 & 15 {
@@ -50,7 +54,7 @@ impl Operator {
         }
     }
 
-    fn tune(&mut self, note: u16) {
+    pub fn tune(&mut self, note: u16) {
         self.faster = height(note) >> (3 - (self.regs[2] >> 6));
         self.step = self.step(note, note as u32 & 0x7FF);
     }
@@ -59,7 +63,7 @@ impl Operator {
         self.regs[6] & 8 != 0
     }
 
-    fn press(&mut self) {
+    pub fn press(&mut self) {
         if self.key {
             return;
         }
@@ -74,7 +78,7 @@ impl Operator {
         }
     }
 
-    fn release(&mut self) {
+    pub fn release(&mut self) {
         if !self.key {
             return;
         }
@@ -89,7 +93,7 @@ impl Operator {
     }
 
     /// One step of the envelope, every third sample.
-    fn shape(&mut self, count: u32) {
+    pub fn shape(&mut self, count: u32) {
         let turns = self.turns();
         if turns && self.level >= 0x200 && self.stage != ATTACK {
             self.turn();
@@ -158,7 +162,7 @@ impl Operator {
     }
 
     /// Its wave, 14 bits with a sign. `shift`: of the phase, `quieter`: tremolo.
-    fn wave(&self, shift: i32, quieter: u16) -> i32 {
+    pub fn wave(&self, shift: i32, quieter: u16) -> i32 {
         let mut level = if self.turned { 0x200u16.wrapping_sub(self.level) & SILENT } else { self.level };
         level += ((self.regs[1] & 127) as u16) << 3;
         if self.regs[3] & 0x80 != 0 {
@@ -254,7 +258,7 @@ impl Fm {
         }
     }
 
-    fn tune(&mut self, channel: usize) {
+    pub fn tune(&mut self, channel: usize) {
         for i in 0..4 {
             let note = self.note(channel, i);
             self.channels[channel].operators[i].tune(note);

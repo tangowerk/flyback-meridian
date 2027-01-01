@@ -24,6 +24,7 @@ pub const ALL: &[Target] = &[
     Target { name: "a2600", seeds: || seeds(&A2600), run: |d| play(&A2600, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "spectrum", seeds: || seeds(&SPECTRUM), run: |d| play(&SPECTRUM, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "snes", seeds: || seeds(&SNES), run: |d| play(&SNES, d), longest: 4 * KB, memory: GUEST, cases: 20 },
+    Target { name: "megadrive", seeds: || seeds(&MEGADRIVE), run: |d| play(&MEGADRIVE, d), longest: 4 * KB, memory: GUEST, cases: 20 },
     Target { name: "player", seeds: || seeds(&PLAYER), run: |d| play(&PLAYER, d), longest: 14 * KB, memory: GUEST, cases: 40 },
 ];
 
@@ -79,6 +80,8 @@ static MAC: LazyLock<Vec<Sample>> = LazyLock::new(|| {
 });
 static A2600: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::A2600, &[0..KB]));
 static SPECTRUM: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Spectrum, &[0..KB]));
+// Vectors and header, and the beginning of the program.
+static MEGADRIVE: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::MegaDrive, &[0x100..0x200, 0..3 * KB]));
 static VECTREX: LazyLock<Vec<Sample>> = LazyLock::new(|| all_of(System::Vectrex, &[0..KB]));
 // Its program, and the header at the end of the first bank.
 static SNES: LazyLock<Vec<Sample>> = LazyLock::new(|| {

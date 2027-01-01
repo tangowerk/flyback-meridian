@@ -1,0 +1,11 @@
+[package]
+name = "flyback-vdp"
+description = "The video chip of Sega's Mega Drive with its time, without the standard library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+flyback-ym2610 = { path = "../ym2610" }

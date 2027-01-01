@@ -18,7 +18,7 @@ pub struct About {
     pub name: &'static str,
     /// For people, where there is room.
     pub title: &'static str,
-    /// Of its games, ROMs and of the running machine: the same, small.
+    /// Of its games, ROMs and of the running machine: the same, small. Another one only where the whole name is longer than 8 letters.
     pub folder: &'static str,
     /// An app of Flyback's own and no imitated machine: not in the list of games.
     pub app: bool,
@@ -814,6 +814,44 @@ systems! {
         // Most menus are left by a digit, and most of the rest by Space or Enter.
         layout: &[("up", "up"), ("down", "down"), ("left", "left"), ("right", "right"), ("a", "fire"), ("b", "space"), ("x", "1"), ("y", "2"), ("lb", "3"), ("rb", "4"), ("select", "0"), ("start", "enter")],
     };
+    // Also called Genesis, crates/megadrive.
+    MegaDrive: About {
+        name: "MD",
+        title: "Mega Drive",
+        folder: "md",
+        app: false,
+        alone: false,
+        makes_code: false,
+        draws: false,
+        home: "",
+        shared: &[],
+        options: &[
+            // As the cartridge says; of several the one with 60 Hz.
+            Choice { name: "region", values: &["auto", "japan", "america", "europe"], standard: 0 },
+            // A few early games don't know the later one.
+            Choice { name: "controller", values: &["6 buttons", "3 buttons"], standard: 0 },
+            // Real: in the colour that the program sets for it.
+            Choice { name: "border", values: &["real", "black"], standard: 0 },
+            // As of the first consoles, with their filter and the gap in their converter, or without both.
+            Choice { name: "sound", values: &["first", "clean"], standard: 0 },
+            RUN_AHEAD,
+            INTERLACE,
+        ],
+        endings: &[Ending { name: "MD", disk: false, whole: true }, Ending { name: "GEN", disk: false, whole: true }, Ending { name: "SMD", disk: false, whole: true }, Ending { name: "BIN", disk: false, whole: true }],
+        roms: &[],
+        state_kb: 256,
+        zip_kb: 8192,
+        // Wide enough for both of its widths, with a bit of what is beside them.
+        pictures: &[
+            Picture { name: "MEGADRIVE", width: 692, height: 240, clock: 53_693_175, ticks: 3420 * 262 },
+            Picture { name: "MD-PAL", width: 692, height: 288, clock: 53_203_424, ticks: 3420 * 313 },
+        ],
+        functions: &[
+            pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("a", "A", 6), pad("b", "B", 4), pad("c", "C", 5), pad("x", "X", 8), pad("y", "Y", 7), pad("z", "Z", 9),
+            pad("mode", "Mode", 11), pad("start", "Start", 10),
+        ],
+        layout: &[],
+    };
     #[cfg(feature = "probe")]
     Probe: About { name: "PROBE", title: "Probe", folder: "probe", app: false, alone: false, makes_code: true, draws: false, home: "", shared: &[], functions: &[pad("up", "Up", 0), pad("down", "Down", 1), pad("left", "Left", 2), pad("right", "Right", 3), pad("fire", "Fire", 4), pad("east", "East", 5), pad("select", "Select", 11), key("space", "Space", 0x2C), mouse("mouse-left", "Mouse L", 0)], layout: &[], options: &[
             Choice { name: "tone", values: &["low", "high"], standard: 0 }, DRIVE_SOUND, RUN_AHEAD,
@@ -1064,7 +1102,7 @@ pub fn app_of(path: &str) -> Option<&str> {
 }
 
 /// Endings that anything has: a file with one is only a game's in the folder of a system that can load it.
-const OF_ANYTHING: [&str; 2] = ["dat", "bin"];
+const OF_ANYTHING: [&str; 3] = ["dat", "bin", "md"];
 
 pub fn is_zip(name: &str) -> bool {
     has_ending(name, "zip")
@@ -1138,7 +1176,7 @@ mod tests {
             assert_eq!(s.drive_sound().is_some(), s.endings().iter().any(|e| e.disk), "{}", s.name());
             assert!(s.drive_sound().is_none_or(|i| s.options()[i] == DRIVE_SOUND));
             assert!(DRIVE_SOUND.values[1..] == DRIVE_SOUNDS && (0..4).all(|i| drive_sound(0, i) == i && drive_sound(i + 1, 2) == i));
-            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "a2600" | "spectrum" | "probe"), "{}", s.name());
+            assert_eq!(s.run_ahead().is_some(), matches!(s.folder(), "c64" | "amiga" | "nes" | "neogeo" | "vectrex" | "snes" | "a2600" | "spectrum" | "md" | "probe"), "{}", s.name());
             // Its value for all games is in the file of the buttons.
             assert!(s.run_ahead().is_none() || !s.about().functions.is_empty());
             assert!(FOR_ALL.iter().all(|c| c.values[0] == "as set" && c.standard == 0));
@@ -1160,7 +1198,7 @@ mod tests {
             assert_eq!(System::of_path(path), Some(System::C64), "{path}");
         }
         assert_eq!(System::of_path("/games/c64/readme.txt"), None);
-        for (path, system) in [("/games/story/Zork I.z3", Some(System::Story)), ("/a.Z8", Some(System::Story)), ("/games/story/old/PLANET.DAT", Some(System::Story)), ("/games/c64/a.dat", None), ("/a.dat", None), ("/games/vectrex/a.bin", Some(System::Vectrex)), ("/usb/A/games/vectrex/b.zip/a.BIN", Some(System::Vectrex)), ("/a.bin", None), ("/roms/c64/a.bin", None), ("/a.vec", Some(System::Vectrex))] {
+        for (path, system) in [("/games/story/Zork I.z3", Some(System::Story)), ("/a.Z8", Some(System::Story)), ("/games/story/old/PLANET.DAT", Some(System::Story)), ("/games/c64/a.dat", None), ("/a.dat", None), ("/games/vectrex/a.bin", Some(System::Vectrex)), ("/usb/A/games/vectrex/b.zip/a.BIN", Some(System::Vectrex)), ("/a.bin", None), ("/games/md/a.bin", Some(System::MegaDrive)), ("/usb/A/games/md/b.zip/a.MD", Some(System::MegaDrive)), ("/home/readme.md", None), ("/a.gen", Some(System::MegaDrive)), ("/roms/c64/a.bin", None), ("/a.vec", Some(System::Vectrex))] {
             assert_eq!(System::of_path(path), system, "{path}");
         }
     }

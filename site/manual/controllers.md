@@ -47,7 +47,7 @@ It is the first line on the page of a button. While you play, hold Select and pr
 | Machine | Player 1 | Player 2 |
 |---|---|---|
 | C64, Amiga | port 2 | port 1 |
-| NES, Super Nintendo, Atari 2600, Vectrex | first socket | second socket |
+| NES, Super Nintendo, Mega Drive, Atari 2600, Vectrex | first socket | second socket |
 | ZX Spectrum | the joystick a game asks for | Sinclair's other one |
 | PC | presses keys | presses the same keys |
 
