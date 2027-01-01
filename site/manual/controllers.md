@@ -48,6 +48,7 @@ It is the first line on the page of a button. While you play, hold Select and pr
 |---|---|---|
 | C64, Amiga | port 2 | port 1 |
 | NES, Super Nintendo, Atari 2600, Vectrex | first socket | second socket |
+| ZX Spectrum | the joystick a game asks for | Sinclair's other one |
 | PC | presses keys | presses the same keys |
 
 *Joystick in port 2*, or *You are player 1*, in the menu of the game swaps the two.

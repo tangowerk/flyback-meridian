@@ -5048,6 +5048,124 @@ def test_a2600():
             check_card(A2600_CARD)
 
 
+SPECTRUM_CARD = ROOT / "target/test-spectrum-card.img"
+
+
+def spectrum(turn, qmp_path, wait, port):
+    """A machine that loads from tapes: by itself, at once and as slowly as it was, its two models, its keys and joysticks, and a state from which it goes on."""
+    assert wait("address 10.0.2.15/24"), "no address from DHCP"
+    _, ask = asker(wait, port)
+    press = functools.partial(keys.press, "127.0.0.1", port=port)
+    tape, fast, snapshot = "/games/spectrum/Probe.tap", "/games/spectrum/Fast (128K).tzx", "/games/spectrum/Probe.sna"
+    # What the program has read: eight half rows of keys and the joystick.
+    shown = f"peek|/spectrum/memory|{0x9000}"
+
+    def sees(what, line, good, timeout=60):
+        end = time.monotonic() + timeout
+        # While it starts anew there is none to ask: such an answer is none.
+        told = lambda: re.findall(re.escape(f"WORLD {line} = ") + r'Ok\("(.*?)\\?"\)', wait.log())
+        while True:
+            before = len(told())
+            ask(line, "")
+            answers = told()
+            if len(answers) > before and good(answers[-1]):
+                return answers[-1]
+            assert time.monotonic() < end, f"{what}: {answers[-1:]}"
+            time.sleep(0.3)
+
+    has = lambda **rows: lambda text: text[:16] == "".join(f"{rows.get(f'r{i}', 0x1F):02x}" for i in range(8)) and int(text[16:18], 16) == rows.get("stick", 0)
+    if turn == 0:
+        ask(f"start|{tape}", 'Err(Other("spectrum.app is missing: update Flyback again, or copy it into /apps"))')
+        return
+    press("=2c")
+    assert wait("post: over"), "the start was never told to its end"
+    if turn == 1:
+        ask(f"start|{tape}", 'Err(Other("the 48K ROM isn\'t included with Flyback: copy it to /roms/spectrum/48.rom (16384 bytes)"))')
+        return
+    if turn == 2:
+        ask("start|/games/spectrum/Nothing.tap", 'Err(Other("')
+        ask(f"start|{fast}", 'Err(Other("this needs a 128K, and the 128K ROM isn\'t included with Flyback: copy it to /roms/spectrum/128.rom (32768 bytes)"))')
+        ask(f"start|{snapshot}", 'Ok("done")')
+        sees("a snapshot", shown, has())
+        # Without a file: BASIC, or what is in place of it here. Nothing is typed there.
+        ask("start|/apps/spectrum", 'Ok("done")')
+        sees("the ROM alone", f"peek|/spectrum/memory|{0x9000}", lambda text: text[:16] != "1f" * 8)
+        ask(f"start|{tape}", 'Ok("done")')
+        sees("the program from the tape", shown, has())
+        # Once more, in its own time, with the stripes.
+        ask("option|loading|1", 'Ok("done")')
+        begun = wait.log().count("it has begun ")
+        ask("reset|", 'Ok("done")')
+        assert wait("it has begun ", begun + 1, 60), "no start with the slow way"
+        end, stripes = time.monotonic() + 120, set()
+        while len(stripes) < 2:
+            screenshot(qmp_path, "qemu-spectrum")
+            _, size, _, data = (ROOT / "target/qemu-spectrum.ppm").read_bytes().split(b"\n", 3)
+            width = int(size.split()[0])
+            stripes |= {c for c in (tuple(data[3 * (y * width + 20):][:3]) for y in range(60, 280, 3)) if c[2] > 0xA0 and c[0] < 0x40 or c[0] > 0xA0 and c[2] < 0x40}
+            assert time.monotonic() < end, f"no stripes: {stripes}"
+        sees("the program after the slow way", shown, has(), 240)
+        ask("option|loading|0", 'Ok("done")')
+    else:
+        ask(f"start|{fast}", 'Ok("done")')
+        sees("the program behind a loader of its own", shown, has())
+    press("_04")
+    sees("a key", shown, has(r1=0x1E))
+    # Quotes, on a German keyboard: Symbol Shift and P.
+    press("_-04", "_e1", "_1f")
+    sees("a sign", shown, has(r5=0x1E, r7=0x1D))
+    press("_-1f", "_-e1", "^right")
+    sees("the joystick", shown, has(stick=1))
+    press("^a")
+    sees("its button", shown, has(stick=16))
+    press("^", "^2:up")
+    sees("the second one", shown, has(r4=0x1D))
+    press("^2:")
+    ask("option|joystick|3", 'Ok("done")')
+    ask("reset|", 'Ok("done")')
+    sees("after a reset", shown, has())
+    press("^left")
+    sees("the keys of the cursor", shown, has(r3=0x0F))
+    press("^")
+    ask("option|joystick|0", 'Ok("done")')
+    ask("reset|", 'Ok("done")')
+    sees("as it was", shown, has())
+    quiet(asker(wait, port)[0])
+
+
+def test_spectrum():
+    """With a ROM of our own: the real one isn't here."""
+    programs = ROOT / "crates/spectrum/programs"
+    probe, rom = (programs / "probe.bin").read_bytes(), (programs / "rom.bin").read_bytes().ljust(0x4000, b"\xff")
+    block = lambda data: data + bytes([functools.reduce(lambda a, b: a ^ b, data)])
+    header = lambda fast: block(b"\0\x03PROGRAM   " + struct.pack("<HHH", len(probe), 0x8000, fast))
+    sized = lambda data: struct.pack("<H", len(data)) + data
+    program = block(b"\xff" + probe)
+    ram = bytearray(0xC000)
+    ram[0x4000:0x4000 + len(probe)], ram[0x4FF0:0x4FF2] = probe, b"\0\x80"
+    make_card(SPECTRUM_CARD)
+    with tempfile.TemporaryDirectory() as tmp:
+        (games := pathlib.Path(tmp, "games/spectrum")).mkdir(parents=True)
+        (games / "Probe.tap").write_bytes(sized(header(0)) + sized(program))
+        turbo = b"\x11" + struct.pack("<6HBH", 1500, 300, 300, 500, 1000, 2000, 8, 1000) + len(program).to_bytes(3, "little") + program
+        (games / "Fast (128K).tzx").write_bytes(b"ZXTape!\x1a\x01\x14\x10" + struct.pack("<H", 1000) + sized(header(30)) + turbo)
+        (games / "Probe.sna").write_bytes(bytes(23) + b"\xf0\x8f\x01\x02" + ram)
+        (games / "Nothing.tap").write_bytes(b"nothing")
+        for turn in range(4):
+            if turn == 0:
+                subprocess.run(["mcopy", "-s", "-i", f"{SPECTRUM_CARD}@@1048576", games.parent, "::"], check=True)
+            elif turn == 1:
+                bring_app(SPECTRUM_CARD, "spectrum")
+            else:
+                shutil.rmtree(pathlib.Path(tmp, "roms"), ignore_errors=True)
+                (roms := pathlib.Path(tmp, "roms/spectrum")).mkdir(parents=True)
+                (roms / ("48.rom" if turn == 2 else "128.rom")).write_bytes(rom * (turn - 1))
+                subprocess.run(["mcopy", "-D", "o", "-s", "-i", f"{SPECTRUM_CARD}@@1048576", roms.parent, "::"], check=True)
+            log = run(f"spectrum {turn}", "systems", "ready", functools.partial(spectrum, turn), ("-drive", f"if=sd,format=raw,file={SPECTRUM_CARD}"))
+            assert "PANIC" not in log and "EXCEPTION" not in log
+            check_card(SPECTRUM_CARD)
+
+
 ZIPS_CARD = ROOT / "target/test-zips-card.img"
 HARD_ZIPPED = 3 << 20
 

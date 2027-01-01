@@ -9,6 +9,7 @@ A game is a file in the folder of its machine. Flyback finds it there by itself.
 | NES | NES | `/games/nes` | none |
 | Super Nintendo {next} | SFC, SMC | `/games/snes` | none |
 | Atari 2600 {next} | A26, BIN | `/games/a2600` | none |
+| ZX Spectrum {next} | TAP, TZX, Z80, SNA | `/games/spectrum` | `/roms/spectrum` |
 | Neo Geo | a `.zip` for each game | `/games/neogeo` | `/roms/neogeo` |
 | Vectrex | VEC, BIN, GAM | `/games/vectrex` | `/roms/vectrex` |
 | Macintosh | IMG, HDA; ISO, TOAST, CDR for CDs | `/games/mac` | `/roms/mac` |

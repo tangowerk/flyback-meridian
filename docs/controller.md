@@ -20,6 +20,7 @@ pressed on the third.
 | Super Nintendo | the first socket | the second one. Where the mouse is, the controller of player 1 has the other one |
 | Vectrex | the first socket | the second one |
 | Atari 2600 | the left socket; with paddles the first one of a pair | the right socket; the second paddle |
+| ZX Spectrum | Kempston for a game that asks for it, or else Sinclair's first one, the keys 6 to 0 | Sinclair's second one, the keys 1 to 5; beside a Kempston the first one |
 | PC | presses keys, see below | presses the same keys |
 
 *Joystick in port 2*, or *You are player 1* where there are no numbered ports, in the menu of a game swaps the two, for games that want it the other way round. It is for this

@@ -1,6 +1,6 @@
 # Games
 
-Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, an Atari 2600, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
+Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, an Atari 2600, a ZX Spectrum, a Neo Geo, a Vectrex and a DOS PC. System ROMs and DOS are not included, and neither are games, except [some free ones for the Vectrex](#free-games). For text adventures, Zork among them, see [stories.md](stories.md).
 
 ## Where they go
 
@@ -11,6 +11,7 @@ Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, an Atar
 | `games/nes` | NES | none |
 | `games/snes` | SFC, SMC | none |
 | `games/a2600` | A26, BIN | none |
+| `games/spectrum` | TAP, TZX, Z80, SNA | `roms/spectrum`: `48.rom`, and `128.rom` for games of the 128K |
 | `games/neogeo` | a .zip for each game, as MAME has them | `roms/neogeo/neogeo.zip` |
 | `games/mac` | IMG or HDA, the image of a hard disk; ISO, TOAST or CDR, that of a CD | `roms/mac`: that of a Quadra 800, for example as `quadra800.rom` |
 | `games/vectrex` | VEC, BIN, GAM | `roms/vectrex`: `exec_rom.bin` or `vectrex.rom` |
@@ -19,7 +20,7 @@ Flyback plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, an Atar
 Copy them to the card in a PC, or with [`scp`](network.md#from-a-pc). Folders in these folders are fine, and in each of them a `README.txt` says what it takes. A [USB disk](storage.md#usb-disks-and-sticks) or a
 [share in the network](storage.md#storage-in-the-network) with such folders is in the list, too.
 
-The ROMs are known by their contents, so any name will do; changed ones for the C64 and the Vectrex need the names in the table. What is missing or wrong is said when a game starts.
+The ROMs are known by their contents, so any name will do; changed ones for the C64, the ZX Spectrum and the Vectrex need the names in the table. What is missing or wrong is said when a game starts.
 
 *Games* in the menu *Apps* shows the list, `run name` in the shell starts one without it. It holds up to 32768 files in 1024 folders and says so if something was left out.
 
@@ -37,12 +38,12 @@ Machines that were all alike are to be exact to the clock. Of those that were so
 
 | Machine | How it is made |
 |---|---|
-| C64, Amiga 500, NES, Vectrex, Atari 2600 | Cycle by cycle. Processor, picture and sound meet at the moment they did in the real one, so effects that depend on single cycles work. |
+| C64, Amiga 500, NES, Vectrex, Atari 2600, ZX Spectrum | Cycle by cycle. Processor, picture and sound meet at the moment they did in the real one, so effects that depend on single cycles work. |
 | Super Nintendo | Both processors, the bus and the sound cycle by cycle. The picture is drawn up to the dot where the beam is before a register changes, so what a game changes within a line is seen there; what the chips fetch while they draw has no times of its own. |
 | Neo Geo | By lines: each is drawn at once when it begins, and the two processors take turns. That is less exact. Whether a Pi 4 can do it cycle by cycle isn't known yet. |
 | PC, Macintosh | Not by cycles. The number of instructions is the clock, and timers, picture and sound follow it. Speed doesn't match any one model. |
 
-Exact is the aim, not a promise for each game: if one of the five at the top behaves otherwise than on the real machine, that is a fault, and worth an [issue](https://github.com/tangowerk/flyback-meridian/issues).
+Exact is the aim, not a promise for each game: if one of the six at the top behaves otherwise than on the real machine, that is a fault, and worth an [issue](https://github.com/tangowerk/flyback-meridian/issues).
 
 ## Playing
 
@@ -85,7 +86,7 @@ beginning. There are eight more places for states of your own (in the menu, or w
 The dates come from the router if it answers questions for the time (NTP); nobody else is asked.
 
 Super+Page Up held, or select with the left trigger of a controller, goes back in the game: twice as fast as it went on, after a moment four times, and it goes on from
-where the keys are let go. The C64 remembers minutes, an Amiga, a Neo Geo and a Super Nintendo about a minute, a Vectrex 40 seconds or more, an Atari 2600 minutes; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
+where the keys are let go. The C64 remembers minutes, an Amiga, a Neo Geo and a Super Nintendo about a minute, a Vectrex 40 seconds or more, an Atari 2600 and a ZX Spectrum minutes; a PC, and an Amiga with a hard disk, can't go back. Super+Page Down held, or select with the right trigger, goes
 forward faster than time; Super+End, or select with the left shoulder button, keeps it so until the next time. Remotes with rewind and fast forward keys do the same.
 
 If an emulator crashes or hangs (it has five seconds to answer), Flyback ends it and tells why in the shell; Enter starts the game again from its last state.
@@ -106,7 +107,7 @@ one field later (20 ms). With fast forward and back only one half is shown, each
 A game's picture is begun as late as possible: just early enough to be drawn before the TV set wants it, so what is pressed until then is already in it. How long pictures take is learned from the
 last few minutes; one that comes too late is seen one picture later, and the next ones begin early again for a while. [lag.md](lag.md) has the numbers, and how to measure them.
 
-*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES, the Super Nintendo, the Atari 2600, the Neo Geo or the Vectrex answer sooner: the picture shown is the one that will be there one or two
+*Settings* → `run-ahead`, or `option run-ahead 1` in the shell, makes a game of the C64, the Amiga, the NES, the Super Nintendo, the Atari 2600, the ZX Spectrum, the Neo Geo or the Vectrex answer sooner: the picture shown is the one that will be there one or two
 pictures later if nothing changes. Most games of that time show what a button does only after two pictures or more, and so much of it can be taken away; with more than that, figures jump. The sound, states and
 disks are those of the game itself, which doesn't notice. It is off until somebody wants it, for this game or, one row below, for all games of the system, and it holds at once. It is work: if a
 game leaves no time for it, the screen says so, and it stays off until the next start. While a PC records there is none.
@@ -232,6 +233,45 @@ What a game wants to have is seen by what it asks for before it starts. That is 
 
 Cartridges of 2 and 4 KB run, and those that change between parts of their ROM: F8, F6, F4, EF, F0, FE, E0, E7, 3F, 3E, UA, 0840, DF and BF, also with memory (SuperChip, FA, CV), and the one with a chip of its own, DPC. Nothing in a file says which it is: Flyback tries.
 Games from cassette, for the Supercharger, and cartridges with a processor in them (DPC+, CDF) don't run, and say so.
+
+## The ZX Spectrum
+
+The 48K of 1982 and the 128K of 1986. In both one chip, the ULA, makes the picture and stops the processor whenever both want the same memory; programs that draw in the border, or change the colours of a line while the beam is in it, count on
+each of these clocks, and so does Flyback. The 48K has 312 lines and 50.08 pictures a second, the 128K 311 and 50.02, and the signal over SCART is exactly that.
+
+It is a file of its own, `apps/spectrum.app` on the card: the image has it, and updates bring it. Two ROMs go into `roms/spectrum`; neither is included, and a message says which one is missing:
+
+| ROM | Size | CRC-32 | |
+|---|---|---|---|
+| `48.rom` | 16384 bytes | `ddee531f` | always needed |
+| `128.rom` | 32768 bytes | `2cbe8995` | for games of the 128K, also in two halves of 16384 bytes: `128-0.rom` (`e76799d2`) and `128-1.rom` (`b96a36be`) |
+
+They are known by their contents, under any name. MAME's sets, `spectrum.zip` and `spec128.zip`, will do as they are. Another version, or one from another country, runs, too, if it has the name in the table.
+
+Games go into `games/spectrum`: tapes (TAP, TZX) and snapshots (Z80, SNA). A tape starts by itself. Which model it is for is in few files: a TZX may say so, a snapshot always does, and otherwise `(128K)` in the file's name does. Everything else
+runs on a 48K, as long as `model` under *Settings* says nothing else. Snapshots of other models, as the +2A, the +3 or the Pentagon, are tried on a 128K.
+
+Without a game it starts with BASIC: *ZX Spectrum* in the menu *Apps*, or `spectrum` in the shell.
+
+**The keyboard.** Letters and digits are where they are printed, and signs are typed as on the PC: Flyback presses what makes them. Shift is Caps Shift, the left Ctrl Symbol Shift, Tab both together, Backspace is Delete, and Escape is Break.
+On a 48K, and in the 128K's *48 BASIC*, a key at the beginning of a line is a whole word: the cursor is a **K** then, and `J` writes `LOAD`, `P` writes `PRINT`, `R` writes `RUN`. So `LOAD ""` is `J`, then twice Shift+2 on a German keyboard. Where the cursor is an **L**, letters are letters. Ctrl
+with a key writes the red word or sign on it. Tab makes an **E** of the cursor: the next key writes the word above it, or with Ctrl the one below it. In *128 BASIC* words are typed letter by letter.
+
+**Joysticks.** There were several kinds, and a game wants one of them. By itself Flyback is a Kempston for a game that asks for it, and otherwise Sinclair's, which are the keys 6 to 0. Many games have to be told first, in their own menu: choose *Kempston*, or *Sinclair* or *Interface 2*. In BASIC and in the menu of the
+128K the directions move the cursor, and fire is Enter. On a keyboard the arrows with the right Ctrl are the joystick. The other buttons of a controller are keys: B is Space, X, Y and the shoulders 1 to 4, Start is Enter and Select 0. [Any can be another key](controller.md).
+
+| *Settings* | |
+|---|---|
+| `model` | `auto`, `48k`, `128k` |
+| `joystick` | `auto`, `kempston`, `sinclair`, `cursor` (the keys 5 to 8 and 0) |
+| `loading` | `fast`: a tape of the usual kind is there at once, one with a loader of its own runs as fast as the Pi can. `real`: both take their minutes, with stripes and noise |
+| `board` | `issue 2`: for a few programs of 1982 whose keys don't work otherwise |
+| `run-ahead` | [as with the others](#how-soon-it-answers) |
+
+F1 stops the tape and starts it, F2 rewinds it. It also starts when a program begins to listen, and stops when it no longer does.
+
+What is missing: saving to tape, disks (the +3, Beta), the models after the 128K, and what can be plugged in, such as a Multiface or a light gun. Of the ULA's faults the snow is missing that it makes when a program puts its table of interrupts into the memory of the picture.
+Exactness was checked with the programs that others wrote for that and with the pictures that real machines gave for them; what a warm ULA does a clock later isn't there: it is always a cold one.
 
 ## The Neo Geo
 
