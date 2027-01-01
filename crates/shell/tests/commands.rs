@@ -37,7 +37,7 @@ fn folders() {
     assert_eq!(d.run("cd list.txt"), "cd: /games/list.txt: not a folder");
     assert_eq!(d.run("cd nowhere"), "cd: /games/nowhere: not found");
     assert_eq!(d.run("ls c64/*.crt"), "Hessian.crt (1.9k)");
-    assert_eq!(d.run("ls *.x"), "ls: *.x: nothing fits");
+    assert_eq!(d.run("ls *.x"), "ls: *.x: nothing fits in /games");
     assert_eq!(d.run("ls list.txt"), "list.txt (27)");
     assert!(d.run("ls -l").contains("list.txt  27  2026-12-27 22:00"));
     assert_eq!(d.run("ls -x"), "ls: there is no -x. Use: ls [-l] [-a] [-t] [-S] [-r] [-R] [-d] [folder ...]");
