@@ -7,7 +7,8 @@
 //! has just become permanent). LOG_REQUEST as the length asks for the log.
 //!
 //! An app has a package of its own, with the file in place of the kernel and its name in place of the config. It comes before the kernel it is for;
-//! APPS_REQUEST as the length asks which ones are there: "OK apps free BYTES NAME NAME ...". Receivers from before that answer "ERROR too large" to
+//! APPS_REQUEST as the length asks which ones are there: "OK apps free BYTES most=BYTES NAME NAME ...", where `most` is the longest
+//! package that it takes; up to 0.3.0 that isn't said, and it is `MAX_BEFORE`. Receivers from before that answer "ERROR too large" to
 //! it, and they get the kernel alone.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -23,9 +24,13 @@ const FORMAT: u8 = 0;
 pub const HEADER: usize = 32;
 const SIGNATURE: usize = 64;
 pub const MAX_KERNEL: usize = 8 << 20;
+/// The browser flash has 12 MB. All of a package has to fit into the 16 MB that a receiver has for one (crates/kernel, load.rs).
+pub const MAX_APP: usize = 15 << 20;
 /// One sector, so that it can be replaced in a single write.
 pub const MAX_CONFIG: usize = 512;
-pub const MAX_PACKAGE: usize = HEADER + MAX_KERNEL + MAX_CONFIG + SIGNATURE;
+pub const MAX_PACKAGE: usize = HEADER + MAX_APP + MAX_CONFIG + SIGNATURE;
+/// Receivers up to 0.3.0 had one limit for both.
+pub const MAX_BEFORE: usize = HEADER + MAX_KERNEL + MAX_CONFIG + SIGNATURE;
 
 /// A public key as `flyback update keygen` writes it: 64 hexadecimal digits, space around them doesn't matter.
 pub fn public_key(text: &[u8]) -> Option<[u8; 32]> {
@@ -67,6 +72,11 @@ pub const APPS_REQUEST: u32 = u32::MAX - 1;
 pub fn apps(answer: &str) -> Option<(u64, impl Iterator<Item = &str>)> {
     let mut words = answer.strip_prefix("OK apps free ")?.split_ascii_whitespace();
     Some((words.next()?.parse().ok()?, words.filter(|w| is_app(w.as_bytes()))))
+}
+
+/// The longest package that whoever gave this answer takes.
+pub fn most(answer: &str) -> usize {
+    answer.split_ascii_whitespace().find_map(|w| w.strip_prefix("most=")?.parse().ok()).unwrap_or(MAX_BEFORE)
 }
 
 /// Whether an app can have this name: it becomes that of a file.
@@ -124,7 +134,7 @@ impl<'a> Update<'a> {
         let number = |at| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]);
         let (kernel_len, config_len) = (number(16) as usize, number(20) as usize);
         if kernel_len == 0
-            || kernel_len > MAX_KERNEL
+            || kernel_len > if action == Action::App { MAX_APP } else { MAX_KERNEL }
             || config_len > MAX_CONFIG
             || content.len() != kernel_len + config_len
         {

@@ -1,4 +1,4 @@
-use flyback_update::{Action, Error, HEADER, MAX_CONFIG, SigningKey, Update, app, apps};
+use flyback_update::{Action, Error, HEADER, MAX_APP, MAX_BEFORE, MAX_CONFIG, MAX_KERNEL, MAX_PACKAGE, SigningKey, Update, app, apps, most};
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
@@ -35,12 +35,30 @@ fn an_app() {
     (0..good.len()).for_each(|n| assert!(Update::open(&good[..n], &key(1).verifying_key()).is_err() && app(&good[..n]).is_none_or(|a| a != "neogeo"), "{n}"));
 }
 
+/// An app may be larger than a kernel, and all of it has to fit into the receiver's 16 MB.
+#[test]
+fn how_large() {
+    let public = key(1).verifying_key();
+    let opens = |action, len| {
+        let (kernel, config): (_, &[u8]) = (vec![7; len], if action == Action::App { b"flash" } else { b"" });
+        Update::open(&package(&Update { action, build: 9, start: None, kernel: &kernel, config }, &key(1)), &public).is_ok()
+    };
+    for (action, most) in [(Action::App, MAX_APP), (Action::Install, MAX_KERNEL), (Action::Run, MAX_KERNEL)] {
+        assert!(opens(action, most) && !opens(action, most + 1), "{action:?}");
+    }
+    const { assert!(MAX_PACKAGE <= 16 << 20) };
+}
+
 #[test]
 fn which_apps_are_there() {
     let read = |line: &str| apps(line).map(|(free, names)| (free, names.map(String::from).collect::<Vec<_>>()));
     assert_eq!(read("OK apps free 5000 neogeo pc"), Some((5000, vec!["neogeo".into(), "pc".into()])));
     assert_eq!(read("OK apps free 0"), Some((0, vec![])));
     assert_eq!(read("OK apps free 1 ../x \u{1b}[2J pc"), Some((1, vec!["pc".into()])));
+    // As one from 0.4.0 on says it, and older tools see no app in it.
+    let line = format!("OK apps free 5000 most={MAX_PACKAGE} neogeo pc");
+    assert_eq!(read(&line), Some((5000, vec!["neogeo".into(), "pc".into()])));
+    assert_eq!([&line, "OK apps free 5000 neogeo", "OK apps free 5000 most=x", "OK apps free 5000 most=-1", ""].map(most), [MAX_PACKAGE, MAX_BEFORE, MAX_BEFORE, MAX_BEFORE, MAX_BEFORE]);
     for bad in ["", "OK card build 5", "OK apps free", "OK apps free x", "ERROR too large"] {
         assert_eq!(read(bad), None, "{bad}");
     }
