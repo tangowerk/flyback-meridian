@@ -56,7 +56,7 @@ fn every_instruction_as_it_was_compared() {
             }
         }
     }
-    assert_eq!(memory.1, 10_118_998_858_545_662_261);
+    assert_eq!(memory.1, 15_897_321_989_114_979_369);
 }
 
 #[test]
@@ -82,4 +82,51 @@ fn interrupts() {
     (memory.0[0x66], memory.0[0x67]) = (0xED, 0x45);
     z80.step(&mut memory);
     assert_eq!((z80.pc, z80.iff1, z80.interrupt(&mut memory, 0), z80.pc), (0x5634, true, Some(13), 0x38));
+}
+
+/// A bus that only counts.
+struct Clock(Vec<u8>, u32);
+
+impl Bus for Clock {
+    fn read(&mut self, at: u16) -> u8 {
+        self.1 += 3;
+        self.0[at as usize]
+    }
+    fn write(&mut self, at: u16, value: u8) {
+        self.1 += 3;
+        self.0[at as usize] = value;
+    }
+    fn input(&mut self, _: u16) -> u8 {
+        self.1 += 4;
+        0xFF
+    }
+    fn output(&mut self, _: u16, _: u8) {
+        self.1 += 4;
+    }
+    fn fetch(&mut self, at: u16) -> u8 {
+        self.1 += 4;
+        self.0[at as usize]
+    }
+    fn idle(&mut self, _: u16, clocks: u32) {
+        self.1 += clocks;
+    }
+    fn halt(&mut self, _: u16) {
+        self.1 += 4;
+    }
+}
+
+/// Which address is on the lines in each clock is compared by `examples/vectors.rs`.
+#[test]
+fn the_bus_hears_of_every_clock() {
+    let mut bus = Clock((0..1u32 << 16).map(|i| (i.wrapping_mul(0x9E37_79B1) >> 13) as u8).collect(), 0);
+    let mut z80 = Z80 { mode: 2, ..Z80::new() };
+    for i in 0..200_000u32 {
+        let clocks = match i % 64 {
+            0 => z80.interrupt(&mut bus, 0xFF).unwrap_or(0),
+            32 => z80.nmi(&mut bus),
+            _ => z80.step(&mut bus),
+        };
+        assert_eq!(std::mem::take(&mut bus.1), clocks, "{i}: {z80:X?}");
+        bus.0[i as usize * 7 % (1 << 16)] = (i >> 3) as u8;
+    }
 }

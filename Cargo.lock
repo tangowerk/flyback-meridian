@@ -441,6 +441,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "flyback-ay"
+version = "0.3.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "flyback-bluetooth"
 version = "0.3.0"
 dependencies = [
@@ -975,6 +982,7 @@ version = "0.3.0"
 name = "flyback-vectrex"
 version = "0.3.0"
 dependencies = [
+ "flyback-ay",
  "libm",
 ]
 

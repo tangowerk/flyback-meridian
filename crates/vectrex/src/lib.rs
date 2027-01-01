@@ -10,7 +10,6 @@ extern crate alloc;
 pub mod beam;
 pub mod cpu;
 pub mod film;
-pub mod psg;
 pub mod sound;
 mod state;
 pub mod via;
@@ -21,8 +20,8 @@ use alloc::{string::{String, ToString}, sync::Arc, vec::Vec};
 use beam::{Beam, Pins, Trail};
 use cpu::{Bus, Cpu};
 use film::Film;
-use psg::Psg;
 use sound::Sound;
+use flyback_ay::Psg;
 use state::{Keep, Keeper};
 use via::Via;
 
@@ -103,7 +102,7 @@ impl Board {
         waves.keep(k);
         calls.keep(k);
         pots.keep(k);
-        k.refuse_if(*left != 0 || *known as usize > BEGINNINGS || !(0..1 << 16).contains(waves) || !beam.is_possible() || !psg.is_possible());
+        k.refuse_if(*left != 0 || *known as usize > BEGINNINGS || !(0..1 << 16).contains(waves) || !beam.is_possible());
         if places { trail.keep_places(k) } else { trail.keep(k) }
         // Nothing at all without one: those states are as they always were. What may come behind it is shorter.
         let is_more = match k {
@@ -445,7 +444,6 @@ impl Vectrex {
     fn take(&mut self, state: &[u8], places: bool) -> bool {
         let mut k = Keeper::In { rest: state, bad: false };
         self.keep(&mut k, places);
-        self.board.sound.follow();
         matches!(k, Keeper::In { rest: [], bad: false })
     }
 }

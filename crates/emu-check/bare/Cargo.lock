@@ -91,6 +91,13 @@ name = "flyback-app"
 version = "3.0.0"
 
 [[package]]
+name = "flyback-ay"
+version = "0.3.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "flyback-emu"
 version = "0.3.0"
 dependencies = [
@@ -302,6 +309,7 @@ version = "0.3.0"
 name = "flyback-vectrex"
 version = "0.3.0"
 dependencies = [
+ "flyback-ay",
  "libm",
 ]
 
