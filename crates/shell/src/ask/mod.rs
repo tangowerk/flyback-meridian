@@ -297,6 +297,7 @@ impl Talk<'_> {
                 self.insists(&mut all, &mut pieces, text, is_german).await;
             }
             self.names(&mut pieces).await;
+            self.titles(&mut pieces);
             if is_next && pieces.lines().is_empty() && pieces.file().is_none() {
                 self.proves(&mut pieces).await;
             }
@@ -456,6 +457,20 @@ impl Talk<'_> {
         }
     }
 
+    /// He starts one game and speaks of another one that he has found.
+    fn titles(&self, pieces: &mut Pieces) {
+        let said = pieces.all().0.lines().filter(|l| !l.starts_with("$ ")).collect::<Vec<_>>().join(" ").to_lowercase();
+        let note = pieces.lines().iter().find_map(|line| {
+            let own = title(line.strip_prefix("run ")?);
+            let is_other = |name: &String| {
+                let other = title(name).to_lowercase();
+                other.len() > 3 && said.contains(&other) && !own.to_lowercase().contains(&other)
+            };
+            (!said.contains(&own.to_lowercase()) && self.list.iter().any(is_other)).then(|| format!("(What starts is {own}.)"))
+        });
+        note.into_iter().for_each(|n| pieces.note(n));
+    }
+
     /// A name that is taken isn't his, unless the person means it. And a script runs once, so that somebody sees whether it works.
     async fn names(&self, pieces: &mut Pieces) {
         let Some((mut path, _)) = pieces.file().filter(|_| self.writes) else { return };
@@ -487,6 +502,11 @@ impl Talk<'_> {
             if !was_removed && favour(self.ctx, Favour::Check(format!("ls {}", parse::quote(path, false)))).await.is_err() {
                 pieces.note(format!("({path} isn't there, whatever he says.)"));
             }
+        }
+        let heard: String = self.about.done.iter().flat_map(|(line, said)| [line.as_str(), " ", said.as_str(), " "]).chain([self.wanted()]).collect();
+        let known = amounts(&heard);
+        if let Some((_, as_said)) = amounts(&said).into_iter().find(|(n, _)| !known.iter().any(|k| k.0 == *n)) {
+            pieces.note(format!("(No command has said {as_said}.)"));
         }
     }
 
@@ -530,6 +550,29 @@ fn shares(before: &str, line: &str) -> bool {
     line.split(' ').skip(1).map(|w| path::name(w.trim_matches(['"', '\'']))).any(|name| name.len() > 1 && before.contains(name))
 }
 
+/// What people call this file: `Stunt Car (128K).zip` is Stunt Car.
+fn title(path: &str) -> String {
+    let name = path::name(path.trim().trim_matches(['"', '\'']));
+    let stem = name.rsplit_once('.').filter(|n| n.1.len() <= 4).map_or(name, |n| n.0);
+    stem.split(['(', '[']).next().unwrap_or(stem).trim().into()
+}
+
+/// Sizes and percents: the number, and how it stands there.
+fn amounts(text: &str) -> Vec<(String, String)> {
+    const UNITS: [&str; 12] = ["%", "k", "kb", "m", "mb", "g", "gb", "t", "tb", "percent", "prozent", "gigabyte"];
+    let all: Vec<&str> = text.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '%')).collect();
+    let amount = |i: usize| {
+        let word = *all.get(i)?;
+        let end = word.find(|c: char| !c.is_ascii_digit() && c != '.' && c != ',').unwrap_or(word.len());
+        let (number, unit) = word.split_at(end);
+        let is_apart = unit.is_empty();
+        let unit = if is_apart { *all.get(i + 1)? } else { unit };
+        let fits = !number.is_empty() && UNITS.contains(&unit.to_lowercase().as_str());
+        fits.then(|| (number.replace(',', "."), if is_apart { format!("{number} {unit}") } else { word.into() }))
+    };
+    (0..all.len()).filter_map(amount).collect()
+}
+
 /// The names that a look has brought, as people call them.
 fn names(line: &str, said: &str) -> Vec<String> {
     if !["ls ", "find "].iter().any(|c| line.starts_with(c)) || line.contains(" -l") {
@@ -568,6 +611,16 @@ mod tests {
             settings: all("volume mono effect tick keyboard overlay show-mode status saver autoexec bluetooth wifi modem-sound drive-sound"),
             ..About::default()
         }
+    }
+
+    #[test]
+    fn what_he_says_of_it() {
+        for (path, is) in [("\"/games/spectrum/Stunt Car (128K).zip\"", "Stunt Car"), ("Name.Of [x].tap", "Name.Of"), ("/games/c64/A.CRT", "A")] {
+            assert_eq!(title(path), is);
+        }
+        let numbers = |text: &str| amounts(text).into_iter().map(|a| a.0).collect::<Vec<_>>();
+        assert_eq!(numbers("FAT32, 32G, 59 GB, 1,5 GB (70%), 12 files and 100 percent."), ["32", "59", "1.5", "70", "100"]);
+        assert!(numbers("All 373 titles, C64, 50 Hz, 128K.zip").is_empty());
     }
 
     /// For whoever changes his words: without anything it prints what he is told (`STAN=de`: in German), with `STAN_SAID=FILE` what of the answers in there could be

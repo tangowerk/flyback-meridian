@@ -1585,7 +1585,7 @@ fn formats() {
     d.push(Button::Right);
     d.push(Button::Ok);
     let done = d.run("holiday");
-    assert!(done.ends_with("/usb/GAMES is empty and ready, exFAT"), "{done}");
+    assert!(done.ends_with("/usb/GAMES is empty and ready, exFAT, 32G"), "{done}");
     assert_eq!(d.world.erased, [(4, Format { divide: Divide::Exfat, label: "GAMES".into() })]);
     // The old name stays if nobody wants another one. Tab knows the names.
     assert!(d.run("format /usb/other").contains("with FAT32, named OTHER."));

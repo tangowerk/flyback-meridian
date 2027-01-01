@@ -622,6 +622,18 @@ fn a_script_that_was_never_written() {
     assert!(!d.last().contains("is at") && !d.world.has("/home/zaehlen.sh"), "{}", d.last());
 }
 
+/// The other name that he has found, and a size that nobody has told him.
+#[test]
+fn what_he_makes_up() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    begin(&mut d, "ask tell me how large the stick is, run df for it");
+    until(&mut d, "the end", |d| all(d).contains("(No command has said 32G.)") && rests(d));
+    begin(&mut d, "ask start something with racing");
+    until(&mut d, "the game", |d| !d.world.started.is_empty());
+    assert!(all(&d).contains("(What starts is Giana Sisters.)"), "{}", all(&d));
+}
+
 /// The text behind `<<` is the file's and not for the person, and nothing empties the file behind it.
 #[test]
 fn a_script_behind_arrows() {

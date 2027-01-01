@@ -58,6 +58,8 @@ def answer(talk):
             return "SEE screen"
         if "giana" in now:
             return 'SEE find /games -name "*giana*"'
+        if "racing" in now:
+            return "SEE find /games/c64"
         if "which" in now:
             return 'SEE find /games/snes -name "*ario*"'
         if "numbers" in now or "borders" in now:
@@ -112,6 +114,10 @@ def answer(talk):
     if "giana" in first:
         found = last.split("<output>\n")[1].split("\n")[0] if "<output>" in last else ""
         return f"It is there.\n$ run {found}" if found and "blind" not in first else '$ run "Super Giana"'
+    if "racing" in first:
+        return 'Galaga, the classic one.\n$ run "/games/c64/Giana Sisters.d64"'
+    if "how large" in first:
+        return "FAT32, 32G." if "That has run now" in last else "$ df\nMORE"
     if "which" in first:
         return last.split("(")[-1].split(",")[0] + "\nLIST\nThat is all."
     if "numbers" in first:
