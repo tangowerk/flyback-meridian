@@ -44,7 +44,7 @@ impl Kind {
 pub const SYSTEM: &str = "FLYBACK-SYS";
 /// Firmware, two kernels, settings and apps are far less. Of a smaller medium it is a quarter.
 const SYSTEM_LEN: u32 = 1024 * MB;
-/// Else that quarter would be too small for a FAT32.
+/// Else that quarter would be too small for a FAT32. Below 400 MB or so it hasn't room for all apps and the film: `bootdisk` says so.
 const LEAST_TWO: u64 = 260 * MB as u64;
 
 /// What is to be made.
@@ -223,8 +223,8 @@ impl Fat32 {
         // As other systems choose it, 32 KB a little earlier. Never more than that: the bootloader of a Raspberry Pi is known to read those, and of larger ones nobody
         // says so. On 2 TB the tables have 256 MB each then, which nobody has to read as a whole.
         let per_cluster = match len / MB {
-            ..260 => 1,
-            260..8_300 => 8,
+            ..264 => 1,
+            264..8_300 => 8,
             8_300..16_600 => 16,
             _ => 64,
         };
@@ -409,6 +409,8 @@ mod tests {
             blocks += blocks / 7 + 12_345;
         }
         assert_eq!((place(LEAST - 1), place(0)), (None, None));
+        // Where the clusters get larger there are enough of them, too.
+        assert!((64..2000).step_by(4).all(|mb| Fat32::new(mb * MB).is_some()));
     }
 
     #[test]
