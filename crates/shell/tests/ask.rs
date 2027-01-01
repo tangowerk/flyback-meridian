@@ -308,7 +308,7 @@ fn a_key_is_pasted_or_piped_and_never_seen() {
     // From elsewhere, in pieces.
     assert!(d.shell.exec("ask setup key"));
     (0..50).for_each(|_| d.turn());
-    d.shell.exec_input(KEY[..5].as_bytes(), false);
+    d.shell.exec_input(&KEY.as_bytes()[..5], false);
     (0..50).for_each(|_| d.turn());
     d.shell.exec_input(format!("{}-3\n", &KEY[5..]).as_bytes(), false);
     d.settle();

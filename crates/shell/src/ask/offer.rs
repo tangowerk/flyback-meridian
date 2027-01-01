@@ -64,7 +64,7 @@ impl Known {
     }
 
     fn command(&self, words: &[syntax::Word]) -> Result<(), String> {
-        let mut words: Vec<Word> = words.iter().map(|w| said(w)).collect();
+        let mut words: Vec<Word> = words.iter().map(said).collect();
         words.iter().skip(1).try_for_each(|w| self.place(w))?;
         let Some(first) = words.first().cloned() else { return Ok(()) };
         if matches!(&*first.text, ":" | "[") {

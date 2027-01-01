@@ -377,6 +377,7 @@ pub fn run(wire: &mut dyn Wire, books: &'static [Book]) {
     let mut world = Remote { wire, open: None, reply: None, moved: false, gone: false, shell_us: 0, heard: 0, time: 0, zone: Zone::Utc, door: Door::default() };
     let first = Say { tells: Vec::new(), state: None, ask: Some((Ask::Job(VERSION), true)), step: Step::Works { us: 0 } };
     let Some(Hear { reply: Some(Reply::Job(job)), .. }) = world.say(&first) else { return };
+    let job = *job;
     world.zone = job.zone;
     let ctx = Ctx { folder: job.folder.clone(), columns: job.columns, screen: job.screen && !job.sure, shown: job.screen, elsewhere: job.elsewhere, sure: job.sure, before: job.before, ..Ctx::default() };
     ctx.port.borrow_mut().reads = job.reads.clone();

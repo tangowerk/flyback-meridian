@@ -481,7 +481,7 @@ impl Errand {
                 if version != VERSION {
                     return Err(format!("{}: {FILE}.app is of another Flyback: update Flyback again, or copy the one of this Flyback into /apps", self.name));
                 }
-                Reply::Job(job)
+                Reply::Job(job.into())
             }
             Ask::Guest => Reply::Guest(ctx.now(|w| w.guest_at()).await),
             Ask::Link => Reply::Link(ctx.now(|w| w.net().link()).await),

@@ -128,7 +128,7 @@ pub enum Ask {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
-    Job(Job),
+    Job(alloc::boxed::Box<Job>),
     Entries(Result<Vec<Entry>, Fault>),
     Entry(Result<Entry, Fault>),
     Bytes(Result<Raw, Fault>),
