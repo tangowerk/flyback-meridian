@@ -16,7 +16,12 @@ pub struct Servers {
 
 impl Servers {
     pub fn start() -> Self {
-        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/fake_classics.py");
+        Self::of("fake_classics.py")
+    }
+
+    /// Of another script that says the same about itself.
+    pub fn of(script: &str) -> Self {
+        let script = format!("{}/../../scripts/{script}", env!("CARGO_MANIFEST_DIR"));
         let mut child = Command::new("python3").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("python3");
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();

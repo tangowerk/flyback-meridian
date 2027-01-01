@@ -7,6 +7,7 @@ extern crate alloc;
 mod actions;
 mod address;
 mod art;
+mod ask;
 mod answers;
 mod aside;
 mod awk;
@@ -78,6 +79,7 @@ mod share;
 mod sheet;
 mod slow;
 mod ssh;
+mod stan;
 mod status;
 mod story;
 mod streams;
@@ -282,6 +284,14 @@ pub struct Shell {
     bar: bar::State,
     status: status::State,
     asides: aside::Asides,
+    /// Commands of Stan's that come into the line one after the other, the first word of the one that is there, and whether the line that runs was one.
+    offered: VecDeque<String>,
+    offering: Option<String>,
+    ran_offered: bool,
+    /// Somebody can be asked about errors.
+    has_stan: bool,
+    /// What is typed can't be seen.
+    was_secret: bool,
 }
 
 impl Shell {
@@ -332,6 +342,11 @@ impl Shell {
             bar: bar::State::default(),
             status: status::State::default(),
             asides: aside::Asides::default(),
+            offered: VecDeque::new(),
+            offering: None,
+            ran_offered: false,
+            has_stan: false,
+            was_secret: false,
         };
         shell.sync();
         shell
@@ -505,7 +520,7 @@ impl Shell {
         }
         {
             let mut port = self.port.borrow_mut();
-            (port.heard, port.complaints) = (Heard::default(), 0);
+            (port.heard, port.complaints, port.piped) = (Heard::default(), 0, stan::Piped::default());
         }
         self.anew();
         if self.port.borrow().optional {
@@ -894,6 +909,7 @@ impl Shell {
             }
             self.publish(world);
             if let Poll::Ready(result) = done {
+                self.has_stan = world.door().stan.is_here();
                 self.finish(result);
             }
         }
@@ -910,6 +926,11 @@ impl Shell {
         let is_next = self.job.is_none() && self.tidy.is_none() && !self.is_going() && self.port.borrow().rack.borrow().bring.is_none();
         if is_next && let Some(next) = self.waiting.pop_front() {
             self.start(next);
+        }
+        if core::mem::replace(&mut self.was_secret, self.port.borrow().secret) && !self.was_secret {
+            // What is left of it was pasted behind it, and is nobody's business either.
+            self.editor.show("");
+            self.sync();
         }
         self.tell_pasted();
         aside::drop_lines(&self.port, world);
@@ -930,8 +951,9 @@ impl Shell {
             self.unwritten.clear();
         }
         // While it runs it isn't written yet.
-        if core::mem::take(&mut self.port.borrow_mut().hides)
-            && let Some(line) = self.editor.hide("wifi join")
+        let hides = self.port.borrow_mut().hides.take();
+        if let Some(is_it) = hides
+            && let Some(line) = self.editor.hide(is_it)
         {
             self.unwritten = self.unwritten.lines().filter(|l| *l != line).flat_map(|l| [l, "\n"]).collect();
         }
@@ -1086,9 +1108,17 @@ impl Shell {
             let is_told = port.phone.as_ref().is_some_and(phone::Phone::rings_on);
             self.event = if is_told { None } else if port.crashed { Some(Event::Crash) } else if result.is_err() || port.complained { Some(Event::Error) } else { is_lengthy.then_some(Event::Done) };
         }
+        let went_wrong = result.is_err() || self.port.borrow().complained;
         if let Err(why) = result {
             self.port.borrow_mut().complaint = Some(why.clone());
             self.answers.add_line(job.id, text::line(Ink::Normal, why));
+        }
+        let is_his = self.answers.typed(job.id).is_some_and(stan::is_his);
+        if went_wrong && self.has_stan && !is_his && !job.elsewhere && !job.startup {
+            self.answers.add_line(job.id, text::line(Ink::Dim, stan::HINT));
+        }
+        if !job.elsewhere && !job.startup {
+            self.offers_next(!went_wrong);
         }
         self.answers.finish(job.id, job.lead, self.editor.is_empty());
         for line in core::mem::take(&mut self.port.borrow_mut().follow).into_iter().rev() {
@@ -1116,6 +1146,8 @@ impl Shell {
         }
         self.waiting.clear();
         self.pasted.clear();
+        self.offered.clear();
+        self.port.borrow_mut().offers.clear();
         if let Some(job) = self.job.take() {
             if job.startup {
                 self.state.borrow_mut().started();
@@ -1140,6 +1172,13 @@ impl Shell {
         if self.port.borrow().reading {
             return self.told(line);
         }
+        if self.port.borrow().secret {
+            // Behind a password came more than its line end, and nobody has looked yet. What stands before it, if that is nothing, doesn't count.
+            if let Some(told) = self.port.borrow_mut().line.as_mut().filter(|l| l.trim().is_empty()) {
+                *told = line;
+            }
+            return self.editor.show("");
+        }
         let line = String::from(line.trim());
         if line.is_empty() || self.waiting.len() >= MOST_WAITING {
             return;
@@ -1152,6 +1191,10 @@ impl Shell {
         }
         self.editor.remember(&line);
         self.editor.show("");
+        self.ran_offered = self.offering.take().is_some_and(|word| line.split(' ').next() == Some(&*word));
+        if !self.ran_offered {
+            self.offered.clear();
+        }
         // Whoever types another line doesn't want to answer.
         if self.answers.is_question() {
             self.stop();
@@ -1182,6 +1225,11 @@ impl Shell {
 
     fn start(&mut self, next: Waiting) {
         let typed = if next.startup { format!(". {}", next.line) } else { next.line.clone() };
+        if stan::is_his(&next.line) {
+            let last = stan::last(self.transcript());
+            self.port.borrow_mut().last = last;
+        }
+        let next = Waiting { line: stan::as_typed(&next.line).filter(|_| !next.startup).unwrap_or(next.line), ..next };
         let id = self.answers.begin(&path::shown(&self.folder), &typed, next.origin);
         if next.far || next.elsewhere {
             // Whoever sees the screen of the device beside their own has read it already.
@@ -1413,6 +1461,7 @@ impl Shell {
             Key::Escape if self.answers.transcript.focus.is_some() && !self.answers.is_question() => self.leave(),
             Key::Escape => self.back(),
             Key::Ctrl('d') if self.editor.is_empty() && self.port.borrow().over.is_some() => self.port.borrow_mut().over = Some(true),
+            Key::Ctrl('d') if self.editor.is_empty() && self.port.borrow().escape.is_some() => self.port.borrow_mut().escape = Some(true),
             Key::Ctrl('c') if self.job.is_some() => self.stop(),
             Key::Ctrl('c') => {
                 self.leave();
@@ -1675,6 +1724,13 @@ impl Shell {
     fn back(&mut self) {
         if self.port.borrow().receiver {
             return self.stop();
+        }
+        {
+            let mut port = self.port.borrow_mut();
+            if port.escape.is_some() && (!port.reading || self.editor.is_empty()) && !self.answers.is_question() {
+                port.escape = Some(true);
+                return;
+            }
         }
         let again = core::mem::replace(&mut self.went_back, true);
         match self.answers.transcript.focus {

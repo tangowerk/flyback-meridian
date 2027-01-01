@@ -150,6 +150,8 @@ pub struct Fake {
 /// What is in Flyback's own program for the shell's commands. It isn't built for the tests: what it does runs in a thread.
 const OWN: &[u8] = b"Flyback's own";
 pub const COMMANDS: &str = "/apps/commands.app";
+/// A manual.
+const BOOKS: &[there::Book] = &[("disks", "# Disks\n\nF9 and then Disks changes the disk.\n"), ("usb-disks", "# USB disks\n\nThey are in /usb.\n")];
 
 pub type Meddler = Box<dyn FnMut(&mut Vec<u8>)>;
 
@@ -191,7 +193,7 @@ impl there::Wire for Pipe {
 impl Own {
     fn start() -> Self {
         let ((says, said), (hears, heard)) = (channel(), channel());
-        let thread = std::thread::Builder::new().stack_size(8 << 20).spawn(move || there::run(&mut Pipe(says, heard, 0.into()))).unwrap();
+        let thread = std::thread::Builder::new().stack_size(8 << 20).spawn(move || there::run(&mut Pipe(says, heard, 0.into()), BOOKS)).unwrap();
         Self { says: said, hears: Some(hears), thread: Some(thread) }
     }
 

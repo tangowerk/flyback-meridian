@@ -1,4 +1,4 @@
-//! Commands of Flyback that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `get`, `ed`, `patch`, `cpio` and text adventures. All of them are
+//! Commands of Flyback that aren't in the kernel: `news`, `irc`, `gopher`, `gemini`, `ftp`, `finger`, `whois`, `art`, `get`, `ed`, `patch`, `cpio`, `ask` and text adventures. All of them are
 //! in one program, `/apps/commands.app` (crates/commands), that comes with the kernel as the helper for https does.
 //!
 //! Their code is the same as if they were built in: it has a `Ctx`, a `Port` and a `World`. `there` makes these for them inside of the program, and says with one call of
@@ -15,14 +15,15 @@ pub mod talk;
 pub mod there;
 
 use crate::work::{Ctx, Res};
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use core::{future::poll_fn, task::Poll::{Pending, Ready}};
+use flyback_home::{Ipv4Addr, SocketAddrV4};
 
 /// The file's name in `/apps`, and what it is called in its head.
 pub use flyback_package::COMMANDS as FILE;
 /// Grows with every change of `talk`, or of what the commands expect of each other, and *with every mend of a hole* in one of them or here: the kernel also knows the sums
 /// of files that older updates have brought, and one of those could be put back.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 /// A story isn't a command of its own.
 pub(crate) const STORY: &str = "story";
 
@@ -39,7 +40,13 @@ pub enum Favour {
     Placed(String),
     /// A link that a person has chosen in it.
     Open(String),
+    /// Commands for the line, one after the other. They only stand there: a person runs them.
+    Offer(Vec<String>),
 }
+
+/// `ask` opens these, and the shell a line to the computer that the person has named. Neither is an address that anybody has.
+pub(crate) const TO_TALK: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 1);
+pub(crate) const TO_MODELS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 2);
 
 /// For commands: ends when the person is back.
 pub(crate) async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {

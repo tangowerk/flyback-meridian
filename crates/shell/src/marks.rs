@@ -255,7 +255,16 @@ impl Shell {
                 }
                 if end.is_some() {
                     self.pasted.pop_front();
+                    let (is_secret, is_empty) = (self.port.borrow().secret, self.editor.is_empty());
+                    if is_secret && is_empty {
+                        // What stands before it in the clipboard isn't the answer.
+                        continue;
+                    }
                     self.press(Key::Enter);
+                    if is_secret {
+                        // Nor does anybody get to see what stands behind it.
+                        self.pasted.clear();
+                    }
                 }
             }
         } else if self.job.is_none() && self.waiting.is_empty() {

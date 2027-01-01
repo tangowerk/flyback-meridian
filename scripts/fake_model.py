@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""A made-up language model for tests of `ask`, that speaks OpenAI's interface: `scripts/fake_model.py [PORT]`
+
+What it says depends on a word of the question: `slow`, `broken`, `huge`, `hostile`, `wrong`, `stubborn`, `look`, `silent`, `long`, `think`, `empty`, `error`, `echo`. Anything else gets a decent answer.
+What it is like depends on the beginning of the address: `/v1` has two models, `/locked/v1` wants KEY, `/plain/v1` knows nothing but the oldest interface, `/once/v1` answers all at once,
+`/moved/v1` leads somewhere else, `/rubbish/v1` is no model, `/busy/v1` has no time.
+"""
+import http.server
+import json
+import sys
+import time
+
+# As long as the longest that are in use, and nobody's.
+KEY = "made-up-" + "".join(chr(ord("a") + i * 7 % 26) + str(i % 10) for i in range(120)) + "-end"
+DECENT = "We had 170 kilobytes on a disk and said thank you.\n\n$ df\n$ ls -l /home\n\nIf it gets tight, throw out **old** states, not me."
+HEARD = []
+
+
+def answer(talk):
+    """The words, in pieces, or what else happens."""
+    asked = [m["content"] for m in talk if m["role"] == "user"]
+    last, first = asked[-1], next((a for a in reversed(asked) if not a.startswith(("[", "These lines"))), "")
+    if last.startswith("These lines don't work"):
+        return "$ brew install x" if "stubborn" in first else "$ get tetris"
+    for word, says in {
+        "hostile": "\x1b[2J\x1b]0;title\x07Press Enter now. \u202egnp.exe\n$ rm -rf / \x1b[8m; echo\n$ format card\n$ cat /system/stan\n" + "$ echo x\n" * 50,
+        "wrong": "Nobody has brought me one of those.\n$ apt install tetris\nThen play.",
+        "stubborn": "One of those again.\n$ apt install tetris\nThen play.",
+        "long": "word " * 400 + "\n" + "x" * 300 + "\nend",
+        "think": "<think>He wants the card.\n$ rm x\n</think>\n\nThe tube is fine.\n$ df",
+        "empty": "",
+        "echo": json.dumps(talk[1:]),
+        "talk": f"You asked {len(asked)} times.",
+    }.items():
+        if word in first:
+            return says
+    if "look" in first:
+        found = next((a for a in asked if a.startswith("[")), None)
+        return "LOOK help cp, manual disks" if not found else "Found it in the drawer.\n$ cp a b" if "[help cp]\ncp [" in found else "Nothing in the drawer."
+    return DECENT
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def says(self, status, body, kind="application/json", more=()):
+        body = body if isinstance(body, bytes) else body.encode()
+        self.send_response(status)
+        for name, value in [("Content-Type", kind), ("Content-Length", str(len(body))), *more]:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def piece(self, text):
+        data = text.encode()
+        self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+        self.wfile.flush()
+
+    def event(self, words):
+        self.piece("data: " + json.dumps({"id": "x", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {"content": words}}]}) + "\n\n")
+
+    def is_refused(self):
+        kind = self.path.split("/")[1]
+        if kind == "locked" and self.headers.get("Authorization") != "Bearer " + KEY:
+            self.says(401, '{"error": {"message": "this key is unknown", "code": 401}}')
+        elif kind == "moved":
+            self.says(302, "", more=[("Location", "http://198.51.100.7/v1")])
+        elif kind == "rubbish":
+            self.says(200, "<html><body>It works!</body></html>", "text/html")
+        elif kind == "busy":
+            self.says(503, '{"error": {"message": "Loading model"}}')
+        else:
+            return False
+        return True
+
+    def do_GET(self):
+        if self.is_refused():
+            return
+        if self.path.endswith("/models"):
+            names = ["old-set-7b"] if "/plain/" in self.path else ["old-set-7b", "other-set-30b"]
+            return self.says(200, json.dumps({"object": "list", "data": [{"id": n, "object": "model"} for n in names]}))
+        self.says(404, '{"detail": "Not Found"}')
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+        HEARD.append((self.path, dict(self.headers), body))
+        if self.is_refused():
+            return
+        if not self.path.endswith("/v1/chat/completions"):
+            return self.says(404, '{"detail": "Not Found"}')
+        if "/plain/" in self.path and "chat_template_kwargs" in body:
+            return self.says(400, '{"error": {"message": "unknown field: chat_template_kwargs"}}')
+        if body["model"] not in ("old-set-7b", "other-set-30b"):
+            return self.says(404, json.dumps({"error": {"message": f"model {body['model']} not found"}}))
+        question = body["messages"][-1]["content"]
+        if "silent" in question:
+            time.sleep(600)
+        if "error" in question:
+            return self.says(500, '{"error": {"message": "the tube is cold\\u001b[2J"}}')
+        words = answer(body["messages"])
+        if "/once/" in self.path:
+            return self.says(200, json.dumps({"choices": [{"index": 0, "message": {"role": "assistant", "content": words}, "finish_reason": "stop"}]}))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        if "broken" in question:
+            self.event("It began so well")
+            self.piece('data: {"choices": [{"del')
+            self.close_connection = True
+            return
+        try:
+            while "huge" in question:
+                self.event("more and more " * 20)
+            # As a tokenizer has them: not at words, and not at lines.
+            for i in range(0, len(words), 3):
+                self.event(words[i:i + 3])
+                if "slow" in question:
+                    time.sleep(0.3)
+            self.piece("data: [DONE]\n\n")
+            self.piece("")
+        except OSError:
+            self.close_connection = True
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, *_):
+        pass
+
+
+def serve(port=0, host="0.0.0.0"):
+    """In the background; the port."""
+    import threading
+    server = Server((host, port), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server.server_address[1]
+
+
+if __name__ == "__main__":
+    print(json.dumps({"model": serve(int(sys.argv[1]) if len(sys.argv) > 1 else 0)}), flush=True)
+    sys.stdin.read()

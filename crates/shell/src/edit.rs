@@ -122,9 +122,9 @@ impl Editor {
     }
 
     /// Forgets the newest line that begins like this, and says which one that was.
-    pub fn hide(&mut self, beginning: &str) -> Option<String> {
+    pub fn hide(&mut self, is: impl Fn(&str) -> bool) -> Option<String> {
         self.older = None;
-        self.history.iter().rposition(|h| h.starts_with(beginning)).map(|i| self.history.remove(i))
+        self.history.iter().rposition(|h| is(h)).map(|i| self.history.remove(i))
     }
 
     /// Lines from an earlier time, oldest first.

@@ -142,8 +142,16 @@ pub struct Port {
     pub enough: Option<usize>,
     /// Nobody wants to know the lines from before any more.
     pub forgets: bool,
-    /// The line that runs had a secret in it: no history has it.
-    pub hides: bool,
+    /// The line that runs had a secret in it: no history has one like this.
+    pub hides: Option<fn(&str) -> bool>,
+    /// Escape is for the command, `true`: somebody has pressed it.
+    pub escape: Option<bool>,
+    /// Commands that Stan has for the line.
+    pub offers: Vec<String>,
+    /// The line before this one that wasn't for him, what it said, and where that was.
+    pub last: Option<(String, String, String)>,
+    /// What came for a line from elsewhere.
+    pub piped: crate::stan::Piped,
     pub line: Option<String>,
     ask: Option<Ask>,
     pub out: Vec<Out>,
@@ -515,6 +523,22 @@ impl Ctx {
         .await;
         let mut port = self.port.borrow_mut();
         (port.reading, port.over) = (false, None);
+        line
+    }
+
+    /// A line of somebody who may leave instead, with Escape or Ctrl+D: then there is none.
+    pub async fn ask_or_leave(&self) -> Option<String> {
+        {
+            let mut port = self.port.borrow_mut();
+            (port.reading, port.escape) = (true, Some(false));
+        }
+        let line = poll_fn(|_| {
+            let mut port = self.port.borrow_mut();
+            if port.escape == Some(true) { Ready(None) } else { port.line.take().map_or(Pending, |line| Ready(Some(line))) }
+        })
+        .await;
+        let mut port = self.port.borrow_mut();
+        (port.reading, port.escape) = (false, None);
         line
     }
 

@@ -118,6 +118,12 @@ impl Command {
         self.rows().map(|r| r.0.trim_start_matches('!')).find(|r| r.split(' ').filter(is_name).any(|n| n == typed)).map(|r| !r.split(' ').all(|w| is_name(&w)))
     }
 
+    /// Whether with this option nobody is asked any more before something is gone.
+    pub fn is_rash(&self, flag: char) -> bool {
+        let name = format!("-{flag}");
+        self.rows().any(|(names, what)| names.split(' ').any(|n| n == name) && (what.contains("without asking") || what.starts_with("asks nothing")))
+    }
+
     /// Whether somebody wants to know how it is used: `--help` where an option may stand, or `-h` alone if that is none of its own.
     fn is_asked(&self, words: &[Word]) -> bool {
         if self.is(RAW) {
@@ -198,6 +204,7 @@ const SYNONYMS: &[(&str, &str)] = &[("egrep", "grep -E"), ("fgrep", "grep -F"), 
 /// What other systems call it, where both do the same: it just runs, if there is no script with this name.
 const SAME: &[(&str, &str)] = &[
     ("dir catalog", "ls"),
+    ("stan", "ask"),
     ("ll", "ls -l"),
     ("chdir", "cd"),
     ("more view", "less"),
@@ -235,6 +242,7 @@ const SAME: &[(&str, &str)] = &[
 
 /// What others call it where it isn't quite the same: nobody is surprised by what it does here.
 pub const NEARLY: &[(&str, &str)] = &[
+    ("ai chat assistant copilot chatgpt llm ollama gpt", "ask"),
     ("nmcli nmtui iwconfig iwlist iwctl wlan", "wifi"),
     ("netplan", "ip"),
     ("smbclient cifs samba smb nas net", "mount"),
@@ -458,6 +466,10 @@ const NETWORK: &[Command] = &[
     row("wifi", "wifi [on|off|scan|join [name]|remove name]", "the network without a cable").words("on off scan join remove").how(NO_FILES)
         .examples("wifi scan\nwifi join Lighthouse")
         .more(&["scan shows the networks around: how strong, how they are closed, and their names. join goes to one and asks for its password, which isn't shown; without a name it asks which one. From then on Flyback goes there by itself as long as wifi is on.", "wifi shows in which network it is and which ones it knows, the last one first. remove forgets one, with its password. off switches the radio off, as it is from the start.", "The cable goes first as long as it is plugged in. ip shows the address, with either.", "Networks with WPA2 work, and open ones, which anybody can listen to. Those with WPA3 alone don't, nor those where each person has an account.", "The radio's chip wants three files of its maker in /system/firmware, which Flyback's image has and updates don't bring (docs/network.md says where they are): cyfmac43455-sdio-minimal.bin, brcmfmac43455-sdio.txt and cyfmac43455-sdio.clm_blob.", "Names and passwords are on the card in /system/wifi, which the shell doesn't show."]),
+    row("ask", "ask [question] | new|why|on|off | setup [address|model|key]", "asks Stan, who knows Flyback and repairs TV sets").how(FRONT | NO_FILES).words("new why on off setup")
+        .options("-l  which models the computer has that finds his words")
+        .examples("ask how do I copy a disk\nask why")
+        .more(&["ask with a question gets one answer, ask alone is a talk: Escape leaves it, Escape or Ctrl+C also stops an answer. He remembers what was said, until ask new.", "ask why asks him about the last command and what it said.", "He does nothing himself. Commands that he names come into the line when he is done, one after the other: Enter runs them, Escape takes them away.", "A language model finds his words, on a computer at home that speaks OpenAI's interface (llama.cpp, Ollama, vLLM). ask setup asks for its address, a key and the model. It gets the question, the talk, the last command for ask why, and the names of sticks, drives and apps.", "ask setup address 192.168.1.20:8000, ask setup model and ask setup key change one of them. The key is typed or pasted and isn't shown; cat key.txt | ask setup key takes it from a file. ask off sends him home.", "The talk is in /home/.stan. Address and key are in /system/stan, which the shell doesn't show. Only a computer at home is asked, as nothing on the way is secret."]),
     row("ssh", "ssh [-p port] user@name [command] | pair|on|off|remove n|hosts|key", "go to a computer, or let PCs in").how(FRONT).words("pair on off remove hosts key")
         .options("-p port  if it isn't 22\n-l user  the same as user@\n-t kind  letters and keys: ansi, petscii, amiga or xterm\n-c columns  20 to 132\n-e  shows what is typed, if the other side doesn't")
         .examples("ssh kim@pc\nssh kim@pc df -h")

@@ -1,0 +1,455 @@
+//! `ask`, the shell's side: which computer answers for Stan, and what he may know. The talk itself is in Flyback's own program (`ask`), which never sees the key.
+
+use crate::{
+    Shell,
+    commands::{is_seen, say, say_all},
+    errand::{here, talk::About},
+    net,
+    parse::{self, Word},
+    path,
+    share::NET,
+    streams::Input,
+    table::{Flags, how_to},
+    text,
+    work::{Ctx, Out, Res, pause},
+};
+use alloc::{format, string::{String, ToString}, vec::Vec};
+use flyback_home::{Ink, Kind, Part, SocketAddrV4, Stan, Transcript, is_outside, places, stan::{is_key, is_model}};
+use flyback_web::Url;
+
+const COMMAND: &str = "ask";
+/// Below an error.
+pub const HINT: &str = "ask why tells you more";
+/// Of what a command said: the end of it counts.
+const SAID: usize = 8000;
+const NAMES: usize = 40;
+/// So many models can be chosen from with a button.
+const BUTTONS: usize = 7;
+/// So long the one who pipes a key may take.
+const PIPED_US: u64 = 20_000_000;
+/// What is pasted comes at once.
+const PASTED_US: u64 = 500_000;
+/// Letters that come from there until a line is whole.
+const MOST_PIPED: usize = 4096;
+
+/// What a line from elsewhere gets besides its words.
+#[derive(Default)]
+pub struct Piped {
+    bytes: Vec<u8>,
+    over: bool,
+}
+
+/// Words that mean something else than a question if they stand there alone.
+const ALONE: [&str; 5] = ["new", "why", "on", "off", "setup"];
+const PARTS: [&str; 3] = ["address", "model", "key"];
+
+fn is_ask(word: &str) -> bool {
+    path::same(word, COMMAND) || path::same(word, "stan")
+}
+
+/// A line with a key in it, that nobody should find in the history.
+fn has_key(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().take(4).collect();
+    matches!(words[..], [ask, "setup", "key", _] if is_ask(ask))
+}
+
+/// Whether this line is for him.
+pub fn is_his(line: &str) -> bool {
+    is_ask(line.split_whitespace().next().unwrap_or_default())
+}
+
+/// What is typed behind `ask` is a question as it stands: an apostrophe doesn't wait for another one, and `?` is no pattern. Whoever wants the answer in a file puts the
+/// question in quotes.
+pub fn as_typed(line: &str) -> Option<String> {
+    let (first, rest) = line.trim_start().split_once(char::is_whitespace)?;
+    let rest = rest.trim();
+    let mut words = rest.split_whitespace();
+    let (one, two) = (words.next()?, words.next());
+    let goes_on = |w: Option<&str>| w.is_none_or(|w| w.starts_with(['|', '>', '<', '&', ';', '#']));
+    let is_word = ALONE.contains(&one) && goes_on(two) || one == "setup" && two.is_some_and(|t| PARTS.contains(&t));
+    let is_his = is_ask(first) && !is_word && !rest.starts_with(['"', '\'', '-', '|', '>', '<', '&', ';', '#']);
+    is_his.then(|| format!("{COMMAND} {}", parse::quote(rest, false)))
+}
+
+pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Input>) -> Res<Input> {
+    let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+    match texts[..] {
+        ["setup", ref rest @ ..] if rest.first().is_none_or(|p| PARTS.contains(p)) => return setup(ctx, rest, input).await,
+        ["on" | "off"] => {
+            let off = texts[0] == "off";
+            let has_address = ctx.now(move |w| {
+                let stan = &mut w.door().stan;
+                (stan.changed, stan.off) = (stan.changed || stan.off != off, off);
+                !stan.address.is_empty()
+            });
+            let words = match (has_address.await, off) {
+                (false, false) => NOBODY,
+                (_, true) => "Stan has gone home. ask on fetches him",
+                (true, false) => "Stan is back. ask how do I ... asks him",
+            };
+            return Ok(say(words));
+        }
+        _ => (),
+    }
+    let stan = stan(ctx).await;
+    if stan.address.is_empty() {
+        return Err(format!("ask: {NOBODY}"));
+    }
+    if stan.off {
+        return Err("ask: Stan has gone home. ask on fetches him".into());
+    }
+    if texts.is_empty() && !is_seen(ctx) {
+        return Err(format!("ask: what? {}", how_to(COMMAND)));
+    }
+    here::run(ctx, COMMAND, flags, words, None).await
+}
+
+const NOBODY: &str = "nobody answers for Stan yet. ask setup leads him to a computer at home that has a language model";
+
+async fn stan(ctx: &Ctx) -> Stan {
+    ctx.now(|w| w.door().stan.clone()).await
+}
+
+/// As a person knows that computer.
+pub fn place(address: &str) -> String {
+    Url::parse(address).map_or_else(|_| address.into(), |u| u.place())
+}
+
+/// What he may know of this device: nothing that is anybody's secret.
+pub async fn about(ctx: &Ctx) -> About {
+    let stan = stan(ctx).await;
+    let (codename, settings, game) = ctx.now(|w| {
+        let settings = w.settings().iter().map(|s| s.to_string()).collect();
+        let game = w.guest().map(|g| flyback_classic::text::clean(&g.title).chars().take(80).collect());
+        (w.make().codename, settings, game)
+    }).await;
+    let names = async |folder: &str, kind: fn(&flyback_home::Entry) -> Option<String>| -> Vec<String> {
+        pause().await;
+        ctx.list(folder).await.unwrap_or_default().iter().filter_map(kind).filter(|n| flyback_classic::text::clean(n) == *n).take(NAMES).collect()
+    };
+    let folder = |e: &flyback_home::Entry| (e.kind == Kind::Folder).then(|| e.name.clone());
+    let stem = |e: &flyback_home::Entry| e.name.rsplit_once('.').filter(|(_, end)| path::same(end, "app") || path::same(end, "sh")).map(|(stem, _)| stem.to_lowercase());
+    let mut programs = names("/apps", stem).await;
+    programs.extend(names(places::BIN, stem).await);
+    About {
+        place: place(&stan.address),
+        model: stan.model,
+        version: format!("Flyback {} {codename}", env!("CARGO_PKG_VERSION")).trim().into(),
+        folder: ctx.folder.clone(),
+        tops: names("/", folder).await,
+        sticks: names("/usb", folder).await,
+        shares: names(NET, folder).await,
+        programs,
+        settings,
+        game,
+        last: ctx.port.borrow().last.clone(),
+    }
+}
+
+/// Somebody has to be there who can answer.
+fn needs_person(ctx: &Ctx, what: &str) -> Res<()> {
+    if is_seen(ctx) && !ctx.sure { Ok(()) } else { Err(format!("ask setup: {what}")) }
+}
+
+async fn setup(ctx: &Ctx, words: &[&str], input: Option<Input>) -> Res<Input> {
+    let now = stan(ctx).await;
+    match words {
+        [] => {
+            needs_person(ctx, "address, model and key are asked for at the prompt. ask setup address ADDRESS sets one of them")?;
+            let to = ask_address(ctx, &now).await?;
+            lead(ctx, &to).await?;
+            if let Some(key) = typed_key(ctx, &to, true).await? {
+                keep_key(ctx, key).await;
+            }
+            let mut said = Vec::from([choose(ctx).await?]);
+            said.push("Stan is there. ask how do I ... asks him, ask alone is a talk".into());
+            Ok(say_all(said))
+        }
+        ["address"] => {
+            needs_person(ctx, "address which? Like ask setup address 192.168.1.20:8000")?;
+            let to = ask_address(ctx, &now).await?;
+            lead(ctx, &to).await.map(say)
+        }
+        ["address", to] => {
+            let to = whole(to)?;
+            lead(ctx, &to).await.map(say)
+        }
+        ["model"] => {
+            if now.address.is_empty() {
+                return Err("ask setup: the address comes first: ask setup address".into());
+            }
+            choose(ctx).await.map(say)
+        }
+        ["model", name @ ..] => {
+            let name = name.join(" ");
+            if !is_model(&name) {
+                return Err("ask setup: no model is called like this".into());
+            }
+            keep_model(ctx, name.clone()).await;
+            Ok(say(format!("The model is {name}")))
+        }
+        ["key"] => {
+            if now.address.is_empty() {
+                return Err("ask setup: the address comes first: ask setup address. A key is only kept for the computer that it is for".into());
+            }
+            let key = match input {
+                Some(input) => piped(input).await?,
+                None if ctx.elsewhere => from_elsewhere(ctx).await?,
+                None => {
+                    needs_person(ctx, "the key is typed at the prompt, or comes through a pipe")?;
+                    typed_key(ctx, &now.address, false).await?.unwrap_or_default()
+                }
+            };
+            let words = if key.is_empty() { format!("No key for {} any more", place(&now.address)) } else { format!("The key for {} is kept. Nobody gets to see it here", place(&now.address)) };
+            keep_key(ctx, key).await;
+            Ok(say(words))
+        }
+        // Then it would stand in the history.
+        ["key", ..] => {
+            ctx.port.borrow_mut().hides = Some(has_key);
+            Err("ask setup: ask setup key is enough, it asks for the key. This line isn't kept in the history".into())
+        }
+        _ => Err(format!("ask setup: {}", how_to(COMMAND))),
+    }
+}
+
+/// As it is kept: with the folder in which such servers have it.
+fn whole(typed: &str) -> Res<String> {
+    let says = |why: &str| format!("ask setup: {typed}: {why}");
+    let url = Url::parse(typed).map_err(says)?;
+    if url.secure {
+        return Err(says("only http for now, to a computer at home. https would want a certificate that Flyback can know"));
+    }
+    let path = url.path.split('?').next().unwrap_or_default().trim_end_matches('/');
+    let path = ["/chat/completions", "/models"].iter().find_map(|p| path.strip_suffix(p)).unwrap_or(path);
+    Ok(format!("http://{}{}", url.place(), if path.is_empty() { "/v1" } else { path }))
+}
+
+async fn ask_address(ctx: &Ctx, now: &Stan) -> Res<String> {
+    let line = |words: String| ctx.out(Out::Lines([text::line(Ink::Normal, words)].into()));
+    line("Which computer at home has the language model? It has to speak OpenAI's interface, as llama.cpp, Ollama and vLLM do.".into());
+    let old = if now.address.is_empty() { String::new() } else { format!(" Enter alone: {}", now.address) };
+    line(format!("Its address, like 192.168.1.20:8000, then Enter.{old}"));
+    let typed = ctx.ask_line().await;
+    match typed.trim() {
+        "" if now.address.is_empty() => Err("ask setup: nothing has changed".into()),
+        "" => Ok(now.address.clone()),
+        typed => whole(typed),
+    }
+}
+
+/// Where a question may go: the address is looked up each time, as a name may lead somewhere else tomorrow.
+pub async fn resolve(ctx: &Ctx, address: &str) -> Res<(Url, SocketAddrV4)> {
+    let url = Url::parse(address).map_err(|why| format!("{address}: {why}"))?;
+    let ip = net::find(ctx, &url.host).await.map_err(|why| if why.starts_with(&url.host) { why } else { format!("{}: {why}", url.host) })?;
+    let link = ctx.now(|w| w.net().link_now()).await;
+    if is_outside(ip, link.as_ref()) {
+        return Err(format!("{} is out there in the internet. Stan only speaks with a computer at home: on the way there everybody could read the key and the talk. ask setup leads to another one", url.host));
+    }
+    let to = SocketAddrV4::new(ip, url.port);
+    Ok((url, to))
+}
+
+/// The line for a question, and its first words, which nobody else gets to see.
+pub async fn call(ctx: &Ctx, models: bool) -> Res<(SocketAddrV4, Vec<u8>)> {
+    let Stan { address, key, .. } = stan(ctx).await;
+    if address.is_empty() {
+        return Err(NOBODY.into());
+    }
+    let (url, to) = resolve(ctx, &address).await?;
+    let (what, path, more) = if models { ("GET", "/models", "") } else { ("POST", "/chat/completions", "Content-Type: application/json\r\nAccept: text/event-stream\r\n") };
+    let key = if key.is_empty() { key } else { format!("Authorization: Bearer {key}\r\n") };
+    Ok((to, format!("{what} {}{path} HTTP/1.1\r\nHost: {}\r\n{key}{more}User-Agent: flyback\r\nConnection: close\r\n", url.path, url.place()).into_bytes()))
+}
+
+async fn lead(ctx: &Ctx, to: &str) -> Res<String> {
+    resolve(ctx, to).await.map_err(|why| format!("ask setup: {why}"))?;
+    let (address, place) = (String::from(to), place(to));
+    let has_key = ctx.now(move |w| {
+        let stan = &mut w.door().stan;
+        stan.lead_to(address.clone());
+        !stan.key.is_empty()
+    }).await;
+    Ok(format!("Stan asks {place} from now on. {}", if has_key { "The key stays" } else { "ask setup key takes a key, if it wants one" }))
+}
+
+async fn keep_model(ctx: &Ctx, name: String) {
+    ctx.now(move |w| {
+        let stan = &mut w.door().stan;
+        (stan.model, stan.changed) = (name.clone(), true);
+    }).await;
+}
+
+async fn keep_key(ctx: &Ctx, key: String) {
+    ctx.now(move |w| {
+        let stan = &mut w.door().stan;
+        (stan.key, stan.changed) = (key.clone(), true);
+    }).await;
+}
+
+/// One of those that the server has. Without somebody to ask they are only told.
+async fn choose(ctx: &Ctx) -> Res<String> {
+    let mut all = here::run(ctx, COMMAND, [('l', String::new())].into(), Vec::new(), None).await?;
+    let mut names: Vec<String> = Vec::new();
+    while let Some(some) = all.next().await? {
+        names.extend(text::decode(&some.bytes()).lines().filter(|n| is_model(n)).map(String::from));
+    }
+    let chosen = match &names[..] {
+        [] => return Err("ask setup: it doesn't say which models it has. ask setup model NAME sets one".into()),
+        [one] => one.clone(),
+        _ if !is_seen(ctx) || ctx.sure => return Ok(names.join("\n")),
+        _ => {
+            let mut buttons: Vec<&str> = names.iter().take(BUTTONS).map(String::as_str).collect();
+            buttons.push("Whichever is first");
+            let more = if names.len() > BUTTONS { format!(" It has {} more: ask setup model NAME takes any.", names.len() - BUTTONS) } else { String::new() };
+            let at = ctx.ask(format!("Which model?{more}"), &buttons).await;
+            if at + 1 == buttons.len() { String::new() } else { names[at].clone() }
+        }
+    };
+    let said = if chosen.is_empty() { "The model is whichever it has first".into() } else { format!("The model is {chosen}") };
+    keep_model(ctx, chosen).await;
+    Ok(said)
+}
+
+const BAD_KEY: &str = "ask setup: that is no key: it is one word of letters, digits and signs. The one before stays";
+
+fn as_key(line: &str) -> Res<String> {
+    let key = line.trim();
+    if is_key(key) { Ok(key.into()) } else { Err(BAD_KEY.into()) }
+}
+
+/// Hidden, also if it is pasted. Lines with nothing in them come along then, and aren't the answer. `may_be_none`: unless nothing follows.
+async fn typed_key(ctx: &Ctx, address: &str, may_be_none: bool) -> Res<Option<String>> {
+    let none = if may_be_none { " Enter alone: it wants none, or the one that is kept" } else { "" };
+    ctx.out(Out::Lines([text::line(Ink::Normal, format!("The key for {}, typed or pasted, then Enter. It isn't shown.{none}", place(address)))].into()));
+    let mut line = ctx.ask_secret().await;
+    while line.trim().is_empty() {
+        line = if may_be_none {
+            let until = ctx.port.borrow().now + PASTED_US;
+            ctx.port.borrow_mut().secret = true;
+            let more = ctx.ask_until(until).await;
+            ctx.port.borrow_mut().secret = false;
+            let Some(more) = more else { return Ok(None) };
+            more
+        } else {
+            ctx.ask_secret().await
+        };
+    }
+    as_key(&line).map(Some)
+}
+
+/// `cat key | ask setup key`. An empty one takes the old one away.
+async fn piped(mut input: Input) -> Res<String> {
+    let mut all = Vec::new();
+    while let Some(some) = input.next().await? {
+        all.extend(some.bytes());
+        if all.len() > MOST_PIPED {
+            return Err(BAD_KEY.into());
+        }
+    }
+    only_line(&all)
+}
+
+fn only_line(all: &[u8]) -> Res<String> {
+    let text = text::decode(all);
+    let mut lines = text.split(['\n', '\r']).map(str::trim).filter(|l| !l.is_empty());
+    match (lines.next(), lines.next()) {
+        (None, _) => Ok(String::new()),
+        (Some(one), None) => as_key(one),
+        _ => Err(BAD_KEY.into()),
+    }
+}
+
+/// `ssh ADDRESS 'ask setup key' < file`
+async fn from_elsewhere(ctx: &Ctx) -> Res<String> {
+    let until = ctx.port.borrow().now + PIPED_US;
+    loop {
+        {
+            let port = ctx.port.borrow();
+            let Piped { bytes, over } = &port.piped;
+            let is_whole = || bytes.iter().position(|b| matches!(b, b'\n' | b'\r')).is_some_and(|at| !bytes[..at].trim_ascii().is_empty());
+            if *over || is_whole() || bytes.len() > MOST_PIPED {
+                let key = only_line(bytes)?;
+                // Whoever forgot the file doesn't mean that the key is to go.
+                return if key.is_empty() { Err("ask setup: no key came. ssh ADDRESS 'ask setup key' < FILE sends the one in a file".into()) } else { Ok(key) };
+            }
+            if port.now > until {
+                return Err("ask setup: no key came. ssh ADDRESS 'ask setup key' < FILE sends the one in a file".into());
+            }
+        }
+        pause().await;
+    }
+}
+
+/// The last line before this one that wasn't for him, what it said, and where that was.
+pub fn last(t: &Transcript) -> Option<(String, String, String)> {
+    let block = t.blocks.iter().rev().find(|b| b.typed.as_ref().is_some_and(|l| !is_his(l)))?;
+    let mut said = String::new();
+    for part in &block.parts {
+        match part {
+            Part::Text(lines) => lines.iter().map(text::flat).filter(|l| l != HINT).for_each(|l| said += &(l + "\n")),
+            Part::Items(items) => items.iter().take(200).for_each(|i| said += &format!("{}\n", i.name)),
+            _ => (),
+        }
+    }
+    let from = said.ceil_char_boundary(said.len().saturating_sub(SAID));
+    Some((block.typed.clone()?, said[from..].into(), block.folder.clone()))
+}
+
+impl Shell {
+    /// What came for the line of `exec`, and whether that was all.
+    pub fn exec_input(&mut self, bytes: &[u8], over: bool) {
+        let piped = &mut self.port.borrow_mut().piped;
+        let room = (MOST_PIPED + 1).saturating_sub(piped.bytes.len());
+        piped.bytes.extend(&bytes[..bytes.len().min(room)]);
+        piped.over |= over;
+    }
+
+    /// The commands that he offered stand in the line one after the other: the next one once the one before went well.
+    pub(crate) fn offers_next(&mut self, went_well: bool) {
+        let new = core::mem::take(&mut self.port.borrow_mut().offers);
+        if !new.is_empty() {
+            self.offered = new.into();
+        } else if !core::mem::take(&mut self.ran_offered) {
+            return;
+        } else if !went_well {
+            self.offered.clear();
+        }
+        if self.editor.is_empty() && let Some(line) = self.offered.pop_front() {
+            self.editor.show(&line);
+            self.offering = line.split(' ').next().map(String::from);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_as_it_is_typed() {
+        for (line, is) in [
+            ("ask what's on the card?", Some("ask \"what's on the card?\"")), ("ASK  a * b; c", Some("ask \"a * b; c\"")), ("ask why does it hum", Some("ask \"why does it hum\"")), ("ask \"a b\" > x", None), ("ask why", None), ("ask why | less", None),
+            ("ask new", None), ("ask", None), ("ask setup", None), ("ask setup key", None), ("ask setup address nas:8000", None), ("ask setup of the sound", Some("ask \"setup of the sound\"")), ("ask -h", None), ("asks me", None), ("echo ask me", None), ("ask df", Some("ask df")),
+        ] {
+            assert_eq!(as_typed(line).as_deref(), is, "{line}");
+        }
+    }
+
+    #[test]
+    fn addresses() {
+        for (typed, is) in [
+            ("192.168.1.20:8000", "http://192.168.1.20:8000/v1"), ("http://nas/", "http://nas/v1"), ("http://nas:11434/v1/", "http://nas:11434/v1"), ("http://nas/llm/v1/chat/completions", "http://nas/llm/v1"), ("nas/v1/models?x", "http://nas/v1"),
+        ] {
+            assert_eq!(whole(typed).as_deref(), Ok(is), "{typed}");
+        }
+        assert!(whole("https://nas").is_err_and(|w| w.contains("only http")) && whole("a b").is_err() && whole("").is_err());
+    }
+
+    #[test]
+    fn a_key_out_of_a_file() {
+        for (file, is) in [("abc\n", Some("abc")), ("  abc  \r\n\n", Some("abc")), ("abc", Some("abc")), ("", Some("")), ("\n", Some("")), ("a b\n", None), ("a\nb\n", None), ("ä", None)] {
+            assert_eq!(only_line(file.as_bytes()).ok().as_deref(), is, "{file:?}");
+        }
+    }
+}

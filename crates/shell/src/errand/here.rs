@@ -1,7 +1,7 @@
 //! The shell's side of a command in Flyback's own program: fetches the file, looks whether it is ours, and does what it asks for.
 
 use super::{
-    FILE, Favour, STORY, VERSION,
+    FILE, Favour, STORY, TO_MODELS, TO_TALK, VERSION,
     leave::{Deed, Leave, Made},
     pack::{Pack, Raw},
     talk::{Ask, BUTTON, BUTTONS, Did, Hear, Job, NAMES, PIECE, QUESTION, Reply, Say, State, Step, TELLS, Tell},
@@ -62,6 +62,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
         },
     };
     let (zone, now) = ctx.now(|w| (w.zone(), w.now())).await;
+    let about = if command == "ask" { Some(crate::stan::about(ctx).await) } else { None };
     let job = Job {
         command: command.into(),
         flags,
@@ -75,6 +76,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
         input: input.as_mut().map(|i| i.seek(0)),
         reads: ctx.port.borrow().reads.clone(),
         zone,
+        about,
     };
     let begin = Begin { words: [command.into()].into(), values: Vec::new(), folder: "/".into(), person: [false; 3], size: (80, 25), now, seed: [0; 32] };
     let id = ctx.world(move |w| w.start_tool(&file, &begin)).await.map_err(|why| {
@@ -84,7 +86,7 @@ pub(crate) async fn run(ctx: &Ctx, command: &'static str, flags: Vec<(char, Stri
         format!("{name}: {why}")
     })?;
     let mut errand = Errand {
-        held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed,
+        held: Running(id, ctx.clone()), ctx: ctx.clone(), name, leave: Leave::new(command, &job), ways: Ways::new(command, &job), made: Rc::default(), looks: Looks::Else, cells: None, job: Some(job), state: State::default(), lines: Vec::new(), heads: Vec::new(), input: Rc::new(RefCell::new(input)), rest: Rc::default(), going: None, came: None, waits: false, said: Vec::new(), open: false, rescue: String::new(), over: false, time: now, handed,
     };
     match errand.step().await? {
         Step::Began(begun) => {
@@ -197,6 +199,8 @@ struct Errand {
     state: State,
     /// Into the network. They are closed with it.
     lines: Vec<Wire>,
+    /// What the shell itself still has to say there first.
+    heads: Vec<(LineId, Vec<u8>)>,
     input: Rc<RefCell<Option<Input>>>,
     /// Of what came through the pipe at once and was too much.
     rest: Rc<RefCell<Option<Vec<u8>>>>,
@@ -232,6 +236,9 @@ impl Drop for Errand {
         }
         if self.state.reading {
             (port.reading, port.secret) = (false, false);
+        }
+        if self.state.escape {
+            port.escape = None;
         }
     }
 }
@@ -320,7 +327,7 @@ impl Errand {
             }
             let is_new = {
                 let port = port.borrow();
-                port.now >= until || port.line.is_some() || port.answer.is_some() || port.call.as_ref().is_some_and(Call::has_some)
+                port.now >= until || port.line.is_some() || port.answer.is_some() || port.escape == Some(true) || port.call.as_ref().is_some_and(Call::has_some)
             };
             if is_new || self.came.is_some() { Ready(()) } else { Pending }
         }).await;
@@ -365,6 +372,8 @@ impl Errand {
             }));
         hear.answer = port.answer.take();
         hear.line = port.line.take();
+        hear.escape = port.escape == Some(true);
+        port.escape = port.escape.map(|_| false);
         for did in &hear.did {
             if let Did::Key(key, held) = did {
                 self.ways.typed(*key, *held);
@@ -397,6 +406,9 @@ impl Errand {
             let new = &self.state;
             if new.reading != old.reading {
                 port.reading = new.reading;
+            }
+            if new.escape != old.escape {
+                port.escape = new.escape.then_some(false);
             }
             (port.secret, port.awake, port.failure) = (new.secret, new.awake, new.failure);
             if new.call != old.call {
@@ -475,6 +487,7 @@ impl Errand {
             Ask::Link => Reply::Link(ctx.now(|w| w.net().link()).await),
             Ask::Open(_) if self.lines.len() >= MOST_LINES => Reply::Line(Err(Fault::Other("too many lines".into()))),
             Ask::Open(way) if !self.leave.way(&way) => return Err(self.nonsense()),
+            Ask::Open(Way::Tcp(to @ (TO_TALK | TO_MODELS))) => Reply::Line(self.calls_stan(to == TO_MODELS).await.map_err(Fault::Other)),
             Ask::Open(way) if !self.may_call(&way).await => Reply::Line(Err(Fault::Other(format!("{} into the network at home. If you want to go there, type it", self.leader())))),
             Ask::Open(way) => Reply::Line(match Wire::open(&ctx, way).await {
                 Ok(line) => {
@@ -490,7 +503,15 @@ impl Errand {
             }
             Ask::Turn { line, out, most } => {
                 let line = self.line(line)?;
-                let ((sent, news, stage), link) = ctx.now(move |w| (w.net().turn(line, &out.0, most.min(SOME)), w.net().link())).await;
+                let mut head = self.heads.iter().position(|h| h.0 == line).map_or(Vec::new(), |at| self.heads.swap_remove(at).1);
+                let first = head.len();
+                let all = if first == 0 { out.0 } else { [&head[..], &out.0].concat() };
+                let ((gone, news, stage), link) = ctx.now(move |w| (w.net().turn(line, &all, most.min(SOME)), w.net().link())).await;
+                let sent = gone.saturating_sub(first);
+                if gone < first {
+                    head.drain(..gone);
+                    self.heads.push((line, head));
+                }
                 for news in &news {
                     if let Line::Packet { from, data, .. } = news {
                         self.ways.heard(*from, data, link.as_ref());
@@ -513,6 +534,7 @@ impl Errand {
             Ask::Close(line) => {
                 let line = self.line(line)?;
                 self.lines.retain(|l| l.id() != line);
+                self.heads.retain(|h| h.0 != line);
                 Reply::Done(Ok(()))
             }
             Ask::Favour(what) if !self.leave.favour(&what) => return Err(self.nonsense()),
@@ -553,6 +575,16 @@ impl Errand {
 
     async fn link(&self) -> Option<Link> {
         self.ctx.now(|w| w.net().link_now()).await
+    }
+
+    /// To the computer that finds the words for Stan. The program hears neither the address nor the key.
+    async fn calls_stan(&mut self, models: bool) -> Res<u32> {
+        let (to, head) = crate::stan::call(&self.ctx, models).await?;
+        let line = Wire::open(&self.ctx, Way::Tcp(to)).await?;
+        let id = line.id();
+        self.heads.push((id, head));
+        self.lines.push(line);
+        Ok(id.0)
     }
 
     async fn may_call(&mut self, way: &Way) -> bool {
@@ -813,6 +845,12 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
             // From here on this only goes on once the picture isn't in front any more.
             pause().await;
             shown
+        }
+        Favour::Offer(lines) => {
+            if ctx.screen && !ctx.elsewhere {
+                ctx.port.borrow_mut().offers = lines;
+            }
+            Ok(())
         }
         // `Errand::at_once`.
         Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) => Ok(()),
