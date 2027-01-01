@@ -82,7 +82,7 @@ fn a_kept_password_that_is_wrong_can_be_replaced() {
     assert!(matches!(d.world.door.wifi.tune.take(), Some(Tune::Join(_))));
     d.world.door.wifi.why = Some(("Light House".into(), "it doesn't let us in".into()));
     d.settle();
-    assert!(d.last().contains("it doesn't let us in") && d.last().contains("wifi remove Light House"), "{}", d.last());
+    assert!(d.last().contains("it doesn't let us in") && d.last().contains("after wifi remove it asks"), "{}", d.last());
 }
 
 #[test]
@@ -115,11 +115,8 @@ fn on_tries_once_more_what_did_not_work() {
     for text in ["wifi on", "wifi scan"] {
         d.world.door.wifi.state = "needs a file from the maker of the radio's chip: x, see help wifi".into();
         line(&mut d, text, 20);
-        assert_eq!(d.world.values["wifi"].value, 0, "{text}");
-        // The radio has heard it.
-        d.world.door.wifi.state = String::new();
-        (0..20).for_each(|_| d.turn());
-        assert_eq!(d.world.values["wifi"].value, 1, "{text}");
+        // So the radio hears of it.
+        assert!(d.world.door.wifi.state.is_empty() && d.world.values["wifi"].value == 1, "{text}");
         for (key, down) in [(0xE0, true), (0x06, true), (0x06, false), (0xE0, false)] {
             d.shell.key(key, down);
         }

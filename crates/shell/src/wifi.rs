@@ -6,8 +6,6 @@ use flyback_home::{Tune, Wave, Wifi, wifi::{Kept, is_password}};
 
 /// The chip gets its firmware first.
 const START_US: u64 = 15_000_000;
-/// Until the radio has heard that it is off.
-const OFF_US: u64 = 1_000_000;
 const LOOK_US: u64 = 20_000_000;
 /// It may be at another network that it knows, and there are two more tries then.
 const JOIN_US: u64 = 40_000_000;
@@ -19,20 +17,16 @@ async fn air<T: 'static>(ctx: &Ctx, f: impl Fn(&mut Wifi) -> T + 'static) -> T {
     ctx.now(move |w| f(&mut w.door().wifi)).await
 }
 
+/// On: one that didn't work tries it once more, as the files that it wants may be there by now. It does so when nothing says any more why not.
 async fn set(ctx: &Ctx, on: bool) -> Res<()> {
-    ctx.now(move |w| w.set("wifi", on.into())).await.map_err(|f| format!("wifi: {f}"))
-}
-
-/// On. If it was already and didn't work it begins from the start: the files that it wants may be there by now.
-async fn anew(ctx: &Ctx) -> Res<()> {
-    if air(ctx, |w| !w.works && !is_starting(&w.state)).await {
-        set(ctx, false).await?;
-        let end = ctx.port.borrow().now + OFF_US;
-        while air(ctx, |w| !w.state.is_empty()).await && ctx.port.borrow().now < end {
-            pause().await;
+    let done = ctx.now(move |w| {
+        let wifi = &mut w.door().wifi;
+        if on && !wifi.works && !is_starting(&wifi.state) {
+            wifi.state.clear();
         }
-    }
-    set(ctx, true).await
+        w.set("wifi", on.into())
+    });
+    done.await.map_err(|f| format!("wifi: {f}"))
 }
 
 /// These two come before it works. Whatever else it says is why it doesn't.
@@ -43,7 +37,7 @@ fn is_starting(state: &str) -> bool {
 pub async fn wifi(ctx: &Ctx, words: &[&str]) -> Res<Vec<String>> {
     match words {
         [] => {}
-        ["on"] => anew(ctx).await?,
+        ["on"] => set(ctx, true).await?,
         ["off"] => {
             set(ctx, false).await?;
             return Ok(Vec::from(["Wi-Fi is off".into()]));
@@ -97,7 +91,7 @@ fn strength(dbm: i8) -> &'static str {
 
 /// On, and ready for a wish.
 async fn start(ctx: &Ctx) -> Res<()> {
-    anew(ctx).await?;
+    set(ctx, true).await?;
     ctx.status("the radio starts".into());
     let end = ctx.port.borrow().now + START_US;
     loop {
@@ -164,7 +158,7 @@ async fn join(ctx: &Ctx, name: String) -> Res<Vec<String>> {
             break;
         }
         if let Some((_, why)) = why.filter(|(of, _)| *of == name) {
-            let how = if is_kept && !to.password.is_empty() { format!(". It was the password that is kept: wifi remove {name} forgets it, and wifi join asks for the new one") } else { String::new() };
+            let how = if is_kept && !to.password.is_empty() { ". It was the password that is kept: after wifi remove it asks for a new one" } else { "" };
             return Err(format!("wifi: {name}: {why}{how}"));
         }
         if ctx.port.borrow().now > end {
