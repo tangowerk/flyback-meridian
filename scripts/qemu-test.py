@@ -8076,8 +8076,13 @@ def links(qmp_path, wait, port):
     says("the person said no")
     time.sleep(10)
     # Somebody presses on, as if the app were still there, and then goes back to it. The question is there when they come again.
+    # The question is deaf for 0.7 s, so this looks at the log alone: asking the guest takes longer where many tests run.
+    aside = lambda: wait.log().count("Reader stays open")
+    before, end = aside(), time.monotonic() + 30
     give("./load/Example.d64 x")
-    until("guest|", 'Ok("Some(Guest { title: \\"Reader\\", folder: \\"/reader\\", frozen: true')
+    while aside() == before:
+        assert time.monotonic() < end, "the app is still in front"
+        time.sleep(0.02)
     press("=28", "=28", "[e3", "=29", "]e3")
     until("guest|", 'Ok("Some(Guest { title: \\"Reader\\", folder: \\"/reader\\", frozen: false')
     ask("question|", 'Ok("none")')
