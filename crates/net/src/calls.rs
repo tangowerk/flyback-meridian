@@ -14,6 +14,7 @@ const OFTEN: usize = 60;
 const OFTEN_US: u64 = 60_000_000;
 /// Nobody took anything for so long, or said anything: the app has forgotten it.
 const FORGOTTEN_US: u64 = 60_000_000;
+const FAILED: &str = "failed: ";
 const NAME_US: u64 = 2_000_000;
 const NAME_TRIES: usize = 4;
 const DNS: u16 = 53;
@@ -29,6 +30,8 @@ pub struct Calls {
     gone: bool,
     /// For tests: all calls go there, whatever they name. Those with TLS want the certificate of this name there; without one they go without TLS.
     pub detour: Option<(SocketAddrV4, Option<String>)>,
+    /// For the log: how a call stands now, or why it is over. Never whom it is to.
+    pub notes: Vec<String>,
 }
 
 struct Call {
@@ -42,6 +45,8 @@ struct Call {
     step: Step,
     /// When the app last did something with it.
     used: u64,
+    /// What the log knows of it.
+    noted: &'static str,
     /// Came, but not taken yet.
     rest: Vec<u8>,
 }
@@ -89,7 +94,7 @@ impl Calls {
         }
         self.times.push(now);
         self.last += 1;
-        self.calls.push(Call { id: self.last, host: host.to_string(), port, secure, listed, step: Step::Asks(now), used: now, rest: Vec::new() });
+        self.calls.push(Call { id: self.last, host: host.to_string(), port, secure, listed, step: Step::Asks(now), used: now, noted: "", rest: Vec::new() });
         Ok(self.last)
     }
 
@@ -138,12 +143,19 @@ impl Calls {
     }
 
     pub fn hang_up(&mut self, net: &mut dyn Net, id: u32) {
-        self.calls.extract_if(.., |c| c.id == id).for_each(|c| c.close(net));
+        self.close(net, "hung up", |c| c.id == id);
+    }
+
+    fn close(&mut self, net: &mut dyn Net, why: &str, which: impl Fn(&Call) -> bool) {
+        for call in self.calls.extract_if(.., |c| which(c)) {
+            self.notes.push(format!("call {}: {why}", call.id));
+            call.close(net);
+        }
     }
 
     /// The app is gone, or another one is in front.
     pub fn end(&mut self, net: &mut dyn Net, door: &mut Door) {
-        self.calls.drain(..).for_each(|c| c.close(net));
+        self.close(net, "its app isn't in front any more", |_| true);
         door.passes.leave();
     }
 
@@ -155,16 +167,24 @@ impl Calls {
     /// Call in every turn, with the app in front.
     pub fn poll(&mut self, net: &mut dyn Net, door: &mut Door, app: &Caller, now: u64) {
         if door.passes.enter(app) {
-            self.calls.drain(..).for_each(|c| c.close(net));
+            self.close(net, "another app is in front", |_| true);
         }
         if core::mem::take(&mut self.gone) {
-            self.calls.drain(..).for_each(|c| c.close(net));
+            self.close(net, "its app went back to an older state", |_| true);
         }
-        self.calls.extract_if(.., |c| now > c.used + FORGOTTEN_US && !matches!(c.step, Step::Asks(_))).for_each(|c| c.close(net));
+        self.close(net, "its app has forgotten it", |c| now > c.used + FORGOTTEN_US && !matches!(c.step, Step::Asks(_)));
         self.ask_person(door, now);
         let detour = &self.detour;
         for call in &mut self.calls {
             call.poll(net, detour, now);
+            if call.noted == FAILED {
+                continue;
+            }
+            let (stands, why) = call.stands(net);
+            if stands != call.noted {
+                call.noted = stands;
+                self.notes.push(format!("call {}: {stands}{why}", call.id));
+            }
         }
     }
 
@@ -188,6 +208,22 @@ impl Call {
         if let Step::Line(line) | Step::Asked { line, .. } = self.step {
             net.close(line);
         }
+    }
+
+    /// For the log: a word for it, and what is to be said behind it the first time.
+    fn stands(&self, net: &mut dyn Net) -> (&'static str, String) {
+        let word = match &self.step {
+            Step::Asks(_) => "somebody is asked",
+            Step::Finds(_) | Step::Asked { .. } => "its name is looked up",
+            Step::Failed(why) => return (FAILED, why.clone()),
+            Step::Line(line) => match net.stage(*line) {
+                Stage::Opening => "opens",
+                Stage::Open(_) | Stage::Asks(_) => "open",
+                Stage::Ended(_) => "the other side has hung up",
+                Stage::Failed(why) => return (FAILED, why.to_string()),
+            },
+        };
+        (word, String::new())
     }
 
     fn fail(&mut self, why: impl Into<String>) {

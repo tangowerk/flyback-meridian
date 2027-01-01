@@ -267,3 +267,21 @@ fn only_a_list_leads_home() {
     assert_eq!(state(&mut net, "bbs.example", 23, false), Ok(Calling::Open));
     assert!(tos(&net).contains(&"93.184.216.34:23".to_string()));
 }
+
+#[test]
+fn the_log_says_why_a_call_is_over() {
+    let (mut net, mut door, mut calls) = (Fake { names: Some(vec![[93, 184, 216, 34]]), ..Fake::default() }, door(None), Calls::default());
+    calls.poll(&mut net, &mut door, &app("weather"), 0);
+    calls.call("far.example", 80, false, 0).unwrap();
+    calls.poll(&mut net, &mut door, &app("weather"), 1);
+    door.passes.told = Some(Some(true));
+    (0..4).for_each(|_| calls.poll(&mut net, &mut door, &app("weather"), S));
+    calls.poll(&mut net, &mut door, &app("weather"), 60 * S);
+    assert_eq!(net.open.len(), 1);
+    calls.poll(&mut net, &mut door, &app("weather"), 62 * S);
+    assert!(net.open.is_empty());
+    let notes = core::mem::take(&mut calls.notes);
+    assert_eq!((notes.first().map(|n| &n[..]), notes.last().map(|n| &n[..])), (Some("call 1: somebody is asked"), Some("call 1: its app has forgotten it")), "{notes:?}");
+    // Each only once, and nobody reads there whom it was to.
+    assert!(notes.iter().enumerate().all(|(i, n)| !notes[..i].contains(n) && !n.contains("example")), "{notes:?}");
+}

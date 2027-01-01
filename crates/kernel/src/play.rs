@@ -1000,6 +1000,8 @@ pub struct Play {
     pub keyboard: flyback_app::Layout,
     /// So often it has heard since its last picture that nothing has come.
     idle: u32,
+    /// Its next picture has waited a turn for its call.
+    lets: bool,
     /// What the overlay tells, as long as somebody looks.
     counts: Option<Box<tally::Counts>>,
     /// Words for this app, until it hears them.
@@ -1212,7 +1214,7 @@ impl Play {
             mode: None, frozen: false, song: song::Song::default(), frame: 0, copy: RefCell::new(None), asked: false, stored: Stored::default(), result: None, last: Lasts::default(), drives: Drives::default(), insert: None, screen: None, asking: None, notes: Vec::new(), notes_folder: NotesFolder::Unknown, noted: 0, crash: None, killed: None, ending: None,
             #[cfg(feature = "test-keys")]
             seen: lace::Seen::default(),
-            granted: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: flyback_app::Layout::German, idle: 0, counts: None, words: None, gifts: gifts::Gifts::default(),
+            granted: false, lets: false, questions: Vec::new(), spent: 0, paused: false, given: 0, silent: false, left: None, slow: Slow::default(), on_display: false, told: None, has_past: false, screens: 0, from_file: None, back: None, reading: None, calls: Calls::default(), keyboard: flyback_app::Layout::German, idle: 0, counts: None, words: None, gifts: gifts::Gifts::default(),
         }
     }
 
@@ -1535,6 +1537,13 @@ impl Play {
     fn yields(&mut self) -> bool {
         self.granted = core::mem::take(&mut self.asked) && !self.granted;
         self.granted
+    }
+
+    /// Before core 1 gets something for the game in front: whether its call goes first, which `network` answers at the end of this turn. For one turn only.
+    fn lets_call(&mut self) -> bool {
+        let waits = self.bench.as_ref().is_some_and(|b| b.told.is_none() && b.wish.as_ref().is_some_and(|w| w.is_call()));
+        self.lets = waits && !self.lets;
+        self.lets
     }
 
     /// The game in front, for its next piece of work. Core 1 must be free.
@@ -2267,6 +2276,7 @@ impl Play {
     /// The network for the app in front, with an answer at once. Call in every turn.
     pub fn network(&mut self, net: &mut dyn Net, door: &mut Door) {
         let now = time::micros();
+        self.calls.notes.drain(..).for_each(|n| println!("{n}"));
         if !self.runs() || self.frozen && !self.plays_on() {
             return self.calls.end(net, door);
         }
@@ -2810,7 +2820,8 @@ impl Play {
                     && !self.memory.is_urgent()
                     && self.bench.as_ref().is_some_and(|b| !self.is_drawn(b))
                     && cores::is_free()
-                    // If every picture is late, core 1 gets the next one at once: whoever asks would never have a turn.
+                    // If every picture is late, core 1 gets the next one at once: whoever asks would never have a turn, nor would the network.
+                    && !self.lets_call()
                     && !self.yields()
                     && let Some(mut bench) = self.bench.take()
                 {
