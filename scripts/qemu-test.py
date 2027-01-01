@@ -10627,11 +10627,11 @@ def test_newest():
         # Looked for where it lies: whoever asks mtools is too slow for half a second on a busy computer. After the first cut a part of it is new.
         with open(NEWEST_CARD, "rb", buffering=0) as image:
             at = [m.start() // 512 * 512 for m in re.finditer(rb"\nnumber (?:%d|%d)\n" % (n - 2, n), image.read())]
-            assert len(at) == 3 and at[2] - at[0] == 1024, at
+            assert len(at) == 4 and at[3] - at[0] == 3 * 512, at
             slowly(qmp_path)
             ask("set|volume|5", 'Ok("done")')
-            half = [n] * blocks + [n - 2] * (3 - blocks)
-            soon(lambda: numbers(os.pread(image.fileno(), 1536, at[0])) == half, f"never {blocks} blocks")
+            half = [n] * blocks + [n - 2] * (4 - blocks)
+            soon(lambda: numbers(os.pread(image.fileno(), 4 * 512, at[0])) == half, f"never {blocks} blocks")
 
     def cut_state(before, qmp_path, wait, port):
         """The power goes as soon as something of the newer state is written."""
@@ -10653,7 +10653,7 @@ def test_newest():
     boots("a third one", functools.partial(step, (50, "second"), ((None, "between"), (60, "third"))))
     # The list of states says the same of them.
     boots("the third one", functools.partial(step, (60, "third", "/c64/states/last"), ()))
-    for blocks in 1, 2:
+    for blocks in 1, 2, 3:
         boots(f"cut after {blocks} blocks of the settings", functools.partial(cut_settings, (60, "third"), blocks))
     boots("cut in a state", functools.partial(cut_state, (60, "third")))
     # The files that were cut are written next, and are whole again.
