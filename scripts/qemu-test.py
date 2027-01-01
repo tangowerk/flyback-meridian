@@ -9396,7 +9396,8 @@ def stan(me, model, again, qmp_path, wait, port):
         says(line, False)
     with tempfile.TemporaryDirectory() as folder:
         for name in ("/system/stan", "/system/stan.new", "//system/./STAN"):
-            assert me.copy(f"me:{name}", folder).returncode and not os.listdir(folder), name
+            # Some versions of scp leave an empty file.
+            assert me.copy(f"me:{name}", folder).returncode and not any(f.stat().st_size for f in pathlib.Path(folder).iterdir()), name
     # And nobody puts another address there, so that the key goes to it.
     says("echo x > /system/stan", False)
     assert decent in says("ask how full is my card?")
@@ -9405,7 +9406,7 @@ def stan(me, model, again, qmp_path, wait, port):
     there.type("clear\r")
     there.until(r"\A/\Z")
     # By hand: nothing of it is seen, and it counts.
-    says("ask setup key", data=b"another one")
+    says("ask setup key", data=b"another-one")
     assert "key" in says("ask hello", False)
     there.type("ask setup key\r")
     there.until(r"^The key for 10\.0\.2\.2.*:?")
@@ -9435,7 +9436,7 @@ def stan(me, model, again, qmp_path, wait, port):
     assert key[:12] not in there.raw.decode(errors="replace") and key[-12:] not in there.raw.decode(errors="replace")
     answered("turns|", "Ok")
     assert "in the middle" in says("ask broken", False)
-    assert "far too much" in says("ask huge", False)
+    assert (said := says("ask huge please")).count("more and more") > 20 and len(said) < 30_000, said
     hostile = says("ask hostile")
     assert "rm -rf" not in hostile and "\u202e" not in hostile, hostile
     # Nobody there, somebody else, and nobody with a model.

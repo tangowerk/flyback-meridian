@@ -79,8 +79,9 @@ impl Answer {
         let held = core::mem::take(&mut self.held);
         match self.whole {
             Some(true) => self.piece(&held, "message", out)?,
-            Some(false) => self.line(held.trim_ascii_end(), out)?,
-            None => (),
+            // Who has heard enough stops in the middle of a line.
+            Some(false) if !self.is_full() => self.line(held.trim_ascii_end(), out)?,
+            _ => (),
         }
         self.over(out);
         Ok(())
@@ -236,6 +237,14 @@ mod tests {
         assert!(read(&b": still here\n".repeat(1 << 20), 1 << 16).is_err());
         let (said, a) = read(says(&"word ".repeat(1000)).repeat(20).as_bytes(), 4096).unwrap();
         assert!(a.is_full() && said.len() < MOST_WORDS + 10);
+        let (mut a, mut said) = (Answer::default(), String::new());
+        for piece in says("more and more ").repeat(9000).as_bytes().chunks(97) {
+            a.feed(piece, &mut said).unwrap();
+            if a.is_full() {
+                break;
+            }
+        }
+        assert!(a.end(&mut said) == Ok(()) && a.is_full() && !a.held.starts_with(b"data"));
         // Any byte wrong.
         let body = [says("one"), says("<think>x</think>"), "data: [DONE]\n".into()].concat().into_bytes();
         for i in 0..body.len() {
