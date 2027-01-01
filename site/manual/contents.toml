@@ -1,4 +1,4 @@
-# The chapters in their order. One without a file in this folder isn't written yet and is only listed.
+# The chapters in their order. One without a file in this folder or a line in [docs] isn't written yet and is only listed.
 [[part]]
 name = "Start"
 chapters = ["Welcome", "What you need", "Getting started", "Your first evening"]
@@ -23,3 +23,23 @@ chapters = ["USB disks", "Copying files from a PC", "Network drives", "Wi-Fi", "
 [[part]]
 name = "Help"
 chapters = ["Updates", "Troubleshooting", "FAQ", "Security"]
+[[part]]
+name = "Make your own"
+chapters = ["Your first app", "App reference", "Building Flyback"]
+[[part]]
+name = "Reference"
+chapters = ["How exact it is", "POSIX", "Known limits", "Licences"]
+
+# Chapters that are made from a page of docs/, or from a part of one. Their text is only there.
+[docs]
+"App reference" = "apps.md"
+"Building Flyback" = "build.md"
+"How exact it is" = "games.md#how-exact-the-machines-are"
+"POSIX" = "posix.md"
+"Known limits" = "limits.md"
+"Licences" = "third-party.md"
+
+# Where a link between pages of docs/ goes in such a chapter if the manual says the same. Those to the pages above go there by themselves, all others to GitHub.
+[instead]
+"controller.md#which-ones-work" = "controllers#which-ones-work"
+"network.md#safety" = "security"

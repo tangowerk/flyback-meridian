@@ -18,7 +18,7 @@ This page says what is there, what isn't, and why. `crates/shell/tests/posix.rs`
 
 0 is a yes, 1 a no or something that didn't work, 2 a command that was used wrongly (and any error of `grep`, `diff`, `cmp`, `sort`, `test`, `ls`, `awk`, `sed`, `expr`, where 1 is an answer),
 126 a script for another language, 127 a name that nobody knows, 130 stopped by Ctrl+C, 142 `read -t` when nobody typed. If one of several files isn't there, the rest is done all the same, the error
-names it, and the code says so. A program that failed badly ends with 132 to 139, see [tools.md](tools.md#what-it-is). An error in the middle of a pipe is told, but only `set -o pipefail` counts it.
+names it, and the code says so. A program that failed badly ends with 132 to 139, see [programs of your own](tools.md#what-it-is). An error in the middle of a pipe is told, but only `set -o pipefail` counts it.
 
 ### Names of commands
 

@@ -3,7 +3,7 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'docs/pictures/**', 'crates/term/src/*.txt', 'crates/intro/src/font8x8.bin', '.github/workflows/site.yml']
+    paths: ['site/**', 'docs/*.md', 'docs/pictures/**', 'crates/term/src/*.txt', 'crates/intro/src/font8x8.bin', '.github/workflows/site.yml']
   workflow_dispatch:
 
 permissions:
