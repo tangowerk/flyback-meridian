@@ -542,12 +542,13 @@ impl Core {
         done
     }
 
-    /// What went wrong at this path after somebody was told that it was written. It is told once.
     /// Another file has this name now: what went wrong with the one before isn't told any more.
+    #[inline(never)]
     fn is_new(&self, key: &str) {
         self.broken.borrow_mut().retain(|b| b.0 != key);
     }
 
+    /// What went wrong at this path after somebody was told that it was written. It is told once.
     fn trouble(&self, key: &str) -> Option<String> {
         let broken = &mut *self.broken.borrow_mut();
         let i = broken.iter().position(|b| is_inside(&b.0, key))?;
