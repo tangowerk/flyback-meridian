@@ -971,7 +971,7 @@ fn a_stranger_is_helped() {
 #[test]
 fn whose_work_it_is() {
     let said = desk().run("about");
-    for words in ["General Public License, version 3", "no warranty", "github.com/tangowerk/luneo-beam", "/system/licenses"] {
+    for words in ["General Public License, version 3", "no warranty", "github.com/tangowerk/flyback-meridian", "/system/licenses"] {
         assert!(said.replace('\n', " ").contains(words), "{words}: {said}");
     }
 }

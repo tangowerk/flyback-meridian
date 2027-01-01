@@ -308,6 +308,16 @@ fn ctrl_c_on_its_screen() {
     assert_eq!(d.run("echo on"), "on");
 }
 
+/// Runs a line that calls somebody, until it is done: the answers come when this computer gets to them.
+fn run_out(d: &mut Desk, line: &str) -> String {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    d.run(line);
+    while d.shell.is_busy() && std::time::Instant::now() < end {
+        d.settle();
+    }
+    d.last()
+}
+
 /// Answers each line in capitals, and hangs up after `bye`.
 fn server() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -345,8 +355,8 @@ fn it_calls() {
     assert!(d.run("allow t internet yes").contains("t         internet  yes"));
     assert!(d.run("t").starts_with("t: 198.18.0.1:"), "{}", d.last());
     assert!(d.last().contains("is at home: name it on the command line\ncall: 13"), "{}", d.last());
-    assert_eq!(d.run("t 198.18.0.1"), "line 1\n(1 HELLO)\n(1 BYE)\n(1 end)\nsend: 32\nsend: 9");
-    assert_eq!(d.run(&format!("t 198.18.0.1:{port} | head -n 1")), "line 1");
+    assert_eq!(run_out(&mut d, "t 198.18.0.1"), "line 1\n(1 HELLO)\n(1 BYE)\n(1 end)\nsend: 32\nsend: 9");
+    assert_eq!(run_out(&mut d, &format!("t 198.18.0.1:{port} | head -n 1")), "line 1");
     // Asked once, and only for this.
     let mut d = online(&does.replace("198.18.0.1", "8.8.8.8"));
     d.shell.text("t\n");

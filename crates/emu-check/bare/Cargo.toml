@@ -5,7 +5,7 @@ description = "Runs the scenarios of flyback-emu-check without an operating syst
 version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/tangowerk/luneo-beam"
+repository = "https://github.com/tangowerk/flyback-meridian"
 publish = false
 
 [dependencies]

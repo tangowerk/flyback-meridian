@@ -5,7 +5,7 @@ mod common;
 mod stories;
 
 use common::{Desk, Fake, flat};
-use flyback_home::{Kind, Limit, Part, Tick};
+use flyback_home::{Kind, Limit, Part, Tick, World};
 use flyback_shell::{Button, Key};
 
 const SPEED: u32 = 30;
@@ -301,4 +301,26 @@ fn typing_ticks_and_isnt_held_up() {
     // Nothing is said, nothing ticks.
     t.go(1000);
     assert_eq!(t.ticks.len(), 1);
+}
+
+#[test]
+fn a_guest_that_comes_back_to_the_end_is_written_there() {
+    let mut t = Tube::new(80);
+    t.enter("run /games/c64/Galaga.d64");
+    t.d.world.freeze();
+    t.wait();
+    // What the shell says by itself doesn't keep the line of the game where it is: that one comes down to the end, with a smaller number than what was said.
+    t.d.shell.tell("Krakout.d64 is in /games/c64 now, and started");
+    while t.d.world.start("/games/c64/Krakout.d64").is_pending() {}
+    t.go(300);
+    assert!(t.limit.is_some(), "that is written already");
+    t.d.world.bring_now("Galaga");
+    t.go(100);
+    t.d.world.freeze();
+    t.wait();
+    let blocks = &t.d.shell.transcript().blocks;
+    assert!(blocks.last().unwrap().typed.as_deref().is_some_and(|l| l.starts_with("run")), "{blocks:?}");
+    t.enter("echo and on");
+    t.wait();
+    assert_eq!(t.d.last(), "and on");
 }

@@ -6,7 +6,7 @@ One user, one app, every cycle.
 ![The start screen: a picture tube with its three rays and the name FLYBACK MERIDIAN before a blue moon, a grid that runs to the horizon and bars that move with the music](docs/pictures/start.png)
 
 **Flyback Meridian**, short Flyback, is an operating system of its own for a Raspberry Pi 4 and a tube. Its name is the moment in which the tube's ray runs back to begin the next picture. There is no Linux beneath it: one kernel, written in Rust, has the drivers, the network, the files and the shell. The emulators are files beside it, each shut in its own memory.
-Up to version 0.2.0 it was called Flyback, or flyback.
+Up to version 0.2.0 it was called Beam, or luneo-beam.
 It plays the games of a C64, an Amiga 500, a NES, a Super Nintendo, a Neo Geo, a Vectrex, a Macintosh and a DOS PC, has a shell with a menu bar, music, radio and pictures, and an AI on your PC can see and control it.
 
 It is for people who still have a CRT TV set, or like a small computer that does one thing at a time: only what is in front runs, and it gets the whole machine. A display with HDMI works as well.
@@ -33,7 +33,7 @@ It is for people who still have a CRT TV set, or like a small computer that does
 
 ## Install
 
-1. Get `flyback.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it, and write `flyback.img` to the SD card with the Raspberry Pi Imager ("Use custom") or `dd`.
+1. Get `flyback.img.zip` from the [releases](https://github.com/tangowerk/flyback-meridian/releases), unpack it, and write `flyback.img` to the SD card with the Raspberry Pi Imager ("Use custom") or `dd`.
    This deletes everything on the card.
 2. Put the card in, connect the network, switch on. With a SCART adapter the picture is on the TV set, without one on the HDMI port next to USB-C. If it stays dark: [One output](docs/screen.md#one-output).
 3. The first start gives the files the whole card and restarts once by itself. Then the start screen stays until you press a key.

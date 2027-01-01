@@ -14,7 +14,7 @@ The short way is in the [README](../README.md#install).
 
 ## The card
 
-Get `flyback.img.zip` from the [releases](https://github.com/tangowerk/luneo-beam/releases), unpack it and write `flyback.img` to the SD card, with the Raspberry Pi Imager ("Use custom") or `dd`.
+Get `flyback.img.zip` from the [releases](https://github.com/tangowerk/flyback-meridian/releases), unpack it and write `flyback.img` to the SD card, with the Raspberry Pi Imager ("Use custom") or `dd`.
 This deletes everything on the card. [Formatting a card yourself](storage.md#the-sd-card) works, too.
 
 ## CRT or HDMI
@@ -27,7 +27,7 @@ With a SCART adapter on its pins the Pi begins with 576i50 for the TV set, witho
 |---|---|
 | `# output crt`, `# output hdmi` | the output, whatever is on the pins |
 | `# start 480i60` | begins with this mode: for a TV set that only takes 60 Hz |
-| `# name beam-two` | the name in the network. Without it it is `flyback`, so two of them in one network need one. `hostname NAME` in the shell sets one, too, and that one goes first |
+| `# name flyback` | the name in the network, and a new card has this line. Two of them in one network need different ones. Without it the name is `luneo-beam`, as before 0.3.0. `hostname NAME` in the shell sets one, too, and that one goes first |
 | `# receive` | nothing but a [screen for a PC](from-a-pc.md): shows pictures from the network without being asked |
 
 How fast the processor runs is in the menu *Flyback* under *System...*, *Processor*: 1800 MHz are normal for a Pi 4 B from revision 1.4 on, and overclocked on older ones.
