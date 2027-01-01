@@ -47,6 +47,9 @@ controllers, and `draw` when it wants to see the picture. The crate's own docume
   and repetition. (In the window on a PC it is always the American one, as nobody tells the place of a key there.)
 - **A TV set** cuts off some of the border, and in modes with more than 288 lines whatever is only one line high flickers.
 
+A program that reads or writes many numbers at odd places in its memory (pictures, packed files) gets faster if the compiler may do that in one step, as the processor can:
+`FLYBACK_APP_RUSTFLAGS=-Ctarget-feature=-strict-align flyback app build`. Flyback's own apps are built like that. It isn't the default, as the compiler still calls the name unstable and says so for every crate.
+
 ## Words and links
 
 With `words: yes` in app.txt, what somebody types behind the app's name comes to it: `hello you there` starts it with `you there` in `Start::words`. That is up to 2000 bytes of text without control
