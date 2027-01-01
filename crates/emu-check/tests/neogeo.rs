@@ -238,7 +238,7 @@ fn says_what_is_wrong() {
     assert_eq!(*e.progress(), Progress::Running);
 }
 
-/// What the kernel links, and what cards and updates bring instead, are the same list.
+/// What the kernel links, and what cards and updates bring instead, are the same list. Here the one for tests is in it.
 #[test]
 fn the_kernel_has_what_nobody_brings() {
     // The shell has those that are texts.

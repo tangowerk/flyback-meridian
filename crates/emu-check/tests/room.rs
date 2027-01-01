@@ -65,8 +65,7 @@ use flyback_emu::{Alone, Crew, Input, JOURNAL, System, Told, Wish, all};
 use flyback_emu_check::{roms, samples};
 use std::cell::Cell;
 
-/// What a small room leaves to an app from a file: without its program, one block (crates/apps/small.ld), its data and the memory for code. One that is
-/// built in has nearly 2 MB more.
+/// What a small room leaves to an app from a file: without its program, one block (crates/apps/small.ld), its data and the memory for code.
 const ROOM: usize = SMALL_ROOM - BLOCK - 4096 - MADE;
 
 struct Here {

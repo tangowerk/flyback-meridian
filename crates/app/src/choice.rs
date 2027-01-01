@@ -1,6 +1,6 @@
 //! Which file of an app counts, if there are some: on the card, in Flyback's home, and those of an update beside them.
 //!
-//! *Of the files that fit this Flyback the newest build counts; of two that are the same the home's.* Only if none fits the app that is built in runs.
+//! *Of the files that fit this Flyback the newest build counts; of two that are the same the home's.*
 
 use super::{Error, HEAD, Head, MOST};
 use alloc::{format, string::{String, ToString}, vec::Vec};
@@ -143,16 +143,14 @@ impl Choice {
         }
     }
 
-    /// What people should know of the app, and what they can do. `built_in`: it also runs without a file.
-    pub fn remark(&self, app: &str, built_in: bool) -> Option<String> {
+    /// What people should know of the app, and what they can do.
+    pub fn remark(&self, app: &str) -> Option<String> {
         let file = self.of(app);
         let build = file.and_then(|f| f.fits.ok());
         if self.left_out.iter().any(|(a, b)| a.eq_ignore_ascii_case(app) && build.is_none_or(|build| build < *b)) {
             return Some(format!("{app}: the card had no room for the one of the last update. Make some, then update again"));
         }
-        let Some(file) = file else {
-            return (!built_in).then(|| missing(&[app]));
-        };
+        let Some(file) = file else { return Some(missing(&[app])) };
         let why = match self.fits(file).err()? {
             Error::Contract(n) if n > super::CONTRACT => "is for a newer Flyback: update Flyback",
             Error::Needs(_) => "is for a newer Flyback: update Flyback",
@@ -166,7 +164,7 @@ impl Choice {
             Error::Many => "is one too many, or was changed too often: start Flyback again",
             Error::Room => "needs a Pi with 2 GB or more",
         };
-        Some(format!("{app}.{} {why}{}", super::ENDING, if built_in { ". The built-in one runs" } else { "" }))
+        Some(format!("{app}.{} {why}", super::ENDING))
     }
 
     /// What is to be done on the card so that what an update has brought gets its place; again and again, until there is nothing more. Only for a
@@ -201,6 +199,16 @@ pub fn missing(apps: &[&str]) -> String {
     let names: Vec<String> = apps.iter().map(|a| format!("{a}.{}", super::ENDING)).collect();
     let (is, it) = if apps.len() == 1 { ("is", "it") } else { ("are", "them") };
     format!("{} {is} missing: update Flyback again, or copy {it} into /apps", names.join(", "))
+}
+
+/// What a card says that has had these apps, which were in the kernel once: whoever removes one of them later wants to be rid of it.
+pub fn had_text(apps: &[&str]) -> String {
+    format!("In the kernel once, files in /apps now: {}. This card has had them.\n", apps.join(", "))
+}
+
+/// Whether it says so of this one. 0.3.0 wrote `The C64, the Amiga and the NES are files in /apps`, and nothing of those that left the kernel after it.
+pub fn had(text: &[u8], app: &str) -> bool {
+    text.split(|b| !b.is_ascii_alphanumeric()).any(|word| word.eq_ignore_ascii_case(app.as_bytes()))
 }
 
 /// The file with what was left out: a line for each app, with its build. Nobody's words are believed: what is no line of ours is no line.

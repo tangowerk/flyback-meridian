@@ -21,8 +21,8 @@ begun=target/said-begun.txt
 build=$(date +%s)
 # Folder of the system, version: raise it with every change that people get to see. "small": a Pi with 1 GB has enough memory for it, too.
 list='ringlet 1.0 small
-player 1.0
-viewer 1.0
+player 1.0 small
+viewer 1.0 small
 neogeo 1.0
 vectrex 1.0 small
 snes 1.0 small

@@ -128,7 +128,7 @@ struct Packed {
 /// Demos in folders of their own, built with `flyback app` as those of anybody else.
 const DEMOS: [&str; 1] = ["badapple"];
 
-/// The apps that aren't in the kernel, but that it can't do without, and its helpers.
+/// The apps that a kernel can't do without, and its helpers.
 fn needed() -> impl Iterator<Item = &'static str> {
     System::ALL.iter().filter(|s| !s.is_built_in() && !s.is_extra()).map(|s| s.folder()).chain(flyback_package::HELPERS)
 }
@@ -149,7 +149,7 @@ fn send(action: Action, args: &[String]) -> Result<()> {
         println!("{}", exchange(&address, &made.package)?);
         return Ok(());
     }
-    // What the kernel has itself only goes to a receiver that has it as a file.
+    // What doesn't come with every kernel only goes to a receiver that has it.
     deliver(&address, made.apps, Some((&made.package, made.build)), made.wait, made.without, |name, there| shipped().any(|s| s == name) || there.iter().any(|t| t == name))
 }
 

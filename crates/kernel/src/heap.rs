@@ -6,7 +6,7 @@
 //! the bytes that a guest leaves in its room and makes values of its own of them (`emu::answer`), and what a guest is told lies in the tray, which it can only read.
 
 use crate::{cores, gic::Masked};
-use alloc::{boxed::Box, vec::Vec};
+use alloc::vec::Vec;
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::ops::Range;
@@ -14,6 +14,7 @@ use core::ptr::{NonNull, null_mut};
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 use linked_list_allocator::Heap;
 use flyback_package::{self as app, App};
+#[cfg(feature = "probe")]
 use flyback_emu::Zone;
 pub use flyback_emu::answer::LARGEST_PICTURE;
 
@@ -158,6 +159,7 @@ pub fn pictures(guest: usize) -> Range<usize> {
 }
 
 /// Guest: one of its pictures, 0 or 1, to draw it. `None`: not so large.
+#[cfg(feature = "probe")]
 pub fn canvas(side: usize, pixels: usize) -> Option<&'static mut [u32]> {
     let guest = (cores::room()? - GUEST.start) / SIZE;
     let start = pictures(guest).start + (side & 1) * PICTURE;
@@ -259,11 +261,13 @@ pub fn note_used(guest: usize, bytes: usize) {
 }
 
 /// Guest: bytes that it has.
+#[cfg(feature = "probe")]
 pub fn used() -> usize {
     cores::room().and_then(|room| Room::at(room).part.with(|heap| heap.used())).unwrap_or(0)
 }
 
 /// Guest: bytes that it may still take.
+#[cfg(feature = "probe")]
 pub fn free() -> usize {
     cores::room().and_then(|room| Room::at(room).part.with(|heap| heap.free())).unwrap_or(0)
 }
@@ -332,6 +336,7 @@ pub unsafe fn scrub(guest: usize, code: bool) {
 }
 
 /// Guest: its memory for code, once.
+#[cfg(feature = "probe")]
 pub fn zone() -> Option<Zone> {
     let room = cores::room()?;
     let code = Room::at(room).code.swap(false, Relaxed);
@@ -402,10 +407,11 @@ pub fn empty_tray() {
 }
 
 /// Guest: a value of its own, made by the first who asks.
+#[cfg(feature = "probe")]
 pub fn own_root<T>(make: impl FnOnce() -> T) -> Option<&'static mut T> {
     let room = Room::at(cores::room()?);
     if room.root.load(Relaxed).is_null() {
-        room.root.store(Box::into_raw(Box::new(make())).cast(), Relaxed);
+        room.root.store(alloc::boxed::Box::into_raw(alloc::boxed::Box::new(make())).cast(), Relaxed);
     }
     // SAFETY: only core 1 asks, once in each piece of work, always for the same type.
     Some(unsafe { &mut *room.root.load(Relaxed).cast() })

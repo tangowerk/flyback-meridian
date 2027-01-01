@@ -880,14 +880,20 @@ impl System {
         !self.about().app && !self.is_text()
     }
 
-    /// Whether the kernel has its program. All others are only files, which images of cards and updates have to bring.
+    /// Whether it runs without a file of its own: what the shell runs itself, and the one for tests. All others are only files, which images of cards and
+    /// updates have to bring.
     pub const fn is_built_in(self) -> bool {
-        !self.is_other() && !matches!(self, System::C64 | System::Amiga | System::Nes | System::NeoGeo | System::Pc | System::Mac | System::Radio | System::Weather | System::Meridian | System::Vectrex | System::Snes)
+        match self {
+            #[cfg(feature = "probe")]
+            System::Probe => true,
+            _ => self.is_text(),
+        }
     }
 
-    /// One that was built in up to 0.2.0: whoever comes from there has never needed a file for it, so nobody may lose it with an update.
+    /// One that was in the kernel once, the first three up to 0.2.0 and the others up to 0.3.0: whoever comes from there has never needed a file for it, so
+    /// nobody may lose it with an update.
     pub const fn has_left(self) -> bool {
-        matches!(self, System::C64 | System::Amiga | System::Nes)
+        matches!(self, System::C64 | System::Amiga | System::Nes | System::Player | System::Viewer | System::Ringlet)
     }
 
     /// One that has enough in a small room, on every Pi: eight can be open then, and it is there sooner than in a large one, which has to be emptied first.
@@ -895,7 +901,7 @@ impl System {
         self.has_left()
     }
 
-    /// One that isn't built in and too large to come with every card and update: whoever wants it gets it as a package of its own.
+    /// One that is too large to come with every card and update: whoever wants it gets it as a package of its own.
     pub const fn is_extra(self) -> bool {
         matches!(self, System::Meridian)
     }

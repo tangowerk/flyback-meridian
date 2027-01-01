@@ -48,7 +48,7 @@ pub const PERMISSIONS: &str = "/system/permissions";
 pub const VISITS: &str = "/system/visits";
 /// The apps that signed updates have brought: `NEOGEO` and a sum. Whoever could write there would make an app Flyback's own.
 pub const PROGRAMS: &str = "/system/programs";
-/// There once a kernel has run that found the C64, the Amiga and the NES in `/apps`, as it doesn't have them itself any more.
+/// The apps that a kernel has found in `/apps` which older ones had in themselves.
 pub const APART: &str = "/system/apart.txt";
 /// Paired devices, with their keys.
 pub const PAIRED: &str = "/system/bluetooth";

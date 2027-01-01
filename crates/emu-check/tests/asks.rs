@@ -1,5 +1,5 @@
 //! What a guest is asked goes to it as bytes: all of it arrives, and a guest from a file, which nobody has checked, is asked nothing else than one
-//! that is built in.
+//! that the kernel has in itself.
 
 use flyback_emu::answer::{Answer, Bytes, Report};
 use flyback_emu::ask::{Ask, CanGoBack, Look, Ran, Run, Start};
