@@ -43,7 +43,7 @@ pub enum Off {
 }
 
 impl Off {
-    /// No radio any more.
+    /// No Bluetooth any more, and whoever is connected is told.
     pub fn is_leaving(&self) -> bool {
         matches!(self, Off::Closing { .. })
     }
