@@ -283,7 +283,7 @@ impl Board {
     fn read_chip(&mut self, at: u16) -> u8 {
         self.chip_up();
         let Some(partner) = &mut self.chips.partner else { return self.open };
-        let value = partner.read(at);
+        let value = partner.read(at, &self.cart);
         self.called = partner.calls();
         value.unwrap_or(self.open)
     }
@@ -445,7 +445,7 @@ impl Board {
                 self.work_at = self.work_at.wrapping_add(1) & 0x1_FFFF;
                 value
             }
-            0x2200..=0x23FF | 0x3000..=0x37FF if self.chips.partner.is_some() => self.read_chip(at),
+            0x2200..=0x2FFF | 0x3000..=0x37FF | 0x4800..=0x48FF if self.chips.partner.is_some() => self.read_chip(at),
             0x4016 => open & 0xFC | self.ports.0[0].read(),
             // Three lines of the second one are connected to ground.
             0x4017 => open & 0xE0 | 0x1C | self.ports.0[1].read(),
@@ -506,7 +506,7 @@ impl Board {
             0x2181 => self.work_at = self.work_at & 0x1_FF00 | value as u32,
             0x2182 => self.work_at = self.work_at & 0x1_00FF | (value as u32) << 8,
             0x2183 => self.work_at = self.work_at & 0xFFFF | (value as u32 & 1) << 16,
-            0x2200..=0x23FF | 0x3000..=0x37FF => self.write_chip(at, value),
+            0x2200..=0x2FFF | 0x3000..=0x37FF | 0x4800..=0x48FF => self.write_chip(at, value),
             0x4016 => self.ports.0.iter_mut().for_each(|p| p.strobe(value & 1 != 0)),
             0x4200 => {
                 let was = core::mem::replace(&mut self.enable, value);
@@ -584,7 +584,7 @@ impl Board {
     fn read_a(&mut self, at: u32) -> u8 {
         let page = self.pages[(at >> 13) as usize & 2047];
         let port = at as u16;
-        if page.kind != Kind::Ports || matches!(port, 0x4210..=0x421F | 0x3000..=0x37FF) {
+        if page.kind != Kind::Ports || matches!(port, 0x4210..=0x421F | 0x3000..=0x37FF | 0x4800..=0x48FF) {
             self.open = self.look(page, at);
         }
         self.open
@@ -627,6 +627,7 @@ impl Board {
             let c = self.channels[n];
             let unit = UNITS[c.how as usize & 7];
             let step = match c.how >> 3 & 3 { 0 => 1, 2 => 0xFFFF, _ => 0 };
+            let unpacks = c.how & 0x80 == 0 && self.chips.partner.as_mut().is_some_and(|p| p.moves(n, (c.bank as u32) << 16 | c.from as u32, &self.cart));
             for i in 0.. {
                 self.now += 8;
                 if self.now >= self.stage_at.min(self.irq_next) {
@@ -640,7 +641,12 @@ impl Board {
                 let (at, port) = ((c.bank as u32) << 16 | c.from as u32, c.port.wrapping_add(unit[i % unit.len()]));
                 (c.from, c.count) = (c.from.wrapping_add(step), c.count.wrapping_sub(1));
                 let (how, over) = (c.how, c.count == 0);
-                self.move_byte(how, at, port);
+                if unpacks {
+                    self.open = self.chips.partner.as_mut().map_or(0, |p| p.moved(&self.cart));
+                    self.write_port(0x2100 | port as u16, self.open);
+                } else {
+                    self.move_byte(how, at, port);
+                }
                 if over {
                     break;
                 }
@@ -749,7 +755,7 @@ impl Board {
             Kind::Chip => self.chips.read(page.at | part as u32, self.now),
             Kind::Shared => {
                 self.chip_up();
-                self.chips.partner.as_ref().and_then(|p| p.look(page.at | part as u32, self.in_dma, &self.cart)).unwrap_or(self.open)
+                self.chips.partner.as_mut().and_then(|p| p.look(page.at | part as u32, self.in_dma, &self.cart)).unwrap_or(self.open)
             }
             Kind::Vectors => self.chips.partner.as_ref().and_then(|s| s.vector(at)).unwrap_or_else(|| self.cart.rom.get(page.at as usize + part).copied().unwrap_or(0)),
             _ => self.read_port(at as u16),

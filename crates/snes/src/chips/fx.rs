@@ -6,6 +6,7 @@
 
 use alloc::boxed::Box;
 
+use super::Partner;
 use crate::cart::{Cart, Kind, Page};
 use crate::state::kept;
 
@@ -81,129 +82,12 @@ impl Fx {
         }
     }
 
-    pub fn reset(&mut self) {
-        *self = Fx { time: self.time, ..Fx::new() };
-    }
-
-    pub fn is_sound(&self) -> bool {
-        let soon = self.time + 0x1_0000;
-        self.time < 1 << 50 && self.from < 16 && self.to < 16 && self.ahead_at < soon && self.ram_until < soon
-    }
-
-    pub fn wants_map(&mut self) -> bool {
-        core::mem::take(&mut self.remap)
-    }
-
-    pub fn calls(&self) -> bool {
-        self.flags & CALL != 0 && self.config & 0x80 == 0
-    }
-
     /// Whether the console finds something else than memory there.
     fn has(&self, what: u8) -> bool {
         self.flags & GO != 0 && self.mode & what != 0
     }
 
     // The side of the console.
-
-    pub fn read(&mut self, at: u16) -> Option<u8> {
-        if !(0x3000..0x3500).contains(&at) {
-            return None;
-        }
-        if let 0x3100..=0x32FF = at {
-            return Some(self.cache[(at.wrapping_sub(0x3100).wrapping_add(self.cache_at)) as usize & 511]);
-        }
-        Some(match at & 0x3F {
-            n @ 0..0x20 => self.r[n as usize / 2].to_le_bytes()[n as usize & 1],
-            0x20 | 0x30 => self.flags as u8,
-            0x21 | 0x31 => {
-                let value = (self.flags >> 8) as u8;
-                self.flags &= !CALL;
-                value
-            }
-            0x24 | 0x34 => self.bank,
-            0x26 | 0x36 => self.rom_bank,
-            0x2B | 0x3B => 4,
-            0x2C | 0x3C => self.ram_bank,
-            0x2E | 0x3E => self.cache_at as u8,
-            0x2F | 0x3F => (self.cache_at >> 8) as u8,
-            _ => 0,
-        })
-    }
-
-    pub fn write(&mut self, at: u16, value: u8, cart: &mut Cart) {
-        if !(0x3000..0x3500).contains(&at) {
-            return;
-        }
-        if let 0x3100..=0x32FF = at {
-            let at = at.wrapping_sub(0x3100).wrapping_add(self.cache_at) as usize & 511;
-            self.cache[at] = value;
-            if at & 15 == 15 {
-                self.there |= 1 << (at / 16);
-            }
-            return;
-        }
-        let was = self.has(ROM);
-        match at & 0x3F {
-            n @ 0..0x20 => {
-                let register = n as usize / 2;
-                if n & 1 == 0 {
-                    self.latch = value;
-                    return;
-                }
-                self.r[register] = u16::from_le_bytes([self.latch, value]);
-                if register == 14 {
-                    self.look_ahead(cart);
-                }
-                if register == 15 {
-                    (self.flags, self.next, self.jumped) = (self.flags | GO, 1, false);
-                }
-            }
-            0x20 | 0x30 => {
-                let went = self.flags & GO != 0;
-                self.flags = self.flags & 0xFF00 | value as u16 & 0x3E;
-                if went && value & GO as u8 == 0 || value & GO as u8 == 0 {
-                    (self.cache_at, self.there) = (0, 0);
-                }
-            }
-            0x24 | 0x34 => self.bank = value & 0x7F,
-            0x27 | 0x37 => self.config = value,
-            0x28 | 0x38 => self.base = value,
-            0x29 | 0x39 => self.fast = value & 1 != 0,
-            0x2A | 0x3A => self.mode = value,
-            _ => {}
-        }
-        self.remap |= was != self.has(ROM);
-    }
-
-    /// RAM from the console's side; `None`: it isn't there now.
-    pub fn look(&self, at: u32, cart: &Cart) -> Option<u8> {
-        if self.has(RAM) { None } else { cart.ram.get(at as usize & cart.ram.len().wrapping_sub(1)).copied() }
-    }
-
-    pub fn put(&mut self, at: u32, value: u8, cart: &mut Cart) {
-        if !self.has(RAM) {
-            put(cart, at, value);
-        }
-    }
-
-    /// What the console reads instead of the ROM meanwhile: places in its first memory, where its program can wait for interrupts.
-    pub fn vector(&self, at: u32) -> u8 {
-        if at & 1 != 0 { 1 } else { match at & 15 { 4 => 4, 10 => 8, 14 => 12, _ => 0 } }
-    }
-
-    pub fn page(&self, cart: &Cart, number: usize) -> Page {
-        let (bank, part) = (number >> 3 & 0xFF, number & 7);
-        let rom = |at: usize| Page { at: cart.mirrored(at) as u32, kind: if self.has(ROM) { Kind::Vectors } else { Kind::Rom }, clocks: 8 };
-        let ram = |at: usize| Page { at: at as u32, kind: Kind::Shared, clocks: 8 };
-        match (bank & 0x7F, part) {
-            (0..0x40, 3) => ram(0),
-            (0..0x40, 4..) => rom((bank & 0x3F) << 15 | (part & 3) << 13),
-            (0x40..0x60, _) => rom((bank & 0x1F) << 16 | part << 13),
-            (0x60..0x7E, _) => ram((bank & 1) << 16 | part << 13),
-            (0x7E.., _) if bank >= 0x80 => ram((bank & 1) << 16 | part << 13),
-            _ => cart.page(number),
-        }
-    }
 
     // Its own side.
 
@@ -430,25 +314,6 @@ impl Fx {
             0xEF => no_rom,
             0xDF => no_rom && !alt,
             _ => false,
-        }
-    }
-
-    pub fn run(&mut self, until: u64, cart: &mut Cart) {
-        if self.flags & GO == 0 || self.time >= until {
-            self.time = self.time.max(until);
-            return;
-        }
-        let free = self.mode & (ROM | RAM) == ROM | RAM;
-        while self.time < until && self.flags & GO != 0 {
-            if !free && self.waits() {
-                self.time = until;
-                return;
-            }
-            self.step(cart);
-        }
-        if self.flags & GO == 0 {
-            self.remap = true;
-            self.time = self.time.max(until);
         }
     }
 
@@ -696,6 +561,146 @@ impl Fx {
     }
 }
 
+impl Partner for Fx {
+    fn copy(&self) -> Box<dyn Partner> {
+        Box::new(self.clone())
+    }
+
+    fn reset(&mut self, _: &Cart) {
+        *self = Fx { time: self.time, ..Fx::new() };
+    }
+
+    fn is_sound(&self) -> bool {
+        let soon = self.time + 0x1_0000;
+        self.time < 1 << 50 && self.from < 16 && self.to < 16 && self.ahead_at < soon && self.ram_until < soon
+    }
+
+    fn wants_map(&mut self) -> bool {
+        core::mem::take(&mut self.remap)
+    }
+
+    fn calls(&self) -> bool {
+        self.flags & CALL != 0 && self.config & 0x80 == 0
+    }
+
+    fn read(&mut self, at: u16, _: &Cart) -> Option<u8> {
+        if !(0x3000..0x3500).contains(&at) {
+            return None;
+        }
+        if let 0x3100..=0x32FF = at {
+            return Some(self.cache[(at.wrapping_sub(0x3100).wrapping_add(self.cache_at)) as usize & 511]);
+        }
+        Some(match at & 0x3F {
+            n @ 0..0x20 => self.r[n as usize / 2].to_le_bytes()[n as usize & 1],
+            0x20 | 0x30 => self.flags as u8,
+            0x21 | 0x31 => {
+                let value = (self.flags >> 8) as u8;
+                self.flags &= !CALL;
+                value
+            }
+            0x24 | 0x34 => self.bank,
+            0x26 | 0x36 => self.rom_bank,
+            0x2B | 0x3B => 4,
+            0x2C | 0x3C => self.ram_bank,
+            0x2E | 0x3E => self.cache_at as u8,
+            0x2F | 0x3F => (self.cache_at >> 8) as u8,
+            _ => 0,
+        })
+    }
+
+    fn write(&mut self, at: u16, value: u8, cart: &mut Cart) {
+        if !(0x3000..0x3500).contains(&at) {
+            return;
+        }
+        if let 0x3100..=0x32FF = at {
+            let at = at.wrapping_sub(0x3100).wrapping_add(self.cache_at) as usize & 511;
+            self.cache[at] = value;
+            if at & 15 == 15 {
+                self.there |= 1 << (at / 16);
+            }
+            return;
+        }
+        let was = self.has(ROM);
+        match at & 0x3F {
+            n @ 0..0x20 => {
+                let register = n as usize / 2;
+                if n & 1 == 0 {
+                    self.latch = value;
+                    return;
+                }
+                self.r[register] = u16::from_le_bytes([self.latch, value]);
+                if register == 14 {
+                    self.look_ahead(cart);
+                }
+                if register == 15 {
+                    (self.flags, self.next, self.jumped) = (self.flags | GO, 1, false);
+                }
+            }
+            0x20 | 0x30 => {
+                let went = self.flags & GO != 0;
+                self.flags = self.flags & 0xFF00 | value as u16 & 0x3E;
+                if went && value & GO as u8 == 0 || value & GO as u8 == 0 {
+                    (self.cache_at, self.there) = (0, 0);
+                }
+            }
+            0x24 | 0x34 => self.bank = value & 0x7F,
+            0x27 | 0x37 => self.config = value,
+            0x28 | 0x38 => self.base = value,
+            0x29 | 0x39 => self.fast = value & 1 != 0,
+            0x2A | 0x3A => self.mode = value,
+            _ => {}
+        }
+        self.remap |= was != self.has(ROM);
+    }
+
+    fn look(&mut self, at: u32, _: bool, cart: &Cart) -> Option<u8> {
+        if self.has(RAM) { None } else { cart.ram.get(at as usize & cart.ram.len().wrapping_sub(1)).copied() }
+    }
+
+    fn put(&mut self, at: u32, value: u8, cart: &mut Cart) {
+        if !self.has(RAM) {
+            put(cart, at, value);
+        }
+    }
+
+    fn vector(&self, at: u32) -> Option<u8> {
+        Some(if at & 1 != 0 { 1 } else { match at & 15 { 4 => 4, 10 => 8, 14 => 12, _ => 0 } })
+    }
+
+    fn page(&self, cart: &Cart, number: usize) -> Page {
+        let (bank, part) = (number >> 3 & 0xFF, number & 7);
+        let rom = |at: usize| Page { at: cart.mirrored(at) as u32, kind: if self.has(ROM) { Kind::Vectors } else { Kind::Rom }, clocks: 8 };
+        let ram = |at: usize| Page { at: at as u32, kind: Kind::Shared, clocks: 8 };
+        match (bank & 0x7F, part) {
+            (0..0x40, 3) => ram(0),
+            (0..0x40, 4..) => rom((bank & 0x3F) << 15 | (part & 3) << 13),
+            (0x40..0x60, _) => rom((bank & 0x1F) << 16 | part << 13),
+            (0x60..0x7E, _) => ram((bank & 1) << 16 | part << 13),
+            (0x7E.., _) if bank >= 0x80 => ram((bank & 1) << 16 | part << 13),
+            _ => cart.page(number),
+        }
+    }
+
+    fn run(&mut self, until: u64, cart: &mut Cart) {
+        if self.flags & GO == 0 || self.time >= until {
+            self.time = self.time.max(until);
+            return;
+        }
+        let free = self.mode & (ROM | RAM) == ROM | RAM;
+        while self.time < until && self.flags & GO != 0 {
+            if !free && self.waits() {
+                self.time = until;
+                return;
+            }
+            self.step(cart);
+        }
+        if self.flags & GO == 0 {
+            self.remap = true;
+            self.time = self.time.max(until);
+        }
+    }
+}
+
 fn put(cart: &mut Cart, at: u32, value: u8) {
     let at = at as usize & cart.ram.len().wrapping_sub(1);
     if let Some(byte) = cart.ram.get_mut(at) {
@@ -748,7 +753,7 @@ mod tests {
         assert_eq!((fx.r[8], fx.r[9]), (0x9A, 0x91));
         // At an odd address the halves are the other way round.
         assert_eq!(cart.ram[0x100..0x102], [0, 0x9A]);
-        fx.read(0x3031);
+        fx.read(0x3031, &cart);
         assert!(!fx.calls());
     }
 
@@ -767,7 +772,7 @@ mod tests {
             for now in 1..3000u64 {
                 match random() % 8 {
                     0 => fx.write(0x3000 + (random() % 0x500) as u16, random() as u8, &mut cart),
-                    1 => _ = fx.read(0x3000 + (random() % 0x500) as u16),
+                    1 => _ = fx.read(0x3000 + (random() % 0x500) as u16, &cart),
                     2 => fx.write(0x303A, 0x18 | random() as u8, &mut cart),
                     3 => fx.write(0x301F, random() as u8, &mut cart),
                     _ => {}

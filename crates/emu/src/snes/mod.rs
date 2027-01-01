@@ -50,6 +50,8 @@ pub struct Snes {
     free: Option<Arc<[u8]>>,
     /// The socket with the mouse.
     mouse: Option<usize>,
+    /// The cartridge's clock, if it has one, knows the time of the day.
+    timed: bool,
     /// A state was loaded: nobody knows whether it has the same in its battery's memory.
     loaded: bool,
     /// How often somebody has fetched that memory to keep it.
@@ -99,10 +101,10 @@ impl Snes {
             }
         }
         let free = region.is_none().then(|| data.into());
-        let chip = core.cart().header.chip;
+        let (chip, timed) = (core.cart().header.chip, !core.has_clock());
         let asks = chip.file().map(|(file, size)| Asks { chip, others: if file == "dsp1b.rom" { &["dsp1.rom", "dsp1a.rom"] } else { &[] }, file, data: Vec::with_capacity(size), state: None });
         let progress = if asks.is_some() { Progress::Starting } else { Progress::Running };
-        Ok(Self { core, progress, asks, program: None, id, free, mouse: option(MOUSE).checked_sub(1).map(|n| n & 1), loaded: false, fetched: 0, rate: 0, waits: Vec::new(), resampler: Rate::new((SOUND, 1)) })
+        Ok(Self { core, progress, asks, program: None, id, free, mouse: option(MOUSE).checked_sub(1).map(|n| n & 1), timed, loaded: false, fetched: 0, rate: 0, waits: Vec::new(), resampler: Rate::new((SOUND, 1)) })
     }
 
     /// One file is read, or isn't there.
@@ -237,6 +239,8 @@ impl Machine for Snes {
         };
         self.core = new.ok_or(Error::State)?;
         (self.resampler, self.waits, self.loaded) = (resampler, waits, true);
+        // The state's time is over.
+        self.timed = !self.core.has_clock();
         Ok(())
     }
 
@@ -279,12 +283,19 @@ impl Machine for Snes {
     }
 
     fn wants(&mut self) -> Option<Wish> {
-        let asks = self.asks.as_ref()?;
+        let Some(asks) = &self.asks else { return (!self.timed).then_some(Wish::Time) };
         let size = asks.chip.file()?.1;
         Some(Wish::Read { file: format!("{FOLDER}/{}", asks.file), from: asks.data.len() as u64, len: MOST.min(size - asks.data.len().min(size)) })
     }
 
     fn told(&mut self, answer: &Told) {
+        if let Told::Time { now, zone } = answer {
+            self.timed = true;
+            // 0: nobody knows.
+            if *now > 0 {
+                self.core.tell(now.saturating_add_signed(*zone as i64));
+            }
+        }
         self.asked(answer);
     }
 

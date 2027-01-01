@@ -6,6 +6,7 @@
 
 use alloc::boxed::Box;
 
+use super::Partner;
 use crate::cart::{Cart, Kind, Page};
 use crate::cpu::{Bus, Cause, Cpu};
 use crate::state::kept;
@@ -115,27 +116,33 @@ impl Sa1 {
         sa1
     }
 
-    pub fn reset(&mut self, cart: &Cart) {
+}
+
+impl Partner for Sa1 {
+    fn copy(&self) -> Box<dyn Partner> {
+        Box::new(self.clone())
+    }
+
+    fn reset(&mut self, cart: &Cart) {
         let (time, own, lines) = (self.side.time, self.side.own.clone(), self.side.lines);
         *self = Sa1::new(cart, lines);
         (self.side.time, self.side.own, self.side.timer_since) = (time, own, time);
     }
 
-    /// After a state was loaded.
-    pub fn settle(&mut self, cart: &Cart) {
+    fn settle(&mut self, cart: &Cart) {
         self.side.map(cart);
         self.side.remap = false;
     }
 
-    pub fn calls(&self) -> bool {
+    fn calls(&self) -> bool {
         self.side.for_console & self.side.regs[1] & (OTHER | MOVED) != 0
     }
 
-    pub fn wants_map(&mut self) -> bool {
+    fn wants_map(&mut self) -> bool {
         core::mem::take(&mut self.side.remap)
     }
 
-    pub fn run(&mut self, until: u64, cart: &mut Cart) {
+    fn run(&mut self, until: u64, cart: &mut Cart) {
         if self.side.time >= until {
             return;
         }
@@ -185,9 +192,7 @@ impl Sa1 {
         }
     }
 
-    // What the console sees.
-
-    pub fn read(&mut self, at: u16) -> Option<u8> {
+    fn read(&mut self, at: u16, _: &Cart) -> Option<u8> {
         let side = &self.side;
         match at {
             0x2300 => Some(side.for_console & (OTHER | MOVED) | side.regs[9] & 0x5F),
@@ -197,7 +202,7 @@ impl Sa1 {
         }
     }
 
-    pub fn write(&mut self, at: u16, value: u8, cart: &mut Cart) {
+    fn write(&mut self, at: u16, value: u8, cart: &mut Cart) {
         let side = &mut self.side;
         match at {
             0x2200 => {
@@ -227,20 +232,18 @@ impl Sa1 {
         }
     }
 
-    /// The memory that both have, from the side of the console; `moving`: without its processor.
-    pub fn look(&self, at: u32, moving: bool, cart: &Cart) -> u8 {
+    fn look(&mut self, at: u32, moving: bool, cart: &Cart) -> Option<u8> {
         if self.side.turns && moving {
-            return self.side.turned(at, &cart.ram);
+            return Some(self.side.turned(at, &cart.ram));
         }
-        cart.ram.get(at as usize & cart.ram.len().wrapping_sub(1)).copied().unwrap_or(0)
+        Some(cart.ram.get(at as usize & cart.ram.len().wrapping_sub(1)).copied().unwrap_or(0))
     }
 
-    pub fn put(&mut self, at: u32, value: u8, cart: &mut Cart) {
+    fn put(&mut self, at: u32, value: u8, cart: &mut Cart) {
         Both { side: &mut self.side, cart }.put(at, value);
     }
 
-    /// The last 8 KB of the first bank, if the console's vectors come from here.
-    pub fn vector(&self, at: u32) -> Option<u8> {
+    fn vector(&self, at: u32) -> Option<u8> {
         let how = self.side.regs[9];
         let n = match at & 0x1FFF {
             n @ 0x1FEA..=0x1FEB if how & 0x10 != 0 => n - 0x1FEA + 0x0C,
@@ -250,8 +253,7 @@ impl Sa1 {
         Some(self.side.regs[n as usize])
     }
 
-    /// 8 KB of the console's memory.
-    pub fn page(&self, cart: &Cart, number: usize) -> Page {
+    fn page(&self, cart: &Cart, number: usize) -> Page {
         let (bank, part) = (number >> 3 & 0xFF, number & 7);
         let rom = |kind| Page { at: self.side.rom_at((number as u32) << 13), kind, clocks: 8 };
         let shared = |at| Page { at, kind: Kind::Shared, clocks: 8 };
@@ -265,7 +267,7 @@ impl Sa1 {
         }
     }
 
-    pub fn is_sound(&self) -> bool {
+    fn is_sound(&self) -> bool {
         self.side.time < 1 << 50 && self.side.timer_since <= self.side.time && self.side.row < 16
     }
 }

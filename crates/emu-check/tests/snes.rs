@@ -1,7 +1,7 @@
 //! The Super Nintendo with a chip in its cartridge, whose program it reads from the card before the game starts.
 
 use luneo_beam_emu::{Core, Emulator, Game, Input, Progress, Roms, System, Told, Wish};
-use luneo_beam_emu_check::snes::{CHIP_SAID, PICTURES, chip, chip_program, drawn, second};
+use luneo_beam_emu_check::snes::{CHIP_SAID, PICTURES, chip, chip_program, clocked, drawn, second};
 
 fn start() -> Emulator {
     with(&chip())
@@ -63,6 +63,22 @@ fn says_what_is_missing() {
         assert_eq!(*e.progress(), Progress::Failed("This cartridge has a chip with a program of its own, which isn't included with Beam: copy it to /roms/snes/dsp3.rom (8192 bytes).".into()));
         assert!(e.save_state().len() < 1 << 20);
     }
+}
+
+/// A cartridge with a clock asks what time it is, once, and again after a state, which is of another time.
+#[test]
+fn asks_for_the_time() {
+    let mut e = with(&clocked());
+    for _ in 0..2 {
+        assert!(matches!(e.wants(), Some(Wish::Time)));
+        e.told(&Told::Time { now: 1_000_000_000, zone: 7200 });
+        assert!(e.wants().is_none());
+        let state = e.save_state();
+        e.load_state(&state).unwrap();
+    }
+    // One that nobody tells it goes on without.
+    e.told(&Told::Time { now: 0, zone: 0 });
+    run(&mut e, 2, None);
 }
 
 #[test]

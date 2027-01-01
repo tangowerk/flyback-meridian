@@ -94,6 +94,18 @@ impl Snes {
         Ok(snes)
     }
 
+    /// Whether the cartridge has a clock, which wants to know the time: [`Snes::tell`].
+    pub fn has_clock(&mut self) -> bool {
+        self.board.chips.partner.as_mut().is_some_and(|p| p.clock().is_some())
+    }
+
+    /// Seconds since 1970, by the clock on the wall.
+    pub fn tell(&mut self, seconds: u64) {
+        if let Some(clock) = self.board.chips.partner.as_mut().and_then(|p| p.clock()) {
+            clock.tell(seconds);
+        }
+    }
+
     /// What is in the ROM of the cartridge's chip (see `cart::Chip::file`), before the first picture. `false`: that isn't for it.
     pub fn set_program(&mut self, program: &[u8]) -> bool {
         let chip = self.board.cart.header.chip;

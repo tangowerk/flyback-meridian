@@ -1,5 +1,5 @@
 //! Plays files without a screen and writes pictures of them: `cargo run --release -p luneo-beam-snes --example shots -- FOLDER PICTURES[,PICTURES…] FILE…`
-//! At each of these pictures one is written to FOLDER/NAME-PICTURE.ppm. `KEYS=NUMBER:BUTTONS[:LENGTH],…` presses buttons (hexadecimal, as in pad.rs) from a picture on.
+//! At each of these pictures one is written to FOLDER/NAME-PICTURE.ppm. `KEYS=NUMBER:BUTTONS[:LENGTH],…` presses buttons (hexadecimal, as in pad.rs) from a picture on, `RESET=NUMBER,…` the one on the console.
 
 use std::time::Instant;
 
@@ -14,6 +14,7 @@ fn main() {
         let mut parts = key.split(':');
         Some((parts.next()?.parse().ok()?, u16::from_str_radix(parts.next()?, 16).ok()?, parts.next().and_then(|n| n.parse().ok()).unwrap_or(4)))
     }).collect();
+    let resets: Vec<usize> = std::env::var("RESET").unwrap_or_default().split(',').filter_map(|n| n.parse().ok()).collect();
     let last = when.iter().copied().max().unwrap_or(0);
     for path in args {
         let name = std::path::Path::new(&path).file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -33,6 +34,9 @@ fn main() {
         println!("{name}: {:?} {:?} {:?} {} KB", header.map, header.region, header.chip, header.ram >> 10);
         let (start, mut loudest, mut samples) = (Instant::now(), 0, 0);
         for n in 1..=last {
+            if resets.contains(&n) {
+                snes.reset();
+            }
             let held = keys.iter().filter(|(from, _, long)| (*from..from + long).contains(&n)).fold(0, |all, (_, bits, _)| all | bits);
             snes.hold([Device::Pad(held), Device::Pad(0)]);
             let mut sound = Vec::new();

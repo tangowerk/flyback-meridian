@@ -1,4 +1,4 @@
-//! Many files, a line for each: whether something is seen and heard, and whether its processor has stopped. `survey PICTURES FILE…`; presses Start and A now and then.
+//! Many files, a line for each: whether something is seen and heard, and whether its processor has stopped. `survey PICTURES FILE…`; presses Start and A now and then. The programs of chips are in the folder CHIPS.
 
 use luneo_beam_snes::pad::{Device, buttons};
 use luneo_beam_snes::{HEIGHT, Snes, WIDTH};
@@ -16,6 +16,9 @@ fn main() {
                 continue;
             }
         };
+        if let (Some((file, _)), Ok(folder)) = (snes.cart().header.chip.file(), std::env::var("CHIPS")) {
+            _ = std::fs::read(format!("{folder}/{file}")).is_ok_and(|p| snes.set_program(&p));
+        }
         let (mut most, mut last, mut loudest, mut changes, mut before) = (0, 0, 0, 0, 0u64);
         let start = std::time::Instant::now();
         for n in 1..=pictures {

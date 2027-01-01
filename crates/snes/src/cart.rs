@@ -30,6 +30,13 @@ pub enum Chip {
     Sa1,
     /// Super FX, which computes pictures.
     Fx,
+    /// OBC1, which sorts objects.
+    Obc1,
+    /// S-DD1 and SPC7110, which unpack.
+    Sdd1,
+    Spc7110,
+    /// S-RTC.
+    Clock,
     /// Something that isn't here, with its name.
     Missing(&'static str),
 }
@@ -140,7 +147,8 @@ impl Header {
         if points < 0 {
             return Err(NOT_ONE.into());
         }
-        if map == Map::Lo && rom.len() > 4 << 20 {
+        // With an S-DD1 the upper half is mapped by that.
+        if map == Map::Lo && rom.len() > 4 << 20 && rom[at + 0x16] >> 4 != 4 {
             map = Map::ExLo;
         }
         // The two that have a slot for memory packs and three megabytes: a Z in front of a code of four letters.
@@ -158,7 +166,7 @@ impl Header {
             _ => 0,
         };
         let chip = match (kind & 15, kind >> 4) {
-            _ if !believed => Chip::None,
+            _ if !believed || header[0x15] & 0xE0 != 0x20 => Chip::None,
             (0..=2, _) => Chip::None,
             // Which of them it is no header says, only the board: how much memory is beside it, and how fast it is.
             (_, 0) => Chip::Dsp(match (map, ram) {
@@ -168,12 +176,12 @@ impl Header {
                 _ => 1,
             }),
             (_, 1) => Chip::Fx,
-            (_, 2) => Chip::Missing("OBC1"),
+            (_, 2) => Chip::Obc1,
             (_, 3) => Chip::Sa1,
-            (_, 4) => Chip::Missing("S-DD1"),
-            (_, 5) => Chip::Missing("S-RTC"),
+            (_, 4) => Chip::Sdd1,
+            (_, 5) => Chip::Clock,
             (_, 15) => match sub {
-                0x00 => Chip::Missing("SPC7110"),
+                0x00 => Chip::Spc7110,
                 0x01 => Chip::St(if rom.len() > 0x8_0000 { 10 } else { 11 }),
                 0x02 => Chip::Missing("ST018"),
                 0x10 => Chip::Missing("CX4"),
@@ -343,7 +351,7 @@ pub(crate) mod tests {
         }
         assert!(Header::read(&[0; 0x8000]).is_err());
         assert!(Header::read(&[]).is_err());
-        assert!(Cart::new(&with_header(0x8_0000, 0x7FC0, 0x20, 0x25, 3)).err().unwrap().contains("OBC1"));
+        assert!(Cart::new(&with_header(0x8_0000, 0x7FC0, 0x20, 0xE5, 3)).err().unwrap().contains("special"));
     }
 
     #[test]

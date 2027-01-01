@@ -1,15 +1,23 @@
-//! Processors in cartridges.
+//! Chips in cartridges: processors, and what unpacks, sorts or counts the time.
 
+pub mod clock;
 pub mod fx;
+pub mod obc1;
 pub mod sa1;
+pub mod sdd1;
+pub mod spc7110;
 pub mod upd;
 
 use alloc::{boxed::Box, sync::Arc};
 
 use crate::cart::{Cart, Chip, Page};
 use crate::state::{Keep, Keeper};
+use clock::{Clock, Srtc};
 use fx::Fx;
+use obc1::Obc1;
 use sa1::Sa1;
+use sdd1::Sdd1;
+use spc7110::Spc7110;
 use upd::{Program, Upd};
 
 /// What is added to an address that leads to a chip, as each board has its registers elsewhere: the upper one is at 0x4000, at 0x1000, or at every other byte; and the memory of the large ones.
@@ -22,96 +30,90 @@ pub const MEMORY: u32 = 3 << 16;
 #[derive(Clone, Default)]
 pub struct Chips {
     upd: Option<Upd>,
-    pub partner: Option<Partner>,
+    pub(crate) partner: Option<Box<dyn Partner>>,
 }
 
-/// One that computes by itself beside the console and has the cartridge's memory in common with it. Everything that the console sees of it is up to date: it has been run up to then.
-#[derive(Clone)]
-pub enum Partner {
-    Sa1(Box<Sa1>),
-    Fx(Box<Fx>),
-}
+/// One that does something by itself beside the console and may have the cartridge's memory in common with it. Everything that the console sees of it is up to date: it has been run up to then.
+pub(crate) trait Partner: Keep + Send {
+    fn copy(&self) -> Box<dyn Partner>;
+    fn reset(&mut self, cart: &Cart);
 
-macro_rules! both {
-    ($self:expr, $one:ident => $what:expr) => {
-        match $self {
-            Partner::Sa1($one) => $what,
-            Partner::Fx($one) => $what,
-        }
-    };
-}
-
-impl Partner {
-    fn new(cart: &Cart, lines: u16) -> Option<Partner> {
-        match cart.header.chip {
-            Chip::Sa1 => Some(Partner::Sa1(Box::new(Sa1::new(cart, lines)))),
-            Chip::Fx => Some(Partner::Fx(Box::new(Fx::new()))),
-            _ => None,
-        }
-    }
-
-    fn reset(&mut self, cart: &Cart) {
-        match self {
-            Partner::Sa1(sa1) => sa1.reset(cart),
-            Partner::Fx(fx) => fx.reset(),
-        }
+    /// Whether what came from a state can be true.
+    fn is_sound(&self) -> bool {
+        true
     }
 
     /// Up to a clock of the console.
-    pub fn run(&mut self, until: u64, cart: &mut Cart) {
-        both!(self, p => p.run(until, cart))
+    fn run(&mut self, until: u64, cart: &mut Cart) {
+        let _ = (until, cart);
     }
 
     /// Whether it wants something from the console.
-    pub fn calls(&self) -> bool {
-        both!(self, p => p.calls())
+    fn calls(&self) -> bool {
+        false
     }
 
-    /// Whether [`Partner::page`] has other answers now.
-    pub fn wants_map(&mut self) -> bool {
-        both!(self, p => p.wants_map())
+    /// Whether [`Partner::page`] has other answers than the last time.
+    fn wants_map(&mut self) -> bool {
+        false
     }
 
     /// Before all pages are asked for.
-    pub fn settle(&mut self, cart: &Cart) {
-        if let Partner::Sa1(sa1) = self {
-            sa1.settle(cart);
-        }
-        self.wants_map();
+    fn settle(&mut self, cart: &Cart) {
+        let _ = cart;
     }
 
     /// 8 KB of the console's memory.
-    pub fn page(&self, cart: &Cart, number: usize) -> Page {
-        both!(self, p => p.page(cart, number))
+    fn page(&self, cart: &Cart, number: usize) -> Page {
+        cart.page(number)
     }
 
     /// Its registers.
-    pub fn read(&mut self, at: u16) -> Option<u8> {
-        both!(self, p => p.read(at))
+    fn read(&mut self, at: u16, cart: &Cart) -> Option<u8> {
+        let _ = (at, cart);
+        None
     }
 
-    pub fn write(&mut self, at: u16, value: u8, cart: &mut Cart) {
-        both!(self, p => p.write(at, value, cart))
+    fn write(&mut self, at: u16, value: u8, cart: &mut Cart) {
+        let _ = (at, value, cart);
     }
 
     /// The memory of both; `moving`: without the console's processor.
-    pub fn look(&self, at: u32, moving: bool, cart: &Cart) -> Option<u8> {
-        match self {
-            Partner::Sa1(sa1) => Some(sa1.look(at, moving, cart)),
-            Partner::Fx(fx) => fx.look(at, cart),
-        }
+    fn look(&mut self, at: u32, moving: bool, cart: &Cart) -> Option<u8> {
+        let _ = (at, moving, cart);
+        None
     }
 
-    pub fn put(&mut self, at: u32, value: u8, cart: &mut Cart) {
-        both!(self, p => p.put(at, value, cart))
+    fn put(&mut self, at: u32, value: u8, cart: &mut Cart) {
+        let _ = (at, value, cart);
     }
 
     /// What is there instead of the ROM.
-    pub fn vector(&self, at: u32) -> Option<u8> {
-        match self {
-            Partner::Sa1(sa1) => sa1.vector(at),
-            Partner::Fx(fx) => Some(fx.vector(at)),
-        }
+    fn vector(&self, at: u32) -> Option<u8> {
+        let _ = at;
+        None
+    }
+
+    /// A transfer on this channel begins at an address of the console. `true`: what it reads is asked for by [`Partner::moved`].
+    fn moves(&mut self, channel: usize, at: u32, cart: &Cart) -> bool {
+        let _ = (channel, at, cart);
+        false
+    }
+
+    fn moved(&mut self, cart: &Cart) -> u8 {
+        let _ = cart;
+        0
+    }
+
+    /// The time of the day, for one that has a clock.
+    fn clock(&mut self) -> Option<&mut Clock> {
+        None
+    }
+}
+
+impl Clone for Box<dyn Partner> {
+    fn clone(&self) -> Self {
+        self.copy()
     }
 }
 
@@ -125,8 +127,8 @@ impl Keep for Chips {
             k.refuse_if(!upd.is_sound());
         }
         if let Some(partner) = &mut self.partner {
-            both!(partner, p => p.keep(k));
-            k.refuse_if(!both!(partner, p => p.is_sound()));
+            partner.keep(k);
+            k.refuse_if(!partner.is_sound());
         }
     }
 }
@@ -134,7 +136,16 @@ impl Keep for Chips {
 impl Chips {
     /// `lines`: of a picture of this console.
     pub fn new(cart: &Cart, lines: u16) -> Chips {
-        Chips { upd: None, partner: Partner::new(cart, lines) }
+        let partner: Option<Box<dyn Partner>> = match cart.header.chip {
+            Chip::Sa1 => Some(Box::new(Sa1::new(cart, lines))),
+            Chip::Fx => Some(Box::new(Fx::new())),
+            Chip::Obc1 => Some(Box::new(Obc1)),
+            Chip::Clock => Some(Box::new(Srtc::new())),
+            Chip::Sdd1 => Some(Box::new(Sdd1::new())),
+            Chip::Spc7110 => Some(Box::new(Spc7110::new())),
+            _ => None,
+        };
+        Chips { upd: None, partner }
     }
 
     /// The chip with a program of its own; `false`: this isn't one for it.

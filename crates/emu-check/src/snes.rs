@@ -354,6 +354,14 @@ pub fn chip() -> Vec<u8> {
     cartridge(Scene { registers: vec![(0x05, 1), (0x0B, 0x11), (0x2C, 0x01)], vram, colours: colours(), objects: sprites(0), chip: true, ..Scene::default() })
 }
 
+/// A cartridge with a clock.
+pub fn clocked() -> Vec<u8> {
+    let mut rom = second();
+    // S-RTC, 8 KB and a battery.
+    (rom[0x7FD6], rom[0x7FD8]) = (0x55, 3);
+    rom
+}
+
 /// A cartridge with a second processor.
 pub fn second() -> Vec<u8> {
     let mut vram = Vec::new();
