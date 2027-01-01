@@ -284,6 +284,8 @@ fn entries_by_their_names() {
     r.d.world.put("/home/diary.txt", Kind::File, b"dear diary");
     r.d.run("run giana");
     r.d.world.freeze();
+    // There is a folder of that name.
+    r.d.run("cd /");
     r.begin("ask set the entry System to quiet");
     r.asks(LET_HIM);
     r.says(false);

@@ -41,6 +41,9 @@ const SCRIPT: u64 = 16 << 10;
 /// What these say is made by Flyback, and no stranger's text: names, numbers, settings.
 const OURS: &str = " ls pwd cd du df tree stat file free ps uptime uname ver cal date basename dirname seq expr true false test [ : help mkdir touch cp mv rm run set geometry shape mode option button port disk save load eject zone columns screen press sleep menu go ";
 
+/// Their words are names of keys, entries and pages, and no files: in the folder / the page System isn't /system.
+const NO_FILES: &str = " press menu sleep ";
+
 /// What they say of a file is its name and numbers, nothing of what is in it: `find` may run them.
 const NUMBERS: &str = " wc ls stat file du basename dirname echo ";
 
@@ -262,7 +265,7 @@ impl Reader<'_> {
             deed = if !matches!(one.name, "read" | "let") || one.words.iter().all(sets) { Deed::Changes } else { Deed::Grave };
         }
         // What Flyback starts by itself, or keeps for itself.
-        if deed == Deed::Changes && one.words.iter().map(|w| &w.text).chain(one.flags.iter().map(|f| &f.1).filter(|f| !f.is_empty())).any(|w| is_kept(&path::whole(self.folder, w))) {
+        if deed == Deed::Changes && !is_in(NO_FILES, one.name) && one.words.iter().map(|w| &w.text).chain(one.flags.iter().map(|f| &f.1).filter(|f| !f.is_empty())).any(|w| is_kept(&path::whole(self.folder, w))) {
             deed = Deed::Grave;
         }
         if deed == Deed::Changes && one.name == "set" {
@@ -394,7 +397,7 @@ async fn is_harmless(ctx: &Ctx, path: &str, own: &[String], settings: &[&'static
 /// Whether it takes something out of this device, or starts what nobody knows here. He may have been talked into that.
 fn is_lure(one: &Simple, folder: &str) -> bool {
     let leads_out = |w: &Word| is_open(w) || ["/net", "/usb"].iter().any(|f| path::inside(&path::whole(folder, &w.text), f).is_some());
-    !is_in(LOOKS, one.name) && (one.words.iter().any(leads_out) || one.flags.iter().any(|f| f.1.contains('/')))
+    !is_in(LOOKS, one.name) && !is_in(NO_FILES, one.name) && (one.words.iter().any(leads_out) || one.flags.iter().any(|f| f.1.contains('/')))
 }
 
 /// With what is there now. `foreign`: he has read somebody else's words on the way to this line.
@@ -617,6 +620,14 @@ mod tests {
     }
 
     /// Delete, overwrite, format, whatever goes out into the network, and whatever nobody can look into.
+    #[test]
+    fn entries_are_no_files() {
+        for line in ["press -t system", "press system", "menu system", "press -t net"] {
+            assert_eq!(of(line, "/", &[], &[]), Deed::Changes, "{line}");
+        }
+        assert_eq!(of("mkdir system", "/", &[], &[]), Deed::Grave);
+    }
+
     #[test]
     fn what_he_does_only_if_asked_to() {
         for (line, words, is) in [
