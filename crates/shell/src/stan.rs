@@ -190,9 +190,10 @@ pub async fn see(ctx: &Ctx, line: &str) -> Res<String> {
     let code = ctx.port.borrow().code;
     let said = Box::pin(script::seen(ctx, line, settings, SEEN, until)).await;
     // How that went is nobody's business.
-    let mut port = ctx.port.borrow_mut();
-    (port.code, port.failure) = (code, None);
-    drop(port);
+    {
+        let mut port = ctx.port.borrow_mut();
+        (port.code, port.failure) = (code, None);
+    }
     let seen = said?;
     Ok(Box::pin(facts(ctx, line, seen)).await)
 }
