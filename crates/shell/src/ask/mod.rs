@@ -68,6 +68,9 @@ struct Talk<'a> {
     is_next: bool,
     /// He writes, and not the person.
     writes: bool,
+    /// What the person wants, in their own words, and whether that is a text.
+    asked: String,
+    wants: Option<Text>,
     /// Names that he has found for this question.
     list: Vec<String>,
 }
@@ -83,7 +86,7 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>
         return Ok(say("A new talk. What was said is gone."));
     }
     let known = Known::new(&about);
-    let mut talk = Talk { web: web::Web::default(), ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false, writes: false, list: Vec::new() };
+    let mut talk = Talk { web: web::Web::default(), ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false, writes: false, asked: String::new(), wants: None, list: Vec::new() };
     if asked == "why" {
         let Some((question, short, reads)) = talk.why() else { return Err("ask why: nothing was run here yet".into()) };
         return talk.once(question, short, reads).await;
@@ -227,6 +230,7 @@ impl Talk<'_> {
         let mut kind = words::kind(short, is_german, does, &said, self.kept.said().count());
         let asked: String = if is_next { self.wanted().into() } else { short.into() };
         let wants = words::wants_a_text(&asked).filter(|_| does);
+        (self.asked, self.wants) = (asked, wants);
         // None yet, as far as Flyback knows.
         let lacks = wants.filter(|_| self.about.wrote.is_empty());
         if let Some(text) = lacks.filter(|_| !is_next) {
@@ -287,7 +291,7 @@ impl Talk<'_> {
             if let Some(text) = lacks {
                 self.insists(&mut all, &mut pieces, text, is_german).await;
             }
-            self.names(&mut pieces, &asked, wants).await;
+            self.names(&mut pieces).await;
             if is_next && pieces.lines().is_empty() && pieces.file().is_none() {
                 self.proves(&mut pieces).await;
             }
@@ -357,6 +361,7 @@ impl Talk<'_> {
 
     /// Games and files that he names have to be there: the shell looks. The first line may bring what the others want.
     async fn checks(&self, pieces: &mut Pieces) {
+        self.houses(pieces).await;
         let file = pieces.file();
         let lines = pieces.lines();
         for (i, line) in lines.iter().enumerate() {
@@ -376,8 +381,26 @@ impl Talk<'_> {
         }
     }
 
+    /// A text needs a name of its own, where he has named only the folder.
+    async fn houses(&self, pieces: &mut Pieces) {
+        let Some((path, text)) = pieces.file() else { return };
+        let lines = pieces.lines();
+        let is_made = lines.iter().any(|l| l.strip_prefix("mkdir ").is_some_and(|rest| rest.split(' ').any(|w| w.trim_matches(['"', '\'']).trim_end_matches('/') == path)));
+        if is_made || favour(self.ctx, Favour::Check(format!("cd {}", parse::quote(&path, false)))).await.is_ok() {
+            let name = words::name_for(&self.asked, &path, &text, &lines, self.wants == Some(Text::Script));
+            pieces.places(&path, &path::join(&path, &name), &self.known);
+        }
+    }
+
     /// The person wants a text, and he has only talked about it.
     async fn insists(&self, all: &mut Vec<(&str, String)>, pieces: &mut Pieces, text: Text, german: bool) {
+        // The card wouldn't take it, and he says so.
+        if self.about.done.last().is_some_and(|d| d.1.ends_with(stan::NOT_WRITTEN)) {
+            if pieces.file().is_none() {
+                pieces.note("(Nothing is written.)".into());
+            }
+            return;
+        }
         // A list of what is there may come out of a command.
         let is_made = |p: &Pieces| p.file().is_some() || text == Text::Other && self.about.ran.iter().chain(&p.lines()).any(|l| l.contains('>'));
         for _ in 0..MENDS {
@@ -408,11 +431,11 @@ impl Talk<'_> {
     }
 
     /// A name that is taken isn't his, unless the person means it. And a script runs once, so that somebody sees whether it works.
-    async fn names(&self, pieces: &mut Pieces, asked: &str, wants: Option<Text>) {
+    async fn names(&self, pieces: &mut Pieces) {
         let Some((mut path, _)) = pieces.file().filter(|_| self.writes) else { return };
         let is_there = async |path: &str| favour(self.ctx, Favour::Check(format!("ls {}", parse::quote(path, false)))).await.is_ok();
         let name = path::name(&path).to_lowercase();
-        let is_meant = words::wants_a_change(asked) || asked.to_lowercase().contains(&name) || self.about.wrote.iter().any(|w| path::same(w, &path));
+        let is_meant = words::wants_a_change(&self.asked) || self.asked.to_lowercase().contains(&name) || self.about.wrote.iter().any(|w| path::same(w, &path));
         if !is_meant && is_there(&path).await {
             let (stem, end) = path.rsplit_once('.').map_or((path.as_str(), String::new()), |(s, e)| (s, format!(".{e}")));
             for n in 2..20 {
@@ -424,7 +447,7 @@ impl Talk<'_> {
                 }
             }
         }
-        if wants == Some(Text::Script) && pieces.lines().is_empty() {
+        if self.wants == Some(Text::Script) && pieces.lines().is_empty() {
             pieces.runs(format!("sh {}", parse::quote(&path, false)));
         }
     }

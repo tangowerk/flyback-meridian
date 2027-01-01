@@ -228,7 +228,8 @@ impl Pieces {
             return;
         }
         if words.starts_with(FILE) {
-            self.file = Some((words[FILE.len() - 1..].trim().into(), String::new()));
+            let path = words[FILE.len() - 1..].trim();
+            self.file = Some((path.trim_end_matches('/').into(), String::new()));
             return;
         }
         if words.starts_with("```") {
@@ -297,6 +298,30 @@ impl Pieces {
                 _ => (),
             }
         }
+    }
+
+    /// He has named only the folder that the text belongs into. Its name is there now, also where he runs the text.
+    pub fn places(&mut self, folder: &str, new: &str, known: &Known) {
+        let mut wrong = None;
+        for piece in &mut self.all {
+            match piece {
+                Piece::File(path, text) => match known.file(new, text) {
+                    Ok(()) => *path = new.into(),
+                    Err(why) => {
+                        wrong = Some((format!("FILE {new}"), why));
+                        *piece = Piece::Wrong;
+                    }
+                },
+                Piece::Line(line) => {
+                    if let Some((first, rest)) = line.split_once(' ') && matches!(first, "sh" | "run" | "." | "cat" | "chmod") {
+                        let words: Vec<&str> = rest.split(' ').map(|w| if w.trim_matches(['"', '\'']).trim_end_matches('/') == folder { new } else { w }).collect();
+                        *line = format!("{first} {}", words.join(" "));
+                    }
+                }
+                _ => (),
+            }
+        }
+        self.wrong.extend(wrong);
     }
 
     /// Something that Flyback knows better.

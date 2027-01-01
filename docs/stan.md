@@ -102,7 +102,7 @@ Flyback decides this, and not Stan:
 - what deletes, overwrites or moves onto something that is there; `!` says what would be lost, and *No* is the first button
 - formatting, restarting, switching off, installing, keys and pairing
 - programs that talk with other computers, and what runs by itself at a start, such as `autoexec.sh`
-- scripts that do more than look, make folders and write new files; Flyback reads them first
+- scripts that do more than look, calculate, wait, ask you something, make folders and write new files; Flyback reads them first. One that never ends you stop with Escape
 - everything it doesn't know
 
 A text that he has read may have been written by somebody who wants something from him. So once he has looked into a file or seen what a script or an app printed, Flyback also asks before something is copied to a stick or a drive in the network, before an app or a script starts, and before a new command is put into `/home/bin`. This ends with your next question.
@@ -120,7 +120,7 @@ A text or a script goes below `/home` or `/tmp` and has up to 150 lines. Flyback
 
 Without somebody in front of it (`ask "..." | cat`, `ssh ADDRESS ask ...`) his commands and texts are only words. That is on purpose: nobody is there to answer a question.
 
-Flyback doesn't take his word for a script. If one was asked for and none was written, he has to write it before he may say anything of it; a name that is taken gets a number behind it (`hello-2.sh`), unless the file itself is meant; a line that has run in this task already, or that wants a file that isn't there, goes back to him and not to the person; and a file that he names at the end and that isn't there is said to be missing.
+Flyback doesn't take his word for a script. If one was asked for and none was written, he has to write it before he may say anything of it; a name that is taken gets a number behind it (`hello-2.sh`), unless the file itself is meant; if he names only a folder, the text gets a name in it, from your words or its first comment; what the card doesn't take goes back to him with the reason; a line that has run in this task already, or that wants a file that isn't there, goes back to him and not to the person; and a file that he names at the end and that isn't there is said to be missing.
 
 ## What goes where
 

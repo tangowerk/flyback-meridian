@@ -166,6 +166,15 @@ const ASKS: &str = " how wie womit wodurch what which who when where why is are 
 const FIRST: &str = " hey hallo hi hello stan ok okay bitte please und and so dann then also ja yes nein no mal ach oh na gut super danke thanks du ";
 const DOES: &str = " start run play launch open copy move write make create delete remove tidy show put set turn mute find search look count unpack pack rename stop eject mount starte start spiel spiele kopier kopiere verschieb verschiebe schreib schreibe mach mache leg lege lösch lösche räum räume zeig zeige stell stelle dreh drehe such suche zähl zähle pack packe benenn benenne stopp wirf öffne lade lad ";
 
+/// Who wants a script, or another text, and how that is said.
+const SCRIPTS: &str = " skript skripte script scripts shellskript shellscript programm program progrämmchen progrämmle batch ";
+const TEXTS: &str = " datei textdatei file textfile notiz note zettel einkaufsliste einkaufszettel merkzettel todo ";
+const MAKES: &str = " schreib schreibe schreibst schreiben schreibt write writes mach mache machst machen make bau baue baust bauen build bastel bastle bastelst basteln erstell erstelle erstellst erstellen create leg lege legst anlegen generier generiere generate programmier programmiere programmierst code tipp tippe speicher save ";
+/// Something that is there may be meant.
+const STARTS: &str = " starte start starten run an aus ausführen laufen führe lösch lösche delete rm lass zeig show ";
+/// Only these ask for one without saying that it is to be written.
+const WANTS: &str = " brauch brauche bräuchte need want will möchte hätte gib give ";
+
 /// A text that the person wants to have on the card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Text {
@@ -175,14 +184,7 @@ pub enum Text {
 
 /// Whether somebody wants to have a script or another text written. A list of what is there is none.
 pub fn wants_a_text(question: &str) -> Option<Text> {
-    const SCRIPTS: &str = " skript skripte script scripts shellskript shellscript programm program progrämmchen progrämmle batch ";
-    const TEXTS: &str = " datei textdatei file textfile notiz note zettel einkaufsliste einkaufszettel merkzettel todo ";
-    const MAKES: &str = " schreib schreibe schreibst schreiben schreibt write writes mach mache machst machen make bau baue baust bauen build bastel bastle bastelst basteln erstell erstelle erstellst erstellen create leg lege legst anlegen generier generiere generate programmier programmiere programmierst code tipp tippe speicher save ";
-    // Something that is there may be meant.
-    const STARTS: &str = " starte start starten run an aus ausführen laufen führe lösch lösche delete rm lass zeig show ";
     const SURELY: &str = " schreib schreibe schreibst schreiben schreibt write writes erstell erstelle erstellst erstellen create bau baue bauen build generier generiere generate programmier programmiere code neues neue new leg lege legst anlegen ";
-    // Only these ask for one without saying that it is to be written.
-    const WANTS: &str = " brauch brauche bräuchte need want will möchte hätte gib give ";
     let has = |list: &str| words(question).any(|w| list.contains(&format!(" {w} ")));
     if has(STARTS) && !has(SURELY) {
         return None;
@@ -196,6 +198,30 @@ pub fn wants_a_text(question: &str) -> Option<Text> {
         }
         false => (has(MAKES) && has(TEXTS)).then_some(Text::Other),
     }
+}
+
+/// A name for a text that has none: one that he or the person has written, or a word of what it is about.
+pub fn name_for(asked: &str, folder: &str, text: &str, lines: &[String], is_script: bool) -> String {
+    // What doesn't say what a text is about.
+    const EMPTY: &str = " ich du er sie es wir ihr mir mich dir dich mein meine meinen meinem meiner dein deine ein eine einen einem einer der die das den dem des dass und oder aber in im an am auf aus bei mit nach von vom zu zum zur für fuer um ob als wie was wer wo wann wenn dann noch nur auch so sehr alle allen alles jede jeden jedes viel viele mehr ordner verzeichnis home \
+        kannst kann könntest koenntest sollst soll sollen ist sind hat habe haben gibt geht wird werden zeigt zeigen sagt sagen macht listet auflistet auflisten schreibt neu neues neue kleines kleine kleinen kurzes kurze einfaches etwas anderes andere anderen weiteres txt \
+        i you he she it we they me my your his her its a an the and or but in on at of from to for with by as that this which who what how when then than so all each every some any many much more another other one new small little short simple tiny folder directory please can could would should is are was has have had do does show shows say says tell tells print prints list lists make makes ask asks give gives let lets wants ";
+    let ending = if is_script || text.starts_with("#!") { ".sh" } else { ".txt" };
+    let fits = |stem: &str, end: &str| stem.len() > 1 && if is_script { end.eq_ignore_ascii_case("sh") } else { (2..5).contains(&end.len()) && !end.eq_ignore_ascii_case("sh") };
+    let is_name = |w: &str| w.rsplit_once('.').is_some_and(|(stem, end)| fits(stem, end)) && w.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_')) && !w.starts_with(['.', '-']);
+    let bare = |w: &str| w.trim_matches(|c: char| !c.is_alphanumeric()).rsplit('/').next().map_or(String::new(), String::from);
+    let named = asked.split_whitespace().map(bare).chain(lines.iter().flat_map(|l| l.split_whitespace()).filter(|w| w.contains(folder)).map(bare)).find(|w| is_name(w));
+    if let Some(name) = named {
+        return name;
+    }
+    let own = crate::path::name(folder);
+    let about = |said: &str| {
+        let all = said.split_whitespace().filter(|w| !w.contains('/') && !w.trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case(own)).collect::<Vec<_>>().join(" ");
+        words(&all).filter(|w| w.len() > 2 && w.len() <= 20 && w.contains(char::is_alphabetic)).find(|w| ![EMPTY, FIRST, ASKS, DOES, SCRIPTS, TEXTS, MAKES, STARTS, WANTS].iter().any(|l| l.contains(&format!(" {w} "))))
+    };
+    let comment = text.lines().filter(|l| !l.starts_with("#!")).find_map(|l| l.strip_prefix('#'));
+    let word = about(asked).or_else(|| about(comment?)).map(|w| w.replace('ä', "ae").replace('ö', "oe").replace('ü', "ue").replace('ß', "ss")).filter(|w| w.is_ascii());
+    format!("{}{ending}", word.as_deref().unwrap_or(if is_script { "script" } else { "text" }))
 }
 
 /// Whether the one that is there is meant, and not a new one.
@@ -317,6 +343,27 @@ fn weigh(text: &str) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_for_what_has_none() {
+        let folder = "/home/some-place";
+        let name = |asked: &str, text: &str, line: &str, is_script| name_for(asked, folder, text, &[line.into()], is_script);
+        for (asked, is) in [
+            ("ich brauch ein skript in /home/some-place, das mir meine musik auflistet", "musik.sh"),
+            ("kannst du mir im ordner some-place ein script basteln, das zeigt wie viel platz noch frei ist?", "platz.sh"),
+            ("write me a script in /home/some-place that counts down from 10 and then says liftoff", "counts.sh"),
+            ("bau mir ein Würfel skript in /home/some-place", "wuerfel.sh"),
+            ("ein skript in /home/some-place bitte, das alle txt dateien in /home auflistet", "dateien.sh"),
+            ("schreib ein skript zaehlen.sh, das zaehlt", "zaehlen.sh"),
+        ] {
+            assert_eq!(name(asked, "echo a", "sh /home/some-place", true), is, "{asked}");
+        }
+        assert_eq!(name("mach mir ein skript", "#!/bin/sh\n# Sagt die Uhrzeit\ndate", "df", true), "uhrzeit.sh");
+        assert_eq!(name("mach mir ein skript", "date", "sh /home/some-place/now.sh", true), "now.sh");
+        assert_eq!(name("mach mir ein skript", "date", "df", true), "script.sh");
+        assert_eq!(name("schreib mir einen einkaufszettel", "Milch", "df", false), "text.txt");
+        assert_eq!(name("leg die notiz garten.md an", "Milch", "df", false), "garten.md");
+    }
 
     #[test]
     fn languages() {

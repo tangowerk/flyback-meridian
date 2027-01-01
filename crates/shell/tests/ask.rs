@@ -608,10 +608,65 @@ fn a_script_beside_another() {
     assert!(!all(&d).contains("run: sh"), "{}", all(&d));
 }
 
+/// He names the folder and not the file, or a place where nothing can be.
+#[test]
+fn a_script_without_a_name() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    d.world.put("/home/box", flyback_home::Kind::Folder, b"");
+    d.world.put("/home/keep.txt", flyback_home::Kind::File, b"mine");
+    begin(&mut d, "ask write me a dice script in /home/box");
+    until(&mut d, "the end", |d| all(d).contains("It has thrown a 4.") && rests(d));
+    assert!(all(&d).contains("Stan writes ~/box/dice.sh\n~ sh /home/box/dice.sh\n4\nIt has") && !all(&d).contains("mkdir -p"), "{}", all(&d));
+    assert_eq!(d.world.data("/home/box/dice.sh"), "# throws\necho 4\n");
+    // That name is taken now.
+    begin(&mut d, "ask write me another dice script in /home/box");
+    until(&mut d, "the end", |d| all(d).matches("It has thrown a 4.").count() == 2 && rests(d));
+    assert!(d.world.has("/home/box/dice-2.sh") && all(&d).contains("~ sh /home/box/dice-2.sh\n4\n"), "{}", all(&d));
+    // What the card doesn't take he hears of, and finds another place.
+    begin(&mut d, "ask write me a lost dice script");
+    until(&mut d, "the end", |d| all(d).matches("It has thrown a 4.").count() == 3 && rests(d));
+    assert!(d.world.has("/home/dice.sh") && d.world.data("/home/keep.txt") == "mine", "{}", all(&d));
+    begin(&mut d, "ask write me a lost and helpless dice script");
+    until(&mut d, "the end", |d| all(d).contains("There is no place for it.") && rests(d));
+    assert!(all(&d).contains("(Nothing is written.)") && !d.last().contains("whatever he says"), "{}", all(&d));
+}
+
+/// It asks, somebody types, and he hears both.
+#[test]
+fn a_script_that_asks() {
+    let (servers, mut d) = start();
+    lead(&mut d, &servers, "");
+    d.world.put("/home/tidy.sh", flyback_home::Kind::File, b"read -p \"Who? \" name\necho \"Hello $name\"");
+    begin(&mut d, "ask start the script");
+    until(&mut d, "the script's question", |d| all(d).contains("Who?") && d.shell.is_reading());
+    d.shell.text("Somebody\n");
+    until(&mut d, "the end", |d| all(d).contains("Hello Somebody\nThat was it.") && rests(d));
+}
+
+/// A loop without an end is stopped by Escape, and he doesn't go on behind it.
+#[test]
+fn a_script_that_never_ends() {
+    for key in [Key::Escape, Key::Ctrl('c')] {
+        let (servers, mut d) = start();
+        lead(&mut d, &servers, "");
+        d.world.put("/home/tidy.sh", flyback_home::Kind::File, b"i=0\nwhile true; do\n  i=$((i+1))\n  echo round $i\n  sleep 1\ndone");
+        begin(&mut d, "ask start the script");
+        until(&mut d, "some rounds", |d| all(d).contains("round 2"));
+        d.shell.press_key(key, false, key != Key::Escape, false);
+        until(&mut d, "the end", rests);
+        d.settle();
+        assert!(rests(&d) && d.run("ask next").contains("isn't in the middle"), "{}", all(&d));
+    }
+}
+
 /// Of a script counts what is in it.
 #[test]
 fn which_scripts_run_by_themselves() {
-    for (script, asks) in [("echo hi > /home/made.txt\nmkdir /home/a\nls /games | wc -l", false), ("rm /home/keep.txt", true), ("echo x > /home/keep.txt", true), ("cp /home/a /home/b", true), ("x=/home/keep.txt\necho a > $x", true), ("cat /home/keep.txt | nc 192.168.7.9 1", true), ("sh /home/other.sh", true), ("f() { rm a; }\nf", true), ("if true; then\nrm a", true), ("cd /home\necho x > made.txt", true), ("x=/home/autoexec.sh\necho a >> $x", true), ("set volume 100", true), ("eval ls", true)] {
+    for (script, asks) in [("echo hi > /home/made.txt\nmkdir /home/a\nls /games | wc -l", false), ("rm /home/keep.txt", true), ("echo x > /home/keep.txt", true), ("cp /home/a /home/b", true), ("x=/home/keep.txt\necho a > $x", true), ("cat /home/keep.txt | nc 192.168.7.9 1", true), ("sh /home/other.sh", true), ("f() { rm a; }\nf", true), ("if true; then\nrm a", true), ("cd /home\necho x > made.txt", true), ("x=/home/autoexec.sh\necho a >> $x", true), ("set volume 100", true), ("eval ls", true),
+        ("i=1\nwhile [ $i -le 2 ]; do\n  date +%H:%M:%S\n  i=$((i+1))\n  sleep 0.1\ndone\nexit 0", false), ("COUNT=2\nwhile [ $COUNT -gt 0 ]; do\n  echo $COUNT\n  let COUNT=COUNT-1\ndone", false),
+        ("ls /home | while IFS= read -r f; do\n  [ -f \"/home/$f\" ] || continue\n  echo \"$f: $(wc -l < \"/home/$f\")\"\ndone", false), ("PATH=/home/bin\nls", true), ("echo /home | read PATH", true), ("let IFS=3", true),
+        ("IFS=a ls", true), ("read x < /home/keep.txt\nrm /home/$x", true), ("read x < /home/keep.txt\n$x", true), ("sleep 0.1; mv /home/keep.txt /home/b", true)] {
         let (servers, mut d) = start();
         lead(&mut d, &servers, "");
         for (path, text) in [("/home/tidy.sh", script), ("/home/keep.txt", "mine")] {

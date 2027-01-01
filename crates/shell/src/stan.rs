@@ -340,6 +340,8 @@ pub struct Task {
 /// Steps without a person who says that it may go on.
 const STEPS: usize = 12;
 pub const NEXT: &str = "next";
+/// Behind the reason, for him and for what looks at his next words.
+pub const NOT_WRITTEN: &str = "(It failed. Nothing is written.)";
 
 /// The next step. `true`: now it is his turn.
 async fn goes_on(ctx: &Ctx) -> Res<bool> {
@@ -382,14 +384,27 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
         } else {
             // His own of a moment ago he may mend.
             let is_his = task.wrote.iter().any(|w| path::same(&w.0, &path));
-            if !writes(ctx, &path, &words, task.does, is_his).await? {
-                left(ctx);
-                return Ok(false);
+            match writes(ctx, &path, &words, task.does, is_his).await {
+                Ok(true) => (),
+                Ok(false) => {
+                    left(ctx);
+                    return Ok(false);
+                }
+                // Somebody has to say what comes of that, and he may know another place.
+                Err(why) => {
+                    ctx.out(Out::Lines([text::line(Ink::Dim, &why)].into()));
+                    return Ok(gives_back(ctx, task, format!("FILE {path}"), format!("{why}\n{NOT_WRITTEN}")));
+                }
             }
             task.wrote.retain(|w| w.0 != path);
             task.wrote.push((path.clone(), words));
             task.done.push((format!("FILE {path}"), "It is written.".into()));
         }
+    }
+    while task.does && let Some(line) = task.plan.lines.first().cloned() && Box::pin(deed::is_made(ctx, &line)).await {
+        task.plan.lines.remove(0);
+        task.ran.push(line.clone());
+        task.done.push((line, "That folder is there already.".into()));
     }
     if task.plan.lines.is_empty() {
         let more = task.plan.more || task.does;
@@ -403,11 +418,7 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
     // For what isn't there nobody has to be asked: that goes back to him.
     if task.does && crate::ask::blank(&line).is_none() && let Err(why) = Box::pin(deed::misses(ctx, &line)).await {
         ctx.out(Out::Lines([text::line(Ink::Dim, format!("{line}: {why}"))].into()));
-        task.done.push((line, format!("{why}\n(It failed. It did not run.)")));
-        task.plan = Plan { more: true, does: true, ..Plan::default() };
-        let mut port = ctx.port.borrow_mut();
-        (port.follow, port.task) = ([format!("{COMMAND} {NEXT}")].into(), Some(task));
-        return Ok(true);
+        return Ok(gives_back(ctx, task, line, format!("{why}\n(It failed. It did not run.)")));
     }
     let foreign = ctx.port.borrow().foreign;
     let weighed = Box::pin(deed::weigh(ctx, &line, foreign)).await;
@@ -440,6 +451,15 @@ async fn step(ctx: &Ctx, mut task: Task) -> Res<bool> {
         port.task = Some(task);
     }
     Ok(true)
+}
+
+/// What didn't work goes back to him, and not to the person.
+fn gives_back(ctx: &Ctx, mut task: Task, what: String, why: String) -> bool {
+    task.done.push((what, why));
+    task.plan = Plan { more: true, does: true, ..Plan::default() };
+    let mut port = ctx.port.borrow_mut();
+    (port.follow, port.task) = ([format!("{COMMAND} {NEXT}")].into(), Some(task));
+    true
 }
 
 /// A text of his. The person sees all of it here, and not what he says about it.
@@ -480,7 +500,7 @@ async fn stores(ctx: &Ctx, path: &str, words: &str, over: bool) -> Res<()> {
     if done.is_err() {
         writer.give_up().await;
     }
-    done.map_err(|f| format!("ask: {}", says(path, &f)))
+    done.map_err(|f| says(path, &f))
 }
 
 fn tells(ctx: &Ctx, weighed: &Weighed) {

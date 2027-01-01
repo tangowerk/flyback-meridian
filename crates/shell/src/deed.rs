@@ -27,13 +27,15 @@ const LOOKS: &str = " ls pwd cd cat du df tree stat file head grep wc uniq cut p
 const ALONE: &str = " zone hostname ip mode port option button disk save open mount columns output cpu geometry shape wifi bluetooth set ";
 /// And these show one thing with one word.
 const WITH_ONE: &str = " option button geometry shape set ";
-const CHANGES: &str = " cp mv mkdir touch zip gzip gunzip unzip mkdisk hdimage sync eject set geometry shape option button mode columns overlay port disk freeze go fast saver clear sound zone menu ";
+const CHANGES: &str = " cp mv mkdir touch zip gzip gunzip unzip mkdisk hdimage sync eject set geometry shape option button mode columns overlay port disk freeze go fast saver clear sound zone menu sleep ";
 /// Settings without which nobody hears him any more.
 const LINES: [&str; 2] = ["wifi", "bluetooth"];
 /// So many words of a line are looked at on the card.
 const SOME: usize = 6;
 /// What a script may do besides looking, without a person who has read it: in there nobody is asked before something is replaced.
-const IN_SCRIPTS: &str = " mkdir touch clear ";
+const IN_SCRIPTS: &str = " mkdir touch clear sleep read let shift break continue return exit ";
+/// Of these it may have as many as it likes, but not these: they say where something is looked for, or how a line is taken apart.
+const NOT_ITS_OWN: &str = " PATH IFS HOME PWD OLDPWD OPTIND TMPDIR SHELL ENV USER TERM PPID ";
 /// Of a longer one nobody wants to answer for.
 const SCRIPT: u64 = 16 << 10;
 /// What these say is made by Flyback, and no stranger's text: names, numbers, settings.
@@ -108,6 +110,8 @@ struct Reader<'a> {
     own: &'a [String],
     settings: &'a [&'static str],
     folder: &'a str,
+    /// Its values are its own, and end with it. At the prompt they would stay.
+    is_script: bool,
     all: Vec<Simple>,
     /// Files that are written, and whether behind their end.
     to: Vec<(Word, bool)>,
@@ -132,8 +136,9 @@ impl Reader<'_> {
                 Command::Simple { assigns, words } => {
                     assigns.iter().for_each(|a| self.word(&a.word));
                     words.iter().for_each(|w| self.word(w));
-                    // Where programs are looked for, and the like.
-                    if !assigns.is_empty() && !words.is_empty() || assigns.iter().any(|a| !a.name.contains(|c: char| c.is_ascii_lowercase())) {
+                    // while IFS= read -r line: only for this one.
+                    let is_read = self.is_script && words.first().is_some_and(|w| syntax::said(w).text == "read") && assigns.iter().all(|a| a.name == "IFS");
+                    if !is_read && (!assigns.is_empty() && !words.is_empty() || !assigns.iter().all(|a| self.may_be_set(&a.name))) {
                         self.is(Deed::Grave);
                     }
                     self.command(words);
@@ -162,6 +167,11 @@ impl Reader<'_> {
                 Command::Test(test) => self.test(test),
             }
         }
+    }
+
+    /// Not where programs are looked for, and the like.
+    fn may_be_set(&self, name: &str) -> bool {
+        name.contains(|c: char| c.is_ascii_lowercase()) || self.is_script && !is_in(NOT_ITS_OWN, name)
     }
 
     fn test(&mut self, test: &Test) {
@@ -236,6 +246,11 @@ impl Reader<'_> {
         let Ok((flags, words)) = known.take(words.split_off(1)) else { return self.is(Deed::Grave) };
         let one = Simple { name: known.name, flags, words };
         let mut deed = one.deed(self.settings);
+        if self.is_script && is_in(IN_SCRIPTS, one.name) {
+            // What read and let set is named in their words.
+            let sets = |w: &Word| !is_open(w) && self.may_be_set(w.text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or_default());
+            deed = if !matches!(one.name, "read" | "let") || one.words.iter().all(sets) { Deed::Changes } else { Deed::Grave };
+        }
         // What Flyback starts by itself, or keeps for itself.
         if deed == Deed::Changes && one.words.iter().map(|w| &w.text).chain(one.flags.iter().map(|f| &f.1).filter(|f| !f.is_empty())).any(|w| is_kept(&path::whole(self.folder, w))) {
             deed = Deed::Grave;
@@ -270,11 +285,11 @@ pub fn is_secret(path: &str) -> bool {
 
 /// By the line alone.
 pub fn of(line: &str, folder: &str, own: &[String], settings: &[&'static str]) -> Deed {
-    read(line, folder, own, settings).filter(|r| r.runs.is_empty() && r.scripts.is_empty()).map_or(Deed::Grave, |r| r.worst.unwrap_or(Deed::Looks))
+    read(line, folder, own, settings, false).filter(|r| r.runs.is_empty() && r.scripts.is_empty()).map_or(Deed::Grave, |r| r.worst.unwrap_or(Deed::Looks))
 }
 
-fn read<'a>(line: &str, folder: &'a str, own: &'a [String], settings: &'a [&'static str]) -> Option<Reader<'a>> {
-    let mut reader = Reader { own, settings, folder, ..Reader::default() };
+fn read<'a>(line: &str, folder: &'a str, own: &'a [String], settings: &'a [&'static str], is_script: bool) -> Option<Reader<'a>> {
+    let mut reader = Reader { own, settings, folder, is_script, ..Reader::default() };
     // An open quote would be closed at the prompt: who knows where.
     syntax::parse(line, false).ok()?;
     reader.list(&syntax::parse(line, true).ok()?);
@@ -301,7 +316,7 @@ impl Weighed {
 
 /// Whether what a line says may be somebody else's words: then whoever reads them may have been told something.
 pub fn is_foreign(line: &str, folder: &str) -> bool {
-    read(line, folder, &[], &[]).is_none_or(|r| r.all.iter().any(|one| !is_in(OURS, one.name)) || !r.scripts.is_empty())
+    read(line, folder, &[], &[], false).is_none_or(|r| r.all.iter().any(|one| !is_in(OURS, one.name)) || !r.scripts.is_empty())
 }
 
 /// A script that only looks, or makes what wasn't there before: it may run without a person who has read it.
@@ -312,7 +327,7 @@ async fn is_harmless(ctx: &Ctx, path: &str, own: &[String], settings: &[&'static
     }
     let Ok(text) = ctx.read(path, 0, SCRIPT as usize).await else { return false };
     let text = crate::text::decode(&text);
-    let Some(reader) = read(&text, &ctx.folder, own, settings) else { return false };
+    let Some(reader) = read(&text, &ctx.folder, own, settings, true) else { return false };
     let may = |one: &Simple| one.deed(settings) == Deed::Looks || is_in(IN_SCRIPTS, one.name);
     if reader.worst.is_some_and(|w| w > Deed::Changes) || !reader.runs.is_empty() || !reader.scripts.is_empty() || !reader.all.iter().all(may) {
         return false;
@@ -340,7 +355,7 @@ pub async fn weigh(ctx: &Ctx, line: &str, foreign: bool) -> Weighed {
     let own = ctx.port.borrow().own.clone();
     let settings = ctx.now(|w| w.settings()).await;
     let mut all = Weighed { deed: Deed::Grave, losses: Vec::new(), notes: Vec::new(), leaves: false, asks_again: false };
-    let Some(reader) = read(line, &ctx.folder, &own, settings) else { return all };
+    let Some(reader) = read(line, &ctx.folder, &own, settings, false) else { return all };
     all.deed = reader.worst.unwrap_or(Deed::Looks);
     // What stands behind a cd means another folder than the one that is looked at here. And of very many nobody looks at the last ones.
     let goes = reader.all.iter().any(|one| one.name == "cd") && (all.deed != Deed::Looks || !reader.runs.is_empty() || !reader.scripts.is_empty());
@@ -449,6 +464,21 @@ async fn loses(ctx: &Ctx, one: &Simple, all: &mut Weighed) {
     }
 }
 
+/// `mkdir` of folders that are all there: nothing is left to be done.
+pub async fn is_made(ctx: &Ctx, line: &str) -> bool {
+    let Some(reader) = read(line, &ctx.folder, &[], &[], false).filter(|r| r.to.is_empty()) else { return false };
+    let [one] = &reader.all[..] else { return false };
+    if one.name != "mkdir" || one.words.is_empty() || one.words.len() > SOME {
+        return false;
+    }
+    for word in &one.words {
+        if is_open(word) || !matches!(ctx.look(&ctx.whole(&word.text)).await, Ok(Some(found)) if found.is_folder()) {
+            return false;
+        }
+    }
+    true
+}
+
 /// What can't work, as what it is for isn't here: with the nearest names, for whoever has thought of the line. Only of its first command, as that may bring what the
 /// others want.
 pub async fn misses(ctx: &Ctx, line: &str) -> Result<(), String> {
@@ -457,7 +487,7 @@ pub async fn misses(ctx: &Ctx, line: &str) -> Result<(), String> {
     }
     let own = ctx.port.borrow().own.clone();
     let settings = ctx.now(|w| w.settings()).await;
-    let Some(reader) = read(line, &ctx.folder, &own, settings) else { return Ok(()) };
+    let Some(reader) = read(line, &ctx.folder, &own, settings, false) else { return Ok(()) };
     let Some(one) = reader.all.first() else { return Ok(()) };
     let from = match one.name {
         "run" if one.flags.is_empty() && !one.words.is_empty() && !one.words.iter().any(is_open) => {
@@ -490,8 +520,12 @@ pub async fn misses(ctx: &Ctx, line: &str) -> Result<(), String> {
             if !all.iter().any(|e| path::fits(name, &e.name)) {
                 return Err(format!("nothing in {folder} fits {name}"));
             }
-        } else if matches!(ctx.look(&whole).await, Ok(None)) {
-            return Err(nothing(ctx, &word.text).await);
+        } else {
+            match ctx.look(&whole).await {
+                Ok(None) => return Err(nothing(ctx, &word.text).await),
+                Ok(Some(found)) if one.name == "cd" && !found.is_folder() => return Err(format!("{whole} is no folder")),
+                _ => (),
+            }
         }
     }
     Ok(())

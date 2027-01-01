@@ -99,6 +99,14 @@ def answer(talk):
         if "Nothing is written yet" in last and "never" not in first:
             return "Of course!\n" + script
         return "Done, it says 1 to 3." if "Number 3" in last else "The script is at /home/zaehlen.sh now.\n$ sh /home/zaehlen.sh" if "[seq " in last else "$ seq 1 3\nMORE"
+    if "dice" in first:
+        if "(It failed. Nothing is written.)" in last:
+            return "There is no place for it." if "helpless" in first else "FILE /home/dice.sh\necho 4\nEND"
+        if "That has run now" in last:
+            return "It has thrown a 4." if "]\n<output>\n4\n" in last else "It says nothing."
+        if "lost" in first:
+            return "FILE /home/keep.txt/dice.sh\necho 4\nEND"
+        return "First the folder, then the dice.\n$ mkdir -p /home/box\nFILE /home/box\n# throws\necho 4\nEND\n$ sh /home/box"
     if "greets" in first:
         return "It lies at /home/nowhere.sh now." if "That has run now" in "".join(asked) else '$ echo "hello" > /home/hello.sh'
     if "fails" in first:
