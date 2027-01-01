@@ -24,6 +24,9 @@ const BAR: usize = 20;
 const MOST_CELLS: usize = 500;
 
 const ENTER: &str = "\x1b[?1049h\x1b[0m\x1b[2J";
+/// Bytes for the terminal in one turn, and the rest of the row that reaches them: a screen full of colours is 60 KB, and takes several milliseconds to
+/// be written.
+const MOST_OUT: usize = 8 << 10;
 /// A terminal with fewer letters in a line, or fewer lines, needs all of them for the text.
 const FRAMED: (usize, usize) = (40, 12);
 /// Gives the terminal back as it was.
@@ -510,26 +513,46 @@ fn of_256(c: u32) -> u32 {
     if far([8 + 10 * grey; 3]) < far(steps.map(|s| if s == 0 { 0 } else { 55 + 40 * s })) { 232 + grey as u32 } else { (16 + 36 * steps[0] + 6 * steps[1] + steps[2]) as u32 }
 }
 
+/// A number from 0 to 255: thousands of them are in a picture, and `write!` takes its time.
+fn number(n: u32, out: &mut String) {
+    let n = n as u8;
+    for (least, by) in [(100, 100), (10, 10), (0, 1)] {
+        if n >= least {
+            out.push((b'0' + n / by % 10) as char);
+        }
+    }
+}
+
+fn mix(c: u32, out: &mut String) {
+    number(c >> 16 & 0xFF, out);
+    out.push(';');
+    number(c >> 8 & 0xFF, out);
+    out.push(';');
+    number(c & 0xFF, out);
+}
+
 /// The order for letters of this look in the terminal's own colours.
-fn order(look: Look) -> String {
-    let mut out = String::from(match look.0 {
+fn order(look: Look, out: &mut String) {
+    *out += match look.0 {
         Ink::Shade | Ink::Dim => "\x1b[0;2m",
         Ink::Normal => "\x1b[0m",
         Ink::Bright => "\x1b[0;1m",
-    });
+    };
     if let Some((ink, paper, underline, blink)) = look.2 {
-        let [r, g, b] = [16, 8, 0].map(|s| ink >> s & 0xFF);
-        let [pr, pg, pb] = [16, 8, 0].map(|s| paper >> s & 0xFF);
-        let _ = write!(out, "\x1b[38;2;{r};{g};{b};48;2;{pr};{pg};{pb}{}{}m", if underline { ";4" } else { "" }, if blink { ";5" } else { "" });
+        *out += "\x1b[38;2;";
+        mix(ink, out);
+        *out += ";48;2;";
+        mix(paper, out);
+        *out += if underline { ";4" } else { "" };
+        *out += if blink { ";5m" } else { "m" };
     }
     if look.1 {
-        out += "\x1b[7m";
+        *out += "\x1b[7m";
     }
-    out
 }
 
 /// The same in those of the device's screen.
-fn order_dressed(letter: char, look: Look, powers: Powers) -> String {
+fn order_dressed(letter: char, look: Look, powers: Powers, out: &mut String) {
     let (mut ink, mut paper, underline, blink) = match look.2 {
         // The row of a picture stands where the ground would.
         Some(own) if letter == pictures::PLACE => (own.0, GROUND, false, false),
@@ -539,13 +562,14 @@ fn order_dressed(letter: char, look: Look, powers: Powers) -> String {
     if look.1 && look.2.is_some() {
         (ink, paper) = (paper, ink);
     }
-    let mut out = String::from("\x1b[0");
-    for (way, c) in [(38, ink), (48, paper)] {
-        let _ = if powers.true_colours { write!(out, ";{way};2;{};{};{}", c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF) } else { write!(out, ";{way};5;{}", of_256(c)) };
+    *out += "\x1b[0";
+    for (way, c) in [(";38;", ink), (";48;", paper)] {
+        *out += way;
+        *out += if powers.true_colours { "2;" } else { "5;" };
+        if powers.true_colours { mix(c, out) } else { number(of_256(c), out) }
     }
-    out += if underline { ";4" } else { "" };
-    out += if blink { ";5m" } else { "m" };
-    out
+    *out += if underline { ";4" } else { "" };
+    *out += if blink { ";5m" } else { "m" };
 }
 
 /// One terminal.
@@ -560,6 +584,8 @@ pub struct View {
     status: Status,
     /// Something has changed that isn't in the transcript.
     stale: bool,
+    /// Some rows of the last picture are still to be written.
+    unfinished: bool,
 }
 
 impl View {
@@ -581,7 +607,12 @@ impl View {
 
     /// Whether it is to be shown again, although the transcript is the same: its status line isn't counted there.
     pub fn is_stale(&self, t: &Transcript) -> bool {
-        self.stale || self.is_dressed(self.size) && self.status != t.status
+        self.stale || self.unfinished || self.is_dressed(self.size) && self.status != t.status
+    }
+
+    /// The rest of a picture doesn't wait for the time of the next one.
+    pub fn is_unfinished(&self) -> bool {
+        self.unfinished
     }
 
     /// The next part of a picture, if the terminal lacks one.
@@ -616,7 +647,7 @@ impl View {
             rows.iter_mut().for_each(|r| r.resize(columns, (' ', PLAIN)));
             self.status.clone_from(&t.status);
         }
-        self.stale = false;
+        (self.stale, self.unfinished) = (false, false);
         out += &self.pictures.want(&photos);
         out += "\x1b[?25l";
         for (y, shown) in self.shown.iter_mut().enumerate() {
@@ -624,12 +655,19 @@ impl View {
             if *shown == row {
                 continue;
             }
+            if out.len() >= MOST_OUT {
+                self.unfinished = true;
+                break;
+            }
             let _ = write!(out, "\x1b[{};1H\x1b[0m", y + 1);
             let mut before: Option<Cell> = None;
             for &(c, look) in &row {
                 let is_other = before.map_or(self.powers.is_some() || look != PLAIN, |b| b.1 != look);
                 if is_other {
-                    out += &self.powers.map_or_else(|| order(look), |p| order_dressed(c, look, p));
+                    match self.powers {
+                        Some(p) => order_dressed(c, look, p, &mut out),
+                        None => order(look, &mut out),
+                    }
                 }
                 out.push(c);
                 // The first letter of a picture says its row and that it is column 0; those behind it count on.
@@ -642,7 +680,7 @@ impl View {
             out += if row.len() < columns { "\x1b[0m\x1b[K" } else { "\x1b[0m" };
             *shown = row;
         }
-        if let Some((row, column)) = cursor {
+        if let Some((row, column)) = cursor.filter(|_| !self.unfinished) {
             let _ = write!(out, "\x1b[{};{}H\x1b[?25h", row + 1, column + 1);
         }
         if together {
@@ -843,6 +881,32 @@ mod tests {
         // One that only has colours never gets the dots.
         let mut v = dressed(Powers { pictures: false, ..ALL });
         assert!(v.show(&t, (50, 20), 50).contains('▀') && v.more().is_none());
+    }
+
+    /// The whole picture in parts, and the same as in one.
+    #[test]
+    fn a_large_picture_comes_in_parts() {
+        let cell = |i: usize| flyback_home::Cell { letter: '#', ink: (i % 250) as u8, paper: (i % 13) as u8, underline: false, blink: false };
+        let cells = Cells { columns: 100, rows: 30, cells: (0..3000).map(cell).collect(), colours: (0..255).map(|i| i * 0x01_0305).collect(), ..Cells::default() };
+        let t = Transcript { blocks: vec![Block { parts: vec![Part::Cells(Arc::new(cells))], ..Block::default() }], ..Transcript::default() };
+        let (mut v, mut times, mut all) = (View::default(), 0, String::new());
+        while times == 0 || v.is_unfinished() {
+            let out = v.show(&t, (100, 40), 100);
+            // One row more than there should be at the most.
+            assert!(out.len() < MOST_OUT + 5000 && v.is_unfinished() != out.contains("\x1b[?25h"), "{}", out.len());
+            (all, times) = (all + &out, times + 1);
+        }
+        assert!(times > 5 && !v.is_stale(&t) && all.matches('#').count() == 3000);
+        assert!((1..=30).all(|row| all.matches(&format!("\x1b[{row};1H\x1b[0m\x1b[0m\x1b[38")).count() == 1));
+    }
+
+    #[test]
+    fn numbers_are_written() {
+        for n in 0..=255 {
+            let mut out = String::new();
+            number(n, &mut out);
+            assert_eq!(out, format!("{n}"));
+        }
     }
 
     #[test]

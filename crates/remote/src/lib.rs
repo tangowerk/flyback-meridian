@@ -496,7 +496,7 @@ impl Remote {
         if !line.is_quiet() {
             return;
         }
-        if (t.shown != new || t.view.is_stale(shell.transcript())) && now >= t.at + PICTURE_US {
+        if (t.shown != new || t.view.is_stale(shell.transcript())) && (now >= t.at + PICTURE_US || t.view.is_unfinished()) {
             line.say(t.view.show(shell.transcript(), line.size, columns.min(line.size.0)).as_bytes());
             (t.shown, t.at) = (new, now);
         } else if let Some(more) = t.view.more() {
