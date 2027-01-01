@@ -2,7 +2,7 @@
 
 Flyback Meridian is young. It runs daily with one Raspberry Pi 4, one Pi2SCART HAT and one TV set; two more Raspberry Pis are only for tests. This is what doesn't work, and what was hardly tried.
 
-- Wi-Fi was only tried between two Raspberry Pis, not yet with a router. WPA3 alone doesn't work.
+- Wi-Fi was only tried with one router and between two Raspberry Pis. WPA3 alone doesn't work.
 - https works, for `curl`, `wget`, the weather, the radio and other apps, with rustls and ring. [What it doesn't promise](https.md#what-it-doesnt-promise).
 - HDMI had far less testing than SCART. Its effects and its sound were measured, but hardly seen and heard on a real display.
 - Shares were only tried with Samba and one NAS, not yet with Windows.

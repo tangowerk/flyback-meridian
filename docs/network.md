@@ -43,7 +43,7 @@ Wi-Fi is off until somebody wants it. The cable goes first: as long as one is pl
 - The maker's program for the chip is from 2021: the newer ones leave WPA2 to the computer, which Flyback can't do yet. Faults that were found in it since stay.
 - Wi-Fi and Bluetooth share one antenna. How well a controller plays beside it wasn't tried.
 - Names and passwords are on the card in `/system/wifi`. Neither the shell nor SSH shows that file, but whoever has the card can read it.
-- Measured between two Raspberry Pis beside each other: about 7 MB in a second, and a ping takes 1 ms. Only tried with them, **not yet with a router**.
+- Measured between two Raspberry Pis beside each other: about 7 MB in a second, and a ping takes 1 ms. Also tried with one router.
 
 ## From a PC
 
