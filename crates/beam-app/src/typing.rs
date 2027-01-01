@@ -3,12 +3,89 @@
 use crate::Keys;
 use alloc::{vec, vec::Vec};
 
-/// What is printed on the keys.
+/// What is printed on the keys. Apps are told the number.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layout {
     #[default]
-    German,
-    Us,
+    German = 0,
+    Us = 1,
+    British = 2,
+    French = 3,
+    Italian = 4,
+    Spanish = 5,
+}
+
+/// The keys with a letter, by their usages: these two rows and the one beside the left Shift. Alone, with Shift, and with AltGr; a space stands for: nothing there.
+type Rows = [&'static str; 3];
+const FIRST: (u8, u8) = (0x04, 0x27);
+const SECOND: (u8, u8) = (0x2D, 0x38);
+const BESIDE_SHIFT: u8 = 0x64;
+
+impl Layout {
+    /// In the order of lists for people.
+    pub const ALL: [Layout; 6] = [Layout::German, Layout::Us, Layout::British, Layout::French, Layout::Italian, Layout::Spanish];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::German => "German",
+            Self::Us => "US",
+            Self::British => "British",
+            Self::French => "French",
+            Self::Italian => "Italian",
+            Self::Spanish => "Spanish",
+        }
+    }
+
+    /// The other way round of `layout as u8`; the German one for a number that there isn't.
+    pub fn of(number: u8) -> Self {
+        Self::ALL.into_iter().find(|l| *l as u8 == number).unwrap_or_default()
+    }
+
+    /// Compared with those of a desktop in tests/keys.txt. AltGr only gives what the letters of a screen have, and the German one what it always had.
+    fn rows(self) -> &'static Rows {
+        match self {
+            Self::German => &[
+                "abcdefghijklmnopqrstuvwxzy1234567890ß´ü+##öä^,.-<",
+                "ABCDEFGHIJKLMNOPQRSTUVWXZY!\"§$%&/()=?`Ü*''ÖÄ°;:_>",
+                "    €       µ   @          ²³   {[]}\\  ~        |",
+            ],
+            Self::Us => &[
+                "abcdefghijklmnopqrstuvwxyz1234567890-=[]\\\\;'`,./\\",
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+{}||:\"~<>?|",
+                "",
+            ],
+            Self::British => &[
+                "abcdefghijklmnopqrstuvwxyz1234567890-=[]##;'`,./\\",
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ!\"£$%^&*()_+{}~~:@¬<>?|",
+                "æ ¢ðe       µ øþ@¶ß    » «¹²³€½¾{[]}\\       | · |",
+            ],
+            Self::French => &[
+                "qbcdefghijkl,noparstuvzxyw&é\"'(-è_çà)=^$**mù²;:!<",
+                "QBCDEFGHIJKL?NOPARSTUVZXYW1234567890°+¨£µµM%~./§>",
+                "@ ¢ð€         øþæ¶ß   «»  ¹~#{[|`\\^@]} ¤  µ ¬ · |",
+            ],
+            Self::Italian => &[
+                "abcdefghijklmnopqrstuvwxyz1234567890'ìè+ùùòà\\,.-<",
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ!\"£$%&/()=?^é*§§ç°|;:_>",
+                "æ ¢ð€       µñøþ@¶ß    » «¹²³¼½¬{[]}`~[]  @#¬ · «",
+            ],
+            Self::Spanish => &[
+                "abcdefghijklmnopqrstuvwxyz1234567890'¡`+ççñ´º,.-<",
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ!\"·$%&/()=?¿^*ÇÇÑ¨ª;:_>",
+                "æ ¢ð€       µ øþ@¶ß    » «|@#~½¬{[]}\\ []}} {\\ · |",
+            ],
+        }
+    }
+
+    /// Whether this key, alone or with Shift, waits for the letter that its accent goes to.
+    fn is_dead(self, usage: u8) -> bool {
+        match self {
+            Self::German => matches!(usage, 0x2E | 0x35),
+            Self::French => usage == 0x2F,
+            Self::Spanish => matches!(usage, 0x2F | 0x34),
+            Self::Us | Self::British | Self::Italian => false,
+        }
+    }
 }
 
 /// Of a remote or a game controller.
@@ -151,10 +228,9 @@ impl Keyboard {
 
     pub fn press(&mut self, usage: u8) -> Vec<Key> {
         let shift = self.modifiers & SHIFT != 0;
-        let german = self.layout == Layout::German;
         let ctrl = self.modifiers & CTRL != 0;
         // Ctrl and Alt together are AltGr, as people know it from other systems.
-        let alt_gr = german && (self.modifiers & RIGHT_ALT != 0 || ctrl && self.modifiers & LEFT_ALT != 0);
+        let alt_gr = self.layout != Layout::Us && (self.modifiers & RIGHT_ALT != 0 || ctrl && self.modifiers & LEFT_ALT != 0);
         let word = ctrl;
         let key = match usage {
             0x28 | 0x58 => Key::Enter,
@@ -185,8 +261,8 @@ impl Keyboard {
                 if self.raw && self.is_alt() && !alt_gr {
                     return vec![Key::Alt(c)];
                 }
-                let c = if self.caps && c.is_alphabetic() && c != 'ß' && !alt_gr { other_case(c) } else { c };
-                return self.compose(c, german && !alt_gr && matches!(usage, 0x2E | 0x35));
+                let c = if self.caps && c.is_alphabetic() && !matches!(c, 'ß' | 'µ') && !alt_gr { other_case(c) } else { c };
+                return self.compose(c, !alt_gr && self.layout.is_dead(usage));
             }
         };
         self.dead = None;
@@ -194,7 +270,7 @@ impl Keyboard {
     }
 
     fn compose(&mut self, c: char, dead: bool) -> Vec<Key> {
-        let dead = dead && matches!(c, '^' | '´' | '`');
+        let dead = dead && matches!(c, '^' | '´' | '`' | '¨');
         match self.dead.take() {
             None if dead => {
                 self.dead = Some(c);
@@ -227,46 +303,27 @@ fn with_accent(accent: char, c: char) -> Option<char> {
     let all = match accent {
         '´' => "áéíóúÁÉÍÓÚýÝ",
         '`' => "àèìòùÀÈÌÒÙ",
+        '¨' => "äëïöüÄËÏÖÜÿ",
         _ => "âêîôûÂÊÎÔÛ",
     };
     all.chars().nth(PLAIN.chars().position(|p| p == c)?)
 }
 
 fn letter(layout: Layout, usage: u8, shift: bool, alt_gr: bool) -> Option<char> {
-    let german = layout == Layout::German;
-    let pick = |first: u8, plain: &str, shifted: &str, third: &str| {
-        let row = if alt_gr { third } else if shift { shifted } else { plain };
-        // A space stands for: nothing there.
-        row.chars().nth((usage - first) as usize).filter(|c| *c != ' ')
+    const SECOND_AT: u8 = FIRST.1 - FIRST.0 + 1;
+    let at = match usage {
+        0x2C => return Some(' '),
+        0x54..=0x57 => return b"/*-+".get((usage - 0x54) as usize).map(|b| char::from(*b)),
+        0x59..=0x61 => return Some(char::from(b'1' + usage - 0x59)),
+        0x62 => return Some('0'),
+        0x63 => return Some(if layout == Layout::German { ',' } else { '.' }),
+        _ if (FIRST.0..=FIRST.1).contains(&usage) => usage - FIRST.0,
+        _ if (SECOND.0..=SECOND.1).contains(&usage) => usage - SECOND.0 + SECOND_AT,
+        BESIDE_SHIFT => SECOND.1 - SECOND.0 + 1 + SECOND_AT,
+        _ => return None,
     };
-    match usage {
-        0x04..=0x1D => {
-            let c = match char::from(b'a' + usage - 4) {
-                'y' if german => 'z',
-                'z' if german => 'y',
-                c => c,
-            };
-            match (alt_gr, c) {
-                (true, 'q') => Some('@'),
-                (true, 'e') => Some('€'),
-                (true, 'm') => Some('µ'),
-                (true, _) => None,
-                _ => Some(if shift { c.to_ascii_uppercase() } else { c }),
-            }
-        }
-        0x1E..=0x27 if german => pick(0x1E, "1234567890", "!\"§$%&/()=", " ²³   {[]}"),
-        0x1E..=0x27 => pick(0x1E, "1234567890", "!@#$%^&*()", ""),
-        0x2C => Some(' '),
-        0x2D..=0x38 if german => pick(0x2D, "ß´ü+##öä^,.-", "?`Ü*''ÖÄ°;:_", "\\  ~        "),
-        0x2D..=0x38 => pick(0x2D, "-=[]\\\\;'`,./", "_+{}||:\"~<>?", ""),
-        0x54..=0x57 => char::from_u32(b"/*-+"[(usage - 0x54) as usize] as u32),
-        0x59..=0x61 => Some(char::from(b'1' + usage - 0x59)),
-        0x62 => Some('0'),
-        0x63 => Some(if german { ',' } else { '.' }),
-        0x64 if german => pick(0x64, "<", ">", "|"),
-        0x64 => pick(0x64, "\\", "|", ""),
-        _ => None,
-    }
+    let row = layout.rows()[if alt_gr { 2 } else { shift as usize }];
+    row.chars().nth(at as usize).filter(|c| *c != ' ')
 }
 
 /// What a person types, out of the keys that are held in each picture: `for key in self.typing.follow(&input.keys, beam.micros())`.
@@ -349,6 +406,28 @@ mod tests {
         let u = |keys: &[(Option<u8>, u8)]| typed(Layout::Us, keys);
         assert_eq!(u(&[(None, 0x1C), (None, 0x35), (Some(SHIFTED), 0x35), (Some(SHIFTED), 0x31), (None, 0x38), (None, 0x2E)]), "y`~|/=");
         assert_eq!(u(&[(Some(SHIFTED), 0x1F), (Some(SHIFTED), 0x2F), (None, 0x30), (Some(ALT_GR), 0x14)]), "@{]q");
+    }
+
+    #[test]
+    fn accents_of_others() {
+        let of = |layout, keys: &[(Option<u8>, u8)]| typed(layout, keys);
+        assert_eq!(of(Layout::French, &[(None, 0x2F), (None, 0x08), (Some(SHIFTED), 0x2F), (None, 0x0C), (Some(ALT_GR), 0x26), (None, 0x08)]), "êï^e");
+        assert_eq!(of(Layout::Spanish, &[(None, 0x34), (None, 0x12), (Some(SHIFTED), 0x34), (None, 0x18), (None, 0x2F), (Some(SHIFTED), 0x04), (None, 0x33)]), "óüÀñ");
+        // Nothing waits on these.
+        assert_eq!(of(Layout::British, &[(None, 0x35), (None, 0x08), (Some(SHIFTED), 0x20), (Some(ALT_GR), 0x21)]), "`e£€");
+        assert_eq!(of(Layout::Italian, &[(Some(SHIFTED), 0x2E), (None, 0x08), (None, 0x2F), (Some(ALT_GR), 0x33)]), "^eè@");
+        // Caps lock.
+        assert_eq!(of(Layout::French, &[(None, 0x39), (None, 0x14), (None, 0x1F), (Some(SHIFTED), 0x31)]), "AÉµ");
+    }
+
+    #[test]
+    fn numbers_of_layouts() {
+        assert!(Layout::ALL.iter().enumerate().all(|(i, l)| *l as usize == i && Layout::of(i as u8) == *l));
+        assert_eq!((Layout::of(6), Layout::of(255)), (Layout::German, Layout::German));
+        for l in Layout::ALL {
+            let rows = l.rows().map(|r| r.chars().count());
+            assert!(rows[..2] == [49, 49] && matches!(rows[2], 0 | 49), "{l:?} {rows:?}");
+        }
     }
 
     #[test]
