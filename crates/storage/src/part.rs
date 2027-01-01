@@ -21,6 +21,11 @@ impl Part {
         Self { disk, from, len, writable }
     }
 
+    /// Its first block on the medium.
+    pub fn from(&self) -> u64 {
+        self.from
+    }
+
     pub fn disk(&self) -> &Rc<Disk> {
         &self.disk
     }

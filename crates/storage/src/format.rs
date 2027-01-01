@@ -375,6 +375,26 @@ impl Shape for Exfat {
     }
 }
 
+/// An empty file system in a partition of its own.
+pub struct Fresh {
+    /// Blocks from its start on that have to be empty before the others are written.
+    pub head: u32,
+    /// What is to be written where, counted from its start. The first one has its first block.
+    pub blocks: Vec<(u32, Vec<u8>)>,
+}
+
+/// That one for a partition at this place, as `format` makes them.
+pub fn fresh(from: u32, len: u32, plan: &Plan) -> Result<Fresh, String> {
+    if (len as u64) < LEAST / ALIGN as u64 * ALIGN as u64 {
+        return Err("it is too small: 64 MB are needed".into());
+    }
+    let shape: Box<dyn Shape> = match plan.kind {
+        Kind::Fat32 => Box::new(Fat32::new(len).ok_or("it is too small for FAT32")?),
+        Kind::Exfat => Box::new(Exfat::new(len)),
+    };
+    Ok(Fresh { head: shape.head(), blocks: shape.blocks(from, plan) })
+}
+
 /// For whoever is asked whether it may be: how that medium would be divided.
 pub fn fits(plan: &Plan, blocks: u64) -> Result<(), String> {
     parts(plan, blocks).map(|_| ())
