@@ -2057,6 +2057,10 @@ def world(again, qmp_path, wait, port):
     ask("read|/c64/disk/new.seq", 'Ok("4 \\"text')
     ask("start|/games/c64/Probe.prg", 'Ok("done")')
     ask("remove|/home/grüße.txt", 'Ok("done")')
+    if not again:
+        # The volume that was set above.
+        assert wait("autoexec: the settings are in it"), "a setting isn't in autoexec.sh"
+        ask("remove|/home/autoexec.sh", 'Ok("done")')
     ask("remove|/home", 'Ok("done")')
     ask("list|/", 'Ok("apps:Folder:0 | c64:Folder:0 | games:Folder:0 | open:Folder:0 | roms:Folder:0 | saves:Folder:0 | ')
     ask("room|/", 'Ok("Room { free: ')

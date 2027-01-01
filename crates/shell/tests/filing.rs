@@ -131,6 +131,12 @@ fn a_file_of_its_own_if_there_is_none() {
     assert_eq!(a.file(), part("volume 30\n"));
     a.types("volume 100");
     assert_eq!(a.file(), part(""));
+    // A card that was never used has no home either.
+    let mut a = Device::start(Settings::default(), None);
+    a.d.world.nodes.retain(|path, _| !path.starts_with("/home"));
+    a.menu().change(0, |s| s.volume = 30);
+    a.turns(200);
+    assert_eq!((a.file(), a.words().len()), (part("volume 30\n"), 1));
 }
 
 #[test]

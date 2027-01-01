@@ -13,6 +13,7 @@ use flyback_home::{Answer, Fault, Kind, Where, World, places::AUTOEXEC};
 /// No command of the shell writes under this name: theirs have no number, or begin with 2. They know it as one that is being written, and what is left
 /// of it when the power goes is written over.
 const BESIDE: &str = "/home/autoexec.sh.new0~";
+const HOME: &str = "/home";
 /// Hardly any such file is longer: then it is compared and replaced without anybody in between.
 const PIECE: usize = 16 << 10;
 /// Letters of a line of the user's.
@@ -30,6 +31,8 @@ struct News {
 enum Step {
     Look,
     Read,
+    /// A new card has no home yet.
+    Home,
     Write,
     Settle,
     Compare,
@@ -196,6 +199,11 @@ impl Filing {
                                 return Ready(done);
                             }
                         }
+                        // Nothing stays then, and nobody expects it.
+                        Ready(Err(Fault::NoCard)) => {
+                            self.done = Said { fault: Some("no card".into()), ..Said::default() };
+                            return Ready(Ok(()));
+                        }
                         Ready(Err(why)) => return Ready(Err(plain(why))),
                     }
                 }
@@ -209,6 +217,11 @@ impl Filing {
                         }
                     }
                     Ready(Err(why)) => return Ready(Err(plain(why))),
+                },
+                // If none can be made the writing tells.
+                Step::Home => match world.make_folder(HOME) {
+                    Pending => return Pending,
+                    Ready(_) => self.step = Step::Write,
                 },
                 Step::Write => match world.write(BESIDE, 0, &self.new) {
                     Pending => return Pending,
@@ -297,7 +310,7 @@ impl Filing {
         if text.len() > LARGEST {
             return Some(Err(left(Left::TooLarge)));
         }
-        (self.new, self.step) = (text, Step::Write);
+        (self.new, self.step) = (text, if self.old.is_none() { Step::Home } else { Step::Write });
         None
     }
 }
