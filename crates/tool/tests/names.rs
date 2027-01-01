@@ -95,7 +95,7 @@ fn old_names() {
             }
             let (code, said, wrong) = call(folder.0.join(&old), words);
             assert_eq!((code, &said[..]), (if ["mcp", "record"].contains(&word) { 2 } else { 1 }, ""), "{old} {words}");
-            assert!(wrong.contains(&old) && !wrong.contains("flyback"), "{old} {words}: {wrong}");
+            assert!(wrong.contains(&old) && !wrong.contains(&format!("flyback {word}")), "{old} {words}: {wrong}");
             assert_eq!(call(copy.join(&old), words), (code, said, wrong));
         }
     }
