@@ -1,0 +1,25 @@
+# The chapters in their order. One without a file in this folder isn't written yet and is only listed.
+[[part]]
+name = "Start"
+chapters = ["Welcome", "What you need", "Getting started", "Your first evening"]
+[[part]]
+name = "Using Flyback"
+chapters = ["Hotkeys", "The menu", "The shell", "Files", "Editing text", "Several things at once", "Settings"]
+[[part]]
+name = "Games"
+chapters = ["Adding games", "Playing", "States and rewind", "Disks", "Controllers", "Text adventures"]
+[[part]]
+name = "Machines"
+chapters = ["Commodore 64", "Amiga 500", "NES", "Super Nintendo", "Neo Geo", "Vectrex", "Macintosh", "DOS PC"]
+[[part]]
+name = "Apps"
+chapters = ["Music and radio", "Pictures and art", "Clock and weather", "Finding programs", "Scripts and autoexec.sh"]
+[[part]]
+name = "Picture and sound"
+chapters = ["CRT or HDMI", "Modes and geometry", "Effects and screen savers", "Sound"]
+[[part]]
+name = "Storage and network"
+chapters = ["USB disks", "Copying files from a PC", "Network drives", "Wi-Fi", "Bluetooth", "Calling a BBS", "AI access"]
+[[part]]
+name = "Help"
+chapters = ["Updates", "Troubleshooting", "FAQ", "Security"]

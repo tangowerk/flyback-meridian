@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} – Flyback Manual</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../manual.css">
+</head>
+<body class="manual">
+<a class="skip" href="#text">Skip to content</a>
+<header>
+<a class="site" href="welcome.html">Flyback Manual</a>
+<nav><a href="../index.html">Machines</a><a href="{{REPO}}/releases">Releases</a><a href="{{REPO}}">GitHub</a></nav>
+</header>
+<div class="book">
+<details class="contents" open><summary>Contents</summary>
+<input type="search" placeholder="Search" aria-label="Search the manual">
+<ol class="found" hidden></ol>
+<nav aria-label="Chapters">{{CONTENTS}}</nav>
+</details>
+<main id="text">
+<h1>{{TITLE}}</h1>
+{{TEXT}}
+<nav class="turn" aria-label="Previous and next chapter">{{TURN}}</nav>
+</main>
+</div>
+<script src="search.js"></script>
+</body>
+</html>
