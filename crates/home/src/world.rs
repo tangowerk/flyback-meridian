@@ -1,6 +1,6 @@
 //! Files, guests and settings, as the shell sees them.
 
-use crate::{Door, Event, Geometry, Menus, Net, Voice, Wish, Zone};
+use crate::{Door, Event, Geometry, Menus, Net, Playing, Voice, Wish, Zone};
 use alloc::format;
 use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use core::task::Poll;
@@ -531,6 +531,14 @@ pub trait World {
     /// For the menus of the bar.
     fn menus(&self) -> Menus {
         Menus::default()
+    }
+    /// What plays behind the shell, or would if nobody had paused it.
+    fn playing(&self) -> Option<Playing> {
+        None
+    }
+    /// What slows the processor down just now, in a word or two.
+    fn strain(&self) -> Option<&'static str> {
+        None
     }
     /// Something that only a menu asks for; it is done in the next turn.
     fn wish(&mut self, _wish: Wish) {}
