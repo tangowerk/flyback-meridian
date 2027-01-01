@@ -8,8 +8,10 @@ mod line;
 mod look;
 mod offer;
 mod paper;
+mod web;
 mod words;
 
+pub use web::is_query;
 pub use offer::{MOST as MOST_OFFERED, blank, is_file, is_line};
 
 use crate::{
@@ -54,6 +56,7 @@ const LISTED: usize = 60;
 const FIRST: &str = "Don't answer yet. What do you have to look at before you answer this? What is on this device you look up yourself, and never ask the person for it or send them to look: for a game, a song, a file or a folder that is meant write SEE and a command that only looks, like SEE find /games -name \"*turrican*\" (one word of the name between stars is surest) or SEE ls /net/nas or SEE df, for the picture on the tube SEE geometry. For how something is done write LOOK and up to three texts, like LOOK help cp, manual usb-disks; for something that doesn't work or looks wrong manual troubleshooting is one of them. Write only such lines, at most three, or NONE if it is only chat.";
 
 struct Talk<'a> {
+    web: web::Web,
     ctx: &'a Ctx,
     about: About,
     books: &'a [Book],
@@ -80,7 +83,7 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, about: Option<About>
         return Ok(say("A new talk. What was said is gone."));
     }
     let known = Known::new(&about);
-    let mut talk = Talk { ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false, writes: false, list: Vec::new() };
+    let mut talk = Talk { web: web::Web::default(), ctx, kept: Kept::load(ctx).await, about, books, known, plan: Plan::default(), is_next: false, writes: false, list: Vec::new() };
     if asked == "why" {
         let Some((question, short, reads)) = talk.why() else { return Err("ask why: nothing was run here yet".into()) };
         return talk.once(question, short, reads).await;
@@ -233,10 +236,14 @@ impl Talk<'_> {
         all.extend(self.kept.said().flat_map(|(q, a)| [("user", q.into()), ("assistant", a.into())]));
         self.plan = Plan::default();
         self.list.clear();
+        let has_web = self.about.search;
+        let asked = if is_next { self.kept.said().filter(|s| !s.0.starts_with("ask ")).last().map_or(String::new(), |s| s.0.into()) } else { question.clone() };
+        let looks = if has_web { LOOKS + 2 } else { LOOKS };
         let mut pieces = Pieces::new(true);
+        pieces.web = has_web;
         // In the middle of something he has just seen what he wanted to.
         if !is_next {
-            all.push(("user", format!("{question}\n\n{FIRST}")));
+            all.push(("user", format!("{question}\n\n{FIRST}{}", if has_web { words::FIRST_WEB } else { "" })));
             let heard = line::ask(self.ctx, &self.about, &all, FEW, |words| _ = pieces.feed(words, &self.known)).await?;
             pieces.end(&self.known);
             all.pop();
@@ -246,12 +253,13 @@ impl Talk<'_> {
         }
         // With an error the command that made it is what matters.
         let wanted = pieces.wanted().into_iter().chain(reads.map(|name| format!("help {name}"))).collect::<Vec<_>>().join(", ");
-        let found = self.finds(&wanted, pieces.sees()).await;
+        let found = self.finds(&wanted, pieces.sees(), &asked).await;
         let found = if found.is_empty() { found } else { format!("\n\nYou have looked this up, and the person hasn't seen it:\n{found}") };
         all.push(("user", if is_next { question } else { format!("{question}{found}\n\n{kind}") }));
         let mut is_left = false;
         for round in 0.. {
-            pieces = Pieces::new(round < LOOKS);
+            pieces = Pieces::new(round < looks);
+            pieces.web = has_web;
             pieces.list = self.list.clone();
             // What he says of something that he was to do may not be so.
             if is_next || lacks.is_some() {
@@ -266,9 +274,9 @@ impl Talk<'_> {
             if !wanted.is_empty() {
                 self.ctx.status(format!("Stan looks it up: {}", text::short(wanted.clone(), 40)));
             }
-            let found = self.finds(&wanted, pieces.sees()).await;
+            let found = self.finds(&wanted, pieces.sees(), &asked).await;
             all.push(("assistant", said_before(&wanted, pieces.sees())));
-            let now = if round + 1 == LOOKS { "\nAnswer now, without LOOK and SEE." } else { "" };
+            let now = if round + 1 == looks { "\nAnswer now, without LOOK and SEE." } else { "" };
             all.push(("user", format!("{found}{now}")));
         }
         if !is_left {
@@ -286,6 +294,10 @@ impl Talk<'_> {
         }
         for piece in pieces.rest() {
             paper.put(&piece);
+        }
+        // Who sees him at work has read that already.
+        if !self.ctx.shown && !self.web.read.is_empty() {
+            paper.put(&Piece::Words(format!("(Read: {})\n", self.web.read.join(", "))));
         }
         paper.end();
         let (said, mut lines) = pieces.all();
@@ -327,9 +339,13 @@ impl Talk<'_> {
     }
 
     /// What he has asked for: texts, and what commands say that only look.
-    async fn finds(&mut self, wanted: &str, sees: &[String]) -> String {
+    async fn finds(&mut self, wanted: &str, sees: &[String], asked: &str) -> String {
         let mut all = if wanted.is_empty() { String::new() } else { look::up(wanted, self.books) };
         for line in sees {
+            if self.about.search && web::is_wish(line) {
+                all += &self.web.finds(self.ctx, line, asked).await;
+                continue;
+            }
             let said = if is_line(line) { errand::asks(self.ctx, Favour::See(line.clone())).await } else { Err("that is no command".into()) };
             let said = clean(&said.unwrap_or_else(|why| why));
             self.list.extend(names(line, &said));
@@ -476,7 +492,7 @@ fn names(line: &str, said: &str) -> Vec<String> {
 /// What he wrote, as he would have written it.
 fn said_before(wanted: &str, sees: &[String]) -> String {
     let wanted = (!wanted.is_empty()).then(|| format!("LOOK {wanted}"));
-    wanted.into_iter().chain(sees.iter().map(|s| format!("SEE {s}"))).collect::<Vec<_>>().join("\n")
+    wanted.into_iter().chain(sees.iter().map(|s| if web::is_wish(s) { s.clone() } else { format!("SEE {s}") })).collect::<Vec<_>>().join("\n")
 }
 
 /// Each line as a screen can have it.

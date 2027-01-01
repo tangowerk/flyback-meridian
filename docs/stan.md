@@ -35,6 +35,24 @@ ssh ADDRESS 'ask setup key' < key.txt
 
 As a word of the line (`ask setup key abc`) it isn't taken, because it would stand in the history of both computers.
 
+## Letting him search the web
+
+Without this he only knows what his model has learned, what the manual says and what is on the device. With a search of your own he looks up the rest: tips for a game, the weather, what is new.
+
+```
+ask setup search 192.168.1.20:8888
+/ ask how do I get past the first guard in that game?
+Stan searches the web: ...
+Stan reads www.example.org/tips
+```
+
+- He needs a [SearXNG](https://docs.searxng.org) at home that listens in your network. Its `settings.yml` must allow JSON, which it doesn't at first: `search:`, `formats: [html, json]`. Flyback asks it for `/search` with `format=json`; another path can stand in the address.
+- A service of your own does, too, if its address ends with `/api/search`: it gets `{"query": "..."}` and answers with a list of `{"title", "url", "content"}`. If it is at the same address and port as the model it also gets its key. Nobody else ever does.
+- `ask setup search off` ends it. Nothing is searched before you have set it up.
+- A dim line from Flyback says what he looks for and which page he reads. He can only read pages that were found, or whose address you have written, and only out there, never at home. `robots.txt` counts, and a page has at most 1 MB, of which he gets 6,000 letters.
+- If he has read a file of yours or what a script said since your question, Flyback asks before anything goes out, as a page could have told him to take it there. What he has read in the web counts as somebody else's words (see [what Flyback asks you first](#what-flyback-asks-you-first)).
+- The words of the search go to your SearXNG and from there to the search engines that it uses. The pages see the address of your network and `flyback` as the name of the browser.
+
 ## Talking
 
 | | |
@@ -107,7 +125,8 @@ Flyback doesn't take his word for a script. If one was asked for and none was wr
 ## What goes where
 
 - The computer with the model gets your question, the talk, what he looked up, the version of Flyback, the folder you are in, the names of sticks, shares, apps and settings and the game in front; with `ask why` also the last command and what it said. And what the commands said with which he has looked at something, as names of files; the text of a file if he has looked into it.
-- Only a computer at home is asked. Key and talk go there over plain http, which anybody in between can read; that is why an address out there is refused.
+- Without a search nothing leaves your network. With one, its words and the addresses of the pages do.
+- Only a computer at home is asked for his words. Key and talk go there over plain http, which anybody in between can read; that is why an address out there is refused.
 - Address and key are in `/system/stan` on the card. Neither the shell nor SFTP shows that file, and the program that talks with the model doesn't get to see them either. Whoever has the card can read it. Another address forgets the key.
 - The talk is in `/home/.stan`, the last 12 questions of it. `ask new` empties it.
 - What a model says are words to Flyback, and nothing else: control characters are taken out, an answer has an end, and nothing in it starts anything.

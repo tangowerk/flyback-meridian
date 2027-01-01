@@ -619,6 +619,38 @@ fn what_stan_may_do() {
     assert!(d.shell.transcript().typing == "rm -r /games" && d.world.has("/games"), "{}", d.shell.transcript().typing);
 }
 
+/// With a search at home: nothing goes out there but the words and to the computers that the person has seen, and nothing else at home is called.
+#[test]
+fn what_stan_may_fetch() {
+    let called = Rc::<RefCell<Vec<SocketAddrV4>>>::default();
+    let desk = || {
+        let mut d = desk();
+        d.world.net = Box::new(Quiet { called: called.clone(), ..Quiet::default() });
+        d.world.door.stan = flyback_home::Stan { address: "http://192.168.7.9:8000/v1".into(), search: "http://192.168.7.9:8888/search".into(), known: true, ..Default::default() };
+        d
+    };
+    let line = "ask what is that";
+    let tcp = |to: &str| Ask::Open(Way::Tcp(to.parse().unwrap()));
+    let tls = |to: &str, host: &str| Ask::Open(Way::Tls { to: to.parse().unwrap(), host: host.into() });
+    let page = |address: &str| Ask::Favour(Favour::Page(address.into()));
+    let search = || Ask::Favour(Favour::Search("old tubes".into()));
+    let (find, out, web) = ("0.0.0.0:3", "93.184.216.34:443", "https://a.example/x");
+    for (all, good, to) in [
+        (vec![tcp(find)], 0, ""), (vec![search(), tcp(find)], 2, "192.168.7.9:8888"), (vec![search(), tcp(find), tcp(find)], 2, "192.168.7.9:8888"), (vec![tls(out, "a.example")], 0, ""), (vec![search(), tls(out, "a.example")], 1, ""),
+        (vec![page(web), tls(out, "a.example")], 2, out), (vec![page(web), tls(out, "b.example")], 1, ""), (vec![page(web), tcp("93.184.216.34:80")], 1, ""), (vec![page(web), tls("192.168.7.1:443", "a.example")], 1, ""),
+        (vec![page("http://192.168.7.1/"), tcp("192.168.7.1:80")], 0, ""), (vec![page("http://93.184.216.34/"), tcp("93.184.216.34:80")], 2, "93.184.216.34:80"),
+    ] {
+        let (_, heard) = taken(&mut desk(), line, asks(all.clone()));
+        let is_good = |h: &_| format!("{h:?}").contains("Ok(");
+        assert_eq!(heard.iter().filter(|h| is_good(h)).count(), good, "{all:?}: {heard:?}");
+        assert_eq!(called.take().iter().map(|to| to.to_string()).collect::<Vec<_>>(), if to.is_empty() { vec![] } else { vec![to] }, "{all:?}");
+    }
+    // Words that are no words.
+    for favour in [Favour::Search("a\nb".into()), Favour::Search(String::new()), Favour::Search("\u{1b}[2J".into()), Favour::Page("x".repeat(3000))] {
+        assert!(taken(&mut desk(), line, asks(vec![Ask::Favour(favour)])).0.contains("says what it shouldn't"));
+    }
+}
+
 /// A plan of somebody who has taken him over: each step is shown as it is and asked about, whatever he says of it.
 #[test]
 fn what_stans_plans_may_do() {

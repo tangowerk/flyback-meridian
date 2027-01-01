@@ -1,7 +1,7 @@
 //! What a command outside of the kernel may do: what its own code needs, and no more. Most of them read what strangers write, and whoever found a hole
 //! there would speak with the shell in its place. With whom it may speak is in `ways`.
 
-use super::{Favour, STORY, TO_MODELS, TO_TALK, talk::{Job, State, Tell}};
+use super::{Favour, STORY, TO_MODELS, TO_SEARCH, TO_TALK, talk::{Job, State, Tell}};
 use crate::{get::{FOLDERS, SCRATCH}, gopher::PICTURE, parse, path, program::{is_state, seen_from}, safe, work::Port};
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use flyback_app::reach;
@@ -53,6 +53,8 @@ pub struct Leave {
     patterns: VecDeque<(String, String)>,
     /// Where `patch` is at work, or `ftp` after `lcd`.
     folder: String,
+    /// `ask`, if the person has said where.
+    searches: bool,
     /// `cpio -o`: the files whose names come.
     gives: bool,
     /// Where `lcd` leads, if that is there.
@@ -109,7 +111,7 @@ impl Leave {
             named.push(job.folder.clone());
         }
         let gift = job.flags.iter().rfind(|f| command == "get" && f.0 == 'g').map(|f| path::whole(&job.folder, &f.1)).filter(|p| !is_beams(p) && !reach::is_short(p));
-        let mut leave = Self { command, kind, own, gift, named, said: VecDeque::new(), patterns: VecDeque::new(), folder, gives: has('o') || has('p'), leads_to: None, rest: Vec::new() };
+        let mut leave = Self { command, kind, own, gift, named, said: VecDeque::new(), patterns: VecDeque::new(), folder, searches: job.about.as_ref().is_some_and(|a| a.search), gives: has('o') || has('p'), leads_to: None, rest: Vec::new() };
         if kind == Kind::Carries && job.flags.iter().any(|f| f.0 == 'u') {
             // The first one is where they go.
             job.words.iter().skip(1).filter(|w| !w.1).for_each(|w| leave.takes(&w.0));
@@ -347,9 +349,14 @@ impl Leave {
     pub fn way(&self, way: &Way) -> bool {
         match way {
             // To one computer, and only the shell knows which.
-            _ if self.command == "ask" => matches!(way, Way::Tcp(TO_TALK | TO_MODELS)),
+            _ if self.command == "ask" => match way {
+                Way::Tcp(TO_TALK | TO_MODELS) => true,
+                // `here` looks where that is.
+                Way::Tcp(_) | Way::Tls { .. } | Way::Udp(None) => self.searches,
+                _ => false,
+            },
             // And nobody else gets there: the key of the person would go with it.
-            Way::Tcp(TO_TALK | TO_MODELS) => false,
+            Way::Tcp(TO_TALK | TO_MODELS | TO_SEARCH) => false,
             _ if matches!(self.kind, Kind::Edits | Kind::Patches | Kind::Packs) || self.command == STORY => false,
             // Names of computers.
             Way::Udp(None) | Way::Tcp(_) => true,
@@ -362,7 +369,7 @@ impl Leave {
 
     /// Whether it may lead somewhere at home that nobody has named, once a person agrees. Whoever only asks one server never does.
     pub fn may_ask(&self) -> bool {
-        self.kind != Kind::Asks
+        self.kind != Kind::Asks && self.command != "ask"
     }
 
     /// Whether it keeps addresses from one time to the next.
@@ -384,6 +391,7 @@ impl Leave {
             ("gopher" | "gemini" | "news" | "irc", Favour::Open(_)) => true,
             // They come from a stranger: what only looks like a line never gets there.
             ("ask", Favour::See(line) | Favour::Check(line) | Favour::Weigh(line)) => crate::ask::is_line(line),
+            ("ask", Favour::Search(words) | Favour::Page(words)) => self.searches && crate::ask::is_query(words),
             ("ask", Favour::Offer(plan)) => plan.lines.len() <= crate::ask::MOST_OFFERED && plan.lines.iter().all(|l| crate::ask::is_line(l)) && plan.file.as_ref().is_none_or(|(path, text)| crate::ask::is_file(path, text)),
             _ => false,
         }

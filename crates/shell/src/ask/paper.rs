@@ -1,6 +1,6 @@
 //! What Stan says, as it comes: words, and lines for the shell between them. And how it gets onto the screen.
 
-use super::offer::{Known, MOST};
+use super::{offer::{Known, MOST}, web};
 use crate::{streams::{Fixed, Input}, table, text, work::{Ctx, Out, Thing}};
 use alloc::{format, string::String, vec::Vec};
 use flyback_home::{Ink, Line};
@@ -37,6 +37,8 @@ const LEFT_OUT: &str = "(A command of his doesn't work here and was left out.)";
 pub struct Pieces {
     /// He may still want to look something up, or look at something here.
     looks: bool,
+    /// Or in the web.
+    pub web: bool,
     wanted: Option<String>,
     pub more: bool,
     /// What `LIST` stands for.
@@ -145,7 +147,7 @@ impl Pieces {
     fn may_be_more(&self) -> bool {
         let line = self.line.trim_start();
         let begins = |word: &str| word.starts_with(line) || line.starts_with(word) && (word == FILE || line.trim_end() == word || word == LIST && line[word.len()..].starts_with(':'));
-        line.is_empty() || self.fenced || self.file.is_some() || !self.listed.is_empty() || begins(MORE) || begins(FILE) || begins(LIST) || line.starts_with(['$', '`']) || self.looks && [LOOK, SEE].iter().any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
+        line.is_empty() || self.fenced || self.file.is_some() || !self.listed.is_empty() || begins(MORE) || begins(FILE) || begins(LIST) || line.starts_with(['$', '`']) || self.looks && self.web && web::is_wish(line) || self.looks && [LOOK, SEE, web::SEARCH, web::READ].iter().take(if self.web { 4 } else { 2 }).any(|w| w.starts_with(line) || line.starts_with(w) && !line[w.len()..].starts_with(char::is_alphabetic))
     }
 
     fn word(&mut self, c: char, new: &mut Vec<Piece>) {
@@ -193,6 +195,12 @@ impl Pieces {
             match &mut self.wanted {
                 Some(all) => *all += &format!(", {wanted}"),
                 None => self.wanted = Some(wanted.into()),
+            }
+            return;
+        }
+        if self.looks && self.web && web::is_wish(words) {
+            if self.sees.len() < SIGHTS && !self.sees.iter().any(|s| s == words) {
+                self.sees.push(words.into());
             }
             return;
         }

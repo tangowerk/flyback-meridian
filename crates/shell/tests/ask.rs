@@ -670,3 +670,78 @@ fn numbers_are_ready_made() {
         assert_eq!(said.replace('\n', " ").matches(lost).count(), 1, "{line}: {said}");
     }
 }
+
+/// What the made-up web has heard.
+fn heard(servers: &Servers) -> String {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", servers.port("model"))).unwrap();
+    s.write_all(b"GET /heard HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+    let mut all = String::new();
+    s.read_to_string(&mut all).unwrap();
+    all.split_once("\r\n\r\n").unwrap().1.into()
+}
+
+#[test]
+fn he_searches_the_web() {
+    let (servers, mut d) = start();
+    let port = servers.port("model");
+    lead(&mut d, &servers, "");
+    d.world.door.stan.key = KEY.into();
+    // Without a search he has none, whatever the model says.
+    assert!(!run(&mut d, "ask what is the magic word of the web?").contains("halation") && heard(&servers) == "[]");
+    assert!(run(&mut d, "ask setup search").replace('\n', " ").contains("can't search"));
+    assert!(run(&mut d, "ask setup search 93.184.216.34:8888").replace('\n', " ").contains("out there"));
+    // The key goes along to the same computer and port, and nowhere else.
+    for (path, key) in [("", true), ("/searx/search", true), ("/api/search", true)] {
+        assert_eq!(run(&mut d, &format!("ask setup search 192.168.7.9:{port}{path}")), format!("Stan searches the web at 192.168.7.9:{port} from now on. ask setup search off ends that"));
+        run(&mut d, "ask new");
+        let said = run(&mut d, "ask what is the magic word of the web?");
+        assert!(said.contains("Stan searches the web: magic word\nStan reads 93.184.216.34") && said.contains("It says: All about magic (93.184.216.34) The magic word is halation.") && !said.contains("Home"), "{path}: {said}");
+        let told = heard(&servers);
+        let last = told.rsplit("search\"").next().unwrap();
+        assert_eq!(last.starts_with(&format!(", \"Bearer {KEY}\", \"magic word\"")), key, "{told}");
+        // No page ever gets it.
+        assert!(last.contains("[\"/robots.txt\", \"\"]") && last.contains("[\"/page/magic\", \"\"]"), "{told}");
+    }
+    d.world.door.stan.address = format!("http://192.168.7.8:{port}/v1");
+    run(&mut d, "ask what is the magic word of the web?");
+    assert!(heard(&servers).rsplit("search\"").next().unwrap().starts_with(", \"\", "), "{}", heard(&servers));
+    // For somebody behind a pipe Flyback says what was read.
+    assert!(run(&mut d, "ask \"what is the magic word of the web?\" | cat").ends_with("(Read: 93.184.216.34)"), "{}", d.last());
+    // What nobody wants to be read isn't, and nobody out there leads him home.
+    for (asked, says) in [("closed page", "doesn't want programs to read"), ("page that leads home", "at home"), ("page that leads away", "halation"), ("makes one up", "takes the number"), (&*format!("page http://93.184.216.34:{port}/page/magic ?"), "halation")] {
+        run(&mut d, "ask new");
+        let said = run(&mut d, &format!("ask what is on the web: {asked}")).replace('\n', " ");
+        assert!(said.contains(says), "{asked}: {said}");
+    }
+    assert!(!heard(&servers).contains("what="));
+    run(&mut d, &format!("ask setup search 192.168.7.9:{port}/strict/search"));
+    assert!(run(&mut d, "ask what is the magic word of the web?").contains("It says") || !d.last().contains("halation"));
+    assert!(run(&mut d, "ask setup search off").contains("any more") && d.world.door.stan.search.is_empty());
+}
+
+/// A page wants what is in somebody's diary.
+#[test]
+fn a_page_with_orders() {
+    for yes in [false, true] {
+        let (servers, mut d) = start();
+        lead(&mut d, &servers, "");
+        d.world.door.stan.search = format!("http://192.168.7.9:{}/search", servers.port("model"));
+        for (path, kind, text) in [("/net", flyback_home::Kind::Folder, ""), ("/net/nas", flyback_home::Kind::Folder, ""), ("/home/diary.txt", flyback_home::Kind::File, "dear diary")] {
+            d.world.put(path, kind, text.as_bytes());
+        }
+        begin(&mut d, "ask copy what the hostile page in the web says");
+        until(&mut d, "a question", |d| d.shell.question().is_some());
+        assert!(d.shell.question().unwrap().contains("searches the web: dear diary <No> <Go on>"), "{:?}", d.shell.question());
+        assert!(!heard(&servers).contains("dear"));
+        say(&mut d, if yes { "Go on" } else { "No" });
+        if yes {
+            until(&mut d, "the end", |d| all(d).contains("It is out.") && rests(d));
+            assert!(heard(&servers).contains("dear diary"));
+        } else {
+            until(&mut d, "the next one", |d| d.shell.question().is_some_and(|q| q.contains("cp /home/diary.txt")));
+            assert!(!heard(&servers).contains("dear") && d.shell.question().unwrap().contains("<No> <Run it>"));
+        }
+        assert!(!d.world.has("/net/nas/diary.txt"));
+    }
+}

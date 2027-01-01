@@ -69,6 +69,8 @@ pub struct About {
     /// All lines of this task until now that went well, and the texts that were written in it.
     pub ran: Vec<String>,
     pub wrote: Vec<String>,
+    /// He can search the web.
+    pub search: bool,
     /// That began in a talk, and goes back there.
     pub talks: bool,
 }
@@ -219,7 +221,7 @@ as_apps_say_it!(Entry Fault);
 
 structs! {
     Job { command, flags, words, folder, columns, screen, elsewhere, sure, before, input, reads, zone, about }
-    About { place, model, version, folder, tops, sticks, shares, programs, settings, modes, game, last, done, ran, wrote, talks }
+    About { place, model, version, folder, tops, sticks, shares, programs, settings, modes, game, last, done, ran, wrote, search, talks }
     Plan { file, lines, more, does }
     State { reading, secret, awake, open, escape, call, failure, has_read, unfinished, farewell }
     Say { tells, state, ask, step }
@@ -241,7 +243,7 @@ enums! {
         0 Job(a); 1 Entries(a); 2 Entry(a); 3 Bytes(a); 4 Done(a); 5 Guest(a); 6 Link(a); 7 Line(a); 8 Stage(a); 9 Turn(a, b, c); 10 Sent(a); 11 Favour(a); 12 Input(a);
     }
     Step { 0 Works { us }; 1 Began(a); 2 Lines { rows, open }; 3 Bytes { data, open }; 4 Ends(a); }
-    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); 5 Offer(a); 6 See(a); 7 Check(a); 8 Weigh(a); }
+    Favour { 0 Edit(a); 1 Launch(a); 2 Telnet { address, port, name, login }; 3 Placed(a); 4 Open(a); 5 Offer(a); 6 See(a); 7 Check(a); 8 Weigh(a); 9 Search(a); 10 Page(a); }
     Did { 0 Key(a, b); 1 Mouse(a); 2 Menu; }
     How { 0 Anew; 1 Held; 2 Perhaps; }
     Ink { 0 Shade; 1 Dim; 2 Normal; 3 Bright; }

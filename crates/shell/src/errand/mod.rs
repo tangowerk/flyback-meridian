@@ -25,7 +25,7 @@ use flyback_home::{Ipv4Addr, SocketAddrV4};
 pub use flyback_package::COMMANDS as FILE;
 /// Grows with every change of `talk`, or of what the commands expect of each other, and *with every mend of a hole* in one of them or here: the kernel also knows the sums
 /// of files that older updates have brought, and one of those could be put back.
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 /// A story isn't a command of its own.
 pub(crate) const STORY: &str = "story";
 
@@ -48,6 +48,10 @@ pub enum Favour {
     See(String),
     /// What Flyback itself knows of a command: what would be lost. For whoever has no screen, where `Offer` says it.
     Weigh(String),
+    /// Looks for these words in the web, where the person has said. `TO_SEARCH` has the answer then.
+    Search(String),
+    /// He wants to read a page out there: its computer may be called then.
+    Page(String),
     /// Whether what a command is for is there. Otherwise: what is called like it.
     Check(String),
 }
@@ -69,6 +73,7 @@ pub(crate) const GOES: &str = "goes";
 /// `ask` opens these, and the shell a line to the computer that the person has named. Neither is an address that anybody has.
 pub(crate) const TO_TALK: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 1);
 pub(crate) const TO_MODELS: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 2);
+pub(crate) const TO_SEARCH: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 3);
 
 /// For commands: ends when the person is back.
 pub(crate) async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {

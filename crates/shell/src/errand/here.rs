@@ -1,7 +1,7 @@
 //! The shell's side of a command in Flyback's own program: fetches the file, looks whether it is ours, and does what it asks for.
 
 use super::{
-    FILE, Favour, STORY, TO_MODELS, TO_TALK, VERSION,
+    FILE, Favour, STORY, TO_MODELS, TO_SEARCH, TO_TALK, VERSION,
     leave::{Deed, Leave, Made},
     pack::{Pack, Raw},
     talk::{Ask, BUTTON, BUTTONS, Did, Hear, Job, NAMES, PIECE, QUESTION, Reply, Say, State, Step, TELLS, Tell},
@@ -491,7 +491,8 @@ impl Errand {
             Ask::Link => Reply::Link(ctx.now(|w| w.net().link()).await),
             Ask::Open(_) if self.lines.len() >= MOST_LINES => Reply::Line(Err(Fault::Other("too many lines".into()))),
             Ask::Open(way) if !self.leave.way(&way) => return Err(self.nonsense()),
-            Ask::Open(Way::Tcp(to @ (TO_TALK | TO_MODELS))) => Reply::Line(self.calls_stan(to == TO_MODELS).await.map_err(Fault::Other)),
+            Ask::Open(Way::Tcp(to @ (TO_TALK | TO_MODELS | TO_SEARCH))) => Reply::Line(self.calls_stan(to).await.map_err(Fault::Other)),
+            Ask::Open(way) if self.name == "ask" && !self.may_read(&way).await => Reply::Line(Err(Fault::Other(crate::stan::HOME.into()))),
             Ask::Open(way) if !self.may_call(&way).await => Reply::Line(Err(Fault::Other(format!("{} into the network at home. If you want to go there, type it", self.leader())))),
             Ask::Open(way) => Reply::Line(match Wire::open(&ctx, way).await {
                 Ok(line) => {
@@ -571,6 +572,8 @@ impl Errand {
                 Reply::Favour(goes.map(|goes| if goes { super::GOES.into() } else { String::new() }))
             }
             Ask::Favour(Favour::Weigh(line)) => Reply::Favour(Ok(Box::pin(crate::stan::knows(&ctx, &line)).await)),
+            Ask::Favour(Favour::Search(words)) => granted(Box::pin(crate::stan::searches(&ctx, &words)).await),
+            Ask::Favour(Favour::Page(address)) => granted(Box::pin(crate::stan::reads(&ctx, &address)).await),
             Ask::Favour(Favour::Check(line)) => granted(Box::pin(crate::stan::check(&ctx, &line)).await),
             Ask::Favour(what) => granted(Box::pin(favour(&ctx, what)).await),
             other => {
@@ -590,8 +593,21 @@ impl Errand {
     }
 
     /// To the computer that finds the words for Stan. The program hears neither the address nor the key.
-    async fn calls_stan(&mut self, models: bool) -> Res<u32> {
-        let (to, head) = crate::stan::call(&self.ctx, models).await?;
+    /// A page that the shell knows of, and never one at home.
+    async fn may_read(&self, way: &Way) -> bool {
+        let (to, name) = match way {
+            Way::Tls { to, host } => (to, Some(host)),
+            Way::Tcp(to) => (to, None),
+            _ => return true,
+        };
+        let link = self.link().await;
+        let port = self.ctx.port.borrow();
+        let Some(crate::stan::Web::Page(host)) = &port.web else { return Ways::may_send(*to, link.as_ref()) };
+        is_outside(*to.ip(), link.as_ref()) && name.map_or_else(|| host.parse() == Ok(*to.ip()) || self.ways.is_known_as(*to.ip(), host), |name| name == host)
+    }
+
+    async fn calls_stan(&mut self, what: SocketAddrV4) -> Res<u32> {
+        let (to, head) = crate::stan::call(&self.ctx, what).await?;
         let line = Wire::open(&self.ctx, Way::Tcp(to)).await?;
         let id = line.id();
         self.heads.push((id, head));
@@ -863,7 +879,7 @@ async fn favour(ctx: &Ctx, what: Favour) -> Res<()> {
             shown
         }
         // `Errand::at_once`.
-        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) | Favour::Weigh(_) | Favour::Offer(_) => Ok(()),
+        Favour::Telnet { .. } | Favour::Placed(_) | Favour::Open(_) | Favour::See(_) | Favour::Check(_) | Favour::Search(_) | Favour::Page(_) | Favour::Weigh(_) | Favour::Offer(_) => Ok(()),
     }
 }
 

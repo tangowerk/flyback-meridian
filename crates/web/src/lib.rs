@@ -8,13 +8,16 @@ extern crate alloc;
 mod http;
 mod json;
 mod model;
+pub mod page;
 mod radio;
+mod search;
 mod url;
 
 pub use http::{Head, Reader};
 pub use json::{Item, Json, quoted};
 pub use model::{Answer, models, question};
 pub use radio::{Icy, Station, read_list, write_list};
+pub use search::{Hit, hits};
 pub use url::{Url, encode};
 
 /// Text of strangers for a line on the screen: without what isn't seen, and at most so many letters.

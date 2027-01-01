@@ -160,6 +160,10 @@ pub struct Port {
     pub last_failed: bool,
     /// Since somebody has said something to him he has read what others wrote.
     pub foreign: bool,
+    /// What is in files of this device: that stays at home.
+    pub private: bool,
+    /// What he may fetch from the web next.
+    pub web: Option<crate::stan::Web>,
     /// What came for a line from elsewhere.
     pub piped: crate::stan::Piped,
     pub line: Option<String>,

@@ -4,7 +4,7 @@ use crate::{
     Shell,
     commands::{is_seen, none, say, say_all},
     deed::{self, Deed, Weighed},
-    errand::{Plan, here, talk::About},
+    errand::{Plan, TO_MODELS, TO_SEARCH, here, talk::About},
     net,
     parse::{self, Word},
     path,
@@ -44,7 +44,7 @@ pub struct Piped {
 
 /// Words that mean something else than a question if they stand there alone.
 const ALONE: [&str; 6] = ["new", "why", "next", "on", "off", "setup"];
-const PARTS: [&str; 3] = ["address", "model", "key"];
+const PARTS: [&str; 4] = ["address", "model", "key", "search"];
 
 fn is_ask(word: &str) -> bool {
     path::same(word, COMMAND) || path::same(word, "stan")
@@ -119,7 +119,9 @@ pub async fn ask(ctx: &Ctx, flags: Flags, words: Vec<Word>, input: Option<Input>
         }
     } else {
         let mut port = ctx.port.borrow_mut();
-        (port.task, port.foreign) = (None, false);
+        // With `why` goes what a command has said.
+        let is_why = texts[..] == ["why"];
+        (port.task, port.foreign, port.private, port.web) = (None, is_why, is_why, None);
     }
     here::run(ctx, COMMAND, flags, words, None).await
 }
@@ -171,8 +173,59 @@ pub async fn about(ctx: &Ctx) -> About {
         done,
         ran,
         wrote,
+        search: !stan.search.is_empty(),
         talks,
     }
+}
+
+/// What he may fetch from the web: these words, as the person has seen them, or pages of this computer.
+pub enum Web {
+    Words(String),
+    Page(String),
+}
+
+fn has_read(ctx: &Ctx, line: &str) {
+    if deed::is_foreign(line, &ctx.folder) {
+        let mut port = ctx.port.borrow_mut();
+        (port.foreign, port.private) = (true, true);
+    }
+}
+
+/// What is in a file of this device doesn't go out there without a person: somebody may have told him to take it there.
+async fn goes_out(ctx: &Ctx, what: String) -> Res<()> {
+    if ctx.shown {
+        ctx.out(Out::Lines([text::line(Ink::Dim, format!("Stan {what}"))].into()));
+    }
+    let is_private = ctx.port.borrow().private;
+    if is_private {
+        let is_there = ctx.screen && !ctx.elsewhere && !ctx.sure;
+        if !is_there || ctx.ask(format!("He has read something of yours before this, and now it goes into the internet: he {what}"), &["No", "Go on"]).await == 0 {
+            return Err("the person doesn't want that. Answer with what you have".into());
+        }
+    }
+    // Whoever writes pages may want something from him.
+    ctx.port.borrow_mut().foreign = true;
+    Ok(())
+}
+
+pub async fn searches(ctx: &Ctx, words: &str) -> Res<()> {
+    goes_out(ctx, format!("searches the web: {words}")).await?;
+    ctx.port.borrow_mut().web = Some(Web::Words(words.into()));
+    Ok(())
+}
+
+/// Whoever writes a page could lead him to a device that trusts everybody at home.
+pub const HOME: &str = "that leads into the network at home, and he only reads pages out there";
+
+pub async fn reads(ctx: &Ctx, address: &str) -> Res<()> {
+    let url = Url::parse(address)?;
+    let link = ctx.now(|w| w.net().link_now()).await;
+    if url.host.parse().is_ok_and(|ip| !is_outside(ip, link.as_ref())) {
+        return Err(HOME.into());
+    }
+    goes_out(ctx, format!("reads {}", text::short(format!("{}{}", url.place(), url.path), 200))).await?;
+    ctx.port.borrow_mut().web = Some(Web::Page(url.host));
+    Ok(())
 }
 
 /// Of what he looks at he gets so many bytes, and waits so long.
@@ -197,7 +250,7 @@ pub async fn see(ctx: &Ctx, line: &str) -> Res<String> {
         let mut port = ctx.port.borrow_mut();
         (port.code, port.failure) = (code, None);
     }
-    ctx.port.borrow_mut().foreign |= deed::is_foreign(line, &ctx.folder);
+    has_read(ctx, line);
     let seen = said?;
     Ok(Box::pin(facts(ctx, line, seen)).await)
 }
@@ -293,7 +346,7 @@ async fn goes_on(ctx: &Ctx) -> Res<bool> {
     let Some(mut task) = ctx.port.borrow_mut().task.take() else { return Err("ask next: he isn't in the middle of anything. ask, and then what you want, begins something".into()) };
     let (last, failed) = (ctx.port.borrow().last.clone(), ctx.port.borrow().last_failed);
     if let Some(line) = task.runs.take() {
-        ctx.port.borrow_mut().foreign |= deed::is_foreign(&line, &ctx.folder);
+        has_read(ctx, &line);
         let said = last.filter(|l| l.0 == line).map_or(String::new(), |l| l.1);
         task.done.push((line, if failed { format!("{said}(It failed.)") } else { said }));
         // What was to come behind it may make no sense any more.
@@ -489,7 +542,7 @@ pub fn hears(port: &mut Port, line: &str, talks: bool) {
     if talks && line.trim().is_empty() {
         port.runs = port.may_run && !port.offers.is_empty();
     } else {
-        (port.may_run, port.runs, port.task, port.foreign) = (false, false, None, false);
+        (port.may_run, port.runs, port.task, port.foreign, port.private, port.web) = (false, false, None, false, false, None);
         port.offers.clear();
     }
 }
@@ -536,6 +589,8 @@ async fn setup(ctx: &Ctx, words: &[&str], input: Option<Input>) -> Res<Input> {
             keep_model(ctx, name.clone()).await;
             Ok(say(format!("The model is {name}")))
         }
+        ["search"] => Ok(say(if now.search.is_empty() { "Stan can't search the web yet. ask setup search 192.168.1.20:8888 takes the address of a SearXNG at home".into() } else { format!("Stan searches the web at {}", place(&now.search)) })),
+        ["search", to] => lead_search(ctx, to).await.map(say),
         ["key"] => {
             if now.address.is_empty() {
                 return Err("ask setup: the address comes first: ask setup address. A key is only kept for the computer that it is for".into());
@@ -598,16 +653,50 @@ pub async fn resolve(ctx: &Ctx, address: &str) -> Res<(Url, SocketAddrV4)> {
     Ok((url, to))
 }
 
-/// The line for a question, and its first words, which nobody else gets to see.
-pub async fn call(ctx: &Ctx, models: bool) -> Res<(SocketAddrV4, Vec<u8>)> {
-    let Stan { address, key, .. } = stan(ctx).await;
+/// The line for a question, and its first words, which nobody else gets to see. Of a search it is all: nobody can look for anything but what the person has seen.
+pub async fn call(ctx: &Ctx, what: SocketAddrV4) -> Res<(SocketAddrV4, Vec<u8>)> {
+    let Stan { address, key, search, .. } = stan(ctx).await;
     if address.is_empty() {
         return Err(NOBODY.into());
     }
-    let (url, to) = resolve(ctx, &address).await?;
-    let (what, path, more) = if models { ("GET", "/models", "") } else { ("POST", "/chat/completions", "Content-Type: application/json\r\nAccept: text/event-stream\r\n") };
-    let key = if key.is_empty() { key } else { format!("Authorization: Bearer {key}\r\n") };
-    Ok((to, format!("{what} {}{path} HTTP/1.1\r\nHost: {}\r\n{key}{more}User-Agent: flyback\r\nConnection: close\r\n", url.path, url.place()).into_bytes()))
+    let is_search = what == TO_SEARCH;
+    let (url, to) = resolve(ctx, if is_search { &search } else { &address }).await?;
+    let (what, path, more) = if is_search {
+        let Some(Web::Words(words)) = ctx.port.borrow_mut().web.take() else { return Err("nobody has asked for that".into()) };
+        let (kind, body) = if url.path.ends_with(OWN) { ("json", format!("{{\"query\":{}}}", flyback_web::quoted(&words))) } else { ("x-www-form-urlencoded", format!("q={}&format=json", flyback_web::encode(&words))) };
+        ("POST", "", format!("Content-Type: application/{kind}\r\nAccept: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()))
+    } else if what == TO_MODELS {
+        ("GET", "/models", String::new())
+    } else {
+        ("POST", "/chat/completions", "Content-Type: application/json\r\nAccept: text/event-stream\r\n".into())
+    };
+    // The key is for one computer, and for what listens there at this port.
+    let has_key = !key.is_empty() && Url::parse(&address).is_ok_and(|a| a.place() == url.place());
+    let key = if has_key { format!("Authorization: Bearer {key}\r\n") } else { String::new() };
+    Ok((to, format!("{what} {}{path} HTTP/1.1\r\nHost: {}\r\n{key}User-Agent: flyback\r\nConnection: close\r\n{more}", url.path, url.place()).into_bytes()))
+}
+
+/// A search of one's own that isn't SearXNG: it gets `{"query": "..."}`.
+const OWN: &str = "/api/search";
+
+async fn lead_search(ctx: &Ctx, typed: &str) -> Res<String> {
+    let to = if typed == "off" { String::new() } else {
+        let url = Url::parse(typed).map_err(|why| format!("ask setup: {typed}: {why}"))?;
+        if url.secure {
+            return Err("ask setup: only http for now, to a computer at home".into());
+        }
+        let path = url.path.split('?').next().unwrap_or_default().trim_end_matches('/');
+        format!("http://{}{path}{}", url.place(), if path.ends_with("/search") { "" } else { "/search" })
+    };
+    if !to.is_empty() {
+        resolve(ctx, &to).await.map_err(|why| format!("ask setup: {why}"))?;
+    }
+    let (search, place) = (to.clone(), place(&to));
+    ctx.now(move |w| {
+        let stan = &mut w.door().stan;
+        (stan.search, stan.changed) = (search.clone(), true);
+    }).await;
+    Ok(if to.is_empty() { "Stan doesn't search the web any more".into() } else { format!("Stan searches the web at {place} from now on. ask setup search off ends that") })
 }
 
 async fn lead(ctx: &Ctx, to: &str) -> Res<String> {

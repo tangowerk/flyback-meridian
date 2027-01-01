@@ -9665,6 +9665,12 @@ def stan(me, model, again, qmp_path, wait, port):
     assert "nobody gets to hear" in saw and "more than look" in saw and "mine" in says("cat /home/keep.txt"), saw
     assert not any("not-for-him" in str(m) for h in fake_model.HEARD for m in h[2].get("messages", []))
     says("rm /home/box.key")
+    # The web: only the search at home is called, with the key only if it is the same computer and port.
+    assert f"10.0.2.2:{model}" in says(f"ask setup search 10.0.2.2:{model}")
+    assert "Found: Page magic" in says("ask just find the magic word of the web")
+    assert fake_model.WEB == [["/search", f"Bearer {key}", "magic word"]], fake_model.WEB
+    fake_model.WEB.clear()
+    says("ask setup search off")
     there = ssh_test.Terminal(me)
     there.until("^/$", 60)
     there.type("clear\r")

@@ -2,19 +2,21 @@
 
 use crate::{
     cable::Cable,
-    errand::{TO_MODELS, TO_TALK, talk::About},
+    errand::{TO_MODELS, TO_SEARCH, TO_TALK, talk::About},
     net::SECOND,
     work::{Ctx, Res, idle},
 };
 use alloc::{format, string::{String, ToString}, vec::Vec};
 use flyback_home::{SocketAddrV4, Way};
-use flyback_web::{Answer, Reader, models as names, question};
+use flyback_web::{Answer, Hit, Reader, hits, models as names, question};
 
 /// A large model may have to be loaded from a disk first.
 const FIRST_US: u64 = 180 * SECOND;
 const THEN_US: u64 = 60 * SECOND;
 /// Of an answer that isn't a talk.
 const MOST: usize = 256 << 10;
+/// Of a search.
+const HITS: usize = 8;
 
 pub enum Heard {
     All,
@@ -99,15 +101,12 @@ fn refused(status: u16, body: &[u8]) -> String {
     }
 }
 
-/// What the server has.
-pub async fn models(ctx: &Ctx, about: &About) -> Res<Vec<String>> {
-    ctx.status(format!("asking {} what it has", about.place));
-    let mut cable = open(ctx, about, TO_MODELS).await?;
-    cable.send(b"\r\n");
+/// An answer as a whole; `None`: somebody has pressed Escape.
+async fn whole(ctx: &Ctx, cable: &mut Cable) -> Res<Option<(Option<u16>, Vec<u8>)>> {
     let (mut http, mut body) = (Reader::default(), Vec::new());
     loop {
         if left(ctx) {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let came = cable.turn().await?;
         http.feed(&came, &mut body).map_err(|why| cable.says(why))?;
@@ -121,7 +120,29 @@ pub async fn models(ctx: &Ctx, about: &About) -> Res<Vec<String>> {
             idle().await;
         }
     }
-    match http.head.map(|h| h.status) {
+    Ok(Some((http.head.map(|h| h.status), body)))
+}
+
+/// What the web has for the words that the shell has been told.
+pub async fn search(ctx: &Ctx) -> Res<Vec<Hit>> {
+    let mut cable = Cable::on(ctx, "the search", TO_SEARCH, Way::Tcp(TO_SEARCH)).await?;
+    cable.patience = THEN_US;
+    let Some((status, body)) = whole(ctx, &mut cable).await? else { return Ok(Vec::new()) };
+    match status {
+        Some(200) => hits(&body, HITS).ok_or_else(|| cable.says("that is no answer of a search. A SearXNG has to have json among its formats")),
+        Some(403) => Err(cable.says("it says no. A SearXNG has to have json among its formats, and another service may want a key that may search")),
+        Some(status) => Err(cable.says(&format!("it says no, {status}"))),
+        None => Err(cable.says("it hung up without an answer")),
+    }
+}
+
+/// What the server has.
+pub async fn models(ctx: &Ctx, about: &About) -> Res<Vec<String>> {
+    ctx.status(format!("asking {} what it has", about.place));
+    let mut cable = open(ctx, about, TO_MODELS).await?;
+    cable.send(b"\r\n");
+    let Some((status, body)) = whole(ctx, &mut cable).await? else { return Ok(Vec::new()) };
+    match status {
         Some(200) => match names(&body) {
             Some(all) if !all.is_empty() => Ok(all),
             _ => Err(cable.says("it doesn't say which models it has. ask setup model NAME sets one")),

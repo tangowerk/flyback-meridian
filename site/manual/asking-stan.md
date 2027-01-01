@@ -35,6 +35,16 @@ Pasting is easiest from a PC that [may come in](copying-files-from-a-pc): `ssh A
 ssh ADDRESS 'ask setup key' < key.txt
 ```
 
+### Let him search the web
+
+With a [SearXNG](https://docs.searxng.org) of your own at home he looks up what isn't in the manual, such as tips for a game:
+
+```sh
+ask setup search 192.168.1.20:8888
+```
+
+Flyback shows what he searches for and which pages he reads. `ask setup search off` ends it. [How it has to be set up](docs:stan.md)
+
 ### Talk to him
 
 | | |
@@ -64,4 +74,4 @@ After he has read a file, Flyback also asks before he copies something to a stic
 
 ### What he gets to know
 
-Your question, the talk, the names of your sticks, shares and apps, with `ask why` the last command and its output, and what he looks at: names of files and games, sometimes the text of a file. Files called like a key or a password stay shut to him. It goes to your own computer and nowhere else: addresses in the internet are refused. [All of it](docs:stan.md)
+Your question, the talk, the names of your sticks, shares and apps, with `ask why` the last command and its output, and what he looks at: names of files and games, sometimes the text of a file. Files called like a key or a password stay shut to him. It goes to your own computer and nowhere else: addresses in the internet are refused. Only the words of a web search leave your home, if you have set one up. [All of it](docs:stan.md)

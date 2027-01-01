@@ -14,6 +14,8 @@ pub struct Stan {
     pub model: String,
     /// Nobody gets to see it again. Empty: the server wants none.
     pub key: String,
+    /// Where he searches the web, `http://192.0.2.7:8888/search`. Empty: nowhere.
+    pub search: String,
     /// Somebody has switched him off.
     pub off: bool,
     /// It was read from the card.
@@ -27,7 +29,8 @@ impl Stan {
     pub fn read(&mut self, text: &str) {
         let get = |name: &str| text.lines().filter_map(|l| l.split_once(": ")).find(|l| l.0 == name).map_or("", |l| l.1.trim());
         let good = |value: &str, most| value.len() <= most && !value.chars().any(char::is_control);
-        let (address, model, key) = (get("address"), get("model"), get("key"));
+        let (address, model, key, search) = (get("address"), get("model"), get("key"), get("search"));
+        self.search = if good(search, LONGEST) { search.into() } else { String::new() };
         if good(address, LONGEST) && good(model, LONGEST) {
             (self.address, self.model) = (address.into(), model.into());
             self.key = if is_key(key) { key.into() } else { String::new() };
@@ -36,7 +39,7 @@ impl Stan {
     }
 
     pub fn text(&self) -> String {
-        format!("address: {}\nmodel: {}\nkey: {}\nstate: {}\n", self.address, self.model, self.key, if self.off { "off" } else { "on" })
+        format!("address: {}\nmodel: {}\nkey: {}\nsearch: {}\nstate: {}\n", self.address, self.model, self.key, self.search, if self.off { "off" } else { "on" })
     }
 
     /// Whether somebody can ask him.
@@ -79,7 +82,7 @@ mod tests {
         let mut s = Stan::default();
         assert!(!s.is_here());
         s.lead_to("http://192.0.2.7:8000/v1".into());
-        (s.model, s.key) = ("small: one".into(), "made-up_key=1".into());
+        (s.model, s.key, s.search) = ("small: one".into(), "made-up_key=1".into(), "http://192.0.2.9:8888/search".into());
         assert!(s.is_here() && s.changed);
         let mut again = Stan::default();
         again.read(&s.text());
