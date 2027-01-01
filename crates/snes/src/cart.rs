@@ -128,7 +128,9 @@ fn in_order(file: &[u8]) -> Vec<u8> {
     // Some copiers put all upper halves of the banks first: then a header for large banks is where one for small ones belongs.
     let banks = rom.len() / 0x1_0000;
     let turned = |rom: &[u8]| word(rom, 0x7FDC) ^ word(rom, 0x7FDE) == 0xFFFF && matches!(rom[0x7FD5] & 0x2F, 0x21 | 0x25 | 0x2A) && word(rom, 0x7FDE) != 0;
-    if banks > 0 && rom.len() % 0x1_0000 == 0 && turned(&rom) && score(&rom, 0xFFC0, Map::Hi).is_none_or(|s| s < 12) {
+    // A title that is one letter too long and ends with ! looks like it, too.
+    let long = rom[0x7FD5] == b'!' && rom[0x7FD4] > b' ';
+    if banks > 0 && rom.len() % 0x1_0000 == 0 && !long && turned(&rom) && score(&rom, 0xFFC0, Map::Hi).is_none_or(|s| s < 12) {
         let half = |i: usize| if i % 2 == 0 { banks + i / 2 } else { i / 2 };
         rom = (0..2 * banks).flat_map(|i| rom[half(i) * 0x8000..][..0x8000].iter().copied()).collect();
     }
@@ -364,6 +366,11 @@ pub(crate) mod tests {
         let (back, header) = Header::read(&turned).unwrap();
         assert_eq!(header.map, Map::Hi);
         assert!(back == rom);
+        // A title that is too long isn't one of these.
+        let mut rom = with_header(0x4_0000, 0x7FC0, 0x20, 0, 0);
+        rom[0x7FC0..0x7FD6].copy_from_slice(b"A GAME WITH A LONG ONE");
+        rom[0x7FD5] = b'!';
+        assert_eq!(Header::read(&rom).unwrap().1.map, Map::Lo);
     }
 
     #[test]
