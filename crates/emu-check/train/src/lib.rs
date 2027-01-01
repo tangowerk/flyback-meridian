@@ -247,8 +247,8 @@ unsafe extern "C" fn main(count: i32, words: *const *const core::ffi::c_char) ->
         let name = format!("{}/", system.name());
         !not.iter().any(|w| name == w[1..]) && (only.iter().any(|w| !w.ends_with('/') || name == *w) || only.is_empty())
     };
-    // Those that need the network wait for it nearly all the time. The Vectrex and the Atari 2600 are apps without a profile.
-    for system in System::ALL.iter().copied().filter(|s| !matches!(s, System::Probe | System::Weather | System::Radio | System::Vectrex | System::A2600 | System::Spectrum | System::Story) && is_made(*s)) {
+    // Those that need the network wait for it nearly all the time. The Vectrex, the Atari 2600, the Spectrum and the Mega Drive are apps without a profile.
+    for system in System::ALL.iter().copied().filter(|s| !matches!(s, System::Probe | System::Weather | System::Radio | System::Vectrex | System::A2600 | System::Spectrum | System::MegaDrive | System::Story) && is_made(*s)) {
         let mut programs: Vec<(String, Vec<u8>)> = samples(system).into_iter().map(|(name, data)| (name.to_string(), data)).collect();
         if system == System::Pc {
             programs.extend([("heavy.img".into(), hard_disk(include_bytes!("../../pc/heavy.bin"))), ("heavy32.img".into(), hard_disk(include_bytes!("../../../pc/tests/heavy.bin")))]);
